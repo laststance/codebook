@@ -93,10 +93,9 @@ function trackPackageGroups(leaderPid) {
     async stop() {
       stopped = true
       clearInterval(timer)
-      // The read under way may have begun before the newest descendants existed: on a loaded machine one read takes longer than a lifecycle script needs to start a process group of its own. One more read begins now, so every descendant still reached from the leader is known before the groups are signalled.
-      const lastRead = inspect().catch(recordFailure)
       await pending
-      await lastRead
+      // The read that was under way may have begun before the newest descendants existed: on a loaded machine one read takes longer than a lifecycle script needs to start a process group of its own. One more read follows it, with every process the earlier reads listed counted as the command's, so every descendant still reached from them is known before the groups are signalled.
+      await inspect().catch(recordFailure)
       return { groups, inspectionFailure }
     },
   }

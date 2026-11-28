@@ -246,8 +246,9 @@ function installSecretFrameObserver(
   }
   // The rendered text of one element child of a shadow root, as it joins its neighbours'. A child with no box shows nothing (its own `innerText` would answer its whole text content); `display: contents` gives a child's children their boxes. A child laid out in the line is joined as it is; a block starts and ends a line, and a `br` breaks one.
   const renderedTextOfChild = (child: Element, view: Window): string => {
-    if (child.tagName === 'BR') return '\n'
     const display = view.getComputedStyle(child).display
+    // A `br` breaks the line unless a style takes it out of the layout.
+    if (child.tagName === 'BR') return display === 'none' ? '' : '\n'
     if (display !== 'contents' && child.getClientRects().length === 0) return ''
     const rendered = (child as HTMLElement).innerText ?? ''
     return display.startsWith('inline') || display === 'contents'

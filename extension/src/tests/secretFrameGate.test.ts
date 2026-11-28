@@ -1029,6 +1029,12 @@ for (const [split, expectedVerdict, expectedFailures, build] of [
     ['value-copied-to-text'],
     "root.append('you typed typed-', Object.assign(document.createElement('b'), { textContent: 'secret' }))",
   ],
+  [
+    'two text nodes with a line break between them that a style takes out of the layout',
+    'drop',
+    ['value-copied-to-text'],
+    "root.append('you typed typed-', Object.assign(document.createElement('br'), { style: 'display: none' }), 'secret')",
+  ],
 ] as const)
   // Value: protects=a secret that a shadow root shows in one line although it is split across the root's own children (two text nodes, two inline elements, a text node and an element) counts as a copy, as it does in a document; fails_when=each child of a shadow root is matched on its own, so a value split across neighbours is on screen for the whole run unseen; why_new=the shadow-root text tests put the whole value into one node; seam=none; no_claim=closed shadow roots
   test(`a secret split across ${split} of an open shadow root drops frames and fails the run`, async (context) => {
@@ -1054,7 +1060,7 @@ for (const [split, expectedVerdict, expectedFailures, build] of [
   })
 
 // Value: protects=two blocks of a shadow root that are drawn on two lines are two texts: a value whose halves end one block and start the next is no copy, as in a document; fails_when=the children of a shadow root are joined with nothing between them, so text on two lines that happens to form the value ends the run; why_new=the split tests above use children that share a line; seam=none; no_claim=a value that the page draws on one line
-test('text that ends one block of an open shadow root and starts the next is no copy of the secret: frames keep passing', async (context) => {
+test('text that ends one block or one line of an open shadow root and starts the next is no copy of the secret: frames keep passing', async (context) => {
   // Arrange
   const page = await launchRealHeadlessPage(context)
   if (!page) return
@@ -1067,7 +1073,7 @@ test('text that ends one block of an open shadow root and starts the next is no 
   await gate.arm('#pw', 'typed-secret')
   // Act
   await page.evaluate(
-    "(document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<div>you typed typed-</div><div>secret</div><p>typed-</p>secret', 1)",
+    "(document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<div>you typed typed-</div><div>secret</div><p>typed-</p>secret<span> typed-</span><br><span>secret</span>', 1)",
   )
   await paints(page)
   await settle(page)
