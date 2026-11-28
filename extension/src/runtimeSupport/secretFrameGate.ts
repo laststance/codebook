@@ -257,13 +257,29 @@ function installSecretFrameObserver(
       ? rendered
       : `\n${rendered}\n`
   }
+  // Whether a `white-space` value shows runs of white space as they are written.
+  const keepsWhiteSpaceRuns = (whiteSpace: string): boolean =>
+    ['pre', 'pre-wrap', 'break-spaces'].includes(whiteSpace)
   // A text node's text as its element's `white-space` shows it, which is what `innerText` answers for an element: a run of white space is one space, unless the value keeps runs (`pre`, `pre-wrap`, `break-spaces`); `pre-line` keeps the line breaks.
   const shownText = (data: string, whiteSpace: string): string => {
-    if (['pre', 'pre-wrap', 'break-spaces'].includes(whiteSpace)) return data
+    if (keepsWhiteSpaceRuns(whiteSpace)) return data
     return data.replace(
       whiteSpace === 'pre-line' ? /[ \t\f]+/g : /[ \t\n\r\f]+/g,
       ' ',
     )
+  }
+  // A root's own text joined to the text before it. Runs of white space collapse across node boundaries too: where they collapse, a text that begins with a space gives none when the text before it ends with white space.
+  const withOwnText = (
+    before: string,
+    data: string,
+    whiteSpace: string,
+  ): string => {
+    const shown = shownText(data, whiteSpace)
+    const joinsRunBefore =
+      !keepsWhiteSpaceRuns(whiteSpace) &&
+      /\s$/.test(before) &&
+      shown.startsWith(' ')
+    return before + (joinsRunBefore ? shown.slice(1) : shown)
   }
   // The rendered text of a shadow root, which has no `innerText` of its own: its children's in order, as one text, so a value split across neighbouring nodes is found as in a document. A text node that is the root's own counts while it has a box and the host's `visibility` does not hide it, with its white space as the host shows it.
   const renderedTextOfShadowRoot = (root: ShadowRoot): string => {
@@ -280,7 +296,7 @@ function installSecretFrameObserver(
         hostShowsText &&
         textHasBox(child as Text)
       )
-        text += shownText((child as Text).data, hostStyle.whiteSpace)
+        text = withOwnText(text, (child as Text).data, hostStyle.whiteSpace)
     }
     return text
   }

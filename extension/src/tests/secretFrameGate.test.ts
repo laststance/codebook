@@ -1124,6 +1124,86 @@ test('an image captured while the removal of a style rule had text on screen tha
   )
 })
 
+// Value: protects=runs of white space collapse across a shadow root's own neighbouring texts as on screen: a secret with one space is found when two neighbouring texts each carry the space, which the browser draws once; fails_when=each text is matched on its own, so the two spaces stay two and the secret the learner reads is never found; why_new=the other own-text tests keep the value inside one text node; seam=none; no_claim=a host whose white-space keeps runs of spaces (covered by the two-space tests below)
+test('a secret with a space that a shadow root shows across two of its own texts that both carry the space drops frames and fails the run', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha beta')
+  // Act: two neighbouring text nodes, each with the space; the browser draws one space between the words.
+  await page.evaluate(
+    "(document.getElementById('host').attachShadow({ mode: 'open' }).append('you typed alpha ', ' beta'), 1)",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
+})
+
+// Value: protects=text that shows one space is no copy of a secret typed with two, so it does not hide the moment a style starts to show both spaces: the images from then on are withheld and the run fails; fails_when=two neighbouring texts that the browser draws with one space are counted as the two-space secret when the control is armed, so the same count later, when both spaces show, reads as nothing new; why_new=no other test arms a control while the page shows the words of the secret with other white space; seam=none; no_claim=a style change made and undone within a single paint
+test('a secret typed with two spaces is found when a style starts to show both spaces of two neighbouring texts that showed one space when the control was armed', async (context) => {
+  // Arrange: the two texts are on the page, drawn with one space, before the control is armed.
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  await page.evaluate(
+    "(document.getElementById('host').attachShadow({ mode: 'open' }).append('you typed alpha ', ' beta'), 1)",
+  )
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha  beta')
+  await paints(page)
+  await settle(page)
+  const whileOneSpaceShows = await gate.admitFrame(Date.now() - 20)
+  // Act
+  await page.evaluate(
+    "(document.getElementById('host').style.whiteSpace = 'pre', 1)",
+  )
+  await paints(page)
+  await settle(page)
+  const whileBothSpacesShow = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual(
+    [whileOneSpaceShows, whileBothSpacesShow, failures],
+    ['pass', 'drop', ['value-copied-to-text']],
+  )
+})
+
+// Value: protects=a host whose white-space keeps runs shows both spaces of two neighbouring texts, and a secret typed with two spaces is found there; fails_when=the join of neighbouring texts drops a space also where the browser keeps it, so a copy drawn with both spaces is never found; why_new=the other tests of neighbouring texts use a host that collapses white space; seam=none; no_claim=none beyond protects
+test('a secret typed with two spaces that a shadow root shows across two of its own texts under a white-space that keeps runs drops frames and fails the run', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load(
+    '<input id="pw" type="password"><div id="host" style="white-space: pre"></div>',
+  )
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha  beta')
+  // Act
+  await page.evaluate(
+    "(document.getElementById('host').attachShadow({ mode: 'open' }).append('you typed alpha ', ' beta'), 1)",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
+})
+
 // Value: protects=two blocks of a shadow root that are drawn on two lines are two texts: a value whose halves end one block and start the next is no copy, as in a document; fails_when=the children of a shadow root are joined with nothing between them, so text on two lines that happens to form the value ends the run; why_new=the split tests above use children that share a line; seam=none; no_claim=a value that the page draws on one line
 test('text that ends one block or one line of an open shadow root and starts the next is no copy of the secret: frames keep passing', async (context) => {
   // Arrange
