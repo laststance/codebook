@@ -719,6 +719,75 @@ test('the stress pool asks for a new job only when a worker is free, and runs ev
   )
 })
 
+// Value: protects=the pool stops handing out jobs once the supplier itself failed: no worker asks again after the pool rejected; fails_when=an error thrown by the supplier (not by a job) leaves the other workers asking, so runs go on after the stress run reported its error; why_new=the stop tests reject from inside a job; seam=none; no_claim=what the caller does with the jobs still running
+test('a job supplier that throws stops every worker from asking for another job', async () => {
+  // Arrange: the first worker holds a job, the second worker's request throws.
+  let requests = 0
+  let releaseHeld = () => {}
+  const nextJob = () => {
+    requests++
+    if (requests === 1)
+      return () =>
+        new Promise((resolve) => {
+          releaseHeld = resolve
+        })
+    if (requests === 2) throw new Error('no next job')
+    // Any later request would be answered: two more jobs, then none.
+    return requests <= 4 ? () => Promise.resolve() : undefined
+  }
+
+  // Act
+  const outcome = await runPool(nextJob, 2).then(
+    () => 'resolved',
+    (error) => error.message,
+  )
+  releaseHeld()
+  // The first worker gets its turn after its job ended.
+  await new Promise((resolve) => setImmediate(resolve))
+
+  // Assert
+  assert.deepEqual(
+    { outcome, requests },
+    { outcome: 'no next job', requests: 2 },
+  )
+})
+
+// Value: protects=a job that throws when it is called, before it returns a promise, stops the pool like a job that rejects; fails_when=only a rejected promise stops the workers, so a job that throws at once leaves the others asking; why_new=the stop tests use jobs that reject; seam=none; no_claim=what the caller does with the jobs still running
+test('a job that throws at once stops every worker from asking for another job', async () => {
+  // Arrange: the first worker holds a job, the second worker's job throws when it is called.
+  let requests = 0
+  let releaseHeld = () => {}
+  const nextJob = () => {
+    requests++
+    if (requests === 1)
+      return () =>
+        new Promise((resolve) => {
+          releaseHeld = resolve
+        })
+    if (requests === 2)
+      return () => {
+        throw new Error('the job could not start')
+      }
+    // Any later request would be answered: two more jobs, then none.
+    return requests <= 4 ? () => Promise.resolve() : undefined
+  }
+
+  // Act
+  const outcome = await runPool(nextJob, 2).then(
+    () => 'resolved',
+    (error) => error.message,
+  )
+  releaseHeld()
+  // The first worker gets its turn after its job ended.
+  await new Promise((resolve) => setImmediate(resolve))
+
+  // Assert
+  assert.deepEqual(
+    { outcome, requests },
+    { outcome: 'the job could not start', requests: 2 },
+  )
+})
+
 // Value: protects=a --name pattern that matches one of a file's tests is a clean run: exit 0, 0 failed; fails_when=the no-match check flags a real match, so every filtered stress run reports a failure; why_new=every existing --name test uses a pattern that matches nothing; seam=none; no_claim=that the pattern skipped the other test (the report does not list passed tests)
 test("the stress command exits 0 when --name matches one of the file's tests", async (context) => {
   // Arrange

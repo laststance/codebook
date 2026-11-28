@@ -34,7 +34,10 @@ import { mkdir, readdir, stat, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
-import { endChildrenOnSignal } from './utils/endChildrenOnSignal.mjs'
+import {
+  endChildrenOnSignal,
+  isEndingForSignal,
+} from './utils/endChildrenOnSignal.mjs'
 import { endProcessTree } from './utils/endProcessTree.mjs'
 import { isRunAsScript } from './utils/isRunAsScript.mjs'
 import { plainOutputEnvironment } from './utils/plainOutputEnvironment.mjs'
@@ -118,7 +121,7 @@ export function failedTestNames(output) {
  *
  * @param nextJob - Answers the next job (a function returning a promise), or `undefined` once none is left; called only by a free worker, and never again after it answered `undefined`.
  * @param concurrency - The number of jobs that may run at once (at least 1).
- * @returns Resolves once every job's promise has settled; rejects with the first job's rejection, at once, while the other workers' jobs may still run (the caller ends them and waits for them); after a rejection no worker asks for another job.
+ * @returns Resolves once every job's promise has settled; rejects with the first error of a job or of `nextJob` (a rejection, or a throw when it is called), at once, while the other workers' jobs may still run (the caller ends them and waits for them); after that no worker asks for another job.
  *
  * @example
  * ```js
@@ -133,17 +136,19 @@ export async function runPool(nextJob, concurrency) {
     failed = true
     throw error
   }
+  // Asks for the next job and runs it. A supplier or a job that throws when it is called rejects here, like a job that fails later.
+  const runNext = async () => {
+    const job = nextJob()
+    // The first `undefined` ends every worker: none asks again.
+    if (job === undefined) {
+      exhausted = true
+      return
+    }
+    await job()
+  }
   const worker = async () => {
     // Each worker asks for the next job once it is free, until the jobs run out or one of them failed.
-    while (!failed && !exhausted) {
-      const job = nextJob()
-      // The first `undefined` ends every worker: none asks again.
-      if (job === undefined) {
-        exhausted = true
-        return
-      }
-      await job().catch(stopTaking)
-    }
+    while (!failed && !exhausted) await runNext().catch(stopTaking)
   }
   await Promise.all(Array.from({ length: concurrency }, worker))
 }
@@ -197,8 +202,11 @@ function runTestFile(file, namePattern, timeoutMs, liveEnds) {
       void endTree()
     }, timeoutMs)
     let output = ''
+    // The kept text is cut back only once it holds twice the bound, so a long output is copied once per bound's worth of text, not once per chunk.
     const keep = (chunk) => {
-      output = (output + chunk).slice(-OUTPUT_KEEP_CHARS)
+      output += chunk
+      if (output.length > 2 * OUTPUT_KEEP_CHARS)
+        output = output.slice(-OUTPUT_KEEP_CHARS)
     }
     // Both streams share one bounded output: a start error (a missing file, an invalid pattern) is printed on stderr.
     for (const stream of [child.stdout, child.stderr]) {
@@ -207,13 +215,17 @@ function runTestFile(file, namePattern, timeoutMs, liveEnds) {
     }
     let settled = false
     const settle = (code) => {
-      // `error` and `close` can both come for one child; the first answers.
-      if (settled) return
+      // `error` and `close` can both come for one child; the first answers. While a signal ends this tool no run answers, as in the other runners: on Windows a child closes while the signal's handler still waits for its `taskkill`, and an answer would start the next run.
+      if (settled || isEndingForSignal()) return
       settled = true
       clearTimeout(limit)
       releaseSignalEnd()
       liveEnds?.delete(endTree)
-      resolveRun({ code, output, timedOut })
+      resolveRun({
+        code,
+        output: output.slice(-OUTPUT_KEEP_CHARS),
+        timedOut,
+      })
     }
     child.on('error', (error) => {
       keep(`${error.message}\n`)
