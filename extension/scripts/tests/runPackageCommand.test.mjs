@@ -440,6 +440,7 @@ catch(error) { writeFileSync('interrupt-result.json',JSON.stringify({code:error.
         throw error
       },
     )
+    // gstack-timing-ok: a poll within the 10 s budget above, not a fixed wait; the assertion after the loop reports a record that never came.
     if (!ready) await delay(10)
   }
   assert.equal(

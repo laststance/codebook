@@ -1448,6 +1448,7 @@ test('a new document that renders the typed value drops frames and fails the run
   await gate.admitFrame(Date.now() - 20)
   // Act
   await page.load('<p id="welcome">Welcome, typed-secret</p>')
+  // gstack-timing-ok: the pause is the scenario, not a wait for something: the image judged next has to be captured more than the margin after the new document loaded, and a longer pause on a loaded machine keeps that true.
   await delay(CLEAR_OF_MARGIN_MS)
   const verdict = await gate.admitFrame(Date.now() - 20)
   // Assert
@@ -1500,6 +1501,7 @@ test('a new document that shows the typed value in a plain control drops frames 
   await gate.arm('#pw', 'typed-secret')
   // Act
   await page.load('<input id="echo" value="typed-secret">')
+  // gstack-timing-ok: the pause is the scenario, not a wait for something: the image judged next has to be captured more than the margin after the new document loaded, and a longer pause on a loaded machine keeps that true.
   await delay(CLEAR_OF_MARGIN_MS)
   const verdict = await gate.admitFrame(Date.now() - 20)
   // Assert
