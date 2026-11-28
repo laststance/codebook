@@ -1059,6 +1059,71 @@ for (const [split, expectedVerdict, expectedFailures, build] of [
     assert.deepEqual([verdict, failures], [expectedVerdict, expectedFailures])
   })
 
+// Value: protects=a shadow root's own text is matched as the page shows it: a secret with one space that the text holds with two spaces, which the browser draws as one, counts as a copy, as it does inside an element; fails_when=a text node's characters are matched as written, so the collapsed white space the learner sees is never found; why_new=the own-text tests write the value exactly as typed; seam=none; no_claim=a host whose white-space keeps runs of spaces (the text then shows as written)
+test('a secret with a space that a shadow root shows from its own text with two spaces drops frames and fails the run', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha beta')
+  // Act: two spaces in the text, drawn as one.
+  await page.evaluate(
+    "(document.getElementById('host').attachShadow({ mode: 'open' }).textContent = 'you typed alpha  beta', 1)",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
+})
+
+// Value: protects=text off the screen that would show the secret once its white space collapses is watched like text that holds it as typed: an image captured while a style change showed it is withheld although the style was back before any verification; fails_when=text off the screen is matched as written only, so "alpha  beta" is not taken for a held copy of "alpha beta" and comes on screen and goes again unseen; why_new=the other off-screen tests write the value exactly as typed; seam=none; no_claim=text shown and hidden again within a single paint
+test('an image captured while the removal of a style rule had text on screen that shows the secret with its white space collapsed is dropped although the rule was back before any verification', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load(
+    '<style id="hide">#note { display: none }</style><input id="pw" type="password"><p id="note"></p>',
+  )
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha beta')
+  await page.evaluate(
+    "(document.getElementById('note').textContent = 'you typed alpha  beta', 1)",
+  )
+  await settle(page)
+  const whileOffScreen = await gate.admitFrame(Date.now() - 20)
+  await delay(CLEAR_OF_MARGIN_MS)
+  // Act: the rule goes and comes back; neither raises a mutation.
+  await page.evaluate(
+    "(document.getElementById('hide').sheet.deleteRule(0), 1)",
+  )
+  // The copy is on screen for at least one paint.
+  await paints(page)
+  await delay(CLEAR_OF_MARGIN_MS)
+  const capturedWhileShown = Date.now()
+  await delay(CLEAR_OF_MARGIN_MS)
+  await page.evaluate(
+    "(document.getElementById('hide').sheet.insertRule('#note { display: none }', 0), 1)",
+  )
+  await paints(page)
+  await settle(page)
+  const during = await gate.admitFrame(capturedWhileShown)
+  // Assert
+  assert.deepEqual(
+    [whileOffScreen, during, failures],
+    ['pass', 'drop', ['value-copied-to-text']],
+  )
+})
+
 // Value: protects=two blocks of a shadow root that are drawn on two lines are two texts: a value whose halves end one block and start the next is no copy, as in a document; fails_when=the children of a shadow root are joined with nothing between them, so text on two lines that happens to form the value ends the run; why_new=the split tests above use children that share a line; seam=none; no_claim=a value that the page draws on one line
 test('text that ends one block or one line of an open shadow root and starts the next is no copy of the secret: frames keep passing', async (context) => {
   // Arrange

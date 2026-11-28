@@ -112,6 +112,8 @@ export type SecretFrameGateOptions = {
  * @param intervalsMax - How many intervals of each kind a report holds ({@link SECRET_FRAME_OBSERVER_INTERVALS_MAX}); the cross-origin record merges its oldest instead of dropping them.
  * @returns `{ ok: true }` once watching, or the reason the control is not a password control now.
  */
+// Coverage: this function never runs in Node. Its source text is sent to the page and runs there, so Node's coverage reads every line as missed. Its tests run it in a real headless Chrome (secretFrameGate.test.ts), and each protection has a test that fails when it is switched off in the compiled text.
+/* c8 ignore start */
 function installSecretFrameObserver(
   selector: string | null,
   globalName: string,
@@ -255,12 +257,20 @@ function installSecretFrameObserver(
       ? rendered
       : `\n${rendered}\n`
   }
-  // The rendered text of a shadow root, which has no `innerText` of its own: its children's in order, as one text, so a value split across neighbouring nodes is found as in a document. A text node that is the root's own counts while it has a box and the host's `visibility` does not hide it.
+  // A text node's text as its element's `white-space` shows it, which is what `innerText` answers for an element: a run of white space is one space, unless the value keeps runs (`pre`, `pre-wrap`, `break-spaces`); `pre-line` keeps the line breaks.
+  const shownText = (data: string, whiteSpace: string): string => {
+    if (['pre', 'pre-wrap', 'break-spaces'].includes(whiteSpace)) return data
+    return data.replace(
+      whiteSpace === 'pre-line' ? /[ \t\f]+/g : /[ \t\n\r\f]+/g,
+      ' ',
+    )
+  }
+  // The rendered text of a shadow root, which has no `innerText` of its own: its children's in order, as one text, so a value split across neighbouring nodes is found as in a document. A text node that is the root's own counts while it has a box and the host's `visibility` does not hide it, with its white space as the host shows it.
   const renderedTextOfShadowRoot = (root: ShadowRoot): string => {
     const view = root.ownerDocument.defaultView
     if (view === null) return ''
-    const hostShowsText =
-      view.getComputedStyle(root.host).visibility === 'visible'
+    const hostStyle = view.getComputedStyle(root.host)
+    const hostShowsText = hostStyle.visibility === 'visible'
     let text = ''
     for (const child of Array.from(root.childNodes)) {
       if (child.nodeType === 1)
@@ -270,7 +280,7 @@ function installSecretFrameObserver(
         hostShowsText &&
         textHasBox(child as Text)
       )
-        text += (child as Text).data
+        text += shownText((child as Text).data, hostStyle.whiteSpace)
     }
     return text
   }
@@ -330,7 +340,15 @@ function installSecretFrameObserver(
     let heldUnrendered = false
     for (const root of visibleRoots()) {
       const rendered = occurrencesInRoot(root, value)
-      if (countIn(heldTextOf(root), value) > rendered) heldUnrendered = true
+      const held = heldTextOf(root)
+      // Text off the screen is matched as it is written and as it would show with its runs of white space collapsed: which of the two a later style gives it is not known yet.
+      if (
+        Math.max(
+          countIn(held, value),
+          countIn(shownText(held, 'normal'), value),
+        ) > rendered
+      )
+        heldUnrendered = true
       drawn += rendered + attributeOccurrencesInRoot(root, value)
     }
     return { drawn, heldUnrendered }
@@ -642,6 +660,7 @@ function installSecretFrameObserver(
   })
   return { ok: true, origin: performance.timeOrigin }
 }
+/* c8 ignore stop */
 
 /**
  * The page expression that installs one {@link installSecretFrameObserver} with the gate's constants.
