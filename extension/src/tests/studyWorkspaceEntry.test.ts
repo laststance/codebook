@@ -3547,6 +3547,8 @@ test('live entry measures the layout only after the editor closed the retired St
 test('a live entry in Cursor stays confirmed when the editor rebuilds the source group as its placeholder source tab closes', async () => {
   // Arrange: Cursor: the Agent chat is a tab of its own editor part, and every tab that opens, closes or comes to the front gives all editor groups new objects. The reader shows the confirmed Study layout.
   const harness = await workspaceHarness()
+  // The test enters the run with its own refresh: a tick of the reader's timer while the run prepares would enter the run first, and the test's own refresh would answer while the layout is still being arranged.
+  readerSeams(harness).stopOwnTimer()
   try {
     harness.useNativeLayout({ orientation: 0, groups: [{ size: 980 }] })
     const chat = harness.addSeparateEditorPart()
