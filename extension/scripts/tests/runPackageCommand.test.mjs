@@ -53,6 +53,7 @@ async function commandFixture(
   scenario,
   cleanupTimeoutMs = 5000,
   writerOwnsGroup = false,
+  processTableReadTimeoutMs = undefined,
 ) {
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']
   const originalListeners = Object.fromEntries(
@@ -104,7 +105,16 @@ async function commandFixture(
       (_, declaration) => `${declaration}${cleanupTimeoutMs};`,
     )
   assert.match(constants, /PACKAGE_COMMAND_TIMEOUT_MS = 5000;/)
-  await writeFile(join(directory, 'utils/packageConstants.mjs'), constants)
+  await writeFile(
+    join(directory, 'utils/packageConstants.mjs'),
+    // A test of a read that never answers gives the read its own short limit.
+    processTableReadTimeoutMs === undefined
+      ? constants
+      : constants.replace(
+          /(export const PACKAGE_PROCESS_TABLE_READ_TIMEOUT_MS = )[\d_]+;?/,
+          (_, declaration) => `${declaration}${processTableReadTimeoutMs};`,
+        ),
+  )
   await writeFile(
     join(directory, 'package.json'),
     JSON.stringify({
@@ -685,6 +695,57 @@ fi
     }
     // Assert
     assert.equal(failure?.code, 'ETIMEDOUT')
+    for (const name of ['lifecycle.json', 'writer.json']) {
+      const { pid } = JSON.parse(
+        await readFile(join(fixture.directory, name), 'utf8'),
+      )
+      await assertRetiredProcess(pid)
+    }
+  },
+)
+
+// Value: protects=a read of the process table that never answers does not hold the package command: the read is ended at its limit, the groups the command knows are still signalled, and the command rejects with its own failure; fails_when=the read has no limit, so a `ps` that hangs when the command stops keeps the command from returning and its known descendants running; why_new=every other test's `ps` answers; seam=a `ps` first on the search path that answers no listing once the command's own listing held the writer, and a read limit of 1 s in the fixture's copy of the constants; no_claim=how long the real limit of 10 s is right for
+test(
+  'a package build that failed still returns and retires its known descendants when the reads of the process table stop answering',
+  { timeout: 40_000 },
+  async (context) => {
+    // Arrange: the fixture's parent exits with 2 once a listing held the writer; from that listing on no listing answers.
+    const fixture = await commandFixture(context, 'exit', 5000, false, 1000)
+    const listingPs = execFileSync('sh', ['-c', 'command -v ps'], {
+      encoding: 'utf8',
+    }).trim()
+    const silentDirectory = join(fixture.directory, 'silent-listing')
+    await mkdir(silentDirectory)
+    await writeFile(
+      join(silentDirectory, 'ps'),
+      `#!/bin/sh
+if [ "$*" = "-axo pid=,ppid=,pgid=,stat=" ] && [ -e "${fixture.directory}/writer-listed" ]; then
+  exec sleep 30
+else
+  exec "${listingPs}" "$@"
+fi
+`,
+      { mode: 0o755 },
+    )
+    const searchPath = process.env.PATH
+    process.env.PATH = `${silentDirectory}:${searchPath}`
+    // Act
+    const startedAt = Date.now()
+    let failure
+    try {
+      await fixture.runPackageCommand('pnpm', ['build'], fixture.directory)
+    } catch (error) {
+      failure = error
+    } finally {
+      process.env.PATH = searchPath
+    }
+    const returnedWithinMs = Date.now() - startedAt
+    // Assert: the command's own failure, well before a hanging read would have let it go, and no descendant left running.
+    assert.equal(failure?.code, 2)
+    assert.ok(
+      returnedWithinMs < 20_000,
+      `the command returned after ${returnedWithinMs} ms`,
+    )
     for (const name of ['lifecycle.json', 'writer.json']) {
       const { pid } = JSON.parse(
         await readFile(join(fixture.directory, name), 'utf8'),

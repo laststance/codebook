@@ -12,6 +12,8 @@ export const PACKAGE_COMMAND_TIMEOUT_MS = 180_000
 export const PACKAGE_COMMAND_OUTPUT_BYTES = 8 * 1024 * 1024
 export const PACKAGE_COMMAND_EXIT_TIMEOUT_MS = 5_000
 export const PACKAGE_COMMAND_EXIT_POLL_MS = 25
+/** How long one read of the process table (`ps`) may take before it is ended: a listing answers in milliseconds, and one that never answers must not hold the package command's cleanup. */
+export const PACKAGE_PROCESS_TABLE_READ_TIMEOUT_MS = 10_000
 /** How many paths one clause of the sentence of a checkout that changed during a package build names before "and N more" ({@link assertStableCheckout}). */
 export const CHECKOUT_CHANGE_SHOWN_PATH_LIMIT = 5
 /** How many characters of one path that sentence quotes; a repository chooses its file names, so a longer one is cut. */

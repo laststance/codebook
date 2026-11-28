@@ -7,6 +7,7 @@ import {
   PACKAGE_COMMAND_TIMEOUT_MS,
   PACKAGE_COMMAND_EXIT_TIMEOUT_MS,
   PACKAGE_COMMAND_EXIT_POLL_MS,
+  PACKAGE_PROCESS_TABLE_READ_TIMEOUT_MS,
   PROCESS_ID_MAX,
   SIGNALLED_PROCESS_GROUP_ID_MIN,
 } from './packageConstants.mjs'
@@ -36,7 +37,12 @@ async function inspectOwnedGroups(leaderPid, ownedPids) {
   const { stdout } = await execFileAsync(
     'ps',
     ['-axo', 'pid=,ppid=,pgid=,stat='],
-    { maxBuffer: 4 * 1024 * 1024 },
+    {
+      maxBuffer: 4 * 1024 * 1024,
+      // A read that never answers is ended and fails: the command then signals the groups it knows and reports that it could not read the table.
+      timeout: PACKAGE_PROCESS_TABLE_READ_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
+    },
   )
   const entries = stdout
     .trim()
