@@ -71,13 +71,16 @@ function trackPackageGroups(leaderPid) {
   let pending = Promise.resolve()
   let stopped = false
   let inspectionFailure
-  const sample = async () => {
-    if (stopped) return
+  // Reads the process table once and keeps the group of every process reached from the leader.
+  const inspect = async () => {
     const entries = await inspectOwnedGroups(leaderPid, ownedPids)
     // Only an id that names a group is kept: the stop step signals every kept group.
     for (const entry of entries)
       if (ownedPids.has(entry.pid) && isSignalledGroupId(entry.groupPid))
         groups.add(entry.groupPid)
+  }
+  const sample = async () => {
+    if (!stopped) await inspect()
   }
   const recordFailure = (error) => {
     inspectionFailure ??= error
@@ -90,10 +93,44 @@ function trackPackageGroups(leaderPid) {
     async stop() {
       stopped = true
       clearInterval(timer)
+      // The read under way may have begun before the newest descendants existed: on a loaded machine one read takes longer than a lifecycle script needs to start a process group of its own. One more read begins now, so every descendant still reached from the leader is known before the groups are signalled.
+      const lastRead = inspect().catch(recordFailure)
       await pending
+      await lastRead
       return { groups, inspectionFailure }
     },
   }
+}
+
+/**
+ * Sends SIGKILL to a whole process group; called by {@link runPackageCommand} for every group its command reached.
+ * A group that is gone answers ESRCH. A group that holds only processes that can no longer be signalled answers EPERM: on macOS a group whose processes have all ended and wait to be reaped (zombies) does. Neither is a failure here: the wait that follows reads the process table and tells whether a process of the group still runs.
+ * @param group - The process group id.
+ * @throws Any other error of the signal.
+ * @example
+ * killGroup(48213)
+ */
+function killGroup(group) {
+  try {
+    process.kill(-group, 'SIGKILL')
+  } catch (error) {
+    if (error.code !== 'ESRCH' && error.code !== 'EPERM') throw error
+  }
+}
+
+/**
+ * Reads the process table once and says whether a process group still holds a process that runs; called by {@link runPackageCommand} while it waits for the groups it signalled.
+ * A process that has ended and only waits to be reaped (a zombie) does not count: it runs nothing and holds no file open.
+ * @param group - The process group id.
+ * @returns `true` while a process of the group that is no zombie is listed.
+ * @example
+ * await groupStillRuns(48213) // => false once only zombies are left
+ */
+async function groupStillRuns(group) {
+  const entries = await inspectOwnedGroups(group, new Set())
+  return entries.some(
+    (entry) => entry.groupPid === group && !entry.state.startsWith('Z'),
+  )
 }
 
 /** Runs literal package tools and retires their owned POSIX process group before the pipeline resumes. @example await runPackageCommand('pnpm', ['build'], extensionRoot) */
@@ -194,26 +231,17 @@ export async function runPackageCommand(executable, arguments_, cwd) {
       }
       if (child.pid) {
         // A failed pnpm leader can leave compilers writing; stop its separate group before returning either outcome.
-        for (const group of groups) {
-          if (group === child.pid) continue
-          try {
-            process.kill(-group, 'SIGKILL')
-          } catch (error) {
-            if (error.code !== 'ESRCH') throw error
-          }
-        }
-        try {
-          process.kill(-child.pid, 'SIGKILL')
-        } catch (error) {
-          if (error.code !== 'ESRCH') throw error
-        }
+        for (const group of groups) if (group !== child.pid) killGroup(group)
+        killGroup(child.pid)
         const cleanupDeadline = Date.now() + PACKAGE_COMMAND_EXIT_TIMEOUT_MS
         for (;;) {
           try {
             process.kill(-child.pid, 0)
           } catch (error) {
             if (error.code === 'ESRCH') break
-            throw error
+            if (error.code !== 'EPERM') throw error
+            // EPERM: the group holds only processes that cannot be signalled, which on macOS are zombies. The process table tells whether one of them still runs.
+            if (!(await groupStillRuns(child.pid))) break
           }
           if (Date.now() >= cleanupDeadline)
             throw new Error(
@@ -225,14 +253,7 @@ export async function runPackageCommand(executable, arguments_, cwd) {
           if (group === child.pid) continue
           const groupDeadline = Date.now() + PACKAGE_COMMAND_EXIT_TIMEOUT_MS
           for (;;) {
-            const entries = await inspectOwnedGroups(child.pid, new Set())
-            if (
-              !entries.some(
-                (entry) =>
-                  entry.groupPid === group && !entry.state.startsWith('Z'),
-              )
-            )
-              break
+            if (!(await groupStillRuns(group))) break
             if (Date.now() >= groupDeadline)
               throw new Error(
                 'Package descendant process group did not exit before cleanup deadline.',

@@ -48,13 +48,21 @@ async function assertRetiredProcess(pid) {
 }
 
 /** Isolates real lifecycle descendants with a shorter test-only deadline while preserving the runner and output limit. @example const fixture = await commandFixture(context, 'overflow') */
-async function commandFixture(context, scenario, cleanupTimeoutMs = 5000) {
+async function commandFixture(
+  context,
+  scenario,
+  cleanupTimeoutMs = 5000,
+  writerOwnsGroup = false,
+) {
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']
   const originalListeners = Object.fromEntries(
     signals.map((signal) => [signal, process.listeners(signal)]),
   )
   const directory = await mkdtemp(join(tmpdir(), 'codebook-command-'))
+  const searchPath = process.env.PATH
   context.after(async () => {
+    // The search path leaves the fixture's `ps` before the fixture's folder goes.
+    process.env.PATH = searchPath
     // A red-before run can leave the recorded fixture writer alive; never clean up by process name.
     for (const name of ['lifecycle.json', 'writer.json']) {
       const record = await readFile(join(directory, name), 'utf8').catch(
@@ -123,14 +131,40 @@ process.send('ready');
         : scenario === 'success'
           ? "child.send('finish');process.stdout.write('fixture finished\\n');"
           : 'setInterval(()=>{},100);'
+  // The parent acts only once a listing of the process table that the package command asked for held the writer. From then on the command knows the writer and its process group, so no scenario depends on a read of the table coming in the few milliseconds between the writer's start and the parent's end, which a loaded machine does not grant.
   await writeFile(
     join(directory, 'parent.mjs'),
-    `import{spawn}from'node:child_process';import{writeFileSync}from'node:fs';
+    `import{spawn}from'node:child_process';import{existsSync,writeFileSync}from'node:fs';
 writeFileSync('lifecycle.json',JSON.stringify({pid:process.pid}));
-const child=spawn(process.execPath,['writer.mjs'],{stdio:['ignore','inherit','inherit','ipc']});
-child.once('message',()=>{${action}});
+const child=spawn(process.execPath,['writer.mjs'],{stdio:['ignore','inherit','inherit','ipc'],detached:${writerOwnsGroup}});
+child.once('message',()=>{const listed=setInterval(()=>{if(!existsSync('writer-listed'))return;clearInterval(listed);${action}},10);});
 `,
   )
+  // A `ps` first on the search path: it answers as the real one does and leaves `writer-listed` once a listing the command asked for holds the writer.
+  const realPs = execFileSync('sh', ['-c', 'command -v ps'], {
+    encoding: 'utf8',
+  }).trim()
+  const listingDirectory = join(directory, 'listing-ps')
+  await mkdir(listingDirectory)
+  await writeFile(
+    join(listingDirectory, 'ps'),
+    `#!/bin/sh
+if [ "$*" = "-axo pid=,ppid=,pgid=,stat=" ]; then
+  listing=$("${realPs}" "$@") || exit $?
+  printf '%s\\n' "$listing"
+  if [ -s "${directory}/writer.json" ] && [ ! -e "${directory}/writer-listed" ]; then
+    writer=$(tr -cd '0-9' < "${directory}/writer.json")
+    if printf '%s\\n' "$listing" | awk -v writer="$writer" '$1 == writer { listed = 1 } END { exit !listed }'; then
+      : > "${directory}/writer-listed"
+    fi
+  fi
+else
+  exec "${realPs}" "$@"
+fi
+`,
+    { mode: 0o755 },
+  )
+  process.env.PATH = `${listingDirectory}:${searchPath}`
   const { runPackageCommand } = await import(
     pathToFileURL(join(directory, 'utils/runPackageCommand.mjs')).href
   )
@@ -142,6 +176,7 @@ for (const [scenario, expectedCode] of [
   ['exit', 2],
   ['timeout', 'ETIMEDOUT'],
 ]) {
+  // no_claim=a descendant whose parents ended before any read of the process table listed it: the command cannot know it (the fixture's parent waits for that listing)
   test(`a package build failing through ${scenario} retires inherited-output descendants before rejecting`, async (context) => {
     // Arrange
     const fixture = await commandFixture(context, scenario)
@@ -394,17 +429,18 @@ catch(error) { writeFileSync('interrupt-result.json',JSON.stringify({code:error.
     }
     await exited
   })
+  // The writer's record is whole once it ends with its brace: the file exists, empty, a moment before its text is written, and a signal in that moment would end the writer with an empty record.
   let ready = false
-  for (let attempt = 0; attempt < 200; attempt++) {
-    ready = await readFile(join(fixture.directory, 'writer.json')).then(
-      () => true,
+  const readyDeadline = Date.now() + 10_000
+  while (!ready && Date.now() < readyDeadline) {
+    ready = await readFile(join(fixture.directory, 'writer.json'), 'utf8').then(
+      (record) => record.endsWith('}'),
       (error) => {
         if (error.code === 'ENOENT') return false
         throw error
       },
     )
-    if (ready) break
-    await delay(10)
+    if (!ready) await delay(10)
   }
   assert.equal(
     ready,
@@ -547,8 +583,9 @@ test('an interruption during cleanup retains its identity when the successful co
   const killMock = context.mock.method(process, 'kill', (pid, signal) => {
     if (pid < 0 && signal === 0) {
       process.emit('SIGHUP')
-      throw Object.assign(new Error('Injected cleanup probe denial'), {
-        code: 'EPERM',
+      // An answer the command cannot read. EPERM is none: a group of ended processes answers it, and the command then asks the process table (the test of that answer is below).
+      throw Object.assign(new Error('Injected cleanup probe failure'), {
+        code: 'EIO',
       })
     }
     return sendSignal(pid, signal)
@@ -567,10 +604,94 @@ test('an interruption during cleanup retains its identity when the successful co
   assert.equal(failure.code, 'ABORT_ERR')
   assert.equal(failure.signal, 'SIGHUP')
   assert.equal(failure.errors[0].code, 'ABORT_ERR')
-  assert.equal(failure.errors[1].code, 'EPERM')
+  assert.equal(failure.errors[1].code, 'EIO')
   assert.match(failure.stdout, /fixture finished\n/)
   assert.deepEqual(process.listeners('SIGHUP'), existingListeners)
 })
+
+// Value: protects=a package command that succeeded returns its result when its process groups hold only processes that have ended and wait to be reaped: macOS answers EPERM for a signal to such a group; fails_when=that answer counts as a failed cleanup, so on a loaded machine, where ended processes stay unreaped for longer, a build that succeeded is reported as failed with "kill EPERM"; why_new=96 runs of this file at 24 at once (Cycle 0154) showed it, and no test made the signal answer EPERM; seam=process.kill answers every signal to a group with EPERM, as macOS does once only zombies are left, while the command's real processes have ended; no_claim=a group that answers EPERM while one of its processes still runs (the wait that follows reports it at its deadline)
+test('a package build that succeeded returns its result when its process groups answer EPERM because only ended processes are left', async (context) => {
+  // Arrange
+  const fixture = await commandFixture(context, 'success')
+  const sendSignal = process.kill.bind(process)
+  const killMock = context.mock.method(process, 'kill', (pid, signal) => {
+    if (pid < 0)
+      throw Object.assign(new Error('kill EPERM'), {
+        code: 'EPERM',
+        syscall: 'kill',
+      })
+    return sendSignal(pid, signal)
+  })
+  // Act
+  let outcome = 'returned',
+    result
+  try {
+    result = await fixture.runPackageCommand(
+      'pnpm',
+      ['build'],
+      fixture.directory,
+    )
+  } catch (error) {
+    outcome = `${error.name}: ${error.message}`
+    result = error
+  } finally {
+    killMock.mock.restore()
+  }
+  // Assert
+  assert.equal(outcome, 'returned')
+  assert.match(result.stdout, /fixture finished\n/)
+  const { pid } = JSON.parse(
+    await readFile(join(fixture.directory, 'writer.json'), 'utf8'),
+  )
+  await assertRetiredProcess(pid)
+})
+
+// Value: protects=a descendant in a process group of its own that started while a slow read of the process table was under way is retired before the command rejects; fails_when=the command signals only the groups that the read under way saw, so on a loaded machine a group started after that read began keeps running after the build was given up (the interrupt tests of this file failed so in 3 of 96 runs at 24 at once, Cycle 0154); why_new=the scenarios above read the table in a few milliseconds, and pnpm ends its lifecycle script's own group when it ends, which hides a group the command missed; seam=a `ps` first on the search path whose first listing answers after the command's time limit with the table as it was at its start, and a writer that the fixture's parent starts in a process group of its own, which pnpm does not end; no_claim=a descendant whose parents ended before any read listed it
+test(
+  'a package build that exceeds its time limit retires a descendant in its own process group that started while a slow read of the process table was under way',
+  { timeout: 30_000 },
+  async (context) => {
+    // Arrange: the first listing the command asks for answers after 6 s, later than the fixture's limit of 5 s, with the table as it was before the build started anything.
+    const fixture = await commandFixture(context, 'timeout', 5000, true)
+    const listingPs = execFileSync('sh', ['-c', 'command -v ps'], {
+      encoding: 'utf8',
+    }).trim()
+    const slowDirectory = join(fixture.directory, 'slow-first-listing')
+    await mkdir(slowDirectory)
+    await writeFile(
+      join(slowDirectory, 'ps'),
+      `#!/bin/sh
+if [ "$*" = "-axo pid=,ppid=,pgid=,stat=" ] && mkdir "${slowDirectory}/first" 2>/dev/null; then
+  listing=$("${listingPs}" "$@")
+  sleep 6
+  printf '%s\\n' "$listing"
+else
+  exec "${listingPs}" "$@"
+fi
+`,
+      { mode: 0o755 },
+    )
+    const searchPath = process.env.PATH
+    process.env.PATH = `${slowDirectory}:${searchPath}`
+    // Act
+    let failure
+    try {
+      await fixture.runPackageCommand('pnpm', ['build'], fixture.directory)
+    } catch (error) {
+      failure = error
+    } finally {
+      process.env.PATH = searchPath
+    }
+    // Assert
+    assert.equal(failure?.code, 'ETIMEDOUT')
+    for (const name of ['lifecycle.json', 'writer.json']) {
+      const { pid } = JSON.parse(
+        await readFile(join(fixture.directory, name), 'utf8'),
+      )
+      await assertRetiredProcess(pid)
+    }
+  },
+)
 
 for (const [signals, expectedSignal] of [
   [['SIGHUP'], 'SIGHUP'],
