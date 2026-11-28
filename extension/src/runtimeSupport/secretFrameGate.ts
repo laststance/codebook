@@ -238,32 +238,49 @@ function installSecretFrameObserver(
   }
   const countIn = (text: string, value: string): number =>
     text.split(value).length - 1
-  // Whether a text node that is a shadow root's own child is rendered: it has a box (none under `display: none`) and `visibility` does not hide it. It takes both from the root's host.
-  const ownTextRendered = (text: Text, host: Element): boolean => {
-    const range = host.ownerDocument.createRange()
+  // Whether a text node has a box: one under `display: none` has none.
+  const textHasBox = (text: Text): boolean => {
+    const range = text.ownerDocument.createRange()
     range.selectNodeContents(text)
-    return (
-      range.getClientRects().length > 0 &&
-      host.ownerDocument.defaultView?.getComputedStyle(host).visibility ===
-        'visible'
-    )
+    return range.getClientRects().length > 0
   }
-  // `innerText` is the rendered text (script, style and hidden elements are left out). A shadow root has none of its own: its element children's are read, and a text node that is the root's own child counts while it is rendered.
-  const occurrencesInRoot = (root: ParentNode, value: string): number => {
-    if ((root as Node).nodeType === 9)
-      return countIn((root as Document).body?.innerText ?? '', value)
-    return Array.from((root as Node).childNodes).reduce((total, child) => {
+  // The rendered text of one element child of a shadow root, as it joins its neighbours'. A child with no box shows nothing (its own `innerText` would answer its whole text content); `display: contents` gives a child's children their boxes. A child laid out in the line is joined as it is; a block starts and ends a line, and a `br` breaks one.
+  const renderedTextOfChild = (child: Element, view: Window): string => {
+    if (child.tagName === 'BR') return '\n'
+    const display = view.getComputedStyle(child).display
+    if (display !== 'contents' && child.getClientRects().length === 0) return ''
+    const rendered = (child as HTMLElement).innerText ?? ''
+    return display.startsWith('inline') || display === 'contents'
+      ? rendered
+      : `\n${rendered}\n`
+  }
+  // The rendered text of a shadow root, which has no `innerText` of its own: its children's in order, as one text, so a value split across neighbouring nodes is found as in a document. A text node that is the root's own counts while it has a box and the host's `visibility` does not hide it.
+  const renderedTextOfShadowRoot = (root: ShadowRoot): string => {
+    const view = root.ownerDocument.defaultView
+    if (view === null) return ''
+    const hostShowsText =
+      view.getComputedStyle(root.host).visibility === 'visible'
+    let text = ''
+    for (const child of Array.from(root.childNodes)) {
       if (child.nodeType === 1)
-        return total + countIn((child as HTMLElement).innerText ?? '', value)
-      if (child.nodeType !== 3) return total
-      // Only a text node that holds the value is measured.
-      const held = countIn((child as Text).data, value)
-      return held > 0 &&
-        ownTextRendered(child as Text, (root as ShadowRoot).host)
-        ? total + held
-        : total
-    }, 0)
+        text += renderedTextOfChild(child as Element, view)
+      else if (
+        child.nodeType === 3 &&
+        hostShowsText &&
+        textHasBox(child as Text)
+      )
+        text += (child as Text).data
+    }
+    return text
   }
+  // `innerText` is the rendered text (script, style and hidden elements are left out).
+  const occurrencesInRoot = (root: ParentNode, value: string): number =>
+    countIn(
+      (root as Node).nodeType === 9
+        ? ((root as Document).body?.innerText ?? '')
+        : renderedTextOfShadowRoot(root as ShadowRoot),
+      value,
+    )
   // The text a root holds, rendered or not: a document's body, or everything inside a shadow root.
   const heldTextOf = (root: ParentNode): string =>
     ((root as Node).nodeType === 9
@@ -580,10 +597,12 @@ function installSecretFrameObserver(
   // An error of the page that ends a read early leaves that moment unread. Nothing then vouches for the time since the last full check that saw the page safe, so that time is unsafe, as when a verification gets no answer.
   const check = (requestedFull = true): void => {
     if (requestedFull) fullCheckOwed = true
+    // A read that fails in its last part has already moved the time of the last safe full check: what counts is the last one that came to its end.
+    const lastCompletedClearMs = state.clearSinceMs
     try {
       readPage()
     } catch (error) {
-      openUnsafe('observer-unanswered', state.clearSinceMs)
+      openUnsafe('observer-unanswered', lastCompletedClearMs)
       throw error
     }
   }

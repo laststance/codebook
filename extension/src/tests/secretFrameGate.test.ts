@@ -815,6 +815,37 @@ test('a secret set as the text of an open shadow root itself drops frames and fa
   assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
 })
 
+// Value: protects=a full check that fails in its last part, after it read the text and the controls, still makes the whole time since the last full check that came to its end unsafe; fails_when=the failed check has already moved the time of the last safe full check to itself, so the images captured between the last completed check and the failed one are stored although nothing vouches for the part that failed (a frame of another origin drawn in that time); why_new=the tests above fail a check before it has read the text; seam=none; no_claim=a page whose calls fail every time
+test('a full check that an error of the page ends in its last part withholds the images captured since the last full check that came to its end', async (context) => {
+  // Arrange: a frame the observer cannot read, kept off the screen, so the last part of every check asks whether it is drawn.
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load(
+    '<input id="pw" type="password"><iframe id="frame" sandbox srcdoc="<p>other</p>" style="display: none"></iframe>',
+  )
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'typed-secret')
+  await delay(CLEAR_OF_MARGIN_MS)
+  const safeVerdict = await gate.admitFrame(Date.now())
+  await delay(CLEAR_OF_MARGIN_MS)
+  const capturedAfterTheSafeCheck = Date.now()
+  await delay(CLEAR_OF_MARGIN_MS)
+  // Act: the frame's box cannot be read once, and a full check runs in the same task: it reads the text and the controls, then fails where it asks whether the frame is drawn.
+  const failedCheck = await page.evaluate(
+    `(() => { const frame = document.getElementById('frame'); frame.getBoundingClientRect = () => { delete frame.getBoundingClientRect; throw new Error('the page failed this call') }; try { window[${JSON.stringify(`${SECRET_FRAME_OBSERVER_GLOBAL}1`)}].query(); return 'answered' } catch (error) { return error.message } })()`,
+  )
+  const verdict = await gate.admitFrame(capturedAfterTheSafeCheck)
+  // Assert
+  assert.deepEqual(
+    [safeVerdict, failedCheck, verdict, failures],
+    ['pass', 'the page failed this call', 'drop', ['observer-unanswered']],
+  )
+})
+
 // Value: protects=a secret shown as text in a new shadow root for one paint is withheld although the one check that could read it failed with an error of the page: the failed check makes its time unsafe and the run ends; fails_when=a check that an error ends early leaves no record, so text shown at that paint and removed before the next check is never withheld; why_new=the test above fails a check while the page shows nothing; seam=none; no_claim=a page whose text reads fail on every call
 test('a secret shown as text in a new shadow root for one paint is withheld although the only read of it failed with an error of the page', async (context) => {
   // Arrange
@@ -976,6 +1007,109 @@ test('a text control holding the value that the removal of a style rule brings o
   assert.deepEqual(
     [whileOffScreen, during, failures],
     ['pass', 'drop', ['control-replaced']],
+  )
+})
+
+for (const [split, expectedVerdict, expectedFailures, build] of [
+  [
+    "two text nodes that are the root's own",
+    'drop',
+    ['value-copied-to-text'],
+    "root.append('you typed typed-', 'secret')",
+  ],
+  [
+    'two inline elements side by side',
+    'drop',
+    ['value-copied-to-text'],
+    "root.innerHTML = '<span>you typed typed-</span><span>secret</span>'",
+  ],
+  [
+    'a text node and the inline element after it',
+    'drop',
+    ['value-copied-to-text'],
+    "root.append('you typed typed-', Object.assign(document.createElement('b'), { textContent: 'secret' }))",
+  ],
+] as const)
+  // Value: protects=a secret that a shadow root shows in one line although it is split across the root's own children (two text nodes, two inline elements, a text node and an element) counts as a copy, as it does in a document; fails_when=each child of a shadow root is matched on its own, so a value split across neighbours is on screen for the whole run unseen; why_new=the shadow-root text tests put the whole value into one node; seam=none; no_claim=closed shadow roots
+  test(`a secret split across ${split} of an open shadow root drops frames and fails the run`, async (context) => {
+    // Arrange
+    const page = await launchRealHeadlessPage(context)
+    if (!page) return
+    await page.load('<input id="pw" type="password"><div id="host"></div>')
+    const failures: SecretFrameFailureReason[] = []
+    const gate = new SecretFrameGate({
+      evaluate: (expression) => page.evaluate(expression),
+      onFailure: (reason) => void failures.push(reason),
+    })
+    await gate.arm('#pw', 'typed-secret')
+    // Act
+    await page.evaluate(
+      `(() => { const root = document.getElementById('host').attachShadow({ mode: 'open' }); ${build} })()`,
+    )
+    await paints(page)
+    await settle(page)
+    const verdict = await gate.admitFrame(Date.now() - 20)
+    // Assert
+    assert.deepEqual([verdict, failures], [expectedVerdict, expectedFailures])
+  })
+
+// Value: protects=two blocks of a shadow root that are drawn on two lines are two texts: a value whose halves end one block and start the next is no copy, as in a document; fails_when=the children of a shadow root are joined with nothing between them, so text on two lines that happens to form the value ends the run; why_new=the split tests above use children that share a line; seam=none; no_claim=a value that the page draws on one line
+test('text that ends one block of an open shadow root and starts the next is no copy of the secret: frames keep passing', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'typed-secret')
+  // Act
+  await page.evaluate(
+    "(document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<div>you typed typed-</div><div>secret</div><p>typed-</p>secret', 1)",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['pass', []])
+})
+
+// Value: protects=an element of a shadow root that a style rule of that root keeps off the screen shows nothing: frames keep passing while it holds the value, and the removal of the rule, which raises no mutation, makes the time unsafe; fails_when=the text of a child with no box counts (an element's own innerText answers its whole text content when the element is not rendered), so text nobody could see ends the run; why_new=the hidden-host test hides the root's own text node, not an element inside the root; seam=none; no_claim=an element hidden by opacity or behind another element, whose text still counts
+test('text in an element of a shadow root that a style rule of the root keeps off the screen keeps frames passing until the rule goes', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'typed-secret')
+  await page.evaluate(
+    "(document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<style>p { display: none }</style><p>you typed typed-secret</p>', 1)",
+  )
+  await paints(page)
+  await settle(page)
+  const whileOffScreen = await gate.admitFrame(Date.now() - 20)
+  const failuresWhileOffScreen = [...failures]
+  await delay(CLEAR_OF_MARGIN_MS)
+  // Act: the rule goes, which raises no mutation.
+  await page.evaluate(
+    "(document.getElementById('host').shadowRoot.querySelector('style').sheet.deleteRule(0), 1)",
+  )
+  await paints(page)
+  await delay(CLEAR_OF_MARGIN_MS)
+  const capturedWhileShown = Date.now()
+  // gstack-timing-ok: the pause is the scenario, not a wait for something: the image's capture time has to lie more than the margin before the check that judges it, and a longer pause on a loaded machine keeps that true.
+  await delay(CLEAR_OF_MARGIN_MS)
+  const during = await gate.admitFrame(capturedWhileShown)
+  // Assert
+  assert.deepEqual(
+    [whileOffScreen, failuresWhileOffScreen, during, failures],
+    ['pass', [], 'drop', ['value-copied-to-text']],
   )
 })
 
