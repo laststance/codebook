@@ -247,15 +247,23 @@ test('a stress run counts a repeated test name once per run and names a run ende
   ])
 })
 
-// protects=a test that never ends is found: its run is ended at the time limit with every process it started, the report names the limit and the command exits 1 instead of waiting forever; fails_when=a hung run holds its slot for good and no report is printed; no_claim=which test of the file hung
+// protects=a test that never ends is found: its run is ended at the time limit with every process it started, the report names the limit and the command exits 1 instead of waiting forever; fails_when=a hung run holds its slot for good and no report is printed, or the report is printed while the hung test's process runs on; no_claim=which test of the file hung
 test('the stress command ends a run that hangs at its time limit and reports it', async (context) => {
   // Arrange
   const directory = await createTestFolder(context, {
-    'hangs.test.mjs': `import { test } from 'node:test'
+    'hangs.test.mjs': `import { writeFileSync } from 'node:fs'
+import { test } from 'node:test'
 test('the behaviour that never answers', () => new Promise(() => {
+  writeFileSync('hang.pid', String(process.pid))
   setInterval(() => {}, 1_000)
 }))
 `,
+  })
+  let hangPid
+  // The hanging test process was started by this test: end it if the command left it running.
+  context.after(() => {
+    if (hangPid !== undefined && processRuns(hangPid))
+      process.kill(hangPid, 'SIGKILL')
   })
 
   // Act
@@ -267,6 +275,14 @@ test('the behaviour that never answers', () => new Promise(() => {
     'hangs.test.mjs',
   ])
 
+  // The file exists once the hanging test ran, so the limit ended a run that had started.
+  hangPid = Number(await readFile(join(directory, 'hang.pid'), 'utf8'))
+  // The end is asynchronous at the kernel: give the process a bounded time to disappear.
+  const until = Date.now() + 5_000
+  while (processRuns(hangPid) && Date.now() < until)
+    // gstack-timing-ok: a poll interval of a condition loop bounded by `until`; the assertion below fails when the process never ends
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
   // Assert
   assert.deepEqual(result, {
     code: 1,
@@ -274,6 +290,7 @@ test('the behaviour that never answers', () => new Promise(() => {
       'hangs.test.mjs: 1 runs, 1 failed\n  ✖ (time limit): 1 of 1\nSTRESS: files=1 runs=1 failed_runs=1\n',
     stderr: '',
   })
+  assert.equal(processRuns(hangPid), false)
 })
 
 // protects=the kept outputs of two test files that share a base name: each failed run has its own log, told apart by the file's place on the command line; fails_when=the second file's output overwrites the first's; no_claim=none beyond protects
@@ -421,6 +438,62 @@ test('the stress command reports a run in which no test matches --name as failed
     code: 1,
     stdout:
       'steady.test.mjs: 1 runs, 1 failed\n  ✖ (no test matches --name): 1 of 1\nSTRESS: files=1 runs=1 failed_runs=1\n',
+    stderr: '',
+  })
+})
+
+// Value: protects=a --name pattern that matches no test is reported as a failed run also when the test file itself prints a line that looks like a passed test; fails_when=such a line is counted as a second test result, so a pattern with a typo reads as a clean stress run in which no test ran; why_new=every other no-match test uses a file that prints nothing; seam=none (a real child process); no_claim=a file whose one matching test is named exactly like the file's path
+test('the stress command reports a run in which no test matches --name as failed although the test file prints a line like a passed test', async (context) => {
+  // Arrange
+  const directory = await createTestFolder(context, {
+    'prints.test.mjs': `import { test } from 'node:test'
+console.log('✔ fixture ready')
+test('saves the study', () => {})
+`,
+  })
+
+  // Act
+  const result = runStress(directory, [
+    '--runs',
+    '1',
+    '--name',
+    'a behaviour no test has',
+    'prints.test.mjs',
+  ])
+
+  // Assert
+  assert.deepEqual(result, {
+    code: 1,
+    stdout:
+      'prints.test.mjs: 1 runs, 1 failed\n  ✖ (no test matches --name): 1 of 1\nSTRESS: files=1 runs=1 failed_runs=1\n',
+    stderr: '',
+  })
+})
+
+// Value: protects=a --name pattern that matches a test is a clean run also when the test file itself prints a line that looks like a passed test; fails_when=the no-match check takes the printed line or the matching test for the file's own entry and reports a failure; why_new=the other matching test uses a file that prints nothing; seam=none (a real child process); no_claim=none beyond protects
+test('the stress command exits 0 when --name matches a test of a file that prints a line like a passed test', async (context) => {
+  // Arrange
+  const directory = await createTestFolder(context, {
+    'prints.test.mjs': `import { test } from 'node:test'
+console.log('✔ fixture ready')
+test('saves the study', () => {})
+`,
+  })
+
+  // Act
+  const result = runStress(directory, [
+    '--runs',
+    '1',
+    '--name',
+    'saves the study',
+    'prints.test.mjs',
+  ])
+
+  // Assert
+  assert.deepEqual(result, {
+    code: 0,
+    stdout:
+      'prints.test.mjs: 1 runs, 0 failed\nSTRESS: files=1 runs=1 failed_runs=0\n',
     stderr: '',
   })
 })
