@@ -75,10 +75,16 @@ export async function makeLiveAgentFolder(): Promise<string> {
   const storage = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-devin-bridge-live-')),
   )
-  const agentDir = join(storage, 'agent')
-  await mkdir(agentDir)
-  await writeSetupReceipts(storage)
-  return agentDir
+  try {
+    const agentDir = join(storage, 'agent')
+    await mkdir(agentDir)
+    await writeSetupReceipts(storage)
+    return agentDir
+  } catch (error) {
+    // A folder half made is removed here: the caller never learns its path.
+    await removeTestFolder(storage)
+    throw error
+  }
 }
 
 /** Makes an agent folder and workspace folders that are removed when the test ends. */
@@ -295,15 +301,18 @@ export async function launchDevinBridge(
     child.kill('SIGKILL')
     await ended
   })
-  const harness = await createHarness(),
-    endpoint = await startServer(harness.service, () => now),
-    agentDir = await makeLiveAgentFolder(),
-    root = dirname(agentDir)
+  // What this launch holds so far, in the order its one cleanup hook releases it: the server, the service it serves, the folders. Each entry is added the moment its resource exists, so a later step that fails leaves no server listening.
+  const releases: Array<() => Promise<unknown>> = []
   context.after(async () => {
-    await endpoint.close()
-    await harness.close()
-    await removeTestFolder(root)
+    for (const release of releases) await release()
   })
+  const harness = await createHarness()
+  releases.push(() => harness.close())
+  const endpoint = await startServer(harness.service, () => now)
+  releases.unshift(() => endpoint.close())
+  const agentDir = await makeLiveAgentFolder(),
+    root = dirname(agentDir)
+  releases.push(() => removeTestFolder(root))
   const counts: ConnectedBridge['counts'] = {
       initializes: 0,
       others: 0,

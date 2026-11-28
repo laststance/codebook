@@ -10,6 +10,7 @@ import { hasDevinSetupReceipts } from '../utils/hasDevinSetupReceipts'
 
 import { devinWindow } from './utils/devinChatOnboardingHarness'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { within } from './utils/within'
 
 // Value: protects=a removal finished in another window while this window's refresh ran leaves this window reconnecting nothing: no server start, and the removed line in the Output; fails_when=the refresh answers not-managed for a gone entry receipt and activation goes on to start a server for a removed setup; why_new=review finding F4 (Cycle 0143 /ship pass 2, removal during the refresh); seam=an entry refresh stand-in that removes the entry's record and answers not-managed
 test('a Devin Desktop window whose setup another window removed during the refresh reconnects nothing', async (context) => {
@@ -357,11 +358,13 @@ test('a Devin Desktop setup whose final receipts check never answers takes the e
   const window = await devinWindow(context, { hangFinalReceiptsCheck: true })
   try {
     // Act
-    const setupOutcome = await window.commands.get(
-      'codebook.setupAiChat',
-    )!().then(
-      () => 'resolved',
-      (error: Error) => error.message,
+    // The setup gives the records up after its own bound (about 3 s); this wait is longer, so a setup that never ends fails the assertion below as 'still waiting'.
+    const setupOutcome = await within(
+      window.commands.get('codebook.setupAiChat')!().then(
+        () => 'resolved',
+        (error: Error) => error.message,
+      ),
+      15_000,
     )
     // Assert
     assert.equal(
