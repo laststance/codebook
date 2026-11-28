@@ -969,6 +969,7 @@ test('a text control holding the value that the removal of a style rule brings o
   await paints(page)
   await delay(CLEAR_OF_MARGIN_MS)
   const capturedWhileShown = Date.now()
+  // gstack-timing-ok: the pause is the scenario, not a wait for something: the image's capture time has to lie more than the margin before the check that judges it, and a longer pause on a loaded machine keeps that true.
   await delay(CLEAR_OF_MARGIN_MS)
   const during = await gate.admitFrame(capturedWhileShown)
   // Assert
@@ -1007,6 +1008,7 @@ test('the text of a shadow root itself under a host that a style rule keeps off 
   await paints(page)
   await delay(CLEAR_OF_MARGIN_MS)
   const capturedWhileShown = Date.now()
+  // gstack-timing-ok: the pause is the scenario, not a wait for something: the image's capture time has to lie more than the margin before the check that judges it, and a longer pause on a loaded machine keeps that true.
   await delay(CLEAR_OF_MARGIN_MS)
   const during = await gate.admitFrame(capturedWhileShown)
   // Assert
