@@ -161,15 +161,8 @@ function installSecretFrameObserver(
   let drewValueOnCanvas = false
   // The documents whose realm this observer already registered with, so a realm is visited once per observer. A frame that loads another document has a new realm behind the same window object, so the document is the key.
   const wrappedDocuments = new WeakSet<object>()
-  // The roots beside the page's own document whose plain controls the check before each paint reads: those the last full check found a control in, and every open shadow root attached since. A control comes to be in any other root it knows only through a mutation, which runs a full check first.
-  let paintInnerRoots = new Set<ParentNode>()
-  const renewPaintInnerRoots = (innerRoots: ParentNode[]): void => {
-    paintInnerRoots = new Set(
-      innerRoots.filter(
-        (root) => root.querySelector('input, textarea') !== null,
-      ),
-    )
-  }
+  // Set when a walk of the roots meets one no check has read yet (a shadow root attached since, a document a frame loaded): the check that finds it reads the text as well, because the root may have shown text with no mutation this observer was told of.
+  let foundNewRoot = false
   // Shared by every observer of a realm: a drawing method is wrapped once, and each observer joins the wrapper's listeners (a second arm or a re-arm wraps nothing again).
   const listenersKey = Symbol.for('codebook.secretFrameCanvasListeners')
   // A canvas drawing method once wrapped: it carries the listeners of every observer of its realm.
@@ -191,6 +184,7 @@ function installSecretFrameObserver(
   const observeRoot = (root: ParentNode): void => {
     if (observedRoots.has(root)) return
     observedRoots.add(root)
+    foundNewRoot = true
     new MutationObserver(() => check()).observe(root, {
       attributes: true,
       childList: true,
@@ -208,15 +202,24 @@ function installSecretFrameObserver(
       return null
     }
   }
-  // The roots one element opens: its open shadow root, and the document of a same-origin embedded frame.
-  const rootsInside = (element: Element): ParentNode[] => {
-    const inner: ParentNode[] = element.shadowRoot ? [element.shadowRoot] : []
-    const embedded = element.matches(embeddedDocumentSelector)
-      ? embeddedDocument(element)
-      : null
-    if (embedded) inner.push(embedded)
+  // The roots one root opens: the open shadow roots of its elements, and the documents its same-origin embedded frames show now.
+  const rootsInside = (root: ParentNode): ParentNode[] => {
+    const inner: ParentNode[] = []
+    // No selector matches a shadow host, so every element is asked. This walk runs before every paint: about 0.25 ms on a page of 2,000 elements, 1.2 ms at 10,000 and 7 ms at 50,000 on the development Mac (Cycle 0154).
+    const elements = root.querySelectorAll('*')
+    for (let index = 0; index < elements.length; index += 1) {
+      const shadowRoot = elements[index]?.shadowRoot
+      if (shadowRoot) inner.push(shadowRoot)
+    }
+    for (const element of Array.from(
+      root.querySelectorAll(embeddedDocumentSelector),
+    )) {
+      const embedded = embeddedDocument(element)
+      if (embedded) inner.push(embedded)
+    }
     return inner
   }
+  // Walks the page as it is now, so a root no longer in it is never read and a new one is met at once, however the page made it (a kept reference to `attachShadow`, a frame's own navigation).
   const visibleRoots = (): ParentNode[] => {
     const roots: ParentNode[] = []
     const visit = (root: ParentNode): void => {
@@ -225,8 +228,7 @@ function installSecretFrameObserver(
       if ((root as Node).nodeType === 9) wrapRealmOf(root as Document)
       // Mutations in a shadow root or a frame document are not seen by the observer on the page's document.
       observeRoot(root)
-      for (const element of Array.from(root.querySelectorAll('*')))
-        for (const inner of rootsInside(element)) visit(inner)
+      for (const inner of rootsInside(root)) visit(inner)
     }
     visit(document)
     return roots
@@ -357,68 +359,31 @@ function installSecretFrameObserver(
       // A realm that refuses the wrap (frozen prototype) is a stated limit of this gate.
     }
   }
-  // Shared by every observer of a realm, as the canvas listeners are: `attachShadow` is wrapped once.
-  const shadowListenersKey = Symbol.for('codebook.secretFrameShadowListeners')
-  // `attachShadow` once wrapped: it carries the listeners of every observer of its realm.
-  type AttachShadowMethod = ((...args: unknown[]) => unknown) & {
-    [key: symbol]: Set<(attached: unknown) => void>
-  }
-  // A shadow root attached to an element already in the page raises no mutation (a custom element upgraded late): the observer hears of it from the call, observes it from then on and reads its controls before each paint. A closed root stays unread, a stated limit of this gate.
-  const noteShadowRoot = (attached: unknown): void => {
-    const root = attached as ShadowRoot | null
-    if (root?.mode !== 'open') return
-    observeRoot(root)
-    paintInnerRoots.add(root)
-  }
-  // Whether every realm reached so far tells this observer of its new shadow roots. A realm that refuses the wrap (a page that froze the browser's own prototypes) does not: a full check then runs before every paint, so a root attached since the last one is still read before the paint that shows it.
-  let hearsNewShadowRoots = true
-  // Wraps a realm's `attachShadow` and answers whether this observer now hears of its new shadow roots.
-  const wrapAttachShadow = (realm: Window): boolean => {
-    const prototype = (
-      realm as unknown as {
-        Element?: { prototype: Record<string, unknown> }
-      }
-    ).Element?.prototype
-    const original = prototype?.attachShadow as AttachShadowMethod | undefined
-    if (prototype === undefined || typeof original !== 'function') return false
-    // Already wrapped by an earlier arm: only join its listeners.
-    const existing = original[shadowListenersKey]
-    if (existing !== undefined) {
-      existing.add(noteShadowRoot)
-      return true
-    }
-    const listeners = new Set([noteShadowRoot])
-    const wrapper = function (this: unknown, ...args: unknown[]) {
-      const attached = Reflect.apply(original, this, args)
-      for (const listener of listeners) listener(attached)
-      return attached
-    } as AttachShadowMethod
-    wrapper[shadowListenersKey] = listeners
-    // A frozen prototype keeps its own method: the write is refused, without an error outside strict code, so the result is read back.
-    return (
-      Reflect.set(prototype, 'attachShadow', wrapper) &&
-      prototype.attachShadow === wrapper
-    )
-  }
   const wrapRealmOf = (shown: Document): void => {
     const realm = shown.defaultView
     if (realm === null || wrappedDocuments.has(shown)) return
     wrappedDocuments.add(shown)
     wrapCanvasPrototypes(realm)
-    if (!wrapAttachShadow(realm)) hearsNewShadowRoots = false
   }
   // A plain control draws its value as text: a textarea, or an input that is neither a password nor hidden.
   const drawsValue = (element: Element): boolean =>
     element.tagName === 'TEXTAREA' ||
     (element.tagName === 'INPUT' &&
       !['password', 'hidden'].includes((element as HTMLInputElement).type))
-  const plainControlHolds = (value: string, roots: ParentNode[]): boolean =>
+  // Whether a plain control of these roots other than the armed one holds one of the values; each root's controls are read once.
+  const plainControlHoldsAny = (
+    values: string[],
+    roots: ParentNode[],
+  ): boolean =>
+    values.length > 0 &&
     roots.some((root) =>
       Array.from(root.querySelectorAll('input, textarea')).some(
         (element) =>
           element !== node &&
           drawsValue(element) &&
-          holdsValue((element as HTMLInputElement).value, value),
+          values.some((value) =>
+            holdsValue((element as HTMLInputElement).value, value),
+          ),
       ),
     )
   const rememberValue = (control: HTMLInputElement): void => {
@@ -438,32 +403,14 @@ function installSecretFrameObserver(
     watched.some((value) => value.length >= copyMinChars && copiedToText(value))
       ? 'value-copied-to-text'
       : undefined
-  // The roots whose plain controls the check before each paint reads: the page's own document and the inner roots it knows that are still in the page.
-  const paintRoots = (): ParentNode[] => [
-    document,
-    ...Array.from(paintInnerRoots).filter((root) => (root as Node).isConnected),
-  ]
-  // What the check before each paint reads: the armed control, a value once drawn on a canvas, and the plain controls of the roots it knows.
+  // What the check before each paint reads: the armed control, a value once drawn on a canvas, and the plain controls of every root the page has now. Only a full check reads rendered text and attributes as well ({@link textCopyReason}).
   const paintReason = (): SecretFrameFailureReason | undefined => {
     const own = armedControlReason()
     if (own !== undefined) return own
     if (drewValueOnCanvas) return 'value-copied-to-text'
-    return watchedValues().some((value) =>
-      plainControlHolds(value, paintRoots()),
-    )
+    return plainControlHoldsAny(watchedValues(), visibleRoots())
       ? 'control-replaced'
       : undefined
-  }
-  // What only a full check reads: the plain controls of inner roots found only now (a frame's new document, a root no call told of, a root that held no control before), and a copy in rendered text or an attribute. It renews the inner roots the check before each paint reads.
-  const fullOnlyReason = (
-    watched: string[],
-  ): SecretFrameFailureReason | undefined => {
-    const innerRoots = visibleRoots().filter((root) => root !== document)
-    const unreadRoots = innerRoots.filter((root) => !paintInnerRoots.has(root))
-    renewPaintInnerRoots(innerRoots)
-    if (watched.some((value) => plainControlHolds(value, unreadRoots)))
-      return 'control-replaced'
-    return textCopyReason(watched)
   }
   // An unsafe time starts when what is unsafe now was last seen safe; one already open only reaches further back. The first reason the page became unsafe is kept.
   const openUnsafe = (
@@ -554,11 +501,13 @@ function installSecretFrameObserver(
     }
   }
   // `full` reads the rendered text as well; a check that skips it can open an unsafe time but never ends one.
-  const check = (full = true): void => {
-    // The armed control is read first: it may hold a value no check has read yet.
+  const check = (requestedFull = true): void => {
+    foundNewRoot = false
+    // The armed control is read first: it may hold a value no check has read yet. The walk of the roots tells whether one is new.
     const seenBeforePaints = paintReason()
+    const full = requestedFull || foundNewRoot
     const seenByFullCheckOnly = full
-      ? fullOnlyReason(watchedValues())
+      ? textCopyReason(watchedValues())
       : undefined
     const now = Date.now()
     // What the check before each paint reads was last seen safe at the last check of either kind, so its unsafe time starts there: a paint that showed it since is inside, also when a page callback ran after this observer's or the page was too busy to run the next check within the margin.
@@ -578,17 +527,10 @@ function installSecretFrameObserver(
     }
     checkCrossOrigin(full)
   }
-  // Whether a frame the last full check knew shows a document no full check has read: a frame that loads another document raises no mutation in the page.
-  const hasUnreadFrameDocument = (): boolean =>
-    knownEmbeds.some((element) => {
-      if (!element.isConnected) return false
-      const shown = embeddedDocument(element)
-      return shown !== null && !observedRoots.has(shown)
-    })
-  // A value set by script raises no mutation: the controls are read before every paint as well. A full check runs instead when a frame shows a document none has read, or when a realm does not tell of its new shadow roots.
+  // A value set by script raises no mutation: the controls of every root are read before every paint as well. The next paint's check is asked for first, so an error of the page inside one check does not end the checks.
   const watchPaints = (): void => {
-    check(!hearsNewShadowRoots || hasUnreadFrameDocument())
     requestAnimationFrame(watchPaints)
+    check(false)
   }
   recordTypedBaseline()
   wrapRealmOf(document)
@@ -597,8 +539,6 @@ function installSecretFrameObserver(
   // A mutation callback runs before the next paint, so any painted unsafe state is recorded.
   observeRoot(document)
   checkCrossOrigin(true)
-  // The inner roots that hold a control now are read from the first paint on.
-  renewPaintInnerRoots(visibleRoots().filter((root) => root !== document))
   requestAnimationFrame(watchPaints)
   // A replacing document may already show the value: the unsafe time then starts now, not at the first query.
   if (selector === null) check()

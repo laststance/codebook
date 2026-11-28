@@ -650,6 +650,147 @@ test('on a page that froze its prototypes, a value set by script into a text con
   assert.deepEqual([earlier, during], ['pass', 'drop'])
 })
 
+// Value: protects=a shadow root the page attaches through the browser's own attachShadow, which it kept before the gate was armed, is read before the paint that shows it: a secret a script shows in its text control and clears again makes that time unsafe; fails_when=the observer learns of a new shadow root from a wrapped attachShadow, which a kept reference never calls; why_new=the other attach-after-arming tests call the method through the element; seam=none; no_claim=closed shadow roots
+test('a value set by script into a text control of a shadow root attached through a kept reference to attachShadow, cleared again before any verification, drops frames of that time', async (context) => {
+  // Arrange: the page keeps the browser's own attachShadow before the gate is armed, as a library that caches platform methods does.
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  await page.evaluate(
+    '(window.__attachShadow = Element.prototype.attachShadow, 1)',
+  )
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+  })
+  await gate.arm('#pw', 'typed-secret')
+  await delay(CLEAR_OF_MARGIN_MS)
+  await page.evaluate(
+    `(() => { const input = document.createElement('input'); input.type = 'text'; input.id = 'plain'; window.__attachShadow.call(document.getElementById('host'), { mode: 'open' }).append(input) })()`,
+  )
+  await delay(CLEAR_OF_MARGIN_MS)
+  const capturedBefore = Date.now()
+  await delay(CLEAR_OF_MARGIN_MS)
+  // The unsafe time starts at the observer's last check that saw the control empty: one after the pause above.
+  await paints(page)
+  // Act
+  await page.evaluate(
+    "document.getElementById('host').shadowRoot.getElementById('plain').value = 'typed-secret'",
+  )
+  // The copy is on screen for at least one paint.
+  await paints(page)
+  await delay(CLEAR_OF_MARGIN_MS)
+  const capturedWhileShown = Date.now()
+  await delay(CLEAR_OF_MARGIN_MS)
+  await page.evaluate(
+    "document.getElementById('host').shadowRoot.getElementById('plain').value = ''",
+  )
+  await settle(page)
+  const earlier = await gate.admitFrame(capturedBefore)
+  const during = await gate.admitFrame(capturedWhileShown)
+  // Assert
+  assert.deepEqual([earlier, during], ['pass', 'drop'])
+})
+
+// Value: protects=the text of a shadow root attached after arming is read as soon as the root is found: a secret shown there as text and removed again before any verification makes that time unsafe; fails_when=a root found before a paint is only observed from then on, so text it already held is read only if a full check happens to come while it is shown; why_new=the text tests keep the copy until a verification reads it; seam=none; no_claim=closed shadow roots
+test('a secret shown as text in a shadow root attached after arming and removed again before any verification drops frames of that time', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'typed-secret')
+  await delay(CLEAR_OF_MARGIN_MS)
+  // Act: the root is attached with its text in one step, which raises no mutation the observer is told of.
+  await page.evaluate(
+    `(() => { const note = document.createElement('p'); note.id = 'note'; note.textContent = 'you typed typed-secret'; document.getElementById('host').attachShadow({ mode: 'open' }).append(note) })()`,
+  )
+  // The copy is on screen for at least one paint.
+  await paints(page)
+  await delay(CLEAR_OF_MARGIN_MS)
+  const capturedWhileShown = Date.now()
+  await delay(CLEAR_OF_MARGIN_MS)
+  await page.evaluate(
+    "document.getElementById('host').shadowRoot.getElementById('note').remove()",
+  )
+  await settle(page)
+  const during = await gate.admitFrame(capturedWhileShown)
+  // Assert
+  assert.deepEqual([during, failures], ['drop', ['value-copied-to-text']])
+})
+
+// Value: protects=the checks before later paints go on after one check failed with an error of the page: a secret a script shows afterwards still makes that time unsafe; fails_when=an error inside one check leaves the next animation frame unrequested, so every later paint goes unread; why_new=no other test makes a check fail; seam=none; no_claim=a page whose DOM methods fail on every call
+test('a value set by script into a text control after one check before a paint failed with an error of the page still drops frames of that time', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load(
+    '<input id="pw" type="password"><input id="plain" type="text">',
+  )
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+  })
+  await gate.arm('#pw', 'typed-secret')
+  await delay(CLEAR_OF_MARGIN_MS)
+  // The page's querySelectorAll fails once, on its next call, which the observer's next check before a paint makes; it then is the browser's own again.
+  await page.evaluate(
+    "(() => { const original = Document.prototype.querySelectorAll; Document.prototype.querySelectorAll = function () { Document.prototype.querySelectorAll = original; throw new Error('the page failed this call') }; window.__original = original })()",
+  )
+  await paints(page)
+  const failedOnce = await page.evaluate(
+    'Document.prototype.querySelectorAll === window.__original',
+  )
+  const capturedBefore = Date.now()
+  await delay(CLEAR_OF_MARGIN_MS)
+  // The unsafe time starts at the observer's last check that saw the control empty: one after the pause above.
+  await paints(page)
+  // Act
+  await page.evaluate("document.getElementById('plain').value = 'typed-secret'")
+  // The copy is on screen for at least one paint.
+  await paints(page)
+  await delay(CLEAR_OF_MARGIN_MS)
+  const capturedWhileShown = Date.now()
+  await delay(CLEAR_OF_MARGIN_MS)
+  await page.evaluate("document.getElementById('plain').value = ''")
+  await settle(page)
+  const earlier = await gate.admitFrame(capturedBefore)
+  const during = await gate.admitFrame(capturedWhileShown)
+  // Assert
+  assert.deepEqual([failedOnce, earlier, during], [true, 'pass', 'drop'])
+})
+
+// Value: protects=a value written into a control of a document that a frame no longer shows fails no run: only what the page shows is read; fails_when=the check before a paint still reads the document a frame showed before it loaded another one, so a write nobody could see ends the run with SECRET_BECAME_VISIBLE; why_new=the frame tests write into the document on screen; seam=none; no_claim=documents of another origin
+test('a value written into a text control of the document a frame showed before it loaded another one keeps frames passing', async (context) => {
+  // Arrange: the frame's first document holds a text control and has loaded before the gate is armed.
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load(
+    '<input id="pw" type="password"><iframe id="frame" srcdoc="<input id=plain type=text>"></iframe>',
+  )
+  await page.evaluate(
+    "new Promise((resolve) => { const frame = document.getElementById('frame'); if (frame.contentDocument?.getElementById('plain')) resolve(1); else frame.addEventListener('load', () => resolve(1), { once: true }) })",
+  )
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'typed-secret')
+  await settle(page)
+  // Act: the page keeps the frame's first document and writes the value into its control as soon as the frame has loaded the next one, before the next paint.
+  await page.evaluate(
+    `new Promise((resolve) => { const frame = document.getElementById('frame'); const shownBefore = frame.contentDocument; frame.addEventListener('load', () => { shownBefore.getElementById('plain').value = 'typed-secret'; resolve(1) }, { once: true }); frame.srcdoc = '<p>next document</p>' })`,
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['pass', []])
+})
+
 // Value: protects=the document a same-origin frame loads later, which raises no mutation in the page, is read before the paint that shows it: a secret a script shows in its text control and clears again makes that time unsafe; fails_when=a frame's document is read only when a full check happens to come, so a document loaded since the last one is never read; why_new=the frame tests fill the frame's first document and keep the copy until a verification; seam=none; no_claim=frames of another origin (withheld as unreadable)
 test('a value set by script into a text control of the document a same-origin frame loaded after arming, cleared again before any verification, drops frames of that time', async (context) => {
   // Arrange
@@ -767,8 +908,13 @@ for (const [shown, showSecret] of [
     'set as the value of a text control in a new shadow root',
     `(() => { const input = document.createElement('input'); input.type = 'text'; document.getElementById('host').attachShadow({ mode: 'open' }).append(input); input.value = 'typed-secret' })()`,
   ],
+  [
+    // The text is written while a style rule keeps it off the screen, which the mutation's own full check reads as safe; the rule then goes, which raises no mutation, so only the verification finds the copy.
+    'revealed as text by the removal of a style rule',
+    `new Promise((resolve) => { const style = document.createElement('style'); style.textContent = '#note { display: none }'; const note = document.createElement('p'); note.id = 'note'; note.textContent = 'you typed typed-secret'; document.head.append(style); document.getElementById('host').append(note); requestAnimationFrame(() => requestAnimationFrame(() => { style.sheet.deleteRule(0); resolve(1) })) })`,
+  ],
 ] as const)
-  // protects=the first images that show a secret in a shadow root no check had visited are withheld however late they reach the gate: the unsafe time found by the verification starts at the last full check that saw the page safe, not at the verification; fails_when=the unsafe time starts when the verification finds it, so an image captured more than the margin before that verification is stored although it shows the secret (the run then says it kept no image from that time); seam=a real headless page that has painted the change (two animation frames) and an image judged 200 ms after its capture; no_claim=closed shadow roots, which no script can read
+  // protects=the first images that show a secret are withheld however late they reach the gate, when the page shows it with no mutation the observer is told of (a new shadow root's text or control, text that the removal of a style rule reveals): the unsafe time starts at the last check that saw that place safe, not at the check that finds it; fails_when=the unsafe time starts when the copy is found, so an image captured more than the margin before that is stored although it shows the secret (the run then says it kept no image from that time); seam=a real headless page that has painted the change (two animation frames) and an image judged 200 ms after its capture; no_claim=closed shadow roots, which no script can read
   test(`an image captured after a secret was ${shown} is dropped even when it reaches the gate 200 ms later`, async (context) => {
     // Arrange
     const page = await launchRealHeadlessPage(context)
@@ -1264,8 +1410,9 @@ test('one DOM mutation runs one full check of the page', async (context) => {
   if (!armed) return
   const { page } = armed
   const globalName = `${SECRET_FRAME_OBSERVER_GLOBAL}1`
+  // A full check reads the page's rendered text, which the check before each paint never does: each read of the body's text counts one.
   await page.evaluate(
-    "(() => { window.__fullChecks = 0; const original = Document.prototype.querySelectorAll; Document.prototype.querySelectorAll = function (selector) { if (selector === '*') window.__fullChecks += 1; return original.call(this, selector) } })()",
+    "(() => { window.__fullChecks = 0; const text = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'innerText'); Object.defineProperty(HTMLElement.prototype, 'innerText', { configurable: true, get() { if (this === document.body) window.__fullChecks += 1; return text.get.call(this) }, set: text.set }) })()",
   )
   // Act
   await page.evaluate(`window[${JSON.stringify(globalName)}].query()`)
@@ -1276,8 +1423,8 @@ test('one DOM mutation runs one full check of the page', async (context) => {
   await settle(page)
   const readsPerMutation = await page.evaluate('window.__fullChecks')
   // Assert
-  assert.equal(typeof readsPerCheck, 'number')
-  assert.equal(readsPerMutation, readsPerCheck)
+  assert.equal(readsPerCheck, 1)
+  assert.equal(readsPerMutation, 1)
 })
 
 // protects=a hidden input holding the value keeps frames passing; fails_when=a hidden input's attributes count as a copy; no_claim=hidden inputs the page reveals another way
