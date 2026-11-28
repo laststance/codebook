@@ -846,6 +846,39 @@ test('a full check that an error of the page ends in its last part withholds the
   )
 })
 
+// Value: protects=an unsafe time that is already open reaches further back when a later reason was last seen safe earlier: a check that sees the password shown as text and then fails in its last part withholds the images since the last full check that came to its end, not only those since the paint before; fails_when=the open time stays at the paint check that last saw the control safe, so an image captured after the last completed full check is stored although the failed check vouches for nothing since then; why_new=no other test opens an unsafe time for one reason and meets an earlier one in the same check (with the reach back switched off, no test failed); seam=none; no_claim=which of the two reasons the run reports (the first one is kept)
+test('a check that sees the password shown as text and then fails in its last part withholds the images captured since the last full check that came to its end', async (context) => {
+  // Arrange: a frame the observer cannot read, kept off the screen, so the last part of every check asks whether it is drawn.
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load(
+    '<input id="pw" type="password"><iframe id="frame" sandbox srcdoc="<p>other</p>" style="display: none"></iframe>',
+  )
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'typed-secret')
+  await delay(CLEAR_OF_MARGIN_MS)
+  const safeVerdict = await gate.admitFrame(Date.now())
+  await delay(CLEAR_OF_MARGIN_MS)
+  const capturedAfterTheSafeCheck = Date.now()
+  await delay(CLEAR_OF_MARGIN_MS)
+  // A check before a paint sees the control safe after that capture, so the shown password alone does not reach back to it.
+  await paints(page)
+  // Act: in one task the control becomes a text input and a full check runs: it sees the control, then fails where it asks whether the frame is drawn.
+  const failedCheck = await page.evaluate(
+    `(() => { const frame = document.getElementById('frame'); frame.getBoundingClientRect = () => { delete frame.getBoundingClientRect; throw new Error('the page failed this call') }; document.getElementById('pw').type = 'text'; try { window[${JSON.stringify(`${SECRET_FRAME_OBSERVER_GLOBAL}1`)}].query(); return 'answered' } catch (error) { return error.message } })()`,
+  )
+  const verdict = await gate.admitFrame(capturedAfterTheSafeCheck)
+  // Assert
+  assert.deepEqual(
+    [safeVerdict, failedCheck, verdict, failures],
+    ['pass', 'the page failed this call', 'drop', ['control-not-password']],
+  )
+})
+
 // Value: protects=a secret shown as text in a new shadow root for one paint is withheld although the one check that could read it failed with an error of the page: the failed check makes its time unsafe and the run ends; fails_when=a check that an error ends early leaves no record, so text shown at that paint and removed before the next check is never withheld; why_new=the test above fails a check while the page shows nothing; seam=none; no_claim=a page whose text reads fail on every call
 test('a secret shown as text in a new shadow root for one paint is withheld although the only read of it failed with an error of the page', async (context) => {
   // Arrange
