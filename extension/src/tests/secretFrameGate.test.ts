@@ -933,6 +933,7 @@ for (const [shown, showSecret] of [
       'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(1))))',
     )
     const capturedAfterThePaint = Date.now()
+    // gstack-timing-ok: the pause is the scenario, not a wait for something: the image has to reach the gate later than the margin after its capture, and a longer pause on a loaded machine keeps that true.
     await delay(200)
     const verdict = await gate.admitFrame(capturedAfterThePaint)
 
