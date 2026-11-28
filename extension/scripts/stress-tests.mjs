@@ -5,7 +5,8 @@
 //
 // A fixer or the driving agent runs it after `pnpm --dir extension build` on the files it suspects. Every file is run
 // --runs times, with at most --concurrency `node --test` processes alive at once, so the tests meet the processor
-// contention of the gate's measured-health run. --runs takes at most 100000 and --concurrency at most 1000. --name
+// contention of the gate's measured-health run; each run is made only when a slot is free, so memory follows the runs
+// alive, not the runs asked for. --runs takes at most 100000 and --concurrency at most 1000. --name
 // passes a `--test-name-pattern` to every run; a run of a file in which no test matched the pattern counts as failed. A
 // run that takes longer than --timeout seconds (600 by default, at most 2147483, the longest timer Node keeps) has its
 // whole process tree ended and counts as failed. --failures keeps the standard output and standard error of every
@@ -21,7 +22,9 @@
 //
 // It is a development tool: CI, `/gstack-ship` and the gate never run it, and its result is no suite verdict. SIGINT,
 // SIGTERM or SIGHUP to it ends every running child's process tree and exits 130, 143 or 129. An error during the runs
-// (a failure log that cannot be written) ends every running child's process tree too, then exits 1 naming it.
+// (a failure log that cannot be written) ends every running child's process tree too, waits until every job that was
+// running has settled (a failure log already being written finishes; a run ending after the stop reports nothing), then
+// exits 1 naming it.
 //
 // Exit 0: every run passed. Exit 1: at least one run failed, or the runs stopped at an error named on stderr. Exit 2: a
 // bad option, a `--failures` path that is no folder, holds files or is owned by another stress run, or no test file,
@@ -50,7 +53,7 @@ export const NO_TEST_NAMED = '(no test named)'
 export const TIME_LIMIT = '(time limit)'
 /** The name a run is counted under when no test of its file matched `--name`. */
 export const NO_NAME_MATCH = '(no test matches --name)'
-/** The most runs per file: one job is allocated per file and run before the first run starts. */
+/** The most runs per file: jobs are made one at a time, so the bound only keeps a mistyped number from running for days. */
 const MAX_RUNS = 100_000
 /** The most runs alive at once, the bound `test-shard.mjs` puts on its lanes. */
 const MAX_CONCURRENCY = 1000
@@ -109,33 +112,40 @@ export function failedTestNames(output) {
 }
 
 /**
- * Runs jobs with a bound on how many run at once, and resolves when all have ended.
+ * Runs jobs with a bound on how many run at once, asking for each job only when a worker is free, and resolves when all have ended.
  *
- * Why: the stress run needs a fixed number of processes alive, whatever the number of files. Called by {@link stressTests}.
+ * Why: the stress run needs a fixed number of processes alive, whatever the number of files, and up to 100000 runs per file must not be allocated as jobs before the first one starts. Called by {@link stressTests}.
  *
- * @param jobs - The jobs, each started when a slot is free.
+ * @param nextJob - Answers the next job (a function returning a promise), or `undefined` once none is left; called only by a free worker, and never again after it answered `undefined`.
  * @param concurrency - The number of jobs that may run at once (at least 1).
- * @returns Resolves once every job's promise has settled; rejects with the first job's rejection, at once, while the other workers' jobs may still run (the caller ends them); after a rejection no worker starts another job.
+ * @returns Resolves once every job's promise has settled; rejects with the first job's rejection, at once, while the other workers' jobs may still run (the caller ends them and waits for them); after a rejection no worker asks for another job.
  *
  * @example
  * ```js
- * await runPool([() => runOnce('a.test.js'), () => runOnce('b.test.js')], 1) // b starts after a ended
+ * const files = ['a.test.js', 'b.test.js']
+ * await runPool(() => (files.length ? () => runOnce(files.shift()) : undefined), 1) // b starts after a ended
  * ```
  */
-export async function runPool(jobs, concurrency) {
-  let next = 0
+export async function runPool(nextJob, concurrency) {
   let failed = false
+  let exhausted = false
   const stopTaking = (error) => {
     failed = true
     throw error
   }
   const worker = async () => {
-    // Each worker takes the next job that no other worker took, until the jobs run out or one of them failed.
-    while (!failed && next < jobs.length) await jobs[next++]().catch(stopTaking)
+    // Each worker asks for the next job once it is free, until the jobs run out or one of them failed.
+    while (!failed && !exhausted) {
+      const job = nextJob()
+      // The first `undefined` ends every worker: none asks again.
+      if (job === undefined) {
+        exhausted = true
+        return
+      }
+      await job().catch(stopTaking)
+    }
   }
-  await Promise.all(
-    Array.from({ length: Math.min(concurrency, jobs.length) }, worker),
-  )
+  await Promise.all(Array.from({ length: concurrency }, worker))
 }
 
 /**
@@ -222,7 +232,7 @@ function runTestFile(file, namePattern, timeoutMs, liveEnds) {
  * @param files - The compiled test files.
  * @param options - `runs` per file, `concurrency` of the pool, `timeoutMs` per run, an optional `namePattern`, `run` (how one file is run once, called with the file, the pattern, the limit and a set to add its tree-ending function to; the real `node --test` unless a test replaces it) and `onFailure` (called with `{ file, fileNumber, failureNumber, output }` of a failed run, awaited before the next job of that worker).
  * @returns Per file its failed-run count and, per failed test name, in how many runs it failed; plus the totals.
- * @throws The first error of a job (an `onFailure` that rejects), after every run still alive has had its process tree ended.
+ * @throws The first error of a job (an `onFailure` that rejects), after every run still alive has had its process tree ended and every job that was running has settled; a job whose run ends after the stop reports no failure.
  *
  * @example
  * ```js
@@ -242,47 +252,87 @@ export async function stressTests(
     counts: new Map(),
   }))
   const liveEnds = new Set()
+  // The promises of the jobs that run now, so a stop can wait for them.
+  const runningJobs = new Set()
   let stopped = false
-  const jobs = []
-  // Runs are interleaved by round, so every file meets the others' load in each of its runs.
-  for (let round = 0; round < runs; round++)
-    for (const [index, result] of results.entries())
-      jobs.push(async () => {
-        const { code, output, timedOut } = await run(
-          result.file,
-          namePattern,
-          timeoutMs,
-          liveEnds,
-        )
-        // A run ended because the stress run stopped at an error is no finding.
-        if (stopped) return
-        const unmatched =
-          namePattern !== undefined &&
-          code === 0 &&
-          matchedNoTest(output, result.file)
-        if (code === 0 && !unmatched) return
-        result.failedRuns++
-        await onFailure?.({
-          file: result.file,
-          fileNumber: index + 1,
-          failureNumber: result.failedRuns,
-          output,
-        })
-        // A run ended at its limit names its hang, not the tests the cut-off output happens to list.
-        const named = timedOut
-          ? [TIME_LIMIT]
-          : unmatched
-            ? [NO_NAME_MATCH]
-            : failedTestNames(output)
-        for (const name of named.length ? named : [NO_TEST_NAMED])
-          result.counts.set(name, (result.counts.get(name) ?? 0) + 1)
-      })
+  /**
+   * Runs one file once and counts its failure, reporting it through `onFailure` unless the stress run stopped first.
+   *
+   * Why: one job of the pool; made by `nextJob` below when a worker is free.
+   *
+   * @param index - The file's place on the command line (0-based).
+   * @param result - The file's result entry, whose counts the job raises.
+   * @returns Resolves once the run ended and its failure (if any) was reported and counted; rejects with `onFailure`'s rejection.
+   *
+   * @example
+   * ```js
+   * await runJob(0, results[0])
+   * ```
+   */
+  const runJob = async (index, result) => {
+    const { code, output, timedOut } = await run(
+      result.file,
+      namePattern,
+      timeoutMs,
+      liveEnds,
+    )
+    // A run ended because the stress run stopped at an error is no finding, and a failure seen after the stop is not reported.
+    if (stopped) return
+    const unmatched =
+      namePattern !== undefined &&
+      code === 0 &&
+      matchedNoTest(output, result.file)
+    if (code === 0 && !unmatched) return
+    result.failedRuns++
+    await onFailure?.({
+      file: result.file,
+      fileNumber: index + 1,
+      failureNumber: result.failedRuns,
+      output,
+    })
+    // A run ended at its limit names its hang, not the tests the cut-off output happens to list.
+    const named = timedOut
+      ? [TIME_LIMIT]
+      : unmatched
+        ? [NO_NAME_MATCH]
+        : failedTestNames(output)
+    for (const name of named.length ? named : [NO_TEST_NAMED])
+      result.counts.set(name, (result.counts.get(name) ?? 0) + 1)
+  }
+  const totalRuns = runs * files.length
+  let taken = 0
+  /**
+   * Makes the next job from a counter of runs handed out, or answers `undefined` once every run was handed out.
+   *
+   * Why: jobs are made one at a time, so memory follows the runs alive, not the runs asked for. Called by {@link runPool} when a worker is free.
+   *
+   * @returns A job that runs the next file of the current round and is tracked in `runningJobs` while it runs, or `undefined`.
+   *
+   * @example
+   * ```js
+   * nextJob()?.() // runs the first file's first run
+   * ```
+   */
+  const nextJob = () => {
+    if (taken >= totalRuns) return undefined
+    // Runs are interleaved by round (taken / files.length), so every file meets the others' load in each of its runs.
+    const index = taken++ % files.length
+    return () => {
+      const job = runJob(index, results[index])
+      runningJobs.add(job)
+      const forget = () => runningJobs.delete(job)
+      job.then(forget, forget)
+      return job
+    }
+  }
   try {
-    await runPool(jobs, concurrency)
+    await runPool(nextJob, concurrency)
   } catch (error) {
     // No run may outlive the error: end every live tree before the error leaves.
     stopped = true
     await Promise.allSettled([...liveEnds].map((end) => end()))
+    // Their trees were ended, so the jobs still running settle at once; a failure report already being written finishes before the error leaves.
+    await Promise.allSettled([...runningJobs])
     throw error
   }
   return {
@@ -337,7 +387,7 @@ function positiveOption(value, name, maximum, unit = '') {
   if (!/^[1-9]\d*$/.test(value))
     refuse(`${name} takes a whole number of at least 1, written in digits.`)
   const number = Number(value)
-  // A bound keeps a mistyped number from allocating millions of jobs or overflowing Node's timer.
+  // A bound keeps a mistyped number from starting a run of days, thousands of processes or overflowing Node's timer.
   if (number > maximum)
     refuse(`${name} takes a whole number of at most ${maximum}${unit}.`)
   return number

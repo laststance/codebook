@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { renderStress, stressTests } from '../stress-tests.mjs'
+import { renderStress, runPool, stressTests } from '../stress-tests.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../stress-tests.mjs', import.meta.url))
 
@@ -38,12 +38,26 @@ async function createTestFolder(context, files) {
   return directory
 }
 
-/** Runs the stress script in a folder and answers its exit code and both streams. @example runStress(directory, ['a.test.mjs']) // => { code: 0, stdout: '…', stderr: '' } */
-function runStress(directory, scriptArguments) {
+/**
+ * Runs the stress script in a folder and answers its exit code and both streams.
+ *
+ * Why: most command tests check one finished call; called by them. A call still running after `waitMs` is sent SIGTERM, so a command that does not end fails its test instead of hanging it.
+ *
+ * @param directory - The folder the command runs in.
+ * @param scriptArguments - The command's arguments.
+ * @param waitMs - How long the test waits for the command to end (60 s unless a test needs a tighter bound).
+ * @returns `{ code, stdout, stderr }`; `code` is the command's exit code (143 when the wait ran out and its SIGTERM handler ended it).
+ *
+ * @example
+ * ```js
+ * runStress(directory, ['a.test.mjs']) // => { code: 0, stdout: '…', stderr: '' }
+ * ```
+ */
+function runStress(directory, scriptArguments, waitMs = 60_000) {
   const result = spawnSync(process.execPath, [SCRIPT, ...scriptArguments], {
     cwd: directory,
     encoding: 'utf8',
-    timeout: 60_000,
+    timeout: waitMs,
   })
   return { code: result.status, stdout: result.stdout, stderr: result.stderr }
 }
@@ -433,7 +447,7 @@ test('the stress command refuses a failures folder that another stress run has c
   // Which refusal the loser sees depends on whether it looked before or after the winner's marker was written.
   assert.ok(
     [
-      '--failures names a folder that another stress run owns: shared/stress-run.txt exists.\n',
+      `--failures names a folder that another stress run owns: ${join('shared', 'stress-run.txt')} exists.\n`,
       '--failures takes a folder that is empty or does not exist yet; shared holds 1 entries.\n',
       '--failures takes a folder that is empty or does not exist yet; shared holds 2 entries.\n',
     ].includes(refused?.stderr),
@@ -477,18 +491,24 @@ test('the behaviour whose log cannot be written', async () => {
   })
 
   // Act
-  const result = runStress(directory, [
-    '--runs',
-    '1',
-    '--concurrency',
-    '2',
-    '--timeout',
-    '50',
-    '--failures',
-    'failed-runs',
-    'hangs.test.mjs',
-    'blocks-its-log.test.mjs',
-  ])
+  // The run's own time limit (600 s) lies far beyond the test's 30 s wait, so only the cleanup at the error can end the hanging run in time.
+  const result = runStress(
+    directory,
+    [
+      '--runs',
+      '1',
+      '--concurrency',
+      '2',
+      '--timeout',
+      '600',
+      '--failures',
+      'failed-runs',
+      'hangs.test.mjs',
+      'blocks-its-log.test.mjs',
+    ],
+    // gstack-timing-ok: a bound on how long the test waits for the command, far below the run's 600 s limit; a command left waiting on the hung run is ended with SIGTERM and exits 143
+    30_000,
+  )
   hangPid = Number(await readFile(join(directory, 'hang.pid'), 'utf8'))
   // The end is asynchronous at the kernel: give the process a bounded time to disappear.
   const until = Date.now() + 5_000
@@ -635,5 +655,149 @@ test('a stress run counts failed tests named constructor and __proto__', async (
     '  ✖ constructor: 2 of 2',
     '  ✖ __proto__: 2 of 2',
     'STRESS: files=1 runs=2 failed_runs=2',
+  ])
+})
+
+/**
+ * Waits until a condition holds or a time budget runs out, checking it between event-loop turns.
+ *
+ * Why: the pool and stop tests wait for jobs that start on later turns, and must fail instead of hanging when they never start. Called by those tests, which assert on the state afterwards.
+ *
+ * @param condition - Answers `true` once the awaited state is reached.
+ * @param budgetMs - How long to keep checking.
+ * @returns Resolves with `true` once the condition held, `false` when the budget ran out first.
+ *
+ * @example
+ * ```js
+ * await waitFor(() => started.length === 2, 2_000) // => true
+ * ```
+ */
+async function waitFor(condition, budgetMs) {
+  const until = Date.now() + budgetMs
+  // gstack-timing-ok: a budget for a condition loop; the caller's assertion fails when the condition never held
+  while (!condition() && Date.now() < until)
+    await new Promise((resolve) => setImmediate(resolve))
+  return condition()
+}
+
+// Value: protects=the pool takes a job only when a worker is free, so memory follows the runs alive and not the runs asked for; fails_when=the pool asks for more jobs than it runs at once (every job made up front) or drops a job; why_new=the existing bound test counts runs in flight, not jobs made; seam=none; no_claim=the memory a real `node --test` child uses
+test('the stress pool asks for a new job only when a worker is free, and runs every job once', async () => {
+  // Arrange
+  const held = []
+  const ran = []
+  let requests = 0
+  let exhausted = 0
+  const nextJob = () => {
+    requests++
+    const id = requests - 1
+    // Five jobs, then none.
+    if (id >= 5) {
+      exhausted++
+      return undefined
+    }
+    return () => {
+      ran.push(id)
+      // The first two jobs stay open until the test releases them; the rest end at once.
+      return id < 2
+        ? new Promise((resolve) => held.push(resolve))
+        : Promise.resolve()
+    }
+  }
+
+  // Act
+  const pool = runPool(nextJob, 2)
+  const bothHeld = await waitFor(() => held.length === 2, 2_000)
+  const whileHeld = { bothHeld, requests, ran: [...ran] }
+  for (const release of held) release()
+  await pool
+
+  // Assert
+  assert.deepEqual(whileHeld, { bothHeld: true, requests: 2, ran: [0, 1] })
+  assert.deepEqual(
+    { ran: [...ran].sort(), exhausted },
+    { ran: [0, 1, 2, 3, 4], exhausted: 1 },
+  )
+})
+
+// Value: protects=a --name pattern that matches one of a file's tests is a clean run: exit 0, 0 failed; fails_when=the no-match check flags a real match, so every filtered stress run reports a failure; why_new=every existing --name test uses a pattern that matches nothing; seam=none; no_claim=that the pattern skipped the other test (the report does not list passed tests)
+test("the stress command exits 0 when --name matches one of the file's tests", async (context) => {
+  // Arrange
+  const directory = await createTestFolder(context, {
+    'two.test.mjs': `import { test } from 'node:test'
+test('saves the study', () => {})
+test('opens the reader', () => {})
+`,
+  })
+
+  // Act
+  const result = runStress(directory, [
+    '--runs',
+    '2',
+    '--name',
+    'saves the study',
+    'two.test.mjs',
+  ])
+
+  // Assert
+  assert.deepEqual(result, {
+    code: 0,
+    stdout:
+      'two.test.mjs: 2 runs, 0 failed\nSTRESS: files=1 runs=2 failed_runs=0\n',
+    stderr: '',
+  })
+})
+
+// Value: protects=a stress run stopped at an error leaves only once every job that was running has settled, so no failure log is written after the command said it stopped; fails_when=the run rejects while another job's failure report is still being written; why_new=the existing stop test has one failing job only; seam=none; no_claim=that a real log write finishes before the process exits (this uses held promises)
+test('a stress run stopped at an error waits for the failure report still running before it rejects', async () => {
+  // Arrange
+  const events = []
+  let rejectFirst
+  let releaseSecond
+  const reports = new Map([
+    [
+      'first.test.js',
+      () =>
+        new Promise((resolve, reject) => {
+          rejectFirst = reject
+        }),
+    ],
+    [
+      'second.test.js',
+      () =>
+        new Promise((resolve) => {
+          releaseSecond = () => {
+            events.push('second report settled')
+            resolve()
+          }
+        }),
+    ],
+  ])
+  const running = stressTests(['first.test.js', 'second.test.js'], {
+    runs: 1,
+    concurrency: 2,
+    timeoutMs: 1_000,
+    run: async () => ({ code: 1, output: '', timedOut: false }),
+    onFailure: ({ file }) => reports.get(file)(),
+  }).catch((error) => events.push(`run rejected: ${error.message}`))
+
+  // Act
+  const bothReporting = await waitFor(
+    () => rejectFirst !== undefined && releaseSecond !== undefined,
+    2_000,
+  )
+  rejectFirst?.(new Error('the log cannot be written'))
+  events.push('first report rejected')
+  // A few event-loop turns let a rejection that does not wait reach the caller.
+  for (let turn = 0; turn < 5; turn++)
+    await new Promise((resolve) => setImmediate(resolve))
+  releaseSecond?.()
+  await running
+
+  // Assert
+  assert.equal(bothReporting, true)
+  assert.deepEqual(events, [
+    'first report rejected',
+    'second report settled',
+    'run rejected: the log cannot be written',
   ])
 })
