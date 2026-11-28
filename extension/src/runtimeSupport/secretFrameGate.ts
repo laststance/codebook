@@ -1,6 +1,7 @@
 /**
  * Stated limits of the in-page observer (what it cannot verify, so a green gate does not claim it):
- * - Canvas text is checked only through `fillText` and `strokeText` (2D and offscreen contexts, in every same-origin realm reached by the observer); WebGL, `drawImage` of pre-rendered images and a draw made in a frame before the observer first reaches it are not checked.
+ * - Canvas text is checked only through `fillText` and `strokeText` (2D and offscreen contexts, in every same-origin realm reached by the observer); WebGL, `drawImage` of pre-rendered images, a draw made in a frame before the observer first reaches it and a draw in a realm that keeps those methods from being replaced (a frozen prototype) are not checked.
+ * - A value that a script shows, in a text control or by a style change, and removes again within a single paint is not seen: the controls and, while text holds the value off the screen, the rendered text are read once before each paint.
  * - Attributes are checked (CSS `attr()` content, `title` tooltips), but CSS `content` with a literal string in a stylesheet the page builds is not.
  * - Closed shadow roots have no readable content. A frame from another origin has none either: while one is drawn after a secret was sent, images are withheld as `drop-cross-origin-frame` (a gap, never a failure); one that navigates to another origin is noticed at the next check, and its start is dated to the last full check that saw none.
  *
@@ -102,7 +103,7 @@ export type SecretFrameGateOptions = {
 /**
  * Runs inside the page: watches one password control and keeps a record of the times it was not safe to draw.
  * Injected as source text by {@link SecretFrameGate.arm}; it must stay self-contained.
- * The page is unsafe while the armed element is connected but no longer a `password` control (whatever its selector matches now: the selector only serves to notice a replacement), while any other non-password control holds its last value (a replacement that shows it), while that value appears in the page's rendered text or in element attributes more often than when the value arrived, and after any canvas text call that holds it (text the page already showed, such as a "Forgot password?" label, is no copy). A control removed from the page, as a sign-in form that unmounts after its submit, or replaced by another password control shows nothing and stays safe.
+ * The page is unsafe while the armed element is connected but no longer a `password` control (whatever its selector matches now: the selector only serves to notice a replacement), while any other non-password control that is drawn on screen holds its last value (a replacement that shows it; a hidden twin of the control shows nothing), while that value appears in the page's rendered text or in element attributes more often than when the value arrived, and after any canvas text call that holds it (text the page already showed, such as a "Forgot password?" label, is no copy). A check that an error of the page ends early vouches for nothing: the time since the last full check that saw the page safe is unsafe (`observer-unanswered`). A control removed from the page, as a sign-in form that unmounts after its submit, or replaced by another password control shows nothing and stays safe.
  * @param selector - The control's selector, or `null` in a document that replaced the one the learner typed in: there is no password control to watch, the value was never page text there (its baseline is zero), and only copies in rendered text and in plain controls are checked.
  * @param globalName - The page global the record is kept under.
  * @param copyMinChars - The shortest value checked for a copy into visible text.
@@ -161,8 +162,10 @@ function installSecretFrameObserver(
   let drewValueOnCanvas = false
   // The documents whose realm this observer already registered with, so a realm is visited once per observer. A frame that loads another document has a new realm behind the same window object, so the document is the key.
   const wrappedDocuments = new WeakSet<object>()
-  // Set when a walk of the roots meets one no check has read yet (a shadow root attached since, a document a frame loaded): the check that finds it reads the text as well, because the root may have shown text with no mutation this observer was told of.
-  let foundNewRoot = false
+  // Set while a full check is owed: a walk of the roots met one no check has read yet (a shadow root attached since, a document a frame loaded), or the armed control holds a value no check has read yet. The next check reads the text as well, because the root may show text, and the page may hold the value, with no mutation this observer was told of. It stays set until a full check has come to its end.
+  let fullCheckOwed = false
+  // Whether some root held a watched value in text that was not rendered at the last full check. Such text comes on screen with no mutation (a style rule that goes, a pseudo-class, an animation), so while it is there every check before a paint is a full one.
+  let unrenderedCopyHeld = false
   // Shared by every observer of a realm: a drawing method is wrapped once, and each observer joins the wrapper's listeners (a second arm or a re-arm wraps nothing again).
   const listenersKey = Symbol.for('codebook.secretFrameCanvasListeners')
   // A canvas drawing method once wrapped: it carries the listeners of every observer of its realm.
@@ -184,7 +187,7 @@ function installSecretFrameObserver(
   const observeRoot = (root: ParentNode): void => {
     if (observedRoots.has(root)) return
     observedRoots.add(root)
-    foundNewRoot = true
+    fullCheckOwed = true
     new MutationObserver(() => check()).observe(root, {
       attributes: true,
       childList: true,
@@ -235,17 +238,38 @@ function installSecretFrameObserver(
   }
   const countIn = (text: string, value: string): number =>
     text.split(value).length - 1
-  // `innerText` is the rendered text (script, style and hidden elements are left out); a shadow root has none of its own, so its children's are read.
+  // Whether a text node that is a shadow root's own child is rendered: it has a box (none under `display: none`) and `visibility` does not hide it. It takes both from the root's host.
+  const ownTextRendered = (text: Text, host: Element): boolean => {
+    const range = host.ownerDocument.createRange()
+    range.selectNodeContents(text)
+    return (
+      range.getClientRects().length > 0 &&
+      host.ownerDocument.defaultView?.getComputedStyle(host).visibility ===
+        'visible'
+    )
+  }
+  // `innerText` is the rendered text (script, style and hidden elements are left out). A shadow root has none of its own: its element children's are read, and a text node that is the root's own child counts while it is rendered.
   const occurrencesInRoot = (root: ParentNode, value: string): number => {
     if ((root as Node).nodeType === 9)
       return countIn((root as Document).body?.innerText ?? '', value)
-    return Array.from(root.children).reduce(
-      (total, child) =>
-        total + countIn((child as HTMLElement).innerText ?? '', value),
-      0,
-    )
+    return Array.from((root as Node).childNodes).reduce((total, child) => {
+      if (child.nodeType === 1)
+        return total + countIn((child as HTMLElement).innerText ?? '', value)
+      if (child.nodeType !== 3) return total
+      // Only a text node that holds the value is measured.
+      const held = countIn((child as Text).data, value)
+      return held > 0 &&
+        ownTextRendered(child as Text, (root as ShadowRoot).host)
+        ? total + held
+        : total
+    }, 0)
   }
-  // Attributes are drawn by CSS `attr()` generated content and by `title` tooltips. Left out: hidden inputs (never drawn), the armed control's own `value` attribute and the `value` attribute of any password input (React syncs a controlled input's attribute, and a password input never draws it).
+  // The text a root holds, rendered or not: a document's body, or everything inside a shadow root.
+  const heldTextOf = (root: ParentNode): string =>
+    ((root as Node).nodeType === 9
+      ? (root as Document).body?.textContent
+      : (root as Node).textContent) ?? ''
+  // Attributes are drawn by CSS `attr()` generated content and by `title` tooltips. Left out: hidden inputs (never drawn), the armed control's own `value` attribute, the `value` attribute of any password input (React syncs a controlled input's attribute, and a password input never draws it) and the `value` attribute of an input that is not drawn on screen (the hidden twin of a show-password toggle; once it is drawn, the check of the controls reads what it shows).
   const isHiddenInput = (element: Element): boolean =>
     element.tagName === 'INPUT' &&
     (element as HTMLInputElement).type === 'hidden'
@@ -255,16 +279,21 @@ function installSecretFrameObserver(
   ): boolean =>
     attributeName === 'value' &&
     element.tagName === 'INPUT' &&
-    (element === node || (element as HTMLInputElement).type === 'password')
+    (element === node ||
+      (element as HTMLInputElement).type === 'password' ||
+      !isDrawn(element))
   const attributeOccurrencesInElement = (
     element: Element,
     value: string,
   ): number => {
     if (isHiddenInput(element)) return 0
     let total = 0
-    for (const attribute of Array.from(element.attributes))
-      if (!isUndrawnValueAttribute(element, attribute.name))
-        total += countIn(attribute.value, value)
+    for (const attribute of Array.from(element.attributes)) {
+      // Only an attribute that holds the value is asked whether it is drawn.
+      const held = countIn(attribute.value, value)
+      if (held > 0 && !isUndrawnValueAttribute(element, attribute.name))
+        total += held
+    }
     return total
   }
   const attributeOccurrencesInRoot = (
@@ -275,27 +304,29 @@ function installSecretFrameObserver(
       (total, element) => total + attributeOccurrencesInElement(element, value),
       0,
     )
-  const occurrencesOf = (value: string): number =>
-    visibleRoots().reduce(
-      (total, root) =>
-        total +
-        occurrencesInRoot(root, value) +
-        attributeOccurrencesInRoot(root, value),
-      0,
-    )
+  // One read of every root for one value: how often it is drawn (rendered text and attributes), and whether a root holds it in text that is not rendered now.
+  const readTextFor = (
+    value: string,
+  ): { drawn: number; heldUnrendered: boolean } => {
+    let drawn = 0
+    let heldUnrendered = false
+    for (const root of visibleRoots()) {
+      const rendered = occurrencesInRoot(root, value)
+      if (countIn(heldTextOf(root), value) > rendered) heldUnrendered = true
+      drawn += rendered + attributeOccurrencesInRoot(root, value)
+    }
+    return { drawn, heldUnrendered }
+  }
   // The value the learner will type is counted before anything is typed; in a replacing document the value was never page text, so any occurrence is a copy.
   const recordTypedBaseline = (): void => {
     if (typedValue === undefined) return
-    baselines.set(typedValue, selector === null ? 0 : occurrencesOf(typedValue))
-  }
-  const copiedToText = (value: string): boolean => {
-    const occurrences = occurrencesOf(value)
-    const baseline = baselines.get(value)
-    if (baseline === undefined) {
-      baselines.set(value, occurrences)
-      return false
+    if (selector === null) {
+      baselines.set(typedValue, 0)
+      return
     }
-    return occurrences > baseline
+    const read = readTextFor(typedValue)
+    baselines.set(typedValue, read.drawn)
+    unrenderedCopyHeld = read.heldUnrendered
   }
   // A control other than the armed one shows the value when it holds it whole (a longer value that contains a long secret counts, a short one must match exactly).
   const holdsValue = (held: string, value: string): boolean =>
@@ -370,7 +401,7 @@ function installSecretFrameObserver(
     element.tagName === 'TEXTAREA' ||
     (element.tagName === 'INPUT' &&
       !['password', 'hidden'].includes((element as HTMLInputElement).type))
-  // Whether a plain control of these roots other than the armed one holds one of the values; each root's controls are read once.
+  // Whether a plain control of these roots other than the armed one holds one of the values and is drawn on screen; each root's controls are read once. A control the page keeps off the screen (the hidden twin of a show-password toggle) shows nothing; it is read again before every paint.
   const plainControlHoldsAny = (
     values: string[],
     roots: ParentNode[],
@@ -383,11 +414,15 @@ function installSecretFrameObserver(
           drawsValue(element) &&
           values.some((value) =>
             holdsValue((element as HTMLInputElement).value, value),
-          ),
+          ) &&
+          isDrawn(element),
       ),
     )
   const rememberValue = (control: HTMLInputElement): void => {
-    if (control.value !== '') lastValue = control.value
+    if (control.value === '' || control.value === lastValue) return
+    lastValue = control.value
+    // The value has no baseline yet, and the page may already hold it in text that is off the screen: the check that first reads it reads the text as well.
+    fullCheckOwed = true
   }
   // The armed element itself, whatever the selector matches now: the selector only serves to notice a replacement.
   const armedControlReason = (): SecretFrameFailureReason | undefined => {
@@ -397,12 +432,25 @@ function installSecretFrameObserver(
     rememberValue(node)
     return undefined
   }
+  // A full check's read of the text: every watched value is read once. It tells whether one is drawn more often than when it arrived, and keeps whether one is held in text that is not rendered.
   const textCopyReason = (
     watched: string[],
-  ): SecretFrameFailureReason | undefined =>
-    watched.some((value) => value.length >= copyMinChars && copiedToText(value))
-      ? 'value-copied-to-text'
-      : undefined
+  ): SecretFrameFailureReason | undefined => {
+    let copied = false
+    let heldUnrendered = false
+    // The typed value and the control's last value are mostly the same one.
+    for (const value of new Set(watched)) {
+      if (value.length < copyMinChars) continue
+      const read = readTextFor(value)
+      if (read.heldUnrendered) heldUnrendered = true
+      const baseline = baselines.get(value)
+      // A value read for the first time: what the page draws of it now is page text, not a copy.
+      if (baseline === undefined) baselines.set(value, read.drawn)
+      else if (read.drawn > baseline) copied = true
+    }
+    unrenderedCopyHeld = heldUnrendered
+    return copied ? 'value-copied-to-text' : undefined
+  }
   // What the check before each paint reads: the armed control, a value once drawn on a canvas, and the plain controls of every root the page has now. Only a full check reads rendered text and attributes as well ({@link textCopyReason}).
   const paintReason = (): SecretFrameFailureReason | undefined => {
     const own = armedControlReason()
@@ -500,12 +548,11 @@ function installSecretFrameObserver(
       crossOrigin.clearSinceMs = now
     }
   }
-  // `full` reads the rendered text as well; a check that skips it can open an unsafe time but never ends one.
-  const check = (requestedFull = true): void => {
-    foundNewRoot = false
+  // Reads the page and records what it shows. A full read takes the rendered text as well; a read that skips it can open an unsafe time but never ends one.
+  const readPage = (): void => {
     // The armed control is read first: it may hold a value no check has read yet. The walk of the roots tells whether one is new.
     const seenBeforePaints = paintReason()
-    const full = requestedFull || foundNewRoot
+    const full = fullCheckOwed || unrenderedCopyHeld
     const seenByFullCheckOnly = full
       ? textCopyReason(watchedValues())
       : undefined
@@ -526,8 +573,21 @@ function installSecretFrameObserver(
       state.clearSinceMs = now
     }
     checkCrossOrigin(full)
+    // Every root and every value the page has now was read.
+    if (full) fullCheckOwed = false
   }
-  // A value set by script raises no mutation: the controls of every root are read before every paint as well. The next paint's check is asked for first, so an error of the page inside one check does not end the checks.
+  // One check of the page. `requestedFull` asks for a full read; a check before a paint is a full one only while one is owed or text holds a watched value off the screen.
+  // An error of the page that ends a read early leaves that moment unread. Nothing then vouches for the time since the last full check that saw the page safe, so that time is unsafe, as when a verification gets no answer.
+  const check = (requestedFull = true): void => {
+    if (requestedFull) fullCheckOwed = true
+    try {
+      readPage()
+    } catch (error) {
+      openUnsafe('observer-unanswered', state.clearSinceMs)
+      throw error
+    }
+  }
+  // A value set by script raises no mutation: the controls of every root are read before every paint as well. The next paint's check is asked for first, so the checks go on after one that an error of the page ended.
   const watchPaints = (): void => {
     requestAnimationFrame(watchPaints)
     check(false)
@@ -539,6 +599,8 @@ function installSecretFrameObserver(
   // A mutation callback runs before the next paint, so any painted unsafe state is recorded.
   observeRoot(document)
   checkCrossOrigin(true)
+  // The typed value's text was read for its baseline, and the first check reads the armed control's own value: no full check is owed yet.
+  fullCheckOwed = false
   requestAnimationFrame(watchPaints)
   // A replacing document may already show the value: the unsafe time then starts now, not at the first query.
   if (selector === null) check()
