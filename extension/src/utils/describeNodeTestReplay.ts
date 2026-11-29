@@ -1,3 +1,4 @@
+import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
 import type { NodeTestHistorySummary } from '../nodeTestHistoryStore'
 
 import { formatEventSeconds } from './formatEventSeconds'
@@ -112,11 +113,20 @@ type NodeTestReplayMessageSummary = Pick<
   'status' | 'verification' | 'verdict' | 'stopCount' | 'explainedStopCount'
 >
 
-/** The cited test: its file and, in a history written since `testTitles`, the title path; a retired history named its test otherwise and shows its file alone. */
+/** The cited test: its file and, in a history written since `testTitles`, the title path; a retired history named its test otherwise and shows its file alone. `adapter` is the runner the configuration declared; a replay dressed as a test (a server replay) has none. */
 type NodeTestReplayTestName = {
   testFile: string
   testTitles?: readonly string[]
+  adapter?: NodeTestConfiguration['adapter']
 }
+
+/**
+ * The name a test replay gives the runner that ran its test, by the configuration's `adapter` (Cycle 0156): a Bun test replay names Bun's test runner before its test, and a Vitest replay names none, so it reads as it did before Bun's runner existed.
+ * Read by {@link describeNodeTestReplay} for the Application pane's test line and accessible name.
+ */
+const NODE_TEST_RUNNER_NAMES: Readonly<
+  Partial<Record<NodeTestConfiguration['adapter'], string>>
+> = { 'bun-test': 'Bun test' }
 
 /**
  * Words what a test replay shows the learner outside its Save, so Saved studies, the Study pane and the Application pane read as the String catalog writes them; called by the Study workspace for each Saved studies row, by {@link projectNodeTestSection} for the Study pane's test replay section, and by {@link projectNodeTestApplication} for the Application pane.
@@ -220,11 +230,17 @@ function studyStatus(
 }
 
 /**
- * Names the cited test as the Application pane's second header line does: the file, then each title of its path after ` › `.
+ * Names the cited test as the Application pane's second header line does: the runner when the replay names one ({@link NODE_TEST_RUNNER_NAMES}), then the file, then each title of its path after ` › `.
  * @param test - The cited test.
- * @returns `<testFile> › <title> › …`, or the file alone without titles.
+ * @returns
+ * - A Bun test replay: `Bun test · <testFile> › <title> › …`
+ * - Any other: `<testFile> › <title> › …`, or the file alone without titles
  * @example testName({ testFile: 'src/jobs.test.ts', testTitles: ['job scheduler', 'runs a delayed job'] }) // => 'src/jobs.test.ts › job scheduler › runs a delayed job'
+ * testName({ testFile: 'test/jobs.test.ts', testTitles: ['runs a delayed job'], adapter: 'bun-test' }) // => 'Bun test · test/jobs.test.ts › runs a delayed job'
  */
 function testName(test: NodeTestReplayTestName): string {
-  return [test.testFile, ...(test.testTitles ?? [])].join(' › ')
+  const path = [test.testFile, ...(test.testTitles ?? [])].join(' › ')
+  const runner = test.adapter && NODE_TEST_RUNNER_NAMES[test.adapter]
+  // Only a runner the catalog names leads the line; a Vitest replay keeps its test path alone.
+  return runner ? `${runner} · ${path}` : path
 }

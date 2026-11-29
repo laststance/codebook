@@ -1,6 +1,5 @@
 import {
   NODE_TEST_HISTORY_DIRECTORY,
-  NODE_TEST_HISTORY_HEADER_VERSION,
   NODE_TEST_HISTORY_LIMIT_BYTES,
   NODE_TEST_HISTORY_SEAL_LIMIT_BYTES,
   NODE_TEST_LEARNING_MATERIAL_VERSION,
@@ -28,6 +27,7 @@ import {
   type NodeLearningNeeds,
 } from './utils/listMissingNodeExplanations'
 import { listMissingNodeLearning } from './utils/listMissingNodeLearning'
+import { nodeTestHistoryHeaderVersionOf } from './utils/nodeTestHistoryHeaderVersion'
 import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { NODE_TEST_SCAN_RULES } from './utils/recordingJournalScan'
 
@@ -90,7 +90,8 @@ export const nodeTestStorageDescriptor: HistoryStorageDescriptor<NodeTestHistory
     },
     stampHeader: (input) => ({
       ...input,
-      version: NODE_TEST_HISTORY_HEADER_VERSION,
+      // A Bun test run is written as header 3, which Codebook 0.2.151 and older skip and keep; a Vitest run keeps header 2.
+      version: nodeTestHistoryHeaderVersionOf(input.configuration),
     }),
     parseHeader: (value) => nodeTestHistoryHeaderSchema.parse(value),
     parseSeal: (value) => nodeTestHistorySealSchema.parse(value),

@@ -1,0 +1,144 @@
+import type { DebugProtocol } from '@vscode/debugprotocol'
+
+import type { NodeTestHistoryStore } from '../../nodeTestHistoryStore'
+import type { NodeTestSourceStop } from '../../ownedNodeTestRun'
+import { sha256 } from '../../runtimeSupport/utils/sha256'
+import { captureReplayDebugSnapshot } from '../../utils/captureReplayDebugSnapshot'
+
+import { nodeTestHistoryHeader } from './nodeTestHistoryFixture'
+
+/** The library file the Bun test run stops in: a redirect helper whose line 2 has `url` and `status` in scope. */
+const REDIRECT_SOURCE_TEXT =
+  'export function redirect(url: string, status = 302) {\n  return new Response(null, { status, headers: { location: url } })\n}\n'
+
+/** The test file that calls the helper, cited by its hash only. */
+const REDIRECT_TEST_TEXT =
+  "import { expect, test } from 'bun:test'\nimport { redirect } from '../../src/redirect'\n"
+
+/** What js-debug reads at the stop on Bun: the paused function's own variables in a `Closure (redirect)` scope, as Cycle 0156's E1 probe observed, then the global scope. */
+const BUN_STOP_SCOPES: DebugProtocol.Scope[] = [
+  {
+    name: 'Closure (redirect)',
+    presentationHint: 'arguments',
+    variablesReference: 11,
+    expensive: false,
+  },
+  { name: 'Global', variablesReference: 12, expensive: true },
+]
+
+/** The two declared values as the debugger shows them at the stop. */
+const DECLARED_VARIABLES: DebugProtocol.Variable[] = [
+  { name: 'url', value: "'/hello'", type: 'string', variablesReference: 0 },
+  { name: 'status', value: '303', type: 'number', variablesReference: 0 },
+]
+
+/**
+ * Answers the capture's DAP requests for the Bun stop: its scopes, and the declared values in the closure scope.
+ * @param command - The DAP command.
+ * @param arguments_ - Its arguments.
+ * @returns The answer js-debug gives at the stop.
+ * @example await bunStopAnswer('scopes', { frameId: 1 }) // => { scopes: [Closure (redirect), Global] }
+ */
+function bunStopAnswer(
+  command: 'scopes' | 'variables',
+  arguments_: Record<string, number>,
+): Promise<unknown> {
+  if (command === 'scopes') return Promise.resolve({ scopes: BUN_STOP_SCOPES })
+  return Promise.resolve({
+    variables: arguments_.variablesReference === 11 ? DECLARED_VARIABLES : [],
+  })
+}
+
+/**
+ * Builds the header input of a run that declares `adapter: "bun-test"`: the test "Redirect › handles redirect with explicit status" of `test/core/redirect.test.ts`, with one stop at `src/redirect.ts:2:3` that requires `url` and `status`.
+ * @param workspaceKey - The workspace the history belongs to.
+ * @returns The header without its version, which the store stamps.
+ * @example const header = bunTestHistoryHeader(workspaceKey) // header.configuration.adapter === 'bun-test'
+ */
+export function bunTestHistoryHeader(workspaceKey: string) {
+  const identity = nodeTestHistoryHeader(workspaceKey)
+  const configuration = {
+    version: 1 as const,
+    adapter: 'bun-test' as const,
+    book: identity.configuration.book,
+    testFile: 'test/core/redirect.test.ts',
+    testHash: sha256(REDIRECT_TEST_TEXT),
+    testTitles: ['Redirect', 'handles redirect with explicit status'],
+    source: {
+      path: 'src/redirect.ts',
+      hash: sha256(REDIRECT_SOURCE_TEXT),
+      line: 2,
+      column: 3,
+    },
+    inspections: [
+      { path: 'url', mode: 'value' as const, required: true },
+      { path: 'status', mode: 'value' as const, required: true },
+    ],
+  }
+  return {
+    ...identity,
+    configuration,
+    configurationHash: sha256(JSON.stringify(configuration)),
+  }
+}
+
+/**
+ * Saves a sealed Bun test run through the real history writer, as the run's window writes it: Bun's first output line, the one stop holding the two declared values `url` = `'/hello'` and `status` = `303` (its debugger snapshot captured as a Bun stop is, without scope values), and a passing result. No Bun process runs.
+ * @param store - The store of the window that ran the test.
+ * @returns The history's header input.
+ * @example const header = await saveBunTestHistory(new NodeTestHistoryStore(directory, workspaceKey))
+ */
+export async function saveBunTestHistory(store: NodeTestHistoryStore) {
+  const header = bunTestHistoryHeader(store.workspaceKey)
+  const { source } = header.configuration
+  const frame = {
+    id: 1,
+    name: 'redirect',
+    line: source.line,
+    column: source.column,
+  }
+  const writer = await store.start(header)
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 100,
+    channel: 'stdout',
+    text: 'bun test v1.4.5\n',
+  })
+  await writer.appendStop({
+    index: 0,
+    runId: 'bun-test-run',
+    sessionId: 'bun-test-session',
+    threadId: 1,
+    elapsedMs: 200,
+    worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
+    source,
+    frame,
+    variables: DECLARED_VARIABLES,
+    facts: [
+      { path: 'url', mode: 'value', display: "'/hello'", type: 'string' },
+      { path: 'status', mode: 'value', display: '303', type: 'number' },
+    ],
+    debuggerSnapshot: await captureReplayDebugSnapshot({
+      stack: { stackFrames: [frame], totalFrames: 1 },
+      verifiedSource: {
+        name: source.path,
+        text: REDIRECT_SOURCE_TEXT,
+        hash: source.hash,
+        line: source.line,
+      },
+      request: bunStopAnswer,
+      assertCurrent: () => undefined,
+      savesNoScopeValues: true,
+    }),
+  } satisfies NodeTestSourceStop)
+  await writer.appendResult(
+    {
+      exitCode: 0,
+      signal: null,
+      output: '1 pass\n0 fail\nRan 1 test across 1 file.\n',
+    },
+    400,
+  )
+  await writer.finish('complete')
+  return header
+}

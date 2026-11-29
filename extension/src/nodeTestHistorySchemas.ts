@@ -7,6 +7,7 @@ import {
   NODE_TEST_FACT_PATH_LIMIT_CHARS,
   NODE_TEST_FACT_TYPE_LIMIT_CHARS,
   HISTORY_SHARED_MAX_SEQUENCE,
+  NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION,
   NODE_TEST_HISTORY_MAX_ENTRIES,
   NODE_TEST_HISTORY_HEADER_VERSION,
   NODE_TEST_HISTORY_VERSION,
@@ -26,6 +27,7 @@ import { nodeTestConfigSchema } from './nodeTestConfigSchemas'
 import { replayDebugSnapshotSchema } from './replayDebugSchemas'
 import { repositoryHashSchema } from './sourceSchemas'
 import { learningSummaryIssues } from './utils/learningSummaryIssues'
+import { nodeTestHistoryHeaderVersionOf } from './utils/nodeTestHistoryHeaderVersion'
 
 const elapsed = z.number().finite().nonnegative()
 const base = {
@@ -45,12 +47,17 @@ const fact = z.strictObject({
   type: z.string().max(NODE_TEST_FACT_TYPE_LIMIT_CHARS).optional(),
 })
 
+/**
+ * The header of a node-test history: the run's identity, the configuration it ran, its book descriptor and the extension build that wrote it.
+ * `version` follows the configuration's runner: 1 (a history saved before recorded caller locations) and 2 hold a Vitest run, 3 a Bun test run ({@link nodeTestHistoryHeaderVersionOf}); Codebook 0.2.151 and older know 1 and 2 only, so they skip a version 3 history and keep its files.
+ * @example nodeTestHistoryHeaderSchema.parse({ version: 3, profile: 'node-test', configuration: { adapter: 'bun-test', … }, … })
+ */
 export const nodeTestHistoryHeaderSchema = z
   .strictObject({
-    // Header 1 is a history saved before recorded caller locations; both are read, new ones write 2.
     version: z.union([
       z.literal(NODE_TEST_HISTORY_VERSION),
       z.literal(NODE_TEST_HISTORY_HEADER_VERSION),
+      z.literal(NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION),
     ]),
     profile: z.literal(NODE_TEST_PROFILE),
     workspaceKey: repositoryHashSchema,
@@ -70,6 +77,14 @@ export const nodeTestHistoryHeaderSchema = z
   .refine(
     (value) => value.studyId === `${value.instanceId}_${value.runId}`,
     'Node history identity differs from its run.',
+  )
+  .refine(
+    (value) =>
+      // The version follows the runner; a Vitest run may also keep the first version, written before recorded caller locations.
+      value.version === nodeTestHistoryHeaderVersionOf(value.configuration) ||
+      (value.version === NODE_TEST_HISTORY_VERSION &&
+        value.configuration.adapter === 'vitest-node'),
+    'Node test history header 3 belongs to a configuration with adapter bun-test, and headers 1 and 2 to one with adapter vitest-node.',
   )
 
 export const nodeTestHistoryEntrySchema = z.discriminatedUnion('type', [
