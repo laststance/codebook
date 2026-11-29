@@ -118,6 +118,8 @@ type BunRunSteps = {
   learnerPausesFirstOnStopLineAtColumn?: number
   /** The editor lists an enabled breakpoint of the learner on the first stop's line, as {@link BunRunSteps.learnerPausesFirstOnStopLineAtColumn} does, while the test pauses where the other steps say. */
   learnerBreakpointOnStopLine?: boolean
+  /** The editor lists an enabled logpoint of the learner on the first stop's line: a breakpoint with a log message, which logs that message instead of pausing, so no pause is ever its. */
+  learnerLogpointOnStopLine?: boolean
   /** How the editor names the file of that breakpoint of the learner ({@link BunRunSteps.learnerPausesFirstOnStopLineAtColumn}, {@link BunRunSteps.learnerBreakpointOnStopLine}), while the run's stops keep the repository's real path: through a symbolic link to the repository, as in a workspace the learner opened through one, or with other letter case than the disk has, as in a folder opened so on a volume that ignores case; by the real path without it. */
   learnerBreakpointSpelling?: 'through-link' | 'other-case'
   /** The editor lists the run's own breakpoint among its source breakpoints, at its file and line, as {@link OwnedRepositoryBreakpoint} adds it to the editor; without it the editor lists the learner's breakpoints alone. */
@@ -837,7 +839,7 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       getText: () => text,
     })
   }
-  /** A source breakpoint of the editor: the learner's, and the stand-in's own only when a step lists it ({@link BunRunSteps.editorListsOwnedBreakpoint}). */
+  /** A source breakpoint of the editor: the learner's, and the stand-in's own only when a step lists it ({@link BunRunSteps.editorListsOwnedBreakpoint}); a logpoint carries the message it logs. */
   class SourceBreakpoint {
     readonly enabled = true
     constructor(
@@ -846,6 +848,7 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         uri: { fsPath: string }
         range: { start: { line: number; character: number } }
       },
+      readonly logMessage?: string,
     ) {}
   }
   /** The path the editor names the learner's breakpoint by: the cited source's real path unless a step spells it otherwise ({@link BunRunSteps.learnerBreakpointSpelling}). */
@@ -876,6 +879,18 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
             range: { start: { line: STOP.line - 1, character: 0 } },
           }),
         ]
+  // The learner's logpoint on the first stop's line, when a step lists one.
+  if (steps.learnerLogpointOnStopLine)
+    editorBreakpoints.push(
+      new SourceBreakpoint(
+        'learner-logpoint',
+        {
+          uri: { fsPath: learnerBreakpointFile },
+          range: { start: { line: STOP.line - 1, character: 0 } },
+        },
+        'slugify {title}',
+      ),
+    )
   let arms = 0
   let latestBreakpoint: Breakpoint | undefined
   class Breakpoint {
@@ -2221,6 +2236,34 @@ test(
   },
 )
 
+// Value: protects=p3/adversarial-native#5 at the stop: on a Bun test whose stop the debugger verified by its line alone and that is declared at another column, a learner's logpoint on that line leaves the run's own id-less pause at 3:3 the declared stop: it is captured there and no learner pause is reported; fails_when=the logpoint counts as a breakpoint of the learner that could have made the pause, so isAtBoundPlace refuses the bound place, the run reports its own stop as node-test.learner-paused and waits for a Continue that runs the test past the stop; why_new=the harness's editor listed no logpoint, so learnerBreakpointsNow never met one; seam=none; no_claim=whether js-debug verifies a given Bun breakpoint without a column
+test('a learner’s logpoint on a Bun stop’s line verified without a column leaves the id-less pause at the stop the declared stop', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    bindsAtLineOnly: true,
+    declaredColumn: 1,
+    pauseWithoutIds: true,
+    learnerLogpointOnStopLine: true,
+  })
+  const preparation = harness.run.prepare()
+  // Observed at once, so a run that waits for good fails at its assertions below, not as an unhandled rejection.
+  preparation.catch(() => undefined)
+
+  // Act
+  // Bounded: a pause taken for the learner's is left to the learner, so a run that takes its own stop for one would wait for good.
+  const stop = await within(preparation, 5_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.deepEqual(eventsOf(harness.events, 'node-test.learner-paused'), [])
+  assert.ok(typeof stop === 'object', 'the run captured its first stop')
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+})
+
 // Value: protects=on a Bun test whose stop is declared at column 1 and whose breakpoint the debugger verified at 3:3, an id-less pause at 3:3 (js-debug drops a Bun module's hit ids) is the declared stop, captured at the column the debugger bound; fails_when=the column the debugger named is not taken for the owned breakpoint's place (isAtBoundPlace answers false there), so the run reports its own stop as the learner's pause and waits for good for a Continue nobody makes; why_new=Cycle 0156 /gstack-ship pass 1 (specialist testing): every id-less test verified the breakpoint without a column, so isAtBoundPlace's named-column branch was never reached; seam=none; no_claim=whether js-debug names a column for a given Bun binding
 test('an id-less Bun pause at the column the debugger verified on the stop’s line is the declared stop although another column was declared', async (t) => {
   // Arrange
@@ -2972,6 +3015,43 @@ test(
     )
   },
 )
+
+// Value: protects=p3/adversarial-native#5: a learner's logpoint on a Bun stop's line, which logs instead of pausing, leaves an id-less pause of the run's own breakpoint there in a beforeAll hook, outside the cited test, Codebook's to resume: node-test.stop-outside-test says resumed true, no learner pause is reported, and the stop is captured where the cited test reaches it; fails_when=the logpoint counts among the learner's breakpoints that may have made an id-less pause, so Codebook leaves its own pause to the learner, reports it as node-test.learner-paused and the run waits for a Continue that only runs the test past its hook; why_new=the harness's editor listed no logpoint, so learnerBreakpointsNow never met one; seam=none; no_claim=which hit ids js-debug names for a Bun pause on a line that also holds a logpoint, and the Bun server route's own reading of the learner's breakpoints (vscodeNodeServerDebugger)
+test('a learner’s logpoint on a Bun stop’s line leaves an id-less pause of Codebook’s own breakpoint in a beforeAll hook Codebook’s to resume, and the stop is captured where the cited test reaches it', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    pausesOutsideTest: 'beforeAll',
+    pauseWithoutIds: true,
+    learnerLogpointOnStopLine: true,
+  })
+  const preparation = harness.run.prepare()
+  // Observed at once, so a run that waits for good fails at its assertions below, not as an unhandled rejection.
+  preparation.catch(() => undefined)
+
+  // Act
+  // Bounded: a run that takes its own pause for the learner's waits for good.
+  const stop = await within(preparation, 5_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.deepEqual(eventsOf(harness.events, 'node-test.stop-outside-test'), [
+    {
+      type: 'node-test.stop-outside-test',
+      detail: { index: 0, testsEntered: 0, resumed: true },
+    },
+  ])
+  assert.deepEqual(eventsOf(harness.events, 'node-test.learner-paused'), [])
+  assert.deepEqual(
+    harness.calls.filter((call) => call === 'continue'),
+    ['continue'],
+  )
+  assert.ok(typeof stop === 'object', 'the run captured its first stop')
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+})
 
 // Value: protects=a learner's step that lands on a Bun stop's place in a beforeAll hook, outside the cited test, stays the learner's: Codebook neither resumes nor captures it, journals node-test.learner-paused with its place and reason step and node-test.stop-outside-test with resumed false, and the test's own pause at the stop, once the learner continued, is captured as the stop; fails_when=a pause outside the cited test that no breakpoint made counts as the owned breakpoint's alone, so Codebook resumes the learner's step and the learner loses it, or the step is captured as the cited test's stop; why_new=p2/specialist-batched#3 (state machines): every pause outside the cited test in the tests was a breakpoint's; seam=none; no_claim=what reason js-debug gives a Bun pause made by the Pause button
 test('a learner’s step onto a Bun stop’s line in a beforeAll hook stays the learner’s, and the stop is captured where the cited test reaches it', async (t) => {

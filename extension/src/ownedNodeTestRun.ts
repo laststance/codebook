@@ -352,16 +352,18 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Reads the learner's enabled source breakpoints that are not the run's own, at the moment a Bun pause arrives, as the Bun server route does.
+   * Reads the learner's enabled source breakpoints that are not the run's own and can pause, at the moment a Bun pause arrives, as the Bun server route does: a logpoint (a breakpoint with a log message) logs its message instead of pausing, so no pause is ever its.
    * Why it exists: the pause is judged after its stack was read, and the learner may remove the breakpoint that made it meanwhile. Called by {@link onStopped} for a Bun run.
-   * @returns The place of each enabled source breakpoint of the learner.
-   * @example this.learnerBreakpointsNow() // => [{ file: '/repo/packages/app/src/slug.ts', line: 3 }]
+   * @returns The place of each enabled source breakpoint of the learner that can pause.
+   * @example this.learnerBreakpointsNow() // => [{ file: '/repo/packages/app/src/slug.ts', line: 3 }], without the learner's logpoint on line 4
    */
   private learnerBreakpointsNow(): LearnerBreakpointPlace[] {
     const ownedId = this.breakpoint?.breakpoint.id
+    // A logpoint never pauses, so it cannot have made a pause that names no hit id (p3/adversarial-native#5).
     return vscode.debug.breakpoints.flatMap((candidate) =>
       candidate instanceof vscode.SourceBreakpoint &&
       candidate.enabled &&
+      !candidate.logMessage &&
       candidate.id !== ownedId
         ? [
             {
