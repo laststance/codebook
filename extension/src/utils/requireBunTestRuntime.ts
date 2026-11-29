@@ -115,7 +115,7 @@ function foundAndLearnerStepsOf(
  * Finds the Bun an `adapter: "bun-test"` node-test runs on and checks its release before the run's history begins.
  *
  * Why it exists: Bun is the learner's own installation, outside the repository and the extension; a missing, unreadable or too old Bun must be named before anything is recorded or launched, as a missing prerequisite of the test.
- * When it runs: once per `adapter: "bun-test"` start, from `planBunTestExecution`, which the study environment's check calls before the history; it looks where a `loader: "bun"` start and `codebook_status` look ({@link findBunRuntime}).
+ * When it runs: twice per `adapter: "bun-test"` start: from `planBunTestExecution`, which the study environment's check calls before the history, and again from `prepareBunTestLaunch` right before the launch, which refuses a Bun that changed in between; it looks where a `loader: "bun"` start and `codebook_status` look ({@link findBunRuntime}).
  *
  * @param runProgram - Runs a candidate Bun ({@link RunBunProgram}); tests pass a fake.
  * @param home - The learner's home folder, where `~/.bun/bin/bun` lives.
