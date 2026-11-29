@@ -96,7 +96,7 @@ import type { NodeTestVitestSearch } from './utils/searchRepositoryVitest'
 
 export interface NodeTestRuntime {
   readonly id: string
-  /** The sentence the run's test report refused the cited test with, once a result check at the run's end could not confirm that exactly the cited test ran, or, before a Bun run's report is read, once a declared stop paused after Bun had entered a second test; {@link StudyService.sealNodeHistory} attributes a Bun test history's stops to no test with it (F3). Absent while nothing refused the run. */
+  /** The sentence the run's test report refused the cited test with, once a result check at the run's end could not confirm that exactly the cited test ran, or, before a Bun run's report is read, once a declared stop paused after Bun had entered a second test, or, whatever the report says, once a Bun run's declared stop paused with its test window unread; {@link StudyService.sealNodeHistory} attributes a Bun test history's stops to no test with it (F3). Absent while nothing refused the run. */
   readonly reportRefusal?: string
   prepare(): Promise<NodeTestSourceStop>
   hasNextStop(): boolean

@@ -111,6 +111,10 @@ export const nodeTestHistoryEntrySchema = z.discriminatedUnion('type', [
     }),
     facts: z.array(fact).max(10),
     debuggerSnapshot: replayDebugSnapshotSchema,
+    // Only a Bun test history (header 3) holds it: by this stop the run could not attribute its stops to the cited test (a test window it could not read, or a second test Bun entered), so no stop of the history is citable while it has no seal; once sealed, the seal's unattributedStops decides.
+    unattributed: z
+      .strictObject({ reason: z.string().min(1).max(1_024) })
+      .optional(),
   }),
   z.strictObject({
     type: z.literal('result'),

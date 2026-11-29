@@ -65,7 +65,7 @@ test("the README quotes every report refusal the node-test help lists for Bun's 
   assert.deepEqual(missing, [])
 })
 
-// Value: protects=the README tells a learner which Bun pauses count: a pause at a declared stop only while the cited test runs (from Bun's beforeEach to its afterEach), a hook's pause resumed unless the learner's own breakpoint or step made it too, the events that show it and the fields they keep, the stop the test never reaches ending at its exit, and a timer a hook set or an unreadable window still counting; fails_when=the README still reads as if every pause at a declared stop were the test's (a learner then takes a beforeAll or afterAll hook's values for the test's), or drops the event names the run journals or the fields its events list keeps of them; why_new=Cycle 0156 /gstack-ship pass 1 (outside voice): the run now counts a Bun pause only inside the cited test's window; seam=none; why_new=Cycle 0156 /gstack-ship pass 2 (specialist api-contract): the run's events list now keeps the fields of both events, which the README names; seam=none; no_claim=that the run behaves this way (the run's harness tests and the real-Bun tests show it)
+// Value: protects=the README tells a learner which Bun pauses count: a pause at a declared stop only while the cited test runs (from Bun's beforeEach to its afterEach), a hook's pause resumed unless the learner's own breakpoint or step made it too, the events that show it and the fields they keep, the stop the test never reaches ending at its exit, a timer a hook set still counting, and the event an unreadable window journals (its attribution: the test below); fails_when=the README still reads as if every pause at a declared stop were the test's (a learner then takes a beforeAll or afterAll hook's values for the test's), or drops the event names the run journals or the fields its events list keeps of them; why_new=Cycle 0156 /gstack-ship pass 1 (outside voice): the run now counts a Bun pause only inside the cited test's window; seam=none; why_new=Cycle 0156 /gstack-ship pass 2 (specialist api-contract): the run's events list now keeps the fields of both events, which the README names; seam=none; no_claim=that the run behaves this way (the run's harness tests and the real-Bun tests show it)
 test('the README says a Bun pause at a declared stop counts only while the cited test runs, and names the events of the other pauses', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -93,6 +93,24 @@ test('the README says a pause after Bun started a second test withdraws the stop
     'or the cited test ran again through its `retry` or `repeats` option, so a run saved or stopped at such a pause has its stops attributed to no test too',
     "`Bun had entered <N> tests of <testFile> when declared stop <K> paused (…)`, until Bun's report, once read, confirms the cited test.",
     'Otherwise only a report that was read and refused does this: a run saved or stopped at a pause of the first test Bun entered',
+  ].filter((phrase) => !section.includes(phrase))
+  // Assert
+  assert.deepEqual(missing, [])
+})
+
+// Value: protects=/gstack-ship pass 2 in the README: a pause at a declared stop whose test window Codebook could not read is still captured, but the run's stops are attributed to no test with the run's own sentence, which a report that confirms the cited test does not undo (the history seals partial even when the test passed), and either withdrawal is kept in the history's journal from its pause on and reaches every stop, so a save or the learning-material resource while the run records and a history interrupted when its window closed keep it, while a pause of the first test Bun entered whose window Codebook read keeps the stops citable; fails_when=the README still says an unreadable window's pause counts as before (a learner then takes a beforeAll hook's values for the test's), says a confirming report makes those stops citable again, or says the withdrawal waits for the seal; why_new=the run now withdraws the stops at an unread window and journals every withdrawal with its stop; seam=none; no_claim=that the run, the writer and the store behave this way (ownedNodeTestRunBun, nodeTestBunReportRefusal and nodeTestHistoryUnattributedStops tests)
+test('the README says an unread test window attributes a Bun run’s stops to no test for good, and the journal keeps a withdrawal from its pause on', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const section = bunTestSectionOf(readme)
+  const missing = [
+    "When the window cannot be read, the pause at a declared stop is still captured and the run's events show `node-test.test-window-unconfirmed` with the stop's `index` and the `reason`, but the run's stops are attributed to no test, as after a refused report",
+    '`Codebook could not read whether the cited test of <testFile> was running when declared stop <K> paused (…)`',
+    "which Bun's report cannot show, so a report that confirms the cited test leaves them so, and the history seals partial even when the test passed.",
+    'A pause at a declared stop whose test window Codebook could not read does the same for good (see Limits).',
+    "The run keeps either withdrawal with the stop in the history's journal from that pause on, and it reaches every stop of the run: while the run still records, `codebook_explain_node_history` refuses a step that cites one, the learning-material resource lists an earlier step that cites one in `withdrawnCitations`, and a history interrupted when its window closed keeps the withdrawal.",
+    'a run saved or stopped at a pause of the first test Bun entered whose window Codebook read, or while its report is read',
   ].filter((phrase) => !section.includes(phrase))
   // Assert
   assert.deepEqual(missing, [])

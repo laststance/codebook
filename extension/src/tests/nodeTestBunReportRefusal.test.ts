@@ -63,6 +63,8 @@ type RefusalRunSteps = {
     type: string
     detail: Record<string, unknown>
   }>
+  /** The run withdraws its stops' attribution at the pause of declared stop `stop` (zero-based), as the owned run does at a pause read after Bun entered a second test or with an unread test window: from that stop on, each stop it captures carries `reason` for the history's journal, and the run keeps `reason` as its refusal; a report read at the end clears it unless `keptAfterReport` (an unread window, which no report clears). */
+  withdrawsAtStop?: { stop: number; reason: string; keptAfterReport?: boolean }
 }
 
 /**
@@ -97,7 +99,12 @@ async function refusalRunHarness(steps: RefusalRunSteps) {
         }
       : {}),
   }
+  const withdrawal = steps.withdrawsAtStop
   const stops = Array.from({ length: steps.stops ?? 1 }, (_, index) => ({
+    // A stop captured once the run withdrew its stops' attribution carries the run's sentence, as the owned run's does.
+    ...(withdrawal && index >= withdrawal.stop
+      ? { unattributed: withdrawal.reason }
+      : {}),
     index,
     runId: 'node-run',
     sessionId: 'owned-session',
@@ -146,7 +153,8 @@ async function refusalRunHarness(steps: RefusalRunSteps) {
         refusal = steps.refusal
         throw steps.prepareFails()
       }
-      refusal = steps.refusalAtFirstStop
+      refusal =
+        withdrawal?.stop === 0 ? withdrawal.reason : steps.refusalAtFirstStop
       for (const event of steps.eventsBeforeFirstStop ?? [])
         await journal?.(event.type, event.detail)
       return stops[cursor]!
@@ -160,10 +168,15 @@ async function refusalRunHarness(steps: RefusalRunSteps) {
         refusal = steps.refusal
         throw steps.advanceFails()
       }
-      return stops[++cursor]!
+      cursor++
+      if (withdrawal?.stop === cursor) refusal = withdrawal.reason
+      return stops[cursor]!
     },
     async complete() {
-      refusal = steps.refusal
+      // The report read at the end clears a withdrawal it can tell apart (a second test that was the cited test again), never an unread window's.
+      refusal =
+        steps.refusal ??
+        (withdrawal?.keptAfterReport === true ? refusal : undefined)
       if (steps.resultEvent)
         await journal?.('node-test.result', steps.resultEvent)
       return steps.complete
@@ -538,6 +551,138 @@ test('a Bun run saved at a pause after its run withdrew the stops’ attribution
     assert.deepEqual(state.nodeTest?.captureMissing, [
       { kind: 'stop-attribution', reason: runTimeRefusal },
       { kind: 'execution' },
+    ])
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// Value: protects=/gstack-ship pass 2 second-test-withdrawal-in-memory end to end: a codebook_explain_node_history save the chat sends at a Bun run's pause after the run withdrew its stops' attribution (the second test Bun entered reached the stop) is refused while the run still records, as INVALID_REFERENCE naming the stop and the run's sentence, because the stop the history's journal holds carries the withdrawal; fails_when=the withdrawal reaches the history only at the seal, so the save is written and saved learning presents a second test's pause as the cited test's observation until then; why_new=pass 1 withdrew the stops in the run's memory only, and its test above refused such a stop only once the run was sealed; seam=none (the owned run is a fake whose stops carry the withdrawal as OwnedNodeTestRun's do); no_claim=which pause the owned run withdraws at (ownedNodeTestRunBun tests)
+test('a save the chat sends at a Bun run’s pause after the run withdrew its stops is refused while the run records, naming the stop and the run’s sentence', async () => {
+  // Arrange
+  const runTimeRefusal =
+    "Bun had entered 2 tests of src/theme.test.ts when declared stop 1 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test."
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    withdrawsAtStop: { stop: 0, reason: runTimeRefusal },
+  })
+  try {
+    const { record, studyId } = await run.start()
+
+    // Act
+    const explained = await run.service
+      .explainNodeHistory({
+        studyId,
+        expectedRevision: 0,
+        content: materialCiting({
+          type: 'stop',
+          sequence: 2,
+          sourceHash: record.nodeStops![0]!.source.hash,
+        }),
+      })
+      .then(
+        () => 'saved',
+        (error: unknown) =>
+          error instanceof StudyError
+            ? { code: error.code, message: error.message }
+            : error,
+      )
+    const state = run.service.state(record)
+
+    // Assert
+    assert.equal(state.nodeTest?.historyStatus, 'recording')
+    assert.deepEqual(explained, {
+      code: 'INVALID_REFERENCE',
+      message: `codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 of a run whose test report could not confirm that exactly the cited test ran (Bun had entered 2 tests of src/theme.test.ts when declared stop 1 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference. (history codebook://node-history/${studyId})`,
+    })
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// Value: protects=/gstack-ship pass 2 second-test-withdrawal-in-memory on the live read: learning the chat saved at a Bun run's first stop, citing that stop, is named in the learning-material resource's withdrawnCitations as soon as the run withdrew its stops at its second stop (a second test Bun entered reached it), while the run still records, so the agent saves the material again at that revision; the withdrawal reaches every stop of the run, the earlier one too; fails_when=the resource answers the material as it was saved until the seal, or names only the stop the withdrawal was journaled with; why_new=pass 1 withdrew the stops only at the seal; seam=none (the owned run is a fake whose second stop carries the withdrawal as OwnedNodeTestRun's does); no_claim=the replay's read of such a material (it refuses it, as after a refused seal) and which pause the owned run withdraws at (ownedNodeTestRunBun tests)
+test('learning saved at a Bun run’s first stop is named in withdrawnCitations once the run withdrew its stops at its second, while the run records', async () => {
+  // Arrange
+  const runTimeRefusal =
+    "Bun had entered 2 tests of src/theme.test.ts when declared stop 2 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test."
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    stops: 2,
+    withdrawsAtStop: { stop: 1, reason: runTimeRefusal },
+  })
+  try {
+    const { record, studyId } = await run.start()
+    await run.service.explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: materialCiting({
+        type: 'stop',
+        sequence: 2,
+        sourceHash: record.nodeStops![0]!.source.hash,
+      }),
+    })
+    const continued = await continueCurrentPause(run.service, record)
+
+    // Act
+    const material = await learningMaterialResourceOf(run.service, studyId)
+
+    // Assert
+    assert.equal(continued, 'continued')
+    assert.equal(run.service.state(record).nodeTest?.historyStatus, 'recording')
+    assert.deepEqual(
+      {
+        revision: material.revision,
+        withdrawnCitations: material.withdrawnCitations,
+      },
+      {
+        revision: 1,
+        withdrawnCitations: [
+          {
+            stepId: 'step-one',
+            sequence: 2,
+            reason:
+              "Saved learning step step-one: sequence 2 is a stop at src/theme.ts:1 of a run whose test report could not confirm that exactly the cited test ran (Bun had entered 2 tests of src/theme.test.ts when declared stop 2 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.",
+          },
+        ],
+      },
+    )
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// Value: protects=/gstack-ship pass 2 outside voice in the service: a Bun run whose stop paused with its test window unread, and whose report then confirms the cited test passed, seals partial with its stops attributed to no test and the run's sentence as the history's reason, so nodeTest.captureMissing names it and no saved learning claims a beforeAll hook's values as the test's; fails_when=the seal asks for complete beside the mark (the writer refuses that, so the history fails to seal with HISTORY_SEAL_FAILED) or seals complete without it; why_new=no run kept a withdrawal through a passing result before the unread window's; seam=none (the owned run is a fake that keeps the withdrawal through its report as OwnedNodeTestRun does); no_claim=when the owned run keeps it (ownedNodeTestRunBun tests)
+test('a Bun run whose stop paused with its test window unread seals partial with its stops attributed to no test although its report confirms the cited test passed', async () => {
+  // Arrange
+  const unreadWindow =
+    "Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    withdrawsAtStop: { stop: 0, reason: unreadWindow, keptAfterReport: true },
+  })
+  try {
+    const { record, studyId } = await run.start()
+
+    // Act
+    const continued = await continueCurrentPause(run.service, record)
+    await run.service.stop({
+      instanceId: run.service.instanceId,
+      runId: record.id,
+    })
+    const state = run.service.state(record)
+    const history = await run.service.nodeHistoryStore!.read(studyId)
+
+    // Assert
+    assert.equal(continued, 'continued')
+    assert.equal(state.error, undefined)
+    assert.equal(state.nodeTest?.testResult, 'passed')
+    assert.equal(state.nodeTest?.historyStatus, 'partial')
+    assert.equal(history.reason, unreadWindow)
+    assert.deepEqual(history.seal?.unattributedStops, {
+      reason: unreadWindow,
+    })
+    assert.deepEqual(state.nodeTest?.captureMissing, [
+      { kind: 'stop-attribution', reason: unreadWindow },
     ])
   } finally {
     await run.harness.close()

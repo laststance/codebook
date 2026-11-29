@@ -6002,7 +6002,7 @@ export class StudyService {
 
   /**
    * Seals a test run's history once its release and its continuation have ended; called by {@link StudyService.stopRecord}.
-   * The seal is `complete` from the test's own facts (EN4): its last continuation completed, every declared stop was captured with every required fact read, and the result verifiably passed. A run that went on without a required fact (Cycle 0052 task 5) seals partial, naming the facts (task 72). A Bun test run whose report refused the cited test seals partial with its stops attributed to no test ({@link StudyService.markUnattributedStops}, F3). Then the run's learning coverage is counted from the stops and the result the writer wrote and the material this window saved (EN2). A seal that throws leaves the journal as an interrupted prefix and the run's `HISTORY_SEAL_FAILED`, with its sanitized cause and one Output › Codebook entry.
+   * The seal is `complete` from the test's own facts (EN4, {@link StudyService.nodeHistorySealOutcome}): its last continuation completed, every declared stop was captured with every required fact read, and the result verifiably passed. A run that went on without a required fact (Cycle 0052 task 5) seals partial, naming the facts (task 72). A Bun test run whose report refused the cited test seals partial with its stops attributed to no test ({@link StudyService.markUnattributedStops}, F3), and so does one whose stop paused with its test window unread, with that sentence as its reason when the test otherwise passed. Then the run's learning coverage is counted from the stops and the result the writer wrote and the material this window saved (EN2). A seal that throws leaves the journal as an interrupted prefix and the run's `HISTORY_SEAL_FAILED`, with its sanitized cause and one Output › Codebook entry.
    * @param record - The test run.
    * @param writer - Its history writer, still recording.
    * @example await this.sealNodeHistory(record, record.nodeHistoryWriter)
@@ -6011,30 +6011,7 @@ export class StudyService {
     record: StudyRecord,
     writer: NodeTestHistoryWriter,
   ): Promise<void> {
-    const expectedStops = record.nodePrepared
-      ? 1 + (record.nodePrepared.configuration.additionalStops?.length ?? 0)
-      : Number.POSITIVE_INFINITY
-    const passed =
-      nodeTestResultKind(record.nodeResult) === 'passed' &&
-      record.nodeResult?.reportFailure === undefined
-    const capturedAll =
-      record.nodePhase === 'completed' &&
-      passed &&
-      record.nodeStops?.length === expectedStops
-    const unread = (record.nodeStops ?? []).flatMap((stop) =>
-      this.unreadRequiredFacts(record, stop).map(
-        (fact) => `${fact} at ${stop.source.path}:${stop.frame.line}`,
-      ),
-    )
-    // A history whose stops lack a required fact lacks evidence the question asked for, however the test ended.
-    const complete = capturedAll && unread.length === 0
-    const reason = complete
-      ? undefined
-      : capturedAll
-        ? this.sanitizedCause(
-            `The test passed, but the debugger could not read the required ${unread.length === 1 ? 'fact' : 'facts'} ${unread.join(', ')}.`,
-          )
-        : this.partialHistoryReason(record)
+    const { complete, reason } = this.nodeHistorySealOutcome(record, writer)
     try {
       // The seal of a Bun run whose report refused the cited test attributes its stops to no test, so no saved step can cite one as the cited test's observation (F3).
       this.markUnattributedStops(record, writer)
@@ -6064,6 +6041,56 @@ export class StudyService {
         record.nodeHistoryFailure,
       )
     }
+  }
+
+  /**
+   * Decides how a test run's history is sealed, from the test's own facts (EN4); called by {@link StudyService.sealNodeHistory} before it seals.
+   * `complete` needs the last continuation completed, every declared stop captured with every required fact read, the result verifiably passed and, for a Bun run, its stops attributed to the cited test: a Bun run keeps an unread test window's withdrawal after a report that confirmed the cited test passed (F3), and the writer refuses a complete seal that attributes the stops to no test.
+   * @param record - The test run.
+   * @param writer - Its history writer, still recording.
+   * @returns
+   * - `{ complete: true }` for a history that holds every observation the question asked for
+   * - `{ complete: false, reason }` otherwise, sanitized: the run's error, failed result or interruption ({@link StudyService.partialHistoryReason}); for a passing test, the required facts the debugger could not read (task 72), else the sentence the Bun run attributes its stops to no test with
+   * @example this.nodeHistorySealOutcome(record, writer) // => { complete: false, reason: 'The test passed, but the debugger could not read the required fact value:nextTheme at src/theme.ts:1.' }
+   */
+  private nodeHistorySealOutcome(
+    record: StudyRecord,
+    writer: NodeTestHistoryWriter,
+  ): { complete: boolean; reason?: string } {
+    const expectedStops = record.nodePrepared
+      ? 1 + (record.nodePrepared.configuration.additionalStops?.length ?? 0)
+      : Number.POSITIVE_INFINITY
+    const passed =
+      nodeTestResultKind(record.nodeResult) === 'passed' &&
+      record.nodeResult?.reportFailure === undefined
+    const capturedAll =
+      record.nodePhase === 'completed' &&
+      passed &&
+      record.nodeStops?.length === expectedStops
+    // A run that did not pass with every declared stop ends partial for its own cause.
+    if (!capturedAll)
+      return { complete: false, reason: this.partialHistoryReason(record) }
+    const unread = (record.nodeStops ?? []).flatMap((stop) =>
+      this.unreadRequiredFacts(record, stop).map(
+        (fact) => `${fact} at ${stop.source.path}:${stop.frame.line}`,
+      ),
+    )
+    // A history whose stops lack a required fact lacks evidence the question asked for, however the test ended.
+    if (unread.length > 0)
+      return {
+        complete: false,
+        reason: this.sanitizedCause(
+          `The test passed, but the debugger could not read the required ${unread.length === 1 ? 'fact' : 'facts'} ${unread.join(', ')}.`,
+        ),
+      }
+    // So does one whose stops the Bun run attributed to no test.
+    const stopsRefusal =
+      writer.header.configuration.adapter === 'bun-test'
+        ? record.nodeRun?.reportRefusal
+        : undefined
+    return stopsRefusal === undefined
+      ? { complete: true }
+      : { complete: false, reason: this.sanitizedCause(stopsRefusal) }
   }
 
   /**

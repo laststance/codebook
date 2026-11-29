@@ -81,6 +81,7 @@ import {
   type RecordingScan,
 } from './utils/recordingJournalScan'
 import { sanitizeCause } from './utils/sanitizeCause'
+import { spreadStopWithdrawal } from './utils/spreadStopWithdrawal'
 import type { CurrentStepHash } from './utils/stepUnderstanding'
 import {
   readStepUnderstandingFile,
@@ -759,7 +760,8 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
             ? { reason: cutHistoryReason(scan.brokenReason) }
             : {}),
         },
-        citable: scan.citable,
+        // A recording has no seal, so a stop's journaled withdrawal reaches every stop, as in the full read; the scan keeps its own events unchanged.
+        citable: spreadStopWithdrawal(scan.citable),
         scan,
       }
     }
@@ -1168,7 +1170,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
 
   /**
    * Reads a history's learning material for the agent's `learning-material` resource, the revision the next save sends as `expectedRevision`; called by {@link readResource} for a test history.
-   * Unlike {@link readLearningMaterial}, the replay's read, a step that cites a stop the seal attributed to no test after the step was saved (at a pause of a Bun test run whose report then refused the cited test, F3) does not refuse the read: the step is named, and the agent saves the material again at this revision without it.
+   * Unlike {@link readLearningMaterial}, the replay's read, a step that cites a stop the seal attributed to no test after the step was saved (at a pause of a Bun test run whose report then refused the cited test, F3), or that a later stop's journaled withdrawal reached before the seal (an unread test window, or a second test Bun entered), does not refuse the read: the step is named, and the agent saves the material again at this revision without it.
    * @param studyId - The history's study id.
    * @returns `undefined` before the first save; otherwise the saved material, with `withdrawnCitations` ({@link listWithdrawnStopCitations}) only when a step cites such a stop: the material then counts as no learning, as its summary says.
    * @throws The `INVALID_REFERENCE` refusal of a step that cites what the journal never held as cited, as {@link readLearningMaterial} throws it; when the material or the journal does not read or verify.
@@ -1185,10 +1187,10 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     const material = await this.readLearningMaterialFile(studyId)
     if (!material) return undefined
     const history = await this.read(studyId)
-    // The material is checked against the events as the run recorded them, before its seal could withdraw a stop: any other mismatch still refuses the read.
+    // The material is checked against the events as the run recorded them, before its seal or a stop's journaled withdrawal could withdraw a stop: any other mismatch still refuses the read.
     this.descriptor.learningMaterial.assertCitations(
       material.content,
-      this.citableEventsOf({
+      this.journalEventsOf({
         header: history.header,
         entries: history.entries,
       }),
@@ -1456,11 +1458,26 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
 
   /**
    * Lists the events of a verified history a learning step may cite, by sequence; a profile that offers none for an entry (server histories, until their material arrives) leaves it out.
-   * @param history - The verified history; its seal, once sealed, can withdraw events from citation (a Bun test history's stops attributed to no test).
+   * A history without a seal (still recording, or interrupted when its window ended) attributes every stop to no test once one of its stops carries the run's journaled withdrawal ({@link spreadStopWithdrawal}); once sealed, the seal decides alone.
+   * @param history - The verified history; its seal, once sealed, can withdraw events from citation (a Bun test history's stops attributed to no test), and before it a stop entry can.
    * @returns The citable events by sequence.
    * @example store.citableEventsOf(history).get(2) // => { type: 'stop', sourceHash: '…', path: 'src/scheduler.ts', line: 3 }
    */
   citableEventsOf(
+    history: Pick<HistoryIndexOf<Types>, 'header' | 'entries' | 'seal'>,
+  ): Map<number, CitableEvent> {
+    const events = this.journalEventsOf(history)
+    // Until the seal, the run's withdrawal journaled with one stop reaches every stop of it (F3).
+    return history.seal ? events : spreadStopWithdrawal(events)
+  }
+
+  /**
+   * Reduces a verified history's entries to the events a learning step could cite, as the journal's rules and its seal, if any, give them, before a stop's journaled withdrawal reaches the run's other stops; the work behind {@link citableEventsOf}, and, without the seal, the events as the run recorded them that {@link readLearningMaterialWithWithdrawals} checks a saved material against first.
+   * @param history - The verified history, with or without its seal.
+   * @returns The events by sequence.
+   * @example this.journalEventsOf({ header: history.header, entries: history.entries }).get(2) // => { type: 'stop', sourceHash: '…', path: 'src/redirect.ts', line: 2 }
+   */
+  private journalEventsOf(
     history: Pick<HistoryIndexOf<Types>, 'header' | 'entries' | 'seal'>,
   ): Map<number, CitableEvent> {
     const events = new Map<number, CitableEvent>()

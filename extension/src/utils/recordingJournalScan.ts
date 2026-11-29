@@ -32,8 +32,10 @@ export type CitableEvent =
       targetUrl?: string
       /** The service worker generation of a chrome-extension stop's pause; 0 for a page. */
       workerGeneration?: number
-      /** The report's sentence when a test history's seal attributes its stops to no test (a Bun test run whose report could not confirm that exactly the cited test ran, F3): no learning step may cite such a stop. */
+      /** The report's sentence when a test history's seal attributes its stops to no test (a Bun test run whose report could not confirm that exactly the cited test ran, F3), or, while the history has no seal, the run's sentence a stop of its journal carries ({@link journaledWithdrawal}): no learning step may cite such a stop. */
       unattributed?: string
+      /** The run's sentence this stop's journal entry carries: the Bun run withdrew its stops' attribution by this stop (an unread test window, or a second test Bun entered); {@link NodeHistoryStore.citableEventsOf} makes every stop of a history without a seal {@link unattributed} with it, while a seal decides alone. */
+      journaledWithdrawal?: string
     }
   | {
       /** A chrome-extension pause (the `pause-open` entry), citable beside its capture. */
@@ -145,9 +147,10 @@ function acceptJournalEntry(
  * @param entry - A journal entry.
  * @param _progress - What the entries up to this one established; a test entry needs none of it.
  * @param seal - The history's seal once it is sealed; a seal that attributes the stops to no test marks each stop so, and no step may cite it (F3).
- * @returns The citable form of the entry.
+ * @returns The citable form of the entry; a stop entry that carries the run's withdrawal of its stops' attribution keeps it as `journaledWithdrawal`, which the store applies to every stop while the history has no seal.
  * @example citableEventOf(outputEntry, progress) // => { type: 'output', channel: 'stdout' }
  * citableEventOf(stopEntry, progress, sealOfRefusedBunRun) // => { type: 'stop', …, unattributed: 'The title pattern matched 2 tests in …' }
+ * citableEventOf(withdrawnStopEntry, progress) // => { type: 'stop', …, journaledWithdrawal: 'Bun had entered 2 tests of …' }
  */
 function citableEventOf(
   entry: NodeTestHistoryEntry,
@@ -162,6 +165,9 @@ function citableEventOf(
       line: entry.source.line,
       ...(seal?.unattributedStops
         ? { unattributed: seal.unattributedStops.reason }
+        : {}),
+      ...(entry.unattributed
+        ? { journaledWithdrawal: entry.unattributed.reason }
         : {}),
     }
   return entry.type === 'output'

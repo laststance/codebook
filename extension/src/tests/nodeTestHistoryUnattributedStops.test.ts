@@ -40,6 +40,46 @@ const TWO_TESTS_MATCHED =
 const REDIRECT_SOURCE_TEXT =
   'export function redirect(url: string, status = 302) {\n  return new Response(null, { status, headers: { location: url } })\n}\n'
 
+/** The sentence the Bun run journals with its stop when it paused after Bun had entered a second test of the cited file. */
+const SECOND_TEST_ENTERED =
+  "Bun had entered 2 tests of test/core/redirect.test.ts when declared stop 1 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test."
+
+/**
+ * Builds the fixture's one stop as the Bun run captures it at a pause read after Bun had entered a second test: it carries the run's withdrawal for the journal.
+ * @param source - The declared source the stop is at.
+ * @returns The stop, for the writer's `appendStop`.
+ */
+function stopWithdrawnAfterSecondTest(
+  source: ReturnType<typeof bunTestHistoryHeader>['configuration']['source'],
+) {
+  return {
+    index: 0,
+    runId: 'bun-test-run',
+    sessionId: 'bun-test-session',
+    threadId: 1,
+    elapsedMs: 200,
+    worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
+    source,
+    frame: { id: 1, name: 'redirect', line: 2, column: 3 },
+    variables: [],
+    facts: [
+      {
+        path: 'url',
+        mode: 'value' as const,
+        display: "'/hello'",
+        type: 'string',
+      },
+    ],
+    debuggerSnapshot: {
+      version: 1 as const,
+      frames: [],
+      variables: [],
+      limitations: [],
+    },
+    unattributed: SECOND_TEST_ENTERED,
+  }
+}
+
 /**
  * Makes a fresh learning directory for one test, removed when the test ends.
  * @param context - The test.
@@ -557,6 +597,100 @@ test('a save that reaches its write while the refused Bun seal is being publishe
     revision: 1,
     reference: { type: 'output', sequence: 1, channel: 'stdout' },
   })
+})
+
+// Value: protects=/gstack-ship pass 2 second-test-withdrawal-in-memory after the extension host exits: a Bun history whose run journaled its stop as attributed to no test (a pause read after Bun had entered a second test) and whose window ended before the seal reads as interrupted with that withdrawal kept, so a save that cites the stop is refused as INVALID_REFERENCE naming the run's sentence; fails_when=the recovered journal holds no record of the withdrawal, so the interrupted replay's stop is saved as the cited test's observation; why_new=pass 1 withdrew the stops only in the run's memory, which the host's exit loses; seam=none (the writer's abandon stands in for the host's exit, as the nodeTestHistoryStore tests do); no_claim=which stops the owned run journals so (ownedNodeTestRunBun tests)
+test('a Bun history interrupted after its run journaled its stop as attributed to no test keeps the withdrawal, so a save that cites the stop is refused', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const header = bunTestHistoryHeader(WORKSPACE_KEY)
+  const writer = await new NodeTestHistoryStore(directory, WORKSPACE_KEY).start(
+    header,
+  )
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 100,
+    channel: 'stdout',
+    text: 'bun test v1.4.5\n',
+  })
+  const withdrawnStop = stopWithdrawnAfterSecondTest(
+    header.configuration.source,
+  )
+  await writer.appendStop(withdrawnStop)
+  await writer.abandon()
+
+  // Act
+  const restartedWindow = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const recovered = await restartedWindow.read(header.studyId)
+  const refusal = await restartedWindow
+    .saveLearningMaterial(
+      header.studyId,
+      0,
+      materialCiting({
+        type: 'stop',
+        sequence: 2,
+        sourceHash: header.configuration.source.hash,
+      }),
+    )
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+
+  // Assert
+  assert.equal(recovered.status, 'interrupted')
+  assert.deepEqual(codeAndMessage(refusal), {
+    code: 'INVALID_REFERENCE',
+    message:
+      "codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/redirect.ts:2 of a run whose test report could not confirm that exactly the cited test ran (Bun had entered 2 tests of test/core/redirect.test.ts when declared stop 1 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.",
+  })
+})
+
+// Value: protects=the README's rule that a second test's withdrawal ends when Bun's report confirms the cited test: a Bun history whose run journaled its stop as attributed to no test after Bun entered a second test, and then sealed complete (the report confirmed exactly the cited test, run again through its retry option), reads its stop as citable once sealed, since the seal then decides: a step that cites it saves, and the learning-material read names no withdrawn citation; fails_when=the journal's withdrawal outlives a seal that carries none, so a retried test's complete replay can never be explained by its stop, or the material read refuses the step it just saved; why_new=a guard of the rule the journaled withdrawal relies on (green before it, since pass 1 journaled none), not a red test; seam=none; no_claim=that the owned run clears the withdrawal at a confirming report (ownedNodeTestRunBun tests)
+test('a Bun history sealed complete after its run journaled a second test’s withdrawal keeps its stop citable', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const header = bunTestHistoryHeader(WORKSPACE_KEY)
+  const writer = await store.start(header)
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 100,
+    channel: 'stdout',
+    text: 'bun test v1.4.5\n',
+  })
+  const withdrawnStop = stopWithdrawnAfterSecondTest(
+    header.configuration.source,
+  )
+  await writer.appendStop(withdrawnStop)
+  await writer.appendResult(
+    {
+      exitCode: 0,
+      signal: null,
+      output: '1 pass\n0 fail\nRan 1 test across 1 file.\n',
+    },
+    400,
+  )
+  await writer.finish('complete')
+
+  // Act
+  const saved = await store.saveLearningMaterial(
+    header.studyId,
+    0,
+    materialCiting({
+      type: 'stop',
+      sequence: 2,
+      sourceHash: header.configuration.source.hash,
+    }),
+  )
+  const read = await store.readLearningMaterialWithWithdrawals(header.studyId)
+
+  // Assert
+  assert.equal(saved.revision, 1)
+  assert.deepEqual(
+    { revision: read?.revision, withdrawnCitations: read?.withdrawnCitations },
+    { revision: 1, withdrawnCitations: undefined },
+  )
 })
 
 // protects=the learner's Save notice of a refused Bun run names the missing attribution as recorded evidence no explanation adds, in the String catalog's words; fails_when=the notice asks the chat for steps for the stops, or does not name the gap; no_claim=the notice's own trigger (NodeLearningSave tests)

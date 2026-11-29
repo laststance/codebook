@@ -23,7 +23,7 @@ type CitingContent = {
   steps: readonly { id: string; reference?: CitationReference }[]
 }
 
-/** A saved learning step whose cited stop the history's seal attributes to no test, as the learning-material resource names it (F3): the step matched the journal when it was saved, while the run recorded, and now counts as no explanation. */
+/** A saved learning step whose cited stop the history's seal, or before the seal a later stop's journaled withdrawal, attributes to no test, as the learning-material resource names it (F3): the step matched the journal when it was saved, while the run recorded, and now counts as no explanation. */
 export type WithdrawnStopCitation = {
   stepId: string
   sequence: number
@@ -81,7 +81,7 @@ export function saveStepLead(stepId: string): string {
 }
 
 /**
- * Says whether a learning step's reference matches the event the sealed journal holds at its sequence: a stop with the same source hash that the seal attributes to a test, an output on the same channel, or an event of the same type.
+ * Says whether a learning step's reference matches the event the sealed journal holds at its sequence: a stop with the same source hash that is attributed to a test (by the seal, or before it by the journal's stops), an output on the same channel, or an event of the same type.
  * @param reference - The step's reference.
  * @param event - The journal's event at that sequence, or `undefined` when there is none.
  * @returns `true` when the reference cites the event as the journal holds it; `false` for any stop attributed to no test (F3).
@@ -227,8 +227,8 @@ function nearestWords(
 }
 
 /**
- * Lists the steps of a saved learning material that cite a stop the history's seal attributes to no test (F3), so the learning-material resource can answer the material's revision and name them instead of refusing the read; called by {@link NodeHistoryStore.readLearningMaterialWithWithdrawals} once the material passed the citation check against the events as the run recorded them.
- * Why it exists: a step saved while a Bun test run recorded could cite its stop; the seal of a run whose report then refused the cited test withdraws that stop, and the agent needs the stored revision to save the material again without it.
+ * Lists the steps of a saved learning material that cite a stop attributed to no test (F3), by the history's seal or, before it, by a stop's journaled withdrawal, so the learning-material resource can answer the material's revision and name them instead of refusing the read; called by {@link NodeHistoryStore.readLearningMaterialWithWithdrawals} once the material passed the citation check against the events as the run recorded them.
+ * Why it exists: a step saved while a Bun test run recorded could cite its stop; the seal of a run whose report then refused the cited test, or a later pause at which the run withdrew its stops (an unread test window, a second test Bun entered), withdraws that stop, and the agent needs the stored revision to save the material again without it.
  * @param content - The material's content, already checked against the events as the run recorded them, so each stop step names its stop's source hash.
  * @param citable - The history's citable events, with the seal's marks.
  * @returns One entry per such step, in step order, with the sentence {@link assertNodeLearningCitations} refuses it with on a read path; none when the seal withdrew no stop a step cites.

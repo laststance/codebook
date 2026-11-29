@@ -3143,7 +3143,7 @@ export const BUN_TEST_LOAD_TIME_STOP_TEXT =
 /** Why a declared stop of an `adapter: "bun-test"` run that paused only outside the cited test (in a `beforeAll` or `afterAll` hook, for example) was never reached: the run's early-exit explanation, in place of {@link BUN_TEST_LOAD_TIME_STOP_TEXT}, and `codebook://help/node-test` say it. */
 export const BUN_TEST_OUTSIDE_TEST_STOP_TEXT =
   "On Bun, a declared stop counts only while the cited test runs, from its beforeEach hooks to its afterEach hooks; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, for example), so no such pause was kept as the test's observation: declare a line the test itself runs."
-/** How long a Bun test's pause at a declared stop waits for the read of the cited test's window ({@link bunTestWindowExpression}); the read takes milliseconds on a paused test, and one that does not answer in time keeps the pause as the stop, as before the window was kept. */
+/** How long a Bun test's pause at a declared stop waits for the read of the cited test's window ({@link bunTestWindowExpression}); the read takes milliseconds on a paused test, and one that does not answer in time keeps the pause as the stop with the run's stops attributed to no test ({@link unconfirmedBunTestWindowText}). */
 export const BUN_TEST_WINDOW_READ_TIMEOUT_MS = 2_000
 /** The most characters of the reason a `node-test.test-window-unconfirmed` event keeps in a run's events list: why a pause's read of the cited test's window got no window (no answer in time, a failed read, or no window in the answer), masked and cut as a run event's text is, as long as a `node-test.debugger-error` message may be. */
 export const BUN_TEST_WINDOW_REASON_LIMIT_CHARS = 1_024

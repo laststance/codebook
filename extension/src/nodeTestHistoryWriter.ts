@@ -154,7 +154,7 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
     })
   }
 
-  /** Persists only the declared source, required facts and bounded historical debugger snapshot. @example await writer.appendStop(stop) */
+  /** Persists only the declared source, required facts and bounded historical debugger snapshot, with a Bun run's withdrawal of its stops' attribution when the stop carries one ({@link NodeTestSourceStop.unattributed}), so the journal keeps it before the seal and after a crash. @example await writer.appendStop(stop) */
   appendStop(stop: NodeTestSourceStop): Promise<void> {
     return this.appendTestEntry({
       type: 'stop',
@@ -173,6 +173,10 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
       },
       facts: stop.facts,
       debuggerSnapshot: stop.debuggerSnapshot,
+      // Written only when the run withdrew its stops' attribution, so a stop without it keeps the entry an older reader knows.
+      ...(stop.unattributed === undefined
+        ? {}
+        : { unattributed: { reason: cutHistoryReason(stop.unattributed) } }),
     })
   }
 
