@@ -156,6 +156,10 @@ type BunRunSteps = {
   windowReadUnanswered?: boolean
   /** Replaces the bound of one read of the cited test's window (2 s), so that bound is reached quickly. */
   windowReadBoundMs?: number
+  /** How many times the hook that pauses at the first declared stop's place outside the cited test ({@link BunRunSteps.pausesOutsideTest}) runs that line, as a loop in it does (one that seeds fixtures through the cited function): each continuation runs the hook on to its next pause there, and the last one runs the test on as {@link BunRunSteps.pausesOutsideTest} says; 1 unless named. */
+  outsidePauses?: number
+  /** A continuation of the hook's pause lets the hook pause at the stop's place again ({@link BunRunSteps.outsidePauses}) only this long later, after the adapter announced that the test runs on (`continued`), as a real debugger reports the next pause; without it the hook pauses there again at once, and the run is not told that the test ran on. */
+  outsidePauseAgainAfterMs?: number
 }
 
 /**
@@ -353,10 +357,27 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
           : ownedHit,
     )
   }
-  /** The test runs on from its pause outside the cited test: from the `beforeAll` hook into the test body, which pauses at the first stop; from the `afterAll` hook to its end, where the process exits with code 0 and its session ends. */
+  /** How many more times the hook pauses at the stop's place after its current pause outside the cited test ({@link BunRunSteps.outsidePauses}). */
+  let outsidePausesLeft = (steps.outsidePauses ?? 1) - 1
+  /** The test runs on from its pause outside the cited test: a hook that runs the stop's line in a loop to its next pause there ({@link BunRunSteps.outsidePauses}); else from the `beforeAll` hook into the test body, which pauses at the first stop, or from the `afterAll` hook to its end, where the process exits with code 0 and its session ends. */
   const runOnFromOutsidePause = (): void => {
     const hook = outsidePause
     outsidePause = undefined
+    // A hook that runs the stop's line in a loop pauses there again: at once, or a while after the adapter announced that the test runs on.
+    if (hook !== undefined && outsidePausesLeft > 0) {
+      outsidePausesLeft--
+      if (steps.outsidePauseAgainAfterMs === undefined) {
+        pauseOutsideTest(hook)
+        return
+      }
+      tracker?.onDidSendMessage?.({
+        type: 'event',
+        event: 'continued',
+        body: { threadId: 1 },
+      })
+      setTimeout(() => pauseOutsideTest(hook), steps.outsidePauseAgainAfterMs)
+      return
+    }
     if (hook === 'beforeAll') {
       pauseAtStop(0)
       return
@@ -2383,6 +2404,73 @@ test('a Bun test whose declared stop runs first in a beforeAll hook is captured 
     ['continue'],
   )
   assert.deepEqual(eventsOf(harness.events, 'node-test.learner-paused'), [])
+})
+
+// Value: protects=a declared stop that a beforeAll hook runs 1,000 times (a loop that seeds fixtures through the cited function) before the cited test reaches it is still captured where the cited test reaches it, soon: Codebook resumes each of the hook's pauses and examines the next one at once, and journals node-test.stop-outside-test once for all of them; fails_when=each of the hook's pauses waits a poll interval (50 ms) before it is looked at, so 1,000 of them take about 50 s with each look counted as running time against the stop's budget (p2/red-team#2), or each pause adds its own node-test.stop-outside-test to the events the service keeps; why_new=every test paused outside the cited test once; seam=none; no_claim=how long a real js-debug and Bun take per pause, or Bun's own hook timeout (5 s by default), which a real loop of 1,000 pauses may reach first
+test('a declared stop that a beforeAll hook reaches 1,000 times is still captured where the cited test reaches it, soon and with one stop-outside-test event', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    pausesOutsideTest: 'beforeAll',
+    outsidePauses: 1_000,
+  })
+
+  // Act
+  // Generous: a run that waits a poll interval at each of the hook's pauses needs about 50 s.
+  const stop = await within(harness.run.prepare(), 20_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(typeof stop === 'object', 'the run captured its first stop')
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+  assert.equal(
+    harness.calls.filter((call) => call === 'continue').length,
+    1_000,
+  )
+  assert.deepEqual(harness.windowReads.at(-1), {
+    insideTest: true,
+    testsEntered: 1,
+  })
+  assert.deepEqual(eventsOf(harness.events, 'node-test.stop-outside-test'), [
+    {
+      type: 'node-test.stop-outside-test',
+      detail: { index: 0, testsEntered: 0, resumed: true },
+    },
+  ])
+  assert.deepEqual(eventsOf(harness.events, 'node-test.learner-paused'), [])
+})
+
+// Value: protects=a beforeAll hook that pauses at the declared stop 30 times, each pause coming a while after Codebook's Continue (once the adapter announced that the test runs on, as a real debugger reports the next pause), spends none of the stop's 1 s budget on those waits: the stop is captured where the cited test reaches it, and node-test.stop-outside-test is journaled once for the hook's 30 pauses; fails_when=the wait between Codebook's Continue and the hook's next pause counts as running time (a poll interval each, about 1.5 s for 30 pauses), so the run ends with "Timed out waiting for checked Node source stop" naming neither cause (p2/red-team#2), or each of the hook's pauses adds its own node-test.stop-outside-test until the service's 10,000 events are spent; why_new=no test had the run told that its test ran on between two pauses outside the cited test; seam=none; no_claim=a hook that runs longer between two pauses than one poll interval (that time counts as running time), or how a real debugger announces a resume
+test('the wait between Codebook’s Continue of a Bun pause outside the cited test and the next such pause spends none of the stop’s budget, and the pauses are journaled once', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    pausesOutsideTest: 'beforeAll',
+    outsidePauses: 30,
+    outsidePauseAgainAfterMs: 30,
+    budgetMs: 1_000,
+  })
+
+  // Act
+  const stop = await within(harness.run.prepare(), 20_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(typeof stop === 'object', 'the run captured its first stop')
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+  assert.equal(harness.calls.filter((call) => call === 'continue').length, 30)
+  assert.deepEqual(eventsOf(harness.events, 'node-test.stop-outside-test'), [
+    {
+      type: 'node-test.stop-outside-test',
+      detail: { index: 0, testsEntered: 0, resumed: true },
+    },
+  ])
 })
 
 // Value: protects=a pause outside the cited test at the stop's place that the learner's own breakpoint made beside the run's stays the learner's: Codebook does not resume it, journals it as node-test.learner-paused with its place (and node-test.stop-outside-test, not resumed), captures nothing there, and once the learner continues and the test ends, the run names the outside reason; fails_when=Codebook resumes a pause the learner's breakpoint holds (the learner loses that pause), or captures it as the cited test's stop; why_new=no Codebook continuation of a pause before its stop existed, so none could resume the learner's; seam=none; no_claim=how js-debug names the hit ids of two breakpoints at one place

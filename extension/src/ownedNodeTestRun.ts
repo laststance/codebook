@@ -217,6 +217,8 @@ export class OwnedNodeTestRun {
   private advancing = false
   /** Listings whose process group could not be confirmed as ended, each with the retry that releases it; {@link releaseOwned} runs them, and a release fails while one still cannot be confirmed. */
   private readonly unreleasedListings: RetryVitestListingRelease[] = []
+  /** The `node-test.stop-outside-test` records the run journaled already, each by its stop, its tests entered and its resume ({@link recordStopOutsideTest}). */
+  private readonly journaledOutsidePauses = new Set<string>()
 
   constructor(
     private readonly workspace: string,
@@ -1354,6 +1356,7 @@ export class OwnedNodeTestRun {
    * A pause Codebook did not make, such as the learner's own breakpoint, is never resumed here. It is reported once as `node-test.learner-paused`,
    * and the time the test spends held there does not count against the stop budget. Called by {@link prepareOwned} and {@link advance}.
    * A Bun pause at the stop's place counts only inside the cited test ({@link stopInsideCitedTest}); one outside it is not captured, and the stop is awaited on.
+   * Each time a new pause holds the test it is examined at once ({@link examinePause}), without waiting for the next poll, and a look at a pause that is not the stop counts against no budget, nor does the wait until the next look: a hook that runs the declared line in a loop neither waits a poll interval at each of its pauses nor spends the stop's budget (Cycle 0156 /gstack-ship pass 2, red team).
    * A required fact the debugger cannot read fails nothing: the stop is accepted with the facts that could be read and names the missing one among its debugger limitations, and the service refuses the continuation that reached it (Cycle 0052 task 5).
    *
    * @param index - Declared stop to capture.
@@ -1372,89 +1375,38 @@ export class OwnedNodeTestRun {
     const launch = this.launch!,
       bound = this.bound!,
       selected = launch.stops[index]!
-    const examined = new Map<
-      NativePause,
-      {
-        checkedFrame: ReturnType<typeof selectCheckedNodeFrame>
-        trace: DebugProtocol.StackTraceResponse['body']
-      }
-    >()
+    /** The pauses looked at already: each is examined at its first look, the only look that captures. */
+    const examined = new Set<NativePause>()
     let runningMs = 0,
       lastPollMs = performance.now(),
       held = false
     const target = await waitUntil(
       async () => {
-        // A test process that ended can never reach this stop; fail now instead of at the budget.
-        this.assertActive(bound.session.id)
-        // Neither can a stop whose breakpoint the adapter's news put away from the declared position.
-        this.assertNotMovedByNews(selected.source)
         const nowMs = performance.now()
-        // Only time the test could run counts; while a pause Codebook did not make holds it, the learner decides when it continues.
+        // Only time the test could run counts: while a pause holds it the learner decides when it continues, and Codebook's look at a pause, with the wait after that look, is no running time either.
         if (!held) runningMs += nowMs - lastPollMs
         lastPollMs = nowMs
         held = false
-        const latest = this.stops
-          .slice(fromIndex)
-          .filter((candidate) => candidate.sessionId === bound.session.id)
-          .at(-1)
-        if (latest && this.pausedSessions.has(bound.session.id)) {
-          let examination = examined.get(latest)
-          // Each pause is inspected once, while it is current; an earlier pause's thread may already be running.
-          if (!examination) {
-            const trace = (await awaitResponse(
-              bound.session.customRequest('stackTrace', {
-                threadId: latest.threadId,
-                startFrame: 0,
-                levels: NODE_REPLAY_DEBUG_MAX_FRAMES,
-              }),
-              'the paused stack',
-              this.abort.signal,
-            )) as DebugProtocol.StackTraceResponse['body']
-            const checkedFrame = this.checkFrameAtBoundColumn(
-              trace.stackFrames,
-              selected,
-              latest,
-            )
-            examination = { checkedFrame, trace }
-            examined.set(latest, examination)
-            this.record('node-test.frame-checked', {
-              index,
-              requestedLine: selected.source.line,
-              requestedColumn: selected.source.column,
-              observedLine: checkedFrame.observedFrame?.line ?? null,
-              observedColumn: checkedFrame.observedFrame?.column ?? null,
-              sameSource: Boolean(checkedFrame.observedFrame),
-              exact: checkedFrame.status === 'matched',
-              elapsedMs: this.owned?.elapsedMs() ?? 0,
-            })
-            if (checkedFrame.status === 'matched')
-              return this.stopInsideCitedTest(index, {
-                stop: latest,
-                frame: checkedFrame.frame,
-                trace,
-              })
-            // The learner's own breakpoint may sit anywhere, even in the declared source; only the owned breakpoint pausing elsewhere means the stop moved. An id-less Bun pause away from the bound place cannot be the owned breakpoint, whose binding verified before the test ran on.
-            const learnerBreakpoint =
-              this.isPlaceJudgedPause(latest) ||
-              (latest.reason === 'breakpoint' &&
-                this.ownedBreakpointId !== undefined &&
-                latest.hitBreakpointIds !== undefined &&
-                !latest.hitBreakpointIds.includes(this.ownedBreakpointId))
-            if (
-              checkedFrame.status === 'wrong-position' &&
-              !learnerBreakpoint
-            ) {
-              throw new Error(
-                `Native Node debugger stopped at ${checkedFrame.observedFrame.line}:${checkedFrame.observedFrame.column} instead of declared ${selected.source.line}:${selected.source.column}.`,
-              )
-            }
-            this.recordLearnerPause(index, latest, trace.stackFrames[0])
-          }
-          // A pause seen before was not captured at its first look, the only look that captures: the learner holds it, or Codebook resumed it outside the cited test.
+        // Each time a new pause holds the test it is examined at once, one after another, so a hook that runs the declared line in a loop costs no poll interval at each of its pauses; an earlier pause's thread may already be running.
+        for (;;) {
+          // A test process that ended can never reach this stop; fail now instead of at the budget.
+          this.assertActive(bound.session.id)
+          // Neither can a stop whose breakpoint the adapter's news put away from the declared position.
+          this.assertNotMovedByNews(selected.source)
+          const latest = this.stops
+            .slice(fromIndex)
+            .filter((candidate) => candidate.sessionId === bound.session.id)
+            .at(-1)
+          if (!latest || !this.pausedSessions.has(bound.session.id)) break
+          // A pause holds the test: the learner's, or one Codebook examines now.
           held = true
-          return undefined
+          // A pause seen before was not captured at its first look, the only look that captures: the learner holds it.
+          if (examined.has(latest)) break
+          examined.add(latest)
+          const stopCandidate = await this.examinePause(index, selected, latest)
+          if (stopCandidate) return stopCandidate
         }
-        if (runningMs > NODE_TEST_ATTACH_TIMEOUT_MS)
+        if (!held && runningMs > NODE_TEST_ATTACH_TIMEOUT_MS)
           throw new Error('Timed out waiting for checked Node source stop')
         return undefined
       },
@@ -1588,6 +1540,69 @@ export class OwnedNodeTestRun {
   }
 
   /**
+   * Examines a pause of the owned session at its first look, the only look that captures: reads its stack, checks its top frame against the declared stop at the column the debugger bound it at ({@link checkFrameAtBoundColumn}) and journals `node-test.frame-checked`. A pause at the stop's place is the stop unless it is a Bun pause outside the cited test ({@link stopInsideCitedTest}); any other pause is the learner's, journaled once as `node-test.learner-paused` and never resumed here.
+   * Called by {@link captureStop} each time a new pause holds the test while it waits for a declared stop.
+   * @param index - The declared stop being awaited.
+   * @param selected - The declared stop.
+   * @param pause - The pause, current and not looked at before.
+   * @returns The stop candidate when the pause is the declared stop; `undefined` when it is not (the learner's pause, or a Bun pause outside the cited test, which Codebook resumed or left to the learner).
+   * @throws When the owned breakpoint paused elsewhere in the declared source, the stack cannot be read, or the continuation of a pause outside the cited test fails.
+   * @example
+   * await this.examinePause(0, selected, pause) // => { stop: pause, frame: { line: 3, column: 3, … }, trace } at the declared stop
+   * await this.examinePause(0, selected, pause) // => undefined for the learner's breakpoint at src/lower.ts:2:3, journaled as node-test.learner-paused
+   */
+  private async examinePause(
+    index: number,
+    selected: PreparedOwnedTestLaunch['stops'][number],
+    pause: NativePause,
+  ): Promise<StopCandidate | undefined> {
+    const trace = (await awaitResponse(
+      this.bound!.session.customRequest('stackTrace', {
+        threadId: pause.threadId,
+        startFrame: 0,
+        levels: NODE_REPLAY_DEBUG_MAX_FRAMES,
+      }),
+      'the paused stack',
+      this.abort.signal,
+    )) as DebugProtocol.StackTraceResponse['body']
+    const checkedFrame = this.checkFrameAtBoundColumn(
+      trace.stackFrames,
+      selected,
+      pause,
+    )
+    this.record('node-test.frame-checked', {
+      index,
+      requestedLine: selected.source.line,
+      requestedColumn: selected.source.column,
+      observedLine: checkedFrame.observedFrame?.line ?? null,
+      observedColumn: checkedFrame.observedFrame?.column ?? null,
+      sameSource: Boolean(checkedFrame.observedFrame),
+      exact: checkedFrame.status === 'matched',
+      elapsedMs: this.owned?.elapsedMs() ?? 0,
+    })
+    if (checkedFrame.status === 'matched')
+      return this.stopInsideCitedTest(index, {
+        stop: pause,
+        frame: checkedFrame.frame,
+        trace,
+      })
+    // The learner's own breakpoint may sit anywhere, even in the declared source; only the owned breakpoint pausing elsewhere means the stop moved. An id-less Bun pause away from the bound place cannot be the owned breakpoint, whose binding verified before the test ran on.
+    const learnerBreakpoint =
+      this.isPlaceJudgedPause(pause) ||
+      (pause.reason === 'breakpoint' &&
+        this.ownedBreakpointId !== undefined &&
+        pause.hitBreakpointIds !== undefined &&
+        !pause.hitBreakpointIds.includes(this.ownedBreakpointId))
+    if (checkedFrame.status === 'wrong-position' && !learnerBreakpoint) {
+      throw new Error(
+        `Native Node debugger stopped at ${checkedFrame.observedFrame.line}:${checkedFrame.observedFrame.column} instead of declared ${selected.source.line}:${selected.source.column}.`,
+      )
+    }
+    this.recordLearnerPause(index, pause, trace.stackFrames[0])
+    return undefined
+  }
+
+  /**
    * Decides whether a pause at the declared stop's place is the cited test's observation, for {@link captureStop}: every Vitest pause there is; a Bun pause is only inside the cited test's window, which the test bootstrap keeps from Bun's `beforeEach` to its `afterEach` ({@link bunTestWindowExpression}).
    *
    * Why it exists: on Bun a `beforeAll` or `afterAll` hook of the test file, or of a describe, can run the declared line while Bun's report still shows that the cited test passed; captured there, the hook's values would be replayed as the test's (Cycle 0156 /gstack-ship pass 1, outside voice).
@@ -1630,7 +1645,7 @@ export class OwnedNodeTestRun {
     const resumed =
       isCurrent &&
       this.isOwnedBreakpointPauseAlone(candidate.stop, launch.stops[index]!)
-    this.record('node-test.stop-outside-test', {
+    this.recordStopOutsideTest({
       index,
       testsEntered: testWindow.testsEntered,
       resumed,
@@ -1738,6 +1753,27 @@ export class OwnedNodeTestRun {
       (place) =>
         place.line === line && canonicalFsPath(place.file) === declaredFile,
     )
+  }
+
+  /**
+   * Journals a Bun pause outside the cited test as `node-test.stop-outside-test`, once for each record it makes: the stop, the tests Bun had entered and whether Codebook resumed the pause.
+   * Why it exists: a hook that runs the declared line in a loop pauses there again and again with the same record, and a record of each pause would spend the run's events (the service keeps a run's first 10,000) and push the learner's later events out of what the agent reads (Cycle 0156 /gstack-ship pass 2, red team).
+   * Called by {@link stopInsideCitedTest} for each Bun pause outside the cited test.
+   * @param outsidePause - The record: the stop's index, the tests Bun had entered and whether Codebook resumed the pause.
+   * @example
+   * this.recordStopOutsideTest({ index: 0, testsEntered: 0, resumed: true }) // journals it
+   * this.recordStopOutsideTest({ index: 0, testsEntered: 0, resumed: true }) // journals nothing: the hook paused there again
+   */
+  private recordStopOutsideTest(outsidePause: {
+    index: number
+    testsEntered: BunTestWindow['testsEntered']
+    resumed: boolean
+  }): void {
+    const key = `${outsidePause.index}:${outsidePause.testsEntered}:${outsidePause.resumed}`
+    // A record the run journaled already says the same.
+    if (this.journaledOutsidePauses.has(key)) return
+    this.journaledOutsidePauses.add(key)
+    this.record('node-test.stop-outside-test', outsidePause)
   }
 
   /**
