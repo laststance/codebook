@@ -1811,8 +1811,8 @@ test('every workflow step that restores extension/node_modules uses the key that
   ])
 })
 
-// Value: protects=the errors a split file raises after its last test, which the Test shards hide (their parts end with `--test-force-exit`): after a push to main whose shards passed, four split-files jobs each run their share of the split files whole within the 15-minute limit, and a failed share cancels no other; fails_when=the Test workflow no longer runs the split files whole after a push to main, runs them before the shards have passed, runs them with a name pattern or the forced exit, runs every split file in one job again (22 minutes at the committed timings of Cycle 0155, cancelled at the limit), drops a shard of the matrix, names a shard total the matrix does not hold, or lets a failed shard cancel the others; why_new=Cycle 0048 task 26 (test guide, 2026-10-02: no CI job ran the split files without --test-force-exit); Cycle 0155 task 3 (every push to main since 2026-11-23 ended with this job cancelled at its limit); seam=the text of .github/workflows/test.yml; no_claim=that each share plans within the limit (the planner's tests and the shares' `--list` show that), that GitHub runs the matrix, or that pull requests run it
-test('the Test workflow runs the split files whole in four shards, with Node’s default exit, after a push to main whose shards passed', async () => {
+// Value: protects=the errors a split file raises after its last test, which the Test shards hide (their parts end with `--test-force-exit`): after a push to main whose shards passed, four split-files jobs each run their share of the split files whole within the 15-minute limit, and a failed share cancels no other; fails_when=the Test workflow no longer runs the split files whole after a push to main, runs them before the shards have passed, runs them with a name pattern or the forced exit, runs every split file in one job again (22 minutes at the committed timings of Cycle 0155, cancelled at the limit), drops a shard of the matrix, passes a shard total other than the matrix's size (`strategy.job-total`: a literal total that a changed matrix no longer holds leaves shares unrun), or lets a failed shard cancel the others; why_new=Cycle 0048 task 26 (test guide, 2026-10-02: no CI job ran the split files without --test-force-exit); Cycle 0155 task 3 (every push to main since 2026-11-23 ended with this job cancelled at its limit); Cycle 0155 review round (the total was the literal 4 beside the matrix); seam=the text of .github/workflows/test.yml; no_claim=that each share plans within the limit (the planner's tests and the shares' `--list` show that), that GitHub runs the matrix, or that pull requests run it
+test('the Test workflow runs the split files whole in four shards that take their total from the matrix, with Node’s default exit, after a push to main whose shards passed', async () => {
   // Arrange
   const workflow = await repositoryText('.github/workflows/test.yml')
 
@@ -1845,7 +1845,13 @@ test('the Test workflow runs the split files whole in four shards, with Node’s
   )
   assert.equal(
     settings?.includes(
-      '        run: node scripts/test-shard.mjs --whole-split-files --shard ${{ matrix.shard }}/4 --lanes 2\n',
+      [
+        '        run: node scripts/test-shard.mjs --whole-split-files --shard "$SHARD/$SHARD_TOTAL" --lanes 2',
+        '        env:',
+        '          SHARD: ${{ matrix.shard }}',
+        '          SHARD_TOTAL: ${{ strategy.job-total }}',
+        '',
+      ].join('\n'),
     ),
     true,
   )
