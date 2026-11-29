@@ -24,6 +24,7 @@ import { generatedPositionOfOriginal } from './generatedPositionOfOriginal'
 /**
  * A test stand-in for the editor's debugger: it drives the server's inspector directly over CDP, as the Part A spike did, behind the same {@link NodeServerDebugger} seam.
  * Real-process tests use it to run the product's run, launcher and request path against a real child process (evidence ladder level 3); `no_claim`: the DAP binding and `pwa-node` attach.
+ * Like the editor's debugger ({@link createVscodeNodeServerDebugger}), it reports every pause of a server run with the request window as the run's last {@link NodeServerDebugger.setRequestWindow} left it when the pause arrived, and reads a declared hit's request context only when that window was open, so the run classifies the stop by the branch it takes in the editor; it has no Pause of the learner, so the window is the run's alone.
  * @param input - The run's debugger input (stops, journal).
  * @returns The stand-in debugger.
  * @example const debug = createCdpNodeServerDebugger(input)
@@ -48,6 +49,21 @@ export function createCdpNodeServerDebugger(
   >()
   /** The declared hits whose request context is still being read, so the run has not heard of them yet. */
   const pendingReports = new Set<Promise<void>>()
+  /** Whether the run's last {@link NodeServerDebugger.setRequestWindow} left the request window open, as the editor's stop ledger judges a stop that arrives now. */
+  let requestWindowOpen = false
+  /** Whether the open window is the sign-in request's. */
+  let requestWindowIsSignIn = false
+  /** Reads the request window at a pause's arrival, before any read on its frame; a run that does not judge its stops by the arrival window (a script run) gets no arrival evidence, as from the editor's debugger. */
+  const windowAtArrival = (): Pick<
+    NodeServerDebuggerPause,
+    'inRequestWindowAtStop' | 'inSignInAtStop'
+  > =>
+    input.stopsJudgedByArrivalWindow
+      ? {
+          inRequestWindowAtStop: requestWindowOpen,
+          inSignInAtStop: requestWindowOpen && requestWindowIsSignIn,
+        }
+      : {}
   /** Reads the connection or fails the way a run needs. */
   const connection = (): Cdp => {
     if (!cdp) throw new Error('The stand-in debugger is not attached.')
@@ -151,9 +167,11 @@ export function createCdpNodeServerDebugger(
         path: target?.path ?? 'other',
         line: target?.line ?? frame.location.lineNumber + 1,
       },
+      // The window as it stood when the pause arrived: the run judges the stop by it, however long the context read below takes.
+      ...windowAtArrival(),
     }
-    // A declared hit of a server run is reported with what its request context answered on the paused frame, as the editor's debugger reports it.
-    if (target && frame && input.stopsJudgedByArrivalWindow) {
+    // Only a declared hit that arrived inside the request window is reported with what its request context answered on the paused frame, as the editor's debugger reports it; any other pause is reported at once.
+    if (target && frame && pause.inRequestWindowAtStop === true) {
       reportWithRequestContext(pause, frame)
       return
     }
@@ -227,7 +245,10 @@ export function createCdpNodeServerDebugger(
     async releaseEntry(): Promise<void> {
       await connection().request('Debugger.resume', {})
     },
-    setRequestWindow(): void {},
+    setRequestWindow(open, options): void {
+      requestWindowOpen = open
+      requestWindowIsSignIn = open && options?.signIn === true
+    },
     async capture(pause): Promise<NodeServerStopCapture> {
       const live = livePauses.get(pause.token)
       const frame = live?.callFrames[0]

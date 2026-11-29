@@ -15,7 +15,6 @@ import { createOwnedNodeServerRun } from '../ownedNodeServerRun'
 import type { NodeServerRuntime } from '../runtime'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { resolveNodeServerLaunch } from '../utils/resolveNodeServerLaunch'
-import { resolveNodeServerRunLaunch } from '../utils/resolveNodeServerRunLaunch'
 
 import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import {
@@ -47,7 +46,7 @@ const SETTLED_STATES = new Set(['paused', 'unattributed', 'request-failed'])
 /**
  * Builds a run of the request-context fixture server in a new repository folder; the folder and the server are ended after the test, also when it fails.
  * @param t - The test.
- * @param options - The fixture's mode, the declared request, whether the run signs in first, and whether the launch imports Codebook's request-context preload (the product's launch does).
+ * @param options - The fixture's mode, the declared request, whether the run signs in first, and whether the launch imports Codebook's request-context preload (the product's launch and the harness's default do; without it the plain launch resolution runs).
  * @returns The run, not prepared yet.
  */
 async function contextRun(
@@ -114,12 +113,10 @@ async function contextRun(
     record: () => undefined,
     citedSources: [],
     runId: 'context-run',
-    dependencies: {
-      ...real,
-      resolveLaunch: options.preload
-        ? resolveNodeServerRunLaunch
-        : resolveNodeServerLaunch,
-    },
+    // The harness resolves the launch as the product does, with the preload; only the preload-absent case replaces it.
+    dependencies: options.preload
+      ? real
+      : { ...real, resolveLaunch: resolveNodeServerLaunch },
   })
   return run
 }

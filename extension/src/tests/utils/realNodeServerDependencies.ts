@@ -15,7 +15,7 @@ import { readListeningPortsOfProcess } from '../../utils/readListeningPortsOfPro
 import { readProcessCwd } from '../../utils/readProcessCwd'
 import { readProcessStart } from '../../utils/readProcessStart'
 import { rememberNodeServerProcess } from '../../utils/rememberNodeServerProcess'
-import { resolveNodeServerLaunch } from '../../utils/resolveNodeServerLaunch'
+import { resolveNodeServerRunLaunch } from '../../utils/resolveNodeServerRunLaunch'
 import { resolveNodeServerStops } from '../../utils/resolveNodeServerStops'
 import { sendDeclaredRequest } from '../../utils/sendDeclaredRequest'
 import { signalProcessGroup } from '../../utils/signalProcessGroup'
@@ -38,7 +38,8 @@ export async function accepts(port: number): Promise<boolean> {
 }
 
 /**
- * Every dependency of a real node-server run: the product's real launcher, readiness, listener, request and orphan-record utilities (part U) and the CDP debugger stand-in, with orphan records kept in an in-memory store.
+ * Every dependency of a real node-server run: the product's real launch resolution, launcher, readiness, listener, request and orphan-record utilities (part U) and the CDP debugger stand-in, with orphan records kept in an in-memory store.
+ * The launch resolves as the product's node-server run resolves it ({@link resolveNodeServerRunLaunch}), so a node or tsx server starts as `node --inspect-brk=127.0.0.1:0 --import <request-context preload> [--import <tsx>] <entry>` and its declared stops are judged by the request context, as in the editor. A test that needs a launch without the preload (the server process without Codebook's request context, or a script run, whose product launch has none) replaces `resolveLaunch` with {@link resolveNodeServerLaunch}.
  * Real-process tests pass the result to {@link createOwnedNodeServerRun}; the fixture-server and pinned-clone tests differ only in the node they run.
  * @param node - The node executable and its version the server runs under.
  * @param giveUpMs - Ends the readiness wait early for a not-listening test, which would otherwise wait the real 30 s of running time.
@@ -61,7 +62,7 @@ export function realNodeServerDependencies(
     clock: { now: () => performance.now(), set: REAL_DEADLINE_TIMERS.set },
     node,
     createDebugger: createCdpNodeServerDebugger,
-    resolveLaunch: resolveNodeServerLaunch,
+    resolveLaunch: resolveNodeServerRunLaunch,
     resolveStops: resolveNodeServerStops,
     assertPortFree: ({ port: declared, signal }): Promise<void> =>
       assertNodeServerPortFree({ port: declared, signal, findPortOccupant }),
