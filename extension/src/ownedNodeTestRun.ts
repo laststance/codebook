@@ -1120,12 +1120,7 @@ export class OwnedNodeTestRun {
     if (bound?.line !== line) return false
     // A named column is the owned breakpoint's own place.
     if (bound.column !== undefined) return bound.column === observedColumn
-    const declaredFile = canonicalFsPath(file)
-    // Only a breakpoint on the declared line is resolved: the line is compared first.
-    return !(pause.learnerBreakpoints ?? []).some(
-      (place) =>
-        place.line === line && canonicalFsPath(place.file) === declaredFile,
-    )
+    return !this.learnerHeldBreakpointAt(pause, file, line)
   }
 
   /** Reports whether another declared checked source stop must be captured before the test may finish. @example while (run.hasNextStop()) await run.advance() */
@@ -1450,12 +1445,15 @@ export class OwnedNodeTestRun {
    *
    * Why it exists: on Bun a `beforeAll` or `afterAll` hook of the test file, or of a describe, can run the declared line while Bun's report still shows that the cited test passed; captured there, the hook's values would be replayed as the test's (Cycle 0156 /gstack-ship pass 1, outside voice).
    * A Bun pause outside the window is not captured and is journaled as `node-test.stop-outside-test`: Codebook resumes it when its own breakpoint alone can have made it ({@link isOwnedBreakpointPauseAlone}), and leaves one that a breakpoint or step of the learner made too to the learner, as `node-test.learner-paused`; {@link bunEarlyExitText} names it when the test then ends before the stop. A window that cannot be read keeps the pause as the stop, as before the window was kept ({@link readBunTestWindow}).
+   * Codebook resumes only a pause that is still current right before its Continue ({@link isCurrentPause}): the learner can continue it while its stack and window are read, and reach a pause of their own on its thread, which a Continue with that thread would resume. A pause that is no longer current is left as it is (`resumed: false`), and the next look examines the pause that replaced it.
    * Called by {@link captureStop} at the first look at each pause whose frame matched the stop, the only look that captures, so a pause it refuses is never captured later.
    * @param index - The declared stop being awaited.
    * @param candidate - The pause at the stop's place, with its matched frame and stack.
    * @returns The candidate when the pause counts; `undefined` when it does not.
    * @throws When the run is cancelled, or the continuation of a pause outside the test fails.
-   * @example await this.stopInsideCitedTest(0, candidate) // => undefined for a pause in an afterAll hook, which Codebook resumed
+   * @example
+   * await this.stopInsideCitedTest(0, candidate) // => undefined for a pause in an afterAll hook, which Codebook resumed
+   * await this.stopInsideCitedTest(0, candidate) // => undefined, with no Continue, once the learner continued that pause to their own breakpoint while its window was read
    */
   private async stopInsideCitedTest(
     index: number,
@@ -1474,15 +1472,18 @@ export class OwnedNodeTestRun {
       )
     if (testWindow === undefined || testWindow.insideTest) return candidate
     this.stopsPausedOutsideTest.add(index)
-    const resumed = this.isOwnedBreakpointPauseAlone(
-      candidate.stop,
-      launch.stops[index]!,
-    )
+    // Read with nothing awaited before the Continue: the learner may have continued this pause, and reached another on its thread, while its stack and window were read.
+    const isCurrent = this.isCurrentPause(candidate.stop)
+    const resumed =
+      isCurrent &&
+      this.isOwnedBreakpointPauseAlone(candidate.stop, launch.stops[index]!)
     this.record('node-test.stop-outside-test', {
       index,
       testsEntered: testWindow.testsEntered,
       resumed,
     })
+    // A pause that is no longer current is examined no further: the next look examines the pause that replaced it.
+    if (!isCurrent) return undefined
     // A pause a breakpoint or step of the learner made too stays theirs to continue.
     if (!resumed) {
       this.recordLearnerPause(index, candidate.stop, candidate.frame)
@@ -1538,12 +1539,14 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Tells whether the run's own breakpoint alone can have made a pause at the declared stop's place, so Codebook may resume it: a `breakpoint` pause that names only the owned breakpoint's id, or names none (a Bun module's pause, Cycle 0152 N0) while no breakpoint of the learner lay on the declared line when it arrived.
+   * Tells whether the run's own breakpoint alone can have made a pause at the declared stop's place, so Codebook may resume it: a `breakpoint` pause that names only the owned breakpoint's id, or names none (a Bun module's pause, Cycle 0152 N0) while no breakpoint of the learner lay on the declared line when it arrived ({@link learnerHeldBreakpointAt}, which compares the paths in one form).
    * Called by {@link stopInsideCitedTest} for a Bun pause outside the cited test; a pause it refuses stays the learner's (fail closed).
    * @param pause - The pause, with the learner's breakpoints as they stood when it arrived.
    * @param selected - The declared stop: its file and line.
    * @returns `true` when no breakpoint or step of the learner can have made the pause.
-   * @example this.isOwnedBreakpointPauseAlone({ reason: 'breakpoint', hitBreakpointIds: [7, 12], … }, stop) // => false while 12 is the learner's
+   * @example
+   * this.isOwnedBreakpointPauseAlone({ reason: 'breakpoint', hitBreakpointIds: [7, 12], … }, stop) // => false while 12 is the learner's
+   * this.isOwnedBreakpointPauseAlone({ reason: 'breakpoint', learnerBreakpoints: [{ file: '/tmp/repo/src/slug.ts', line: 3 }], … }, { file: '/private/tmp/repo/src/slug.ts', source: { line: 3 } }) // => false: the learner's breakpoint lay on the line
    */
   private isOwnedBreakpointPauseAlone(
     pause: NativePause,
@@ -1553,12 +1556,50 @@ export class OwnedNodeTestRun {
     const hitIds = pause.hitBreakpointIds ?? []
     // An id-less pause is the owned breakpoint's alone only while no breakpoint of the learner lay on the line.
     if (hitIds.length === 0)
-      return !(pause.learnerBreakpoints ?? []).some(
-        (place) =>
-          place.file === resolve(selected.file) &&
-          place.line === selected.source.line,
+      return !this.learnerHeldBreakpointAt(
+        pause,
+        selected.file,
+        selected.source.line,
       )
     return hitIds.every((id) => id === this.ownedBreakpointId)
+  }
+
+  /**
+   * Tells whether an enabled source breakpoint of the learner lay on a line of a file when a Bun pause arrived, the evidence that an id-less pause there may be the learner's.
+   * The breakpoint's file and the given one are compared as one form of their paths ({@link canonicalFsPath}: the real path, without letter case on macOS and Windows), because the editor names a breakpoint's file as the learner opened the folder (through a symbolic link, `/tmp` for `/private/tmp`, or in other letter case) while the declared source is the real file the run resolved.
+   * Called by {@link isAtBoundPlace} for an id-less pause on the declared line, and by {@link isOwnedBreakpointPauseAlone} for an id-less pause outside the cited test.
+   * @param pause - The pause, with the learner's breakpoints as they stood when it arrived.
+   * @param file - The declared source.
+   * @param line - The declared one-based line.
+   * @returns `true` when one of the learner's breakpoints lay on that line of that file.
+   * @example this.learnerHeldBreakpointAt(pause, '/private/tmp/repo/src/slug.ts', 3) // => true while the learner's breakpoint on /tmp/repo/src/slug.ts:3 was enabled as the pause arrived
+   */
+  private learnerHeldBreakpointAt(
+    pause: Pick<NativePause, 'learnerBreakpoints'>,
+    file: string,
+    line: number,
+  ): boolean {
+    const declaredFile = canonicalFsPath(file)
+    // Only a breakpoint on the line is resolved: the line is compared first.
+    return (pause.learnerBreakpoints ?? []).some(
+      (place) =>
+        place.line === line && canonicalFsPath(place.file) === declaredFile,
+    )
+  }
+
+  /**
+   * Tells whether a pause still holds its session as Codebook read it: it is the session's latest `stopped` event, no resume or step of it waits for the adapter's answer or was accepted, no `continued` event came, and the session did not end ({@link PausedSessions.has}).
+   * Why it exists: a pause is judged across awaited reads (its stack, a Bun test's window), during which the learner can continue it and reach another pause on the same thread, which a Continue sent with that thread would resume. Called by {@link stopInsideCitedTest} right before it resumes a Bun pause outside the cited test.
+   * @param pause - The pause that was read.
+   * @returns `true` while the pause is current, also again once the adapter refused a resume of it; `false` once a later pause of its session arrived, while a resume or step of it waits for its answer, once one was accepted or a `continued` event came, and once its session ended.
+   * @example this.isCurrentPause(pause) // => false once the learner continued the pause and their own breakpoint paused the thread again
+   */
+  private isCurrentPause(pause: NativePause): boolean {
+    return (
+      this.pausedSessions.has(pause.sessionId) &&
+      this.stops.findLast((stop) => stop.sessionId === pause.sessionId) ===
+        pause
+    )
   }
 
   /**
