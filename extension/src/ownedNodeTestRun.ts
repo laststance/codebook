@@ -1403,7 +1403,7 @@ export class OwnedNodeTestRun {
    * Waits for the declared stop, then captures its values, stack and verified source for the history.
    *
    * A pause Codebook did not make, such as the learner's own breakpoint, is never resumed here. It is reported once as `node-test.learner-paused`,
-   * and the time the test spends held there does not count against the stop budget. Called by {@link prepareOwned} and {@link advance}.
+   * and the time the test spends held there, also while a Continue of it waits for the adapter's answer ({@link PausedSessions.remainsPaused}: the adapter can still refuse it), does not count against the stop budget. Called by {@link prepareOwned} and {@link advance}.
    * A Bun pause at the stop's place counts only inside the cited test ({@link stopInsideCitedTest}); one outside it is not captured, and the stop is awaited on.
    * Each time a new pause holds the test it is examined at once ({@link examinePause}), without waiting for the next poll, and a look at a pause that is not the stop counts against no budget, nor does the wait until the next look: a hook that runs the declared line in a loop neither waits a poll interval at each of its pauses nor spends the stop's budget (Cycle 0156 /gstack-ship pass 2, red team).
    * A required fact the debugger cannot read fails nothing: the stop is accepted with the facts that could be read and names the missing one among its debugger limitations, and the service refuses the continuation that reached it (Cycle 0052 task 5).
@@ -1446,11 +1446,17 @@ export class OwnedNodeTestRun {
             .slice(fromIndex)
             .filter((candidate) => candidate.sessionId === bound.session.id)
             .at(-1)
-          if (!latest || !this.pausedSessions.has(bound.session.id)) break
+          // A pause holds the test until it ends, also while a Continue of it waits for the adapter's answer, which can still refuse it: that wait spends no running time (p3 pending-continue-spends-budget).
+          if (!latest || !this.pausedSessions.remainsPaused(bound.session.id))
+            break
           // A pause holds the test: the learner's, or one Codebook examines now.
           held = true
-          // A pause seen before was not captured at its first look, the only look that captures: the learner holds it.
-          if (examined.has(latest)) break
+          // Nothing is asked of a pause whose Continue waits for its answer, and a pause seen before was not captured at its first look, the only look that captures: the learner holds it.
+          if (
+            !this.pausedSessions.has(bound.session.id) ||
+            examined.has(latest)
+          )
+            break
           examined.add(latest)
           const stopCandidate = await this.examinePause(index, selected, latest)
           if (stopCandidate) return stopCandidate

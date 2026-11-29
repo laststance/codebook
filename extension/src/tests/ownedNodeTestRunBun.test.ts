@@ -73,6 +73,8 @@ const LOOKS_AT_A_HELD_PAUSE_MS = 300
 const HOLDS_A_REFUSED_PAUSE_MS = 2_000
 /** How long the learner leaves their pause while the test loads before continuing it: long enough for the run to look at the pause again after a failed read of its stack. */
 const CONTINUES_A_LOAD_PAUSE_AFTER_MS = 1_000
+/** How long the adapter leaves the learner's Continue unanswered: twice the 1 s stop budget of the test that uses it, so a run that counted the unanswered Continue as running time ends meanwhile. */
+const LEAVES_A_CONTINUE_UNANSWERED_MS = 2_000
 
 /** What one harness run does: when its owned breakpoints verify, whether the test reaches the hold, how the test goes on after the release, and what Bun's report says. */
 type BunRunSteps = {
@@ -3095,6 +3097,48 @@ test('a learner’s logpoint on a Bun stop’s line leaves an id-less pause of C
   assert.ok(typeof stop === 'object', 'the run captured its first stop')
   assert.deepEqual(
     { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+})
+
+// Value: protects=extension/src/ownedNodeTestRun.ts:1400:pending-continue-spends-budget: a learner's Continue at their own pause before a Bun test's declared stop (their breakpoint at the stop's place in a beforeAll hook) that the adapter leaves unanswered for twice the stop's budget, then refuses, spends none of that budget: the test stays paused there, and once the learner's next Continue is accepted the stop is captured where the cited test reaches it; fails_when=the stop's wait counts the time from the Continue's request on as running time (it read PausedSessions.has, which turns false at the request), so a slow answer ends the run with "Timed out waiting for checked Node source stop" while the learner holds the test; why_new=the stop's wait met only Continues the adapter answered at once; seam=none; no_claim=how long js-debug takes to answer a Continue, or when it refuses one
+test('a learner’s Continue the adapter leaves unanswered at their pause before a Bun test’s stop spends none of the stop’s budget, and the stop is captured once the learner continues again', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    // The budget bounds the attach too, so it leaves the attach room on a loaded machine.
+    budgetMs: 1_000,
+    pausesOutsideTest: 'beforeAll',
+    outsidePauseNamesLearnerBreakpoint: true,
+  })
+  const preparation = harness.run.prepare().then(
+    (stop) => ({ stop, failure: undefined }),
+    (error: unknown) => ({ stop: undefined, failure: messageOf(error) }),
+  )
+  await waitUntil(
+    () =>
+      harness.events.some((event) => event.type === 'node-test.learner-paused'),
+    'the learner pause the run reports',
+    5_000,
+  )
+
+  // Act
+  const refuseContinue = harness.learnerContinueAwaitingAnswer()
+  await delay(LEAVES_A_CONTINUE_UNANSWERED_MS)
+  refuseContinue()
+  harness.learnerContinues()
+  const outcome = await within(preparation, 5_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(typeof outcome === 'object', 'the run settled')
+  assert.equal(outcome.failure, undefined)
+  assert.deepEqual(
+    {
+      index: outcome.stop?.index,
+      line: outcome.stop?.frame.line,
+      column: outcome.stop?.frame.column,
+    },
     { index: 0, line: 3, column: 3 },
   )
 })
