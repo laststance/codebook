@@ -33,8 +33,11 @@ const COMMAND_TIMEOUT_MS = 120_000
 /** Conclusions that count as a pass for a workflow run, a check run or a commit status. */
 const PASSING_CONCLUSIONS = ['success', 'neutral', 'skipped']
 
-/** The one check name that never gates a merge (AGENTS.md: hosted CodeRabbit is off, D16). */
-const NON_GATING_CHECK_NAME = 'CodeRabbit'
+/**
+ * Names of the hosted reviews whose check runs and commit statuses are listed but never gate a merge: AGENTS.md says a merge waits for no hosted review.
+ * `CodeRabbit` posts a check run; `Devin Review` posts a commit status, `failure` when it skips a diff over its size limit (PR 387).
+ */
+const NON_GATING_CHECK_NAMES = Object.freeze(['CodeRabbit', 'Devin Review'])
 
 /** Folder of the workflow files, relative to the repository root; a run's `path` names a file in it. */
 const WORKFLOW_DIRECTORY = '.github/workflows'
@@ -61,7 +64,7 @@ Merges pull request <pr> with "gh pr merge <pr> --squash --match-head-commit <he
     "git rev-list --first-parent <head>" above the merge base with origin/main whose own summary passes the same test
     is the gated ancestor, and every commit after it is a non-merge commit changing only CHANGELOG.md, README.md,
     extension/README.md or extension/src/tests/*Docs.test.ts; the command prints the ancestor and those commits;
-  - every workflow run, check run and commit status of that head passed (a check named CodeRabbit is listed, never gating);
+  - every workflow run, check run and commit status of that head passed (a check run or commit status of a hosted review, named ${NON_GATING_CHECK_NAMES.join(' or ')}, is listed, never gating);
   - every workflow of this checkout's .github/workflows that triggers on pull_request without a paths or paths-ignore filter has a successful run on that head (a run skipped as a whole does not count).
 Then it fast-forwards the local main to origin/main.
 A PR that is already merged resumes at the local main step, so rerunning after exit 3 or 4 is safe.
@@ -577,17 +580,17 @@ export async function readExpectedWorkflows(source) {
 /**
  * Requires the CI of the step-1 head to have passed (step 3), read from its workflow runs, check runs and commit statuses.
  *
- * Why: the repository has no branch protection, so "required CI" means every check the head triggered; a workflow that is still starting has a run before it has check runs, so all three sources are read, for the head of step 1 and not whatever the PR points at later.
+ * Why: the repository has no branch protection, so "required CI" means every check the head triggered, except a hosted review's ({@link NON_GATING_CHECK_NAMES}), which no merge waits for; a workflow that is still starting has a run before it has check runs, so all three sources are read, for the head of step 1 and not whatever the PR points at later.
  * Called by {@link runMergePr}.
  *
  * @param {CommandRunner} run - The command runner.
  * @param {string} head - The full head sha.
  * @param {string} pr - PR number, named in the fix lines.
  * @param {NodeJS.ProcessEnv} environment - Secret values to hide.
- * @param {(line: string) => void} print - Where the non-gating CodeRabbit lines go.
+ * @param {(line: string) => void} print - Where the `not gating:` lines of hosted reviews ({@link NON_GATING_CHECK_NAMES}) go.
  * @param {WorkflowSource} workflowSource - Where this checkout's workflow files are read (the expected set).
- * @returns {Promise<string>} A one-line summary of what passed.
- * @throws {CommandRefusal} `E_CHECKS_FAILED`, `E_CHECKS_PENDING` or `E_CHECKS_NONE` (no workflow run, no check run, or only `CodeRabbit`); `E_CHECKS_MISSING` when an expected workflow has no successful run on the head (none, or only skipped or neutral ones); `E_WORKFLOWS_UNREADABLE`; `E_GH` when `gh` fails.
+ * @returns {Promise<string>} A one-line summary of what passed; its counts leave hosted reviews out.
+ * @throws {CommandRefusal} `E_CHECKS_FAILED`, `E_CHECKS_PENDING` or `E_CHECKS_NONE` (no workflow run, no check run, or only check runs of hosted reviews); `E_CHECKS_MISSING` when an expected workflow has no successful run on the head (none, or only skipped or neutral ones); `E_WORKFLOWS_UNREADABLE`; `E_GH` when `gh` fails.
  * @example await checkChecks(run, '9f2c…', '173', {}, console.log, workflowSource)
  */
 export async function checkChecks(
@@ -629,7 +632,8 @@ export async function checkChecks(
   const gatingCheckRuns = []
   for (const checkRun of checkRuns) {
     const label = `check ${checkRun.name}: ${checkRun.status}/${checkRun.conclusion ?? 'none'}`
-    if (checkRun.name === NON_GATING_CHECK_NAME) {
+    // A hosted review's check run is only listed: it never fails, holds or counts toward the merge.
+    if (NON_GATING_CHECK_NAMES.includes(checkRun.name)) {
       print(`not gating: ${label}`)
       continue
     }
@@ -639,12 +643,15 @@ export async function checkChecks(
       verdict: classifyRun(checkRun.status, checkRun.conclusion),
     })
   }
+  const gatingStatuses = []
   for (const status of statuses) {
     const label = `status ${status.context}: ${status.state}`
-    if (status.context === NON_GATING_CHECK_NAME) {
+    // A hosted review's commit status (Devin Review's `failure` for a skipped large diff) is only listed, like its check run.
+    if (NON_GATING_CHECK_NAMES.includes(status.context)) {
       print(`not gating: ${label}`)
       continue
     }
+    gatingStatuses.push(status)
     units.push({
       label,
       verdict:
@@ -681,7 +688,7 @@ export async function checkChecks(
       'E_CHECKS_NONE',
       workflowRuns.length === 0
         ? `no workflow run exists for ${head}`
-        : `no check run other than ${NON_GATING_CHECK_NAME} exists for ${head}`,
+        : `no check run other than ${NON_GATING_CHECK_NAMES.join(' or ')} exists for ${head}`,
       { fix: `gh pr checks ${pr} --watch, then rerun this command` },
     )
   // Last: a workflow that never started, or whose whole run was skipped, leaves nothing failed or pending, so each expected workflow needs a run that succeeded.
@@ -706,7 +713,7 @@ export async function checkChecks(
         details: unprovenWorkflows,
       },
     )
-  return `checks pass at ${head} (${workflowRuns.length} workflow runs, ${gatingCheckRuns.length} check runs, ${statuses.length} statuses)`
+  return `checks pass at ${head} (${workflowRuns.length} workflow runs, ${gatingCheckRuns.length} check runs, ${gatingStatuses.length} statuses)`
 }
 
 /**

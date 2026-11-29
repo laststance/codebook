@@ -744,7 +744,110 @@ test('lists a pending CodeRabbit check without letting it gate, and refuses a he
   assert.equal(refused.exit, 1)
   assert.equal(
     refused.err[0],
-    `E_CHECKS_NONE: no check run other than CodeRabbit exists for ${HEAD}`,
+    `E_CHECKS_NONE: no check run other than CodeRabbit or Devin Review exists for ${HEAD}`,
+  )
+})
+
+// protects=a hosted review's failing commit status (Devin Review skipping a large diff, as on PR 387's head) is listed as not gating, the merge proceeds and the summary counts no status; fails_when=the Devin Review status refuses the merge with E_CHECKS_FAILED, or the summary counts it as a status that passed; no_claim=GitHub's real status payload (the fake copies the context, state and description PR 387's head returned)
+test('merges past a failing Devin Review commit status, listing it as not gating and counting no status', async () => {
+  // Arrange
+  const responses = {
+    [KEY_STATUS(HEAD)]: json([
+      {
+        state: 'failure',
+        statuses: [
+          {
+            context: 'Devin Review',
+            state: 'failure',
+            description: 'Review skipped: diff exceeds the size limit',
+          },
+        ],
+      },
+    ]),
+  }
+
+  // Act
+  const { exit, out, calls } = await runCommand({ responses })
+
+  // Assert
+  assert.equal(exit, 0)
+  assert.deepEqual(mergeCalls(calls), [KEY_MERGE])
+  assert.deepEqual(out, [
+    'not gating: status Devin Review: failure',
+    `checks pass at ${HEAD} (1 workflow runs, 1 check runs, 0 statuses)`,
+    `merge commit ${MERGE_COMMIT}`,
+    `local main ${MAIN_SHA}`,
+  ])
+})
+
+// protects=a hosted review's commit status that is still pending never holds the merge; fails_when=a pending Devin Review status refuses with E_CHECKS_PENDING and the merge waits for the review; no_claim=how long Devin Review stays pending on a real head
+test('merges past a pending Devin Review commit status instead of waiting for the review', async () => {
+  // Arrange
+  const responses = {
+    [KEY_STATUS(HEAD)]: json([
+      {
+        state: 'pending',
+        statuses: [{ context: 'Devin Review', state: 'pending' }],
+      },
+    ]),
+  }
+
+  // Act
+  const { exit, out, calls } = await runCommand({ responses })
+
+  // Assert
+  assert.equal(exit, 0)
+  assert.deepEqual(mergeCalls(calls), [KEY_MERGE])
+  assert.equal(out[0], 'not gating: status Devin Review: pending')
+})
+
+// protects=check runs of hosted reviews alone are no CI, so a head with only CodeRabbit and Devin Review check runs is refused and the refusal names both; fails_when=a Devin Review check run counts as CI and the head merges, or the refusal names only CodeRabbit; no_claim=which check runs GitHub lists for a real head
+test('refuses with E_CHECKS_NONE naming both hosted reviews when the only check runs are CodeRabbit and Devin Review', async () => {
+  // Arrange
+  const responses = {
+    [KEY_CHECK_RUNS(HEAD)]: json([
+      {
+        check_runs: [
+          { name: 'CodeRabbit', status: 'completed', conclusion: 'success' },
+          { name: 'Devin Review', status: 'completed', conclusion: 'success' },
+        ],
+      },
+    ]),
+  }
+
+  // Act
+  const { exit, out, err, calls } = await runCommand({ responses })
+
+  // Assert
+  assert.equal(exit, 1)
+  assert.deepEqual(out, [
+    'not gating: check CodeRabbit: completed/success',
+    'not gating: check Devin Review: completed/success',
+  ])
+  assert.deepEqual(err, [
+    `E_CHECKS_NONE: no check run other than CodeRabbit or Devin Review exists for ${HEAD}`,
+    'Fix: gh pr checks 173 --watch, then rerun this command',
+  ])
+  assert.deepEqual(mergeCalls(calls), [])
+})
+
+// protects=--help tells the reader which hosted reviews never gate the merge (AGENTS.md: --help lists the enforced checks); fails_when=the help names only CodeRabbit, so a reader expects a Devin Review status to block the merge; no_claim=the wording of the other help lines
+test('--help names CodeRabbit and Devin Review as hosted reviews whose checks never gate the merge', async () => {
+  // Arrange
+  const argv = ['--help']
+
+  // Act
+  const { exit, out } = await runCommand({ argv })
+
+  // Assert
+  assert.equal(exit, 0)
+  assert.ok(
+    out
+      .join('\n')
+      .split('\n')
+      .includes(
+        '  - every workflow run, check run and commit status of that head passed (a check run or commit status of a hosted review, named CodeRabbit or Devin Review, is listed, never gating);',
+      ),
   )
 })
 
