@@ -2230,6 +2230,10 @@ export const NODE_TEST_LISTING_PHASE_TIMEOUT_MS =
 export const VITEST_LIST_ERROR_LIMIT_CHARS = 2_048
 /** Largest Vitest JSON report read to confirm which test ran. */
 export const VITEST_REPORT_LIMIT_BYTES = 8_388_608
+/** Largest Bun JUnit report (`bun test --reporter=junit`) read to confirm which test ran; a larger one fails the run unread. */
+export const BUN_TEST_REPORT_LIMIT_BYTES = 1_048_576
+/** Most characters of title paths a `bun test` run's refusal lists when its title pattern matched several tests: room for three paths of 16 titles of 160 characters, while tests that share one long describe title cannot repeat it into the text once per test. */
+export const BUN_TEST_LISTED_TITLES_LIMIT_CHARS = 8_192
 /** Largest `node_modules/vitest/package.json` read for its version; Vitest's own file is a few kilobytes, and a larger one is reported as an unreadable version. */
 export const VITEST_PACKAGE_JSON_LIMIT_BYTES = 65_536
 /** The version a Vitest package must name before it is printed to the agent: a short semantic version (each number at most nine digits, a suffix at most 64 characters), so a package's `version` field cannot carry other text or kilobytes of digits into `codebook_status` ({@link readVitestPrerequisite}). */

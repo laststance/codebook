@@ -1,0 +1,1068 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { verifyBunTestResult } from '../utils/verifyBunTestResult'
+
+import { removeTestFolder } from './utils/removeTestFolder'
+
+// The reports below are the ones Bun 1.4.5 wrote for these runs (`bun test --no-install --timeout=600000 --reporter=junit --reporter-outfile=<file> --test-name-pattern=<pattern> ./test/invoice.test.ts`, run in the package folder with CI=true; the CI test's run also had GitHub's variables, and the other-file test's run named ./test/receipt.test.ts too), with the machine's name replaced by host.invalid; Bun 1.4.4 wrote the same. A test that changes a report says how. The outputs are those runs' stdout and stderr, with the package folder written as /repo/packages/billing and line-end spaces trimmed.
+const workingFolder = '/repo/packages/billing'
+const testFile = '/repo/packages/billing/test/invoice.test.ts'
+const citedFile = 'packages/billing/test/invoice.test.ts'
+
+/**
+ * Writes a Bun JUnit report to a new folder, where a run's `--reporter-outfile` would leave it, and returns the folder and the report's path.
+ *
+ * @param report - The report's text, or its bytes for a report that is not UTF-8.
+ * @example
+ * ```ts
+ * const report = await writeReport('<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="bun test">…') // => { directory: '/tmp/codebook-bun-report-test-x', file: '/tmp/codebook-bun-report-test-x/bun-report.xml' }
+ * ```
+ */
+async function writeReport(report: string | Buffer) {
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-bun-report-test-'))
+  const file = join(directory, 'bun-report.xml')
+  await writeFile(file, report)
+  return { directory, file }
+}
+
+// protects=a passing cited test nested in two describe blocks is confirmed by its whole title path and reads passed; fails_when=a describe title is dropped, the file's own suite joins the title path, or a pass reads failed; no_claim=that the debugger paused in the test or that the run went through Codebook's bootstrap
+test('a report where the cited test in two describe blocks passed confirms it as passed', async () => {
+  // Arrange
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.016151">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000646" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+      <testsuite name="with a discount" file="test/invoice.test.ts" line="4" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+        <testcase name="subtracts the discount before tax" classname="with a discount &gt; invoice totals" time="0.000016" file="test/invoice.test.ts" line="5" assertions="1" />
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act
+    const result = await verifyBunTestResult({
+      reportFile: report.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: [
+        'invoice totals',
+        'with a discount',
+        'subtracts the discount before tax',
+      ],
+      output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+(pass) invoice totals > with a discount > subtracts the discount before tax [0.02ms]
+
+ 1 pass
+ 0 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [16.00ms]
+`,
+    })
+
+    // Assert
+    assert.equal(result, 'passed')
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=a sibling test the title pattern filtered out (a test case holding <skipped />) is not counted, so the cited test alone confirms the run; fails_when=the filtered sibling counts as a second matched test and the run is refused; no_claim=that Bun's pattern filtered the sibling, since the report is taken as Bun wrote it
+test('a sibling test that the title pattern filtered out is not counted beside the cited test', async () => {
+  // Arrange
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="1" failures="0" skipped="1" time="0.016396">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="2" assertions="1" failures="0" skipped="1" time="0.000551" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="2" assertions="1" failures="0" skipped="1" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0.000012" file="test/invoice.test.ts" line="4" assertions="1" />
+      <testcase name="rounds cents to two places" classname="invoice totals" time="0" file="test/invoice.test.ts" line="7" assertions="0">
+        <skipped />
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act
+    const result = await verifyBunTestResult({
+      reportFile: report.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: ['invoice totals', 'adds tax to the subtotal'],
+      output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+(pass) invoice totals > adds tax to the subtotal [0.01ms]
+
+ 1 pass
+ 1 filtered out
+ 0 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [16.00ms]
+`,
+    })
+
+    // Assert
+    assert.equal(result, 'passed')
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=a cited test whose assertion failed reads failed; fails_when=a test case holding <failure> reads passed, so the run would claim a pass the test did not have; no_claim=the failure's message or the line it names
+test('a cited test whose assertion failed reads failed, never passed', async () => {
+  // Arrange
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="1" failures="1" skipped="1" time="0.015455">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="2" assertions="1" failures="1" skipped="1" time="0.000618" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="2" assertions="1" failures="1" skipped="1" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0.0001" file="test/invoice.test.ts" line="4" assertions="1">
+        <failure type="AssertionError" message="expect(received).toBe(expected)&#10;&#10;Expected: 111&#10;Received: 110&#10;">AssertionError: expect(received).toBe(expected)&#10;&#10;Expected: 111&#10;Received: 110&#10;&#10;      at test/invoice.test.ts:5:22&#10;</failure>
+      </testcase>
+      <testcase name="rounds cents to two places" classname="invoice totals" time="0" file="test/invoice.test.ts" line="7" assertions="0">
+        <skipped />
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act
+    const result = await verifyBunTestResult({
+      reportFile: report.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: ['invoice totals', 'adds tax to the subtotal'],
+      output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+1 | import { describe, expect, test } from 'bun:test'
+2 |
+3 | describe('invoice totals', () => {
+4 |   test('adds tax to the subtotal', () => {
+5 |     expect(100 + 10).toBe(111)
+                         ^
+error: expect(received).toBe(expected)
+
+Expected: 111
+Received: 110
+
+      at <anonymous> (/repo/packages/billing/test/invoice.test.ts:5:22)
+(fail) invoice totals > adds tax to the subtotal [0.10ms]
+
+ 0 pass
+ 1 filtered out
+ 1 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [15.00ms]
+`,
+    })
+
+    // Assert
+    assert.equal(result, 'failed')
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=a cited test whose test case holds JUnit's <error> reads failed, as one holding <failure> does; fails_when=only <failure> counts and a test that ended in an error reads passed; no_claim=that Bun writes <error> (Bun 1.4.5 writes <failure> for a thrown error as well)
+test("a cited test whose test case holds JUnit's error element reads failed", async () => {
+  // Arrange
+  // The failing test's report with its <failure> written as JUnit's <error>.
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="1" failures="1" skipped="1" time="0.015455">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="2" assertions="1" failures="1" skipped="1" time="0.000618" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="2" assertions="1" failures="1" skipped="1" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0.0001" file="test/invoice.test.ts" line="4" assertions="1">
+        <error type="TypeError" message="Cannot read properties of undefined (reading &apos;tax&apos;)" />
+      </testcase>
+      <testcase name="rounds cents to two places" classname="invoice totals" time="0" file="test/invoice.test.ts" line="7" assertions="0">
+        <skipped />
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act
+    const result = await verifyBunTestResult({
+      reportFile: report.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: ['invoice totals', 'adds tax to the subtotal'],
+      output: ' 0 pass\n 1 filtered out\n 1 fail\n',
+    })
+
+    // Assert
+    assert.equal(result, 'failed')
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=a test outside any describe block is confirmed by its own title alone; fails_when=the file's own suite name (test/invoice.test.ts) joins the title path and the cited test reads as a different one; no_claim=a describe block without a name, for which Bun writes no suite
+test('a top-level test is confirmed by its own title alone', async () => {
+  // Arrange
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act
+    const result = await verifyBunTestResult({
+      reportFile: report.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: ['formats an empty invoice'],
+      output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+(pass) formats an empty invoice [0.04ms]
+
+ 1 pass
+ 0 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [15.00ms]
+`,
+    })
+
+    // Assert
+    assert.equal(result, 'passed')
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=a report Bun writes in CI, whose file suite holds the properties ci and commit, confirms the cited test; fails_when=Bun's <properties> makes a CI run's report unreadable; no_claim=the values of the properties, which the reader does not use
+test('a report Bun wrote in CI with its properties confirms the cited test', async () => {
+  // Arrange
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015382">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000605" hostname="host.invalid">
+    <properties>
+      <property name="ci" value="https://github.com/acme/billing/actions/runs/4242" />
+      <property name="commit" value="0123456789abcdef0123456789abcdef01234567" />
+    </properties>
+    <testcase name="formats an empty invoice" classname="" time="0.000034" file="test/invoice.test.ts" line="3" assertions="1" />
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act
+    const result = await verifyBunTestResult({
+      reportFile: report.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: ['formats an empty invoice'],
+      output: `bun test v1.4.5 (a7733435c)
+
+::group::test/invoice.test.ts:
+(pass) formats an empty invoice [0.03ms]
+
+::endgroup::
+
+ 1 pass
+ 0 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [15.00ms]
+`,
+    })
+
+    // Assert
+    assert.equal(result, 'passed')
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=titles that Bun writes with &quot; &amp; &apos; &lt; &gt; and non-ASCII text, or that a report writes as numeric references (&#34; &#x26;), compare equal to the cited titles; fails_when=a written reference stays in a title, or a title is decoded twice, and the cited test reads as a different one; no_claim=control characters in titles, which Bun drops and the configuration refuses
+test('titles written with XML references and non-ASCII text are compared as the test names them', async () => {
+  // Arrange
+  const namedReferences =
+    await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.017377">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000679" hostname="host.invalid">
+    <testsuite name="parses &quot;quoted&quot; &amp; &apos;apostrophe&apos; fields" file="test/invoice.test.ts" line="3" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+      <testcase name="keeps &lt;tags&gt; &amp; entities — 請求書 ✓" classname="parses &quot;quoted&quot; &amp; &apos;apostrophe&apos; fields" time="0.000026" file="test/invoice.test.ts" line="4" assertions="1" />
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  // The same report with its references written as numbers, which XML allows and Bun writes for line ends.
+  const numericReferences =
+    await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.017377">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000679" hostname="host.invalid">
+    <testsuite name="parses &#34;quoted&#x22; &#38; &#39;apostrophe&#x27; fields" file="test/invoice.test.ts" line="3" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+      <testcase name="keeps &#60;tags&#x3E; &#x26; entities &#8212; &#x8ACB;求書 ✓" classname="parses &quot;quoted&quot; &amp; &apos;apostrophe&apos; fields" time="0.000026" file="test/invoice.test.ts" line="4" assertions="1" />
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  const output = `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+(pass) parses "quoted" & 'apostrophe' fields > keeps <tags> & entities — 請求書 ✓ [0.03ms]
+
+ 1 pass
+ 0 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [17.00ms]
+`
+  const testTitles = [
+    `parses "quoted" & 'apostrophe' fields`,
+    'keeps <tags> & entities — 請求書 ✓',
+  ]
+  try {
+    // Act
+    const namedResult = await verifyBunTestResult({
+      reportFile: namedReferences.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles,
+      output,
+    })
+    const numericResult = await verifyBunTestResult({
+      reportFile: numericReferences.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles,
+      output,
+    })
+
+    // Assert
+    assert.equal(namedResult, 'passed')
+    assert.equal(numericResult, 'passed')
+  } finally {
+    await removeTestFolder(namedReferences.directory)
+    await removeTestFolder(numericReferences.directory)
+  }
+})
+
+// protects=a run whose report executed no test fails as a pattern that matched no test, also when Bun exits 0 without its own zero-match line because the pattern matched only a test.todo or a test.skip; fails_when=a run whose cited test never ran reads passed or names another cause; no_claim=Bun's exit code, which the caller judges
+test('a cited test.todo or test.skip that Bun did not run fails the run as matching no test', async () => {
+  // Arrange
+  const todo = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="3" assertions="0" failures="0" skipped="3" time="0.015969">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="3" assertions="0" failures="0" skipped="3" time="0.000676" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="3" assertions="0" failures="0" skipped="3" time="0" hostname="host.invalid">
+      <testcase name="applies a coupon" classname="invoice totals" time="0" file="test/invoice.test.ts" line="4" assertions="0">
+        <skipped message="TODO" />
+      </testcase>
+      <testcase name="converts currencies" classname="invoice totals" time="0" file="test/invoice.test.ts" line="5" assertions="0">
+        <skipped />
+      </testcase>
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0" file="test/invoice.test.ts" line="6" assertions="0">
+        <skipped />
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  const skip = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="3" assertions="0" failures="0" skipped="3" time="0.01653">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="3" assertions="0" failures="0" skipped="3" time="0.000587" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="3" assertions="0" failures="0" skipped="3" time="0" hostname="host.invalid">
+      <testcase name="applies a coupon" classname="invoice totals" time="0" file="test/invoice.test.ts" line="4" assertions="0">
+        <skipped />
+      </testcase>
+      <testcase name="converts currencies" classname="invoice totals" time="0" file="test/invoice.test.ts" line="5" assertions="0">
+        <skipped />
+      </testcase>
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0" file="test/invoice.test.ts" line="6" assertions="0">
+        <skipped />
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act / Assert
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: todo.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['invoice totals', 'applies a coupon'],
+        output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+(todo) invoice totals > applies a coupon
+
+ 0 pass
+ 2 filtered out
+ 1 todo
+ 0 fail
+Ran 1 test across 1 file. [15.00ms]
+`,
+      }),
+      {
+        message:
+          'The title pattern matched no test in packages/billing/test/invoice.test.ts.',
+      },
+    )
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: skip.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['invoice totals', 'converts currencies'],
+        output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+(skip) invoice totals > converts currencies
+
+ 0 pass
+ 1 skip
+ 0 fail
+Ran 1 test across 1 file. [16.00ms]
+`,
+      }),
+      {
+        message:
+          'The title pattern matched no test in packages/billing/test/invoice.test.ts.',
+      },
+    )
+  } finally {
+    await removeTestFolder(todo.directory)
+    await removeTestFolder(skip.directory)
+  }
+})
+
+// protects=Bun's own "matched 0 tests" line, plain or in color, fails the run as a pattern that matched no test when no report was written; fails_when=such a run reads as having no report, or passes; no_claim=that Bun 1.4.5 leaves the report out then (it wrote one in every run tried)
+test("Bun's own zero-match line fails the run as matching no test when no report was written", async () => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-bun-report-test-'))
+  try {
+    // Act / Assert
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: join(directory, 'bun-report.xml'),
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['invoice totals', 'adds a late fee'],
+        output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+
+error: regex "^invoice totals adds a late fee$" matched 0 tests. Searched 1 file (skipping 2 tests) [16.00ms]
+`,
+      }),
+      {
+        message:
+          'The title pattern matched no test in packages/billing/test/invoice.test.ts.',
+      },
+    )
+    // The same run with FORCE_COLOR=1, whose color codes Bun writes inside the line.
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: join(directory, 'bun-report.xml'),
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['invoice totals', 'adds a late fee'],
+        output:
+          '\u001b[0m\u001b[1mbun test \u001b[0m\u001b[2mv1.4.5 (a7733435c)\u001b[0m\n\u001b[0m\ntest/invoice.test.ts:\n\n\u001b[31merror\u001b[0m\u001b[2m:\u001b[0m regex \u001b[1m"^invoice totals adds a late fee$"\u001b[0m matched 0 tests. Searched 1 file (skipping 2 tests) \u001b[0m\u001b[2m[\u001b[1m60.00ms\u001b[0m\u001b[2m]\u001b[0m\n',
+      }),
+      {
+        message:
+          'The title pattern matched no test in packages/billing/test/invoice.test.ts.',
+      },
+    )
+  } finally {
+    await removeTestFolder(directory)
+  }
+})
+
+// protects=a title pattern that matched two tests whose titles join alike fails the run and lists both title paths; fails_when=the first matched test is taken as the cited one, so a capture of either test could be claimed; no_claim=which of the two tests reached a declared stop
+test('a title pattern that matched two tests whose titles join alike fails the run and names both', async () => {
+  // Arrange
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="2" failures="0" skipped="0" time="0.015674">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="2" assertions="2" failures="0" skipped="0" time="0.000753" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0.000014" file="test/invoice.test.ts" line="4" assertions="1" />
+    </testsuite>
+    <testsuite name="invoice" file="test/invoice.test.ts" line="8" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+      <testsuite name="totals" file="test/invoice.test.ts" line="9" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+        <testcase name="adds tax to the subtotal" classname="totals &gt; invoice" time="0.000005" file="test/invoice.test.ts" line="10" assertions="1" />
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act / Assert
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: report.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['invoice totals', 'adds tax to the subtotal'],
+        output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+(pass) invoice totals > adds tax to the subtotal [0.01ms]
+(pass) invoice > totals > adds tax to the subtotal
+
+ 2 pass
+ 0 fail
+ 2 expect() calls
+Ran 2 tests across 1 file. [15.00ms]
+`,
+      }),
+      {
+        message:
+          'The title pattern matched 2 tests in packages/billing/test/invoice.test.ts: ["invoice totals","adds tax to the subtotal"], ["invoice","totals","adds tax to the subtotal"]; Codebook requires exactly the cited test.',
+      },
+    )
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=a test file that throws while it loads, for which Bun writes no report, fails the run as unconfirmed; fails_when=a missing report reads as a pass or as a pattern that matched no test; no_claim=the load error's text, which the run's output keeps
+test('a run whose test file threw while loading fails because Bun wrote no report', async () => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-bun-report-test-'))
+  try {
+    // Act / Assert
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: join(directory, 'bun-report.xml'),
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['invoice totals', 'adds tax to the subtotal'],
+        output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+1 | import { describe, expect, test } from 'bun:test'
+2 |
+3 | const rates = JSON.parse('{ "tax": ')
+                       ^
+SyntaxError: JSON Parse error: Unexpected EOF
+      at /repo/packages/billing/test/invoice.test.ts:3:20
+-------------------------------
+
+
+ 0 pass
+ 1 fail
+ 1 error
+Ran 1 test across 1 file. [15.00ms]
+`,
+      }),
+      {
+        message:
+          'Bun wrote no test report, so Codebook cannot confirm that the cited test ran.',
+      },
+    )
+  } finally {
+    await removeTestFolder(directory)
+  }
+})
+
+// protects=a report larger than the limit fails the run before any of it is read; fails_when=a report over the limit is read and confirms the test; no_claim=the memory a read within the limit takes
+test('a report larger than the limit fails the run unread', async () => {
+  // Arrange
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="1" failures="0" skipped="1" time="0.016396">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="2" assertions="1" failures="0" skipped="1" time="0.000551" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="2" assertions="1" failures="0" skipped="1" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0.000012" file="test/invoice.test.ts" line="4" assertions="1" />
+      <testcase name="rounds cents to two places" classname="invoice totals" time="0" file="test/invoice.test.ts" line="7" assertions="0">
+        <skipped />
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act / Assert
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: report.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['invoice totals', 'adds tax to the subtotal'],
+        output: ' 1 pass\n 1 filtered out\n 0 fail\n',
+        limitBytes: 512,
+      }),
+      { message: "Bun's test report is larger than 512 bytes." },
+    )
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=the default limit is 1 MiB and its refusal reads as the help quotes it; fails_when=the default limit moves, or the sentence names it in bytes; no_claim=how large real reports grow
+test('a report one byte over 1 MiB fails the run with the 1 MiB sentence', async () => {
+  // Arrange
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />
+  </testsuite>
+</testsuites>
+`
+  // The top-level test's report, padded with spaces to one byte over 1 MiB.
+  const report = await writeReport(
+    `${xml}${' '.repeat(1_048_577 - Buffer.byteLength(xml))}`,
+  )
+  try {
+    // Act / Assert
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: report.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['formats an empty invoice'],
+        output: ' 1 pass\n 0 fail\n',
+      }),
+      { message: "Bun's test report is larger than 1 MiB." },
+    )
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=a report that names another test file beside the cited one fails the run; fails_when=a test of another file counts toward the cited file's result; no_claim=why Bun ran the other file, since the command names one
+test('a report that names another test file beside the cited one fails the run', async () => {
+  // Arrange
+  const packageFolder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-bun-package-test-')),
+  )
+  await mkdir(join(packageFolder, 'test'))
+  await writeFile(
+    join(packageFolder, 'test', 'invoice.test.ts'),
+    "import { describe, expect, test } from 'bun:test'\n",
+  )
+  await writeFile(
+    join(packageFolder, 'test', 'receipt.test.ts'),
+    "import { describe, expect, test } from 'bun:test'\n",
+  )
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="3" assertions="2" failures="0" skipped="1" time="0.014892">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="2" assertions="1" failures="0" skipped="1" time="0.000572" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="2" assertions="1" failures="0" skipped="1" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0.000015" file="test/invoice.test.ts" line="4" assertions="1" />
+      <testcase name="rounds cents to two places" classname="invoice totals" time="0" file="test/invoice.test.ts" line="7" assertions="0">
+        <skipped />
+      </testcase>
+    </testsuite>
+  </testsuite>
+  <testsuite name="test/receipt.test.ts" file="test/receipt.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000083" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/receipt.test.ts" line="3" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0.000004" file="test/receipt.test.ts" line="4" assertions="1" />
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act / Assert
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: report.file,
+        workingFolder: packageFolder,
+        testFile: join(packageFolder, 'test', 'invoice.test.ts'),
+        citedFile,
+        testTitles: ['invoice totals', 'adds tax to the subtotal'],
+        output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+(pass) invoice totals > adds tax to the subtotal [0.01ms]
+
+test/receipt.test.ts:
+(pass) invoice totals > adds tax to the subtotal
+
+ 2 pass
+ 1 filtered out
+ 0 fail
+ 2 expect() calls
+Ran 2 tests across 2 files. [14.00ms]
+`,
+      }),
+      {
+        message:
+          'Bun reported another test file, test/receipt.test.ts, beside the cited one.',
+      },
+    )
+  } finally {
+    await removeTestFolder(report.directory)
+    await removeTestFolder(packageFolder)
+  }
+})
+
+// protects=a report that names the cited test file through a linked folder counts it as the cited file, since its real path is the cited one; fails_when=the report's path is compared only as written and a run of the cited test is refused as another file; no_claim=that Bun names a file through a link (Bun 1.4.5 names a linked folder's test file by its real path)
+test('a report that names the cited test file through a linked folder counts it as the cited file', async () => {
+  // Arrange
+  const packageFolder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-bun-package-test-')),
+  )
+  await mkdir(join(packageFolder, 'test'))
+  await writeFile(
+    join(packageFolder, 'test', 'invoice.test.ts'),
+    "import { expect, test } from 'bun:test'\n",
+  )
+  await symlink(join(packageFolder, 'test'), join(packageFolder, 'linked'))
+  // The top-level test's report with its file named through the linked folder.
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="linked/invoice.test.ts" file="linked/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" classname="" time="0.000043" file="linked/invoice.test.ts" line="3" assertions="1" />
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act
+    const result = await verifyBunTestResult({
+      reportFile: report.file,
+      workingFolder: packageFolder,
+      testFile: join(packageFolder, 'test', 'invoice.test.ts'),
+      citedFile,
+      testTitles: ['formats an empty invoice'],
+      output: ' 1 pass\n 0 fail\n',
+    })
+
+    // Assert
+    assert.equal(result, 'passed')
+  } finally {
+    await removeTestFolder(report.directory)
+    await removeTestFolder(packageFolder)
+  }
+})
+
+// protects=a run whose only executed test has another title path than the cited one fails as a different test; fails_when=the joined titles are compared instead of the title arrays, so describe("invoice") > describe("totals") passes for describe("invoice totals"); no_claim=what the different test did
+test('a run whose only executed test has other titles than the cited ones fails as a different test', async () => {
+  // Arrange
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.018234">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000687" hostname="host.invalid">
+    <testsuite name="invoice" file="test/invoice.test.ts" line="3" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+      <testsuite name="totals" file="test/invoice.test.ts" line="4" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+        <testcase name="adds tax to the subtotal" classname="totals &gt; invoice" time="0.000017" file="test/invoice.test.ts" line="5" assertions="1" />
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act / Assert
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: report.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['invoice totals', 'adds tax to the subtotal'],
+        output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+(pass) invoice > totals > adds tax to the subtotal [0.02ms]
+
+ 1 pass
+ 0 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [18.00ms]
+`,
+      }),
+      {
+        message:
+          'Bun ran a different test instead of the cited test: ["invoice","totals","adds tax to the subtotal"].',
+      },
+    )
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=a report that is damaged or is not the JUnit XML Bun writes fails the run as unreadable, each way the reader refuses once; fails_when=a damaged report, an element that could carry another result, or a second name or file is read as the cited test's result; no_claim=every way XML can be malformed
+test('a report that is damaged or not the JUnit XML Bun writes fails the run as unreadable', async () => {
+  // Arrange
+  // Each report is the top-level test's report changed as its name says; the first is the filtered-sibling report cut after its first test case.
+  const variants: { name: string; report: string | Buffer }[] = [
+    {
+      name: 'cut short',
+      report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="1" failures="0" skipped="1" time="0.016396">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="2" assertions="1" failures="0" skipped="1" time="0.000551" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="2" assertions="1" failures="0" skipped="1" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0.000012" file="test/invoice.test.ts" line="4" assertions="1" />
+`,
+    },
+    {
+      name: "a test case holding the flakyFailure of Maven's reports",
+      report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1">
+      <flakyFailure type="AssertionError" message="failed on the first try" />
+    </testcase>
+  </testsuite>
+</testsuites>
+`,
+    },
+    {
+      name: 'two bytes in the test name that are no UTF-8',
+      report: Buffer.concat([
+        Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice`),
+        Buffer.from([0xff, 0xfe]),
+        Buffer.from(`" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />
+  </testsuite>
+</testsuites>
+`),
+      ]),
+    },
+    {
+      name: 'a test case that names itself twice',
+      report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" name="formats a draft invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />
+  </testsuite>
+</testsuites>
+`,
+    },
+    {
+      name: 'a comment',
+      report: `<?xml version="1.0" encoding="UTF-8"?>
+<!-- edited by hand -->
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />
+  </testsuite>
+</testsuites>
+`,
+    },
+    {
+      name: 'a second root element',
+      report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />
+  </testsuite>
+</testsuites>
+<testsuites name="bun test" tests="0" assertions="0" failures="0" skipped="0" time="0.000001">
+</testsuites>
+`,
+    },
+    {
+      name: 'a file suite that names no file',
+      report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />
+  </testsuite>
+</testsuites>
+`,
+    },
+    {
+      name: 'a test case without a name',
+      report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />
+  </testsuite>
+</testsuites>
+`,
+    },
+    {
+      name: 'elements closed out of order',
+      report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />
+</testsuites>
+  </testsuite>
+`,
+    },
+    {
+      name: 'a declaration that does not end',
+      report: `<?xml version="1.0" encoding="UTF-8"
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />
+  </testsuite>
+</testsuites>
+`,
+    },
+    {
+      name: 'an opening tag that does not end',
+      report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1"
+  </testsuite>
+</testsuites>
+`,
+    },
+    {
+      name: 'a closing tag that does not end',
+      report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />
+  </testsuite
+</testsuites>
+`,
+    },
+  ]
+  const reports = []
+  for (const { name, report } of variants)
+    reports.push({ name, ...(await writeReport(report)) })
+  try {
+    // Act / Assert
+    for (const report of reports)
+      await assert.rejects(
+        verifyBunTestResult({
+          reportFile: report.file,
+          workingFolder,
+          testFile,
+          citedFile,
+          testTitles: ['formats an empty invoice'],
+          output: ' 1 pass\n 0 fail\n',
+        }),
+        { message: 'Bun wrote an unreadable test report.' },
+        report.name,
+      )
+  } finally {
+    for (const report of reports) await removeTestFolder(report.directory)
+  }
+})
+
+// protects=describe blocks nested deeper than any cited title path make the report unreadable, which keeps every title path the reader copies short; fails_when=the reader follows nesting without a bound; no_claim=how deep Bun itself nests (it names at most 64 describe blocks of a test)
+test('describe blocks nested deeper than a cited title path can be make the report unreadable', async () => {
+  // Arrange
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="0" failures="0" skipped="0" time="0.015907">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="0" failures="0" skipped="0" time="0.000703" hostname="host.invalid">
+    <testsuite name="level 1" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+      <testsuite name="level 2" file="test/invoice.test.ts" line="4" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+        <testsuite name="level 3" file="test/invoice.test.ts" line="5" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+          <testsuite name="level 4" file="test/invoice.test.ts" line="6" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+            <testsuite name="level 5" file="test/invoice.test.ts" line="7" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+              <testsuite name="level 6" file="test/invoice.test.ts" line="8" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+                <testsuite name="level 7" file="test/invoice.test.ts" line="9" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+                  <testsuite name="level 8" file="test/invoice.test.ts" line="10" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+                    <testsuite name="level 9" file="test/invoice.test.ts" line="11" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+                      <testsuite name="level 10" file="test/invoice.test.ts" line="12" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+                        <testsuite name="level 11" file="test/invoice.test.ts" line="13" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+                          <testsuite name="level 12" file="test/invoice.test.ts" line="14" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+                            <testsuite name="level 13" file="test/invoice.test.ts" line="15" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+                              <testsuite name="level 14" file="test/invoice.test.ts" line="16" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+                                <testsuite name="level 15" file="test/invoice.test.ts" line="17" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+                                  <testsuite name="level 16" file="test/invoice.test.ts" line="18" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+                                    <testsuite name="level 17" file="test/invoice.test.ts" line="19" tests="1" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+                                      <testcase name="adds tax to the subtotal" classname="level 17 &gt; level 16 &gt; level 15 &gt; level 14 &gt; level 13 &gt; level 12 &gt; level 11 &gt; level 10 &gt; level 9 &gt; level 8 &gt; level 7 &gt; level 6 &gt; level 5 &gt; level 4 &gt; level 3 &gt; level 2 &gt; level 1" time="0.000002" file="test/invoice.test.ts" line="20" assertions="0" />
+                                    </testsuite>
+                                  </testsuite>
+                                </testsuite>
+                              </testsuite>
+                            </testsuite>
+                          </testsuite>
+                        </testsuite>
+                      </testsuite>
+                    </testsuite>
+                  </testsuite>
+                </testsuite>
+              </testsuite>
+            </testsuite>
+          </testsuite>
+        </testsuite>
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act / Assert
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: report.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['level 1', 'adds tax to the subtotal'],
+        output: ' 1 pass\n 0 fail\n',
+      }),
+      { message: 'Bun wrote an unreadable test report.' },
+    )
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=the refusal of a pattern that matched several tests sharing one long describe title lists their title paths only up to the listing limit; fails_when=the refusal repeats the shared title once per test without a bound; no_claim=the time a large report takes to read
+test('a refusal for tests that share a long describe title lists their title paths only up to its limit', async () => {
+  // Arrange
+  const longTitle = 'invoice totals '.repeat(334).trim()
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="3" assertions="0" failures="0" skipped="0" time="0.016351">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="3" assertions="0" failures="0" skipped="0" time="0.001226" hostname="host.invalid">
+    <testsuite name="${longTitle}" file="test/invoice.test.ts" line="3" tests="3" assertions="0" failures="0" skipped="0" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="${longTitle}" time="0.000003" file="test/invoice.test.ts" line="4" assertions="0" />
+      <testcase name="adds tax to the subtotal" classname="${longTitle}" time="0.000002" file="test/invoice.test.ts" line="5" assertions="0" />
+      <testcase name="adds tax to the subtotal" classname="${longTitle}" time="0.000002" file="test/invoice.test.ts" line="6" assertions="0" />
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act
+    const refusal = await verifyBunTestResult({
+      reportFile: report.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: [longTitle, 'adds tax to the subtotal'],
+      output: ' 3 pass\n 0 fail\n',
+    }).then(
+      () => 'passed',
+      (error: unknown) => (error instanceof Error ? error.message : ''),
+    )
+
+    // Assert
+    assert.equal(refusal.length, 8_312)
+    assert.ok(
+      refusal.startsWith(
+        'The title pattern matched 3 tests in packages/billing/test/invoice.test.ts: ["invoice totals invoice totals',
+      ),
+    )
+    assert.ok(
+      refusal.endsWith(
+        'invoice totals invoice total…; Codebook requires exactly the cited test.',
+      ),
+    )
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
