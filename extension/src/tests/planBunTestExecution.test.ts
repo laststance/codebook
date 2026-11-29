@@ -35,8 +35,8 @@ async function repositoryWith(
   return root
 }
 
-// protects=a bun:test test of a nested package runs where that package's own `bun test` runs: the nearest folder above the test that holds a package.json, with the test's ./ path from there, and the manifest names the folder, its bunfig.toml and the Bun's release, never where Bun is installed (F29: the chat reads the manifest, and /Users/<name>/.bun/bin/bun names the learner); fails_when=the run starts at the repository root (the package's bunfig.toml and dependencies are not read), stops at the test's own folder, names the file from the root, the manifest lacks the runner, the folder, the bunfig fact or the release, or the manifest's facts carry the Bun's absolute path; no_claim=that Bun reads that bunfig.toml (the real-Bun tests run in a package folder)
-test('a test of a nested package runs in the nearest folder that holds a package.json, which the manifest names with its bunfig.toml', async (t) => {
+// Value: protects=a bun:test test of a nested package runs where that package's own `bun test` runs: the nearest folder above the test that holds a package.json, with the test's ./ path from there; the plan keeps the SHA-256 of that folder's bunfig.toml bytes, which the launch compares again, and the manifest names the folder, whether it holds a bunfig.toml and the Bun's release, never where Bun is installed (F29: the chat reads the manifest, and /Users/<name>/.bun/bin/bun names the learner); fails_when=the run starts at the repository root (the package's bunfig.toml and dependencies are not read), stops at the test's own folder, names the file from the root, the plan keeps no identity of the bunfig.toml's bytes (an edited one then runs unnoticed), the manifest lacks the runner, the folder, the bunfig fact or the release, or the manifest's facts carry the Bun's absolute path or the bunfig.toml's hash; why_new=Cycle 0156 /gstack-ship pass 1 (outside voice): the plan recorded only whether the folder held a bunfig.toml, so this test pinned a plan without its bytes; seam=none; no_claim=that Bun reads that bunfig.toml (the real-Bun tests run in a package folder)
+test('a test of a nested package runs in the nearest folder that holds a package.json, planned with the SHA-256 of its bunfig.toml, which the manifest names', async (t) => {
   // Arrange
   const root = await repositoryWith(t, {
     'package.json': '{ "name": "workspace", "private": true }\n',
@@ -57,6 +57,8 @@ test('a test of a nested package runs in the nearest folder that holds a package
     runner: 'bun-test',
     workingFolder: join(root, 'packages', 'app'),
     testPath: './test/unit/slug.test.ts',
+    bunfigIdentity:
+      '675569345e86420149bb7a5e8f4f9732efdf15364bd1fe460b1d8adac9b28ad5',
     bun: LEARNER_BUN,
     summary: {
       runner: 'bun-test',

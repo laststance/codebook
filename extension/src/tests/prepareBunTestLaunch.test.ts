@@ -289,6 +289,43 @@ test('a bun-test launch whose working folder kept its bunfig.toml since the plan
   ])
 })
 
+// Value: protects=the bunfig.toml Bun reads at the launch is the one the plan saw: a bunfig.toml of the working folder edited between the plan and the launch (its test preload now names another setup file) refuses the launch as a changed plan naming that bunfig.toml, before anything runs; fails_when=the plan records only whether the folder holds a bunfig.toml, so an edit of an existing one runs another test setup than the plan's, unnoticed; why_new=Cycle 0156 /gstack-ship pass 1 (outside voice): the bunfig.toml tests cover one that appeared, one that is gone and one kept unchanged, never one whose bytes changed in place; seam=none; no_claim=a change of a file the bunfig.toml preloads (only the bunfig.toml's own bytes are compared), or an edit after the launch (Bun reads it at its start)
+test('a bun-test launch whose working folder’s bunfig.toml was edited after the plan is refused as a changed plan naming it', async (t) => {
+  // Arrange
+  const { root, configuration } = await packageTest(t, [
+    'slug',
+    'lowers the title',
+  ])
+  const bunfig = join(root, 'packages', 'app', 'bunfig.toml')
+  await writeFile(bunfig, '[test]\npreload = ["./test/setup.ts"]\n')
+  const planWithBunfig = await planBunTestExecution({
+    root,
+    testFile: join(root, configuration.testFile),
+    resolveBun: async () => LEARNER_BUN,
+  })
+  await writeFile(bunfig, '[test]\npreload = ["./test/other-setup.ts"]\n')
+
+  // Act
+  const refusal = await launchRefusalOf(
+    root,
+    configuration,
+    planWithBunfig,
+    async () => LEARNER_BUN,
+  )
+
+  // Assert
+  assert.deepEqual(
+    refusal instanceof StudyError
+      ? { code: refusal.code, message: refusal.message }
+      : refusal,
+    {
+      code: 'INVALID_CONFIGURATION',
+      message:
+        "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (the bunfig.toml of packages/app now has other content); start the test again.",
+    },
+  )
+})
+
 // protects=F27: the file Bun runs is the file the launch's checks verified: a cited test path that is a link, pointed at another file of the same text after the plan, is refused as a changed plan instead of running the planned ./ path while the checks and the history name the new file; fails_when=the launch seals the planned ./test/slug-v1.test.ts after checking slug-v2.test.ts, so Bun runs a file no check verified right before the launch; no_claim=a link changed after the launch (Bun reads the file at its start)
 test('a bun-test launch whose test file link points at another file since the plan is refused as a changed plan', async (t) => {
   // Arrange

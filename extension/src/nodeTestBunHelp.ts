@@ -76,7 +76,7 @@ export function nodeTestBunHelp() {
       },
       {
         code: 'INVALID_CONFIGURATION',
-        when: "the plan the start checked no longer holds at the launch: the working folder or its bunfig.toml changed, the test file's path now leads to another file (a link moved), or the Bun found is another release or executable (Bun was updated, for example); nothing runs",
+        when: "the plan the start checked no longer holds at the launch: the working folder changed, a bunfig.toml appeared in it, its bunfig.toml is gone or holds other bytes (Codebook compares the SHA-256 of the bunfig.toml itself, not of a file it preloads), the test file's path now leads to another file (a link moved), or the Bun found is another release or executable (Bun was updated, for example); nothing runs",
         message: nodeTestPlanChangedText('<testFile>', '<what changed>'),
       },
       {

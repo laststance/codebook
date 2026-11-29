@@ -1,8 +1,15 @@
-import { stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-/** Where `bun test` runs for one cited test: the folder, and whether Bun reads a `bunfig.toml` there. */
-type BunTestWorkingFolder = { folder: string; hasBunfig: boolean }
+import { hashFileSha256 } from './hashFileSha256'
+
+/** Where `bun test` runs for one cited test: the folder, whether Bun reads a `bunfig.toml` there, and that file's content identity. */
+type BunTestWorkingFolder = {
+  folder: string
+  hasBunfig: boolean
+  /** The SHA-256 of the bytes of the folder's `bunfig.toml`, read through a link as Bun reads it, or `unreadable` when they cannot be read; absent when the folder holds none. */
+  bunfigIdentity?: string
+}
 
 /**
  * Tells whether a path names a file, following a link as Bun does when it reads the file.
@@ -16,17 +23,30 @@ async function isFileAt(path: string): Promise<boolean> {
 }
 
 /**
+ * Identifies a working folder's `bunfig.toml` by its bytes, so the launch sees an edit of its test preload or options since the plan, and not only whether the file is there.
+ * Called by {@link findBunTestWorkingFolder} for a folder that holds one.
+ * @param path - The `bunfig.toml` the walk found; a link is followed, as Bun follows it.
+ * @returns The SHA-256 of its bytes, or `unreadable` when they cannot be read (a file the editor's user may not read, or one removed since the walk looked at it).
+ * @example await bunfigIdentityAt('/repo/packages/app/bunfig.toml') // => '6755…8ad5', the SHA-256 of "[test]\n"
+ */
+async function bunfigIdentityAt(path: string): Promise<string> {
+  return realpath(path)
+    .then(hashFileSha256)
+    .catch(() => 'unreadable')
+}
+
+/**
  * Finds the folder a cited test's own package runs `bun test` in: walking from the test file's folder up to the opened root, both included, the first folder that holds a `package.json` file; the opened root when none does. Nothing above the opened root is consulted.
  *
  * Why it exists: `bun test` reads `bunfig.toml` (its preloads, its test options) and resolves the package's own dependencies from the folder it starts in, so the test runs where its package's `bun test` script would run it.
- * Called by `planBunTestExecution` before the run's history begins, and by `prepareBunTestLaunch` to check right before the launch that the walk still stops there.
+ * Called by `planBunTestExecution` before the run's history begins, and by `prepareBunTestLaunch` to check right before the launch that the walk still stops there and that folder's `bunfig.toml` is still absent, or present with the same bytes.
  * @param root - The opened repository's real root.
  * @param testFile - The cited test's real path inside the root, as `checkNodeTestFiles` returns it.
- * @returns The working folder and whether it holds a `bunfig.toml` file.
+ * @returns The working folder, whether it holds a `bunfig.toml` file and, when it does, that file's content identity ({@link bunfigIdentityAt}).
  * @throws An error when the walk reaches the file system's root without meeting the repository's root.
  * @example
  * await findBunTestWorkingFolder('/repo', '/repo/packages/app/test/slug.test.ts') // => { folder: '/repo/packages/app', hasBunfig: false }
- * await findBunTestWorkingFolder('/repo', '/repo/test/core/redirect.test.ts')     // => { folder: '/repo', hasBunfig: true } when only the root holds package.json and bunfig.toml
+ * await findBunTestWorkingFolder('/repo', '/repo/test/core/redirect.test.ts')     // => { folder: '/repo', hasBunfig: true, bunfigIdentity: '6755…8ad5' } when only the root holds package.json and bunfig.toml
  */
 export async function findBunTestWorkingFolder(
   root: string,
@@ -43,5 +63,12 @@ export async function findBunTestWorkingFolder(
       )
     folder = parent
   }
-  return { folder, hasBunfig: await isFileAt(join(folder, 'bunfig.toml')) }
+  const bunfig = join(folder, 'bunfig.toml')
+  // Bun reads no bunfig.toml that is not a file, so only a file's bytes are identified.
+  if (!(await isFileAt(bunfig))) return { folder, hasBunfig: false }
+  return {
+    folder,
+    hasBunfig: true,
+    bunfigIdentity: await bunfigIdentityAt(bunfig),
+  }
 }

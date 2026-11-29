@@ -46,7 +46,7 @@ export type PreparedBunTestLaunch = {
 }
 
 /**
- * Compares the plan made before the run's history began with the repository and the learner's Bun right before the launch: the walk still stops in the same working folder, that folder still holds a `bunfig.toml` exactly when it did, the cited test still resolves to the file the plan's `./` path names, and the Bun lookup still finds the same Bun.
+ * Compares the plan made before the run's history began with the repository and the learner's Bun right before the launch: the walk still stops in the same working folder, that folder still holds a `bunfig.toml` exactly when it did, with the same bytes (their SHA-256; a file it preloads is not compared), the cited test still resolves to the file the plan's `./` path names, and the Bun lookup still finds the same Bun.
  * @param root - The repository's real root.
  * @param testFile - The cited test's real path, as the launch's checks just verified it.
  * @param plan - The plan of the run's pre-history check.
@@ -77,6 +77,9 @@ async function verifyBunTestPlan(
         ? `a bunfig.toml appeared in ${planned}`
         : `the bunfig.toml of ${planned} is gone`,
     )
+  // Bun reads the bunfig.toml's test preload and options when it starts: one edited since the plan would set the test up otherwise than planned.
+  if (now.bunfigIdentity !== plan.bunfigIdentity)
+    throw changed(`the bunfig.toml of ${planned} now has other content`)
   // The checks verified the file the cited path resolves to now; a link moved since the plan would make Bun run another file than the one checked.
   const testPath = `./${repositoryPosixPath(now.folder, testFile)}`
   if (testPath !== plan.testPath)
@@ -104,7 +107,7 @@ async function verifyBunTestPlan(
  * @param plan - The plan of the run's pre-history check ({@link planBunTestExecution}).
  * @param resolveBun - Looks the learner's Bun up again; the real lookup ({@link requireBunTestRuntime}) unless a test replaces it.
  * @returns The Bun program, its arguments, the working folder, the checked stops, the cited title path, the plan's facts, the private report location the caller must remove, and the run's hold token.
- * @throws The typed refusal of {@link checkNodeTestFiles}, the refusal of a retired or missing title path, a changed plan's `INVALID_CONFIGURATION` (another working folder, `bunfig.toml`, test file or Bun than planned), and the lookup's `PREREQUISITE_MISSING` when no usable Bun is found now.
+ * @throws The typed refusal of {@link checkNodeTestFiles}, the refusal of a retired or missing title path, a changed plan's `INVALID_CONFIGURATION` (another working folder, a `bunfig.toml` that appeared, is gone or has other bytes, another test file or Bun than planned), and the lookup's `PREREQUISITE_MISSING` when no usable Bun is found now.
  * @example
  * ```ts
  * await prepareBunTestLaunch('/repo', configuration, plan)
