@@ -268,88 +268,56 @@ function installSecretFrameObserver(
       ' ',
     )
   }
-  // Whether a text ends with a space that collapses under its `white-space`, so that a space right after it in the line shows as nothing. A non-breaking space, a kept space (`pre`, `pre-wrap`, `break-spaces`) and a kept line break (`pre-line`) take no space with them.
-  const endsWithCollapsibleSpace = (
-    data: string,
-    whiteSpace: string,
-  ): boolean =>
-    !keepsWhiteSpaceRuns(whiteSpace) &&
-    (whiteSpace === 'pre-line' ? /[ \t\f]$/ : /[ \t\n\r\f]$/).test(data)
-  // The last text with a box inside an element, shown or not: the walk from the end stops at the first one. Text that `visibility` hides still has its place in the line, so it counts; text under `display: none` has none.
-  const lastBoxedText = (element: Element): Text | null => {
-    const texts = element.ownerDocument.createTreeWalker(
-      element,
-      NodeFilter.SHOW_TEXT,
-    )
-    for (
-      let text = texts.lastChild();
-      text !== null;
-      text = texts.previousNode()
-    )
-      if (textHasBox(text as Text)) return text as Text
-    return null
-  }
-  // Whether a shadow root's own text comes right after a space that collapses: asked of the nearest text with a box among the nodes before it, as the browser does when it lays out the line. Measured in Chrome with a document's `innerText`: a space after `alpha ` in an element, or in a neighbouring text, shows as nothing, and one after hidden text `zzz`, a non-breaking space or a kept space shows.
-  const isAfterCollapsibleSpace = (own: Text, view: Window): boolean => {
-    for (
-      let before = own.previousSibling;
-      before !== null;
-      before = before.previousSibling
-    ) {
-      let last: Text | null = null
-      if (before.nodeType === 3 && textHasBox(before as Text))
-        last = before as Text
-      else if (before.nodeType === 1) last = lastBoxedText(before as Element)
-      if (last === null) continue
-      // A root's own text takes the host's `white-space`.
-      const holder = last.parentElement ?? (own.parentNode as ShadowRoot).host
-      return endsWithCollapsibleSpace(
-        last.data,
-        view.getComputedStyle(holder).whiteSpace,
-      )
-    }
-    return false
-  }
-  // A root's own text as the host's `white-space` shows it in the line. Runs of white space collapse across node boundaries too: where the host collapses them, a text that begins with a space gives none right after a space that collapses.
-  const shownOwnText = (
-    own: Text,
-    whiteSpace: string,
-    view: Window,
-  ): string => {
-    const shown = shownText(own.data, whiteSpace)
-    return !keepsWhiteSpaceRuns(whiteSpace) &&
-      shown.startsWith(' ') &&
-      isAfterCollapsibleSpace(own, view)
-      ? shown.slice(1)
-      : shown
-  }
-  // The rendered text of a shadow root, which has no `innerText` of its own: its children's in order, as one text, so a value split across neighbouring nodes is found as in a document. A text node that is the root's own counts while it has a box and the host's `visibility` does not hide it, with its white space as the host shows it.
-  const renderedTextOfShadowRoot = (root: ShadowRoot): string => {
+  // One own text of a shadow root as the host shows it, or nothing while it has no box or the host's `visibility` hides it.
+  const shownOwnText = (own: Text, hostStyle: CSSStyleDeclaration): string =>
+    hostStyle.visibility === 'visible' && textHasBox(own)
+      ? shownText(own.data, hostStyle.whiteSpace)
+      : ''
+  // The rendered text of a shadow root, which has no `innerText` of its own, as the pieces between its cuts. Its children's text is taken in order, so a value split across neighbouring nodes is found as in a document; a text node that is the root's own counts while it has a box and the host's `visibility` does not hide it, with its white space as the host shows it.
+  // A cut is a space that begins an own text where the host collapses runs. Whether that space shows depends on how the browser lays out the line before it, which cannot be told from here (measured in Chrome with a document's `innerText`: nothing after `alpha ` in a neighbouring text or element, a space after hidden text, after a kept or non-breaking space and after an element with a box of its own). The text is cut there and read both ways ({@link occurrencesInRoot}).
+  const renderedSegmentsOfShadowRoot = (root: ShadowRoot): string[] => {
     const view = root.ownerDocument.defaultView
-    if (view === null) return ''
+    if (view === null) return ['']
     const hostStyle = view.getComputedStyle(root.host)
-    const hostShowsText = hostStyle.visibility === 'visible'
-    let text = ''
+    const hostCollapsesRuns = !keepsWhiteSpaceRuns(hostStyle.whiteSpace)
+    const segments = ['']
     for (const child of Array.from(root.childNodes)) {
-      if (child.nodeType === 1)
-        text += renderedTextOfChild(child as Element, view)
-      else if (
-        child.nodeType === 3 &&
-        hostShowsText &&
-        textHasBox(child as Text)
-      )
-        text += shownOwnText(child as Text, hostStyle.whiteSpace, view)
+      if (child.nodeType === 1) {
+        segments[segments.length - 1] += renderedTextOfChild(
+          child as Element,
+          view,
+        )
+        continue
+      }
+      if (child.nodeType !== 3) continue
+      const shown = shownOwnText(child as Text, hostStyle)
+      if (hostCollapsesRuns && shown.startsWith(' '))
+        segments.push(shown.slice(1))
+      else segments[segments.length - 1] += shown
     }
-    return text
+    return segments
   }
-  // `innerText` is the rendered text (script, style and hidden elements are left out).
-  const occurrencesInRoot = (root: ParentNode, value: string): number =>
-    countIn(
-      (root as Node).nodeType === 9
-        ? ((root as Document).body?.innerText ?? '')
-        : renderedTextOfShadowRoot(root as ShadowRoot),
-      value,
-    )
+  // How often a root draws a value. A document's `innerText` is its rendered text (script, style and hidden elements are left out). A shadow root's text is read both ways at its cuts: `least` counts what is drawn however the browser laid out each line, `most` what is drawn when every cut is a space or when every cut is nothing.
+  const occurrencesInRoot = (
+    root: ParentNode,
+    value: string,
+  ): { least: number; most: number } => {
+    if ((root as Node).nodeType === 9) {
+      const drawn = countIn((root as Document).body?.innerText ?? '', value)
+      return { least: drawn, most: drawn }
+    }
+    const segments = renderedSegmentsOfShadowRoot(root as ShadowRoot)
+    return {
+      least: segments.reduce(
+        (total, segment) => total + countIn(segment, value),
+        0,
+      ),
+      most: Math.max(
+        countIn(segments.join(' '), value),
+        countIn(segments.join(''), value),
+      ),
+    }
+  }
   // The text a root holds, rendered or not: a document's body, or everything inside a shadow root.
   const heldTextOf = (root: ParentNode): string =>
     ((root as Node).nodeType === 9
@@ -390,11 +358,12 @@ function installSecretFrameObserver(
       (total, element) => total + attributeOccurrencesInElement(element, value),
       0,
     )
-  // One read of every root for one value: how often it is drawn (rendered text and attributes), and whether a root holds it in text that is not rendered now.
+  // One read of every root for one value: how often it is drawn (rendered text and attributes) at least and at most ({@link occurrencesInRoot}), and whether a root holds it in text that is not rendered now.
   const readTextFor = (
     value: string,
-  ): { drawn: number; heldUnrendered: boolean } => {
-    let drawn = 0
+  ): { least: number; most: number; heldUnrendered: boolean } => {
+    let least = 0
+    let most = 0
     let heldUnrendered = false
     for (const root of visibleRoots()) {
       const rendered = occurrencesInRoot(root, value)
@@ -404,12 +373,14 @@ function installSecretFrameObserver(
         Math.max(
           countIn(held, value),
           countIn(shownText(held, 'normal'), value),
-        ) > rendered
+        ) > rendered.least
       )
         heldUnrendered = true
-      drawn += rendered + attributeOccurrencesInRoot(root, value)
+      const inAttributes = attributeOccurrencesInRoot(root, value)
+      least += rendered.least + inAttributes
+      most += rendered.most + inAttributes
     }
-    return { drawn, heldUnrendered }
+    return { least, most, heldUnrendered }
   }
   // The value the learner will type is counted before anything is typed; in a replacing document the value was never page text, so any occurrence is a copy.
   const recordTypedBaseline = (): void => {
@@ -419,7 +390,8 @@ function installSecretFrameObserver(
       return
     }
     const read = readTextFor(typedValue)
-    baselines.set(typedValue, read.drawn)
+    // Only what the page certainly draws is page text; what it may draw counts as a copy at the next full check.
+    baselines.set(typedValue, read.least)
     unrenderedCopyHeld = read.heldUnrendered
   }
   // A control other than the armed one shows the value when it holds it whole (a longer value that contains a long secret counts, a short one must match exactly).
@@ -537,10 +509,9 @@ function installSecretFrameObserver(
       if (value.length < copyMinChars) continue
       const read = readTextFor(value)
       if (read.heldUnrendered) heldUnrendered = true
-      const baseline = baselines.get(value)
-      // A value read for the first time: what the page draws of it now is page text, not a copy.
-      if (baseline === undefined) baselines.set(value, read.drawn)
-      else if (read.drawn > baseline) copied = true
+      // A value read for the first time: what the page certainly draws of it now is page text, not a copy. Where a space may or may not show, the reading that draws the value more often decides.
+      if (!baselines.has(value)) baselines.set(value, read.least)
+      if (read.most > (baselines.get(value) ?? 0)) copied = true
     }
     unrenderedCopyHeld = heldUnrendered
     return copied ? 'value-copied-to-text' : undefined

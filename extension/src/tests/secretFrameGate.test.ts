@@ -1180,9 +1180,9 @@ test('a secret with a space that a shadow root shows across two of its own texts
   assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
 })
 
-// Value: protects=text that shows one space is no copy of a secret typed with two, so it does not hide the moment a style starts to show both spaces: the images from then on are withheld and the run fails; fails_when=two neighbouring texts that the browser draws with one space are counted as the two-space secret when the control is armed, so the same count later, when both spaces show, reads as nothing new; why_new=no other test arms a control while the page shows the words of the secret with other white space; seam=none; no_claim=a style change made and undone within a single paint
-test('a secret typed with two spaces is found when a style starts to show both spaces of two neighbouring texts that showed one space when the control was armed', async (context) => {
-  // Arrange: the two texts are on the page, drawn with one space, before the control is armed.
+// Value: protects=where it cannot be told whether a space shows, the reading that draws more of the value decides, also for text that was on the page before the control was armed: two neighbouring texts that show the words of a secret typed with two spaces are not page text for certain, so the images are withheld and the run fails; fails_when=the uncertain reading is counted as page text when the control is armed, so the same count later, when a style shows both spaces, reads as nothing new and the secret stays in the images; why_new=no other test arms a control while the page shows the words of the secret across such a space; seam=none; no_claim=which of the two readings the browser drew
+test('two neighbouring texts that may show a secret typed with two spaces when the control is armed count as a copy, not as page text', async (context) => {
+  // Arrange: the two texts are on the page before the control is armed; the space that begins the second one shows or not, which the check cannot tell.
   const page = await launchRealHeadlessPage(context)
   if (!page) return
   await page.load('<input id="pw" type="password"><div id="host"></div>')
@@ -1195,21 +1195,37 @@ test('a secret typed with two spaces is found when a style starts to show both s
     onFailure: (reason) => void failures.push(reason),
   })
   await gate.arm('#pw', 'alpha  beta')
-  await paints(page)
-  await settle(page)
-  const whileOneSpaceShows = await gate.admitFrame(Date.now() - 20)
   // Act
-  await page.evaluate(
-    "(document.getElementById('host').style.whiteSpace = 'pre', 1)",
-  )
   await paints(page)
   await settle(page)
-  const whileBothSpacesShow = await gate.admitFrame(Date.now() - 20)
+  const verdict = await gate.admitFrame(Date.now() - 20)
   // Assert
-  assert.deepEqual(
-    [whileOneSpaceShows, whileBothSpacesShow, failures],
-    ['pass', 'drop', ['value-copied-to-text']],
+  assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
+})
+
+// Value: protects=text that certainly shows the value before the control is armed is page text, not a copy: two neighbouring texts of a host that keeps its spaces show both spaces of a secret typed with two, and the run goes on; fails_when=a space that begins a text is read both ways also where the host keeps it, so text that was there before counts as a possible copy and the run fails although the page copied nothing; why_new=the test above uses a host that collapses spaces, where the reading is uncertain; seam=none; no_claim=a copy the page adds later (the other tests)
+test('two neighbouring texts of a host that keeps its spaces, which showed a secret typed with two spaces before the control was armed, are page text', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load(
+    '<input id="pw" type="password"><div id="host" style="white-space: pre"></div>',
   )
+  await page.evaluate(
+    "(document.getElementById('host').attachShadow({ mode: 'open' }).append('you typed alpha ', ' beta'), 1)",
+  )
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha  beta')
+  // Act
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['pass', []])
 })
 
 // Value: protects=a host whose white-space keeps runs shows both spaces of two neighbouring texts, and a secret typed with two spaces is found there; fails_when=the join of neighbouring texts drops a space also where the browser keeps it, so a copy drawn with both spaces is never found; why_new=the other tests of neighbouring texts use a host that collapses white space; seam=none; no_claim=none beyond protects
@@ -1369,6 +1385,52 @@ test('a secret typed with two spaces is found when a hidden space that a style k
   // Act: the element shows "you typed alpha " and ends with a hidden space under white-space: pre.
   await page.evaluate(
     "(() => { const root = document.getElementById('host').attachShadow({ mode: 'open' }); const span = document.createElement('span'); const hidden = document.createElement('i'); hidden.style.visibility = 'hidden'; hidden.style.whiteSpace = 'pre'; hidden.textContent = ' '; span.append('you typed alpha ', hidden); root.append(span, ' beta'); return 1 })()",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
+})
+
+// Value: protects=after an element with a box of its own, the space that begins the shadow root's own text shows (the element's last space ends its own line): a secret with one space is found across the two (a document's innerText answers "alpha beta" for the same nodes); fails_when=the space is taken to collapse into the space that ends the element's text, so the words read as one and the secret the learner reads is never found; why_new=the other tests put an element that lies in the line before the own text; seam=none; no_claim=other boxes of their own than inline-block
+test('a secret with a space is found when an element with a box of its own ends before the space that begins the own text of the shadow root', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha beta')
+  // Act: the inline-block shows "you typed alpha" without its last space, and the page draws the space of the text after it.
+  await page.evaluate(
+    "(() => { const root = document.getElementById('host').attachShadow({ mode: 'open' }); const chip = document.createElement('span'); chip.style.display = 'inline-block'; chip.textContent = 'you typed alpha '; root.append(chip, ' beta'); return 1 })()",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
+})
+
+// Value: protects=hidden text that is taken out of the line stands between nothing: after an element that ends with a space and with such text, the space that begins the shadow root's own text collapses, so a secret with one space is found across the two; fails_when=the hidden text is taken for the text before, so the own text's space is kept and the one space the page draws reads as two; why_new=the other hidden text stays in the line, where it keeps the two spaces apart; seam=none; no_claim=other ways to take text out of the line than position: absolute
+test('a secret with a space is found when hidden text taken out of the line follows the space that ends an element and the own text after it begins with one', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha beta')
+  // Act: the element shows "you typed alpha " and holds hidden text with position: absolute, which has no place in the line.
+  await page.evaluate(
+    "(() => { const root = document.getElementById('host').attachShadow({ mode: 'open' }); const span = document.createElement('span'); const hidden = document.createElement('i'); hidden.style.visibility = 'hidden'; hidden.style.position = 'absolute'; hidden.textContent = 'zzz'; span.append('you typed alpha ', hidden); root.append(span, ' beta'); return 1 })()",
   )
   await paints(page)
   await settle(page)
