@@ -17,8 +17,12 @@ import { readBoundedFile } from './readBoundedFile'
 // Node24 can load this ESM package synchronously; the VSIX build bundles it as CJS.
 const { decodeXML }: typeof EntitiesDecode = require('entities/decode')
 
-/** A test that Bun's report shows as executed (a `<testcase>` without `<skipped>`): its title path, outermost describe block first, and whether it holds a `<failure>` or `<error>`. */
-type ExecutedBunTest = { titles: readonly string[]; failed: boolean }
+/** A test that Bun's report shows as executed (a `<testcase>` without `<skipped>`): its title path, outermost describe block first, whether it holds a `<failure>` or `<error>`, and whether it stands for a failed `beforeAll` or `afterAll` hook ({@link BUN_HOOK_CASE_NAME}). */
+type ExecutedBunTest = {
+  titles: readonly string[]
+  failed: boolean
+  isHookFailure: boolean
+}
 
 /** What a Bun JUnit report says about its run: every test file it names, and the tests it executed, in report order. */
 type BunTestReport = {
@@ -38,7 +42,9 @@ type JunitTagRead = { tags: readonly JunitTag[]; end: number }
 type JunitReading = {
   openElements: string[]
   describeTitles: string[]
-  testcase: { title: string; skipped: boolean; failed: boolean } | undefined
+  testcase:
+    | { title: string; hasLine: boolean; skipped: boolean; failed: boolean }
+    | undefined
   documentEnded: boolean
   files: Set<string>
   executed: ExecutedBunTest[]
@@ -46,6 +52,11 @@ type JunitReading = {
 
 /** The parent of a report's root element in {@link JUNIT_CHILDREN}; no XML name begins with `#`. */
 const DOCUMENT = '#document'
+/**
+ * The name Bun gives the test case that stands for a `beforeAll` or `afterAll` hook which failed or timed out, in a describe block, at the file's top level or in a preload file: such a hook runs apart from any test, and Bun reports it only when it does not pass, without a title of its own and without a `line` (Bun 1.4.4 and 1.4.5).
+ * A test that a file titles `(unnamed)` has its `line`, so it stays a test. A failing `beforeEach` or `afterEach` fails the test it runs with instead, and an error thrown between tests or in a describe callback adds no test case.
+ */
+const BUN_HOOK_CASE_NAME = '(unnamed)'
 /**
  * The elements Bun's JUnit reporter writes (Bun 1.4.4 and 1.4.5: `testsuites`; a `testsuite` for the file and one for each describe block; `properties` of `ci` and `commit` when it runs in CI; `testcase` with `failure` or `skipped`), and JUnit's `error`, each with the children it may hold.
  * An element anywhere else makes the report unreadable, so no element the reader does not know can carry a result, a title or a test.
@@ -88,7 +99,7 @@ const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
  * @param input.output - The run's captured stdout and stderr; Bun's own line for a pattern that matched no test is read from it.
  * @param input.limitBytes - Largest report read.
  * @returns The cited test's result: `failed` when its test case holds a `<failure>` or an `<error>` (an `afterEach` hook that throws fails the test it follows), otherwise `passed`.
- * @throws When the output holds Bun's line for a pattern that matched no test (also when Bun printed it beside a report), or the report is missing, larger than the limit or unreadable, names another file, or shows zero, several or a different executed test.
+ * @throws When the output holds Bun's line for a pattern that matched no test (also when Bun printed it beside a report), or the report is missing, larger than the limit or unreadable, names another file, shows a failed `beforeAll` or `afterAll` hook ({@link BUN_HOOK_CASE_NAME}), or shows zero, several or a different executed test.
  * @example
  * ```ts
  * await verifyBunTestResult({ reportFile: '/tmp/codebook-bun-report-x/bun-report.xml', workingFolder: '/repo/packages/billing', testFile: '/repo/packages/billing/test/invoice.test.ts', citedFile: 'packages/billing/test/invoice.test.ts', testTitles: ['invoice totals', 'adds tax to the subtotal'], output: ' 1 pass\n 1 filtered out\n 0 fail\n' }) // => 'passed'
@@ -133,6 +144,11 @@ export async function verifyBunTestResult(input: {
     .catch(() => undefined)
   if (!report) throw new Error('Bun wrote an unreadable test report.')
   await refuseOtherTestFiles(report.files, workingFolder, testFile)
+  // A failed hook stands beside or in place of the tests, so neither the count nor the titles can say what the cited test did.
+  if (report.executed.some((test) => test.isHookFailure))
+    throw new Error(
+      `A beforeAll or afterAll hook failed or timed out while Bun ran ${citedFile}, so Bun reported an unnamed failure for it; Codebook cannot confirm the cited test's result.`,
+    )
   const [ran, ...others] = report.executed
   if (!ran) throw new Error(noMatch)
   if (others.length > 0)
@@ -182,7 +198,7 @@ async function refuseOtherTestFiles(
  * @param tests - The executed tests, in report order.
  * @returns Each title path as JSON, separated by `, `; cut at {@link BUN_TEST_LISTED_TITLES_LIMIT_CHARS} characters and ended with `…`.
  * @example
- * listTitlePaths([{ titles: ['a b', 'c'], failed: false }, { titles: ['a', 'b', 'c'], failed: false }]) // => '["a b","c"], ["a","b","c"]'
+ * listTitlePaths([{ titles: ['a b', 'c'], failed: false, isHookFailure: false }, { titles: ['a', 'b', 'c'], failed: false, isHookFailure: false }]) // => '["a b","c"], ["a","b","c"]'
  */
 function listTitlePaths(tests: readonly ExecutedBunTest[]): string {
   let listing = ''
@@ -201,7 +217,7 @@ function listTitlePaths(tests: readonly ExecutedBunTest[]): string {
  * @returns Every file the report names and the tests it executed, with their title paths.
  * @throws When the text is not such a report: an element Bun does not write there ({@link JUNIT_CHILDREN}), a tag that does not end or closes out of order, a describe block or test case without a name, a file suite without a file, describe blocks nested deeper than {@link NODE_TEST_TITLE_PATH_LIMIT}, or a root element that does not close.
  * @example
- * readBunTestReport('<testsuites><testsuite name="a.test.ts" file="a.test.ts"><testcase name="adds" /></testsuite></testsuites>') // => { files: Set { 'a.test.ts' }, executed: [{ titles: ['adds'], failed: false }] }
+ * readBunTestReport('<testsuites><testsuite name="a.test.ts" file="a.test.ts"><testcase name="adds" /></testsuite></testsuites>') // => { files: Set { 'a.test.ts' }, executed: [{ titles: ['adds'], failed: false, isHookFailure: false }] }
  */
 function readBunTestReport(text: string): BunTestReport {
   const reading: JunitReading = {
@@ -356,6 +372,7 @@ function openJunitElement(
     noteReportedFile(reading, attributes)
     reading.testcase = {
       title: requiredName(attributes),
+      hasLine: attributes.has('line'),
       skipped: false,
       failed: false,
     }
@@ -426,7 +443,7 @@ function requiredName(attributes: ReadonlyMap<string, string>): string {
 }
 
 /**
- * Takes in a closed element: checks it closes the innermost open one, then ends the document, a describe block or a test case, keeping a test case without `<skipped>` as executed; called by {@link readBunTestReport}.
+ * Takes in a closed element: checks it closes the innermost open one, then ends the document, a describe block or a test case, keeping a test case without `<skipped>` as executed and marking one that stands for a failed hook ({@link BUN_HOOK_CASE_NAME}); called by {@link readBunTestReport}.
  * @param reading - The reading so far; changed in place.
  * @param element - The closed element's name.
  * @returns When the element is closed.
@@ -448,6 +465,9 @@ function closeJunitElement(reading: JunitReading, element: string): void {
       reading.executed.push({
         titles: [...reading.describeTitles, testcase.title],
         failed: testcase.failed,
+        // A hook has no line of its own; a test titled (unnamed) has its line.
+        isHookFailure:
+          testcase.title === BUN_HOOK_CASE_NAME && !testcase.hasLine,
       })
   }
 }

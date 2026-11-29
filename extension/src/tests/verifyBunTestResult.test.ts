@@ -802,6 +802,243 @@ Ran 1 test across 1 file. [18.00ms]
   }
 })
 
+// protects=a beforeAll hook that failed or timed out, in a describe block or in a preload file (as Codebook's own hold is), fails the run with the hook sentence, though the cited test is absent from the report; fails_when=the hook's (unnamed) case reads as a different test the pattern ran, or the run reads as a pattern that matched no test; no_claim=which hook failed, which the run's output names
+test('a beforeAll hook that failed or timed out, in a describe block or a preload, fails the run as a failed hook', async () => {
+  // Arrange
+  const describeHook = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="0" failures="1" skipped="0" time="0.020613">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="0" failures="1" skipped="0" time="0.002405" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="1" skipped="0" time="0" hostname="host.invalid">
+      <testcase name="(unnamed)" classname="invoice totals" time="0.000302" file="test/invoice.test.ts" assertions="0">
+        <failure type="Error" message="the tax table did not load">Error: the tax table did not load&#10;      at test/invoice.test.ts:5:49&#10;</failure>
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  // The run named --preload ./hold.ts, whose beforeAll threw.
+  const preloadHook = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="0" failures="1" skipped="0" time="0.015826">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="0" failures="1" skipped="0" time="0.000757" hostname="host.invalid">
+    <testcase name="(unnamed)" classname="" time="0.000101" file="test/invoice.test.ts" assertions="0">
+      <failure type="Error" message="the hold was never released">Error: the hold was never released&#10;      at hold.ts:4:48&#10;</failure>
+    </testcase>
+  </testsuite>
+</testsuites>
+`)
+  // The run gave --timeout=200 to a beforeAll that waits 1 s.
+  const timedOutHook = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="0" failures="1" skipped="0" time="0.217114">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="0" failures="1" skipped="0" time="0.201726" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="1" skipped="0" time="0.201" hostname="host.invalid">
+      <testcase name="(unnamed)" classname="invoice totals" time="0.201066" file="test/invoice.test.ts" assertions="0">
+        <failure type="TimeoutError" message="test timed out" />
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act / Assert
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: describeHook.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['invoice totals', 'adds tax to the subtotal'],
+        output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+1 | import { beforeAll, describe, expect, test } from 'bun:test'
+2 |
+3 | describe('invoice totals', () => {
+4 |   beforeAll(() => {
+5 |     throw new Error('the tax table did not load')
+                                                    ^
+error: the tax table did not load
+      at <anonymous> (/repo/packages/billing/test/invoice.test.ts:5:49)
+(fail) invoice totals > (unnamed) [0.30ms]
+
+ 0 pass
+ 1 fail
+Ran 1 test across 1 file. [20.00ms]
+`,
+      }),
+      {
+        message:
+          "A beforeAll or afterAll hook failed or timed out while Bun ran packages/billing/test/invoice.test.ts, so Bun reported an unnamed failure for it; Codebook cannot confirm the cited test's result.",
+      },
+    )
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: preloadHook.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['formats an empty invoice'],
+        output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+1 | import { beforeAll } from 'bun:test'
+2 |
+3 | beforeAll(() => {
+4 |   throw new Error('the hold was never released')
+                                                   ^
+error: the hold was never released
+      at <anonymous> (/repo/packages/billing/hold.ts:4:48)
+(fail) (unnamed) [0.10ms]
+
+ 0 pass
+ 1 fail
+Ran 1 test across 1 file. [15.00ms]
+`,
+      }),
+      {
+        message:
+          "A beforeAll or afterAll hook failed or timed out while Bun ran packages/billing/test/invoice.test.ts, so Bun reported an unnamed failure for it; Codebook cannot confirm the cited test's result.",
+      },
+    )
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: timedOutHook.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['invoice totals', 'adds tax to the subtotal'],
+        output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+(fail) invoice totals > (unnamed) [201.07ms]
+  ^ a beforeEach/afterEach hook timed out for this test.
+
+ 0 pass
+ 1 fail
+Ran 1 test across 1 file. [217.00ms]
+`,
+      }),
+      {
+        message:
+          "A beforeAll or afterAll hook failed or timed out while Bun ran packages/billing/test/invoice.test.ts, so Bun reported an unnamed failure for it; Codebook cannot confirm the cited test's result.",
+      },
+    )
+  } finally {
+    for (const report of [describeHook, preloadHook, timedOutHook])
+      await removeTestFolder(report.directory)
+  }
+})
+
+// protects=an afterAll hook that failed after the cited test passed fails the run with the hook sentence instead of naming two matched tests; fails_when=the hook's (unnamed) case counts as a second matched test, or the cited test's pass is confirmed beside the failed hook; no_claim=what the hook left behind, which the run's output names
+test('an afterAll hook that failed after the cited test passed fails the run as a failed hook', async () => {
+  // Arrange
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="1" failures="1" skipped="0" time="0.017887">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="2" assertions="1" failures="1" skipped="0" time="0.001096" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="2" assertions="1" failures="1" skipped="0" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0.000274" file="test/invoice.test.ts" line="7" assertions="1" />
+      <testcase name="(unnamed)" classname="invoice totals" time="0.000098" file="test/invoice.test.ts" assertions="0">
+        <failure type="Error" message="the invoice database did not close">Error: the invoice database did not close&#10;      at test/invoice.test.ts:5:57&#10;</failure>
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act / Assert
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: report.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['invoice totals', 'adds tax to the subtotal'],
+        output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+(pass) invoice totals > adds tax to the subtotal [0.27ms]
+1 | import { afterAll, describe, expect, test } from 'bun:test'
+2 |
+3 | describe('invoice totals', () => {
+4 |   afterAll(() => {
+5 |     throw new Error('the invoice database did not close')
+                                                            ^
+error: the invoice database did not close
+      at <anonymous> (/repo/packages/billing/test/invoice.test.ts:5:57)
+(fail) invoice totals > (unnamed) [0.10ms]
+
+ 1 pass
+ 1 fail
+ 1 expect() calls
+Ran 2 tests across 1 file. [17.00ms]
+`,
+      }),
+      {
+        message:
+          "A beforeAll or afterAll hook failed or timed out while Bun ran packages/billing/test/invoice.test.ts, so Bun reported an unnamed failure for it; Codebook cannot confirm the cited test's result.",
+      },
+    )
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=a test that the file titles (unnamed), which Bun reports with its line, is confirmed as the cited test, and so is a test case without a line under its own title; fails_when=every (unnamed) case, or every case without a line, is taken for a failed hook, so such a test can never be cited; no_claim=that Bun writes a test case without a line for a test (Bun 1.4.5 leaves the line out only for a hook)
+test('a test titled (unnamed), which Bun reports with its line, still counts as the cited test', async () => {
+  // Arrange
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.017542">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000626" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+      <testcase name="(unnamed)" classname="invoice totals" time="0.000017" file="test/invoice.test.ts" line="4" assertions="1" />
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  // The top-level test's report with the line left out of its test case.
+  const withoutLine = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" assertions="1" />
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act
+    const unnamedResult = await verifyBunTestResult({
+      reportFile: report.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: ['invoice totals', '(unnamed)'],
+      output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+(pass) invoice totals > (unnamed) [0.02ms]
+
+ 1 pass
+ 0 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [17.00ms]
+`,
+    })
+    const withoutLineResult = await verifyBunTestResult({
+      reportFile: withoutLine.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: ['formats an empty invoice'],
+      output: ' 1 pass\n 0 fail\n',
+    })
+
+    // Assert
+    assert.equal(unnamedResult, 'passed')
+    assert.equal(withoutLineResult, 'passed')
+  } finally {
+    await removeTestFolder(report.directory)
+    await removeTestFolder(withoutLine.directory)
+  }
+})
+
 // protects=a report that is damaged or is not the JUnit XML Bun writes fails the run as unreadable, each way the reader refuses once; fails_when=a damaged report, an element that could carry another result, or a second name or file is read as the cited test's result; no_claim=every way XML can be malformed
 test('a report that is damaged or not the JUnit XML Bun writes fails the run as unreadable', async () => {
   // Arrange
