@@ -2,9 +2,11 @@
 // Runbook: pnpm --dir extension build && node --test extension/dist/tests/chromeExtensionRealChrome.test.js
 // Needs Google Chrome 149 or later (macOS: /Applications, Linux: google-chrome on PATH, or codebook.chromeExecutable's value in CODEBOOK_CHROME_EXECUTABLE).
 // In CI (CI=true) a missing or older Chrome fails every test; locally it skips them with the same reason.
+// The two start tests record every ServiceWorker event of their launch and name it in their failure message (Cycle 0155 task 2);
+// CODEBOOK_REAL_CHROME_LOG=1 also has their Chrome write its own log (--enable-logging=stderr --v=1) to the test's standard error.
 // no_claim=js-debug attach and native pause (task 0, N61)
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtemp, readdir, realpath, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -13,8 +15,11 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
+import type { Protocol } from 'devtools-protocol'
+
 import type {
   ExtensionObservation,
+  FlatCdpConnection,
   OwnedExtensionBrowser,
   ResolvedExtensionRun,
 } from '../chromeExtensionContracts'
@@ -24,14 +29,21 @@ import {
   EXTENSION_STOP_WORKERS_BOUND_MS,
 } from '../constants'
 import { StudyError } from '../errors'
-import { launchOwnedExtensionBrowser } from '../runtimeSupport/ownedExtensionBrowser'
+import { connectFlatCdp } from '../runtimeSupport/flatCdpConnection'
+import {
+  launchOwnedExtensionBrowser,
+  type OwnedBrowserDependencies,
+} from '../runtimeSupport/ownedExtensionBrowser'
 import { assertSupportedChromeVersion } from '../runtimeSupport/utils/assertSupportedChromeVersion'
+import { browserProcessOf } from '../runtimeSupport/utils/browserProcessOf'
 import {
   readCdpString,
   readCdpTargets,
 } from '../runtimeSupport/utils/cdpFieldReaders'
 import { listProcesses } from '../runtimeSupport/utils/listProcesses'
 import { readChromeExecutableVersion } from '../runtimeSupport/utils/readChromeExecutableVersion'
+import { removeAbandonedProfiles } from '../runtimeSupport/utils/removeAbandonedProfiles'
+import { REAL_PROCESS_STOPPER } from '../runtimeSupport/utils/stopListedProcesses'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { resolveChromeExecutable } from '../utils/resolveChromeExecutable'
 
@@ -52,8 +64,177 @@ const WORKER_STATES_REPORT_MAX_MS = 2_000
 const START_TEST_TIMEOUT_MS = 130_000
 const FIXTURE = join(__dirname, '../../src/tests/fixtures/chrome-extension')
 const BROKEN_FIXTURE = join(FIXTURE, 'broken-worker')
+/** Chrome's own log switches, which a recording launch adds when CODEBOOK_REAL_CHROME_LOG is 1: the round after a launch record that does not tell the three answers of Cycle 0155 task 2 apart. */
+const CHROME_LOG_SWITCHES =
+  process.env.CODEBOOK_REAL_CHROME_LOG === '1'
+    ? ['--enable-logging=stderr', '--v=1']
+    : []
 
 type FoundChrome = { executable: string; version: string }
+
+/** One line of a launch record: what was reported, when it first was (ms since the launch began), and how often the next reports of its kind said the same again. */
+type LaunchRecordLine = {
+  kind: string
+  text: string
+  firstAtMs: number
+  lastAtMs: number
+  repeats: number
+}
+
+/** What a recording launch saw, from the launch's start on; read by a start test's failure message only. */
+type LaunchRecord = { startedAt: number; lines: LaunchRecordLine[] }
+
+/**
+ * Adds one report to a launch record, or counts it on the record's last line of the same kind when it says the same.
+ * Why: the start tests' activation poll turns the ServiceWorker domain off and on up to four times a second, and Chrome reports every current registration and version again each time; one line per report would bury the changes. Called by the recording launch's event listeners, its phase reporter and {@link launchRecording}.
+ * @param record - The launch's record.
+ * @param kind - What reported: an event's method, `phase` or `launch`.
+ * @param text - The report in one line.
+ * @example noteInLaunchRecord(record, 'phase', 'phase installing') // record.lines gains { kind: 'phase', text: 'phase installing', firstAtMs: 812, lastAtMs: 812, repeats: 0 }
+ */
+function noteInLaunchRecord(
+  record: LaunchRecord,
+  kind: string,
+  text: string,
+): void {
+  const atMs = Math.round(performance.now() - record.startedAt)
+  const previous = record.lines.findLast((line) => line.kind === kind)
+  // The same report again changes nothing but its count and its last time.
+  if (previous?.text === text) {
+    previous.repeats += 1
+    previous.lastAtMs = atMs
+    return
+  }
+  record.lines.push({ kind, text, firstAtMs: atMs, lastAtMs: atMs, repeats: 0 })
+}
+
+/** Reads one field of an event's entry as text, so a partial or malformed report still shows what Chrome sent. @example fieldText({ status: 'activated' }, 'status') // => 'activated' */
+function fieldText(entry: unknown, field: string): string {
+  return typeof entry === 'object' && entry !== null
+    ? String(Reflect.get(entry, field))
+    : String(entry)
+}
+
+/** Joins the entries of an event's list in one text: `none` for an empty list, the value itself when it is no list. @example entriesText([], String) // => 'none' */
+function entriesText(
+  entries: unknown,
+  entryText: (entry: unknown) => string,
+): string {
+  if (!Array.isArray(entries)) return `no list: ${JSON.stringify(entries)}`
+  return entries.length === 0 ? 'none' : entries.map(entryText).join('; ')
+}
+
+/** One registration as the launch record names it: its id, scope, and whether it was deleted. @example registrationText({ registrationId: '0', scopeURL: 'chrome-extension://abc/', isDeleted: false }) // => '0 chrome-extension://abc/' */
+function registrationText(registration: unknown): string {
+  const field = (
+    name: keyof Protocol.ServiceWorker.ServiceWorkerRegistration,
+  ): string => fieldText(registration, name)
+  return `${field('registrationId')} ${field('scopeURL')}${field('isDeleted') === 'true' ? ' deleted' : ''}`
+}
+
+/** One version as the launch record names it: its id, registration, script URL and `status/runningStatus`. @example versionText({ versionId: '1', registrationId: '0', scriptURL: 'chrome-extension://abc/worker.js', status: 'activated', runningStatus: 'running' }) // => '1 of registration 0 chrome-extension://abc/worker.js activated/running' */
+function versionText(version: unknown): string {
+  const field = (
+    name: keyof Protocol.ServiceWorker.ServiceWorkerVersion,
+  ): string => fieldText(version, name)
+  return `${field('versionId')} of registration ${field('registrationId')} ${field('scriptURL')} ${field('status')}/${field('runningStatus')}`
+}
+
+/** One error report as the launch record names it: its message, place and version. @example errorText({ errorMessage: 'Uncaught SyntaxError', sourceURL: 'chrome-extension://abc/worker.js', lineNumber: 1, columnNumber: 7, versionId: '1', registrationId: '0' }) // => 'Uncaught SyntaxError at chrome-extension://abc/worker.js:1:7 (version 1 of registration 0)' */
+function errorText(error: unknown): string {
+  const field = (
+    name: keyof Protocol.ServiceWorker.ServiceWorkerErrorMessage,
+  ): string => fieldText(error, name)
+  return `${field('errorMessage')} at ${field('sourceURL')}:${field('lineNumber')}:${field('columnNumber')} (version ${field('versionId')} of registration ${field('registrationId')})`
+}
+
+/** The ServiceWorker events a recording launch keeps, each with the one line it reads as: every registration, version and error report Chrome sends on the launch's connection. */
+const SERVICE_WORKER_EVENT_TEXTS = {
+  'ServiceWorker.workerRegistrationUpdated': (params) =>
+    `registrations: ${entriesText(params.registrations, registrationText)}`,
+  'ServiceWorker.workerVersionUpdated': (params) =>
+    `versions: ${entriesText(params.versions, versionText)}`,
+  'ServiceWorker.workerErrorReported': (params) =>
+    `error: ${errorText(params.errorMessage)}`,
+} satisfies Record<string, (params: Record<string, unknown>) => string>
+
+/**
+ * Builds the dependencies of a recording launch: the product's own (the parts of the private `REAL_OWNED_BROWSER_DEPENDENCIES` of ownedExtensionBrowser.ts), with every ServiceWorker event of the browser connection noted from the moment the connection exists.
+ * Why: Chrome reports what it registered and activated only to a listener that is there when it sends the report, and the connection is the earliest place a test can listen, before the extension is installed (Cycle 0155 task 2). With {@link CHROME_LOG_SWITCHES} Chrome also writes its own log to the test's standard error.
+ * Called by {@link launch} for a launch with a record, which only the two start tests ask for.
+ * @param record - The record the events go to.
+ * @returns The dependencies to launch with.
+ * @example await launchOwnedExtensionBrowser(options, recordingDependencies(record))
+ */
+function recordingDependencies(record: LaunchRecord): OwnedBrowserDependencies {
+  return {
+    readExecutableVersion: readChromeExecutableVersion,
+    spawnBrowser: (executable, args) =>
+      browserProcessOf(
+        spawn(executable, [...CHROME_LOG_SWITCHES, ...args], {
+          // Chrome's own log reaches the test's standard error only when it was asked for; otherwise the product's `ignore`.
+          stdio:
+            CHROME_LOG_SWITCHES.length > 0
+              ? ['ignore', 'ignore', 'inherit']
+              : 'ignore',
+          windowsHide: true,
+          detached: process.platform !== 'win32',
+        }),
+      ),
+    connect: async (url, timeoutMs) => {
+      const cdp = await connectFlatCdp(url, timeoutMs)
+      observeServiceWorkerEvents(cdp, record)
+      return cdp
+    },
+    sleep: (ms): Promise<void> => delay(ms),
+    stopper: REAL_PROCESS_STOPPER,
+    startSweep: (root, owner): void => {
+      void removeAbandonedProfiles(root, owner).catch(() => undefined)
+    },
+  }
+}
+
+/** Notes every event of {@link SERVICE_WORKER_EVENT_TEXTS} that the connection receives, on any session, in the launch record; called by the recording launch's `connect` before anything is installed. @example observeServiceWorkerEvents(cdp, record) */
+function observeServiceWorkerEvents(
+  cdp: FlatCdpConnection,
+  record: LaunchRecord,
+): void {
+  for (const [method, eventText] of Object.entries(SERVICE_WORKER_EVENT_TEXTS))
+    cdp.on(method, (params) =>
+      noteInLaunchRecord(record, method, eventText(params)),
+    )
+}
+
+/**
+ * Describes, for a start test's failure message, what the recording launch saw: every ServiceWorker event and launch phase since the launch began, then every target of the browser now, as type and url.
+ * Why: the three answers of Cycle 0155 task 2 read apart here: no registration event at all (the install or Chrome's own start), a version that reached `activated` while the poll read none (the test's read), or a version that stopped short of `activated` or an error report (an activation failure).
+ * Called by {@link assertWorkerActivated} and {@link describeWorkerNotListed} only when they fail, so a passing test prints nothing new. A target list that cannot be read is named in the text instead.
+ * @param browser - The launched browser.
+ * @param record - Its launch record.
+ * @returns The text to append to the failure message, starting with a line break.
+ * @example
+ * await describeLaunchRecord(browser, record)
+ * // => '\nServiceWorker events and launch phases, in ms since the launch began (now +61840):\n  +0 phase launching\n  …\nall targets: [{"type":"page","url":"about:blank"}]'
+ */
+async function describeLaunchRecord(
+  browser: OwnedExtensionBrowser,
+  record: LaunchRecord,
+): Promise<string> {
+  const targets = await browser.cdp.request('Target.getTargets', {}).then(
+    (answer) => readCdpTargets(answer).map(({ type, url }) => ({ type, url })),
+    (error: unknown) => [`unreadable: ${String(error)}`],
+  )
+  const lines = record.lines.map(
+    ({ text, firstAtMs, lastAtMs, repeats }) =>
+      `  +${firstAtMs} ${text}${repeats > 0 ? ` (the same ${repeats} more time${repeats === 1 ? '' : 's'}, last at +${lastAtMs})` : ''}`,
+  )
+  return [
+    '',
+    `ServiceWorker events and launch phases, in ms since the launch began (now +${Math.round(performance.now() - record.startedAt)}):`,
+    ...lines,
+    `all targets: ${JSON.stringify(targets)}`,
+  ].join('\n')
+}
 
 /** Finds Chrome and its major version once per file. */
 let chromeSearch: Promise<FoundChrome | string> | undefined
@@ -139,16 +320,25 @@ async function launch(
   run: ResolvedExtensionRun,
   /** The profile root to use; a fresh temporary folder when omitted. A test that names one can look at it after a failed launch. */
   givenRoot?: string,
+  /** The record that notes this launch's ServiceWorker events and phases ({@link launchRecording}); without one the product's own dependencies launch. */
+  record?: LaunchRecord,
 ): Promise<{ browser: OwnedExtensionBrowser; root: string }> {
   const root =
     givenRoot ??
     (await realpath(await mkdtemp(join(tmpdir(), 'codebook-real-chrome-'))))
-  const browser = await launchOwnedExtensionBrowser({
-    chromeExecutable: chrome.executable,
-    profileRoot: root,
-    owner: { hostname: 'real-chrome-test' },
-    run,
-  }).catch(async (error: unknown) => {
+  const browser = await launchOwnedExtensionBrowser(
+    {
+      chromeExecutable: chrome.executable,
+      profileRoot: root,
+      owner: { hostname: 'real-chrome-test' },
+      run,
+      // A recording launch notes its phases beside its events, so the record shows when the install began.
+      onPhase: record
+        ? (phase): void => noteInLaunchRecord(record, 'phase', `phase ${phase}`)
+        : undefined,
+    },
+    record ? recordingDependencies(record) : undefined,
+  ).catch(async (error: unknown) => {
     // A launch that throws returns no browser to close after the test: the temporary folder goes now, so a failed or starved launch leaves nothing behind.
     await removeTestFolder(root)
     throw error
@@ -158,6 +348,27 @@ async function launch(
     await removeTestFolder(root)
   })
   return { browser, root }
+}
+
+/**
+ * Launches like {@link launch}, with a record of every ServiceWorker event and phase of the launch, for a start test's failure message.
+ * Why: the start tests fail on CI only, with "Chrome activated no version of the worker in 60000 ms; versions: []" (Cycle 0155 task 2), and the poll alone cannot tell whether Chrome registered the fixture's worker at all.
+ * Called by the two real-Chrome start tests.
+ * @param context - The test, which closes the browser when it ends.
+ * @param chrome - The Chrome to launch.
+ * @param run - The fixture's run.
+ * @returns The browser and its record; the record's clock starts as the launch begins.
+ * @example const { browser, record } = await launchRecording(context, chrome, run)
+ */
+async function launchRecording(
+  context: TestContext,
+  chrome: FoundChrome,
+  run: ResolvedExtensionRun,
+): Promise<{ browser: OwnedExtensionBrowser; record: LaunchRecord }> {
+  const record: LaunchRecord = { startedAt: performance.now(), lines: [] }
+  const { browser } = await launch(context, chrome, run, undefined, record)
+  noteInLaunchRecord(record, 'launch', 'launch returned')
+  return { browser, record }
 }
 
 /** Evaluates an expression on an extension page of the browser and returns its JSON value. */
@@ -290,34 +501,43 @@ async function waitForActivatedWorker(
  * Fails the test unless Chrome activates a version of the extension's worker within {@link WORKER_ACTIVATED_WAIT_MS}.
  * Called by the real-Chrome start tests before they time the start: a start of a version Chrome has not activated yet does nothing.
  * @param browser - The launched browser.
+ * @param record - The launch's record, named in the failure message ({@link describeLaunchRecord}).
  * @returns Resolves once an `activated/…` version was reported.
- * @throws AssertionError naming the version states seen when none was activated in time.
- * @example await assertWorkerActivated(browser)
+ * @throws AssertionError naming the version states seen when none was activated in time, then the launch's ServiceWorker events and the browser's targets.
+ * @example await assertWorkerActivated(browser, record)
  */
 async function assertWorkerActivated(
   browser: OwnedExtensionBrowser,
+  record: LaunchRecord,
 ): Promise<void> {
   const versions = await waitForActivatedWorker(
     browser,
     performance.now() + WORKER_ACTIVATED_WAIT_MS,
   )
+  const isActivated = versions.some((state) => state.startsWith('activated/'))
+  // The record and the target list are read for a failure only: a passing test sends no command more and prints nothing new.
+  const launchRecordText = isActivated
+    ? ''
+    : await describeLaunchRecord(browser, record)
   assert.ok(
-    versions.some((state) => state.startsWith('activated/')),
-    `Chrome activated no version of the worker in ${WORKER_ACTIVATED_WAIT_MS} ms; versions: ${JSON.stringify(versions)}`,
+    isActivated,
+    `Chrome activated no version of the worker in ${WORKER_ACTIVATED_WAIT_MS} ms; versions: ${JSON.stringify(versions)}${launchRecordText}`,
   )
 }
 
 /**
- * Builds the failure message of a start that did not list the worker, with the targets and version states seen.
+ * Builds the failure message of a start that did not list the worker, with the targets and version states seen, then the launch's ServiceWorker events and the browser's targets.
  * Called by the real-Chrome start tests; a failing read is reported inside the message and never replaces it.
  * @param browser - The launched browser.
  * @param sends - How many starts were sent.
+ * @param record - The launch's record ({@link describeLaunchRecord}).
  * @returns The message text.
- * @example await describeWorkerNotListed(browser, 3) // => 'the worker was not listed after 3 sends in 15000 ms; targets: []; versions: ["installing/stopped"]'
+ * @example await describeWorkerNotListed(browser, 3, record) // => 'the worker was not listed after 3 sends in 15000 ms; targets: []; versions: ["installing/stopped"]\nServiceWorker events and launch phases, …'
  */
 async function describeWorkerNotListed(
   browser: OwnedExtensionBrowser,
   sends: number,
+  record: LaunchRecord,
 ): Promise<string> {
   const targets = await targetsOf(browser).catch((error) => [
     `unreadable: ${String(error)}`,
@@ -325,7 +545,7 @@ async function describeWorkerNotListed(
   const versions = await workerVersionStates(browser).catch((error) => [
     `unreadable: ${String(error)}`,
   ])
-  return `the worker was not listed after ${sends} sends in ${WORKER_LISTED_WAIT_MS} ms; targets: ${JSON.stringify(targets)}; versions: ${JSON.stringify(versions)}`
+  return `the worker was not listed after ${sends} sends in ${WORKER_LISTED_WAIT_MS} ms; targets: ${JSON.stringify(targets)}; versions: ${JSON.stringify(versions)}${await describeLaunchRecord(browser, record)}`
 }
 
 /** Reads the extension's local storage on a storage host page. */
@@ -445,7 +665,7 @@ test(
   },
 )
 
-// Value: protects=TZ3 and the page surface: a page surface opens by createTarget, startWorker brings the worker back as a target of this extension only, and stopWorkers waits until it is gone; fails_when=the surface URL, the target filter by id or the stop-and-wait breaks; no_claim=the worker attaching to a debugger
+// Value: protects=TZ3 and the page surface: a page surface opens by createTarget, startWorker brings the worker back as a target of this extension only, and stopWorkers waits until it is gone; fails_when=the surface URL, the target filter by id or the stop-and-wait breaks; no_claim=the worker attaching to a debugger; why_changed=Cycle 0155 task 2: a failed activation or listing also names every ServiceWorker event since the launch began and the browser's targets (the launch's dependencies are the product's parts, rebuilt to listen on its connection)
 test(
   'real Chrome: a page surface opens, startWorker starts only this extension’s worker and stopWorkers removes it again',
   { timeout: START_TEST_TIMEOUT_MS },
@@ -458,9 +678,9 @@ test(
       surface: { kind: 'page', path: 'page.html' },
       surfaceUrl: `chrome-extension://${idOfPath(await realpath(FIXTURE))}/page.html`,
     })
-    const { browser } = await launch(context, chrome, run)
+    const { browser, record } = await launchRecording(context, chrome, run)
     // A start of a version Chrome has not activated yet does nothing, so the start is timed only from an activated version.
-    await assertWorkerActivated(browser)
+    await assertWorkerActivated(browser, record)
     // Chrome may start a newly installed extension's worker by itself while it activates, so the worker is stopped again after the wait.
     await browser.stopWorkers(EXTENSION_STOP_WORKERS_BOUND_MS)
     // The precondition holds right before the start: no worker is listed, so a later listing is the start's doing.
@@ -478,7 +698,7 @@ test(
     )
     // A timeout names what was seen, so a rare failure can be told apart afterwards.
     if (!start.listed)
-      assert.fail(await describeWorkerNotListed(browser, start.sends))
+      assert.fail(await describeWorkerNotListed(browser, start.sends, record))
     await browser.stopWorkers(EXTENSION_STOP_WORKERS_BOUND_MS)
     const after = (await targetsOf(browser)).filter(
       ({ type }) => type === 'service_worker',
@@ -492,7 +712,7 @@ test(
   },
 )
 
-// Value: protects=the re-send of ServiceWorker.startWorker is safe: Codebook sends it again to a worker that may already run; fails_when=Chrome answers a start of a running worker by replacing the worker (a new target id) or stopping it; no_claim=a worker with a js-debug session attached
+// Value: protects=the re-send of ServiceWorker.startWorker is safe: Codebook sends it again to a worker that may already run; fails_when=Chrome answers a start of a running worker by replacing the worker (a new target id) or stopping it; no_claim=a worker with a js-debug session attached; why_changed=Cycle 0155 task 2: a failed activation or listing also names every ServiceWorker event since the launch began and the browser's targets (the launch's dependencies are the product's parts, rebuilt to listen on its connection)
 test(
   'real Chrome: a start sent again to a listed worker leaves the same running worker target',
   { timeout: START_TEST_TIMEOUT_MS },
@@ -505,15 +725,15 @@ test(
       surface: { kind: 'page', path: 'page.html' },
       surfaceUrl: `chrome-extension://${idOfPath(await realpath(FIXTURE))}/page.html`,
     })
-    const { browser } = await launch(context, chrome, run)
+    const { browser, record } = await launchRecording(context, chrome, run)
     // A start of a version Chrome has not activated yet does nothing, so the start is timed only from an activated version.
-    await assertWorkerActivated(browser)
+    await assertWorkerActivated(browser, record)
     const start = await browser.startWorker(
       performance.now() + WORKER_LISTED_WAIT_MS,
     )
     // A timeout names what was seen, so a rare failure can be told apart afterwards.
     if (!start.listed)
-      assert.fail(await describeWorkerNotListed(browser, start.sends))
+      assert.fail(await describeWorkerNotListed(browser, start.sends, record))
     const workerOf = async () =>
       (await targetsOf(browser)).filter(({ type }) => type === 'service_worker')
     const first = await workerOf()
