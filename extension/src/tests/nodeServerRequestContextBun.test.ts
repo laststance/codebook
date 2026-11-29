@@ -172,6 +172,154 @@ function bunPlainFunctionRouteSource(port: number, mode: string): string {
 }
 
 /**
+ * A Bun server whose options are an instance of a configuration class that keeps its port in a private field behind a getter (`get port() { return this.#port }`); its `routes` sign the learner in and its `fetch` answers the declared request, as in {@link bunServerSource}.
+ * @param port - The port it listens on.
+ * @param mode - `sign-in-timer`: a timer the sign-in handler starts reaches the line once the declared request is out.
+ * @returns The server's TypeScript source.
+ */
+function bunOptionsClassSource(port: number, mode: string): string {
+  return [
+    `const port: number = ${port}`,
+    `const mode: string = '${mode}'`,
+    'let declaredArrived = false',
+    'let otherWorkPassed: () => void = () => undefined',
+    'const otherWorkFinished = new Promise<void>((resolve) => { otherWorkPassed = resolve })',
+    'function explain(origin: string): string {',
+    '  debugger',
+    '  return `${origin} explained`',
+    '}',
+    'function onceDeclaredIsOut(work: () => void): void {',
+    '  const poll = setInterval(() => {',
+    '    if (!declaredArrived) return',
+    '    clearInterval(poll)',
+    '    work()',
+    '    otherWorkPassed()',
+    '  }, 5)',
+    '}',
+    'class ServerOptions {',
+    '  #port: number',
+    '  constructor(value: number) {',
+    '    this.#port = value',
+    '  }',
+    '  get port(): number {',
+    '    return this.#port',
+    '  }',
+    "  hostname = '127.0.0.1'",
+    '  routes = {',
+    "    '/sign-in': {",
+    '      POST: async (request: Request) => {',
+    '        await request.text()',
+    "        if (mode === 'sign-in-timer') onceDeclaredIsOut(() => explain('sign-in timer'))",
+    "        return new Response('{}')",
+    '      },',
+    '    },',
+    '  }',
+    '  async fetch(): Promise<Response> {',
+    '    declaredArrived = true',
+    '    await otherWorkFinished',
+    "    return new Response(explain('declared request'))",
+    '  }',
+    '}',
+    'Bun.serve(new ServerOptions(port))',
+    '',
+  ].join('\n')
+}
+
+/**
+ * A Bun server whose sign-in route is a per-method object with its `POST` defined by `Object.defineProperty`, so not enumerable, which Bun serves all the same (Bun 1.4.5); `fetch` answers the declared request.
+ * @param port - The port it listens on.
+ * @param mode - `sign-in-timer`: a timer the sign-in handler starts reaches the line once the declared request is out.
+ * @returns The server's TypeScript source.
+ */
+function bunHiddenMethodRouteSource(port: number, mode: string): string {
+  return [
+    `const port: number = ${port}`,
+    `const mode: string = '${mode}'`,
+    'let declaredArrived = false',
+    'let otherWorkPassed: () => void = () => undefined',
+    'const otherWorkFinished = new Promise<void>((resolve) => { otherWorkPassed = resolve })',
+    'function explain(origin: string): string {',
+    '  debugger',
+    '  return `${origin} explained`',
+    '}',
+    'function onceDeclaredIsOut(work: () => void): void {',
+    '  const poll = setInterval(() => {',
+    '    if (!declaredArrived) return',
+    '    clearInterval(poll)',
+    '    work()',
+    '    otherWorkPassed()',
+    '  }, 5)',
+    '}',
+    'const signIn = {}',
+    "Object.defineProperty(signIn, 'POST', {",
+    '  value: async (request: Request) => {',
+    '    await request.text()',
+    "    if (mode === 'sign-in-timer') onceDeclaredIsOut(() => explain('sign-in timer'))",
+    "    return new Response('{}')",
+    '  },',
+    '})',
+    'Bun.serve({',
+    '  port,',
+    "  hostname: '127.0.0.1',",
+    "  routes: { '/sign-in': signIn },",
+    '  async fetch() {',
+    '    declaredArrived = true',
+    '    await otherWorkFinished',
+    "    return new Response(explain('declared request'))",
+    '  },',
+    '})',
+    '',
+  ].join('\n')
+}
+
+/**
+ * A Bun server that declares its sign-in route in `static`, the route table Bun also serves when `routes` is absent (Bun 1.4.5), where {@link bunServerSource} uses `routes`; `fetch` answers the declared request.
+ * @param port - The port it listens on.
+ * @param mode - `sign-in-timer`: a timer the sign-in handler starts reaches the line once the declared request is out.
+ * @returns The server's TypeScript source.
+ */
+function bunStaticRouteSource(port: number, mode: string): string {
+  return [
+    `const port: number = ${port}`,
+    `const mode: string = '${mode}'`,
+    'let declaredArrived = false',
+    'let otherWorkPassed: () => void = () => undefined',
+    'const otherWorkFinished = new Promise<void>((resolve) => { otherWorkPassed = resolve })',
+    'function explain(origin: string): string {',
+    '  debugger',
+    '  return `${origin} explained`',
+    '}',
+    'function onceDeclaredIsOut(work: () => void): void {',
+    '  const poll = setInterval(() => {',
+    '    if (!declaredArrived) return',
+    '    clearInterval(poll)',
+    '    work()',
+    '    otherWorkPassed()',
+    '  }, 5)',
+    '}',
+    'Bun.serve({',
+    '  port,',
+    "  hostname: '127.0.0.1',",
+    '  static: {',
+    "    '/sign-in': {",
+    '      POST: async (request: Request) => {',
+    '        await request.text()',
+    "        if (mode === 'sign-in-timer') onceDeclaredIsOut(() => explain('sign-in timer'))",
+    "        return new Response('{}')",
+    '      },',
+    '    },',
+    '  },',
+    '  async fetch() {',
+    '    declaredArrived = true',
+    '    await otherWorkFinished',
+    "    return new Response(explain('declared request'))",
+    '  },',
+    '})',
+    '',
+  ].join('\n')
+}
+
+/**
  * Starts the Bun server with Codebook's compiled bootstrap, attaches a raw inspector connection that reads, at every `debugger` stop, the product's request-context expression and the stop's `origin` on the paused top frame, then lets the stop run on, also when a read failed; the server ends after the test.
  * @param t - The test.
  * @param mode - The server's mode ({@link bunServerSource}).
@@ -374,6 +522,108 @@ test(
       t,
       'sign-in-timer',
       bunPlainFunctionRouteSource,
+    )
+    await send('sign-in', {
+      method: 'POST',
+      path: '/sign-in',
+      contentType: 'application/json',
+      body: '{}',
+    })
+    // Act
+    const answer = await send('declared', { method: 'GET', path: '/profile' })
+    // Assert: a failed read shows its message beside the stops it left unread.
+    assert.equal(answer, 'declared request explained')
+    assert.deepEqual(
+      { stops, failures },
+      {
+        stops: [
+          { origin: 'sign-in timer', verdict: 'sign-in' },
+          { origin: 'declared request', verdict: 'declared' },
+        ],
+        failures: [],
+      },
+    )
+  },
+)
+
+// Value: protects=on a real Bun 1.4.5, a server whose options are a configuration class that reads its port from a private field (get port() { return this.#port }) starts under Codebook's bootstrap, and its routes and fetch keep each request's context; fails_when=the bootstrap hands Bun a copy of the options that becomes the receiver of their getters, so this.#port throws "Cannot access invalid private field" and the learner's server never starts; why_new=Cycle 0155 /gstack-ship pass 1 (Codex, both passes): the options copy stopped such a server; seam=a real Bun with the compiled bootstrap, the product's sender, expression, answer reader and verdict, a raw inspector connection; no_claim=js-debug's DAP evaluate on Bun and the run's own classification of a Bun stop
+test(
+  'on Bun a server whose options class reads its port from a private field starts and keeps each request context',
+  { timeout: BUN_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { stops, failures, send } = await bunContextServer(
+      t,
+      'sign-in-timer',
+      bunOptionsClassSource,
+    )
+    await send('sign-in', {
+      method: 'POST',
+      path: '/sign-in',
+      contentType: 'application/json',
+      body: '{}',
+    })
+    // Act
+    const answer = await send('declared', { method: 'GET', path: '/profile' })
+    // Assert: a failed read shows its message beside the stops it left unread.
+    assert.equal(answer, 'declared request explained')
+    assert.deepEqual(
+      { stops, failures },
+      {
+        stops: [
+          { origin: 'sign-in timer', verdict: 'sign-in' },
+          { origin: 'declared request', verdict: 'declared' },
+        ],
+        failures: [],
+      },
+    )
+  },
+)
+
+// Value: protects=on a real Bun 1.4.5, a per-method route whose POST is defined with Object.defineProperty (not enumerable), which Bun serves, still starts under the bootstrap and runs in the context of the request it serves; fails_when=the bootstrap copies only a route's enumerable methods, so the route becomes {}, Bun.serve refuses its routes and the learner's server never starts; why_new=Cycle 0155 /gstack-ship pass 1 (Codex structured); seam=a real Bun with the compiled bootstrap, the product's sender, expression, answer reader and verdict, a raw inspector connection; no_claim=js-debug's DAP evaluate on Bun and the run's own classification of a Bun stop
+test(
+  'on Bun a route method that is not enumerable is served in the context of the request it serves',
+  { timeout: BUN_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { stops, failures, send } = await bunContextServer(
+      t,
+      'sign-in-timer',
+      bunHiddenMethodRouteSource,
+    )
+    await send('sign-in', {
+      method: 'POST',
+      path: '/sign-in',
+      contentType: 'application/json',
+      body: '{}',
+    })
+    // Act
+    const answer = await send('declared', { method: 'GET', path: '/profile' })
+    // Assert: a failed read shows its message beside the stops it left unread.
+    assert.equal(answer, 'declared request explained')
+    assert.deepEqual(
+      { stops, failures },
+      {
+        stops: [
+          { origin: 'sign-in timer', verdict: 'sign-in' },
+          { origin: 'declared request', verdict: 'declared' },
+        ],
+        failures: [],
+      },
+    )
+  },
+)
+
+// Value: protects=on a real Bun 1.4.5, a handler of the static route table, which Bun serves when routes is absent, runs in the context of the Codebook request it serves, so a timer the sign-in started there reads as the sign-in's work; fails_when=the bootstrap wraps routes and fetch only, so the static handler runs outside the wrapper and its timer's stop reads as outside the request while seen holds the run's value, and is held instead of resumed; why_new=Cycle 0155 /gstack-ship pass 1 (Codex structured): Bun takes a route table under static too; seam=a real Bun with the compiled bootstrap, the product's sender, expression, answer reader and verdict, a raw inspector connection; no_claim=which table answers when routes and static both name a path (Bun 1.4.5 serves routes and ignores static then, with or without Codebook)
+test(
+  'on Bun a static route handler runs in the context of the request it serves',
+  { timeout: BUN_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { stops, failures, send } = await bunContextServer(
+      t,
+      'sign-in-timer',
+      bunStaticRouteSource,
     )
     await send('sign-in', {
       method: 'POST',

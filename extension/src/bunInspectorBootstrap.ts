@@ -20,6 +20,9 @@ const BOOTSTRAP_FILE_NAME = 'bunInspectorBootstrap.js'
 /** The execArgv flags that load a module before the entry; each takes the module as its next argument or after `=`. */
 const PRELOAD_FLAGS = new Set(['--preload', '--require', '-r', '--import'])
 
+/** The server options that hold a route table: Bun takes `static` as one too, and serves it only when `routes` is absent (Bun 1.4.5), so wrapping both leaves that choice to Bun. */
+const ROUTE_TABLE_OPTIONS = ['routes', 'static'] as const
+
 /**
  * Removes this bootstrap's own preload entries from `process.execArgv`, so a default `child_process.fork()` does not hand the bootstrap on to a child.
  *
@@ -54,17 +57,43 @@ function forgetOwnPreloadEntries(): void {
 type OptionFunction = Parameters<typeof Reflect.apply>[0]
 
 /**
- * Describes one option the wrapped server options carry as their own.
- * @param value - The option's value.
- * @returns A writable, enumerable, configurable own property.
- * @example Object.create(options, { fetch: ownOption(wrapped) })
+ * Describes one own property of an object Codebook hands Bun in place of the server's own.
+ * @param value - The property's value.
+ * @param enumerable - Whether the property is enumerable, as it is on the server's own object.
+ * @returns A writable, configurable own property.
+ * @example ownProperty(wrapped, false) // => { value: wrapped, enumerable: false, writable: true, configurable: true }
  */
-function ownOption(value: unknown): PropertyDescriptor {
-  return { value, enumerable: true, writable: true, configurable: true }
+function ownProperty(value: unknown, enumerable: boolean): PropertyDescriptor {
+  return { value, enumerable, writable: true, configurable: true }
 }
 
 /**
- * Tells whether a value is a plain object (an object literal), as a per-method route (`{ GET, POST }`) or the `routes` table is; a `Response`, an HTML import or `false` is not.
+ * Copies a plain object of the server options (a route table, or a per-method route) with each own property's value mapped and its enumerability kept.
+ * Why it exists: Bun reads a route table's enumerable paths, and a per-method route's methods whether they are enumerable or not (Bun 1.4.5); a copy of the enumerable keys alone turns a method defined with `Object.defineProperty` into `{}`, which Bun refuses, so the server would not start.
+ * Called by {@link routeInRequestContext} and {@link replacedOptions}.
+ * @param source - The server's own object.
+ * @param mapValue - Maps one property's value, read with the server's own object as a getter's `this`.
+ * @returns A new object with the source's prototype and every own string-keyed property of it, each value mapped.
+ * @example copyMappingValues(route, wrap) // a route whose GET is not enumerable => { GET: wrap(GET) }, GET still not enumerable
+ */
+function copyMappingValues(
+  source: Record<string, unknown>,
+  mapValue: (value: unknown) => unknown,
+): unknown {
+  const properties = Object.entries(
+    Object.getOwnPropertyDescriptors(source),
+  ).map(([key, { enumerable = false }]): [string, PropertyDescriptor] => [
+    key,
+    ownProperty(mapValue(Reflect.get(source, key)), enumerable),
+  ])
+  return Object.create(
+    Reflect.getPrototypeOf(source),
+    Object.fromEntries(properties),
+  )
+}
+
+/**
+ * Tells whether a value is a plain object (an object literal), as a per-method route (`{ GET, POST }`) or a route table (`routes`, `static`) is; a `Response`, an HTML import or `false` is not.
  * @param value - Any value of the server options.
  * @returns `true` for an object whose prototype is `Object.prototype` or `null`.
  * @example isPlainObject({ GET: handler }) // => true
@@ -76,9 +105,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Wraps one request handler of `Bun.serve` (its `fetch`, or a function of its `routes`) so it runs in the context of the Codebook request it serves.
+ * Wraps one request handler of `Bun.serve` (its `fetch`, or a function of its `routes` or `static`) so it runs in the context of the Codebook request it serves.
  * Why it exists: the request's `x-codebook-request` value then follows all work the handler starts, so a declared stop tells the declared request's own work from work the sign-in or the server itself started (Issue 388, O1). A request no Codebook run sent runs with no context.
- * Called by {@link routeInRequestContext} and {@link optionsInRequestContext}.
+ * Called by {@link routeInRequestContext} and {@link replacedOptions}.
  * @param holder - The process's holder.
  * @param handler - The server's own handler.
  * @returns A handler that records the request's value and calls the server's handler in its context, with the same `this` and arguments.
@@ -104,7 +133,7 @@ function handlerInRequestContext(
 }
 
 /**
- * Wraps one entry of `Bun.serve`'s `routes`: a handler, or each method's handler of a per-method object.
+ * Wraps one entry of a route table of `Bun.serve` (`routes` or `static`): a handler, or each method's handler of a per-method object.
  * @param holder - The process's holder.
  * @param route - The entry the server declared.
  * @returns The entry with its handlers wrapped; a `Response`, an HTML import or `false`, which Bun serves itself, as it was.
@@ -115,52 +144,78 @@ function routeInRequestContext(
   route: unknown,
 ): unknown {
   if (typeof route === 'function') return handlerInRequestContext(holder, route)
-  // A per-method object keeps every method, each handler in the context of the request it serves.
+  // A per-method object keeps every method, enumerable or not, each handler in the context of the request it serves.
   if (!isPlainObject(route)) return route
-  return Object.fromEntries(
-    Object.entries(route).map(([method, handler]) => [
-      method,
-      typeof handler === 'function'
-        ? handlerInRequestContext(holder, handler)
-        : handler,
-    ]),
+  return copyMappingValues(route, (handler) =>
+    typeof handler === 'function'
+      ? handlerInRequestContext(holder, handler)
+      : handler,
   )
 }
 
 /**
- * Builds the options `Bun.serve` receives from the server's own: its `fetch` and its `routes` handlers in the context of the Codebook request each serves.
- * Why it exists: Bun hands both `fetch` and the `routes` handlers (Elysia declares its routes there) the request, and the default export's `fetch` reaches `Bun.serve` too (Bun 1.4.5, Issue 388).
+ * Reads the server options Codebook replaces, each with its handlers in the context of the Codebook request it serves: a `fetch` function, and each route table ({@link ROUTE_TABLE_OPTIONS}) that is a plain object.
+ * Called by {@link optionsInRequestContext}.
+ * @param holder - The process's holder.
+ * @param options - What the server passed to `Bun.serve`.
+ * @returns The replacements as own properties; none when the server has no `fetch` function and no plain route table.
+ * @example replacedOptions(holder, { port: 3000, fetch }) // => { fetch: <own property holding fetch in context> }
+ */
+function replacedOptions(
+  holder: RequestContextHolder,
+  options: object,
+): PropertyDescriptorMap {
+  const replacements: PropertyDescriptorMap = {}
+  const fetch: unknown = Reflect.get(options, 'fetch')
+  if (typeof fetch === 'function')
+    replacements.fetch = ownProperty(
+      handlerInRequestContext(holder, fetch),
+      true,
+    )
+  for (const name of ROUTE_TABLE_OPTIONS) {
+    const table: unknown = Reflect.get(options, name)
+    // Each table is wrapped where the server put it, so which one Bun serves stays Bun's choice.
+    if (isPlainObject(table))
+      replacements[name] = ownProperty(
+        copyMappingValues(table, (route) =>
+          routeInRequestContext(holder, route),
+        ),
+        true,
+      )
+  }
+  return replacements
+}
+
+/**
+ * Builds the options `Bun.serve` receives from the server's own: its `fetch` and the handlers of its `routes` and `static` in the context of the Codebook request each serves.
+ * Why it exists: Bun hands `fetch` and the route tables' handlers (Elysia declares its routes in `routes`) the request, and the default export's `fetch` reaches `Bun.serve` too (Bun 1.4.5, Issue 388). Every other option is read from the server's own object, so a getter of a configuration class (`get port() { return this.#port }`) runs with that object as `this`, as without Codebook.
  * Called by the `Bun.serve` and the server `reload` that {@link handOptionsInRequestContext} installs.
  * @param holder - The process's holder.
  * @param options - What the server passed to `Bun.serve`.
- * @returns An object that inherits every option from the server's own and carries the wrapped handlers as its own; anything that is no object as it was.
- * @example optionsInRequestContext(holder, { port: 3000, fetch }).port // => 3000
+ * @returns
+ * - A Proxy whose `fetch`, `routes` and `static` are the wrapped ones, and whose every other option is the server's own, when the server has any of the three
+ * - The server's own options when it has none of them, when they are no object, or when reading them failed (its handlers then run without context)
+ * @example optionsInRequestContext(holder, new ServerOptions(3000)).port // => 3000, from the class's own getter
  */
 function optionsInRequestContext(
   holder: RequestContextHolder,
   options: unknown,
 ): unknown {
   if (typeof options !== 'object' || options === null) return options
-  const fetch: unknown = Reflect.get(options, 'fetch')
-  const routes: unknown = Reflect.get(options, 'routes')
-  // Every other option stays on the server's own object, so what Bun reads through its prototype stays as the server wrote it.
-  return Object.create(options, {
-    ...(typeof fetch === 'function'
-      ? { fetch: ownOption(handlerInRequestContext(holder, fetch)) }
-      : {}),
-    ...(isPlainObject(routes)
-      ? {
-          routes: ownOption(
-            Object.fromEntries(
-              Object.entries(routes).map(([path, route]) => [
-                path,
-                routeInRequestContext(holder, route),
-              ]),
-            ),
-          ),
-        }
-      : {}),
-  })
+  // Codebook's own reads never stop the server from starting: on a failure Bun gets the server's own options.
+  try {
+    const replacements = replacedOptions(holder, options)
+    if (Object.keys(replacements).length === 0) return options
+    return new Proxy(Object.create(options, replacements), {
+      // A replaced option is the copy's own; every other one is read from the server's object, which a getter then has as `this`.
+      get: (copy: object, key) =>
+        Object.hasOwn(copy, key)
+          ? Reflect.get(copy, key)
+          : Reflect.get(options, key, options),
+    })
+  } catch {
+    return options
+  }
 }
 
 /**
