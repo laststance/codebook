@@ -74,7 +74,7 @@ test('the load-call scanner lists no require of a type-only import-equals declar
   ])
 })
 
-// Value: protects=the scanner behind the adapter check lists every static declaration that loads a module, in every spacing the language allows and wherever a statement starts (minified code included), each as a declaration apart from an import() call (Cycle 0156 /gstack-ship pass 2, api-contract specialist: the adapter check refuses a declaration of bun:test even beside vitest), and leaves out each declaration the compiler erases; fails_when=a declaration is listed as an import() call (a static import of bun:test beside vitest then starts under vitest-node and fails after its history began),a declaration with no space after import or export, before from or around its quote, one after a semicolon on the same line, or one whose clause is broken across lines, is missed (a minified Bun test declared as Vitest starts and fails after its history began), a type-only declaration (import type, export type, braces of type specifiers only) is listed and refuses a test that loads nothing from the other runner, or a default import named type reads as type-only; why_new=Cycle 0156 /gstack-ship pass 1 (Codex structured review): declarations were read by a reader that needs a space after import and a declaration at a line's start; seam=none; no_claim=regular-expression literals and JSX text, which the scanner does not parse
+// Value: protects=the scanner behind the adapter check lists every static declaration that loads a module, in every spacing the language allows and wherever a statement starts (minified code included), each as a declaration apart from an import() call (Cycle 0156 /gstack-ship pass 2, api-contract specialist: the adapter check refuses a declaration of bun:test even beside vitest), and leaves out each declaration the compiler erases; fails_when=a declaration is listed as an import() call (a static import of bun:test beside vitest then starts under vitest-node and fails after its history began), a declaration with no space after import or export, before from or around its quote, one after a semicolon on the same line, one whose clause is broken across lines, or an import defer or import source declaration (Cycle 0156 /gstack-ship pass 2: the bindings now follow the language's grammar), is missed (a minified Bun test declared as Vitest starts and fails after its history began), a type-only declaration (import type, export type, braces of type specifiers only) is listed and refuses a test that loads nothing from the other runner, or a default import named type reads as type-only; why_new=Cycle 0156 /gstack-ship pass 1 (Codex structured review): declarations were read by a reader that needs a space after import and a declaration at a line's start; seam=none; no_claim=regular-expression literals and JSX text, which the scanner does not parse
 test('the load-call scanner lists static declarations however they are spaced, and no type-only one', () => {
   // Arrange
   const source = [
@@ -82,6 +82,8 @@ test('the load-call scanner lists static declarations however they are spaced, a
     "import Default,{test}from'./default'",
     "import'./effects';export*from'./all';export{named}from'./named'",
     "export * as space from './space'",
+    "import defer * as deferred from './deferred'",
+    "import source wasm from './module.wasm'",
     'import {',
     '  multiline,',
     "} from './multiline'",
@@ -110,6 +112,8 @@ test('the load-call scanner lists static declarations however they are spaced, a
     { call: 'declaration', specifier: './all' },
     { call: 'declaration', specifier: './named' },
     { call: 'declaration', specifier: './space' },
+    { call: 'declaration', specifier: './deferred' },
+    { call: 'declaration', specifier: './module.wasm' },
     { call: 'declaration', specifier: './multiline' },
     { call: 'declaration', specifier: './broken' },
     { call: 'declaration', specifier: './default-named-type' },
@@ -183,4 +187,57 @@ test('the load-call scanner lists an empty named import or re-export as a load, 
     { call: 'declaration', specifier: './reexported-empty' },
     { call: 'declaration', specifier: './trailing-comma' },
   ])
+})
+
+// Value: protects=a test file whose import follows a long comment (which the scanner reads as a run of spaces) is scanned at once, and the import is still read, a side-effect import and an import() call at a statement start alike; fails_when=the space after import, the bindings and the space before from can match the same run of spaces again, so the scan takes cubic time (about 6 s for each 3,000-character comment before pass 2's fix, minutes for 20,000) while checkNodeTestFiles scans the cited test file synchronously twice per start, and one repository file freezes the extension host; why_new=Cycle 0156 /gstack-ship pass 2 (security specialist): no test gave the scanner a long run of white space; seam=none; no_claim=that the scan stays fast on every hostile file (the next test covers the shapes known to walk the text again)
+test('the load-call scanner reads an import after a long comment at once', () => {
+  // Arrange
+  const comment = `/*${' '.repeat(3_000)}*/`
+  const source = [
+    `import ${comment} './setup'`,
+    `import ${comment} ('./later')`,
+    '',
+  ].join('\n')
+  const startedAt = performance.now()
+
+  // Act
+  const calls = listLiteralLoadCalls(source)
+  const elapsedMs = performance.now() - startedAt
+
+  // Assert
+  assert.deepEqual(calls, [
+    { call: 'declaration', specifier: './setup' },
+    { call: 'import', specifier: './later' },
+  ])
+  // gstack-timing-ok: the bound is the contract (no host freeze); the cubic scan took about 6 s for each line here, a linear one takes under a millisecond, so 1 s leaves room for coverage and a loaded runner
+  assert.ok(elapsedMs < 1_000, `scan took ${elapsedMs} ms`)
+})
+
+// Value: protects=the scan stays linear on the other shapes a repository file can give it to walk the same text again, and still reads the declaration before them: 20,000 import keywords with no bindings, 20,000 braces or quoted names left open after import or export, and a 100,000-space run inside an import's bindings; fails_when=a declaration's bindings run on through the text below it (each keyword walked everything after it), braces or a quoted name left open run on to the next closing brace or quote anywhere below, or the bindings and the space around them match one run of spaces again: each shape took 3 to 5 s before pass 2's fix; why_new=Cycle 0156 /gstack-ship pass 2 (security specialist): the review measured the cubic shape, and these quadratic ones share its cause; seam=none; no_claim=that such a file runs under either runner (none of them is valid code)
+test('the load-call scanner reads repeated import keywords, braces left open and long runs of spaces in bindings at once', () => {
+  // Arrange
+  const realDeclaration = "import { test } from 'bun:test'\n"
+  const hostileSources = [
+    realDeclaration + 'import\n'.repeat(20_000),
+    realDeclaration + 'import {\n'.repeat(20_000),
+    realDeclaration + 'export {\n'.repeat(20_000),
+    realDeclaration + "import { 'x\n".repeat(20_000),
+    realDeclaration + `import a${' '.repeat(100_000)}b\n`,
+  ]
+  const startedAt = performance.now()
+
+  // Act
+  const calls = hostileSources.map((source) => listLiteralLoadCalls(source))
+  const elapsedMs = performance.now() - startedAt
+
+  // Assert
+  assert.deepEqual(calls, [
+    [{ call: 'declaration', specifier: 'bun:test' }],
+    [{ call: 'declaration', specifier: 'bun:test' }],
+    [{ call: 'declaration', specifier: 'bun:test' }],
+    [{ call: 'declaration', specifier: 'bun:test' }],
+    [{ call: 'declaration', specifier: 'bun:test' }],
+  ])
+  // gstack-timing-ok: the bound is the contract (no host freeze); these shapes took 3 to 5 s each with the scan that walked the text again, a linear one takes a few milliseconds for all, so 1 s leaves room for coverage and a loaded runner
+  assert.ok(elapsedMs < 1_000, `scan took ${elapsedMs} ms`)
 })

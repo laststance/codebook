@@ -18,14 +18,23 @@ const QUOTED_STRING = String.raw`(?<quote>['"])(?:\\.|(?!\k<quote>)[^\\\n])*\k<q
 /** A TypeScript type-only import-equals declaration, `import type X = require('…')`, which the compiler erases: the scan consumes it whole, so its `require` is never read. `import type = require('…')` binds a value named `type` and is no such declaration. */
 const TYPE_ONLY_IMPORT_EQUALS = String.raw`(?<![${IDENTIFIER_PART_CHARACTERS}.])import\s+type\s+${IDENTIFIER}\s*=\s*require\s*\(\s*(?<typeOnlyQuote>['"])[^'"\\\n]+\k<typeOnlyQuote>\s*\)`
 
-/** The text between an import or re-export clause's braces, whose quoted export names may hold a brace. */
-const BRACED_TEXT = String.raw`(?:'[^']*'|"[^"]*"|[^}'"])*`
+/** The text between an import or re-export clause's braces: quoted export names (which may hold a brace), each on one line, and any other character but a brace or a quote, so a brace or a quote left open stops at the next brace or at its line's end instead of running on through the file. */
+const BRACED_TEXT = String.raw`(?:'[^'\n]*'|"[^"\n]*"|[^{}'"])*`
 
-/** A static import declaration where a statement starts (a line's start, or after `;`, `{` or `}`), however it is spaced: `import <clause> from '…'`, with no space needed before braces or `*`, before `from` or around the quote (`import{test}from'bun:test'`), or `import '…'`. Outside its braces the clause holds no quote, `;`, `=` or parenthesis, so it never runs on into an import-equals declaration, an `import(…)` call or `import.meta`. */
-const IMPORT_DECLARATION = String.raw`import(?<=(?:^|[;{}])\s*import)(?:(?:\s+|(?=[{*]))(?<importClause>(?:[^'";{}()=]|\{${BRACED_TEXT}\})*?)\s*(?<![${IDENTIFIER_PART_CHARACTERS}])from)?\s*(?<importQuote>['"])(?<imported>[^'"\\\n]*)\k<importQuote>`
+/** A namespace import's binding, `* as <name>`. */
+const NAMESPACE_IMPORT = String.raw`\*\s*as\s+${IDENTIFIER}`
 
-/** A re-export declaration where a statement starts, however it is spaced: `export *`, `export * as <name>` or `export { … }`, a `type` before it included, then `from '…'` (`export*from'bun:test'`). */
-const REEXPORT_DECLARATION = String.raw`export(?<=(?:^|[;{}])\s*export)\s*(?<reexportClause>(?:type(?![${IDENTIFIER_PART_CHARACTERS}])\s*)?(?:\*(?:\s*as(?:\s+${IDENTIFIER}|\s*'[^']*'|\s*"[^"]*"))?|\{${BRACED_TEXT}\}))\s*from\s*(?<reexportQuote>['"])(?<reexported>[^'"\\\n]*)\k<reexportQuote>`
+/**
+ * An import declaration's bindings, as the language writes them: a default name, alone or with a namespace import or braces after a comma, a namespace import, or braces, with a `type`, `defer` or `source` before them (`import type{Mock}from'vitest'`, `import defer * as setup from './setup'`).
+ * Each part begins with a character the part before it cannot end with, so no two parts can match the same white space, and the bindings end where the language ends them, never running on into the text below: the scan stays linear. Cycle 0156 /gstack-ship pass 2 (security specialist): bindings read as any text took cubic time on a side-effect import after a long comment, which the scan reads as spaces, and walked the whole text after each of many bare `import` keywords.
+ */
+const IMPORT_CLAUSE = String.raw`(?:(?:type|defer|source)(?:\s+|(?=[{*])))?(?:${IDENTIFIER}(?:\s*,\s*(?:${NAMESPACE_IMPORT}|\{${BRACED_TEXT}\}))?|${NAMESPACE_IMPORT}|\{${BRACED_TEXT}\})`
+
+/** A static import declaration where a statement starts (a line's start, or after `;`, `{` or `}`), however it is spaced: `import <bindings> from '…'` ({@link IMPORT_CLAUSE}), with no space needed before braces or `*`, before `from` or around the quote (`import{test}from'bun:test'`), or `import '…'`. The bindings never run on into an import-equals declaration, an `import(…)` call or `import.meta`. */
+const IMPORT_DECLARATION = String.raw`import(?<=(?:^|[;{}])\s*import)(?:(?:\s+|(?=[{*]))(?<importClause>${IMPORT_CLAUSE})\s*(?<![${IDENTIFIER_PART_CHARACTERS}])from)?\s*(?<importQuote>['"])(?<imported>[^'"\\\n]*)\k<importQuote>`
+
+/** A re-export declaration where a statement starts, however it is spaced: `export *`, `export * as <name>` or `export { … }`, a `type` before it included, then `from '…'` (`export*from'bun:test'`); a quoted name stays on its line, as in {@link BRACED_TEXT}. */
+const REEXPORT_DECLARATION = String.raw`export(?<=(?:^|[;{}])\s*export)\s*(?<reexportClause>(?:type(?![${IDENTIFIER_PART_CHARACTERS}])\s*)?(?:\*(?:\s*as(?:\s+${IDENTIFIER}|\s*'[^'\n]*'|\s*"[^"\n]*"))?|\{${BRACED_TEXT}\}))\s*from\s*(?<reexportQuote>['"])(?<reexported>[^'"\\\n]*)\k<reexportQuote>`
 
 /** A `require('<specifier>')` or `import('<specifier>')` call outside a string and not the end of a longer name, with a `typeof` before it and the member read after its closing parenthesis. */
 const LOAD_CALL = String.raw`(?<![${IDENTIFIER_PART_CHARACTERS}.])(?<typeofPrefix>typeof\s+)?(?<call>require|import)\s*\(\s*(?<callQuote>['"])(?<called>[^'"\\\n]+)\k<callQuote>\s*(?:\)(?:\s*\.\s*(?<member>${IDENTIFIER}))?|,)`
@@ -137,6 +146,7 @@ function callLoad({
  * A declaration counts wherever a statement starts (a line's start, or after `;`, `{` or `}`), however it is spaced (`import{test}from'bun:test'`), with empty braces (`import {} from 'bun:test'`, which JavaScript and Bun load) included, unless the compiler erases it: `import type …`, `export type …`, braces of `type …` specifiers only. Its names and aliases read as JavaScript identifiers ({@link IDENTIFIER}), in any script: `import { test as 試験 } from 'vitest'` loads `vitest`.
  * Only code counts: a declaration or call written in a comment, a template literal or a quoted string loads nothing ({@link blankCommentsAndTemplates} blanks the first two and every quoted string continued onto another line, and the scan consumes each other string whole). Neither does a TypeScript import type, which the compiler erases: `typeof import('…')`, `import('…')` followed by a member other than the promise's `then`, `catch` and `finally`, and a type-only import-equals declaration (`import type X = require('…')`). A member call such as `module.require(…)`, a call of a longer name that ends in `require` (`読みrequire(…)`), a computed specifier (a variable, a template), a name written with a Unicode escape sequence and regular-expression literals are not read.
  * Each load names its kind ({@link LiteralLoadCall}): a declaration apart from an `import('…')` call, since only a call can be skipped at run time.
+ * The scan takes time linear in the source's length, so a repository file cannot stall the extension host that reads it synchronously: no two parts of a declaration's pattern match the same text ({@link IMPORT_CLAUSE}), and braces and quoted names left open stop at the next brace or at their line's end ({@link BRACED_TEXT}).
  * Called by {@link assertTestFileFitsAdapter}.
  * @param sourceText - A module's source.
  * @returns The loads in source order, each with its kind and its specifier.
