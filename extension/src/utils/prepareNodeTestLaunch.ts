@@ -14,6 +14,7 @@ import {
   type CheckedNodeTestStop,
 } from './checkNodeTestFiles'
 import { decideRootClaimFromListing } from './decideRootClaimFromListing'
+import { escapeRegExp } from './escapeRegExp'
 import { isPackageRootClaim } from './isPackageRootClaim'
 import type { RootClaimListing } from './listVitestForRootClaim'
 import {
@@ -56,9 +57,6 @@ type ListVitestTestFiles = (
   request: ListVitestTestFilesRequest,
 ) => Promise<VitestListedFile[]>
 
-/** Makes every regular-expression character in a test title literal. @example literalPattern('adds (x).') // => 'adds \\(x\\)\\.' */
-const literalPattern = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** Vitest applies `--exclude` as a glob; escaping keeps the path naming only itself. @example literalGlob('/r/app/[id]/a.test.ts') // => '/r/app/\\[id\\]/a.test.ts' */
 const literalGlob = (path: string) => path.replace(/[\\*?[\]{}()!+@]/g, '\\$&')
 
@@ -243,7 +241,7 @@ export async function prepareNodeTestLaunch(
     '--no-file-parallelism',
     `--testTimeout=${REPOSITORY_RUN_TIMEOUT_MS}`,
     ...excludes.map((exclude) => `--exclude=${exclude}`),
-    `--testNamePattern=^${testTitles.map(literalPattern).join(separator)}$`,
+    `--testNamePattern=^${testTitles.map(escapeRegExp).join(separator)}$`,
     '--reporter=default',
     '--reporter=json',
     `--outputFile.json=${report.file}`,

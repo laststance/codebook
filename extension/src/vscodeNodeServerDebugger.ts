@@ -35,13 +35,13 @@ import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import { NODE_REQUEST_CONTEXT_PRELOAD } from './runtimeSupport/nodeRequestContextPath'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import { sha256 } from './runtimeSupport/utils/sha256'
-import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
 import { bindOwnedNodeTestDebugSession } from './utils/bindOwnedNodeTestDebugSession'
 import { boundElsewhereRefusalText } from './utils/boundElsewhereRefusalText'
 import { captureReplayDebugSnapshot } from './utils/captureReplayDebugSnapshot'
 import { inspectNodeTestVariables } from './utils/inspectNodeTestVariables'
+import { isArmingDeadline } from './utils/isArmingDeadline'
 import { isDebugSessionOfRun } from './utils/isDebugSessionOfRun'
 import { isDebugTargetSession } from './utils/isDebugTargetSession'
 import { NodeServerResumeRefusedError } from './utils/nodeServerResumeRefusedError'
@@ -124,20 +124,6 @@ type LearnerPauseRequest = {
 type ArmedStop = {
   target: NodeServerStopTarget
   breakpoint: OwnedRepositoryBreakpoint
-}
-
-/**
- * Tells whether something an arming wait ended with is the arming deadline (the wait's own budget or the signal's timeout) rather than the run ending the arming.
- * Called by {@link VscodeNodeServerDebugger.armStops} and its helpers for a Bun run's late arming.
- * @param reason - The error a wait threw, or the arming signal's abort reason.
- * @returns `true` for a {@link WaitTimeoutError} or a `TimeoutError` DOMException; `false` for anything else.
- * @example isArmingDeadline(new DOMException('x', 'TimeoutError')) // => true
- */
-function isArmingDeadline(reason: unknown): boolean {
-  return (
-    reason instanceof WaitTimeoutError ||
-    (reason instanceof DOMException && reason.name === 'TimeoutError')
-  )
 }
 
 /**
