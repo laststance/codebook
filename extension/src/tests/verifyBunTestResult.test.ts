@@ -1,12 +1,27 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { constants } from 'node:fs'
+import {
+  mkdir,
+  mkdtemp,
+  open,
+  realpath,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { promisify } from 'node:util'
 
 import { nodeTestBunHelp } from '../nodeTestBunHelp'
 import { verifyBunTestResult } from '../utils/verifyBunTestResult'
 
+import { answeredAtOnce } from './utils/answeredAtOnce'
+import {
+  createLinkIfAllowed,
+  LINK_NOT_ALLOWED,
+} from './utils/createLinkIfAllowed'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 // The reports below are the ones Bun 1.4.5 wrote for these runs (`bun test --no-install --timeout=600000 --reporter=junit --reporter-outfile=<file> --test-name-pattern=<pattern> ./test/invoice.test.ts`, run in the package folder with CI=true; the CI test's run also had GitHub's variables, and the other-file test's run named ./test/receipt.test.ts too), with the machine's name replaced by host.invalid; Bun 1.4.4 wrote the same. A test that changes a report says how. The outputs are those runs' stdout and stderr, with the package folder written as /repo/packages/billing and line-end spaces trimmed.
@@ -923,6 +938,86 @@ test('a report one byte over 1 MiB fails the run with the 1 MiB sentence', async
   }
 })
 
+// Value: protects=a run whose report path holds a named pipe that no writer opens is refused at once with the unreadable-report sentence, so the run's result check settles, and with it the stop and the release of the run, which await that check; fails_when=the report is opened for a blocking read after a size check that a pipe (size 0) passes, so the check waits for a writer for ever and wedges the run and every later start in the window; why_new=every report the tests wrote was a regular file (QA probe 002 on c75d84f6 had not settled after 5 s); seam=none; no_claim=what Bun does with a pipe at its --reporter-outfile, or a pipe on Windows, which has none in a folder
+test(
+  'a named pipe at the report path fails the run at once as an unreadable report, never waiting for a writer',
+  {
+    timeout: 30_000,
+    skip:
+      process.platform === 'win32'
+        ? 'Windows has no named pipe in a folder, and no mkfifo to create one'
+        : false,
+  },
+  async (context) => {
+    // Arrange
+    const directory = await mkdtemp(join(tmpdir(), 'codebook-bun-report-test-'))
+    const reportFile = join(directory, 'bun-report.xml')
+    // An open that waits on the pipe would keep this process alive: the hook, which runs also when the body is stopped at its time bound, gives the pipe a writer before it removes the folder; registered before mkfifo, so a failed mkfifo still removes the folder.
+    context.after(async () => {
+      await open(reportFile, constants.O_WRONLY | constants.O_NONBLOCK).then(
+        (writer) => writer.close(),
+        () => undefined,
+      )
+      await removeTestFolder(directory)
+    })
+    await promisify(execFile)('mkfifo', [reportFile])
+
+    // Act
+    const outcome = await answeredAtOnce(
+      verifyBunTestResult({
+        reportFile,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['formats an empty invoice'],
+        output: ' 1 pass\n 0 fail\n',
+      }).then(
+        (result) => `confirmed ${result}`,
+        (error: unknown) =>
+          error instanceof Error ? error.message : String(error),
+      ),
+      "the report's check",
+    )
+
+    // Assert
+    assert.equal(outcome, 'Bun wrote an unreadable test report.')
+  },
+)
+
+// Value: protects=a link at the report path is refused with the unreadable-report sentence, also when it leads to a report that would confirm the cited test, so the result is read only from the file at the path Codebook gave Bun; fails_when=the reader follows the link and confirms the cited test from another file; why_new=no test put a link at the report path, and the reader's size check and open both followed one; seam=none; no_claim=a link in a folder above the report, which the open follows as any path's folders are
+test('a link at the report path fails the run as an unreadable report, even when it leads to a report of the cited test', async (context) => {
+  // Arrange
+  // The top-level test's report, in a folder of its own that the link leads to.
+  const linkedReport = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />
+  </testsuite>
+</testsuites>
+`)
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-bun-report-test-'))
+  context.after(async () => {
+    await removeTestFolder(directory)
+    await removeTestFolder(linkedReport.directory)
+  })
+  const reportFile = join(directory, 'bun-report.xml')
+  if (!(await createLinkIfAllowed(linkedReport.file, reportFile)))
+    return context.skip(LINK_NOT_ALLOWED)
+
+  // Act / Assert
+  await assert.rejects(
+    verifyBunTestResult({
+      reportFile,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: ['formats an empty invoice'],
+      output: ' 1 pass\n 0 fail\n',
+    }),
+    { message: 'Bun wrote an unreadable test report.' },
+  )
+})
+
 // protects=a report that names another test file beside the cited one fails the run; fails_when=a test of another file counts toward the cited file's result; no_claim=why Bun ran the other file, since the command names one
 test('a report that names another test file beside the cited one fails the run', async () => {
   // Arrange
@@ -1467,8 +1562,188 @@ test('a report that is damaged or not the JUnit XML Bun writes fails the run as 
   }
 })
 
-// protects=describe blocks nested deeper than any cited title path make the report unreadable, which keeps every title path the reader copies short; fails_when=the reader follows nesting without a bound; no_claim=how deep Bun itself nests (it names at most 64 describe blocks of a test)
-test('describe blocks nested deeper than a cited title path can be make the report unreadable', async () => {
+// Value: protects=a report whose damaged tag leaves its bytes as text where Bun writes only line ends and indentation (in a suite, a test case, after the root element), or whose suite counts a test case it does not hold, fails the run as unreadable, so a run of two matched tests cannot read as the cited test alone and a timed-out test cannot read passed; fails_when=the reader skips the text between tags or trusts the test cases it found over the suites' tests counts, and confirms the test case left standing; why_new=the damaged-report variants changed tags the reader parses, never bytes it skipped, and no test compared a suite's tests count with the test cases it holds; seam=none; no_claim=the text Bun writes inside a <failure>, which still reads (the failed cited test above keeps Bun's stack there), or the other counts (assertions, failures, skipped), which are not compared
+test("a report whose damaged tag leaves text between Bun's elements, or whose suite counts a test case it lacks, fails the run as unreadable", async () => {
+  // Arrange
+  // The two-match report, the report of a test that timed out (Bun 1.4.5 run with --timeout=200, the test waiting 1 s) and the top-level test's report, each changed as the variant's name says.
+  const twoMatches = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="2" failures="0" skipped="0" time="0.015674">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="2" assertions="2" failures="0" skipped="0" time="0.000753" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0.000014" file="test/invoice.test.ts" line="4" assertions="1" />
+    </testsuite>
+    <testsuite name="invoice" file="test/invoice.test.ts" line="8" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+      <testsuite name="totals" file="test/invoice.test.ts" line="9" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+        <testcase name="adds tax to the subtotal" classname="totals &gt; invoice" time="0.000005" file="test/invoice.test.ts" line="10" assertions="1" />
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`
+  const secondMatch =
+    '<testcase name="adds tax to the subtotal" classname="totals &gt; invoice" time="0.000005" file="test/invoice.test.ts" line="10" assertions="1" />'
+  const timedOut = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="0" failures="1" skipped="0" time="0.204988">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="0" failures="1" skipped="0" time="0.202615" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="1" skipped="0" time="0.201" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0.201284" file="test/invoice.test.ts" line="4" assertions="0">
+        <failure type="TimeoutError" message="test timed out" />
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`
+  const topLevelTest = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    <testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />
+  </testsuite>
+</testsuites>
+`
+  const variants: {
+    name: string
+    report: string
+    testTitles: string[]
+    output: string
+  }[] = [
+    {
+      name: 'the second matched test case lost its opening <',
+      report: twoMatches.replace(secondMatch, secondMatch.slice(1)),
+      testTitles: ['invoice totals', 'adds tax to the subtotal'],
+      output: ' 2 pass\n 0 fail\n',
+    },
+    {
+      name: 'the second matched test case is gone while its suites count it',
+      report: twoMatches.replace(`        ${secondMatch}\n`, ''),
+      testTitles: ['invoice totals', 'adds tax to the subtotal'],
+      output: ' 2 pass\n 0 fail\n',
+    },
+    {
+      name: "the timed-out test's failure lost its opening <",
+      report: timedOut.replace(
+        '<failure type="TimeoutError"',
+        'failure type="TimeoutError"',
+      ),
+      testTitles: ['invoice totals', 'adds tax to the subtotal'],
+      output: ' 0 pass\n 1 fail\n',
+    },
+    {
+      name: 'a line of output after the root element',
+      report: `${topLevelTest} 1 pass\n`,
+      testTitles: ['formats an empty invoice'],
+      output: ' 1 pass\n 0 fail\n',
+    },
+  ]
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-bun-report-test-'))
+  try {
+    // Act
+    const outcomes: string[] = []
+    for (const [index, variant] of variants.entries()) {
+      const reportFile = join(directory, `bun-report-${index}.xml`)
+      await writeFile(reportFile, variant.report)
+      outcomes.push(
+        await verifyBunTestResult({
+          reportFile,
+          workingFolder,
+          testFile,
+          citedFile,
+          testTitles: variant.testTitles,
+          output: variant.output,
+        }).then(
+          (result) => `${variant.name}: confirmed ${result}`,
+          (error: unknown) =>
+            `${variant.name}: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      )
+    }
+
+    // Assert
+    assert.deepEqual(outcomes, [
+      'the second matched test case lost its opening <: Bun wrote an unreadable test report.',
+      'the second matched test case is gone while its suites count it: Bun wrote an unreadable test report.',
+      "the timed-out test's failure lost its opening <: Bun wrote an unreadable test report.",
+      'a line of output after the root element: Bun wrote an unreadable test report.',
+    ])
+  } finally {
+    await removeTestFolder(directory)
+  }
+})
+
+// Value: protects=a describe chain nested deeper than any cited title path, which Bun lists in its report although the title pattern filtered its test out, leaves the cited top-level test after it confirmable; fails_when=the reader refuses the whole report on entering the seventeenth nested describe block, or loses count of the chain once it closes, so the cited test reads as one run inside the chain; why_new=the nesting test's chain held the run's only test, and that test ran; seam=none; no_claim=a chain whose test ran, which the next test refuses
+test('a describe chain nested deeper than a cited title path can be, whose test the pattern filtered out, leaves the cited top-level test confirmable', async () => {
+  // Arrange
+  // Bun 1.4.5 wrote this report for a file whose 17 nested describe blocks, each named level <n>, hold one test before the cited top-level test.
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="1" failures="0" skipped="1" time="0.04935">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="2" assertions="1" failures="0" skipped="1" time="0.018422" hostname="host.invalid">
+    <testsuite name="level 1" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+      <testsuite name="level 2" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+        <testsuite name="level 3" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+          <testsuite name="level 4" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+            <testsuite name="level 5" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+              <testsuite name="level 6" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+                <testsuite name="level 7" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+                  <testsuite name="level 8" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+                    <testsuite name="level 9" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+                      <testsuite name="level 10" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+                        <testsuite name="level 11" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+                          <testsuite name="level 12" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+                            <testsuite name="level 13" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+                              <testsuite name="level 14" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+                                <testsuite name="level 15" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+                                  <testsuite name="level 16" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+                                    <testsuite name="level 17" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+                                      <testcase name="rounds cents to two places" classname="level 17 &gt; level 16 &gt; level 15 &gt; level 14 &gt; level 13 &gt; level 12 &gt; level 11 &gt; level 10 &gt; level 9 &gt; level 8 &gt; level 7 &gt; level 6 &gt; level 5 &gt; level 4 &gt; level 3 &gt; level 2 &gt; level 1" time="0" file="test/invoice.test.ts" line="4" assertions="0">
+                                        <skipped />
+                                      </testcase>
+                                    </testsuite>
+                                  </testsuite>
+                                </testsuite>
+                              </testsuite>
+                            </testsuite>
+                          </testsuite>
+                        </testsuite>
+                      </testsuite>
+                    </testsuite>
+                  </testsuite>
+                </testsuite>
+              </testsuite>
+            </testsuite>
+          </testsuite>
+        </testsuite>
+      </testsuite>
+    </testsuite>
+    <testcase name="formats an empty invoice" classname="" time="0.001099" file="test/invoice.test.ts" line="9" assertions="1" />
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act
+    const result = await verifyBunTestResult({
+      reportFile: report.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: ['formats an empty invoice'],
+      output: `bun test v1.4.5 (a7733435c)
+
+ 1 pass
+ 1 filtered out
+ 0 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [49.00ms]
+`,
+    })
+
+    // Assert
+    assert.equal(result, 'passed')
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// Value: protects=a test that ran inside describe blocks nested deeper than any cited title path makes the report unreadable, while the reader keeps no title past that depth, so every title path it copies stays short; fails_when=the reader follows the nesting's titles without a bound, or counts a test run past that depth as an executed test whose title path it never kept; why_new=a deep chain alone no longer refuses a report (Bun lists filtered-out tests in it, the test above), so this test now pins that a test run inside one still does; seam=none; no_claim=how deep Bun itself nests (it names at most 64 describe blocks of a test)
+test('a test that ran inside describe blocks nested deeper than a cited title path can be makes the report unreadable', async () => {
   // Arrange
   const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
 <testsuites name="bun test" tests="1" assertions="0" failures="0" skipped="0" time="0.015907">
@@ -1575,7 +1850,7 @@ test('a refusal for tests that share a long describe title lists their title pat
   }
 })
 
-// protects=every sentence Bun's report gives a run is worded as codebook://help/node-test quotes it, once the help's placeholders name what the run names (the cited file, the count, the title paths, the other file), so an agent meets the refusal the help taught it; fails_when=a refusal the run throws is worded otherwise than the help quotes it, or the help quotes a refusal the run no longer throws; no_claim=when each refusal applies (the tests above) or that the README quotes the help (bunTestDocs)
+// Value: protects=every sentence Bun's report gives a run is worded as codebook://help/node-test quotes it, once the help's placeholders name what the run names (the cited file, the count, the title paths, the other file), so an agent meets the refusal the help taught it; fails_when=a refusal the run throws is worded otherwise than the help quotes it, or the help quotes a refusal the run no longer throws; why_new=its run of two matched test cases now counts both in its suites' tests, as Bun's own report of such a run does, since the reader refuses a report whose counts disagree with its test cases; seam=none; no_claim=when each refusal applies (the tests above) or that the README quotes the help (bunTestDocs)
 test("every refusal of Bun's report reads as the node-test help quotes it", async () => {
   // Arrange
   const [reportResults = ''] = nodeTestBunHelp().results
@@ -1597,7 +1872,7 @@ test("every refusal of Bun's report reads as the node-test help quotes it", asyn
         (placeholder) => placeholderValues.get(placeholder) ?? placeholder,
       ),
   )
-  // Each run's report is the top-level test's report with its test case changed as the run's name says; the runs come in the order the help quotes their refusals.
+  // Each run's report is the top-level test's report with its test case changed as the run's name says (a second test case also counted in both tests counts, as Bun counts it); the runs come in the order the help quotes their refusals.
   const testCase =
     '<testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />'
   const topLevelTest = `<?xml version="1.0" encoding="UTF-8"?>
@@ -1636,10 +1911,12 @@ test("every refusal of Bun's report reads as the node-test help quotes it", asyn
     },
     {
       name: 'a second test case of the same title on line 7',
-      report: topLevelTest.replace(
-        testCase,
-        `${testCase}\n    <testcase name="formats an empty invoice" classname="" time="0.000021" file="test/invoice.test.ts" line="7" assertions="1" />`,
-      ),
+      report: topLevelTest
+        .replaceAll('tests="1"', 'tests="2"')
+        .replace(
+          testCase,
+          `${testCase}\n    <testcase name="formats an empty invoice" classname="" time="0.000021" file="test/invoice.test.ts" line="7" assertions="1" />`,
+        ),
       testTitles: ['formats an empty invoice'],
       output: ' 2 pass\n 0 fail\n',
     },
