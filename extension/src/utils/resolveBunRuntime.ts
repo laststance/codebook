@@ -8,6 +8,7 @@ import { z } from 'zod'
 import {
   BUN_MINIMUM_VERSION,
   BUN_PROBE_FOLDER_PREFIX,
+  BUN_VERSION_MAX_CHARS,
   BUN_VERSION_READ_MAX_OUTPUT_BYTES,
   BUN_VERSION_READ_TIMEOUT_MS,
 } from '../constants'
@@ -22,9 +23,9 @@ import { windowsSystemProgramPath } from './windowsSystemProgramPath'
 const SEMVER_PATTERN =
   /^(\d+\.\d+\.\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/
 
-/** What the Bun asked by {@link BUN_IDENTITY_SCRIPT} prints: its release and its own absolute path. */
+/** What the Bun asked by {@link BUN_IDENTITY_SCRIPT} prints: its release and its own absolute path. The release is read only up to {@link BUN_VERSION_MAX_CHARS} characters, since a `bun` wrapper on the PATH chooses that text and status, the run manifest and the journal publish it. */
 const bunIdentitySchema = z.strictObject({
-  version: z.string().min(1),
+  version: z.string().min(1).max(BUN_VERSION_MAX_CHARS),
   executable: z.string().min(1),
 })
 
@@ -53,7 +54,7 @@ export type ResolvedBunRuntime = { executable: string; version: string }
  * - `usable`: a Bun of {@link BUN_MINIMUM_VERSION} or later, with its absolute path and its release as it reported it;
  * - `too-old`: a Bun older than that, with its release;
  * - `not-a-release`: a Bun whose release is no SemVer release number, with what it printed;
- * - `unreadable-identity`: a program that answered without Bun's identity or with a relative executable;
+ * - `unreadable-identity`: a program that answered without Bun's identity, with a release longer than {@link BUN_VERSION_MAX_CHARS} characters or with a relative executable;
  * - `not-answering`: a Bun that exists and did not answer, with the clause that says how ({@link bunIdentityFailureOf});
  * - `none`: no candidate exists.
  */
@@ -258,10 +259,11 @@ async function askBunIdentity(
  * - `usable` with the absolute executable and the release exactly as reported (a pre-release such as `1.4.5-canary.1+local` keeps its suffix)
  * - `too-old` with the release when it is older than the minimum (a pre-release of the minimum is older than it)
  * - `not-a-release` with what was printed when it is no SemVer release
- * - `unreadable-identity` when the last line is no identity or names a relative executable
+ * - `unreadable-identity` when the last line is no identity, names a release longer than {@link BUN_VERSION_MAX_CHARS} characters, or names a relative executable
  * @example
  * identityFindingOf('{"version":"1.4.3","executable":"/usr/local/bin/bun"}\n') // => { state: 'too-old', version: '1.4.3' }
  * identityFindingOf('sfw: wrapped bun\n')                                      // => { state: 'unreadable-identity' }
+ * identityFindingOf(`{"version":"1.4.5-${'a'.repeat(59)}","executable":"/usr/local/bin/bun"}\n`) // => { state: 'unreadable-identity' }
  */
 function identityFindingOf(output: string): BunRuntimeFinding {
   let identity: unknown

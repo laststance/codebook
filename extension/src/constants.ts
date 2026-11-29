@@ -66,6 +66,9 @@ export const BUN_VERSION_READ_TIMEOUT_MS = 5_000
 /** The most output (bytes) the Bun identity probe may print before it is ended; its real answer is one short line. */
 export const BUN_VERSION_READ_MAX_OUTPUT_BYTES = 1_048_576
 
+/** The most characters of the release a Bun's identity answer may name; a longer one reads as an unreadable release, so a `bun` wrapper on the PATH cannot carry a huge text into `codebook_status`, a run manifest or a journal. A real release, a canary's suffix included, is far shorter. */
+export const BUN_VERSION_MAX_CHARS = 64
+
 /** The name prefix of the private, empty working folder the Bun identity read runs in (created inside the OS temp folder, removed after the read). */
 export const BUN_PROBE_FOLDER_PREFIX = 'codebook-bun-identity-'
 

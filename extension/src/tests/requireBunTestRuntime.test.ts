@@ -76,6 +76,27 @@ test('a bun-test start whose Bun is older than 1.4.4 is refused as a missing pre
   )
 })
 
+// protects=a bun wrapper on the PATH that prints a release longer than 64 characters cannot put it into the run manifest's bunVersion or the journal: the start is refused as an unreadable release before the history begins, without quoting it; fails_when=the over-long release is accepted and returned for the run, or the refusal quotes it; no_claim=how long real releases are (resolveBunRuntime's tests read a 64-character one)
+test('a bun-test start whose Bun reports a release longer than 64 characters is refused as an unreadable release', async () => {
+  // Arrange
+  const runProgram: RunBunProgram = async (program) => {
+    if (program !== 'bun') throw missingProgram()
+    return `${JSON.stringify({ version: `1.4.5-canary.${'1'.repeat(52)}`, executable: '/opt/homebrew/bin/bun' })}\n`
+  }
+
+  // Act
+  const refusal = await refusalOf(
+    requireBunTestRuntime(runProgram, '/Users/learner'),
+  )
+
+  // Assert
+  assert.equal(refusal.code, 'PREREQUISITE_MISSING')
+  assert.equal(
+    refusal.message,
+    'node-test\'s adapter "bun-test" needs Bun 1.4.4 or later, and the release of the Bun found (the first bun on the editor\'s PATH, then ~/.bun/bin/bun) could not be read, so nothing was launched.',
+  )
+})
+
 // protects=a learner whose Bun 1.4.4 or later answers gets that Bun for the bun-test run, by its real path and release; fails_when=a usable Bun is refused, or the run records the bare command instead of the binary it launches; no_claim=a real Bun installation
 test('a bun-test start whose Bun answers with 1.4.5 runs on that Bun', async () => {
   // Arrange

@@ -294,6 +294,29 @@ test('a Bun that ends bun -e with an exit code makes the bun-test readiness name
   })
 })
 
+// protects=codebook_status never publishes a release longer than 64 characters that a bun wrapper on the PATH printed: the readiness names an unreadable release and carries no version; fails_when=the over-long release reads ready and reaches bunTest.version, or is quoted into missing; no_claim=the start's own refusal (requireBunTestRuntime's tests) or how long real releases are
+test('a bun that reports a release longer than 64 characters makes the bun-test readiness name an unreadable release, without the release', async () => {
+  // Arrange
+  const programs = scriptedPrograms({
+    bun: async () =>
+      identity(`1.4.5-canary.${'1'.repeat(52)}`, '/opt/homebrew/bin/bun'),
+  })
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+  })
+
+  // Act
+  const readiness = await checkBunTest('/opt/homebrew/bin', '/Users/learner')
+
+  // Assert
+  assert.deepEqual(readiness, {
+    ready: false,
+    missing: [
+      `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and the release of the Bun found (the first bun on the editor's PATH, then ~/.bun/bin/bun) could not be read. Ask the learner to check that \`bun --version\` prints a release in a terminal and to reinstall Bun 1.4.4 or later if it does not, then call codebook_status again.`,
+    ],
+  })
+})
+
 // protects=a program named bun that does not print Bun's identity (a wrapper's banner) is named as an unreadable Bun, never quoted and never ready; fails_when=the banner reads ready, is quoted into status, or reads as no Bun found; no_claim=every wrapper's output
 test('a bun that prints no Bun identity makes the bun-test readiness name an unreadable release', async () => {
   // Arrange
