@@ -30,9 +30,13 @@ const noBun: RunBunProgram = async () => {
   throw Object.assign(new Error('spawn bun ENOENT'), { code: 'ENOENT' })
 }
 
+/** The sentence codebook_status gives under bunTest in a native Windows window. */
+const NATIVE_WINDOWS =
+  'node-test\'s adapter "bun-test" needs macOS, Linux or WSL; native Windows is not supported yet.'
+
 /**
  * Prepares a service whose node-test profile has its run factory and history store, whose environment reports the given node-test prerequisites, and whose Bun check is the real one over a scripted Bun reader.
- * @param inputs - The node-test prerequisites the environment reports, the Bun reader, the check's wait and the reader of the Bun file's stamp.
+ * @param inputs - The node-test prerequisites the environment reports, the Bun reader, the check's wait, the reader of the Bun file's stamp and the system the check runs on.
  * @returns The harness and its service.
  * @example const { harness, service } = await bunTestStatusService({ nodeTest, runProgram: bunOnPath })
  */
@@ -45,6 +49,7 @@ async function bunTestStatusService(inputs: {
   runProgram: RunBunProgram
   waitMs?: number
   fileStampOf?: (path: string) => Promise<string | undefined>
+  platform?: NodeJS.Platform
 }) {
   const harness = await createHarness(),
     { service } = harness
@@ -66,6 +71,7 @@ async function bunTestStatusService(inputs: {
     ...(inputs.fileStampOf === undefined
       ? {}
       : { fileStampOf: inputs.fileStampOf }),
+    ...(inputs.platform === undefined ? {} : { platform: inputs.platform }),
   })
   service.environment.bunTestReadiness = () =>
     checkBunTest('/opt/homebrew/bin', '/Users/learner')
@@ -144,6 +150,40 @@ test('codebook_status names a missing Bun under bunTest without making the Vites
       },
       readiness: READINESS_NOTE,
     })
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=an agent reading codebook_status in a native Windows window learns from bunTest, before any start, that a bun-test run cannot run there, and no Bun is asked, while the node-test profile's own ready and missing keep answering for Vitest; fails_when=bunTest reads ready with the Bun found (a start then launches a Bun whose attach needs /bin/ps and cannot finish), names no reason, or the Windows sentence reaches the profile's own missing list and turns a Vitest-ready profile not ready; why_new=the status check never looked at the system (outside voice finding 6); seam=none; no_claim=a real Windows host, or the start's own refusal (environmentBunTestStart tests)
+test('codebook_status in a native Windows window reads bunTest not ready with why, asks no Bun and keeps the Vitest-ready profile ready', async () => {
+  // Arrange
+  const asked: string[] = []
+  const recordedBunOnPath: RunBunProgram = async (program, args) => {
+    asked.push(program)
+    return bunOnPath(program, args)
+  }
+  const { harness, service } = await bunTestStatusService({
+    nodeTest: { ready: true, missing: [], vitestSearch: 'usable' },
+    runProgram: recordedBunOnPath,
+    platform: 'win32',
+  })
+  try {
+    // Act
+    const status = await service.status()
+
+    // Assert
+    const profile = status.profiles.find(
+      (candidate) => candidate.id === NODE_TEST_PROFILE,
+    )
+    assert.deepEqual(profile?.prerequisites, {
+      ready: true,
+      missing: [],
+      vitestSearch: 'usable',
+      bunTest: { ready: false, missing: [NATIVE_WINDOWS] },
+      readiness: READINESS_NOTE,
+    })
+    assert.deepEqual(asked, [])
   } finally {
     await harness.close()
   }

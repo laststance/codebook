@@ -6,11 +6,16 @@ import { test, type TestContext } from 'node:test'
 
 import { z } from 'zod'
 
+import { NODE_TEST_PROFILE } from '../constants'
 import type * as EnvironmentModule from '../environment'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
+import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { BunTestExecutionPlan } from '../utils/planBunTestExecution'
+import * as resolveBunRuntimeModule from '../utils/resolveBunRuntime'
+import type { RunBunProgram } from '../utils/resolveBunRuntime'
 
+import { createHarness } from './helpers'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -26,13 +31,17 @@ const NO_NODE =
 const NO_DEBUGGER =
   'Enable the bundled JavaScript Debugger (ms-vscode.js-debug).'
 
+/** The sentence a bun-test start and codebook_status both give in a native Windows window. */
+const NATIVE_WINDOWS =
+  'node-test\'s adapter "bun-test" needs macOS, Linux or WSL; native Windows is not supported yet.'
+
 /** The preparation deadline of the starts below, on their own clock. */
 const DEADLINE_AT = 1_000_000
 
 /**
  * Builds the real study environment over a temporary trusted repository that holds a library and its `bun:test` test, with a fake editor whose JavaScript Debugger and external Node are present or not, and with the Bun plan replaced when a test gives one.
  * @param context - Removes the repository and disposes the environment when the test ends.
- * @param options - Whether the external Node resolves and the debugger is enabled, and the Bun plan that replaces the real lookup.
+ * @param options - Whether the external Node resolves and the debugger is enabled, the Bun plan that replaces the real lookup, the system the environment's own `process` reports (the real one unless named), and the Bun reader its status check asks (the real one unless named).
  * @returns The environment and a `bun-test` configuration citing the repository's files by their current hashes.
  */
 async function bunTestEnvironment(
@@ -41,6 +50,8 @@ async function bunTestEnvironment(
     nodeAvailable: boolean
     debuggerEnabled: boolean
     planBunTestExecution?: () => Promise<BunTestExecutionPlan>
+    platform?: NodeJS.Platform
+    bunProgram?: RunBunProgram
   },
 ) {
   const root = await realpath(
@@ -82,6 +93,14 @@ async function bunTestEnvironment(
             },
           }
         : {}),
+      ...(options.bunProgram
+        ? {
+            './utils/resolveBunRuntime': {
+              ...resolveBunRuntimeModule,
+              runBunProgram: options.bunProgram,
+            },
+          }
+        : {}),
       vscode: {
         workspace: {
           isTrusted: true,
@@ -103,6 +122,10 @@ async function bunTestEnvironment(
         },
       },
     },
+    // The environment reads the system from its own process, which a test names here.
+    options.platform
+      ? { process: { platform: options.platform, env: process.env } }
+      : {},
   )
   const environment = await boundary.createEnvironment({ extensionPath: root })
   context.after(() => environment.dispose())
@@ -161,6 +184,22 @@ function contractOf(thrown: unknown) {
       recovery: z.string(),
     })
     .parse(thrown.describe())
+}
+
+/**
+ * A Bun reader that answers as a Bun 1.4.5 first on the editor's PATH does, and records every program it was asked to run.
+ * @returns The programs asked, in order, and the reader.
+ * @example const bun = recordedBunOnPath() // bun.asked => ['bun'] once the status check asked it
+ */
+function recordedBunOnPath() {
+  const asked: string[] = []
+  const runProgram: RunBunProgram = async (program) => {
+    asked.push(program)
+    if (program !== 'bun')
+      throw Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' })
+    return `${JSON.stringify({ version: '1.4.5', executable: '/opt/homebrew/bin/bun' })}\n`
+  }
+  return { asked, runProgram }
 }
 
 // protects=F13: a bun-test start waits on the editor's own prerequisites alone, so a learner with Bun but no Node 24 is not refused with PREREQUISITE_MISSING for a Node the run never uses, while a vitest-node start there still names the Node and a bun-test start still names a disabled debugger; fails_when=the start prerequisites ignore the adapter and demand codebook.nodeExecutable of every node-test start, or drop the editor's gaps for bun-test; no_claim=Bun itself (the start's pre-history check looks it up), and the service handing over the adapter (nodeTestBunStartService tests)
@@ -308,4 +347,138 @@ test('a bun-test start whose deadline passes or that is stopped while Bun is loo
     ],
   )
   assert.deepEqual(lookups, ['passing', 'stopped'])
+})
+
+// Value: protects=a learner in a native Windows window, where a Bun test's attach needs /bin/ps and its cleanup a POSIX process group, is refused a bun-test start as a missing prerequisite and reads bunTest not ready with why, before any Bun is asked, while a macOS or Linux window (a WSL window's host reports linux) starts and reads its Bun as before and a vitest-node start on Windows is unchanged; fails_when=native Windows reads no missing prerequisite or a ready Bun, so the start launches a detached Bun whose attach cannot finish and which may be left running; why_new=neither the start prerequisites nor the status check looked at the system (outside voice finding 6); seam=none; no_claim=a real Windows host (the system is the environment's own process.platform here), and the service's order of its checks (the next test)
+test('a native Windows window refuses a bun-test start and reads Bun not ready without asking it, while macOS and Linux are unchanged', async (context) => {
+  // Arrange
+  const windowsBun = recordedBunOnPath(),
+    macBun = recordedBunOnPath(),
+    linuxBun = recordedBunOnPath()
+  const windows = await bunTestEnvironment(context, {
+    nodeAvailable: true,
+    debuggerEnabled: true,
+    platform: 'win32',
+    bunProgram: windowsBun.runProgram,
+  })
+  const mac = await bunTestEnvironment(context, {
+    nodeAvailable: true,
+    debuggerEnabled: true,
+    platform: 'darwin',
+    bunProgram: macBun.runProgram,
+  })
+  const linux = await bunTestEnvironment(context, {
+    nodeAvailable: true,
+    debuggerEnabled: true,
+    platform: 'linux',
+    bunProgram: linuxBun.runProgram,
+  })
+
+  // Act
+  const answers: unknown[] = []
+  for (const { environment } of [windows, mac, linux]) {
+    const start = await environment.nodeTestStartPrerequisites?.('bun-test')
+    const status = await environment.bunTestReadiness?.()
+    // The environment runs in its own realm: its answers are copied into this one before they are compared.
+    answers.push({
+      start: start && { ...start, missing: [...start.missing] },
+      status: status && { ...status, missing: [...status.missing] },
+    })
+  }
+  const vitestOnWindows =
+    await windows.environment.nodeTestStartPrerequisites?.('vitest-node')
+
+  // Assert
+  assert.deepEqual(answers, [
+    {
+      start: { ready: false, missing: [NATIVE_WINDOWS] },
+      status: { ready: false, missing: [NATIVE_WINDOWS] },
+    },
+    {
+      start: { ready: true, missing: [] },
+      status: { ready: true, missing: [], version: '1.4.5' },
+    },
+    {
+      start: { ready: true, missing: [] },
+      status: { ready: true, missing: [], version: '1.4.5' },
+    },
+  ])
+  assert.deepEqual(
+    [windowsBun.asked, macBun.asked, linuxBun.asked],
+    [[], ['bun'], ['bun']],
+  )
+  assert.deepEqual(
+    vitestOnWindows && {
+      ...vitestOnWindows,
+      missing: [...vitestOnWindows.missing],
+    },
+    { ready: true, missing: [] },
+  )
+})
+
+// Value: protects=a bun-test start in a native Windows window ends with PREREQUISITE_MISSING naming the system before Codebook looks for Bun (the first program it would start), before the test's history begins and before any run exists, so no detached Bun is launched or left running; fails_when=the start goes on to the Bun lookup, the history or the run on native Windows; why_new=the start prerequisites a bun-test start waits on never named the system, and no service test ran one on native Windows; seam=none; no_claim=a real Windows host, or the start's other refusals (nodeTestBunStartService tests)
+test('a bun-test start in a native Windows window is refused before Codebook looks for Bun, begins its history or creates its run', async (context) => {
+  // Arrange
+  const windows = await bunTestEnvironment(context, {
+    nodeAvailable: true,
+    debuggerEnabled: true,
+    platform: 'win32',
+  })
+  const harness = await createHarness(),
+    { service } = harness
+  const reached: string[] = []
+  const historyStore = new NodeTestHistoryStore(
+    join(harness.directory, '.learning'),
+    '0'.repeat(64),
+  )
+  const reserveHistory = historyStore.start.bind(historyStore)
+  historyStore.start = (header) => {
+    reached.push('history')
+    return reserveHistory(header)
+  }
+  service.nodeHistoryStore = historyStore
+  // A test history records the build it ran with, which names a source hash.
+  service.environment.build.sourceHash = 'f'.repeat(64)
+  service.environment.nodeTestStartPrerequisites =
+    windows.environment.nodeTestStartPrerequisites
+  service.environment.checkNodeTestFiles = async () => {
+    reached.push('Bun lookup')
+    return rootPlan(harness.directory)
+  }
+  service.environment.createNodeTestRun = async () => {
+    reached.push('run')
+    throw new Error('no run starts on native Windows')
+  }
+  const configuration: NodeTestConfiguration = {
+    version: 1,
+    adapter: 'bun-test',
+    book: harness.configuration.book,
+    testFile: 'src/theme.test.ts',
+    testTitles: ['theme', 'selects the dark theme'],
+    testHash: 'a'.repeat(64),
+    source: harness.configuration.source,
+    inspections: harness.configuration.inspections.slice(0, 1),
+  }
+  try {
+    // Act
+    const record = service.record(
+      service.start({
+        instanceId: service.instanceId,
+        profile: NODE_TEST_PROFILE,
+        key: 'windows',
+        configuration,
+      }),
+    )
+    await record.preparation
+
+    // Assert
+    const { error } = service.state(record)
+    assert.deepEqual(
+      { code: error?.code, message: error?.message },
+      { code: 'PREREQUISITE_MISSING', message: NATIVE_WINDOWS },
+    )
+    assert.deepEqual(reached, [])
+  } finally {
+    await harness.close()
+  }
 })

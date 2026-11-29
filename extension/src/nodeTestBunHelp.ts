@@ -9,7 +9,10 @@ import {
 } from './constants'
 import { testFileAdapterMismatchText } from './utils/assertTestFileFitsAdapter'
 import { nodeTestPlanChangedText } from './utils/nodeTestPlanChangedText'
-import { bunTestRefusalOf } from './utils/requireBunTestRuntime'
+import {
+  BUN_TEST_NATIVE_WINDOWS_TEXT,
+  bunTestRefusalOf,
+} from './utils/requireBunTestRuntime'
 import { BUN_LOOKUP_DESCRIPTION } from './utils/resolveBunRuntime'
 import { unboundBunStopText } from './utils/unboundBunStopText'
 import { BUN_REPORT_REFUSAL } from './utils/verifyBunTestResult'
@@ -27,7 +30,7 @@ export function nodeTestBunHelp() {
     declare: `Declare adapter "bun-test" (API ${BUN_TEST_API} or later) when the test file imports bun:test or the package's test script runs bun test; a Vitest test keeps adapter "vitest-node". The adapter is declared, never detected: bun test also runs node:test and globals-only files, so a file's imports cannot choose it.`,
     workingFolder:
       "The test runs in its working folder: the nearest folder at or above the test file, inside the repository, that holds a package.json (the repository root when none does). That is where the package's own bun test runs and reads bunfig.toml. The run manifest names runner bun-test, workingFolder (repository-relative, . at the root), workingFolderHasBunfig and bunVersion, and not where Bun is installed.",
-    prerequisite: `Bun ${BUN_MINIMUM_VERSION} or later, found as ${BUN_LOOKUP_DESCRIPTION}; the start checks it before the run's history begins. No external Node is needed: codebook.nodeExecutable names the Node that runs Vitest, and its missing entry in codebook_status holds a vitest-node start only.`,
+    prerequisite: `Bun ${BUN_MINIMUM_VERSION} or later, found as ${BUN_LOOKUP_DESCRIPTION}; the start checks it before the run's history begins. No external Node is needed: codebook.nodeExecutable names the Node that runs Vitest, and its missing entry in codebook_status holds a vitest-node start only. The editor must run on macOS, Linux or WSL (a window connected to WSL runs on Linux): on native Windows bunTest reads not ready without asking Bun, and a start is refused before anything is launched (refusals).`,
     command: `Codebook runs bun test --no-install --preload <its test bootstrap> --timeout=${REPOSITORY_RUN_TIMEOUT_MS} --reporter=junit --reporter-outfile=<a private report> --test-name-pattern=<the title pattern> ./<the test file from the working folder>, with Codebook's fixed environment (CI=true, NODE_ENV=test), in a process group of its own. The bootstrap opens the native debugger's endpoint and holds the tests in a beforeAll until Codebook armed the first declared stop; each later stop is armed during the previous pause.`,
     titlePattern: `testTitles are the titles as bun test names them: every enclosing describe title, outermost first, then the test title. Codebook joins them with one space, escapes every regular-expression character and anchors the pattern at both ends (^…$), because bun test matches --test-name-pattern against the titles joined by one space. Two tests whose titles join to the same text (they differ only in how they nest) both match one pattern: Bun has no listing, so both run, and the run is rejected after the fact from Bun's report ("${BUN_REPORT_REFUSAL.severalTests('<N>', '<testFile>', '<their title paths>')}"), with its stops attributed to no test (results says what that changes).`,
     refusals: [
@@ -40,6 +43,11 @@ export function nodeTestBunHelp() {
         code: 'INVALID_CONFIGURATION',
         when: "adapter vitest-node, and the test file imports bun:test (an import declaration, or a literal import('bun:test')) or calls require('bun:test')",
         message: testFileAdapterMismatchText('vitest-node', '<testFile>'),
+      },
+      {
+        code: 'PREREQUISITE_MISSING',
+        when: 'the editor runs on native Windows, where Codebook cannot yet check or end the Bun it would launch (a window connected to WSL runs on Linux and is not refused); nothing is launched and no Bun is asked',
+        message: BUN_TEST_NATIVE_WINDOWS_TEXT,
       },
       {
         code: 'PREREQUISITE_MISSING',

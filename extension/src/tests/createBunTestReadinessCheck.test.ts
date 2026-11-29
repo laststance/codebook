@@ -505,6 +505,96 @@ test('a usable Bun is given again without a probe until it has been remembered f
   assert.deepEqual(programs.asked, ['bun'])
 })
 
+// Value: protects=a chat polling codebook_status while a usable Bun's probe after its reuse time takes longer than the status wait (a mise or asdf shim, a cold start during a build) still reads that Bun ready with its release, and reads what the probe found once it finished; fails_when=the call whose wait ends before that probe answers that Bun did not answer in time, so a working Bun reads not ready every 10 seconds, or the remembered Bun outlives a finished probe that found no Bun; why_new=the reuse-time tests answer their probe at once, so none waited past the status bound (adversarial native finding 5); seam=none; no_claim=how long a real shim takes, or a probe after a changed file or PATH (the remembered Bun answers for neither)
+test('a remembered usable Bun reads ready with its release while its probe after the reuse time outlasts the wait, and not ready once that probe finds no Bun', async () => {
+  // Arrange
+  let clockMs = 0
+  let failProbe: (error: Error) => void = () => undefined
+  const answers: Record<string, () => Promise<string>> = {
+    bun: async () => identity('1.4.5', '/opt/homebrew/bin/bun'),
+  }
+  const programs = scriptedPrograms(answers)
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+    fileStampOf: async () => '41203398:1790000000123456789:61734320',
+    waitMs: 100,
+    now: () => clockMs,
+  })
+  await checkBunTest('/opt/homebrew/bin', '/Users/learner')
+  answers.bun = () =>
+    new Promise<string>((_answer, fail) => {
+      failProbe = fail
+    })
+  clockMs = 10_000
+
+  // Act
+  const whileProbing = await withinBound(
+    checkBunTest('/opt/homebrew/bin', '/Users/learner'),
+    5_000,
+  )
+  const pendingCall = withinBound(
+    checkBunTest('/opt/homebrew/bin', '/Users/learner'),
+    5_000,
+  )
+  failProbe(missingProgram())
+  const afterProbe = await pendingCall
+
+  // Assert
+  assert.deepEqual(whileProbing, {
+    ready: true,
+    missing: [],
+    version: '1.4.5',
+  })
+  assert.deepEqual(afterProbe, {
+    ready: false,
+    missing: [
+      `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and no bun was found (the first bun on the editor's PATH, then ~/.bun/bin/bun). Ask the learner to install Bun 1.4.4 or later (https://bun.sh) so that \`bun\` is on the editor's PATH or in ~/.bun/bin and to reload the editor window, then call codebook_status again.`,
+    ],
+  })
+  assert.deepEqual(programs.asked, [
+    'bun',
+    'bun',
+    '/Users/learner/.bun/bin/bun',
+  ])
+})
+
+// Value: protects=a home folder whose file system stops answering after the reuse time still reads as a Bun that did not answer in time once the new probe answered, instead of as the remembered Bun for as long as the read of the found Bun's file hangs; fails_when=the remembered Bun keeps answering after its new probe answered, so a hung file system reads ready for as long as it hangs; why_new=the remembered Bun answering while that probe runs is new (adversarial native finding 5), and this pins where that answer ends; seam=none; no_claim=a real network file system, or the probe's own deadline
+test('once the probe after the reuse time answered, a hung read of the found Bun file reads as a Bun that did not answer in time', async () => {
+  // Arrange
+  let clockMs = 0
+  let fileAnswers = true
+  const programs = scriptedPrograms({
+    bun: async () => identity('1.4.5', '/opt/homebrew/bin/bun'),
+  })
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+    fileStampOf: () =>
+      fileAnswers
+        ? Promise.resolve('41203398:1790000000123456789:61734320')
+        : new Promise<string | undefined>(() => {}),
+    waitMs: 100,
+    now: () => clockMs,
+  })
+  await checkBunTest('/opt/homebrew/bin', '/Users/learner')
+  fileAnswers = false
+  clockMs = 10_000
+
+  // Act
+  const readiness = await withinBound(
+    checkBunTest('/opt/homebrew/bin', '/Users/learner'),
+    5_000,
+  )
+
+  // Assert
+  assert.deepEqual(readiness, {
+    ready: false,
+    missing: [
+      `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (the first bun on the editor's PATH, then ~/.bun/bin/bun) did not answer \`bun -e\` within 0.1 seconds. Call codebook_status again; if Bun still does not answer, ask the learner to check that \`bun --version\` works in a terminal.`,
+    ],
+  })
+  assert.deepEqual(programs.asked, ['bun', 'bun'])
+})
+
 // protects=a remembered Bun whose file system stopped answering holds one stat of its file and no probe, also once its reuse time ends: the calls after it wait for the check still reading the file instead of starting a lookup that would read the same file again; fails_when=the end of the reuse time starts a new lookup or a second read of the file while the first read still hangs; no_claim=reads of different files (each has its own read)
 test('once the reuse time ends, a status call while the remembered Bun file read still hangs starts no probe and no second read', async () => {
   // Arrange

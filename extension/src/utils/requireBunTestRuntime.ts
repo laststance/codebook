@@ -32,6 +32,26 @@ const START_AGAIN = 'then start the test again with a new key.'
 /** The last step of a Bun that exists but does not answer as Bun does. */
 const REINSTALL_IF_NOT = `reinstall Bun ${BUN_MINIMUM_VERSION} or later if it does not`
 
+/** What a refused bun-test start and `codebook_status` (`bunTest.missing`) both say in a native Windows window ({@link bunTestPlatformGaps}). */
+export const BUN_TEST_NATIVE_WINDOWS_TEXT = `node-test's adapter "bun-test" needs macOS, Linux or WSL; native Windows is not supported yet.`
+
+/**
+ * Names the system as what keeps a bun-test run from this editor window, in the one sentence a refused start and `codebook_status` (`bunTest.missing`) both give.
+ *
+ * Why it exists: on native Windows the run's attach checks the inspector's owner with `/bin/ps` or `/usr/bin/ps` and its cleanup signals Bun's POSIX process group, so the attach cannot complete and Bun could be left running; the start is refused before anything is launched instead. A window connected to WSL runs its extension host on Linux (`linux`) and is not refused.
+ * When it runs: for every bun-test start, from the study environment's start prerequisites (`nodeTestStartPrerequisites`), before Codebook looks for Bun or the run's history begins; and for every status answer, from {@link createBunTestReadinessCheck}, before any Bun is asked.
+ * @param platform - The system the extension host runs on (`process.platform`).
+ * @returns
+ * - on native Windows: {@link BUN_TEST_NATIVE_WINDOWS_TEXT} alone
+ * - on any other system: nothing
+ * @example
+ * bunTestPlatformGaps('win32') // => ['node-test\'s adapter "bun-test" needs macOS, Linux or WSL; native Windows is not supported yet.']
+ * bunTestPlatformGaps('linux') // => []
+ */
+export function bunTestPlatformGaps(platform: NodeJS.Platform): string[] {
+  return platform === 'win32' ? [BUN_TEST_NATIVE_WINDOWS_TEXT] : []
+}
+
 /**
  * Words what the Bun lookup found as the refusal of an `adapter: "bun-test"` start, in the words `codebook_status` names it with (`bunTest.missing`, from the same {@link bunTestFindingWordsOf}), and what the learner does next.
  * @param finding - The Bun that cannot be used, or none ({@link findBunRuntime}).

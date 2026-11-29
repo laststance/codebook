@@ -84,6 +84,7 @@ import {
 import { readRepositoryAdapterReadiness } from './utils/readRepositoryAdapterReadiness'
 import { readStatusAdapterReadiness } from './utils/readStatusAdapterReadiness'
 import { readWxtProjectStatus } from './utils/readWxtProjectStatus'
+import { bunTestPlatformGaps } from './utils/requireBunTestRuntime'
 import { runBunProgram } from './utils/resolveBunRuntime'
 import {
   resolveExternalNode,
@@ -263,6 +264,8 @@ export async function createEnvironment(
   // One Bun check for the window's life: it remembers a usable Bun between status calls and runs one probe at a time.
   const checkBunTest = createBunTestReadinessCheck({
     runProgram: runBunProgram,
+    // The window's own system: native Windows reads not ready without a Bun probe.
+    platform: process.platform,
   })
   const configuredNodeExecutable = () =>
     resolveExternalNodeExecutable(
@@ -747,9 +750,12 @@ export async function createEnvironment(
       return { ready: missing.length === 0, missing }
     },
     async nodeTestStartPrerequisites(adapter) {
-      // A bun-test start runs on the learner's Bun alone, which its pre-history check looks for: the external Node does not hold it, the editor's own gaps do.
+      // A bun-test start runs on the learner's Bun alone, which its pre-history check looks for: the external Node does not hold it, the editor's own gaps and native Windows (whose attach and cleanup cannot work yet) do.
       if (adapter === 'bun-test') {
-        const missing = editorPrerequisiteGaps(workspace)
+        const missing = [
+          ...editorPrerequisiteGaps(workspace),
+          ...bunTestPlatformGaps(process.platform),
+        ]
         return { ready: missing.length === 0, missing }
       }
       const { nodeMissing } = await resolveNodePrerequisites()

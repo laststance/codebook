@@ -77,7 +77,7 @@ test('the README’s Bun section names the manifest’s Bun release only and the
   assert.equal(section.includes('bunExecutable'), false)
 })
 
-// protects=F13 as the help and the README state it: a bun-test start needs Bun and no external Node, so an agent does not hold a Bun test back for a missing codebook.nodeExecutable and a learner with Bun alone knows the test can run; fails_when=the help's prerequisite or the README says nothing of the Node, so the agent reads the Node's missing entry in codebook_status as one that holds a bun-test start too; no_claim=the start's own prerequisites (environmentBunTestStart and nodeTestBunStartService tests)
+// Value: protects=F13 as the help and the README state it: a bun-test start needs Bun and no external Node, so an agent does not hold a Bun test back for a missing codebook.nodeExecutable and a learner with Bun alone knows the test can run, and the help's prerequisite names the systems a Bun test runs on (not native Windows); fails_when=the help's prerequisite or the README says nothing of the Node, so the agent reads the Node's missing entry in codebook_status as one that holds a bun-test start too, or the prerequisite promises a Bun test on native Windows; why_new=the system requirement is new (outside voice finding 6); seam=none; no_claim=the start's own prerequisites (environmentBunTestStart and nodeTestBunStartService tests)
 test('the node-test help and the README say that a bun-test start needs no external Node', async () => {
   // Arrange
   const { prerequisite } = nodeTestBunHelp()
@@ -91,7 +91,7 @@ test('the node-test help and the README say that a bun-test start needs no exter
   // Assert
   assert.equal(
     prerequisite,
-    "Bun 1.4.4 or later, found as the first bun on the editor's PATH, then ~/.bun/bin/bun; the start checks it before the run's history begins. No external Node is needed: codebook.nodeExecutable names the Node that runs Vitest, and its missing entry in codebook_status holds a vitest-node start only.",
+    "Bun 1.4.4 or later, found as the first bun on the editor's PATH, then ~/.bun/bin/bun; the start checks it before the run's history begins. No external Node is needed: codebook.nodeExecutable names the Node that runs Vitest, and its missing entry in codebook_status holds a vitest-node start only. The editor must run on macOS, Linux or WSL (a window connected to WSL runs on Linux): on native Windows bunTest reads not ready without asking Bun, and a start is refused before anything is launched (refusals).",
   )
   assert.deepEqual(readmeMissing, [])
 })
