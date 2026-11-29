@@ -268,18 +268,35 @@ function installSecretFrameObserver(
       ' ',
     )
   }
-  // A root's own text joined to the text before it. Runs of white space collapse across node boundaries too: where they collapse, a text that begins with a space gives none when the text before it ends with white space.
-  const withOwnText = (
-    before: string,
+  // A root's own text as it joins the text before it. Runs of white space collapse across node boundaries too: where the host collapses them, a text that begins with a space gives none when the text before it ends with a space that collapses.
+  const ownTextPiece = (
     data: string,
     whiteSpace: string,
+    isAfterCollapsibleSpace: boolean,
   ): string => {
     const shown = shownText(data, whiteSpace)
-    const joinsRunBefore =
+    return isAfterCollapsibleSpace &&
       !keepsWhiteSpaceRuns(whiteSpace) &&
-      /\s$/.test(before) &&
       shown.startsWith(' ')
-    return before + (joinsRunBefore ? shown.slice(1) : shown)
+      ? shown.slice(1)
+      : shown
+  }
+  // Whether the text that ends an element's rendered text collapses runs of white space: asked of the last text with a box inside the element, where the walk from the end stops. A space that `white-space: pre` keeps takes no following space with it.
+  const lastTextCollapsesRuns = (element: Element, view: Window): boolean => {
+    const texts = element.ownerDocument.createTreeWalker(
+      element,
+      NodeFilter.SHOW_TEXT,
+    )
+    for (
+      let text = texts.lastChild();
+      text !== null;
+      text = texts.previousNode()
+    ) {
+      const holder = text.parentElement
+      if (holder !== null && textHasBox(text as Text))
+        return !keepsWhiteSpaceRuns(view.getComputedStyle(holder).whiteSpace)
+    }
+    return false
   }
   // The rendered text of a shadow root, which has no `innerText` of its own: its children's in order, as one text, so a value split across neighbouring nodes is found as in a document. A text node that is the root's own counts while it has a box and the host's `visibility` does not hide it, with its white space as the host shows it.
   const renderedTextOfShadowRoot = (root: ShadowRoot): string => {
@@ -287,16 +304,32 @@ function installSecretFrameObserver(
     if (view === null) return ''
     const hostStyle = view.getComputedStyle(root.host)
     const hostShowsText = hostStyle.visibility === 'visible'
+    const hostCollapsesRuns = !keepsWhiteSpaceRuns(hostStyle.whiteSpace)
     let text = ''
+    // Whether the text so far ends with a space that collapses, so that a space beginning the next own text shows as nothing. A non-breaking space and a space that a style keeps take no space with them.
+    let endsWithCollapsibleSpace = false
     for (const child of Array.from(root.childNodes)) {
-      if (child.nodeType === 1)
-        text += renderedTextOfChild(child as Element, view)
+      const isElement = child.nodeType === 1
+      let piece = ''
+      if (isElement) piece = renderedTextOfChild(child as Element, view)
       else if (
         child.nodeType === 3 &&
         hostShowsText &&
         textHasBox(child as Text)
       )
-        text = withOwnText(text, (child as Text).data, hostStyle.whiteSpace)
+        piece = ownTextPiece(
+          (child as Text).data,
+          hostStyle.whiteSpace,
+          endsWithCollapsibleSpace,
+        )
+      // A piece that shows nothing changes neither the text nor how it ends.
+      if (piece === '') continue
+      text += piece
+      endsWithCollapsibleSpace =
+        piece.endsWith(' ') &&
+        (isElement
+          ? lastTextCollapsesRuns(child as Element, view)
+          : hostCollapsesRuns)
     }
     return text
   }

@@ -1237,6 +1237,100 @@ test('a secret typed with two spaces that a shadow root shows across two of its 
   assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
 })
 
+// Value: protects=a non-breaking space takes no following space with it: a secret typed with a non-breaking space and a space is found when two neighbouring texts of a shadow root show both; fails_when=the join of neighbouring texts drops the space after any white space, so the two characters the page draws read as one and the secret is never found; why_new=the other tests of neighbouring texts end the first text with an ordinary space; seam=none; no_claim=other space characters that do not collapse
+test('a secret typed with a non-breaking space and a space that a shadow root shows across two of its own texts drops frames and fails the run', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha  beta')
+  // Act: the first text ends with a non-breaking space, the second begins with a space; the browser draws both.
+  await page.evaluate(
+    "(document.getElementById('host').attachShadow({ mode: 'open' }).append('you typed alpha\\u00a0', ' beta'), 1)",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
+})
+
+// Value: protects=a space that a style keeps takes no following space with it: a secret typed with two spaces is found when an element of a shadow root that keeps runs ends with a space and the root's own text after it begins with one; fails_when=the join drops the own text's space after any space, so the two spaces the page draws read as one and the secret is never found; why_new=the other tests of neighbouring pieces use texts of one white-space; seam=none; no_claim=an element whose last text sits in a nested shadow root
+test('a secret typed with two spaces is found when an element that keeps its spaces ends with one and the own text of the shadow root after it begins with one', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha  beta')
+  // Act: the element keeps its last space (white-space: pre), so the space of the text after it shows too.
+  await page.evaluate(
+    "(() => { const root = document.getElementById('host').attachShadow({ mode: 'open' }); const kept = document.createElement('span'); kept.style.whiteSpace = 'pre'; kept.textContent = 'you typed alpha '; root.append(kept, ' beta'); return 1 })()",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
+})
+
+// Value: protects=a space that ends an element's text collapses with the space that begins the shadow root's own text after it, as on screen: a secret with one space is found across the two; fails_when=only two own texts are joined, so an element's last space and the next text's first space stay two and the secret the learner reads is never found; why_new=the other tests of neighbouring pieces join two own texts, or an element that keeps its spaces; seam=none; no_claim=an element whose last text sits in a nested shadow root
+test('a secret with a space is found when an element of a shadow root ends with the space and the own text after it begins with one', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha beta')
+  // Act: the browser draws one space between the two words.
+  await page.evaluate(
+    "(() => { const root = document.getElementById('host').attachShadow({ mode: 'open' }); const bold = document.createElement('b'); bold.textContent = 'you typed alpha '; root.append(bold, ' beta'); return 1 })()",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
+})
+
+// Value: protects=a space that the host keeps does not collapse into a space before it: a secret typed with two spaces is found when an element that collapses runs ends with a space and the own text after it, in a host that keeps runs, begins with one; fails_when=the own text's space is dropped after any collapsing space, also where the host keeps it, so the two spaces the page draws read as one; why_new=the other tests give the element and the own text one white-space, or keep the runs in the element; seam=none; no_claim=an element whose last text sits in a nested shadow root
+test('a secret typed with two spaces is found when an element that collapses spaces ends with one and the own text after it begins with one in a host that keeps its spaces', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load(
+    '<input id="pw" type="password"><div id="host" style="white-space: pre"></div>',
+  )
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha  beta')
+  // Act: the element's last space collapses with nothing, and the host keeps the own text's first space, so the page draws two.
+  await page.evaluate(
+    "(() => { const root = document.getElementById('host').attachShadow({ mode: 'open' }); const bold = document.createElement('b'); bold.style.whiteSpace = 'normal'; bold.textContent = 'you typed alpha '; root.append(bold, ' beta'); return 1 })()",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
+})
+
 // Value: protects=two blocks of a shadow root that are drawn on two lines are two texts: a value whose halves end one block and start the next is no copy, as in a document; fails_when=the children of a shadow root are joined with nothing between them, so text on two lines that happens to form the value ends the run; why_new=the split tests above use children that share a line; seam=none; no_claim=a value that the page draws on one line
 test('text that ends one block or one line of an open shadow root and starts the next is no copy of the secret: frames keep passing', async (context) => {
   // Arrange
