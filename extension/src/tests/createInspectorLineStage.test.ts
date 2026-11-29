@@ -179,3 +179,72 @@ test('a For help line that names another nodejs.org page comes through, while No
     '',
   ])
 })
+
+// Value: protects=a `Debugger listening on` or `Debugger ending on` line that names no loopback inspector endpoint (a port number, a host name alone, an address off the loopback) is the test's own and comes through whole with its line break, also after the program's own text on its line; fails_when=the stage drops such a line, or its part after `assertion failed: ` with its line break, so the terminal, the history and the result tail lose the test's diagnostic; why_new=pass 3 outside voice Medium and Codex structured P2: the rule took any word after the start for the debugger's address, and every earlier test named a loopback endpoint; seam=none; no_claim=a loopback endpoint the test prints itself (left out as the debugger's)
+test('a Debugger line that names no loopback inspector endpoint comes through whole with its line break', () => {
+  // Arrange
+  const stage = createInspectorLineStage()
+
+  // Act
+  const released = [
+    stage.write(
+      'assertion failed: Debugger listening on localhost\nnext diagnostic\n',
+    ),
+    stage.write('Debugger listening on 9229\n'),
+    stage.write('Debugger ending on 9229\n'),
+    stage.write('Debugger listening on ws://example.test:9229/5f0c\n'),
+    stage.end(),
+  ]
+
+  // Assert
+  assert.deepEqual(released, [
+    'assertion failed: Debugger listening on localhost\nnext diagnostic\n',
+    'Debugger listening on 9229\n',
+    'Debugger ending on 9229\n',
+    'Debugger listening on ws://example.test:9229/5f0c\n',
+    '',
+  ])
+})
+
+// Value: protects=text after `Debugger listening on ` that can no longer become a loopback inspector endpoint is released at once instead of held for the rest of its line, and the line comes through whole with its line break where writes split it, also after the program's own text on its line; fails_when=the stage holds `Debugger listening on 92` until its line ends and then drops it, or drops `Debugger listening on local…` after `assertion failed: ` with its line break; why_new=pass 3 outside voice Medium and Codex structured P2: the hold took any word after the start for an address still arriving; seam=none; no_claim=none beyond protects
+test('a Debugger line that can no longer name a loopback inspector endpoint is released at once, and whole where writes split it', () => {
+  // Arrange
+  const stage = createInspectorLineStage()
+
+  // Act
+  const released = [
+    stage.write('Debugger listening on 92'),
+    stage.write('29\n'),
+    stage.write('assertion failed: Debugger listening on local'),
+    stage.write('host\nnext diagnostic\n'),
+    stage.end(),
+  ]
+
+  // Assert
+  assert.deepEqual(released, [
+    'Debugger listening on 92',
+    '29\n',
+    'assertion failed: Debugger listening on local',
+    'host\nnext diagnostic\n',
+    '',
+  ])
+})
+
+// Value: protects=an announcement naming the loopback endpoint on `[::1]` or `localhost`, as Node prints it for those hosts, is left out with its line end as one on `127.0.0.1` is, also where writes split it inside the host or the path; fails_when=the loopback endpoint rule knows only `127.0.0.1`, so the live debugger's address on another loopback name reaches the output; why_new=pass 3 narrowed the rule to loopback endpoints, and every earlier test names `127.0.0.1`; seam=none; no_claim=which loopback name the owned launch listens on (`127.0.0.1`, the launch tests)
+test('an announcement naming the loopback endpoint on [::1] or localhost is left out whole, also where writes split it', () => {
+  // Arrange
+  const stage = createInspectorLineStage()
+
+  // Act
+  const released = [
+    stage.write('Debugger listening on ws://[::'),
+    stage.write('1]:61198/5d82'),
+    stage.write('0af6\nDebugger ending on ws://local'),
+    stage.write('host:61196/62b0\n'),
+    stage.write('1 test failed\n'),
+    stage.end(),
+  ]
+
+  // Assert
+  assert.deepEqual(released, ['', '', '', '', '1 test failed\n', ''])
+})
