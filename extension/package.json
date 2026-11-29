@@ -664,7 +664,7 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "entities": "9.0.0",
     "parse5": "8.1.1",
-    "ws": "8.23.0",
+    "ws": "8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -676,9 +676,9 @@
     "c8": "12.0.0",
     "devtools-protocol": "0.0.1756183",
     "esbuild": "0.28.2",
-    "eslint": "10.15.0",
+    "eslint": "10.16.0",
     "eslint-config-ts-prefixer": "5.1.0",
-    "fallow": "3.49.0",
+    "fallow": "3.50.0",
     "lint-staged": "17.6.2",
     "typescript": "6.0.3",
     "webpack": "5.113.0",
