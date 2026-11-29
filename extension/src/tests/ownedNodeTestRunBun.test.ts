@@ -2338,6 +2338,42 @@ test('a Bun run whose test output the learner closes while its working folder is
   assert.deepEqual(harness.calls, [])
 })
 
+// Value: protects=p3/outside-voice#5: a Bun test whose test file the learner saves with other content while their own pause holds the test after it reached the hold (a pause no budget bounds) is refused as a changed plan naming the test file and both hashes once they continue, and the hold is never released, so Bun never runs the bytes it loaded while the learner reads the saved assertions and no history seals the testHash for them; fails_when=the hold's check of the test file comes before the wait for the learner's pause, so after the pause only the cited sources open in the editor are compared and the test is released on a file whose bytes no longer match its testHash; why_new=Cycle 0156 /gstack-ship pass 3 (outside voice): the test-file tests save the file before Bun starts, none while a pause holds the test before its release; seam=none; no_claim=whether a real Bun reads the test file again (it runs the bytes it loaded), or a module the test file imports
+test('a test file saved with other content while the learner’s pause holds a Bun test before its release refuses the run, and the hold is never released', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    learnerPausesWhileArming: {},
+  })
+  const preparation = rejectionOf(harness.run.prepare())
+  // Observed at once, so a run that is released after all fails at its await below, not as an unhandled rejection.
+  preparation.catch(() => undefined)
+  await waitUntil(
+    () =>
+      harness.events.some((event) => event.type === 'node-test.learner-paused'),
+    'the learner pause the run reports',
+    5_000,
+  )
+
+  // Act
+  await writeFile(harness.testFile, SAVED_TEST_TEXT)
+  harness.learnerContinues()
+  const failure = await within(preparation, 5_000)
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.deepEqual(
+    { code: failure.code, message: failure.message },
+    {
+      code: 'INVALID_CONFIGURATION',
+      message:
+        "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (the test file now has SHA-256 0c6261e6e421a9ea48bc2e8b773c968fad6f4a18ff6b90bed911fbd209c69509, not its testHash abb81d732cb4681c9e7d9810610cbaf7b300e860d97edf37780d961ea6ae5d19); start the test again.",
+    },
+  )
+  assert.equal(harness.calls.includes('release'), false)
+  assert.equal(harness.calls.includes('close'), true)
+})
+
 // Value: protects=the bunfig.toml Bun reads when it starts is the one the plan saw: a working folder's bunfig.toml the learner saves with another test preload after the launch's checks (here while the output terminal opens, after the second Bun lookup) refuses the run as a changed plan naming that bunfig.toml before Bun starts, so no test runs under a setup the plan did not approve; fails_when=the last look at the bunfig.toml comes before the second Bun lookup and the output terminal's wait, so Bun starts with the edited preload while the run keeps the planned bunfig.toml's facts; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice, Codex P2): the bunfig.toml tests change it before the launch's checks, and after them only the test file was compared again; seam=none; no_claim=a bunfig.toml saved once Bun started (Bun has read it by then), or a file the bunfig.toml preloads (only its own bytes are compared)
 test('a bunfig.toml saved with another preload while a Bun run’s output terminal opens refuses the run as a changed plan before Bun starts', async (t) => {
   // Arrange

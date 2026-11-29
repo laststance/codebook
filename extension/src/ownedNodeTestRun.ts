@@ -660,13 +660,13 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Lets a Bun test run to its first declared stop once its file has loaded: waits until the test bootstrap's hold reports reached with the test process still in its working folder ({@link waitForBunHold}), arms the first stop and waits until the debugger verifies it ({@link armDeclaredStop}), compares the test file Bun loaded with its `testHash` once more ({@link verifyBunTestFile}), waits out a pause that began meanwhile, resuming one the run's own breakpoint alone made outside the cited test and leaving any other to the learner, who is told of it once ({@link examineHoldPause}), checks once more that the debugger still verifies the stop ({@link assertNextStopArmed}) and that the cited sources open in the editor hold the cited text, releases the hold and captures the stop.
+   * Lets a Bun test run to its first declared stop once its file has loaded: waits until the test bootstrap's hold reports reached with the test process still in its working folder ({@link waitForBunHold}), arms the first stop and waits until the debugger verifies it ({@link armDeclaredStop}), waits out a pause that began meanwhile, resuming one the run's own breakpoint alone made outside the cited test and leaving any other to the learner, who is told of it once ({@link examineHoldPause}), compares the test file Bun loaded with its `testHash` once more once no pause holds the test, again after any pause that began meanwhile ({@link verifyBunTestFile}), checks once more that the debugger still verifies the stop ({@link assertNextStopArmed}) and that the cited sources open in the editor hold the cited text, releases the hold and captures the stop.
    *
    * Why it exists: Bun offers no entry pause like Vitest's `--inspect-brk`, and a stop armed before Bun loads its file can silently never pause (Cycle 0156 probe: "Breakpoint for given location already exists"). The hold runs after the file and the library code it imports loaded, before the first test, so the stop binds once, at its mapped place; the hold is released only while it is verified, and only on the test file the history names.
    * Called by {@link prepareOwned} for an `adapter: "bun-test"` run, once the debugger is bound. The arming gets its own budget once the hold is reached, however long the test file took to load, as the Bun server route's late arming does; a learner's pause before the release has none, since only the learner continues it.
    * @param launch - The sealed `bun test` command, with the run's hold token.
    * @returns The first declared stop, captured at its native pause.
-   * @throws The hold's or the release's failure, the refusal of a test process that runs in another folder once the hold is reached ({@link bunTestFolderChangedText}), the refusal of a stop bound elsewhere or not at all, also when the debugger no longer verifies it right before the release ({@link unboundBunStopText}), a changed plan's `INVALID_CONFIGURATION` {@link StudyError} before the release for a test file saved with other content or whose cited path leads elsewhere since the launch's checks, the session's end or the run's cancellation while a pause holds the test before the release, the failed continuation of a pause the run's own breakpoint made before the release, a `SOURCE_CHANGED` {@link StudyError} before the release while the editor holds other text for a cited source than the article cites, or the capture's failure.
+   * @throws The hold's or the release's failure, the refusal of a test process that runs in another folder once the hold is reached ({@link bunTestFolderChangedText}), the refusal of a stop bound elsewhere or not at all, also when the debugger no longer verifies it right before the release ({@link unboundBunStopText}), a changed plan's `INVALID_CONFIGURATION` {@link StudyError} before the release for a test file saved with other content or whose cited path leads elsewhere since the check right before Bun started, also one saved while a pause held the test, the session's end or the run's cancellation while a pause holds the test before the release, the failed continuation of a pause the run's own breakpoint made before the release, a `SOURCE_CHANGED` {@link StudyError} before the release while the editor holds other text for a cited source than the article cites, or the capture's failure.
    * @example await this.prepareFirstBunStop(launch) // => { index: 0, frame: { line: 3, column: 3, … }, … }
    */
   private async prepareFirstBunStop(
@@ -685,9 +685,7 @@ export class OwnedNodeTestRun {
       status: registration.status,
       elapsedMs: this.owned!.elapsedMs(),
     })
-    // Bun has loaded the test file by now: one saved with other content since the launch's last check (while the output terminal opened, Bun started or the debugger attached) is refused before any of its tests runs, so the history never names a testHash Bun did not run.
-    await verifyBunTestFile(launch, this.configuration)
-    // The hold keeps the tests waiting, not the program: a timer or a promise callback of the loaded file can still pause the test once the hold was reached, at the learner's breakpoint (or the Pause button can) or at the first stop's own breakpoint, armed now. Such a pause comes before every pause the stop's wait looks at, so it is told apart here and waited out without a budget: one the run's own breakpoint alone made is resumed, and the test is released only once no pause holds it. The last await before those pauses are counted.
+    // The hold keeps the tests waiting, not the program: a timer or a promise callback of the loaded file can still pause the test once the hold was reached, at the learner's breakpoint (or the Pause button can) or at the first stop's own breakpoint, armed now. Such a pause comes before every pause the stop's wait looks at, so it is told apart here and waited out without a budget: one the run's own breakpoint alone made is resumed, and the test is released only once no pause holds it.
     // A pause the learner was told of while the file loaded stays theirs, and is not reported again.
     const sessionId = this.bound!.session.id,
       examinedPauses = new Map<NativePause, boolean>(
@@ -697,9 +695,15 @@ export class OwnedNodeTestRun {
       async () => {
         this.assertActive(sessionId)
         // Only an accepted resume or step, or a `continued` event, ends a pause: a Continue the adapter has not answered can still be refused, and the test then stays paused where it was.
-        if (!this.pausedSessions.remainsPaused(sessionId)) return true
-        await this.examineHoldPause(sessionId, examinedPauses)
-        return false
+        if (this.pausedSessions.remainsPaused(sessionId)) {
+          await this.examineHoldPause(sessionId, examinedPauses)
+          return false
+        }
+        // Bun has loaded the test file by now: one saved with other content or moved since the check right before Bun started (while the debugger attached, or while a pause held the test, which no budget bounds) is refused before any of its tests runs, so the history never names a testHash Bun did not run. Compared once no pause holds the test: the last await before the release.
+        const pausesBeforeTheRead = this.stops.length
+        await verifyBunTestFile(launch, this.configuration)
+        // A pause that began while the file was read is waited out first, and the file compared again after it.
+        return this.stops.length === pausesBeforeTheRead
       },
       'the learner to continue a pause before the Bun test hold is released',
       Number.POSITIVE_INFINITY,
