@@ -85,6 +85,24 @@ const RUNNER_WITH_DETACHED_STDERR_HOLDING_HELPER = [
   '',
 ].join('\n')
 
+/** A stand-in test command that starts a loopback server in its own process group with its output ignored, as a test that starts a server in the background would, unreferences it, prints its summary and ends with code 0: both of the test's output pipes close at its exit while the server still runs in the test's process group. */
+const RUNNER_WITH_OUTPUTLESS_BACKGROUND_SERVER = [
+  "const { spawn } = require('node:child_process')",
+  "const server = spawn(process.execPath, ['-e', \"require('node:net').createServer().listen(0, '127.0.0.1')\"], { stdio: 'ignore' })",
+  'server.unref()',
+  "process.stdout.write('1 test passed\\n')",
+  '',
+].join('\n')
+
+/** A stand-in test command that starts a helper in its own process group with its output ignored, which ends by itself 300 ms after it started, prints its summary and ends with code 0: the test's process group outlives the test for a moment, then ends while nothing holds the test's output. */
+const RUNNER_WITH_BRIEFLY_LINGERING_HELPER = [
+  "const { spawn } = require('node:child_process')",
+  "const helper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300)'], { stdio: 'ignore' })",
+  'helper.unref()',
+  "process.stdout.write('1 test passed\\n')",
+  '',
+].join('\n')
+
 /**
  * Launches a stand-in test command as an owned test, as the Vitest route launches its command; the folder is removed, and a process group the test's own release left behind is ended, after the test.
  * @param t - The test.
@@ -134,6 +152,33 @@ function answerAsAnotherJobOfLeaderId(t: TestContext, processGroup: number) {
         )
           throw error
         if (pid < 0 && signal !== 0) signalled.push(String(signal))
+        return true
+      }
+    },
+  )
+  return { signalled, restore: (): void => killMock.mock.restore() }
+}
+
+/**
+ * Answers for an exited test's process group number as the system would once the test's own group ended and another job's group took that number and then lost its own leader: no process holds the number, but a probe of the group of that number succeeds, and a signal sent to that group is recorded instead of sent. While anything of the test still holds the number, and for every other number, the real process.kill answers.
+ * @param t - The test, whose mock the seam is.
+ * @param processGroup - The test's process group id: its leader's pid.
+ * @returns The signals that were sent to the other job's group, and the seam's restore, which the test runs before its cleanups signal anything.
+ */
+function answerAsLeaderlessGroupOfNumber(t: TestContext, processGroup: number) {
+  const kill = process.kill.bind(process)
+  const signalled: string[] = []
+  const killMock = t.mock.method(
+    process,
+    'kill',
+    (pid: number, signal?: string | number): true => {
+      try {
+        return kill(pid, signal)
+      } catch (error) {
+        // Only the group of the test's number is the other job's; no process holds the number itself, since that group's leader exited.
+        if (pid !== -processGroup || systemErrorCode(error) !== 'ESRCH')
+          throw error
+        if (signal !== 0) signalled.push(String(signal))
         return true
       }
     },
@@ -1074,6 +1119,109 @@ test('a test’s result fails naming its process group when a process the test s
       outcome,
       `The test process exited, but Codebook could not confirm that its process group ${owned.processGroup} ended after SIGTERM and SIGKILL, so a process the test started may still run, and the test's result is not reported. Once that process has ended, codebook_stop releases the run.`,
     )
+  } finally {
+    killMock.mock.restore()
+  }
+})
+
+// Value: protects=a test's result comes only once what is left of its process group ended, also when nothing the test left holds its output: a server the test started in the background with its output ignored no longer runs, nor holds its loopback port, when the result comes; fails_when=the group is ended only while the test's output pipes stay open, so with both pipes closed at the exit the result comes while that server still runs in the test's group; why_new=Cycle 0156 /gstack-ship pass 3 (Codex structured P1): every helper of the earlier group tests held the test's output; seam=a Node stand-in for the test command; no_claim=a real Vitest or Bun run's own children, a server outside the test's process group, which port the server held
+test('a server that a passing test leaves running in its process group with its output ignored is ended before the test’s result comes', async (t) => {
+  // Arrange
+  const owned = await launchStandInTest(
+    t,
+    RUNNER_WITH_OUTPUTLESS_BACKGROUND_SERVER,
+  )
+
+  // Act
+  const result = await owned.result(AbortSignal.timeout(PROMPT_EXIT_BUDGET_MS))
+  const groupGoneAtResult = isProcessGroupGone(owned.processGroup!)
+  await owned.close()
+
+  // Assert
+  assert.deepEqual(result, {
+    exitCode: 0,
+    signal: null,
+    output: '1 test passed\n',
+  })
+  assert.equal(groupGoneAtResult, true)
+})
+
+// Value: protects=the stop of a test whose process group outlived it for a moment and then ended never signals a group of another job that took the group's number afterwards and lost its own leader, and the stop releases the run; fails_when=the release takes any group of that number whose leader id no process holds for the test's own (the pass 2 look) and sends it SIGTERM and SIGKILL; why_new=Cycle 0156 /gstack-ship pass 3 (outside voice 1, Codex structured P2): the pass 2 tests gave the number to a process that held it, never to a group whose own leader exited; seam=process.kill answering for the test's group number, once the test's own group ended, as such a group of another job would; no_claim=a real reuse of the number by the system, a group that ends and is reused between two looks of the cleanup one poll interval apart
+test('the stop of a test whose process group ended after its exit never signals another job’s group that took the number and lost its own leader, and releases the run', async (t) => {
+  // Arrange
+  const owned = await launchStandInTest(t, RUNNER_WITH_BRIEFLY_LINGERING_HELPER)
+  await owned.result(AbortSignal.timeout(PROMPT_EXIT_BUDGET_MS))
+  await waitUntil(
+    () => isProcessGroupGone(owned.processGroup!),
+    'the test’s own process group to end',
+    PROMPT_EXIT_BUDGET_MS,
+  )
+  const otherJob = answerAsLeaderlessGroupOfNumber(t, owned.processGroup!)
+  try {
+    // Act
+    const release = await owned.close().then(
+      () => 'released',
+      (error: Error) => error.message,
+    )
+
+    // Assert
+    assert.deepEqual(otherJob.signalled, [])
+    assert.equal(release, 'released')
+  } finally {
+    otherJob.restore()
+  }
+})
+
+// Value: protects=once the cleanup at a test's exit gave up on a process that outlived SIGKILL, a later stop signals that group no more and reports it instead: the stop fails with the result's sentence naming the group while a group of that number is still there, and releases the run once it is gone; fails_when=the stop sends that group SIGTERM and SIGKILL again by its number, which by then may name another job's group; why_new=Cycle 0156 /gstack-ship pass 3 (outside voice 1): the pass 2 SIGKILL test never stopped the run after its result failed; seam=process.kill taking SIGKILL to the test's group without effect, as for a process in an uninterruptible wait, until the test ends the process itself as the learner would; no_claim=a real process that SIGKILL cannot end, how the service words the failed stop (service tests)
+test('a stop after a process outlived the exit cleanup’s SIGKILL sends that group no signal and fails naming it until it is gone', async (t) => {
+  // Arrange
+  const owned = await launchStandInTest(t, RUNNER_WITH_SIGTERM_IGNORING_HELPER)
+  const kill = process.kill.bind(process)
+  const signalsAfterResult: string[] = []
+  let resultSettled = false
+  const killMock = t.mock.method(
+    process,
+    'kill',
+    (pid: number, signal?: string | number): true => {
+      if (pid === -owned.processGroup! && signal !== 0 && resultSettled)
+        signalsAfterResult.push(String(signal))
+      // A member that SIGKILL cannot end: SIGKILL sent to the test's group is taken without effect.
+      if (pid === -owned.processGroup! && signal === 'SIGKILL') return true
+      return kill(pid, signal)
+    },
+  )
+  try {
+    // Act
+    const outcome = await owned
+      .result(AbortSignal.timeout(PROMPT_EXIT_BUDGET_MS))
+      .then(
+        () => 'a result',
+        (error: Error) => error.message,
+      )
+    resultSettled = true
+    const stopWhileLeft = await owned.close().then(
+      () => 'released',
+      (error: Error) => error.message,
+    )
+    killMock.mock.restore()
+    // The learner ends that process, as the sentence leaves to them.
+    signalProcessGroup(owned.processGroup!, 'SIGKILL')
+    await waitUntil(
+      () => isProcessGroupGone(owned.processGroup!),
+      'the process the test left to end',
+      PROMPT_EXIT_BUDGET_MS,
+    )
+    const stopOnceGone = await owned.close().then(
+      () => 'released',
+      (error: Error) => error.message,
+    )
+
+    // Assert
+    const leftSentence = `The test process exited, but Codebook could not confirm that its process group ${owned.processGroup} ended after SIGTERM and SIGKILL, so a process the test started may still run, and the test's result is not reported. Once that process has ended, codebook_stop releases the run.`
+    assert.equal(outcome, leftSentence)
+    assert.deepEqual(signalsAfterResult, [])
+    assert.equal(stopWhileLeft, leftSentence)
+    assert.equal(stopOnceGone, 'released')
   } finally {
     killMock.mock.restore()
   }

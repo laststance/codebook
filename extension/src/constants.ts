@@ -2250,9 +2250,9 @@ export const PRINTABLE_VITEST_VERSION =
 export const NODE_TEST_EXIT_GRACE_MS = 2_000
 /** Wait of a look at whether the owned test process exited while its debugger attaches: none, an exit already observed answers at once. */
 export const NODE_TEST_EXIT_PROBE_MS = 0
-/** How long an exited owned test's output pipes may stay open before what holds them is dealt with ({@link launchNodeTest}): a descendant of the test is then ended, and pipes still open one such wait later are no longer read, so neither the result nor the release waits on them. */
+/** How long, after an owned test exited, what is left of its process group may run by itself before it gets SIGTERM, and its output pipes may stay open before their reading waits for that group's end ({@link launchNodeTest}): pipes still open one such wait after the group ended, or after Codebook gave up on it, are no longer read, so neither the result nor the release waits on them. */
 export const NODE_TEST_OUTPUT_DRAIN_MS = 2_000
-/** How long what is left of an exited owned test's process group may take to end after each signal the output's drain sends it ({@link launchNodeTest}): SIGTERM first, SIGKILL to a group still the test's after this wait, and a member still there one such wait after SIGKILL fails the test's result instead of the result claiming the group ended. */
+/** How long what is left of an exited owned test's process group may take to end after each signal of the cleanup at the test's exit ({@link launchNodeTest}): SIGTERM first, SIGKILL to a group still there after this wait, and a member still there one such wait after SIGKILL fails the test's result instead of the result claiming the group ended; Codebook then signals that group no more. */
 export const NODE_TEST_GROUP_RELEASE_MS = 2_000
 /** Budget for each owned Node test phase: attach through the entry pause, reaching a declared stop while the test runs, and capturing it. */
 export const NODE_TEST_ATTACH_TIMEOUT_MS = 45_000
