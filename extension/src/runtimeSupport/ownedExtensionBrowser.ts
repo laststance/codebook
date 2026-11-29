@@ -440,7 +440,7 @@ type WorkerVersionWatch = {
 
 /**
  * Keeps the latest status Chrome reports for each version of the extension's service worker, from this call on.
- * Why: Chrome tells a version's status only to a listener that is there when it sends the report, and it reports the versions it already knows while the ServiceWorker domain is being enabled. {@link enableWorkerDomainAndAwaitInstall} therefore starts the watch before it enables the domain, so a version that settled before {@link waitForWorkerInstall} began still counts.
+ * Why: Chrome tells a version's status only to a listener that is there when it sends the report, and once the ServiceWorker domain is enabled it reports the versions it already knows, before or after its answer to `ServiceWorker.enable`. {@link enableWorkerDomainAndAwaitInstall} therefore attaches the watch before it enables the domain, so those reports are seen in either order and a version that settled before {@link waitForWorkerInstall} began still counts.
  * @param session - The launch's connection and the extension's id; only versions whose script lies under `chrome-extension://<extensionId>/` are kept.
  * @returns The statuses by version id, updated by each report, and the function that removes the listener.
  * @example
@@ -487,13 +487,13 @@ function hasWorkerInstallSettled(
 /**
  * Waits until the install of the extension's freshly loaded service worker has settled ({@link hasWorkerInstallSettled}), before the launch's first stop of the worker.
  * Why: Chrome installs the worker a moment after `Extensions.loadUnpacked` answers, and a `ServiceWorker.stopAllWorkers` that lands while the version is `installing` fails the install for good: the version turns `redundant`, Chrome never tries again, and the run has no worker to start (Cycle 0155 task 2). The stop after the wait still comes before the seed (ER19).
- * Called by {@link enableWorkerDomainAndAwaitInstall}. An extension without a declared worker does not wait; when `boundMs` passes first, the wait ends without an error and the launch stops the worker as before.
- * @param session - The launch's sleep, abort signal and whether the extension declares a worker.
+ * Called by {@link enableWorkerDomainAndAwaitInstall}. An extension without a declared worker does not wait; when `boundMs` passes first, the wait ends without an error and the launch stops the worker as before. A connection that ends meanwhile (a crashed Chrome) ends the wait at once, also in the middle of a pause, so the launch's next command fails as `BROWSER_LOST` as fast as it did before the wait existed.
+ * @param session - The launch's connection, sleep, abort signal and whether the extension declares a worker.
  * @param statuses - The statuses by version id ({@link watchWorkerVersions}).
  * @param boundMs - The longest wait.
  * @throws {@link StudyError} `RUNTIME_FAILED` when the launch's signal says a stop was accepted (CR14).
  * @example
- * await waitForWorkerInstall(session, watch.statuses, EXTENSION_WORKER_INSTALL_BOUND_MS) // resolves once the version is activated or redundant, else after 10 s
+ * await waitForWorkerInstall(session, watch.statuses, EXTENSION_WORKER_INSTALL_BOUND_MS) // resolves once the version is activated or redundant, at once when the connection ends, else after 10 s
  */
 async function waitForWorkerInstall(
   session: Session,
@@ -502,22 +502,38 @@ async function waitForWorkerInstall(
 ): Promise<void> {
   // A popup-only extension has no worker to install, and Chrome reports no version of one.
   if (!session.hasWorker) return
+  let stopWatchingClose: () => void = () => undefined
+  // Settles when the connection ends, and at once when it has already ended: the connection tells a late listener at once.
+  const connectionEnded = new Promise<'connection-ended'>((resolve) => {
+    stopWatchingClose = session.cdp.onClose(() => resolve('connection-ended'))
+  })
   const budget = new PollBudget(boundMs)
-  // Look at the reported statuses, pause; the last look comes after the last pause, and a spent bound ends the wait without an error.
-  for (;;) {
-    assertNotStopped(session.signal)
-    if (hasWorkerInstallSettled(statuses) || budget.isSpent()) return
-    await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
+  try {
+    // Look at the reported statuses, pause; the last look comes after the last pause, and a spent bound ends the wait without an error.
+    for (;;) {
+      assertNotStopped(session.signal)
+      if (hasWorkerInstallSettled(statuses) || budget.isSpent()) return
+      const pauseEnd = await Promise.race([
+        budget
+          .pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
+          .then((): 'paused' => 'paused'),
+        connectionEnded,
+      ])
+      // A crashed Chrome is not waited for: the next command meets the closed connection and fails the launch as BROWSER_LOST.
+      if (pauseEnd === 'connection-ended') return
+    }
+  } finally {
+    stopWatchingClose()
   }
 }
 
 /**
  * Enables the ServiceWorker domain on the control session and waits until the freshly installed extension's worker has settled ({@link waitForWorkerInstall}), so the launch's first stop does not land while Chrome installs the worker, unless the wait's bound passes first.
- * Called by {@link launchOwnedExtensionBrowser} right after the install. The watch ({@link watchWorkerVersions}) starts before the domain is enabled, because Chrome reports the versions it already knows while it enables the domain; the watch ends with the wait.
+ * Called by {@link launchOwnedExtensionBrowser} right after the install. The watch ({@link watchWorkerVersions}) is attached before the domain is enabled: Chrome reports the versions it already knows once it enables the domain, before or after its answer, and a watch attached first sees either order. The watch ends with the wait.
  * @param session - The launch's connection, ids, sleep and abort signal.
  * @throws {@link StudyError} `CHROME_COMMAND_UNAVAILABLE` when Chrome lacks `ServiceWorker.enable`; `RUNTIME_FAILED` when a stop was accepted during the wait.
  * @example
- * await enableWorkerDomainAndAwaitInstall(session) // resolves once the worker's version is activated or redundant, else after 10 s
+ * await enableWorkerDomainAndAwaitInstall(session) // resolves once the worker's version is activated or redundant, at once when the connection ends, else after 10 s
  */
 async function enableWorkerDomainAndAwaitInstall(
   session: Session,

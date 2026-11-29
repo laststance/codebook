@@ -15,6 +15,9 @@ export type RecordedCommand = {
   sessionId?: string
 }
 
+/** When the fake sends the worker version reports that are due as the ServiceWorker domain is enabled: before its answer to `ServiceWorker.enable`, or after it. */
+export type WorkerVersionReportOrder = 'before-answer' | 'after-answer'
+
 /** What a test changes about the fake browser's behaviour. */
 export type FakeOwnedChromeBehaviour = {
   /** The id `Extensions.loadUnpacked` answers. */
@@ -56,18 +59,29 @@ export type FakeOwnedChromeBehaviour = {
   /** A virtual clock: the dependencies' `now` reads it and every `sleep` and every unanswered command advances it, so a bounded wait runs in no real time. */
   clock?: { now(): number; advance(ms: number): void }
   /**
-   * The statuses the fake reports for the extension's worker version as `ServiceWorker.workerVersionUpdated` on the session that enabled the ServiceWorker domain, each once the virtual clock has run `afterMs` past `ServiceWorker.enable`.
-   * The fake looks for due reports while it answers the enable (before its answer, as Chrome reports the versions it already knows) and each time the clock advances, so a report after 0 ms needs `clock`. Unset, the version is reported `activated` during the enable, as a worker Chrome installed at once; an empty list reports no version.
+   * The statuses the fake reports for worker versions as `ServiceWorker.workerVersionUpdated` on the session that enabled the ServiceWorker domain, each once the virtual clock has run `afterMs` past `ServiceWorker.enable`. A report names the extension's own `worker.js` as version `0` unless it gives its own `versionId` (a second version) or `scriptURL` (another origin's worker).
+   * The reports due at the enable go out as {@link FakeOwnedChromeBehaviour.enableReportOrder} says, later ones as time passes, so a report after 0 ms needs `clock`. Unset, the version is reported `activated` at the enable, as a worker Chrome installed at once; an empty list reports no version.
    */
-  workerVersionReports?: { afterMs: number; status: string }[]
+  workerVersionReports?: {
+    afterMs: number
+    status: string
+    /** The version's id; `0` when left out. */
+    versionId?: string
+    /** The version's script; the extension's own `worker.js` when left out. */
+    scriptURL?: string
+  }[]
+  /**
+   * When the reports due at `ServiceWorker.enable` go out. `after-answer`, the default, holds them until time next passes (the next `sleep`, or a command never answered), which is after the fake answered the enable: Chromium most likely sends them only once it has read its stored registrations. `before-answer` sends them while the fake answers the enable, before its answer.
+   */
+  enableReportOrder?: WorkerVersionReportOrder
 }
 
 /** One `ServiceWorker.stopAllWorkers` as the fake saw it arrive. */
 export type FakeWorkerStop = {
   /** How long after `ServiceWorker.enable` it arrived on the virtual clock: 0 without a clock, `NaN` before the enable. */
   afterEnableMs: number
-  /** The worker version status the fake had reported last, `none` while it had reported none. */
-  versionStatus: string
+  /** The status the fake had reported last for each worker version, by version id, another origin's included; empty while it had reported none. */
+  versionStatuses: Record<string, string>
 }
 
 /** The fake browser as a test sees it. */
@@ -86,8 +100,12 @@ export type FakeOwnedChrome = {
   dropConnection: () => void
   /** Ends the browser process without a signal from the launch, as a crash does. */
   crashProcess: () => void
-  /** Every `ServiceWorker.stopAllWorkers` that arrived, in order, with the time since the enable and the worker version status reported by then. */
+  /** Every `ServiceWorker.stopAllWorkers` that arrived, in order, with the time since the enable and the worker version statuses reported by then. */
   workerStops: FakeWorkerStop[]
+  /** How many listeners of an event method the connection holds now. */
+  eventListenerCount: (method: string) => number
+  /** How many close listeners the connection holds now. */
+  closeListenerCount: () => number
 }
 
 /**
@@ -158,13 +176,13 @@ export function fakeOwnedChrome(
     string,
     Set<(params: Record<string, unknown>, sessionId?: string) => void>
   >()
-  // The worker version reports still to come, oldest first, and the status reported last.
+  // The worker version reports still to come, oldest first, and the status reported last for each version id.
   const versionReportsLeft = [
     ...(behaviour.workerVersionReports ?? [
       { afterMs: 0, status: 'activated' },
     ]),
   ]
-  let reportedVersionStatus = 'none'
+  const reportedVersionStatuses = new Map<string, string>()
   // Set by the first `ServiceWorker.enable`: the session the reports go to and the clock reading they count from.
   let serviceWorkerDomain:
     { sessionId: string | undefined; enabledAt: number } | undefined
@@ -183,13 +201,16 @@ export function fakeOwnedChrome(
     // Every due report goes out once and in order; a later one waits for the clock.
     while (next !== undefined && next.afterMs <= msSinceEnable()) {
       versionReportsLeft.shift()
-      reportedVersionStatus = next.status
+      const versionId = next.versionId ?? '0'
+      reportedVersionStatuses.set(versionId, next.status)
       const report = {
         versions: [
           {
-            versionId: '0',
+            versionId,
             registrationId: '0',
-            scriptURL: `chrome-extension://${behaviour.loadedId}/worker.js`,
+            scriptURL:
+              next.scriptURL ??
+              `chrome-extension://${behaviour.loadedId}/worker.js`,
             status: next.status,
             runningStatus: next.status === 'redundant' ? 'stopped' : 'running',
           },
@@ -250,17 +271,18 @@ export function fakeOwnedChrome(
         installed = true
         return { id: behaviour.loadedId }
       case 'ServiceWorker.enable':
-        // Chrome reports the versions it already knows while it enables the domain, before its answer.
         serviceWorkerDomain ??= {
           sessionId,
           enabledAt: behaviour.clock?.now() ?? 0,
         }
-        reportDueVersionStatuses()
+        // Chrome reports the versions it already knows once the domain is on, before or after its answer; after it, the next passing of time sends them.
+        if (behaviour.enableReportOrder === 'before-answer')
+          reportDueVersionStatuses()
         return {}
       case 'ServiceWorker.stopAllWorkers':
         workerStops.push({
           afterEnableMs: msSinceEnable(),
-          versionStatus: reportedVersionStatus,
+          versionStatuses: Object.fromEntries(reportedVersionStatuses),
         })
         if (stopTimeoutsLeft > 0) {
           stopTimeoutsLeft -= 1
@@ -362,6 +384,9 @@ export function fakeOwnedChrome(
   }
   const connection: FlatCdpConnection = {
     request: async (method, params, sessionId, timeoutMs) => {
+      // A connection that ended refuses every command at once, as the real one does; the browser never receives it.
+      if (connectionClosed)
+        throw new FlatCdpCommandError(method, undefined, 'CDP disconnected')
       const command: RecordedCommand = {
         method,
         params,
@@ -389,6 +414,11 @@ export function fakeOwnedChrome(
       return () => listeners.delete(listener)
     },
     onClose: (listener) => {
+      // A listener added after the end is told at once, as the real connection tells it.
+      if (connectionClosed) {
+        listener()
+        return () => undefined
+      }
       closeListeners.add(listener)
       return () => closeListeners.delete(listener)
     },
@@ -413,6 +443,8 @@ export function fakeOwnedChrome(
     dropConnection: endConnection,
     crashProcess: endProcess,
     workerStops,
+    eventListenerCount: (method) => eventListeners.get(method)?.size ?? 0,
+    closeListenerCount: () => closeListeners.size,
     dependencies: {
       readExecutableVersion: async (executable) => {
         versionReads.push(executable)
