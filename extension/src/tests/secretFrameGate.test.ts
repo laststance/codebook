@@ -1331,6 +1331,52 @@ test('a secret typed with two spaces is found when an element that collapses spa
   assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
 })
 
+// Value: protects=hidden text keeps its place in the line: after an element that ends with text which `visibility` hides, the space that begins the shadow root's own text shows, so a secret typed with two spaces is found there (a document's innerText answers "alpha  beta" for the same nodes); fails_when=the text before is judged by what the element shows ("alpha "), so the own text's space is dropped and the two spaces the page draws read as one; why_new=the other tests put no hidden text between the two spaces; seam=none; no_claim=text hidden by other means than visibility
+test('a secret typed with two spaces is found when hidden text stands between an element that ends with a space and the own text of the shadow root that begins with one', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha  beta')
+  // Act: the element shows "you typed alpha " and ends with the hidden text "zzz", which stands in the line between the two spaces.
+  await page.evaluate(
+    "(() => { const root = document.getElementById('host').attachShadow({ mode: 'open' }); const span = document.createElement('span'); const hidden = document.createElement('i'); hidden.style.visibility = 'hidden'; hidden.textContent = 'zzz'; span.append('you typed alpha ', hidden); root.append(span, ' beta'); return 1 })()",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
+})
+
+// Value: protects=a hidden space that a style keeps takes no following space with it either: after an element that ends with such a space, the space that begins the shadow root's own text shows, so a secret typed with two spaces is found (a document's innerText answers "alpha  beta"); fails_when=only shown text is asked how the element ends, so the collapsing space of "alpha " is taken for the text before and the own text's space is dropped; why_new=the test above hides text that is no space; seam=none; no_claim=text hidden by other means than visibility
+test('a secret typed with two spaces is found when a hidden space that a style keeps stands between an element that ends with a space and the own text that begins with one', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha  beta')
+  // Act: the element shows "you typed alpha " and ends with a hidden space under white-space: pre.
+  await page.evaluate(
+    "(() => { const root = document.getElementById('host').attachShadow({ mode: 'open' }); const span = document.createElement('span'); const hidden = document.createElement('i'); hidden.style.visibility = 'hidden'; hidden.style.whiteSpace = 'pre'; hidden.textContent = ' '; span.append('you typed alpha ', hidden); root.append(span, ' beta'); return 1 })()",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
+})
+
 // Value: protects=two blocks of a shadow root that are drawn on two lines are two texts: a value whose halves end one block and start the next is no copy, as in a document; fails_when=the children of a shadow root are joined with nothing between them, so text on two lines that happens to form the value ends the run; why_new=the split tests above use children that share a line; seam=none; no_claim=a value that the page draws on one line
 test('text that ends one block or one line of an open shadow root and starts the next is no copy of the secret: frames keep passing', async (context) => {
   // Arrange
