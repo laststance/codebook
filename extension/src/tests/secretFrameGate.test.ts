@@ -1439,6 +1439,29 @@ test('a secret with a space is found when hidden text taken out of the line foll
   assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
 })
 
+// Value: protects=each space that begins an own text of a shadow root is read on its own: a secret with two spaces is found when the page draws the first such space (after an element with a box of its own) and not the second (after a text that ends with a space); fails_when=every such space is read the same way in one reading, all shown or all not shown, so a value that needs one of each is never found; why_new=the other tests cross one such space, or two that read the same way; seam=none; no_claim=how often the value is drawn when its readings overlap
+test('a secret with two spaces is found when the page draws the space that begins one own text of a shadow root and not the space that begins the next', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha beta gamma')
+  // Act: the inline-block shows "you typed alpha"; the page draws the space of " beta " after it, and not the space of " gamma" after that text's own last space.
+  await page.evaluate(
+    "(() => { const root = document.getElementById('host').attachShadow({ mode: 'open' }); const chip = document.createElement('span'); chip.style.display = 'inline-block'; chip.textContent = 'you typed alpha '; root.append(chip, ' beta ', ' gamma'); return 1 })()",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
+})
+
 // Value: protects=two blocks of a shadow root that are drawn on two lines are two texts: a value whose halves end one block and start the next is no copy, as in a document; fails_when=the children of a shadow root are joined with nothing between them, so text on two lines that happens to form the value ends the run; why_new=the split tests above use children that share a line; seam=none; no_claim=a value that the page draws on one line
 test('text that ends one block or one line of an open shadow root and starts the next is no copy of the secret: frames keep passing', async (context) => {
   // Arrange

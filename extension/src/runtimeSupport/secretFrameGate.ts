@@ -297,7 +297,17 @@ function installSecretFrameObserver(
     }
     return segments
   }
-  // How often a root draws a value. A document's `innerText` is its rendered text (script, style and hidden elements are left out). A shadow root's text is read both ways at its cuts: `least` counts what is drawn however the browser laid out each line, `most` what is drawn when every cut is a space or when every cut is nothing.
+  // A pattern that finds a value in a shadow root's text whose cuts are written as U+0000, with each cut read on its own as a space or as nothing: a space of the value may be a cut, and cuts may stand between any two of its characters. (Page text that holds U+0000 itself reads as one more cut, which can only find more.)
+  const patternAcrossCuts = (value: string): RegExp =>
+    new RegExp(
+      Array.from(value, (character) =>
+        character === ' '
+          ? '(?: |\\u0000)'
+          : character.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+      ).join('\\u0000*'),
+      'g',
+    )
+  // How often a root draws a value. A document's `innerText` is its rendered text (script, style and hidden elements are left out). A shadow root's text is read both ways at each of its cuts: `least` counts what is drawn however the browser laid out each line, `most` what is drawn in some reading (every cut a space, every cut nothing, or each cut on its own).
   const occurrencesInRoot = (
     root: ParentNode,
     value: string,
@@ -307,14 +317,18 @@ function installSecretFrameObserver(
       return { least: drawn, most: drawn }
     }
     const segments = renderedSegmentsOfShadowRoot(root as ShadowRoot)
+    const least = segments.reduce(
+      (total, segment) => total + countIn(segment, value),
+      0,
+    )
+    // Text without a cut has one reading; an empty value is drawn nowhere.
+    if (segments.length === 1 || value === '') return { least, most: least }
     return {
-      least: segments.reduce(
-        (total, segment) => total + countIn(segment, value),
-        0,
-      ),
+      least,
       most: Math.max(
         countIn(segments.join(' '), value),
         countIn(segments.join(''), value),
+        segments.join('\u0000').match(patternAcrossCuts(value))?.length ?? 0,
       ),
     }
   }
