@@ -50,16 +50,19 @@ type JunitText = { kind: 'text' }
 /** The tags one tag of the text gave, and the position after it. */
 type JunitTagRead = { tags: readonly JunitTag[]; end: number }
 
-/** An open suite's count: the test cases its `tests` attribute declares, and how many test cases the report held before the suite opened. */
-type JunitSuiteCount = { declaredTests: number; testCasesBefore: number }
+/** A number for each count of {@link JUNIT_COUNTS}: what a suite declares, or how many test cases of each kind the report held at some point. */
+type JunitCaseCounts = Record<(typeof JUNIT_COUNTS)[number], number>
 
-/** A report's reading so far: the open elements, outermost first, the titles of the open describe blocks, the open describe blocks past those whose titles are kept, the counts of the open suites (the root's included), the test cases met, the test case being read, and what was gathered. */
+/** An open suite's counts: the test cases its `tests`, `failures` and `skipped` attributes declare, and how many test cases of each kind the report held before the suite opened. */
+type JunitSuiteCount = { declared: JunitCaseCounts; before: JunitCaseCounts }
+
+/** A report's reading so far: the open elements, outermost first, the titles of the open describe blocks, the open describe blocks past those whose titles are kept, the counts of the open suites (the root's included), the test cases met (all, failed and skipped), the test case being read, and what was gathered. */
 type JunitReading = {
   openElements: string[]
   describeTitles: string[]
   describesPastLimit: number
   suiteCounts: JunitSuiteCount[]
-  testCasesRead: number
+  casesRead: JunitCaseCounts
   testcase:
     | { title: string; hasLine: boolean; skipped: boolean; failed: boolean }
     | undefined
@@ -95,9 +98,14 @@ const JUNIT_TEXT_ELEMENTS: ReadonlySet<string> = new Set([
   'error',
   'skipped',
 ])
+/**
+ * The counts Bun writes on the report's root and on every suite (Bun 1.4.4 and 1.4.5), each over the test cases inside it, its describe blocks' included: `tests` counts them all, `failures` those that hold a `<failure>` (or JUnit's `<error>`), `skipped` those that hold a `<skipped>`.
+ * Bun counts them so in every run tried (filtered out, `skip`, `todo`, `failing`, retried, repeated, concurrent, timed out, failed hooks, `--rerun-each`), so a count that disagrees with the test cases is a report Bun did not write: a skipped or failed test case would otherwise read as an executed pass, and a second executed test could hide behind a `<skipped>`.
+ */
+const JUNIT_COUNTS = ['tests', 'failures', 'skipped'] as const
 /** XML's whitespace (spaces, tabs and line ends), from a position on. */
 const XML_WHITESPACE_RUN = /[\t\n\r ]*/y
-/** A count as Bun writes it in a suite's `tests`: decimal digits. */
+/** A count as Bun writes it in a suite's `tests`, `failures` and `skipped`: decimal digits. */
 const DECIMAL_COUNT = /^\d+$/
 /** The name of an element right after its `<`. */
 const OPENING_TAG = /<([A-Za-z][\w.:-]*)/y
@@ -350,9 +358,9 @@ function listTitlePaths(tests: readonly ExecutedBunTest[]): string {
  * Reads the files and executed tests of Bun's JUnit report, in one pass over its tags with a stack of the open elements and no recursion; called by {@link verifyBunTestResult} once the report's bytes are read.
  * @param text - The report's text.
  * @returns Every file the report names and the tests it executed, with their title paths.
- * @throws When the text is not such a report: an element Bun does not write there ({@link JUNIT_CHILDREN}), text outside the elements that hold a reporter's payload ({@link JUNIT_TEXT_ELEMENTS}), a tag that does not end or closes out of order, a describe block or test case without a name, a file suite without a file, a suite whose `tests` count is not the number of test cases it holds, a test that ran inside describe blocks nested deeper than {@link NODE_TEST_TITLE_PATH_LIMIT}, or a root element that does not close.
+ * @throws When the text is not such a report: an element Bun does not write there ({@link JUNIT_CHILDREN}), text outside the elements that hold a reporter's payload ({@link JUNIT_TEXT_ELEMENTS}), a tag that does not end or closes out of order, a describe block or test case without a name, a file suite without a file, a suite or root whose `tests`, `failures` or `skipped` count is missing or is not the number of its test cases, of those that failed or of those skipped ({@link JUNIT_COUNTS}), a test that ran inside describe blocks nested deeper than {@link NODE_TEST_TITLE_PATH_LIMIT}, or a root element that does not close.
  * @example
- * readBunTestReport('<testsuites tests="1"><testsuite name="a.test.ts" file="a.test.ts" tests="1"><testcase name="adds" /></testsuite></testsuites>') // => { files: Set { 'a.test.ts' }, executed: [{ titles: ['adds'], failed: false, isHookFailure: false }] }
+ * readBunTestReport('<testsuites tests="1" failures="0" skipped="0"><testsuite name="a.test.ts" file="a.test.ts" tests="1" failures="0" skipped="0"><testcase name="adds" /></testsuite></testsuites>') // => { files: Set { 'a.test.ts' }, executed: [{ titles: ['adds'], failed: false, isHookFailure: false }] }
  */
 function readBunTestReport(text: string): BunTestReport {
   const reading: JunitReading = {
@@ -360,7 +368,7 @@ function readBunTestReport(text: string): BunTestReport {
     describeTitles: [],
     describesPastLimit: 0,
     suiteCounts: [],
-    testCasesRead: 0,
+    casesRead: { tests: 0, failures: 0, skipped: 0 },
     testcase: undefined,
     documentEnded: false,
     files: new Set(),
@@ -550,7 +558,7 @@ function openJunitElement(
     openTestSuite(reading, parent === 'testsuite', attributes)
   else if (element === 'testcase') {
     noteReportedFile(reading, attributes)
-    reading.testCasesRead += 1
+    reading.casesRead.tests += 1
     reading.testcase = {
       title: requiredName(attributes),
       hasLine: attributes.has('line'),
@@ -573,7 +581,7 @@ function openJunitElement(
  * @returns When the suite is begun.
  * @throws When the suite names no count of its tests ({@link beginSuiteCount}), the file's suite names no file, or a describe block has no name.
  * @example
- * openTestSuite(reading, true, new Map([['name', 'invoice totals'], ['file', 'test/invoice.test.ts'], ['tests', '1']])) // reading.describeTitles ends with 'invoice totals'
+ * openTestSuite(reading, true, new Map([['name', 'invoice totals'], ['file', 'test/invoice.test.ts'], ['tests', '1'], ['failures', '0'], ['skipped', '0']])) // reading.describeTitles ends with 'invoice totals'
  */
 function openTestSuite(
   reading: JunitReading,
@@ -593,42 +601,48 @@ function openTestSuite(
 }
 
 /**
- * Begins the count of an opened suite or of the report's root, which {@link endSuiteCount} compares with the test cases met inside it; called by {@link openJunitElement} for the root and by {@link openTestSuite}.
+ * Begins the counts of an opened suite or of the report's root ({@link JUNIT_COUNTS}), which {@link endSuiteCount} compares with the test cases met inside it; called by {@link openJunitElement} for the root and by {@link openTestSuite}.
  * @param reading - The reading so far; changed in place.
  * @param attributes - The element's attribute values as written.
- * @returns When the count is begun.
- * @throws When the element names no `tests` count, which Bun writes on the root and on every suite, as decimal digits.
+ * @returns When the counts are begun.
+ * @throws When the element names no `tests`, `failures` or `skipped` count, which Bun writes on the root and on every suite, as decimal digits.
  * @example
- * beginSuiteCount(reading, new Map([['name', 'invoice totals'], ['tests', '2']])) // reading.suiteCounts ends with { declaredTests: 2, testCasesBefore: reading.testCasesRead }
+ * beginSuiteCount(reading, new Map([['name', 'invoice totals'], ['tests', '2'], ['failures', '1'], ['skipped', '0']])) // reading.suiteCounts ends with { declared: { tests: 2, failures: 1, skipped: 0 }, before: a copy of reading.casesRead }
  */
 function beginSuiteCount(
   reading: JunitReading,
   attributes: ReadonlyMap<string, string>,
 ): void {
-  const declaredTests = attributes.get('tests')
-  if (declaredTests === undefined || !DECIMAL_COUNT.test(declaredTests))
-    throw new Error('A suite names no count of its tests.')
-  reading.suiteCounts.push({
-    declaredTests: Number(declaredTests),
-    testCasesBefore: reading.testCasesRead,
-  })
+  const declared: JunitCaseCounts = { tests: 0, failures: 0, skipped: 0 }
+  // Bun writes all three on the root and on every suite, so a missing one is no report of Bun's.
+  for (const count of JUNIT_COUNTS) {
+    const value = attributes.get(count)
+    if (value === undefined || !DECIMAL_COUNT.test(value))
+      throw new Error(`A suite names no ${count} count.`)
+    declared[count] = Number(value)
+  }
+  reading.suiteCounts.push({ declared, before: { ...reading.casesRead } })
 }
 
 /**
- * Ends the count of a closed suite or of the root: the test cases met since it opened, its describe blocks' included, must be the ones its `tests` declares, as Bun counts them; called by {@link closeJunitElement}.
+ * Ends the counts of a closed suite or of the root: the test cases met since it opened, its describe blocks' included, and of those the failed and the skipped ones, must be the ones its `tests`, `failures` and `skipped` declare, as Bun counts them ({@link JUNIT_COUNTS}); called by {@link closeJunitElement}.
  * @param reading - The reading so far; changed in place.
- * @returns When the count agrees.
- * @throws When the suite declares another number of tests: a test case was lost, or one stands there that Bun did not count.
+ * @returns When every count agrees.
+ * @throws When the suite declares another number for a count: a test case was lost, one stands there that Bun did not count, or a test case's `<failure>` or `<skipped>` is gone or was not Bun's.
  * @example
- * endSuiteCount(reading) // throws for a suite that declares tests="2" and holds one test case
+ * endSuiteCount(reading) // throws for a suite that declares tests="2" and holds one test case, or declares skipped="1" and holds no <skipped>
  */
 function endSuiteCount(reading: JunitReading): void {
   const suite = reading.suiteCounts.pop()
-  if (
-    !suite ||
-    reading.testCasesRead - suite.testCasesBefore !== suite.declaredTests
-  )
-    throw new Error('A suite counts other tests than the test cases it holds.')
+  // Each count is compared: with tests alone, a case that lost its <failure> or <skipped> would read as an executed pass, and one that gained a <skipped> would hide a second executed test.
+  for (const count of JUNIT_COUNTS)
+    if (
+      !suite ||
+      reading.casesRead[count] - suite.before[count] !== suite.declared[count]
+    )
+      throw new Error(
+        `A suite's ${count} count disagrees with the test cases it holds.`,
+      )
 }
 
 /**
@@ -696,17 +710,23 @@ function endDescribe(reading: JunitReading): void {
 }
 
 /**
- * Ends a test case, keeping one without `<skipped>` as executed and marking one that stands for a failed hook ({@link BUN_HOOK_CASE_NAME}); called by {@link closeJunitElement}.
+ * Ends a test case: counts it as failed or skipped for the open suites' counts ({@link endSuiteCount}), keeps one without `<skipped>` as executed and marks one that stands for a failed hook ({@link BUN_HOOK_CASE_NAME}); called by {@link closeJunitElement}.
  * @param reading - The reading so far; changed in place.
  * @returns When the test case is ended.
  * @throws When the test ran inside describe blocks nested deeper than {@link NODE_TEST_TITLE_PATH_LIMIT}, whose titles were not kept, so it can be no test whose title path the run could confirm.
  * @example
- * endTestCase(reading) // reading.executed gains the test case unless it held <skipped>
+ * endTestCase(reading) // reading.executed gains the test case unless it held <skipped>; reading.casesRead.skipped grows by one if it did
  */
 function endTestCase(reading: JunitReading): void {
   const { testcase } = reading
   reading.testcase = undefined
-  if (!testcase || testcase.skipped) return
+  if (!testcase) return
+  // Bun's failures and skipped count the test cases that hold a <failure> (or an <error>) and a <skipped>, filtered-out tests included.
+  if (testcase.failed) reading.casesRead.failures += 1
+  if (testcase.skipped) {
+    reading.casesRead.skipped += 1
+    return
+  }
   if (reading.describesPastLimit > 0)
     throw new Error(
       `A test ran inside describe blocks nested deeper than ${NODE_TEST_TITLE_PATH_LIMIT}.`,
