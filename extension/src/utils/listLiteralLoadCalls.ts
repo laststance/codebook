@@ -6,23 +6,29 @@ export type LiteralLoadCall = {
   specifier: string
 }
 
+/** The characters that may continue a JavaScript identifier, as ECMAScript reads them: a Unicode ID_Continue character (letters, digits and `_` of any script), `$`, and the zero-width non-joiner and joiner. A character class's content, for a pattern read with the `u` flag. */
+const IDENTIFIER_PART_CHARACTERS = String.raw`\p{ID_Continue}$\u200C\u200D`
+
+/** A JavaScript identifier, as ECMAScript reads it: a Unicode ID_Start letter of any script, `$` or `_`, then {@link IDENTIFIER_PART_CHARACTERS} (`test`, `$spy`, `試験`), for a pattern read with the `u` flag. A Unicode escape sequence in a name (`\u0074est`) is not read. */
+const IDENTIFIER = String.raw`[\p{ID_Start}$_][${IDENTIFIER_PART_CHARACTERS}]*`
+
 /** A quoted string: the scan consumes it whole, so a declaration or a call written inside it is never read. */
 const QUOTED_STRING = String.raw`(?<quote>['"])(?:\\.|(?!\k<quote>)[^\\\n])*\k<quote>`
 
 /** A TypeScript type-only import-equals declaration, `import type X = require('…')`, which the compiler erases: the scan consumes it whole, so its `require` is never read. `import type = require('…')` binds a value named `type` and is no such declaration. */
-const TYPE_ONLY_IMPORT_EQUALS = String.raw`(?<![\w$.])import\s+type\s+[\w$]+\s*=\s*require\s*\(\s*(?<typeOnlyQuote>['"])[^'"\\\n]+\k<typeOnlyQuote>\s*\)`
+const TYPE_ONLY_IMPORT_EQUALS = String.raw`(?<![${IDENTIFIER_PART_CHARACTERS}.])import\s+type\s+${IDENTIFIER}\s*=\s*require\s*\(\s*(?<typeOnlyQuote>['"])[^'"\\\n]+\k<typeOnlyQuote>\s*\)`
 
 /** The text between an import or re-export clause's braces, whose quoted export names may hold a brace. */
 const BRACED_TEXT = String.raw`(?:'[^']*'|"[^"]*"|[^}'"])*`
 
 /** A static import declaration where a statement starts (a line's start, or after `;`, `{` or `}`), however it is spaced: `import <clause> from '…'`, with no space needed before braces or `*`, before `from` or around the quote (`import{test}from'bun:test'`), or `import '…'`. Outside its braces the clause holds no quote, `;`, `=` or parenthesis, so it never runs on into an import-equals declaration, an `import(…)` call or `import.meta`. */
-const IMPORT_DECLARATION = String.raw`import(?<=(?:^|[;{}])\s*import)(?:(?:\s+|(?=[{*]))(?<importClause>(?:[^'";{}()=]|\{${BRACED_TEXT}\})*?)\s*(?<![\w$])from)?\s*(?<importQuote>['"])(?<imported>[^'"\\\n]*)\k<importQuote>`
+const IMPORT_DECLARATION = String.raw`import(?<=(?:^|[;{}])\s*import)(?:(?:\s+|(?=[{*]))(?<importClause>(?:[^'";{}()=]|\{${BRACED_TEXT}\})*?)\s*(?<![${IDENTIFIER_PART_CHARACTERS}])from)?\s*(?<importQuote>['"])(?<imported>[^'"\\\n]*)\k<importQuote>`
 
 /** A re-export declaration where a statement starts, however it is spaced: `export *`, `export * as <name>` or `export { … }`, a `type` before it included, then `from '…'` (`export*from'bun:test'`). */
-const REEXPORT_DECLARATION = String.raw`export(?<=(?:^|[;{}])\s*export)\s*(?<reexportClause>(?:type(?![\w$])\s*)?(?:\*(?:\s*as(?:\s+[\w$]+|\s*'[^']*'|\s*"[^"]*"))?|\{${BRACED_TEXT}\}))\s*from\s*(?<reexportQuote>['"])(?<reexported>[^'"\\\n]*)\k<reexportQuote>`
+const REEXPORT_DECLARATION = String.raw`export(?<=(?:^|[;{}])\s*export)\s*(?<reexportClause>(?:type(?![${IDENTIFIER_PART_CHARACTERS}])\s*)?(?:\*(?:\s*as(?:\s+${IDENTIFIER}|\s*'[^']*'|\s*"[^"]*"))?|\{${BRACED_TEXT}\}))\s*from\s*(?<reexportQuote>['"])(?<reexported>[^'"\\\n]*)\k<reexportQuote>`
 
-/** A `require('<specifier>')` or `import('<specifier>')` call outside a string, with a `typeof` before it and the member read after its closing parenthesis. */
-const LOAD_CALL = String.raw`(?<![\w$.])(?<typeofPrefix>typeof\s+)?(?<call>require|import)\s*\(\s*(?<callQuote>['"])(?<called>[^'"\\\n]+)\k<callQuote>\s*(?:\)(?:\s*\.\s*(?<member>[\w$]+))?|,)`
+/** A `require('<specifier>')` or `import('<specifier>')` call outside a string and not the end of a longer name, with a `typeof` before it and the member read after its closing parenthesis. */
+const LOAD_CALL = String.raw`(?<![${IDENTIFIER_PART_CHARACTERS}.])(?<typeofPrefix>typeof\s+)?(?<call>require|import)\s*\(\s*(?<callQuote>['"])(?<called>[^'"\\\n]+)\k<callQuote>\s*(?:\)(?:\s*\.\s*(?<member>${IDENTIFIER}))?|,)`
 
 /** The scan of a blanked source: each quoted string and each type-only import-equals declaration is consumed whole and loads nothing; every other match is a declaration or a call that may load a module. */
 const STRING_OR_MODULE_LOAD = new RegExp(
@@ -33,11 +39,14 @@ const STRING_OR_MODULE_LOAD = new RegExp(
     REEXPORT_DECLARATION,
     LOAD_CALL,
   ].join('|'),
-  'gm',
+  'gmu',
 )
 
 /** A clause that makes its whole declaration type-only: `type` before the braces, the `*` or the default name; `import type from '…'` imports a default named `type`, so it does not match. */
-const TYPE_ONLY_CLAUSE = /^type(?:\s*[{*]|\s+[\w$])/
+const TYPE_ONLY_CLAUSE = new RegExp(
+  String.raw`^type(?:\s*[{*]|\s+${IDENTIFIER})`,
+  'u',
+)
 
 /** A clause's braces, with the text inside them. */
 const CLAUSE_BRACES = new RegExp(String.raw`\{(${BRACED_TEXT})\}`)
@@ -45,8 +54,11 @@ const CLAUSE_BRACES = new RegExp(String.raw`\{(${BRACED_TEXT})\}`)
 /** One specifier between a clause's braces: the text up to a comma outside quotes. */
 const BRACED_SPECIFIER = /(?:'[^']*'|"[^"]*"|[^,'"])+/g
 
-/** A specifier that binds a value, as TypeScript reads it: a name or a quoted export name, with or without an alias. An inline `type …` specifier does not match (`type as alias` imports the export named `type`, and matches). */
-const VALUE_SPECIFIER = /^(?:[\w$]+|'[^']*'|"[^"]*")(?:\s+as\s+[\w$]+)?$/
+/** A specifier that binds a value, as TypeScript reads it: a name ({@link IDENTIFIER}, any script) or a quoted export name, with or without an alias. An inline `type …` specifier does not match (`type as alias` imports the export named `type`, and matches). */
+const VALUE_SPECIFIER = new RegExp(
+  String.raw`^(?:${IDENTIFIER}|'[^']*'|"[^"]*")(?:\s+as\s+${IDENTIFIER})?$`,
+  'u',
+)
 
 /** The members of the promise a dynamic `import('…')` returns; any other member read from `import('…')` names a type the module exports, as an import type does. */
 const PROMISE_MEMBERS: ReadonlySet<string> = new Set([
@@ -56,18 +68,21 @@ const PROMISE_MEMBERS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Tells whether a static import or re-export declaration loads its module at run time, from its clause: the TypeScript compiler drops a declaration that binds no value.
+ * Tells whether a static import or re-export declaration loads its module at run time, from its clause: the TypeScript compiler erases a declaration that binds only types, and every other one loads its module.
+ * Empty braces load it too: JavaScript loads `import {} from '…'` (a `.test.mjs` file), and Bun 1.4.5 compiles it to `import '…'` in TypeScript as well, although `tsc` and esbuild drop it from a TypeScript file without `verbatimModuleSyntax`.
  * Called by {@link listLiteralLoadCalls} for each declaration its scan finds.
  * @param clause - The text between `import` or `export` and `from`; `undefined` for `import '…'`.
  * @returns
- * - `true` for `import '…'`, a default or namespace import, `export *` and braces that hold a value specifier;
- * - `false` for `import type …` and `export type …`, and for braces that hold only `type …` specifiers, or none.
+ * - `true` for `import '…'`, a default or namespace import, `export *`, braces that hold a value specifier (its names in any script) and empty braces;
+ * - `false` for `import type …` and `export type …`, and for braces that hold only `type …` specifiers.
  * @example
- * declarationLoadsModule('{ test }')      // => true
- * declarationLoadsModule('* as bun')      // => true
- * declarationLoadsModule('type{Mock}')    // => false
- * declarationLoadsModule('{ type Spy }')  // => false
- * declarationLoadsModule(undefined)       // => true
+ * declarationLoadsModule('{ test }')          // => true
+ * declarationLoadsModule('{ test as 試験 }')  // => true
+ * declarationLoadsModule('{}')                // => true
+ * declarationLoadsModule('* as bun')          // => true
+ * declarationLoadsModule('type{Mock}')        // => false
+ * declarationLoadsModule('{ type Spy }')      // => false
+ * declarationLoadsModule(undefined)           // => true
  */
 function declarationLoadsModule(clause: string | undefined): boolean {
   // `import '…'` loads its module for its effects.
@@ -77,8 +92,14 @@ function declarationLoadsModule(clause: string | undefined): boolean {
   const outsideBraces = braces ? clause.replace(braces[0], '') : clause
   // A default name or a `*` outside the braces binds a value.
   if (outsideBraces.trim() !== '') return true
-  return (braces?.[1]?.match(BRACED_SPECIFIER) ?? []).some((specifier) =>
-    VALUE_SPECIFIER.test(specifier.trim()),
+  // A trailing comma leaves a blank piece, which names no specifier.
+  const specifiers = (braces?.[1]?.match(BRACED_SPECIFIER) ?? [])
+    .map((specifier) => specifier.trim())
+    .filter((specifier) => specifier !== '')
+  // Empty braces load the module as `import '…'` does; braces of `type …` specifiers only are erased.
+  return (
+    specifiers.length === 0 ||
+    specifiers.some((specifier) => VALUE_SPECIFIER.test(specifier))
   )
 }
 
@@ -113,8 +134,8 @@ function callLoad({
  * Lists the places a module's source loads another module with a literal specifier, in source order: its static import and re-export declarations, and its `require('<specifier>')` and `import('<specifier>')` calls.
  *
  * Why it exists: a test file can load its test runner by a declaration, a `require` or a dynamic `import()`, written however a formatter or a minifier spaced it; node-test refuses a test file written for the other test runner by all of them.
- * A declaration counts wherever a statement starts (a line's start, or after `;`, `{` or `}`), however it is spaced (`import{test}from'bun:test'`), unless the compiler erases it: `import type …`, `export type …`, braces of `type …` specifiers only.
- * Only code counts: a declaration or call written in a comment, a template literal or a quoted string loads nothing ({@link blankCommentsAndTemplates} blanks the first two and every quoted string continued onto another line, and the scan consumes each other string whole). Neither does a TypeScript import type, which the compiler erases: `typeof import('…')`, `import('…')` followed by a member other than the promise's `then`, `catch` and `finally`, and a type-only import-equals declaration (`import type X = require('…')`). A member call such as `module.require(…)`, a computed specifier (a variable, a template) and regular-expression literals are not read.
+ * A declaration counts wherever a statement starts (a line's start, or after `;`, `{` or `}`), however it is spaced (`import{test}from'bun:test'`), with empty braces (`import {} from 'bun:test'`, which JavaScript and Bun load) included, unless the compiler erases it: `import type …`, `export type …`, braces of `type …` specifiers only. Its names and aliases read as JavaScript identifiers ({@link IDENTIFIER}), in any script: `import { test as 試験 } from 'vitest'` loads `vitest`.
+ * Only code counts: a declaration or call written in a comment, a template literal or a quoted string loads nothing ({@link blankCommentsAndTemplates} blanks the first two and every quoted string continued onto another line, and the scan consumes each other string whole). Neither does a TypeScript import type, which the compiler erases: `typeof import('…')`, `import('…')` followed by a member other than the promise's `then`, `catch` and `finally`, and a type-only import-equals declaration (`import type X = require('…')`). A member call such as `module.require(…)`, a call of a longer name that ends in `require` (`読みrequire(…)`), a computed specifier (a variable, a template), a name written with a Unicode escape sequence and regular-expression literals are not read.
  * Called by {@link assertTestFileFitsAdapter}.
  * @param sourceText - A module's source.
  * @returns The loads in source order, each with its kind and its specifier.
