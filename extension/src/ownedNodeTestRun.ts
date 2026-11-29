@@ -347,7 +347,7 @@ export class OwnedNodeTestRun {
    * Seals the Vitest command of the run after Vitest's listings, within their shared budget ({@link NODE_TEST_LISTING_PHASE_TIMEOUT_MS}), each listing within its own deadline as well, so slow listings end with a sentence naming them; the attach budget starts once they are done.
    * @param plan - The run's Vitest plan.
    * @returns The sealed Vitest command.
-   * @throws The listings' failures and every refusal of {@link prepareNodeTestLaunch}; the listing budget's end, also when it passed while the last listing's result was read or released.
+   * @throws The listings' failures and every refusal of {@link prepareNodeTestLaunch}; the listing budget's end, also when it passed while the last listing's result was read or released, once the sealed launch is the run's, so the release still removes its private report folder.
    * @example const launch = await this.prepareVitestLaunch(plan) // => { vitestRoot: '/repo', program: '/repo/node_modules/vitest/vitest.mjs', … }
    */
   private async prepareVitestLaunch(
@@ -380,6 +380,8 @@ export class OwnedNodeTestRun {
         }),
       plan,
     ).finally(() => listingDeadline.cancel())
+    // The sealed launch is the run's before its budget is read: its private report folder exists already, and the release removes it however the start ends.
+    this.launch = launch
     // A listing budget that passed while the last listing's result was read or released ends the start, too.
     listingSignal.throwIfAborted()
     return launch
@@ -660,17 +662,42 @@ export class OwnedNodeTestRun {
     } catch (error) {
       // Only the arming deadline leaves the stop unbound; any other end (an exit, a cancellation, a binding elsewhere) keeps its own words.
       if (!isArmingDeadline(error)) throw error
-      throw new Error(
-        unboundBunStopText(
-          {
-            declaredStopIndex: index,
-            path: stop.source.path,
-            line: stop.source.line,
-          },
-          'test',
-        ),
-      )
+      throw this.unboundBunStopRefusal(index)
     }
+  }
+
+  /**
+   * Words the refusal of a Bun test's declared stop that the debugger has not verified (or no longer verifies) on its declared line, with the test version of the unbound-stop sentence ({@link unboundBunStopText}).
+   * Called by {@link waitForBunBinding} at its arming deadline and by {@link assertNextStopArmed} for a stop whose binding the adapter's news withdrew.
+   * @param index - The declared stop's index.
+   * @returns The error to throw.
+   * @example throw this.unboundBunStopRefusal(1) // 'Declared stop 2 at src/slug.ts:4 did not bind on Bun: …'
+   */
+  private unboundBunStopRefusal(index: number): Error {
+    const stop = this.launch!.stops[index]!
+    return new Error(
+      unboundBunStopText(
+        {
+          declaredStopIndex: index,
+          path: stop.source.path,
+          line: stop.source.line,
+        },
+        'test',
+      ),
+    )
+  }
+
+  /**
+   * Refuses the next declared stop right before the test is resumed to it when the adapter's news since its arming put its breakpoint away from the declared position, or, on Bun, withdrew its binding: a Bun test never binds it again, while a pending Vitest stop still binds when its module loads.
+   * Called by {@link advance} after its last wait (the accepted pause's check reads the paused frame of a refreshed pause again), so news that arrived meanwhile is refused before the continuation and not one resume later.
+   * @param index - The next declared stop's index.
+   * @throws The refusal of {@link boundElsewhereRefusalText} for a breakpoint the news put elsewhere; on Bun, the refusal of {@link unboundBunStopRefusal} for one it left unverified.
+   * @example this.assertNextStopArmed(1) // throws 'Declared breakpoint 4:3 is bound at 6:3; …' once the adapter reported 6:3
+   */
+  private assertNextStopArmed(index: number): void {
+    this.assertNotMovedByNews(this.launch!.stops[index]!.source)
+    if (this.runsOnBun && !this.breakpoint?.boundPlace(this.bound!.session))
+      throw this.unboundBunStopRefusal(index)
   }
 
   /**
@@ -756,7 +783,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Refuses a stop whose owned breakpoint the adapter's news put away from the declared position, at the moment that news arrives; {@link advance} asks it before it resumes the test and {@link captureStop} at every look while the test runs, so the stop does not end one resume later or at its budget.
+   * Refuses a stop whose owned breakpoint the adapter's news put away from the declared position, at the moment that news arrives; {@link advance} asks it right before it resumes the test ({@link assertNextStopArmed}), {@link waitForBunBinding} while a Bun stop is armed and {@link captureStop} at every look while the test runs, so the stop does not end one resume later or at its budget.
    * @param declared - The position the stop was declared at.
    * @throws The refusal of {@link boundElsewhereRefusalText}, naming both positions.
    * @example
@@ -891,13 +918,12 @@ export class OwnedNodeTestRun {
       ])
       await this.assertAcceptedPause(previous, 'the next declared stop')
       await breakpoint.retire(bound.session, signal)
-      const next = launch.stops[previous.index + 1]!
       // Armed during the previous pause, as the first stop of a Bun test is armed during its hold.
       await this.armDeclaredStop(previous.index + 1, signal)
-      // News that arrived since the receipt was read is refused while the test is still paused.
-      this.assertNotMovedByNews(next.source)
       // The learner can resume or step while retirement and registration are awaited.
       await this.assertAcceptedPause(previous, 'the next declared stop')
+      // Read after the last wait: news that arrived meanwhile, also while the paused frame of a refreshed pause was read again, refuses the stop while the test is still paused.
+      this.assertNextStopArmed(previous.index + 1)
       // Nor is the test resumed on a cited source the learner changed in the editor without saving: the next pause would mark a line of that text. Compared last, so nothing is awaited between this and the resume.
       assertConfiguredSourceDocuments(
         this.workspace,
@@ -1318,7 +1344,7 @@ export class OwnedNodeTestRun {
    *
    * @param error - The failure of the preparation or the continuation.
    * @param stopNumber - The one-based number of the declared stop the test did not reach.
-   * @returns The original error, or one that states the exit, the stop it did not reach and when that stop is reached (for stop 1 only when the test runs its line, for a later stop only when it runs after the previous stop), and points to `testTitles`.
+   * @returns The original error, or one that states the exit, the stop it did not reach and when that stop is reached (for stop 1 only when the test runs its line, for a later stop only when it runs after the previous stop): a Vitest test's points to `testTitles`, a Bun test's names its report's problem or why on Bun ({@link bunEarlyExitText}).
    * @example
    * ```ts
    * await this.explainEarlyExit(new Error('Owned Node debugger session terminated or was cancelled.'), 2)
@@ -1353,14 +1379,14 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Words why a Bun test ended before a declared stop, from Bun's own report of the run: the report's problem when it shows that the title pattern ran no test or more than one (or Bun wrote none), else when the stop is reached, with why a line that runs while a file loads never is on Bun.
+   * Words why a Bun test ended before a declared stop, from Bun's own report of the run: the report's problem when it shows that the title pattern ran no test or more than one (or Bun wrote none), else, the report having shown exactly the cited test, when the stop is reached, with why a line that runs while a file loads never is on Bun.
    * Called by {@link explainEarlyExit} once the process exited, before the release removes the report.
    * @param exit - How the process ended.
    * @param stopNumber - The one-based number of the declared stop the test did not reach.
    * @returns The explanation.
    * @example
    * await this.bunEarlyExitText({ exitCode: 0, signal: null }, 1)
-   * // => 'Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, Codebook arms a declared stop once the test file has loaded, … see codebook://help/node-test.'
+   * // => 'Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, Codebook arms a declared stop once the test file has loaded, … declare a line the test itself runs. See codebook://help/node-test.'
    */
   private async bunEarlyExitText(
     exit: { exitCode: number | null; signal: NodeJS.Signals | null },
@@ -1376,7 +1402,8 @@ export class OwnedNodeTestRun {
     // A report that shows the cited test did not run alone names the cause before anything else.
     if (reportProblem !== undefined)
       return `${earlyExitSentence(exit, stopNumber)} ${reportProblem} Its output is in the Codebook test output; see codebook://help/node-test.`
-    return `${earlyExitSentence(exit, stopNumber)} ${stopReachClause(stopNumber)}; its output is in the Codebook test output. ${BUN_TEST_LOAD_TIME_STOP_TEXT} If Bun skipped the cited test, check that testTitles names it exactly; see codebook://help/node-test.`
+    // The report confirmed that exactly the cited test ran, so Bun skipped nothing: only the stop's line can be the cause.
+    return `${earlyExitSentence(exit, stopNumber)} ${stopReachClause(stopNumber)}; its output is in the Codebook test output. ${BUN_TEST_LOAD_TIME_STOP_TEXT} See codebook://help/node-test.`
   }
 
   private owner(session: vscode.DebugSession): boolean {

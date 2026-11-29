@@ -17,24 +17,34 @@ import { describeNodeTestResult } from '../utils/describeNodeTestResult'
 import { nodeTestResultKind } from '../utils/nodeTestResultKind'
 import type { BunTestExecutionPlan } from '../utils/planBunTestExecution'
 
+import { defer } from './utils/defer'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 /** The adapter's DAP id for Codebook's own breakpoint. */
 const OWNED_BREAKPOINT_ID = 7
+/** The adapter's DAP id for a breakpoint the learner set in the editor. */
+const LEARNER_BREAKPOINT_ID = 12
 /** The run's hold token, as the sealed launch carries it. */
 const HOLD_ID = '0f3c'.repeat(8)
-/** The library the stop is declared in: `slugify`'s body, line 3 at column 3, below an import of the module it calls. */
+/** The library the stops are declared in: `slugify`'s body, below an import of the module it calls. */
 const LIBRARY_TEXT =
   'import { lower } from "./lower"\nexport function slugify(title: string, separator: string): string {\n  const words = lower(title).split(" ")\n  return words.join(separator)\n}\n'
+/** The first declared stop: `slugify`'s first statement, line 3 at column 3. */
 const STOP = {
   path: 'packages/app/src/slug.ts',
   hash: sha256(LIBRARY_TEXT),
   line: 3,
   column: 3,
 }
+/** The second declared stop of a two-stop run: `slugify`'s return, line 4 at column 3. */
+const SECOND_STOP = { ...STOP, line: 4 }
+/** Where the adapter's news moves a verified breakpoint to: a line the run refuses for a stop declared on another. */
+const MOVED_PLACE = { line: 6, column: 3 }
+/** Where the learner's own breakpoint holds the test while its file loads: the body of `lower`, in `src/lower.ts` of the working folder, which the library imports. */
+const LOAD_PAUSE = { name: 'lower', line: 2, column: 3 }
 
-/** What one harness run does: when its owned breakpoint verifies, whether the test reaches the hold, how the test goes on after the release, and what Bun's report says. */
+/** What one harness run does: when its owned breakpoints verify, whether the test reaches the hold, how the test goes on after the release, and what Bun's report says. */
 type BunRunSteps = {
   /** The owned breakpoint verifies this long after it is armed; it never verifies without a value. */
   bindsAfterMs?: number
@@ -42,11 +52,11 @@ type BunRunSteps = {
   holdNeverReached?: boolean
   /** After the release the test process exits with this code instead of pausing at the stop. */
   exitsAfterRelease?: number
-  /** The pause at the stop names no hit ids, as js-debug reports a Bun module's first pause. */
+  /** The pauses at the declared stops name no hit ids, as js-debug reports a Bun module's first pause. */
   pauseWithoutIds?: boolean
-  /** The column the stop is declared at on line 3; the debugger binds and pauses at column 3 whatever is declared. */
+  /** The column the first stop is declared at on line 3; the debugger binds and pauses at column 3 whatever is declared. */
   declaredColumn?: number
-  /** The debugger verifies the breakpoint's line without naming a column, so only the line of its place is known. */
+  /** The debugger verifies a breakpoint's line without naming a column, so only the line of its place is known. */
   bindsAtLineOnly?: boolean
   /** What Bun's report check throws, instead of answering the status. */
   reportProblem?: Error
@@ -56,14 +66,35 @@ type BunRunSteps = {
   exitCodeAtEnd?: number
   /** Replaces the 45 s per-phase budget, so a deadline is reached quickly. */
   budgetMs?: number
+  /** Replaces the active bound of one answer of the test process (20 s), so that bound is reached quickly. */
+  answerBoundMs?: number
+  /** The run declares a second stop, at {@link SECOND_STOP}; the test pauses there when it is continued from the first. */
+  declaresSecondStop?: boolean
+  /** The debugger never verifies the second stop's breakpoint. */
+  secondStopNeverBinds?: boolean
+  /** When the second stop's breakpoint verifies, js-debug re-announces the pause at the first stop (a stack refresh), and while the run reads that pause's frame again the adapter's news moves the second breakpoint to {@link MOVED_PLACE} (`moved`) or calls it unverified (`withdrawn`). */
+  newsWhileRefreshedPauseIsRead?: 'moved' | 'withdrawn'
+  /** The learner's own breakpoint pauses the test while its file loads, at the run's first read of the hold ({@link LOAD_PAUSE}): `holdsBackRead` leaves that read unanswered until the learner continues, and `continuesAfterMs` has the learner continue that long after the pause; without it the test continues for the learner ({@link bunRunHarness}'s `learnerContinues`). */
+  learnerPausesWhileLoading?: {
+    holdsBackRead?: boolean
+    continuesAfterMs?: number
+  }
+  /** The run's reads of the hold get no answer while the test runs. */
+  holdReadsUnanswered?: boolean
+  /** The test process exits with this code while the debugger attaches, and both sessions end before either binds, as when the test file fails at once. */
+  exitsDuringAttach?: number
+  /** The learner types this text into the cited source, without saving, when the run arms the first stop. */
+  typedWhileArming?: string
+  /** The editor lists an enabled breakpoint of the learner on the first stop's line, and the first pause after the release is that breakpoint's, at this column of the line, naming no hit id; the test continues it for the learner. */
+  learnerPausesFirstOnStopLineAtColumn?: number
 }
 
 /**
- * Drives one `adapter: "bun-test"` owned run through fake editor, debugger and process ports, recording the order of the hold, the arming and the release.
- * The fake test process holds in the bootstrap's `beforeAll` until the run evaluates the release expression through the bound session's CDP connection; then it pauses at the declared stop (or exits, as a step names).
+ * Drives one `adapter: "bun-test"` owned run through fake editor, debugger and process ports, recording the order of the hold, the arming, the release and the continuations.
+ * The fake test process holds in the bootstrap's `beforeAll` until the run evaluates the release expression through the bound session's CDP connection; then it pauses at the first declared stop (or exits, as a step names), and each continuation runs it to the next declared stop or to its end.
  * @param t - The test; its end removes the folders.
  * @param steps - What the run's test does ({@link BunRunSteps}).
- * @returns The run and what the fakes observed.
+ * @returns The run, what the fakes observed, and the learner's Continue.
  */
 async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   const directory = await realpath(
@@ -82,6 +113,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   await writeFile(sourceFile, LIBRARY_TEXT)
   const testTitles = ['slug', 'joins lowercase words']
   const source = { ...STOP, column: steps.declaredColumn ?? STOP.column }
+  // Where the test pauses for each declared stop: the debugger binds and pauses at column 3 of the stop's line.
+  const stopPlaces = steps.declaresSecondStop ? [STOP, SECOND_STOP] : [STOP]
   const launch = {
     runner: 'bun-test' as const,
     workspace: directory,
@@ -94,7 +127,12 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     },
     testFile: join(workingFolder, 'test', 'slug.test.ts'),
     testTitles,
-    stops: [{ file: sourceFile, source, inspections: [] }],
+    stops: [
+      { file: sourceFile, source, inspections: [] },
+      ...(steps.declaresSecondStop
+        ? [{ file: sourceFile, source: SECOND_STOP, inspections: [] }]
+        : []),
+    ],
     program: '/Users/learner/.bun/bin/bun',
     args: ['test'],
     report: {
@@ -105,6 +143,10 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   }
   /** The order of what the run did: `hold-asked` (a read of the hold before it was reached), `hold-reached`, `arm`, `bound`, `release`, `continue`, `close`, `stop-debugging`. */
   const calls: string[] = []
+  /** The run's journal, each detail copied into this realm. */
+  const events: Array<{ type: string; detail: unknown }> = []
+  /** The id of each session the run asked the editor to stop, one entry for each request. */
+  const stoppedSessionIds: string[] = []
   const attachConfigurations: vscode.DebugConfiguration[] = []
   const boundDirectories: string[] = []
   const verifiedReports: unknown[] = []
@@ -115,7 +157,26 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   let terminate: ((session: vscode.DebugSession) => void) | undefined
   let exitCode: number | null = null
   let holdReached = false
-  const stopped = (hitBreakpointIds?: number[]) =>
+  /** The frame the paused test's stack shows, and the declared stop it pauses at (-1 before the first). */
+  let pausedFrame = {
+    name: 'slugify',
+    line: STOP.line,
+    column: STOP.column,
+    path: sourceFile,
+  }
+  let pausedAtStop = -1
+  /** Whether js-debug re-announced the pause at the first stop, and whether the adapter's news about the second breakpoint came since. */
+  let pauseRefreshed = false,
+    newsSent = false
+  /** Whether the learner's pause while the test loads has not begun, holds the test, or ended; it ends when the learner continues. */
+  let loadPause: 'none' | 'held' | 'ended' = 'none'
+  const loadPauseEnded = defer<void>()
+  /** The test pauses at a place: its stack shows it, and the adapter announces the pause with the hit ids it names. */
+  const pauseAt = (
+    frame: typeof pausedFrame,
+    hitBreakpointIds?: number[],
+  ): void => {
+    pausedFrame = frame
     tracker?.onDidSendMessage?.({
       type: 'event',
       event: 'stopped',
@@ -125,6 +186,32 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         ...(hitBreakpointIds ? { hitBreakpointIds } : {}),
       },
     })
+  }
+  /** The frame of a declared stop's place. */
+  const stopFrame = (index: number): typeof pausedFrame => ({
+    name: 'slugify',
+    line: stopPlaces[index]!.line,
+    column: stopPlaces[index]!.column,
+    path: sourceFile,
+  })
+  /** The test pauses at a declared stop, at the owned breakpoint, which names its id unless js-debug drops it. */
+  const pauseAtStop = (index: number): void => {
+    pausedAtStop = index
+    pauseAt(
+      stopFrame(index),
+      steps.pauseWithoutIds ? undefined : [OWNED_BREAKPOINT_ID],
+    )
+  }
+  /** js-debug refreshes the paused test's stack (Toggle Skipping this File, for example): it re-announces the same pause, with no client resume. */
+  const refreshPause = (): void => {
+    pauseRefreshed = true
+    tracker?.onDidSendMessage?.({
+      type: 'event',
+      event: 'continued',
+      body: { threadId: 1 },
+    })
+    pauseAt(pausedFrame)
+  }
   const rootSession = {
     id: 'owned-bun-root-session',
     type: 'pwa-node',
@@ -142,22 +229,37 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     async customRequest(command: string): Promise<unknown> {
       if (command === 'continue') {
         calls.push('continue')
-        // The final continuation lets the test finish.
+        // A continuation from a stop with a next one runs the test to that stop; the final one lets the test finish.
+        if (pausedAtStop + 1 < stopPlaces.length) {
+          const next = pausedAtStop + 1
+          queueMicrotask(() => pauseAtStop(next))
+          return {}
+        }
         exitCode = steps.exitCodeAtEnd ?? 0
         return {}
       }
-      if (command === 'stackTrace')
+      if (command === 'stackTrace') {
+        // The adapter's news about the second breakpoint arrives while the run reads the refreshed pause's frame again.
+        if (
+          pauseRefreshed &&
+          !newsSent &&
+          steps.newsWhileRefreshedPauseIsRead
+        ) {
+          newsSent = true
+          latestBreakpoint?.takeNews(steps.newsWhileRefreshedPauseIsRead)
+        }
         return {
           stackFrames: [
             {
               id: 1,
-              name: 'slugify',
-              line: STOP.line,
-              column: STOP.column,
-              source: { path: sourceFile },
+              name: pausedFrame.name,
+              line: pausedFrame.line,
+              column: pausedFrame.column,
+              source: { path: pausedFrame.path },
             },
           ],
         } satisfies DebugProtocol.StackTraceResponse['body']
+      }
       if (command === 'scopes')
         return {
           scopes: [
@@ -171,14 +273,46 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       throw new Error(`Unexpected request ${command}`)
     },
   }
-  /** The test runs on after the release: it pauses at the declared stop, or its process exits. */
+  /** The learner continues their own pause in the native debugger: the editor sends `continue`, and the test runs on, to the hold after a pause while its file loads, to the first stop after a pause on that stop's line. */
+  const learnerContinues = (): void => {
+    tracker?.onWillReceiveMessage?.({
+      type: 'request',
+      seq: 90,
+      command: 'continue',
+      arguments: { threadId: 1 },
+    })
+    if (loadPause === 'held') {
+      loadPause = 'ended'
+      loadPauseEnded.resolve()
+      return
+    }
+    pauseAtStop(0)
+  }
+  /** The learner's own breakpoint pauses the test while its file loads; the learner continues it after a while, unless the test does it for them. */
+  const pauseWhileLoading = (): void => {
+    loadPause = 'held'
+    pauseAt({ ...LOAD_PAUSE, path: join(workingFolder, 'src', 'lower.ts') }, [
+      LEARNER_BREAKPOINT_ID,
+    ])
+    const continuesAfterMs = steps.learnerPausesWhileLoading?.continuesAfterMs
+    if (continuesAfterMs !== undefined)
+      setTimeout(learnerContinues, continuesAfterMs)
+  }
+  /** The test runs on after the release: it pauses at the first declared stop (first at the learner's breakpoint on its line, when a step says so), or its process exits. */
   const runAfterRelease = (): void => {
     if (steps.exitsAfterRelease !== undefined) {
       exitCode = steps.exitsAfterRelease
       terminate?.(session as unknown as vscode.DebugSession)
       return
     }
-    stopped(steps.pauseWithoutIds ? undefined : [OWNED_BREAKPOINT_ID])
+    if (steps.learnerPausesFirstOnStopLineAtColumn !== undefined) {
+      pauseAt({
+        ...stopFrame(0),
+        column: steps.learnerPausesFirstOnStopLineAtColumn,
+      })
+      return
+    }
+    pauseAtStop(0)
   }
   /** Answers one `Runtime.evaluate` of the run as the test bootstrap's hold does. */
   const evaluateInTest = (expression: string): unknown => {
@@ -197,18 +331,67 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     if (!calls.includes('hold-reached')) calls.push('hold-reached')
     return true
   }
+  /** Answers one `Runtime.evaluate` over the CDP connection: a pause the learner makes while the file loads begins at the run's first read of the hold and may hold that read's answer back. */
+  const answerEvaluate = async (expression: string): Promise<unknown> => {
+    const isRelease = expression.includes('.release()')
+    // A test process whose reads of the hold get no answer while it runs.
+    if (steps.holdReadsUnanswered && !isRelease) return new Promise(() => {})
+    const value = evaluateInTest(expression)
+    if (steps.learnerPausesWhileLoading && loadPause === 'none' && !isRelease) {
+      pauseWhileLoading()
+      // A paused test answers this read only once the learner continued.
+      if (steps.learnerPausesWhileLoading.holdsBackRead)
+        await loadPauseEnded.promise
+    }
+    return { result: { type: 'boolean', value } }
+  }
+  const textDocuments: Array<{
+    uri: { scheme: string; fsPath: string }
+    isDirty: boolean
+    getText: () => string
+  }> = []
+  /** The learner types into the cited source and does not save: the editor holds its document with that text. */
+  const typeIntoCitedSource = (text: string): void => {
+    textDocuments.push({
+      uri: { scheme: 'file', fsPath: sourceFile },
+      isDirty: true,
+      getText: () => text,
+    })
+  }
+  let arms = 0
+  let latestBreakpoint: Breakpoint | undefined
   class Breakpoint {
+    /** The stand-in's editor breakpoint: the run tells the learner's breakpoints from it by its id. */
+    readonly breakpoint: { id: string }
     private boundAt?: { line: number; column?: number }
-    constructor() {
+    private refusedAt?: { line: number; column: number }
+    constructor(_file: string, line: number) {
+      const armIndex = arms++
+      this.breakpoint = { id: `owned-breakpoint-${armIndex + 1}` }
+      latestBreakpoint = this
       calls.push('arm')
+      if (armIndex === 0 && steps.typedWhileArming !== undefined)
+        typeIntoCitedSource(steps.typedWhileArming)
       // The debugger verifies the breakpoint once the loaded script is mapped, unless it never does.
-      if (steps.bindsAfterMs !== undefined)
-        setTimeout(() => {
-          calls.push('bound')
-          this.boundAt = steps.bindsAtLineOnly
-            ? { line: STOP.line }
-            : { line: STOP.line, column: STOP.column }
-        }, steps.bindsAfterMs)
+      if (
+        steps.bindsAfterMs === undefined ||
+        (armIndex === 1 && steps.secondStopNeverBinds)
+      )
+        return
+      setTimeout(() => {
+        calls.push('bound')
+        this.boundAt = steps.bindsAtLineOnly
+          ? { line }
+          : { line, column: STOP.column }
+        // js-debug refreshes the paused stack once the second stop verified.
+        if (armIndex === 1 && steps.newsWhileRefreshedPauseIsRead)
+          refreshPause()
+      }, steps.bindsAfterMs)
+    }
+    /** The adapter's later news about this breakpoint: it moved to {@link MOVED_PLACE}, which its owner refuses, or it is unverified now. */
+    takeNews(news: 'moved' | 'withdrawn'): void {
+      this.boundAt = undefined
+      if (news === 'moved') this.refusedAt = MOVED_PLACE
     }
     async registered() {
       return { status: 'pending', breakpointId: OWNED_BREAKPOINT_ID }
@@ -226,8 +409,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     onRequest(): void {}
     onResponse(): void {}
     onEvent(): void {}
-    refusedPlace(): undefined {
-      return undefined
+    refusedPlace() {
+      return this.refusedAt
     }
   }
   class OutputTerminal {
@@ -237,11 +420,31 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     reveal(): void {}
     dispose(): void {}
   }
+  /** A source breakpoint of the editor; only the learner's are listed, the stand-in's own never. */
+  class SourceBreakpoint {
+    readonly enabled = true
+    constructor(
+      readonly id: string,
+      readonly location: {
+        uri: { fsPath: string }
+        range: { start: { line: number; character: number } }
+      },
+    ) {}
+  }
   const editor = {
     Uri: { file: (fsPath: string) => ({ fsPath }) },
-    workspace: { getWorkspaceFolder: () => undefined, textDocuments: [] },
+    SourceBreakpoint,
+    workspace: { getWorkspaceFolder: () => undefined, textDocuments },
     debug: {
-      breakpoints: [],
+      breakpoints:
+        steps.learnerPausesFirstOnStopLineAtColumn === undefined
+          ? []
+          : [
+              new SourceBreakpoint('learner-breakpoint', {
+                uri: { fsPath: sourceFile },
+                range: { start: { line: STOP.line - 1, character: 0 } },
+              }),
+            ],
       registerDebugAdapterTrackerFactory(
         _type: string,
         factory: vscode.DebugAdapterTrackerFactory,
@@ -272,10 +475,17 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
           (await trackerFactory?.createDebugAdapterTracker(
             session as unknown as vscode.DebugSession,
           )) ?? undefined
+        // The test file fails at once: Bun exits while the debugger attaches, and both sessions end before either binds.
+        if (steps.exitsDuringAttach !== undefined) {
+          exitCode = steps.exitsDuringAttach
+          terminate?.(session as unknown as vscode.DebugSession)
+          terminate?.(rootSession as unknown as vscode.DebugSession)
+        }
         return true
       },
-      async stopDebugging(): Promise<void> {
+      async stopDebugging(stopped?: { id: string }): Promise<void> {
         calls.push('stop-debugging')
+        stoppedSessionIds.push(stopped?.id ?? 'no session named')
       },
     },
   }
@@ -287,6 +497,7 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         ...constants,
         NODE_TEST_ATTACH_TIMEOUT_MS:
           steps.budgetMs ?? constants.NODE_TEST_ATTACH_TIMEOUT_MS,
+        ACTIVE_TIMEOUT_MS: steps.answerBoundMs ?? constants.ACTIVE_TIMEOUT_MS,
       },
       './ownedRepositoryBreakpoint': {
         OwnedRepositoryBreakpoint: Breakpoint,
@@ -329,17 +540,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
             },
             cdp: {
               close(): void {},
-              async request(
-                _method: string,
-                parameters: { expression: string },
-              ) {
-                return {
-                  result: {
-                    type: 'boolean',
-                    value: evaluateInTest(parameters.expression),
-                  },
-                }
-              },
+              request: (_method: string, parameters: { expression: string }) =>
+                answerEvaluate(parameters.expression),
             },
           }
         },
@@ -399,13 +601,22 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     directory,
     configuration,
     process.execPath,
-    () => undefined,
+    (type, detail) => {
+      // Copied into this realm, so a test compares the values the run journaled, not the context they were made in.
+      events.push({
+        type,
+        detail:
+          detail === undefined ? undefined : JSON.parse(JSON.stringify(detail)),
+      })
+    },
     [{ path: STOP.path, hash: STOP.hash, text: LIBRARY_TEXT, lineCount: 6 }],
     plan,
   )
   return {
     run,
     calls,
+    events,
+    stoppedSessionIds,
     attachConfigurations,
     boundDirectories,
     verifiedReports,
@@ -414,6 +625,7 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     directory,
     workingFolder,
     launch,
+    learnerContinues,
   }
 }
 
@@ -560,7 +772,7 @@ test('a learner stop at a Bun test’s first stop releases its process, its sess
   })
 })
 
-// protects=the Bun limit for a stop the test never reaches (module top level, describe callbacks, bunfig.toml preloads): the run ends the way a node-test run ends for an unreached stop, naming the exit and the stop, then why on Bun, with the Bun recovery; fails_when=the run waits for the stop until its budget, says Vitest skipped the test, carries the Vitest recovery, or does not say that load-time code is never reached on Bun; no_claim=that a top-level stop binds on Bun (the real-Bun test shows it)
+// protects=the Bun limit for a stop the test never reaches (module top level, describe callbacks, bunfig.toml preloads): the run ends the way a node-test run ends for an unreached stop, naming the exit and the stop, then why on Bun, with the Bun recovery; Bun's report confirmed that exactly the cited test ran, so the sentence does not send the agent to testTitles; fails_when=the run waits for the stop until its budget, says Vitest or Bun skipped the test, carries the Vitest recovery, or does not say that load-time code is never reached on Bun; no_claim=that a top-level stop binds on Bun (the real-Bun test shows it)
 test('a Bun test that exits after its release without reaching its stop ends naming the exit and why on Bun', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
@@ -576,7 +788,7 @@ test('a Bun test that exits after its release without reaching its stop ends nam
   assert.equal(failure.code, 'RUNTIME_FAILED')
   assert.equal(
     failure.message,
-    'Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, Codebook arms a declared stop once the test file has loaded, so a line that runs only while a file loads (module top level, describe callbacks, bunfig.toml preloads) is never reached: declare a line the test itself runs. If Bun skipped the cited test, check that testTitles names it exactly; see codebook://help/node-test.',
+    'Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, Codebook arms a declared stop once the test file has loaded, so a line that runs only while a file loads (module top level, describe callbacks, bunfig.toml preloads) is never reached: declare a line the test itself runs. See codebook://help/node-test.',
   )
   assert.equal(failure.recoveryOverride, NODE_TEST_BUN_FAILED_RECOVERY)
 })
@@ -698,4 +910,68 @@ test('a Bun test whose report reads passed while Bun exits 1 is recorded as fail
   )
   assert.equal(nodeTestResultKind(result), 'failed')
   assert.equal(describeNodeTestResult(result), 'Test failed · exit code 1')
+})
+
+// protects=a Bun test's next declared stop whose breakpoint the adapter's news moves to another line while the run reads a refreshed pause's frame again, after the stop verified, is refused before Codebook resumes the test, naming both places; fails_when=the run sends continue on the verification it read before that wait, so the move is refused only after the test ran on past the previous stop; no_claim=when js-debug sends such news (a reloaded script, for example)
+test('a Bun test’s next stop that the debugger moves while a refreshed pause is read again is refused before the test is resumed', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    declaresSecondStop: true,
+    newsWhileRefreshedPauseIsRead: 'moved',
+  })
+  await harness.run.prepare()
+
+  // Act
+  const failure = await rejectionOf(harness.run.advance())
+
+  // Assert
+  assert.equal(
+    messageOf(failure),
+    'Declared breakpoint 4:3 is bound at 6:3; this stop is captured on its declared line, so declare 6:3 or another statement.',
+  )
+  assert.equal(harness.calls.includes('continue'), false)
+})
+
+// protects=a Bun test's next declared stop whose verified breakpoint the adapter's news withdraws while the run reads a refreshed pause's frame again is refused with the unbound-stop sentence of a later stop before Codebook resumes the test; fails_when=the run resumes the test on a stop the debugger no longer verifies (on Bun it never binds again, so the test runs past it without the promised pause); no_claim=why js-debug withdraws a binding
+test('a Bun test’s next stop whose binding the debugger withdraws while a refreshed pause is read again is refused as unbound, without a resume', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    declaresSecondStop: true,
+    newsWhileRefreshedPauseIsRead: 'withdrawn',
+  })
+  await harness.run.prepare()
+
+  // Act
+  const failure = await rejectionOf(harness.run.advance())
+
+  // Assert
+  assert.equal(
+    messageOf(failure),
+    "Declared stop 2 at packages/app/src/slug.ts:4 did not bind on Bun: the debugger verified no breakpoint on that line while the test was paused at declared stop 1, so the test was not run on. On Bun the first line a module can pause at (in a module that only declares functions, the first statement of its first function) holds the debugger's own module-entry breakpoint, and code that is not loaded yet (a module the test loads later) cannot be armed. Declare the stop on another line of the same function, or in code the test file loads, then start the test again with a new key.",
+  )
+  assert.equal(harness.calls.includes('continue'), false)
+})
+
+// protects=a Bun test's second declared stop that the debugger never verifies while the test is paused at the first is refused with the test sentence that names that moment (the first stop's pause, when later stops are armed), and the test is not run on; fails_when=the sentence says the stop was armed once the test file had loaded, which is only the first stop's moment, or the run resumes the test past the first stop; no_claim=why js-debug leaves a line unverified (the help names the module-entry breakpoint and code loaded later)
+test('a Bun test’s second stop that never verifies during the first stop’s pause is refused naming that pause', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    declaresSecondStop: true,
+    secondStopNeverBinds: true,
+    budgetMs: 300,
+  })
+  await harness.run.prepare()
+
+  // Act
+  const failure = await rejectionOf(harness.run.advance())
+
+  // Assert
+  assert.equal(
+    messageOf(failure),
+    "Declared stop 2 at packages/app/src/slug.ts:4 did not bind on Bun: the debugger verified no breakpoint on that line while the test was paused at declared stop 1, so the test was not run on. On Bun the first line a module can pause at (in a module that only declares functions, the first statement of its first function) holds the debugger's own module-entry breakpoint, and code that is not loaded yet (a module the test loads later) cannot be armed. Declare the stop on another line of the same function, or in code the test file loads, then start the test again with a new key.",
+  )
+  assert.equal(harness.calls.includes('continue'), false)
 })

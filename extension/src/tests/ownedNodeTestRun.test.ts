@@ -2133,6 +2133,33 @@ test('a launch whose listing budget passes after its last listing ended stops be
   }
 })
 
+// protects=the private Vitest report folder that the launch's preparation created is removed by the run's release also when the listing budget passes after the last listing ended, so a start that ends before the attach leaves no report folder behind; fails_when=the run reads the expired budget before the sealed launch is its own, so its release knows no report folder to remove; no_claim=the real folder's creation (prepareNodeTestLaunch tests)
+test('a launch whose listing budget passes after its last listing ended removes its private Vitest report folder', async () => {
+  // Arrange
+  const harness = await nodeRunHarness({
+    launchListingMs: 50,
+    afterListingMs: 300,
+    listingPhaseMs: 200,
+  })
+  try {
+    // Act
+    const failure = await harness.run.prepare().then(
+      () => 'prepared',
+      (error: unknown) => String(error),
+    )
+
+    // Assert
+    assert.equal(
+      failure,
+      "Error: Timed out waiting for the test's Vitest listings",
+    )
+    await assert.rejects(stat(harness.reportDirectory), { code: 'ENOENT' })
+  } finally {
+    await harness.run.stop().catch(() => undefined)
+    await harness.cleanup()
+  }
+})
+
 // Value: protects=a continuation whose next stop was reached keeping the capture's own error when the session ends while that stop's values are read; fails_when=the capture failure is reworded as the test exiting before the stop it reached; why_new=Cycle 0054 /ship Step 11 (Codex adversarial and structured review: frame-checked exact, then reported as not reached); seam=the inspection stand-in ends the session during the second stop's capture; no_claim=which capture request fails in a real session
 test('a continuation whose next stop was reached keeps the capture error when the session ends while it is captured', async () => {
   // Arrange
