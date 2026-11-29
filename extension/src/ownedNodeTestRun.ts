@@ -44,12 +44,14 @@ import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceD
 import { bindOwnedNodeTestDebugSession } from './utils/bindOwnedNodeTestDebugSession'
 import { boundElsewhereRefusalText } from './utils/boundElsewhereRefusalText'
 import { bunTestAttachOptions } from './utils/bunTestAttachOptions'
+import { bunTestFolderChangedText } from './utils/bunTestFolderChangedText'
 import { captureReplayDebugSnapshot } from './utils/captureReplayDebugSnapshot'
 import {
   inspectNodeTestVariables,
   type NodeTestFact,
 } from './utils/inspectNodeTestVariables'
 import { isArmingDeadline } from './utils/isArmingDeadline'
+import { isAtOrInsideFolder } from './utils/isAtOrInsideFolder'
 import { isDebugSessionOfRun } from './utils/isDebugSessionOfRun'
 import { isDebugTargetSession } from './utils/isDebugTargetSession'
 import { launchNodeTest } from './utils/launchNodeTest'
@@ -70,6 +72,7 @@ import {
 import { prepareNodeTestLaunch } from './utils/prepareNodeTestLaunch'
 import type { PreparedNodeTestLaunch } from './utils/prepareNodeTestLaunch'
 import { releaseVitestListings } from './utils/releaseVitestListings'
+import { repositoryPosixPath } from './utils/repositoryPosixPath'
 import { selectCheckedNodeFrame } from './utils/selectCheckedNodeFrame'
 import { REAL_DEADLINE_TIMERS, startSlotDeadline } from './utils/slotDeadline'
 import {
@@ -79,6 +82,7 @@ import {
 import { thrownMessage } from './utils/thrownMessage'
 import { unboundBunStopText } from './utils/unboundBunStopText'
 import { verifyBunTestResult } from './utils/verifyBunTestResult'
+import { NodeTestInspectorFolderError } from './utils/verifyNodeTestInspectorOwnership'
 import { verifyVitestTestResult } from './utils/verifyVitestTestResult'
 
 /** The place of one source breakpoint the learner set: the resolved file path and the one-based line. */
@@ -439,10 +443,11 @@ export class OwnedNodeTestRun {
 
   /**
    * Starts the run's `pwa-node` attach to the announced inspector and binds the session whose target is the launched test process ({@link bindOwnedNodeTestDebugSession}); a Bun test's attach adds the bootstrap's skipped frames and the source-map overrides of {@link bunTestAttachOptions}.
+   * A failed binding is tried again until the budget ends, except a Bun test's process that runs in another folder than its working folder ({@link NodeTestInspectorFolderError}): Bun loads the test file while the debugger attaches, so a `process.chdir()` at load time moved it there, and the run ends at once ({@link bunFolderChangedRefusal}). A Vitest worker is still held at its entry pause and is tried again.
    * @param launch - The sealed command: its folders name the attach's and the binding's working directory.
    * @param endpoint - The inspector the process announced.
    * @param signal - The attach budget and the run's cancellation.
-   * @throws When the editor refuses the attach, or no session binds within the budget.
+   * @throws When the editor refuses the attach, a Bun test's process runs in another folder than its working folder, the test process exited, or no session binds within the budget.
    * @example await this.attachOwned(launch, 'ws://127.0.0.1:9229/…', signal)
    */
   private async attachOwned(
@@ -476,6 +481,7 @@ export class OwnedNodeTestRun {
       launch.runner === 'bun-test' ? launch.workingFolder : launch.vitestRoot
     this.bound = await waitUntil(
       async () => {
+        let folderRefusal: Error | undefined
         for (const session of this.active.values()) {
           // A session without a parent is taken as js-debug's target-less attach root and never asked (its requestCDPProxy never answers).
           if (!isDebugTargetSession(session)) continue
@@ -490,8 +496,19 @@ export class OwnedNodeTestRun {
             )
           } catch (error) {
             if (signal.aborted) throw error
+            // A Bun test's own process that runs in another folder moved there while its file loaded: every later read finds that folder, so it is not asked again.
+            if (
+              launch.runner === 'bun-test' &&
+              error instanceof NodeTestInspectorFolderError
+            )
+              folderRefusal = this.bunFolderChangedRefusal(
+                launch,
+                error.workingFolder,
+              )
           }
         }
+        // Refused only once no other session of the round bound.
+        if (folderRefusal) throw folderRefusal
         // A test process that exited binds no session (a Bun test whose file failed at once, before any pause): the wait ends now, and the run explains the exit.
         if (await this.hasTestExited())
           throw new Error(
@@ -507,6 +524,26 @@ export class OwnedNodeTestRun {
       sessionId: this.bound.session.id,
       identity: this.bound.identity,
     })
+  }
+
+  /**
+   * Words the refusal of a Bun test whose process, as its binding read it, runs in another folder than the working folder it was started in ({@link bunTestFolderChangedText}): a folder of the repository by its repository path, any other only as outside the repository, since its path can name the learner's home.
+   * Called by {@link attachOwned} when the binding of a Bun test reads such a folder.
+   * @param launch - The sealed `bun test` command: the repository's real root and the working folder.
+   * @param seenFolder - The real folder the test process runs in.
+   * @returns The error to throw.
+   * @example throw this.bunFolderChangedRefusal(launch, '/repo/packages/app/test/fixtures') // "The Bun test's process changed its working folder … it runs in packages/app/test/fixtures instead of its working folder packages/app, …"
+   */
+  private bunFolderChangedRefusal(
+    launch: PreparedBunTestLaunch,
+    seenFolder: string,
+  ): Error {
+    const seen = isAtOrInsideFolder(launch.workspace, seenFolder)
+      ? repositoryPosixPath(launch.workspace, seenFolder)
+      : 'a folder outside the repository'
+    return new Error(
+      bunTestFolderChangedText(seen, launch.execution.workingFolder),
+    )
   }
 
   /**

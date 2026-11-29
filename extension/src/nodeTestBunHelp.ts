@@ -8,6 +8,7 @@ import {
   REPOSITORY_RUN_TIMEOUT_MS,
 } from './constants'
 import { testFileAdapterMismatchText } from './utils/assertTestFileFitsAdapter'
+import { bunTestFolderChangedText } from './utils/bunTestFolderChangedText'
 import { nodeTestPlanChangedText } from './utils/nodeTestPlanChangedText'
 import {
   BUN_TEST_NATIVE_WINDOWS_TEXT,
@@ -85,6 +86,11 @@ export function nodeTestBunHelp() {
           { declaredStopIndex: 0, path: 'src/slug.ts', line: 3 },
           'test',
         ),
+      },
+      {
+        code: 'RUNTIME_FAILED',
+        when: 'the test process, in the run’s process group, runs in another folder than its working folder when the debugger is bound: Bun loads the test file while the debugger attaches, so a process.chdir() in the test file, in a module it imports or in a bunfig.toml preload moves it first; the run ends at once, before the test runs, instead of at the end of the attach’s wait. <folder> is the folder’s repository-relative path, or reads a folder outside the repository',
+        message: bunTestFolderChangedText('<folder>', '<workingFolder>'),
       },
     ],
     results: [

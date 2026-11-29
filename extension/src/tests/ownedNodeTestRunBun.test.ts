@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -12,11 +13,13 @@ import * as constants from '../constants'
 import { NODE_TEST_BUN_FAILED_RECOVERY, StudyError } from '../errors'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
 import type * as OwnedNodeTestRunModule from '../ownedNodeTestRun'
+import { Cdp } from '../runtimeSupport/cdp'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { describeNodeTestResult } from '../utils/describeNodeTestResult'
 import { nodeTestResultKind } from '../utils/nodeTestResultKind'
 import type { BunTestExecutionPlan } from '../utils/planBunTestExecution'
+import { verifyNodeTestInspectorOwnership } from '../utils/verifyNodeTestInspectorOwnership'
 
 import { defer } from './utils/defer'
 import { loadModule } from './utils/loadModule'
@@ -94,6 +97,22 @@ type BunRunSteps = {
   learnerPausesFirstOnStopLineAtColumn?: number
   /** The editor lists the run's own breakpoint among its source breakpoints, at its file and line, as {@link OwnedRepositoryBreakpoint} adds it to the editor; without it the editor lists the learner's breakpoints alone. */
   editorListsOwnedBreakpoint?: boolean
+  /** The binding reads the test process's identity through the product's ownership check ({@link verifyNodeTestInspectorOwnership}), this test process standing in for the Bun process and its process group, and the test process answers that it runs in this folder, written from the repository's root (`..` names the folder above it, outside the repository), which the harness creates: its file changed the folder while it loaded (a top-level `process.chdir()`). */
+  answersWorkingFolder?: string
+  /** The binding reads the test process's identity through the product's ownership check, as with {@link BunRunSteps.answersWorkingFolder}, and the first read fails, as js-debug's connection answers before the test's execution context exists; every later read finds the test in its working folder. */
+  firstIdentityReadFails?: boolean
+}
+
+/**
+ * Reads this test process's own process group, which stands in for the Bun test process's group when a harness run binds through the product's ownership check.
+ * @returns The group `ps` names for this process.
+ */
+function processGroupOfThisProcess(): number {
+  return Number(
+    execFileSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], {
+      encoding: 'utf8',
+    }).trim(),
+  )
 }
 
 /**
@@ -118,6 +137,12 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   const sourceFile = join(workingFolder, 'src', 'slug.ts')
   await mkdir(join(workingFolder, 'src'), { recursive: true })
   await writeFile(sourceFile, LIBRARY_TEXT)
+  /** The folder the test process answers that it runs in when the binding reads its identity: the one a step names (created, so its real path can be read), else the working folder it was started in. */
+  const answeredFolder =
+    steps.answersWorkingFolder === undefined
+      ? workingFolder
+      : resolve(directory, steps.answersWorkingFolder)
+  await mkdir(answeredFolder, { recursive: true })
   const testTitles = ['slug', 'joins lowercase words']
   const source = { ...STOP, column: steps.declaredColumn ?? STOP.column }
   // Where the test pauses for each declared stop: the debugger binds and pauses at column 3 of the stop's line.
@@ -156,6 +181,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   const stoppedSessionIds: string[] = []
   const attachConfigurations: vscode.DebugConfiguration[] = []
   const boundDirectories: string[] = []
+  /** What each read of the test process's identity by the binding got, one entry for each read: `failed`, or the folder the test answered. */
+  const identityReads: string[] = []
   const verifiedReports: unknown[] = []
   const snapshotInputs: Array<Record<string, unknown>> = []
   const inspectedImports: unknown[] = []
@@ -359,6 +386,50 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         await loadPauseEnded.promise
     }
     return { result: { type: 'boolean', value } }
+  }
+  /** Whether the binding reads the test process's identity through the product's ownership check, as a step asks ({@link BunRunSteps.answersWorkingFolder}, {@link BunRunSteps.firstIdentityReadFails}). */
+  const readsIdentity =
+    steps.answersWorkingFolder !== undefined ||
+    steps.firstIdentityReadFails === true
+  /** Answers one read of the test process's identity (its `process.pid` and `process.cwd()`) as the wire message's fields: the first read fails when a step says so, every other names this test process and {@link answeredFolder}. */
+  const answerIdentity = (): object => {
+    if (steps.firstIdentityReadFails && identityReads.length === 0) {
+      identityReads.push('failed')
+      return { error: { message: 'Cannot find default execution context' } }
+    }
+    identityReads.push(answeredFolder)
+    return {
+      result: {
+        result: {
+          type: 'object',
+          value: { pid: process.pid, cwd: answeredFolder },
+        },
+      },
+    }
+  }
+  /** The test process's end of the debugger's connection, as js-debug's proxy gives the binding one: each `Runtime.evaluate` is answered as the test process evaluates it, the read of its identity included. */
+  class TestProcessSocket extends EventTarget {
+    send(message: string): void {
+      const request: { id: number; params: { expression: string } } =
+        JSON.parse(message)
+      const reply = (fields: object): void => {
+        this.dispatchEvent(
+          new MessageEvent('message', {
+            data: JSON.stringify({ id: request.id, ...fields }),
+          }),
+        )
+      }
+      // The identity read asks for the process's working folder; every other evaluation is the hold's.
+      if (request.params.expression.includes('process.cwd()'))
+        reply(answerIdentity())
+      else
+        void answerEvaluate(request.params.expression).then((result) =>
+          reply({ result }),
+        )
+    }
+    close(): void {
+      this.dispatchEvent(new Event('close'))
+    }
   }
   const textDocuments: Array<{
     uri: { scheme: string; fsPath: string }
@@ -565,8 +636,28 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
           value: vscode.DebugSession,
           _runId: string,
           workingDirectory: string,
+          _processGroup: number,
+          signal: AbortSignal,
+          assertActive: (sessionId: string) => void,
         ) => {
           boundDirectories.push(workingDirectory)
+          // A step that reads the identity binds as the product's binding does: the ownership check reads it over the connection, which a refusal closes.
+          if (readsIdentity) {
+            const cdp = new Cdp(new TestProcessSocket(), () => undefined)
+            try {
+              const identity = await verifyNodeTestInspectorOwnership(
+                cdp,
+                workingDirectory,
+                processGroupOfThisProcess(),
+                signal,
+                () => assertActive(value.id),
+              )
+              return { session: value, identity, cdp }
+            } catch (error) {
+              cdp.close()
+              throw error
+            }
+          }
           return {
             session: value,
             identity: {
@@ -656,6 +747,7 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     stoppedSessionIds,
     attachConfigurations,
     boundDirectories,
+    identityReads,
     verifiedReports,
     snapshotInputs,
     inspectedImports,
@@ -1251,6 +1343,85 @@ test('a Bun test that exits while the debugger attaches ends the run at once, na
     'Owned Node test exited with code 1 before declared stop 1. Bun wrote no test report, so Codebook cannot confirm that the cited test ran. Its output is in the Codebook test output; see codebook://help/node-test.',
   )
   assert.equal(outcome.recoveryOverride, NODE_TEST_BUN_FAILED_RECOVERY)
+})
+
+// Value: protects=a Bun test whose process moved to another folder of the repository while its file loaded (a top-level process.chdir() in the test file, a module it imports or a bunfig.toml preload) ends at the binding's first read of its identity, well within the attach's 45 s budget, with the sentence that names the cause and the folder, and with nothing armed or released; fails_when=the binding swallows the ownership check's folder refusal and asks again until the budget passed, so the run ends 45 s later with "Timed out waiting for owned native Node test debugger", which names neither the cause nor the fix; why_new=p1 red team: the harness's binding was a stand-in that never read the test process's folder, so no case gave the binding a folder answer; seam=none; no_claim=how often js-debug binds before Bun runs a top-level process.chdir() (a race only a native run shows)
+test('a Bun test whose process moved to another folder while its file loaded ends at the first identity read, naming that folder', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    answersWorkingFolder: 'packages/app/test/fixtures',
+  })
+
+  // Act
+  const outcome = await within(
+    harness.run.prepare().then(
+      () => 'prepared' as const,
+      (error: unknown) => error,
+    ),
+    5_000,
+  )
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(
+    messageOf(outcome),
+    "The Bun test's process changed its working folder while the test file loaded (process.chdir() in the test file, in a module it imports or in a bunfig.toml preload): it runs in packages/app/test/fixtures instead of its working folder packages/app, so Codebook cannot confirm that the debugger belongs to this run and did not run the test. Cite a test that keeps its working folder while its file loads, and start it with a new key.",
+  )
+  assert.deepEqual(harness.identityReads, [
+    join(harness.directory, 'packages', 'app', 'test', 'fixtures'),
+  ])
+  assert.equal(harness.calls.includes('arm'), false)
+  assert.equal(harness.calls.includes('release'), false)
+  assert.equal(harness.calls.includes('close'), true)
+})
+
+// Value: protects=the refusal of a Bun test whose process moved out of the repository while its file loaded names that folder only as outside the repository, since its path can name the learner's home, and still ends the run at the first read of its identity; fails_when=the sentence names the folder's absolute path or a path that climbs out of the repository (..), or the run asks again until the attach's budget passed; why_new=p1 red team: no case gave the binding a folder answer at all; seam=none; no_claim=which folder a real test moves to
+test('a Bun test whose process moved out of the repository while its file loaded is refused without naming that folder', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    answersWorkingFolder: '..',
+  })
+
+  // Act
+  const outcome = await within(
+    harness.run.prepare().then(
+      () => 'prepared' as const,
+      (error: unknown) => error,
+    ),
+    5_000,
+  )
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(
+    messageOf(outcome),
+    "The Bun test's process changed its working folder while the test file loaded (process.chdir() in the test file, in a module it imports or in a bunfig.toml preload): it runs in a folder outside the repository instead of its working folder packages/app, so Codebook cannot confirm that the debugger belongs to this run and did not run the test. Cite a test that keeps its working folder while its file loads, and start it with a new key.",
+  )
+  assert.equal(harness.identityReads.length, 1)
+  assert.equal(harness.calls.includes('release'), false)
+})
+
+// Value: protects=a read of a Bun test's identity that fails (js-debug's connection answers before the test's execution context exists) is asked again, and the next read, which finds the test in its working folder, binds it, so the test still reaches its first stop; fails_when=the binding ends the run at any failed read of the identity instead of only at a definite answer of another folder, so a Bun test whose connection is not ready at the first read never reaches a stop; why_new=a guard of the retry the folder refusal keeps for every other failure (p1 red team), not a red test of an earlier defect; seam=none; no_claim=which failures a real Bun process's connection gives before it is ready
+test('a failed identity read of a Bun test is asked again, and the test still reaches its first stop', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    firstIdentityReadFails: true,
+  })
+
+  // Act
+  const stop = await harness.run.prepare()
+  await harness.run.stop()
+
+  // Assert
+  assert.deepEqual(harness.identityReads, ['failed', harness.workingFolder])
+  assert.equal(stop.index, 0)
+  assert.deepEqual(
+    { line: stop.frame.line, column: stop.frame.column },
+    { line: 3, column: 3 },
+  )
 })
 
 // protects=on a Bun test whose stop the debugger verified by its line alone (no column), an id-less pause of the learner's own breakpoint on that line at another column is not taken for the declared stop: it is reported as the learner's pause and left to the learner, and the owned breakpoint's own pause at the declared place is captured once the learner continues, as the Bun server route judges an id-less pause; fails_when=any column of the verified line counts as the owned breakpoint's place, so the learner's pause at 3:7 is captured as the declared stop with another statement's values; no_claim=whether js-debug names hit ids for a given Bun pause (Cycle 0152 N0 shows it can drop them)

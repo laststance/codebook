@@ -61,7 +61,7 @@ test('the node-test help’s bunTest section says when to declare bun-test, wher
   )
 })
 
-// Value: protects=AC 3's refusals as the help states them: each refusal a bun-test start can meet is listed with its code and the exact sentence the run prints (the import mismatch both ways, a native Windows window, a missing, older, silent or unreadable Bun, a plan that changed before the launch, an unbound stop); fails_when=a refusal's sentence in the help differs from the run's, a code is wrong (a missing Bun as NODE_SERVER_SOURCE_REFUSED), or a refusal is missing (the plan-changed one was, and the native Windows one); why_new=the native Windows refusal is new (outside voice finding 6); seam=none; no_claim=that the run raises each of them (the run's own tests do)
+// Value: protects=AC 3's refusals as the help states them: each refusal a bun-test start can meet is listed with its code and the exact sentence the run prints (the import mismatch both ways, a native Windows window, a missing, older, silent or unreadable Bun, a plan that changed before the launch, an unbound stop, a test process that changed its working folder while its file loaded); fails_when=a refusal's sentence in the help differs from the run's, a code is wrong (a missing Bun as NODE_SERVER_SOURCE_REFUSED), or a refusal is missing (the plan-changed one was, and the native Windows one); why_new=the native Windows refusal is new (outside voice finding 6), and so is the refusal of a Bun test whose process moved to another folder while its file loaded (p1 red team); seam=none; no_claim=that the run raises each of them (the run's own tests do)
 test('the node-test help’s bunTest refusals carry the codes and sentences the run refuses with', async () => {
   // Arrange / Act
   const section = await servedBunTestHelp()
@@ -114,6 +114,11 @@ test('the node-test help’s bunTest refusals carry the codes and sentences the 
         code: 'RUNTIME_FAILED',
         message:
           "Declared stop 1 at src/slug.ts:3 did not bind on Bun: the debugger verified no breakpoint on that line once the test file had loaded, so the test was not run on. On Bun the first line a module can pause at (in a module that only declares functions, the first statement of its first function) holds the debugger's own module-entry breakpoint, and code that is not loaded yet (a module the test loads later) cannot be armed. Declare the stop on another line of the same function, or in code the test file loads, then start the test again with a new key.",
+      },
+      {
+        code: 'RUNTIME_FAILED',
+        message:
+          "The Bun test's process changed its working folder while the test file loaded (process.chdir() in the test file, in a module it imports or in a bunfig.toml preload): it runs in <folder> instead of its working folder <workingFolder>, so Codebook cannot confirm that the debugger belongs to this run and did not run the test. Cite a test that keeps its working folder while its file loads, and start it with a new key.",
       },
     ],
   )
