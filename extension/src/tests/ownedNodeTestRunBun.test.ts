@@ -1359,6 +1359,34 @@ test('an exit 0 whose Bun report shows the cited test failed is recorded as fail
   assert.equal(harness.run.reportRefusal, undefined)
 })
 
+// Value: protects=the run's own node-test.result event of a Bun test whose JUnit report shows the cited test failed while Bun exited 0 holds the report's verdict beside that exit, so a consumer of the run's events tells Test failed · exit code 0 from a pass; fails_when=the event holds exit code 0 and signal null alone, which reads as a pass; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice): complete() answered the verdict but journaled its result event without it, and the earlier test read only complete()'s answer; seam=none; no_claim=what the service publishes of the event (nodeTestBunReportRefusal tests) and what the saved history's events list answers (nodeTestHistoryLeanEvents tests)
+test('an exit 0 whose Bun report shows the cited test failed journals its result event with reportStatus failed beside exit code 0', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    reportStatus: 'failed',
+  })
+  await harness.run.prepare()
+
+  // Act
+  await harness.run.complete()
+  await harness.run.stop()
+
+  // Assert
+  assert.deepEqual(eventsOf(harness.events, 'node-test.result'), [
+    {
+      type: 'node-test.result',
+      detail: {
+        exitCode: 0,
+        signal: null,
+        elapsedMs: 10,
+        output: ' 1 pass\n',
+        reportStatus: 'failed',
+      },
+    },
+  ])
+})
+
 // protects=a Bun test whose report reads passed while Bun exits non-zero (a timer error fired in a beforeAll, or another describe block that threw while Bun loaded the file: Bun prints "1 error" and exits 1) is recorded as the failed run it is, with its exit code, exactly as a Vitest run with a passing report and a non-zero exit is: the result keeps the exit, which decides testResult and the learner's verdict; fails_when=the run takes the report's pass for the result (a clean pass with a failing exit), throws the result away, or names no exit code; no_claim=Bun's own exit for a hook's timer error (verifyBunTestResult's tests pin the report it writes)
 test('a Bun test whose report reads passed while Bun exits 1 is recorded as failed with exit code 1', async (t) => {
   // Arrange

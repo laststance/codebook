@@ -50,6 +50,8 @@ type RefusalRunSteps = {
   refusal?: string
   /** What the final continuation answers or throws. */
   complete?: () => ReturnType<NodeTestRuntime['complete']>
+  /** The detail the final continuation journals as `node-test.result` before it answers, as {@link OwnedNodeTestRun.complete} does; absent → it journals no result event. */
+  resultEvent?: Record<string, unknown>
   /** Makes the advance to the next stop fail, as a test that exited before it does. */
   advanceFails?: () => Error
   /** Makes the preparation fail before the first stop, as a test that exited before it does; nothing reaches a stop. */
@@ -126,6 +128,8 @@ async function refusalRunHarness(steps: RefusalRunSteps) {
   })) as unknown as NodeTestSourceStop[]
   let cursor = 0
   let refusal: string | undefined
+  // The service's journal of the run, handed to the run when the service creates it.
+  let journal: ((type: string, detail?: unknown) => unknown) | undefined
   const runtime: NodeTestRuntime = {
     id: 'node-run',
     get reportRefusal() {
@@ -153,6 +157,8 @@ async function refusalRunHarness(steps: RefusalRunSteps) {
     },
     async complete() {
       refusal = steps.refusal
+      if (steps.resultEvent)
+        await journal?.('node-test.result', steps.resultEvent)
       return steps.complete
         ? steps.complete()
         : { exitCode: 0, signal: null, output: 'ok', elapsedMs: 40 }
@@ -160,6 +166,7 @@ async function refusalRunHarness(steps: RefusalRunSteps) {
     async stop() {},
   }
   service.environment.createNodeTestRun = async (_configuration, record) => {
+    journal = record
     await record('node-test.output', {
       sequence: 1,
       elapsedMs: 3,
@@ -713,6 +720,48 @@ test('a Bun run whose report shows the cited test failed while Bun exited 0 reco
     assert.equal(
       history.reason,
       'The test did not pass: Test failed · exit code 0.',
+    )
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// Value: protects=an agent reading a Bun run's events list (the run resource's eventsUri) tells a failed test that Bun exited 0 from a pass: the service publishes the run's node-test.result event with the report's verdict reportStatus failed beside exit code 0, and still without the run's output or time; fails_when=the service keeps only the exit code and the signal of the result event, which reads as a pass to a consumer of the events list; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice): no service test journaled a result event, so the event whitelist that dropped the report's verdict went unseen; seam=none; no_claim=that the owned run journals the verdict (ownedNodeTestRunBun tests) and what the saved history's events list answers (nodeTestHistoryLeanEvents tests)
+test('a Bun run whose report shows the cited test failed while Bun exited 0 names reportStatus failed beside exit code 0 in its events list', async () => {
+  // Arrange
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    complete: async () => BUN_FAILED_DESPITE_EXIT_ZERO,
+    resultEvent: {
+      exitCode: 0,
+      signal: null,
+      elapsedMs: 40,
+      output: ' 0 pass\n 1 fail\n',
+      reportStatus: 'failed',
+    },
+  })
+  try {
+    const { record } = await run.start()
+
+    // Act
+    const continued = await continueCurrentPause(run.service, record)
+    const resource = await readResource(
+      run.service,
+      run.service.state(record).eventsUri,
+    )
+    if (!('text' in resource))
+      throw new Error('The events list answered no text.')
+    const events: Array<{ type: string; detail?: unknown }> = JSON.parse(
+      resource.text,
+    ).events
+
+    // Assert
+    assert.equal(continued, 'continued')
+    assert.deepEqual(
+      events
+        .filter((event) => event.type === 'node-test.result')
+        .map((event) => event.detail),
+      [{ exitCode: 0, signal: null, reportStatus: 'failed' }],
     )
   } finally {
     await run.harness.close()

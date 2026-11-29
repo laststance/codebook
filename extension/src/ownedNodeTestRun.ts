@@ -1603,7 +1603,7 @@ export class OwnedNodeTestRun {
   /**
    * Continues only the accepted paused session and waits for the real test command outcome; the last continuation {@link StudyService.continue} makes.
    * The process's exit facts are kept when the test runner's report cannot confirm the cited test (EN5): a non-zero exit or a signal already says the test did not pass, so it is returned with the report's problem beside it; an exit 0 rejects, so nothing claims a pass the report did not confirm.
-   * A Bun run's exit 0 whose report shows the cited test failed is kept with the report's verdict beside it, so its history reads failed with exit code 0; a Vitest run's rejects instead, since its header 2 history cannot hold that verdict.
+   * A Bun run's exit 0 whose report shows the cited test failed is kept with the report's verdict beside it, so its `node-test.result` event and its history read failed with exit code 0; a Vitest run's rejects instead, since its header 2 history cannot hold that verdict.
    * @returns The exit code or signal, the bounded output, the elapsed time, `reportFailure` for a failing exit whose report could not confirm the cited test, and `reportStatus: 'failed'` for a Bun run's exit 0 whose report shows the cited test failed.
    * @throws When there is no final accepted pause, the pause was resumed, the run was cancelled (also while the adapter has not answered the continue, which is otherwise bounded by {@link ACTIVE_TIMEOUT_MS}), an exit 0 has no report that confirms the cited test, or a Vitest run's exit 0 has a report that shows the cited test failed.
    * @example
@@ -1679,6 +1679,8 @@ export class OwnedNodeTestRun {
       signal: result.signal,
       elapsedMs,
       output: result.output,
+      // The run's events keep a Bun run's failed verdict beside its exit code 0 too, so they never read as a pass.
+      ...(reportStatus === undefined ? {} : { reportStatus }),
     })
     this.revealOutput()
     // A failing exit is a fact of its own, with the report's problem beside it; a Bun run's exit 0 keeps the report's failed verdict beside it.

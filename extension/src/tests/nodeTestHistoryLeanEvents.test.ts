@@ -9,6 +9,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { ExplainNodeHistoryInput } from '../schemas'
 
 import { createHarness } from './helpers'
+import { saveFailedBunTestHistoryAtExitZero } from './utils/bunTestHistoryFixture'
 import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
 
 type ExplainNodeHistoryStep =
@@ -113,6 +114,47 @@ test('a test history whose stop executed a 190 KB source answers a one-page even
       },
       { sequence: 3, type: 'result', elapsedMs: 9, exitCode: 0, signal: null },
     ])
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=an agent reading a saved Bun test history's events list tells a failed test that Bun exited 0 from a pass: the lean result entry holds the report's verdict reportStatus failed beside exit code 0, as the stored entry does; fails_when=the lean list answers that result with exit code 0 and signal null alone, which reads as a pass to a consumer of the events list; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice): the lean reader kept only the exit code and the signal, and no test read the events list of a history whose result holds the report's verdict; seam=a real store over a temporary folder; no_claim=what the run journals live (ownedNodeTestRunBun and nodeTestBunReportRefusal tests) and how the replay shows it (studyFormatBunTestReplay tests)
+test('a Bun test history whose report showed the cited test failed while Bun exited 0 answers its result in the events list with reportStatus failed beside exit code 0', async () => {
+  // Arrange
+  const harness = await createHarness()
+  try {
+    const store = new NodeTestHistoryStore(
+      join(harness.directory, '.learning'),
+      '0'.repeat(64),
+    )
+    const header = await saveFailedBunTestHistoryAtExitZero(store)
+    harness.service.nodeHistoryStore = store
+
+    // Act
+    const resource = await readResource(
+      harness.service,
+      `codebook://node-history/${header.studyId}/events`,
+    )
+    if (!('text' in resource)) throw new Error('events did not return JSON.')
+    const events: Array<{ type: string }> = JSON.parse(
+      JSON.parse(resource.text).content,
+    )
+
+    // Assert
+    assert.deepEqual(
+      events.filter((event) => event.type === 'result'),
+      [
+        {
+          sequence: 3,
+          type: 'result',
+          elapsedMs: 400,
+          exitCode: 0,
+          signal: null,
+          reportStatus: 'failed',
+        },
+      ],
+    )
   } finally {
     await harness.close()
   }

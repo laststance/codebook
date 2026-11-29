@@ -5382,7 +5382,14 @@ export class StudyService {
                         : [],
                     }
                   : type === 'node-test.result'
-                    ? { exitCode: input.exitCode, signal: input.signal }
+                    ? {
+                        exitCode: input.exitCode,
+                        signal: input.signal,
+                        // A Bun run's failed verdict beside its exit code 0, so the events list never reads it as a pass.
+                        ...(input.reportStatus === 'failed'
+                          ? { reportStatus: 'failed' }
+                          : {}),
+                      }
                     : type === 'node-test.debugger-error'
                       ? {
                           message:

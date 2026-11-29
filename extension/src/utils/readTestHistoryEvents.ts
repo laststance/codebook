@@ -15,11 +15,13 @@ type LeanTestEvent = Record<string, unknown> & {
 }
 
 /**
- * Reduces one test journal entry to the lean form a learning step cites: a stop keeps its sequence, index, source path, line and hash and its facts, masked again by {@link maskSavedFacts} so a history saved before the shape rules serves no Cookie, Authorization or secret URL query value; an output keeps its channel and text (the journal bounds one output entry); the result keeps its exit code and signal.
+ * Reduces one test journal entry to the lean form a learning step cites: a stop keeps its sequence, index, source path, line and hash and its facts, masked again by {@link maskSavedFacts} so a history saved before the shape rules serves no Cookie, Authorization or secret URL query value; an output keeps its channel and text (the journal bounds one output entry); the result keeps its exit code and signal, and the `reportStatus: 'failed'` a Bun run's entry holds when its report showed the cited test failed although Bun exited with code 0.
  * Called by {@link readTestEventsPage}; the whole entry (snapshot, frame, output tail) is {@link readTestEntryDetail}'s answer.
  * @param entry - A test journal entry whose output was masked again ({@link maskSavedOutputEntries}).
  * @returns The lean event.
- * @example leanTestEvent(stopEntry) // => { sequence: 2, type: 'stop', elapsedMs: 5, index: 0, path: 'src/theme.ts', line: 1, sourceHash: '…', facts: [...] }
+ * @example
+ * leanTestEvent(stopEntry) // => { sequence: 2, type: 'stop', elapsedMs: 5, index: 0, path: 'src/theme.ts', line: 1, sourceHash: '…', facts: [...] }
+ * leanTestEvent(failedAtExitZeroResult) // => { sequence: 3, type: 'result', elapsedMs: 400, exitCode: 0, signal: null, reportStatus: 'failed' }
  */
 function leanTestEvent(entry: NodeTestHistoryEntry): LeanTestEvent {
   const head = {
@@ -40,7 +42,15 @@ function leanTestEvent(entry: NodeTestHistoryEntry): LeanTestEvent {
     case 'output':
       return { ...head, channel: entry.channel, text: entry.text }
     case 'result':
-      return { ...head, exitCode: entry.exitCode, signal: entry.signal }
+      return {
+        ...head,
+        exitCode: entry.exitCode,
+        signal: entry.signal,
+        // A Bun run's failed verdict stays beside its exit code 0, so the lean list never reads it as a pass.
+        ...(entry.reportStatus === undefined
+          ? {}
+          : { reportStatus: entry.reportStatus }),
+      }
   }
 }
 
