@@ -65,7 +65,7 @@ test('the skill and the README describe details.apiProcess of an unreached API s
   const readme = await readPackaged('README.md')
   // Act
   const missingFromSkill = [
-    'metadata:\n  version: "1.0.105"\n',
+    'metadata:\n  version: "1.0.106"\n',
     '`details.apiProcess.state` is `not-paused`',
     'the API process was running, not stopped at a breakpoint, when the deadline ran out',
     'the request may be waiting inside the app (it may depend on a service the app calls) or may never have arrived',
@@ -80,7 +80,7 @@ test('the skill and the README describe details.apiProcess of an unreached API s
     'or no request reached the line, `paused` names the repository place where it was paused',
     '`unknown` means Codebook could not read it',
     "The run resource's operation failure carries the same `apiProcess`, and the failure text names the unreached stop first, then the measured state in one sentence, then the possibilities.",
-    'updates to **1.0.105**',
+    'updates to **1.0.106**',
   ].filter((phrase) => !readme.includes(phrase))
   // Assert
   assert.deepEqual(missingFromSkill, [])

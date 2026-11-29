@@ -23,6 +23,22 @@ test('the bundled skill routes a question about a test, or about library behavio
   )
 })
 
+// Value: protects=a test on Bun's test runner declared as adapter bun-test, only with API 1.47 or later and Bun ready, and a test on neither runner told as not run instead of answered from source; fails_when=the skill names no runner and the chat declares vitest-node for a bun:test file (refused) or answers a Bun test from source as if it were observed; why_new=Cycle 0156 Task 4 (Issue #392); seam=none; no_claim=which runner a given chat model declares (the native checks show that)
+test("the bundled skill declares bun-test for a test on Bun's test runner only with API 1.47 or later and Bun ready", async () => {
+  // Arrange / Act
+  const skill = await readBundledSkill()
+
+  // Assert
+  assert.match(
+    skill,
+    /\*\*Test runs\.\*\*[^\n]*`adapter: "bun-test"` when the test file imports `bun:test` or the package's own test script runs `bun test`[^\n]*only when `codebook_status` reports API 1\.47 or later and Bun ready for `node-test`/,
+  )
+  assert.match(
+    skill,
+    /\*\*Test runs\.\*\*[^\n]*for a test whose runner is neither, say that this version does not run it and do not substitute a source-only answer as if it were observed/,
+  )
+})
+
 // Value: protects=a question about library behavior answered with at least one stop in the library source the test calls, so the run and its replay hold the library's own values; fails_when=the skill leaves the stop's place open and the chat stops only in the test file, explaining the library from source alone (Cycle 0127 E1 run 1: four stops, all in `test/createStore.spec.ts`); why_new=Cycle 0127 F2 (Issue #323); seam=none; no_claim=where a given chat model actually stops (the native rerun checks that)
 test('the bundled skill puts a stop in the library source a test calls when the question is about library behavior', async () => {
   // Arrange / Act
@@ -41,7 +57,7 @@ test('the bundled skill declares the release version in its metadata', async () 
   const skill = await readBundledSkill()
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.105"\n'))
+  assert.ok(skill.includes('metadata:\n  version: "1.0.106"\n'))
 })
 
 // Value: protects=a test stop explained in chat, never through codebook_explain, which belongs to the browser profile; fails_when=the skill tells the chat to save every committed pause with codebook_explain, which refuses a test stop; why_new=1.0.45 said codebook_explain at every pause of any run (C49-7, AC9); seam=none; no_claim=the refusal codebook_explain gives a test stop (service tests)
