@@ -54,3 +54,20 @@ test('the README’s Bun section says which loads of the other runner are refuse
   assert.deepEqual(missing, [])
   assert.equal(section.includes('imports vitest, but the configuration'), false)
 })
+
+// protects=F27, F28 and F29 in the README a learner reads: the manifest names Bun's release and not where Bun is installed, and the plan-changed refusal says that a moved link or an updated Bun between the start's check and the launch refuses the run; fails_when=the README still lists bunExecutable among the manifest's fields, or a learner whose Bun updated mid-start finds no sentence for the refusal; no_claim=the launch's checks themselves (prepareBunTestLaunch tests)
+test('the README’s Bun section names the manifest’s Bun release only and the plan-changed refusal of a moved link or an updated Bun', async () => {
+  // Arrange
+  const section = await readmeBunTestSection()
+
+  // Act
+  const missing = [
+    '`workingFolderHasBunfig` and `bunVersion`, and not where Bun is installed.',
+    "`node-test's plan for <testFile> changed while the run was preparing (…); start the test again.` (`INVALID_CONFIGURATION`, before anything runs)",
+    'the test file path now leads to another file (a link moved), or the Bun found is another release or executable (Bun was updated, for example)',
+  ].filter((phrase) => !section.includes(phrase))
+
+  // Assert
+  assert.deepEqual(missing, [])
+  assert.equal(section.includes('bunExecutable'), false)
+})

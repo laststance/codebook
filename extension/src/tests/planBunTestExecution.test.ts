@@ -35,7 +35,7 @@ async function repositoryWith(
   return root
 }
 
-// protects=a bun:test test of a nested package runs where that package's own `bun test` runs: the nearest folder above the test that holds a package.json, with the test's ./ path from there, and the manifest names the folder, its bunfig.toml and the Bun; fails_when=the run starts at the repository root (the package's bunfig.toml and dependencies are not read), stops at the test's own folder, names the file from the root, or the manifest lacks the runner, the folder, the bunfig fact or the Bun; no_claim=that Bun reads that bunfig.toml (the real-Bun tests run in a package folder)
+// protects=a bun:test test of a nested package runs where that package's own `bun test` runs: the nearest folder above the test that holds a package.json, with the test's ./ path from there, and the manifest names the folder, its bunfig.toml and the Bun's release, never where Bun is installed (F29: the chat reads the manifest, and /Users/<name>/.bun/bin/bun names the learner); fails_when=the run starts at the repository root (the package's bunfig.toml and dependencies are not read), stops at the test's own folder, names the file from the root, the manifest lacks the runner, the folder, the bunfig fact or the release, or the manifest's facts carry the Bun's absolute path; no_claim=that Bun reads that bunfig.toml (the real-Bun tests run in a package folder)
 test('a test of a nested package runs in the nearest folder that holds a package.json, which the manifest names with its bunfig.toml', async (t) => {
   // Arrange
   const root = await repositoryWith(t, {
@@ -62,7 +62,6 @@ test('a test of a nested package runs in the nearest folder that holds a package
       runner: 'bun-test',
       workingFolder: 'packages/app',
       workingFolderHasBunfig: true,
-      bunExecutable: '/Users/learner/.bun/bin/bun',
       bunVersion: '1.4.5',
     },
   })

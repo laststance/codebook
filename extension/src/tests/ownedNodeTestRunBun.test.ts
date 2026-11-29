@@ -90,7 +90,6 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       runner: 'bun-test' as const,
       workingFolder: 'packages/app',
       workingFolderHasBunfig: false,
-      bunExecutable: '/Users/learner/.bun/bin/bun',
       bunVersion: '1.4.5',
     },
     testFile: join(workingFolder, 'test', 'slug.test.ts'),

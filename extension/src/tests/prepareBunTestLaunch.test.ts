@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -8,14 +15,53 @@ import { BUN_TEST_BOOTSTRAP } from '../bunTestBootstrapPath'
 import { StudyError } from '../errors'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
-import { planBunTestExecution } from '../utils/planBunTestExecution'
+import { checkNodeTestFiles } from '../utils/checkNodeTestFiles'
+import {
+  planBunTestExecution,
+  type BunTestExecutionPlan,
+} from '../utils/planBunTestExecution'
 import { prepareBunTestLaunch } from '../utils/prepareBunTestLaunch'
+import { requireBunTestRuntime } from '../utils/requireBunTestRuntime'
+import type { ResolvedBunRuntime } from '../utils/resolveBunRuntime'
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
 const LIBRARY_TEXT =
   'export function slugify(title: string): string {\n  return title.toLowerCase()\n}\n'
 const TEST_TEXT = "import { test } from 'bun:test'\n"
+
+/** The Bun the learner's lookup finds when the run is planned. */
+const LEARNER_BUN: ResolvedBunRuntime = {
+  executable: '/Users/learner/.bun/bin/bun',
+  version: '1.4.5',
+}
+
+/**
+ * Builds the configuration of a test of the package `packages/app` that cites the given test file and titles.
+ * @param testFile - The cited repository-relative test file.
+ * @param testTitles - The cited title path.
+ * @returns The configuration, with the library stop and the test file's hash.
+ */
+function packageConfiguration(
+  testFile: string,
+  testTitles: string[],
+): NodeTestConfiguration {
+  return {
+    version: 1,
+    adapter: 'bun-test',
+    book: { bookId: 'slug', revision: 1, nodeId: 'slugify', anchorIndex: 0 },
+    testFile,
+    testHash: sha256(TEST_TEXT),
+    testTitles,
+    source: {
+      path: 'packages/app/src/slug.ts',
+      hash: sha256(LIBRARY_TEXT),
+      line: 2,
+      column: 3,
+    },
+    inspections: [{ path: 'title', mode: 'value', required: true }],
+  }
+}
 
 /**
  * Writes a workspace whose package `packages/app` holds the library and its test, plans the test with a learner's Bun, and returns the configuration citing the given titles; the folder is removed after the test.
@@ -39,30 +85,44 @@ async function packageTest(t: TestContext, testTitles: string[]) {
     join(root, 'packages', 'app', 'test', 'slug.test.ts'),
     TEST_TEXT,
   )
-  const configuration: NodeTestConfiguration = {
-    version: 1,
-    adapter: 'bun-test',
-    book: { bookId: 'slug', revision: 1, nodeId: 'slugify', anchorIndex: 0 },
-    testFile: 'packages/app/test/slug.test.ts',
-    testHash: sha256(TEST_TEXT),
+  const configuration = packageConfiguration(
+    'packages/app/test/slug.test.ts',
     testTitles,
-    source: {
-      path: 'packages/app/src/slug.ts',
-      hash: sha256(LIBRARY_TEXT),
-      line: 2,
-      column: 3,
-    },
-    inspections: [{ path: 'title', mode: 'value', required: true }],
-  }
+  )
   const plan = await planBunTestExecution({
     root,
     testFile: join(root, configuration.testFile),
-    resolveBun: async () => ({
-      executable: '/Users/learner/.bun/bin/bun',
-      version: '1.4.5',
-    }),
+    resolveBun: async () => LEARNER_BUN,
   })
   return { root, configuration, plan }
+}
+
+/**
+ * Prepares the launch with the given Bun lookup and returns what it refused with; a launch it made after all has its private report folder removed, so a failing test leaves nothing behind.
+ * @param root - The repository.
+ * @param configuration - The configuration.
+ * @param plan - The plan made before the history.
+ * @param resolveBun - The Bun lookup right before the launch.
+ * @returns The refusal, or `undefined` when the launch was prepared.
+ */
+async function launchRefusalOf(
+  root: string,
+  configuration: NodeTestConfiguration,
+  plan: BunTestExecutionPlan,
+  resolveBun: () => Promise<ResolvedBunRuntime>,
+): Promise<unknown> {
+  try {
+    const launch = await prepareBunTestLaunch(
+      root,
+      configuration,
+      plan,
+      resolveBun,
+    )
+    await removeTestFolder(launch.report.directory)
+    return undefined
+  } catch (error) {
+    return error
+  }
 }
 
 // protects=AC 3's "runs that one test": the sealed command is `<bun> test --no-install --preload <test bootstrap> --timeout=600000 --reporter=junit --reporter-outfile=<private report> --test-name-pattern=^<titles>$ ./<file>`, in the package's working folder, the titles joined by one space with every regular-expression character escaped and the pattern anchored, and the file named with ./ from the working folder; fails_when=a title's `(`, `)` or `.` widens the pattern, the titles are joined as Vitest 5 joins them (" > "), the pattern is not anchored, the file is named from the root or without ./ (Bun then reads it as a filter), Bun's 5 s default timeout or its automatic install stays on, or the report leaves the run's private folder; no_claim=that Bun selects that one test (the real-Bun tests run the command)
@@ -74,7 +134,12 @@ test('a bun-test launch runs the escaped, anchored title pattern on the ./ path 
   ])
 
   // Act
-  const launch = await prepareBunTestLaunch(root, configuration, plan)
+  const launch = await prepareBunTestLaunch(
+    root,
+    configuration,
+    plan,
+    async () => LEARNER_BUN,
+  )
   t.after(() => removeTestFolder(launch.report.directory))
 
   // Assert
@@ -111,9 +176,11 @@ test('a bun-test launch whose nearest package.json moved after the plan is refus
   )
 
   // Act
-  const refusal = await prepareBunTestLaunch(root, configuration, plan).then(
-    () => undefined,
-    (error: unknown) => error,
+  const refusal = await launchRefusalOf(
+    root,
+    configuration,
+    plan,
+    async () => LEARNER_BUN,
   )
 
   // Assert
@@ -122,5 +189,114 @@ test('a bun-test launch whose nearest package.json moved after the plan is refus
   assert.equal(
     refusal.message,
     "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (the nearest package.json is now in packages/app/test, not packages/app); start the test again.",
+  )
+})
+
+// protects=F27: the file Bun runs is the file the launch's checks verified: a cited test path that is a link, pointed at another file of the same text after the plan, is refused as a changed plan instead of running the planned ./ path while the checks and the history name the new file; fails_when=the launch seals the planned ./test/slug-v1.test.ts after checking slug-v2.test.ts, so Bun runs a file no check verified right before the launch; no_claim=a link changed after the launch (Bun reads the file at its start)
+test('a bun-test launch whose test file link points at another file since the plan is refused as a changed plan', async (t) => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-bun-test-link-')),
+  )
+  t.after(() => removeTestFolder(root))
+  const testFolder = join(root, 'packages', 'app', 'test')
+  await mkdir(join(root, 'packages', 'app', 'src'), { recursive: true })
+  await mkdir(testFolder)
+  await writeFile(
+    join(root, 'packages', 'app', 'package.json'),
+    '{ "name": "app", "private": true }\n',
+  )
+  await writeFile(join(root, 'packages', 'app', 'src', 'slug.ts'), LIBRARY_TEXT)
+  await writeFile(join(testFolder, 'slug-v1.test.ts'), TEST_TEXT)
+  await writeFile(join(testFolder, 'slug-v2.test.ts'), TEST_TEXT)
+  await symlink('slug-v1.test.ts', join(testFolder, 'slug.test.ts'))
+  const configuration = packageConfiguration('packages/app/test/slug.test.ts', [
+    'slug',
+    'lowers the title',
+  ])
+  // The plan starts from the real file the pre-history check resolved, as the study environment's check does.
+  const { testFile } = await checkNodeTestFiles(root, configuration)
+  const plan = await planBunTestExecution({
+    root,
+    testFile,
+    resolveBun: async () => LEARNER_BUN,
+  })
+  await rm(join(testFolder, 'slug.test.ts'))
+  await symlink('slug-v2.test.ts', join(testFolder, 'slug.test.ts'))
+
+  // Act
+  const refusal = await launchRefusalOf(
+    root,
+    configuration,
+    plan,
+    async () => LEARNER_BUN,
+  )
+
+  // Assert
+  assert.equal(plan.testPath, './test/slug-v1.test.ts')
+  assert.ok(refusal instanceof StudyError)
+  assert.equal(refusal.code, 'INVALID_CONFIGURATION')
+  assert.equal(
+    refusal.message,
+    "node-test's plan for packages/app/test/slug-v2.test.ts changed while the run was preparing (the test file is now ./test/slug-v2.test.ts from packages/app, not ./test/slug-v1.test.ts); start the test again.",
+  )
+})
+
+// protects=F28: the Bun that runs is the Bun the plan and the manifest's bunVersion name: a Bun updated, or found at another executable, between the plan and the launch is refused as a changed plan (naming releases, never the path, which can name the learner's home), and a Bun replaced by one older than 1.4.4 is refused with the start's own PREREQUISITE_MISSING sentence; fails_when=the launch runs a Bun it did not ask again, so the history names 1.4.5 for a run of 1.4.6, or an older Bun runs without the minimum check; no_claim=a Bun changed after the launch (the process already runs the binary it started)
+test('a bun-test launch whose Bun changed after the plan is refused, and a Bun now older than 1.4.4 is refused as at the start', async (t) => {
+  // Arrange
+  const { root, configuration, plan } = await packageTest(t, [
+    'slug',
+    'lowers the title',
+  ])
+  const updatedBun = async (): Promise<ResolvedBunRuntime> => ({
+    executable: '/Users/learner/.bun/bin/bun',
+    version: '1.4.6',
+  })
+  const otherExecutableBun = async (): Promise<ResolvedBunRuntime> => ({
+    executable: '/opt/homebrew/bin/bun',
+    version: '1.4.5',
+  })
+  const olderBun = () =>
+    requireBunTestRuntime(
+      async () =>
+        `${JSON.stringify({ version: '1.4.3', executable: '/Users/learner/.bun/bin/bun' })}\n`,
+      '/Users/learner',
+    )
+
+  // Act
+  const updated = await launchRefusalOf(root, configuration, plan, updatedBun)
+  const otherExecutable = await launchRefusalOf(
+    root,
+    configuration,
+    plan,
+    otherExecutableBun,
+  )
+  const older = await launchRefusalOf(root, configuration, plan, olderBun)
+
+  // Assert
+  assert.deepEqual(
+    [updated, otherExecutable, older].map((refusal) =>
+      refusal instanceof StudyError
+        ? { code: refusal.code, message: refusal.message }
+        : refusal,
+    ),
+    [
+      {
+        code: 'INVALID_CONFIGURATION',
+        message:
+          "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (the Bun found is now 1.4.6, not 1.4.5); start the test again.",
+      },
+      {
+        code: 'INVALID_CONFIGURATION',
+        message:
+          "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (the Bun found is now another executable of 1.4.5); start the test again.",
+      },
+      {
+        code: 'PREREQUISITE_MISSING',
+        message:
+          'node-test\'s adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (the first bun on the editor\'s PATH, then ~/.bun/bin/bun) is 1.4.3, so nothing was launched.',
+      },
+    ],
   )
 })

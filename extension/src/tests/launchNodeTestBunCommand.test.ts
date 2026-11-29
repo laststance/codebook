@@ -44,7 +44,6 @@ test('a bun-test launch starts its program in the working folder with the hold t
         runner: 'bun-test',
         workingFolder: 'packages/app',
         workingFolderHasBunfig: false,
-        bunExecutable: process.execPath,
         bunVersion: '1.4.5',
       },
       program: process.execPath,

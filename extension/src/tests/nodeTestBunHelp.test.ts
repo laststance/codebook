@@ -53,7 +53,7 @@ test('the node-test help’s bunTest section says when to declare bun-test, wher
   )
   assert.equal(
     section.workingFolder,
-    "The test runs in its working folder: the nearest folder at or above the test file, inside the repository, that holds a package.json (the repository root when none does). That is where the package's own bun test runs and reads bunfig.toml. The run manifest names runner bun-test, workingFolder (repository-relative, . at the root), workingFolderHasBunfig, bunExecutable and bunVersion.",
+    "The test runs in its working folder: the nearest folder at or above the test file, inside the repository, that holds a package.json (the repository root when none does). That is where the package's own bun test runs and reads bunfig.toml. The run manifest names runner bun-test, workingFolder (repository-relative, . at the root), workingFolderHasBunfig and bunVersion, and not where Bun is installed.",
   )
   assert.equal(
     section.titlePattern,
