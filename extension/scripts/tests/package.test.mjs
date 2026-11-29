@@ -100,7 +100,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedWikiPageWorker, true)
   assert.equal(receipt.isolatedNodeRequestContextPreload, true)
   assert.equal(receipt.bunInspectorBootstrapParses, true)
-  assert.equal(checked.extension.version, '0.2.150')
+  assert.equal(checked.extension.version, '0.2.151')
   assert.equal(checked.extension.apiVersion, '1.46')
   assert.equal(checked.entries, 37)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.

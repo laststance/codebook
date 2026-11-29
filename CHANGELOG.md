@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.151.0] - 2026-11-29 (development candidate)
+
+Cycle 0155 ([Issue #388](https://github.com/laststance/codebook/issues/388)), a bug-fix cycle. **A server run explains a stop as its request's only when the stop ran in that request's own async context, and a Chrome extension run no longer loses its service worker at the start.**
+
+### Fixed
+
+- **A server run ties each stop to the request in whose async context it ran.** Each request Codebook sends carries `x-codebook-request` (`<run id>/sign-in` or `<run id>/declared`). A Codebook preload in the server process keeps that value for the promises, timers and I/O that the request's handling starts: Codebook starts `node --import <Codebook's request-context preload> [--import <the repository's tsx>] <entry>` on a Node or tsx server, and on Bun the value follows `Bun.serve` (its `fetch`, its `routes` and `static` route tables, also after `server.reload`). Codebook reads it on the paused frame at each declared stop.
+- **A stop that ran in the declared request's async context is captured with `attribution: "request"`** when it arrives while the declared request is out. A stop that work the sign-in started reaches while a request of the run is out (a timer its handler set, for example) is resumed and listed with the sign-in's stops. A stop that work no request of the run started reaches (a timer or a background job the server started at boot) is held and reported as outside the request.
+- **Timing still decides, with `attribution: "timing"`, when the stop's context cannot be read:** when the server's requests do not pass `node:http` or `Bun.serve`, or when the runtime does not answer the read.
+- **Callbacks run in the context of whoever created their connection.** Callbacks and listeners that a connection, pool or emitter calls from its own I/O read the context of whoever created it: one that the sign-in used first reads as the sign-in, one warmed at boot reads as no request, and one that the declared request opened reads as the declared request, also in a background job's callback that uses it while the request is out. A request that the handler sends to the same server carries no value unless it copies the incoming headers, and a `Bun.serve` `error` handler runs outside the request's context.
+- **A Chrome extension run waits until Chrome has finished installing the extension's service worker, for up to 10 s, before it stops the worker at the start.** That stop no longer makes the install fail and leave the run without a worker. If the install has not finished after 10 s, the run ends with `RUNTIME_FAILED`, whose message names the worker's last reported state.
+
 ## [0.2.150.0] - 2026-11-29 (development candidate)
 
 Cycle 0154 ([Issue #386](https://github.com/laststance/codebook/issues/386)), a development-flow cycle: the test suite and the delivery gate run faster. Its load tests and reviews found defects in the check that keeps a typed password out of recorded frames, and this version fixes them. **Frames that could show a typed password are withheld in more cases, and a form that keeps a hidden twin of its password input no longer fails the run.**
