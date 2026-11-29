@@ -22,6 +22,7 @@ import {
   type ListVitestTestFilesRequest,
   type VitestListedFile,
 } from './listVitestTestFiles'
+import { nodeTestPlanChangedText } from './nodeTestPlanChangedText'
 import { partitionListedTestFiles } from './partitionListedTestFiles'
 import type {
   NodeTestExecutionPlan,
@@ -79,7 +80,7 @@ async function verifyExecutionPlan(
   const changed = (what: string) =>
     new StudyError(
       'INVALID_CONFIGURATION',
-      `node-test's plan for ${repositoryPosixPath(root, testFile)} changed while the run was preparing (${what}); start the test again.`,
+      nodeTestPlanChangedText(repositoryPosixPath(root, testFile), what),
     )
   const walk = await resolveNodeTestVitestRoot(root, testFile)
   if (walk.directory !== plan.nearestConfigDirectory)
@@ -172,7 +173,10 @@ async function reaskRootClaim(
   if (decision.rootClaim !== planned)
     throw new StudyError(
       'INVALID_CONFIGURATION',
-      `node-test's plan for ${repositoryPosixPath(root, testFile)} changed while the run was preparing (the repository root's Vitest now answers rootClaim ${decision.rootClaim}, not ${planned}); start the test again.`,
+      nodeTestPlanChangedText(
+        repositoryPosixPath(root, testFile),
+        `the repository root's Vitest now answers rootClaim ${decision.rootClaim}, not ${planned}`,
+      ),
     )
 }
 

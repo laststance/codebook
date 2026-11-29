@@ -6,6 +6,7 @@ import { chromeExtensionHelp } from './chromeExtensionHelp'
 import { CONFIGURED_PROFILE } from './configuredProfile'
 import {
   API_VERSION,
+  BUN_TEST_API,
   CONFIGURED_MINIMUM_EXTENSION_VERSION,
   REPOSITORY_BROWSER_ACTION,
   REDACTED_MODULE_LABEL,
@@ -330,12 +331,11 @@ export async function readResource(
       configurationSchema: z.toJSONSchema(nodeTestConfigSchema, {
         io: 'input',
       }),
-      entry:
-        "Use codebook_start with profile node-test and one stable key. Select the exact retained book revision/node and cited executable source positions, plus one tracked Vitest test file, its SHA-256 and testTitles naming one test in it. The service verifies all citations and hashes during preparation, before the run's history begins and before the owned Node debugger run exists. No arbitrary command, executable, path root, or test arguments are accepted.",
+      entry: `Use codebook_start with profile node-test and one stable key. First choose the test's runner, then read the help that runner's start follows. Adapter "vitest-node" runs a Vitest test: the walkthrough, testSelection, refusals and limits.vitest below are worded for it. Adapter "bun-test" (API ${BUN_TEST_API} or later) runs a test on Bun's test runner: its start needs prerequisites.bunTest of codebook_status, neither a Vitest nor an external Node, and the bunTest section of this help replaces what the rest says about Vitest (declare, workingFolder, prerequisite, command, titlePattern, refusals, results, limits). Select the exact retained book revision/node and cited executable source positions, plus one tracked test file of that runner, its SHA-256 and testTitles naming one test in it. The service verifies all citations and hashes during preparation, before the run's history begins and before the owned Node debugger run exists. No arbitrary command, executable, path root, or test arguments are accepted.`,
       since: NODE_TEST_SINCE_API_1_8_HELP,
       example: NODE_TEST_HELP_EXAMPLE,
       walkthrough: [
-        `codebook_status: copy instanceId; profiles node-test is ready when a usable Vitest ${NODE_TEST_MINIMUM_VITEST_MAJOR} or later lies at the repository root or in a package one or two levels below it (vitestSearch reads usable). When vitestSearch reads none, unusable or incomplete and its sentence is the only missing entry, you may still start a test whose own package has Vitest: the start checks the cited test's own Vitest. Any other missing entry (Node, the debugger, or the count and the limit of a full saved-study capacity) must be fixed first.`,
+        `codebook_status: copy instanceId. For adapter "vitest-node", profiles node-test is ready when a usable Vitest ${NODE_TEST_MINIMUM_VITEST_MAJOR} or later lies at the repository root or in a package one or two levels below it (vitestSearch reads usable). When vitestSearch reads none, unusable or incomplete and its sentence is the only missing entry, you may still start a test whose own package has Vitest: the start checks the cited test's own Vitest. Any other missing entry (Node, the debugger, or the count and the limit of a full saved-study capacity) must be fixed first. For adapter "bun-test", ready and vitestSearch do not answer: read the profile's prerequisites.readiness and prerequisites.bunTest instead, and start only once bunTest.ready is true (bunTest.missing names what Bun lacks) and no other missing entry holds the start: a missing external Node (codebook.nodeExecutable) holds a vitest-node start only, while the debugger's entry and a full saved-study capacity hold both. Then follow the bunTest section of this help wherever it differs from these Vitest steps.`,
         'codebook://help/node-test (this resource): the configuration schema, the example and these steps.',
         "codebook_sources, then codebook_source for the test file and each cited source: copy each path and its hash, and choose the stop lines from numberedText. Each additional stop is a line the test runs after the previous stop: a line the test ran before it is reached only if the test runs it again (in a loop, for example), and a stop whose line does not run after the previous stop is never reached, so the run ends at the test's exit.",
         'codebook_publish_book: publish the article whose node cites the stop sources; copy bookId, revision and the node id.',

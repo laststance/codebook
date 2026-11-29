@@ -61,7 +61,7 @@ test('the node-test help’s bunTest section says when to declare bun-test, wher
   )
 })
 
-// protects=AC 3's refusals as the help states them: each refusal a bun-test start can meet is listed with its code and the exact sentence the run prints (the import mismatch both ways, a missing, older, silent or unreadable Bun, an unbound stop); fails_when=a refusal's sentence in the help differs from the run's, a code is wrong (a missing Bun as NODE_SERVER_SOURCE_REFUSED), or a refusal is missing; no_claim=that the run raises each of them (the run's own tests do)
+// protects=AC 3's refusals as the help states them: each refusal a bun-test start can meet is listed with its code and the exact sentence the run prints (the import mismatch both ways, a missing, older, silent or unreadable Bun, a plan that changed before the launch, an unbound stop); fails_when=a refusal's sentence in the help differs from the run's, a code is wrong (a missing Bun as NODE_SERVER_SOURCE_REFUSED), or a refusal is missing (the plan-changed one was); no_claim=that the run raises each of them (the run's own tests do)
 test('the node-test help’s bunTest refusals carry the codes and sentences the run refuses with', async () => {
   // Arrange / Act
   const section = await servedBunTestHelp()
@@ -99,6 +99,11 @@ test('the node-test help’s bunTest refusals carry the codes and sentences the 
         code: 'PREREQUISITE_MISSING',
         message:
           'node-test\'s adapter "bun-test" needs Bun 1.4.4 or later, and the release of the Bun found (the first bun on the editor\'s PATH, then ~/.bun/bin/bun) could not be read, so nothing was launched.',
+      },
+      {
+        code: 'INVALID_CONFIGURATION',
+        message:
+          "node-test's plan for <testFile> changed while the run was preparing (<what changed>); start the test again.",
       },
       {
         code: 'RUNTIME_FAILED',

@@ -27,8 +27,13 @@ test('the node-test help says bun-test refuses only require(vitest) and vitest-n
   const { refusals } = nodeTestBunHelp()
 
   // Act
+  // The adapter refusals, apart from the launch's plan-changed refusal that shares their code.
   const adapterRefusals = refusals
-    .filter((refusal) => refusal.code === 'INVALID_CONFIGURATION')
+    .filter(
+      (refusal) =>
+        refusal.code === 'INVALID_CONFIGURATION' &&
+        refusal.when.startsWith('adapter '),
+    )
     .map((refusal) => refusal.when)
 
   // Assert

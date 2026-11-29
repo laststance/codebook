@@ -115,6 +115,22 @@ test('the node-test help’s walkthrough recovers a run that ended before its fi
   assert.equal(walkthrough.includes("follow that error's fix"), false)
 })
 
+// protects=F20: an agent that declares adapter "bun-test" is sent, at the help's entry and its first walkthrough step, to bunTest readiness and the bunTest section instead of the Vitest preparation, and is told that a missing external Node holds only a vitest-node start, while a vitest-node start keeps its Vitest wording (the minimum Vitest major, vitestSearch, the root and package search, the external Node); fails_when=the entry still asks for a Vitest test file for every run, the first step tells a Bun start to look for a usable Vitest or to fix a missing external Node first, so a Bun-only workspace reads as not startable; no_claim=that the agent follows it (the native checks) and what codebook_status reports (bunTestStatus tests)
+test('the node-test help routes a bun-test start to Bun readiness and the bunTest section at its entry, keeping the Vitest steps for vitest-node', async () => {
+  // Arrange / Act
+  const { body } = await servedNodeTestHelp()
+
+  // Assert
+  assert.equal(
+    body.entry,
+    'Use codebook_start with profile node-test and one stable key. First choose the test\'s runner, then read the help that runner\'s start follows. Adapter "vitest-node" runs a Vitest test: the walkthrough, testSelection, refusals and limits.vitest below are worded for it. Adapter "bun-test" (API 1.47 or later) runs a test on Bun\'s test runner: its start needs prerequisites.bunTest of codebook_status, neither a Vitest nor an external Node, and the bunTest section of this help replaces what the rest says about Vitest (declare, workingFolder, prerequisite, command, titlePattern, refusals, results, limits). Select the exact retained book revision/node and cited executable source positions, plus one tracked test file of that runner, its SHA-256 and testTitles naming one test in it. The service verifies all citations and hashes during preparation, before the run\'s history begins and before the owned Node debugger run exists. No arbitrary command, executable, path root, or test arguments are accepted.',
+  )
+  assert.equal(
+    body.walkthrough[0],
+    'codebook_status: copy instanceId. For adapter "vitest-node", profiles node-test is ready when a usable Vitest 4 or later lies at the repository root or in a package one or two levels below it (vitestSearch reads usable). When vitestSearch reads none, unusable or incomplete and its sentence is the only missing entry, you may still start a test whose own package has Vitest: the start checks the cited test\'s own Vitest. Any other missing entry (Node, the debugger, or the count and the limit of a full saved-study capacity) must be fixed first. For adapter "bun-test", ready and vitestSearch do not answer: read the profile\'s prerequisites.readiness and prerequisites.bunTest instead, and start only once bunTest.ready is true (bunTest.missing names what Bun lacks) and no other missing entry holds the start: a missing external Node (codebook.nodeExecutable) holds a vitest-node start only, while the debugger\'s entry and a full saved-study capacity hold both. Then follow the bunTest section of this help wherever it differs from these Vitest steps.',
+  )
+})
+
 // Value: protects=the walkthrough's order of calls from status to the learner's Open replay; fails_when=a call is missing or out of order, so an agent assembles the run by guessing; why_new=the help listed no ordered calls (X9, AC18); seam=none; no_claim=the agent's following of it (pilot)
 test('the node-test help’s walkthrough names every call in order', async () => {
   // Arrange

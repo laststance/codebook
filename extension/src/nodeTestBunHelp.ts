@@ -8,6 +8,7 @@ import {
   REPOSITORY_RUN_TIMEOUT_MS,
 } from './constants'
 import { testFileAdapterMismatchText } from './utils/assertTestFileFitsAdapter'
+import { nodeTestPlanChangedText } from './utils/nodeTestPlanChangedText'
 import { bunTestRefusalOf } from './utils/requireBunTestRuntime'
 import { BUN_LOOKUP_DESCRIPTION } from './utils/resolveBunRuntime'
 import { unboundBunStopText } from './utils/unboundBunStopText'
@@ -63,6 +64,11 @@ export function nodeTestBunHelp() {
         code: 'PREREQUISITE_MISSING',
         when: 'the release of the Bun found cannot be read',
         message: bunTestRefusalOf({ state: 'unreadable-identity' }).message,
+      },
+      {
+        code: 'INVALID_CONFIGURATION',
+        when: "the plan the start checked no longer holds at the launch: the working folder or its bunfig.toml changed, the test file's path now leads to another file (a link moved), or the Bun found is another release or executable (Bun was updated, for example); nothing runs",
+        message: nodeTestPlanChangedText('<testFile>', '<what changed>'),
       },
       {
         code: 'RUNTIME_FAILED',

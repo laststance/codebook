@@ -14,6 +14,7 @@ import {
 } from './checkNodeTestFiles'
 import { escapeRegExp } from './escapeRegExp'
 import { findBunTestWorkingFolder } from './findBunTestWorkingFolder'
+import { nodeTestPlanChangedText } from './nodeTestPlanChangedText'
 import type {
   BunTestExecutionPlan,
   BunTestExecutionSummary,
@@ -64,7 +65,7 @@ async function verifyBunTestPlan(
   const changed = (what: string) =>
     new StudyError(
       'INVALID_CONFIGURATION',
-      `node-test's plan for ${repositoryPosixPath(root, testFile)} changed while the run was preparing (${what}); start the test again.`,
+      nodeTestPlanChangedText(repositoryPosixPath(root, testFile), what),
     )
   if (now.folder !== plan.workingFolder)
     throw changed(
