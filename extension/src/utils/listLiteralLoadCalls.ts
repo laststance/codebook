@@ -15,6 +15,15 @@ const IDENTIFIER = String.raw`[\p{ID_Start}$_][${IDENTIFIER_PART_CHARACTERS}]*`
 /** A quoted string: the scan consumes it whole, so a declaration or a call written inside it is never read. */
 const QUOTED_STRING = String.raw`(?<quote>['"])(?:\\.|(?!\k<quote>)[^\\\n])*\k<quote>`
 
+/** A reserved word after which an expression starts, so a `/` after it starts a regular-expression literal (`return /re/.test(text)`); a property of that name (`cache.delete / 2`) is none. */
+const WORD_BEFORE_EXPRESSION = String.raw`(?<![${IDENTIFIER_PART_CHARACTERS}.])(?:await|case|delete|do|else|in|instanceof|new|return|throw|typeof|void|yield)`
+
+/**
+ * A regular-expression literal where the language starts one: a `/` after a punctuator other than `)`, `]` and `}`, which can end an operand (`(a + b) / 2` divides), and other than `<`, which starts a JSX closing tag (`</div>`), or after a reserved word before an expression ({@link WORD_BEFORE_EXPRESSION}). The scan consumes it whole, so a call its text spells (`/require("vitest")/`) is never read.
+ * It ends at its closing `/` outside a class (`/[/]…/`) or, left open, at its line's end, so each attempt consumes the text it walked and the scan stays linear (Cycle 0156 /gstack-ship pass 3: a literal that must reach its closing `/` walked the rest of its line again for each `/` there).
+ */
+const REGULAR_EXPRESSION_LITERAL = String.raw`\/(?<=(?:[(,=:[!&|?{;+\-*%~^>]|${WORD_BEFORE_EXPRESSION})\s*\/)(?:\\.|\[(?:\\.|[^\]\\\n])*\\?(?:\]|$)|[^/\\\n[])*\\?(?:\/|$)`
+
 /** A TypeScript type-only import-equals declaration, `import type X = require('…')`, which the compiler erases: the scan consumes it whole, so its `require` is never read. `import type = require('…')` binds a value named `type` and is no such declaration. */
 const TYPE_ONLY_IMPORT_EQUALS = String.raw`(?<![${IDENTIFIER_PART_CHARACTERS}.])import\s+type\s+${IDENTIFIER}\s*=\s*require\s*\(\s*(?<typeOnlyQuote>['"])[^'"\\\n]+\k<typeOnlyQuote>\s*\)`
 
@@ -39,10 +48,11 @@ const REEXPORT_DECLARATION = String.raw`export(?<=(?:^|[;{}])\s*export)\s*(?<ree
 /** A `require('<specifier>')` or `import('<specifier>')` call outside a string and not the end of a longer name, with a `typeof` before it and the member read after its closing parenthesis. */
 const LOAD_CALL = String.raw`(?<![${IDENTIFIER_PART_CHARACTERS}.])(?<typeofPrefix>typeof\s+)?(?<call>require|import)\s*\(\s*(?<callQuote>['"])(?<called>[^'"\\\n]+)\k<callQuote>\s*(?:\)(?:\s*\.\s*(?<member>${IDENTIFIER}))?|,)`
 
-/** The scan of a blanked source: each quoted string and each type-only import-equals declaration is consumed whole and loads nothing; every other match is a declaration or a call that may load a module. */
+/** The scan of a blanked source: each quoted string, each regular-expression literal and each type-only import-equals declaration is consumed whole and loads nothing; every other match is a declaration or a call that may load a module. */
 const STRING_OR_MODULE_LOAD = new RegExp(
   [
     QUOTED_STRING,
+    REGULAR_EXPRESSION_LITERAL,
     TYPE_ONLY_IMPORT_EQUALS,
     IMPORT_DECLARATION,
     REEXPORT_DECLARATION,
@@ -113,7 +123,7 @@ function declarationLoadsModule(clause: string | undefined): boolean {
 }
 
 /**
- * Reads the load that a scan match other than a declaration stands for: a `require('…')` call, a dynamic `import('…')` that is no import type, or nothing for a quoted string and a type-only import-equals declaration.
+ * Reads the load that a scan match other than a declaration stands for: a `require('…')` call, a dynamic `import('…')` that is no import type, or nothing for a quoted string, a regular-expression literal and a type-only import-equals declaration.
  * Called by {@link listLiteralLoadCalls} for each such match, with the match's named groups.
  * @param groups - The match's named groups: `call` (`require` or `import`), `called` (the specifier), `typeofPrefix` and `member`, each `undefined` when the match did not fill it.
  * @returns The call's load, or none.
@@ -121,7 +131,7 @@ function declarationLoadsModule(clause: string | undefined): boolean {
  * callLoad({ call: 'require', called: 'vitest' })                       // => [{ call: 'require', specifier: 'vitest' }]
  * callLoad({ call: 'import', called: 'bun:test', member: 'catch' })    // => [{ call: 'import', specifier: 'bun:test' }]
  * callLoad({ call: 'import', called: 'vitest', member: 'Mock' })       // => []: an import type
- * callLoad({})                                                          // => []: a string
+ * callLoad({})                                                          // => []: a string or a regular expression
  */
 function callLoad({
   call,
@@ -129,7 +139,7 @@ function callLoad({
   typeofPrefix,
   member,
 }: Record<string, string | undefined>): LiteralLoadCall[] {
-  // A string or a type-only import-equals declaration fills no call; only a call outside them has one and its specifier.
+  // A string, a regular expression or a type-only import-equals declaration fills no call; only a call outside them has one and its specifier.
   if (call === undefined || called === undefined) return []
   if (call === 'require') return [{ call: 'require', specifier: called }]
   // An import type is erased when the file is compiled, so it loads nothing at run time.
@@ -144,7 +154,7 @@ function callLoad({
  *
  * Why it exists: a test file can load its test runner by a declaration, a `require` or a dynamic `import()`, written however a formatter or a minifier spaced it; node-test refuses a test file written for the other test runner by all of them.
  * A declaration counts wherever a statement starts (a line's start, or after `;`, `{` or `}`), however it is spaced (`import{test}from'bun:test'`), with empty braces (`import {} from 'bun:test'`, which JavaScript and Bun load) included, unless the compiler erases it: `import type …`, `export type …`, braces of `type …` specifiers only. Its names and aliases read as JavaScript identifiers ({@link IDENTIFIER}), in any script: `import { test as 試験 } from 'vitest'` loads `vitest`.
- * Only code counts: a declaration or call written in a comment, a template literal or a quoted string loads nothing ({@link blankCommentsAndTemplates} blanks the first two and every quoted string continued onto another line, and the scan consumes each other string whole). Neither does a TypeScript import type, which the compiler erases: `typeof import('…')`, `import('…')` followed by a member other than the promise's `then`, `catch` and `finally`, and a type-only import-equals declaration (`import type X = require('…')`). A member call such as `module.require(…)`, a call of a longer name that ends in `require` (`読みrequire(…)`), a computed specifier (a variable, a template), a name written with a Unicode escape sequence and regular-expression literals are not read.
+ * Only code counts: a declaration or call written in a comment, a template literal's text, a quoted string or a regular-expression literal loads nothing ({@link blankCommentsAndTemplates} blanks comments, a template's text and every quoted string continued onto another line, and keeps the code of a template's `${…}` parts, whose calls run; the scan consumes each other string and each regular-expression literal whole, {@link REGULAR_EXPRESSION_LITERAL}). Neither does a TypeScript import type, which the compiler erases: `typeof import('…')`, `import('…')` followed by a member other than the promise's `then`, `catch` and `finally`, and a type-only import-equals declaration (`import type X = require('…')`). A member call such as `module.require(…)`, a call of a longer name that ends in `require` (`読みrequire(…)`), a computed specifier (a variable, a template) and a name written with a Unicode escape sequence are not read. A regular expression right after `)`, `]` or `}` reads as a division, so its text is read as code, and one whose text holds a backtick, `//` or `/*` is read by the blanking as a template or a comment: telling those apart needs a full tokenizer.
  * Each load names its kind ({@link LiteralLoadCall}): a declaration apart from an `import('…')` call, since only a call can be skipped at run time.
  * The scan takes time linear in the source's length, so a repository file cannot stall the extension host that reads it synchronously: no two parts of a declaration's pattern match the same text ({@link IMPORT_CLAUSE}), and braces and quoted names left open stop at the next brace or at their line's end ({@link BRACED_TEXT}).
  * Called by {@link assertTestFileFitsAdapter}.
@@ -153,13 +163,16 @@ function callLoad({
  * @example
  * listLiteralLoadCalls("import{test}from'bun:test'\nconst { vi } = require('vitest')\nconst m = await import('vitest')\ntype Mock = import('vitest').Mock\nimport type Vitest = require('vitest')\n// require('jest')")
  * // => [{ call: 'declaration', specifier: 'bun:test' }, { call: 'require', specifier: 'vitest' }, { call: 'import', specifier: 'vitest' }]
+ * listLiteralLoadCalls('const v = `${require("vitest").version}`\nconst pattern = /require("ava")/')
+ * // => [{ call: 'require', specifier: 'vitest' }]
  */
 export function listLiteralLoadCalls(sourceText: string): LiteralLoadCall[] {
-  const code = blankCommentsAndTemplates(sourceText)
+  // A template's `${…}` parts run, so their calls stay code.
+  const code = blankCommentsAndTemplates(sourceText, 'keep')
   return [...code.matchAll(STRING_OR_MODULE_LOAD)].flatMap(
     ({ groups = {} }): LiteralLoadCall[] => {
       const declared = groups.imported ?? groups.reexported
-      // Any other match is a quoted string, a type-only import-equals declaration or a call.
+      // Any other match is a quoted string, a regular-expression literal, a type-only import-equals declaration or a call.
       if (declared === undefined) return callLoad(groups)
       // A declaration loads its module unless the compiler erases it.
       return declarationLoadsModule(

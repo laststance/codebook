@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { listLiteralLoadCalls } from '../utils/listLiteralLoadCalls'
 
-// protects=F24: the scanner behind the adapter check lists every literal require('…') and dynamic import('…') a test file makes at run time, in source order, also with spaces inside the call or an options argument after the specifier, and leaves out what loads nothing: a TypeScript import type (typeof import('…'), import('…').Name), a member call, a computed specifier and a call in a comment or a string; fails_when=a literal import('bun:test') is missed, so a Bun test declared as Vitest starts and fails after its history began, a promise member (then) hides the import, or an import type is listed as a load and refuses a test that loads nothing from the other runner; no_claim=regular-expression literals, which the scanner does not parse
+// protects=F24: the scanner behind the adapter check lists every literal require('…') and dynamic import('…') a test file makes at run time, in source order, also with spaces inside the call or an options argument after the specifier, and leaves out what loads nothing: a TypeScript import type (typeof import('…'), import('…').Name), a member call, a computed specifier and a call in a comment or a string; fails_when=a literal import('bun:test') is missed, so a Bun test declared as Vitest starts and fails after its history began, a promise member (then) hides the import, or an import type is listed as a load and refuses a test that loads nothing from the other runner; no_claim=regular-expression literals and template substitutions (the next test)
 test('the load-call scanner lists literal require and import() calls, and no import type, computed specifier or text', () => {
   // Arrange
   const source = [
@@ -31,6 +31,37 @@ test('the load-call scanner lists literal require and import() calls, and no imp
     { call: 'import', specifier: 'vitest' },
     { call: 'import', specifier: './data.json' },
     { call: 'import', specifier: './later' },
+  ])
+})
+
+// Value: protects=the scanner behind the adapter check reads a call in a template literal's ${…} part as code and a regular-expression literal as text: require("vitest") in a substitution is listed, one in a template nested in a substitution too, while the template's own text and a comment in a substitution load nothing, a regular expression written where one can start (after =, (, [, !, ?, :, =>, && and return) loads nothing whatever call its text spells, a class that holds a slash (/[/]…/) stays inside its literal, and a division (total / count, (a + b) / 2) still reads the call after it; fails_when=a call in a substitution is missed (a Bun test whose template runs require("vitest") passes preparation and fails after its history began), or a regular expression is read as a call (a Bun test with globals that matches generated code against /require("vitest")/ is refused under adapter "bun-test" before launch), or a division reads as the start of a regular expression and hides the call after it; why_new=Cycle 0156 /gstack-ship pass 3 (Codex structured review): the scan blanked a template's substitutions with its text and read regular-expression literals as code; seam=none; no_claim=a regular expression right after ), ] or }, which reads as a division (its text is read as code), and one whose text holds a backtick, // or /*, which the blanking before the scan reads as a template or a comment
+test('the load-call scanner reads calls in a template’s substitutions and none in a regular-expression literal', () => {
+  // Arrange
+  const source = [
+    'const version = `${require("vitest").version}`',
+    "const nested = `outer ${`inner ${require('bun:test').name}`} require('ava')`",
+    "const commented = `${/* require('jest') */ 1}`",
+    'const pattern = /require("vitest")/',
+    "expect(text).toMatch(/import('bun:test')/)",
+    "const patterns = [/require('mocha')/, !/require('tap')/.test(text)]",
+    "const chosen = isNew ? /require('a')/ : /require('b')/",
+    "const both = (text) => /require('c')/.test(text) && /require('d')/.test(text)",
+    "function pattern() { return /require('e')/ }",
+    "const slash = /[/]require('f')/",
+    "const half = total / count; const { test } = require('./after-division')",
+    "const mean = (a + b) / 2; const helper = require('./after-parenthesis')",
+    '',
+  ].join('\n')
+
+  // Act
+  const calls = listLiteralLoadCalls(source)
+
+  // Assert
+  assert.deepEqual(calls, [
+    { call: 'require', specifier: 'vitest' },
+    { call: 'require', specifier: 'bun:test' },
+    { call: 'require', specifier: './after-division' },
+    { call: 'require', specifier: './after-parenthesis' },
   ])
 })
 
@@ -74,7 +105,7 @@ test('the load-call scanner lists no require of a type-only import-equals declar
   ])
 })
 
-// Value: protects=the scanner behind the adapter check lists every static declaration that loads a module, in every spacing the language allows and wherever a statement starts (minified code included), each as a declaration apart from an import() call (Cycle 0156 /gstack-ship pass 2, api-contract specialist: the adapter check refuses a declaration of bun:test even beside vitest), and leaves out each declaration the compiler erases; fails_when=a declaration is listed as an import() call (a static import of bun:test beside vitest then starts under vitest-node and fails after its history began), a declaration with no space after import or export, before from or around its quote, one after a semicolon on the same line, one whose clause is broken across lines, or an import defer or import source declaration (Cycle 0156 /gstack-ship pass 2: the bindings now follow the language's grammar), is missed (a minified Bun test declared as Vitest starts and fails after its history began), a type-only declaration (import type, export type, braces of type specifiers only) is listed and refuses a test that loads nothing from the other runner, or a default import named type reads as type-only; why_new=Cycle 0156 /gstack-ship pass 1 (Codex structured review): declarations were read by a reader that needs a space after import and a declaration at a line's start; seam=none; no_claim=regular-expression literals and JSX text, which the scanner does not parse
+// Value: protects=the scanner behind the adapter check lists every static declaration that loads a module, in every spacing the language allows and wherever a statement starts (minified code included), each as a declaration apart from an import() call (Cycle 0156 /gstack-ship pass 2, api-contract specialist: the adapter check refuses a declaration of bun:test even beside vitest), and leaves out each declaration the compiler erases; fails_when=a declaration is listed as an import() call (a static import of bun:test beside vitest then starts under vitest-node and fails after its history began), a declaration with no space after import or export, before from or around its quote, one after a semicolon on the same line, one whose clause is broken across lines, or an import defer or import source declaration (Cycle 0156 /gstack-ship pass 2: the bindings now follow the language's grammar), is missed (a minified Bun test declared as Vitest starts and fails after its history began), a type-only declaration (import type, export type, braces of type specifiers only) is listed and refuses a test that loads nothing from the other runner, or a default import named type reads as type-only; why_new=Cycle 0156 /gstack-ship pass 1 (Codex structured review): declarations were read by a reader that needs a space after import and a declaration at a line's start; seam=none; no_claim=JSX text, which the scanner does not parse, and regular-expression literals (pinned apart)
 test('the load-call scanner lists static declarations however they are spaced, and no type-only one', () => {
   // Arrange
   const source = [
@@ -239,5 +270,28 @@ test('the load-call scanner reads repeated import keywords, braces left open and
     [{ call: 'declaration', specifier: 'bun:test' }],
   ])
   // gstack-timing-ok: the bound is the contract (no host freeze); these shapes took 3 to 5 s each with the scan that walked the text again, a linear one takes a few milliseconds for all, so 1 s leaves room for coverage and a loaded runner
+  assert.ok(elapsedMs < 1_000, `scan took ${elapsedMs} ms`)
+})
+
+// Value: protects=the scan stays linear on regular-expression literals a repository file leaves open, and still reads the declaration before them: 30,000 slashes on one line where a regular expression can start, each opening a class that no ] closes, and 30,000 lines that each end a regular expression with a backslash; fails_when=a regular-expression literal must reach its closing slash to be consumed, so each slash where one can start walks the rest of its line again and fails (about 2.7 s for the one line here, more for a longer one) while checkNodeTestFiles scans the cited test file synchronously twice per start; why_new=Cycle 0156 /gstack-ship pass 3 (Codex structured review): the scan now consumes regular-expression literals whole, and no test gave it one left open; seam=none; no_claim=that such a file runs under either runner (none of them is valid code)
+test('the load-call scanner reads regular-expression literals left open at once', () => {
+  // Arrange
+  const realDeclaration = "import { test } from 'bun:test'\n"
+  const hostileSources = [
+    realDeclaration + '(/['.repeat(30_000),
+    realDeclaration + '(/a\\\n'.repeat(30_000),
+  ]
+  const startedAt = performance.now()
+
+  // Act
+  const calls = hostileSources.map((source) => listLiteralLoadCalls(source))
+  const elapsedMs = performance.now() - startedAt
+
+  // Assert
+  assert.deepEqual(calls, [
+    [{ call: 'declaration', specifier: 'bun:test' }],
+    [{ call: 'declaration', specifier: 'bun:test' }],
+  ])
+  // gstack-timing-ok: the bound is the contract (no host freeze); the first shape took about 2.7 s with a literal that must reach its closing slash, a linear one takes a few milliseconds, so 1 s leaves room for coverage and a loaded runner
   assert.ok(elapsedMs < 1_000, `scan took ${elapsedMs} ms`)
 })
