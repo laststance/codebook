@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate as nextEventLoopTurn } from 'node:timers/promises'
 
-import { NODE_SERVER_REQUEST_CONTEXT_EXPRESSION } from '../constants'
+import {
+  NODE_SERVER_REQUEST_CONTEXT_EXPRESSION,
+  NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS,
+} from '../constants'
 import type {
   NodeServerDebugger,
   NodeServerDebuggerPause,
@@ -192,5 +196,64 @@ test('a refused request context read leaves the declared hit without a context a
     journaled[0] ?? '',
     /Evaluation failed: the frame is not available/,
   )
+  await debug.release()
+})
+
+// Value: protects=a declared hit inside the request window whose request-context read the adapter never answers is still reported once NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS passes, without a context and as Codebook's stop by the window, so the run judges it by timing, and the timeout is journaled; fails_when=the read waits without its bound or with a longer one (the stop is never reported and the server stays paused), or the hit is reported before the bound passed without an answer; why_new=Cycle 0155 review round (D7 lens): no test covered an unanswered read; seam=the editor harness's adapter that never answers evaluate, and node:test's mocked setTimeout, which the loaded debugger and awaitResponse read at call time; no_claim=how fast js-debug answers on a real frame
+test('a declared hit whose request context read is never answered is reported by its window once the read bound passes', async (t) => {
+  // Arrange
+  codebookStopLedger.reset()
+  const editor = await editorHarness({
+    evaluateAnswer: () => new Promise<never>(() => undefined),
+  })
+  const { debug, heard, events } = await releasedDebugger(editor)
+  debug.setRequestWindow(true)
+  const reported: NodeServerDebuggerPause[] = []
+  void heard.nextPause().then((pause) => reported.push(pause))
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  // Act
+  editor.adapter.stop('breakpoint', [OWNED_IDS[0]!], {
+    file: STOP_FILE,
+    line: 14,
+  })
+  // The harness answers the stack read from a 0 ms timer: one turn arms it, one tick fires it, and one turn lets the debugger send the context read.
+  await nextEventLoopTurn()
+  t.mock.timers.tick(1)
+  await nextEventLoopTurn()
+  const contextReads = editor.requests.filter(
+    (request) => request.command === 'evaluate',
+  ).length
+  t.mock.timers.tick(NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS - 1)
+  await nextEventLoopTurn()
+  const reportedJustBeforeTheBound = reported.length
+  t.mock.timers.tick(1)
+  await nextEventLoopTurn()
+  // Assert
+  assert.deepEqual(
+    {
+      contextReads,
+      reportedJustBeforeTheBound,
+      reportedAtTheBound: reported.length,
+    },
+    { contextReads: 1, reportedJustBeforeTheBound: 0, reportedAtTheBound: 1 },
+  )
+  const [pause] = reported
+  assert.equal(pause?.declaredStopIndex, 0)
+  assert.equal(pause?.inRequestWindowAtStop, true)
+  assert.equal(pause?.requestContext, undefined)
+  assert.equal(
+    codebookStopLedger.isCodebookCausedStop('node-server-session'),
+    true,
+  )
+  // The timeout comes from another realm than the loaded debugger's, so only its text is compared.
+  const journaled = events
+    .filter((event) => event.type === 'node-server.debugger-error')
+    .map((event) => JSON.stringify(event.detail))
+  assert.equal(journaled.length, 1)
+  assert.match(
+    journaled[0] ?? '',
+    /Timed out waiting for the stop's request context/,
+  )
+  t.mock.timers.reset()
   await debug.release()
 })

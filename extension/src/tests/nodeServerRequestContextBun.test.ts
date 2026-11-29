@@ -84,10 +84,10 @@ function bunServerSource(port: number, mode: string): string {
 }
 
 /**
- * Starts the Bun server with Codebook's compiled bootstrap, attaches a raw inspector connection that reads, at every `debugger` stop, the product's request-context expression and the stop's `origin` on the paused top frame, then lets the stop run on; the server ends after the test.
+ * Starts the Bun server with Codebook's compiled bootstrap, attaches a raw inspector connection that reads, at every `debugger` stop, the product's request-context expression and the stop's `origin` on the paused top frame, then lets the stop run on, also when a read failed; the server ends after the test.
  * @param t - The test.
  * @param mode - The server's mode ({@link bunServerSource}).
- * @returns The port, the stops read so far, and a sender of one request with its role.
+ * @returns The stops read so far, what failed while a stop was read or resumed (each as `<step>: <message>`), and a sender of one request with its role.
  */
 async function bunContextServer(t: TestContext, mode: string) {
   const workspace = await realpath(
@@ -120,6 +120,14 @@ async function bunContextServer(t: TestContext, mode: string) {
   const connected = await Cdp.connect(endpoint, () => undefined)
   inspector = connected
   const stops: ObservedStop[] = []
+  /** What failed while a stop was read or resumed, named in the assertions instead of rejecting unhandled. */
+  const failures: string[] = []
+  /** Records a failure of the stop's reads or of its resume. */
+  const recordFailure = (step: string, error: unknown): void => {
+    failures.push(
+      `${step}: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
   /** Reads one expression on the paused top frame as a raw value. */
   const read = (frame: Protocol.Debugger.CallFrame, expression: string) =>
     connected
@@ -133,13 +141,24 @@ async function bunContextServer(t: TestContext, mode: string) {
     const [frame] = event.callFrames
     if (!frame) return
     void (async () => {
-      const answer = await read(frame, NODE_SERVER_REQUEST_CONTEXT_EXPRESSION)
-      const origin = await read(frame, 'origin')
-      stops.push({
-        origin: String(origin),
-        verdict: requestContextVerdict(requestContextAnswerOf(answer), RUN_ID),
-      })
-      await connected.request('Debugger.resume', {})
+      try {
+        const answer = await read(frame, NODE_SERVER_REQUEST_CONTEXT_EXPRESSION)
+        const origin = await read(frame, 'origin')
+        stops.push({
+          origin: String(origin),
+          verdict: requestContextVerdict(
+            requestContextAnswerOf(answer),
+            RUN_ID,
+          ),
+        })
+      } catch (error) {
+        recordFailure('reading the stop', error)
+      } finally {
+        // The stop runs on whatever its reads gave, so a failed read never holds the server's answer until the request's own deadline.
+        await connected
+          .request('Debugger.resume', {})
+          .catch((error: unknown) => recordFailure('resuming the stop', error))
+      }
     })()
   })
   await connected.request('Debugger.enable', {})
@@ -161,16 +180,16 @@ async function bunContextServer(t: TestContext, mode: string) {
     })
     return (await response).body
   }
-  return { stops, send }
+  return { stops, failures, send }
 }
 
-// Value: protects=on a real Bun 1.4.5, Codebook's bootstrap keeps each request's x-codebook-request in the async context of its Bun.serve handlers (a routes handler and fetch), so a timer the sign-in handler started reads as the sign-in's work and the declared request's own stop as the declared request's, also while the declared request is out (AC 2a and 2c on Bun); fails_when=the bootstrap does not wrap Bun.serve, its routes or its fetch, or loses the context across the timer or an await, so the run falls back to timing on Bun; why_new=Issue 388 task 1, the Bun check: Bun answers an evaluate on a paused frame; seam=a real Bun with the compiled bootstrap, the product's sender, expression, answer reader and verdict, and a raw inspector connection in place of js-debug; no_claim=js-debug's DAP evaluate on Bun and the run's own classification of a Bun stop (the native check and the Node real-process tests cover them)
+// Value: protects=on a real Bun 1.4.5, Codebook's bootstrap keeps each request's x-codebook-request in the async context of its Bun.serve handlers (a routes handler and fetch), so a timer the sign-in handler started reads as the sign-in's work and the declared request's own stop as the declared request's, also while the declared request is out (AC 2a and 2c on Bun); fails_when=the bootstrap does not wrap Bun.serve, its routes or its fetch, or loses the context across the timer or an await, so the run falls back to timing on Bun, or a read on a stop fails (its message is named, and the stop still runs on); why_new=Issue 388 task 1, the Bun check: Bun answers an evaluate on a paused frame; seam=a real Bun with the compiled bootstrap, the product's sender, expression, answer reader and verdict, and a raw inspector connection in place of js-debug; no_claim=js-debug's DAP evaluate on Bun and the run's own classification of a Bun stop (the native check and the Node real-process tests cover them)
 test(
   'on Bun a timer the sign-in started reads as the sign-in work and the declared request own stop as the declared request',
   { timeout: BUN_TEST_TIMEOUT_MS },
   async (t) => {
     // Arrange
-    const { stops, send } = await bunContextServer(t, 'sign-in-timer')
+    const { stops, failures, send } = await bunContextServer(t, 'sign-in-timer')
     await send('sign-in', {
       method: 'POST',
       path: '/sign-in',
@@ -179,29 +198,41 @@ test(
     })
     // Act
     const answer = await send('declared', { method: 'GET', path: '/profile' })
-    // Assert
+    // Assert: a failed read shows its message beside the stops it left unread.
     assert.equal(answer, 'declared request explained')
-    assert.deepEqual(stops, [
-      { origin: 'sign-in timer', verdict: 'sign-in' },
-      { origin: 'declared request', verdict: 'declared' },
-    ])
+    assert.deepEqual(
+      { stops, failures },
+      {
+        stops: [
+          { origin: 'sign-in timer', verdict: 'sign-in' },
+          { origin: 'declared request', verdict: 'declared' },
+        ],
+        failures: [],
+      },
+    )
   },
 )
 
-// Value: protects=on a real Bun 1.4.5, an interval the server started at boot reads as outside every request of the run while the declared request is out, and the declared request's own stop as the declared request's (AC 2b on Bun); fails_when=work started at boot carries a request's context, or the process records no value of the run, so the run cannot tell the background work apart and captures it by timing; why_new=Issue 388 task 1, the Bun check; seam=a real Bun with the compiled bootstrap, the product's sender, expression, answer reader and verdict, and a raw inspector connection in place of js-debug; no_claim=js-debug's DAP evaluate on Bun and the run's own classification of a Bun stop
+// Value: protects=on a real Bun 1.4.5, an interval the server started at boot reads as outside every request of the run while the declared request is out, and the declared request's own stop as the declared request's (AC 2b on Bun); fails_when=work started at boot carries a request's context, or the process records no value of the run, so the run cannot tell the background work apart and captures it by timing, or a read on a stop fails (its message is named, and the stop still runs on); why_new=Issue 388 task 1, the Bun check; seam=a real Bun with the compiled bootstrap, the product's sender, expression, answer reader and verdict, and a raw inspector connection in place of js-debug; no_claim=js-debug's DAP evaluate on Bun and the run's own classification of a Bun stop
 test(
   'on Bun an interval started at boot reads as outside the request while the declared request is out',
   { timeout: BUN_TEST_TIMEOUT_MS },
   async (t) => {
     // Arrange
-    const { stops, send } = await bunContextServer(t, 'boot-interval')
+    const { stops, failures, send } = await bunContextServer(t, 'boot-interval')
     // Act
     const answer = await send('declared', { method: 'GET', path: '/profile' })
-    // Assert
+    // Assert: a failed read shows its message beside the stops it left unread.
     assert.equal(answer, 'declared request explained')
-    assert.deepEqual(stops, [
-      { origin: 'boot interval', verdict: 'outside' },
-      { origin: 'declared request', verdict: 'declared' },
-    ])
+    assert.deepEqual(
+      { stops, failures },
+      {
+        stops: [
+          { origin: 'boot interval', verdict: 'outside' },
+          { origin: 'declared request', verdict: 'declared' },
+        ],
+        failures: [],
+      },
+    )
   },
 )
