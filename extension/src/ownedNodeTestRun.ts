@@ -847,7 +847,7 @@ export class OwnedNodeTestRun {
 
   /**
    * Reports the pause that holds a Bun test while its file loads, once per pause, as `node-test.learner-paused` with its place ({@link recordLearnerPause}), so the agent can ask the learner to continue it in the native debugger as at a pause before a declared stop; Codebook never resumes it.
-   * Called by {@link waitForBunHold} at each look while the test is paused; a pause already reported records nothing, and neither does one whose stack can no longer be read (the learner continued it meanwhile).
+   * Called by {@link waitForBunHold} at each look while the test is paused; a pause already reported records nothing, and one whose stack could not be read records nothing yet: the next look reads it again while it still holds the test, so a passing adapter failure does not leave it unreported for good (p3/adversarial-native#3), and one the learner continued meanwhile is not looked at again.
    * @param sessionId - The bound session.
    * @param reported - The pauses this wait has reported.
    * @example await this.reportLoadPause(sessionId, reported) // records { index: 0, path: 'packages/app/src/lower.ts', line: 2, column: 3, reason: 'breakpoint' }
@@ -860,17 +860,18 @@ export class OwnedNodeTestRun {
       .filter((stop) => stop.sessionId === sessionId)
       .at(-1)
     if (!latest || reported.has(latest)) return
-    reported.add(latest)
     const trace = await this.pausedStackOf(latest)
-    // A pause continued while its stack was read names no place any more.
-    if (trace) this.recordLearnerPause(0, latest, trace.stackFrames[0])
+    // A stack that could not be read names no place: the pause counts as reported only once a read named it.
+    if (!trace) return
+    reported.add(latest)
+    this.recordLearnerPause(0, latest, trace.stackFrames[0])
   }
 
   /**
-   * Looks at the pause that holds a Bun test once it reached the hold and before its release: tells it apart at the first look ({@link classifyHoldPause}), and resumes one the run's own breakpoint alone made, once, while it is still the session's latest pause and nobody asked it to run on, so a Continue of the learner's that waits for its answer is not sent twice; any other pause is left to the learner.
+   * Looks at the pause that holds a Bun test once it reached the hold and before its release: tells it apart at the first look that reads its stack ({@link classifyHoldPause}), and resumes one the run's own breakpoint alone made, once, while it is still the session's latest pause and nobody asked it to run on, so a Continue of the learner's that waits for its answer is not sent twice; any other pause is left to the learner.
    * Called by {@link prepareFirstBunStop} at each look of its wait before the release while the test is paused.
    * @param sessionId - The bound session.
-   * @param examined - Each pause this wait looked at, with whether Codebook may resume it; a pause the learner was told of while the test loaded starts as the learner's.
+   * @param examined - Each pause this wait told apart, with whether Codebook may resume it; a pause the learner was told of while the test loaded starts as the learner's, and one whose stack could not be read is not kept, so the next look reads it again.
    * @throws When the run is cancelled, or the continuation of a pause the run's own breakpoint made fails.
    * @example await this.examineHoldPause(sessionId, examined) // resumes a pause at slug.ts:3:3 that the run's own breakpoint made while the tests were held
    */
@@ -883,9 +884,11 @@ export class OwnedNodeTestRun {
     const latest = latestPause()
     if (!latest) return
     let resumable = examined.get(latest)
-    // Each pause is told apart once, at the first look while it holds the test.
+    // Each pause is told apart once, at the first look that reads its stack while it holds the test.
     if (resumable === undefined) {
       resumable = await this.classifyHoldPause(latest)
+      // A stack that could not be read told nothing apart: the next look reads it again (p3/adversarial-native#3).
+      if (resumable === undefined) return
       examined.set(latest, resumable)
     }
     // Resumed only while it is still the latest pause and nobody asked it to run on: the learner may have pressed Continue meanwhile.
@@ -910,15 +913,17 @@ export class OwnedNodeTestRun {
    * Tells apart one pause of a Bun test once it reached the hold and before its release. A pause at the first declared stop's place ({@link checkFrameAtBoundColumn}) is outside the cited test, since the hold keeps every test waiting, and is handled as such a pause in a `beforeAll` hook is ({@link stopInsideCitedTest}): journaled as `node-test.stop-outside-test` with no test entered, kept as a stop that paused only outside the cited test for the early-exit explanation ({@link bunEarlyExitText}), and left to the learner as `node-test.learner-paused` when a breakpoint or step of the learner can have made it too ({@link isOwnedBreakpointPauseAlone}). Any other pause is the learner's, reported as `node-test.learner-paused` ({@link recordLearnerPause}).
    *
    * Why it exists: the first stop is armed while the hold keeps the tests waiting, not the program, so a timer or callback the loaded file set can run the stop's line before the release; taken for the learner's, such a pause held the run for good while it waited for a Continue, also with no breakpoint of the learner at all (Cycle 0156 /gstack-ship pass 2, outside voice).
-   * Called by {@link examineHoldPause} once for each pause.
+   * Called by {@link examineHoldPause} for each pause, until a read of its stack tells it apart.
    * @param pause - The pause.
-   * @returns `true` when Codebook may resume it; `false` for a pause the learner continues, and for one whose stack can no longer be read (continued meanwhile), which is not reported.
+   * @returns `true` when Codebook may resume it; `false` for a pause the learner continues; `undefined` when its stack could not be read (continued meanwhile, or a read the adapter failed or did not answer in time), which records nothing and the next look reads again while the pause holds the test.
    * @example await this.classifyHoldPause(pause) // => true for a pause at slug.ts:3:3 that names only the run's own breakpoint
    */
-  private async classifyHoldPause(pause: NativePause): Promise<boolean> {
+  private async classifyHoldPause(
+    pause: NativePause,
+  ): Promise<boolean | undefined> {
     const trace = await this.pausedStackOf(pause)
-    // A pause continued while its stack was read names no place any more.
-    if (!trace) return false
+    // A stack that could not be read tells the pause apart from nothing yet.
+    if (!trace) return undefined
     const selected = this.launch!.stops[0]!
     const checkedFrame = this.checkFrameAtBoundColumn(
       trace.stackFrames,
@@ -945,9 +950,9 @@ export class OwnedNodeTestRun {
 
   /**
    * Reads the top frame of a pause before a Bun test's first stop, which names the pause's place, for a look at a pause that may have ended meanwhile.
-   * Called by {@link reportLoadPause} and {@link classifyHoldPause}, once for each pause they look at.
+   * Called by {@link reportLoadPause} and {@link classifyHoldPause} at each look at a pause until a read names its place.
    * @param pause - The pause.
-   * @returns The adapter's answer, with the top frame; `undefined` when the stack can no longer be read (the pause was continued meanwhile, or the run was cancelled, which ends the caller's wait at its next look).
+   * @returns The adapter's answer, with the top frame; `undefined` when the stack could not be read: the pause was continued meanwhile, the adapter failed the read or did not answer within the active bound (the caller reads it again at its next look while it holds the test), or the run was cancelled, which ends the caller's wait at its next look.
    * @example await this.pausedStackOf(pause) // => { stackFrames: [{ id: 1, name: 'lower', line: 2, column: 3, source: { path: '/repo/packages/app/src/lower.ts' } }] }
    */
   private async pausedStackOf(
@@ -964,7 +969,7 @@ export class OwnedNodeTestRun {
         this.abort.signal,
       )) as DebugProtocol.StackTraceResponse['body']
     } catch {
-      // A pause continued while its stack was read names no place any more; a cancelled run ends the wait at its next look.
+      // A pause continued meanwhile names no place any more, a failed read names none yet (the caller reads again while the pause holds the test), and a cancelled run ends the wait at its next look.
       return undefined
     }
   }
