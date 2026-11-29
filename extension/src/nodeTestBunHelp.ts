@@ -33,12 +33,12 @@ export function nodeTestBunHelp() {
     refusals: [
       {
         code: 'INVALID_CONFIGURATION',
-        when: 'adapter bun-test, and the test file imports or requires vitest',
+        when: "adapter bun-test, and the test file calls require('vitest'). A test file that imports vitest (an import declaration, or import('vitest')) is not refused: Bun's test runner runs it as bun:test",
         message: testFileAdapterMismatchText('bun-test', '<testFile>'),
       },
       {
         code: 'INVALID_CONFIGURATION',
-        when: 'adapter vitest-node, and the test file imports or requires bun:test',
+        when: "adapter vitest-node, and the test file imports bun:test (an import declaration, or a literal import('bun:test')) or calls require('bun:test')",
         message: testFileAdapterMismatchText('vitest-node', '<testFile>'),
       },
       {

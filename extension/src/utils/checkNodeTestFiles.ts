@@ -45,7 +45,8 @@ async function ownedFile(
 }
 
 /**
- * Checks, before a test run's history exists, every file a node-test configuration names: each path is a regular file inside the opened repository, each declared stop's source still has the hash the article cites, and the test file still has its declared hash and loads no module of the other test runner than the declared adapter; called by the study environment for {@link StudyService}'s preparation, so a refusal ends the run with its typed `error`, creates no history and frees the run's slot, and by {@link prepareNodeTestLaunch}, which checks again right before Vitest is asked anything.
+ * Checks, before a test run's history exists, every file a node-test configuration names: each path is a regular file inside the opened repository, each declared stop's source still has the hash the article cites, and the test file still has its declared hash and loads no module of the other test runner than the declared adapter in a form the declared runner cannot run.
+ * Called by the study environment for {@link StudyService}'s preparation, so a refusal ends the run with its typed `error`, creates no history and frees the run's slot; again right before the launch by {@link prepareNodeTestLaunch} (before Vitest is asked anything) and by {@link prepareBunTestLaunch} (before the `bun test` command is sealed); and by the native trial bootstrap (`nativeNodeTestBootstrap`) before it plans its trial.
  * Each refusal names the field, the path and both hashes and ends with its fix (the Error contract of plan version 7).
  * @param workspace - The opened repository's root.
  * @param configuration - The validated node-test configuration of a new run.

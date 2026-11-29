@@ -35,7 +35,7 @@ export const nodeTestStopSchema = repositorySourceStopSchema.extend({
   inspections: nodeTestStopInspectionsSchema,
 })
 
-/** Bounds the intended repository-local test (Vitest on Node, or Bun's test runner) and its debugger observations before a runtime is acquired. @example nodeTestConfigSchema.parse({ version: 1, adapter: 'vitest-node', book, testFile: 'src/a.test.ts', testTitles: ['subscription', 'notifies once'], source, inspections }) */
+/** Bounds the intended repository-local test (Vitest on Node, or Bun's test runner) and its debugger observations before a runtime is acquired. @example nodeTestConfigSchema.parse({ version: 1, adapter: 'vitest-node', book, testFile: 'src/a.test.ts', testHash: sha256(testText), testTitles: ['subscription', 'notifies once'], source, inspections }) */
 export const nodeTestConfigSchema = z
   .strictObject({
     version: z.literal(1),

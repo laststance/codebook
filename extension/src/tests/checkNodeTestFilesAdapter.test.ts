@@ -95,7 +95,7 @@ test('a vitest-node start whose test file imports bun:test is refused, naming bu
   )
 })
 
-// protects=AC 3's refusal of a Vitest test declared as Bun's, and only of one: a test file that requires vitest under adapter "bun-test" is refused with INVALID_CONFIGURATION (a CommonJS require counts as an import does), while a test file that only mentions vitest in a comment, a quoted string or a type-only import still starts; fails_when=a require of vitest is not read (only static imports are), the file is handed to Bun, the sentence does not tell the agent to declare vitest-node, or text that loads nothing at run time refuses a test Bun can run; no_claim=dynamic import() calls and regular-expression literals, which the reader does not parse
+// protects=AC 3's refusal of a Vitest test declared as Bun's (expectation version 2), and only of one: a test file that calls require('vitest') under adapter "bun-test" is refused with INVALID_CONFIGURATION (Bun 1.4.5 cannot load it: "Cannot find package 'vitest'"), while a test file that only mentions vitest in a comment, a quoted string or a type-only import still starts; fails_when=a require of vitest is not read (only static imports are), the file is handed to Bun, the sentence does not tell the agent to declare vitest-node, or text that loads nothing at run time refuses a test Bun can run; no_claim=regular-expression literals, which the reader does not parse, and an import of vitest (the next test shows it starts)
 test('a bun-test start is refused for a test file that requires vitest, and not for one that only mentions vitest', async (t) => {
   // Arrange
   const requiring = await repositoryWithTest(
@@ -130,7 +130,88 @@ test('a bun-test start is refused for a test file that requires vitest, and not 
   assert.equal(refusal.code, 'INVALID_CONFIGURATION')
   assert.equal(
     refusal.message,
-    'node-test preparation refused: testFile test/slug.test.ts imports vitest, but the configuration declares adapter "bun-test", which runs the test with Bun\'s test runner. Declare adapter "vitest-node" and start with a new key.',
+    'node-test preparation refused: testFile test/slug.test.ts calls require(\'vitest\'), which Bun\'s test runner cannot load (it runs an import of vitest as bun:test, but not a require), but the configuration declares adapter "bun-test". Declare adapter "vitest-node" and start with a new key.',
   )
   assert.equal(checked.testFile, join(mentioning.root, 'test', 'slug.test.ts'))
+})
+
+// protects=F23: a test that Bun's test runner runs is not refused under adapter "bun-test" because it imports vitest, which Bun runs as bun:test; fails_when=an import declaration, a namespace or side-effect import, a re-export or a literal import('vitest') refuses the start with INVALID_CONFIGURATION, so a learner whose package runs bun test on such a file gets no live run; no_claim=that Bun runs this file (no Bun starts here; this text passed on Bun 1.4.5 by hand in Cycle 0156, in a package without node_modules), and require('vitest') (the test before this one refuses it)
+test('a bun-test start accepts a test file that imports vitest, which Bun’s test runner runs as bun:test', async (t) => {
+  // Arrange
+  const importing = await repositoryWithTest(
+    t,
+    'bun-test',
+    [
+      "import { describe, expect, test, vi } from 'vitest'",
+      "import * as vitest from 'vitest'",
+      "import 'vitest'",
+      "export { it } from 'vitest'",
+      '',
+      "describe('slug', () => {",
+      "  test('lowers the title', async () => {",
+      "    const { expect: dynamicExpect } = await import('vitest')",
+      '    dynamicExpect(vi.fn()).not.toHaveBeenCalled()',
+      '    expect(vitest.expect).toBe(expect)',
+      '  })',
+      '})',
+      '',
+    ].join('\n'),
+  )
+
+  // Act
+  const checked = await checkNodeTestFiles(
+    importing.root,
+    importing.configuration,
+  )
+
+  // Assert
+  assert.equal(checked.testFile, join(importing.root, 'test', 'slug.test.ts'))
+})
+
+// protects=F24: a Bun test declared as Vitest is refused also when it loads bun:test with a literal dynamic import(), as the help's refusal promises, while a TypeScript import type of bun:test (erased when Vitest compiles the file) still starts; fails_when=await import('bun:test') passes the check, so Vitest starts a file Node cannot load and the run fails after its history began, or `typeof import('bun:test')` / `import('bun:test').Mock` refuses a Vitest test that loads nothing from Bun; no_claim=a computed specifier (a variable or a template), which the check does not read
+test('a vitest-node start is refused for a test file that loads bun:test with import(), and not for one that names an import type of it', async (t) => {
+  // Arrange
+  const loading = await repositoryWithTest(
+    t,
+    'vitest-node',
+    [
+      "import { describe, test } from 'vitest'",
+      '',
+      "describe('slug', () => {",
+      "  test('lowers the title', async () => {",
+      "    const { expect } = await import('bun:test')",
+      '    expect(1).toBe(1)',
+      '  })',
+      '})',
+      '',
+    ].join('\n'),
+  )
+  const typing = await repositoryWithTest(
+    t,
+    'vitest-node',
+    [
+      "import { describe, expect, test } from 'vitest'",
+      '',
+      "type BunTestModule = typeof import('bun:test')",
+      "type BunMock = import('bun:test').Mock<() => void>",
+      'const ported: Array<BunTestModule | BunMock> = []',
+      '',
+      "describe('slug', () => {",
+      "  test('lowers the title', () => expect(ported).toHaveLength(0))",
+      '})',
+      '',
+    ].join('\n'),
+  )
+
+  // Act
+  const refusal = await refusalOf(loading.root, loading.configuration)
+  const checked = await checkNodeTestFiles(typing.root, typing.configuration)
+
+  // Assert
+  assert.equal(refusal.code, 'INVALID_CONFIGURATION')
+  assert.equal(
+    refusal.message,
+    'node-test preparation refused: testFile test/slug.test.ts imports bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" (API 1.47 or later) and start with a new key.',
+  )
+  assert.equal(checked.testFile, join(typing.root, 'test', 'slug.test.ts'))
 })
