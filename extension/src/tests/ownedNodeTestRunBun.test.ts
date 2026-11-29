@@ -731,7 +731,7 @@ test('a Bun test whose first stop never verifies is refused with the unbound-sto
   assert.equal(harness.calls.includes('close'), true)
 })
 
-// protects=a learner's stop of a Bun test that is still loading (its hold not reached yet) releases the run at once: the test process group is closed and the debug sessions stopped, and nothing is armed or released; fails_when=the stop waits for the hold, leaves the process running, or arms a stop on a run that ended; no_claim=the service's slot bookkeeping (nodeTestRunLifecycle tests)
+// protects=a learner's stop of a Bun test that is still loading (its hold not reached yet, for good) releases the run at once, well before the hold's 45 s budget: the stop completes within 5 s, the test process group is closed and the debug sessions stopped, and nothing is armed or released; fails_when=the stop waits for the hold or its budget (a run whose budget's end closes the process would otherwise still pass), leaves the process running, or arms a stop on a run that ended; no_claim=the service's slot bookkeeping (nodeTestRunLifecycle tests)
 test('a learner stop while a Bun test still loads releases the run without arming or releasing anything', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
@@ -746,17 +746,21 @@ test('a learner stop while a Bun test still loads releases the run without armin
   )
 
   // Act
-  await harness.run.stop()
+  const stopped = await within(
+    harness.run.stop().then(() => 'stopped' as const),
+    5_000,
+  )
   await rejectionOf(preparation)
 
   // Assert
+  assert.equal(stopped, 'stopped')
   assert.equal(harness.calls.includes('arm'), false)
   assert.equal(harness.calls.includes('release'), false)
   assert.equal(harness.calls.includes('close'), true)
   assert.equal(harness.calls.includes('stop-debugging'), true)
 })
 
-// protects=a learner's stop at a Bun test's first stop releases its process group, its debug sessions and its private report folder; fails_when=the run keeps the paused Bun process, a session or Bun's report after the stop; no_claim=what the history records (the service's tests)
+// protects=a learner's stop at a Bun test's first stop releases its process group, each of its two debug sessions (js-debug's attach root and the worker's) once, and its private report folder; fails_when=the run keeps the paused Bun process, a session (also when it stops the other one twice) or Bun's report after the stop; no_claim=what the history records (the service's tests)
 test('a learner stop at a Bun test’s first stop releases its process, its sessions and its report folder', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, { bindsAfterMs: 0 })
@@ -767,10 +771,10 @@ test('a learner stop at a Bun test’s first stop releases its process, its sess
 
   // Assert
   assert.equal(harness.calls.includes('close'), true)
-  assert.equal(
-    harness.calls.filter((call) => call === 'stop-debugging').length,
-    2,
-  )
+  assert.deepEqual([...harness.stoppedSessionIds].sort(), [
+    'owned-bun-root-session',
+    'owned-bun-session',
+  ])
   await assert.rejects(stat(harness.launch.report.directory), {
     code: 'ENOENT',
   })

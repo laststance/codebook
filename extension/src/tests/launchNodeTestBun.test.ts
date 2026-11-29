@@ -107,7 +107,7 @@ async function bunFixture(
 
 /**
  * Starts the cited test as an `adapter: "bun-test"` run does, on the Bun the learner's lookup finds (the first `bun` on the PATH, else `~/.bun/bin/bun`), with Codebook's compiled test bootstrap, and connects a raw inspector client in place of js-debug: the run's plan, its sealed command, its launch, its announcement and its ownership check are the product's.
- * The process group, the connection and the private report folder are released after the test.
+ * The process group, the connection and the private report folder are released after the test; a close that fails fails the test, and the report folder is removed in any case.
  * @param t - The test.
  * @param root - The fixture repository.
  * @param configuration - The run's configuration.
@@ -125,10 +125,14 @@ async function startBunTest(
   const launch = await prepareBunTestLaunch(root, configuration, plan)
   const owned = await launchNodeTest(launch, process.execPath, () => undefined)
   let inspector: Cdp | undefined
+  // The release is part of the test: a process group the run's close cannot end fails it, and the private report folder is removed whatever the close did.
   t.after(async () => {
     inspector?.close()
-    await owned.close().catch(() => undefined)
-    await removeTestFolder(launch.report.directory)
+    try {
+      await owned.close()
+    } finally {
+      await removeTestFolder(launch.report.directory)
+    }
   })
   const endpoint = await owned.inspectorEndpoint(
     AbortSignal.timeout(BUN_STEP_TIMEOUT_MS),
