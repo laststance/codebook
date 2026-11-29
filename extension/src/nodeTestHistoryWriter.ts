@@ -247,8 +247,14 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
     }
   }
 
-  /** Queues a test entry; the typed door to the generic append. */
+  /**
+   * Queues a test entry; the typed door to the generic append, through which every entry of a test history is written. Every entry but an output can change what a learning material may cite (a stop can carry the run's withdrawal of its stops' attribution, F3), so it is written in the history's publication turn ({@link HistoryJournalWriter.append}).
+   * @param input - The entry without its sequence.
+   * @returns Settles when the entry is durable.
+   * @example await this.appendTestEntry({ type: 'output', elapsedMs: 1, outputSequence: 1, channel: 'stdout', text: 'ready' })
+   */
   private appendTestEntry(input: NodeTestHistoryEntryInput): Promise<void> {
-    return this.append(input)
+    // Only an output never changes what a learning material may cite.
+    return this.append(input, input.type !== 'output')
   }
 }

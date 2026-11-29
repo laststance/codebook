@@ -2125,6 +2125,10 @@ export const NODE_TEST_WRITER_RECHECK_MS = 5_000
 export const NODE_TEST_HISTORY_WRITER_LIMIT_BYTES = 4_096
 /** The largest seal file of a test history Codebook writes or reads ({@link NodeTestHistoryWriter.finish}, {@link isSealedEmptyHistory}). */
 export const NODE_TEST_HISTORY_SEAL_LIMIT_BYTES = 16_384
+/** How long one publication into a history's folder (its seal, a test history's journal entry other than an output, or a learning material's last citation check and write) waits for the history's publication lock while another window holds it ({@link withHistoryPublicationTurn}): far above the few milliseconds one publication holds it. A learning material still refused the lock then is refused as busy, with nothing written; a seal or an entry is written all the same, so no evidence waits longer. */
+export const HISTORY_PUBLICATION_LOCK_WAIT_MS = 2_000
+/** How long a publication that found the history's publication lock held pauses before it tries again ({@link withHistoryPublicationTurn}). */
+export const HISTORY_PUBLICATION_LOCK_RETRY_DELAY_MS = 20
 export const NODE_TEST_HISTORY_MAX_ENTRIES = 10_000
 /** The folder of node-server histories beside `node-tests.v1`, so test histories need no migration and a revert leaves them untouched. */
 export const NODE_SERVER_HISTORY_DIRECTORY = 'node-servers.v1'
