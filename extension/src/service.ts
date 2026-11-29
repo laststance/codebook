@@ -2600,7 +2600,7 @@ export class StudyService {
 
   /**
    * Runs a test run's continuation to its next declared stop or to its result, with the journal entry each writes; called by {@link StudyService.continue}, which keeps the promise on the run so a stop settles it before the seal (EN5).
-   * A result whose exit says the test did not pass is recorded even when Vitest's report could not confirm the cited test, and the run's error names the report ({@link OwnedNodeTestRun.complete}); an exit 0 without a confirming report rejects, so no result entry claims a pass nothing confirmed.
+   * A result whose exit says the test did not pass is recorded even when the test runner's report (Vitest's or Bun's) could not confirm the cited test, and the run's error names the report ({@link OwnedNodeTestRun.complete}); an exit 0 without a confirming report rejects, so no result entry claims a pass nothing confirmed.
    * @param record - The test run.
    * @param run - Its owned Node test runtime.
    * @throws A `STALE_PAUSE` {@link StudyError} when a stop cancelled the continuation, which leaves the run without an error of its own; the run's error, naming its cause, for any other failure, after which the run is stopped.
@@ -2700,6 +2700,7 @@ export class StudyService {
 
   /**
    * Runs a Node test to its end after its last declared stop and journals the result; called by {@link StudyService.continueNodeTest} for the final continuation.
+   * A result whose test report could not confirm the cited test makes the run's error, which names the runner whose report it was (Vitest's, or Bun's for an `adapter: "bun-test"` run).
    * @param record - The Node test run.
    * @param run - Its owned runtime.
    * @example await this.completeNodeTest(record, run)
@@ -2713,12 +2714,16 @@ export class StudyService {
     await record.nodeHistoryWriter?.appendResult(result, result.elapsedMs)
     // The same for a result that arrives after the deadline's failure (F77).
     if (record.nodePhase === 'advancing') record.nodePhase = 'completed'
-    // The exit already says the test did not pass; the run's error names why Vitest's report could not confirm the cited test.
+    // The exit already says the test did not pass; the run's error names why the runner's report could not confirm the cited test.
     if (result.reportFailure !== undefined) {
+      const report =
+        record.nodePrepared?.configuration.adapter === 'bun-test'
+          ? "Bun's test report"
+          : "Vitest's test report"
       record.error = this.sanitizedError(
         new StudyError(
           'RUNTIME_FAILED',
-          `${describeNodeTestResult(result)}, and Vitest's test report could not confirm the cited test: ${result.reportFailure}`,
+          `${describeNodeTestResult(result)}, and ${report} could not confirm the cited test: ${result.reportFailure}`,
         ),
       )
       queueMicrotask(() => {
@@ -5963,7 +5968,7 @@ export class StudyService {
 
   /**
    * Seals a test run's history once its release and its continuation have ended; called by {@link StudyService.stopRecord}.
-   * The seal is `complete` from the test's own facts (EN4): its last continuation completed, every declared stop was captured with every required fact read, and the result verifiably passed. A run that went on without a required fact (Cycle 0052 task 5) seals partial, naming the facts (task 72). Then the run's learning coverage is counted from the stops and the result the writer wrote and the material this window saved (EN2). A seal that throws leaves the journal as an interrupted prefix and the run's `HISTORY_SEAL_FAILED`, with its sanitized cause and one Output › Codebook entry.
+   * The seal is `complete` from the test's own facts (EN4): its last continuation completed, every declared stop was captured with every required fact read, and the result verifiably passed. A run that went on without a required fact (Cycle 0052 task 5) seals partial, naming the facts (task 72). A Bun test run whose report refused the cited test seals partial with its stops attributed to no test ({@link StudyService.markUnattributedStops}, F3). Then the run's learning coverage is counted from the stops and the result the writer wrote and the material this window saved (EN2). A seal that throws leaves the journal as an interrupted prefix and the run's `HISTORY_SEAL_FAILED`, with its sanitized cause and one Output › Codebook entry.
    * @param record - The test run.
    * @param writer - Its history writer, still recording.
    * @example await this.sealNodeHistory(record, record.nodeHistoryWriter)
@@ -5997,6 +6002,8 @@ export class StudyService {
           )
         : this.partialHistoryReason(record)
     try {
+      // The seal of a Bun run whose report refused the cited test attributes its stops to no test, so no saved step can cite one as the cited test's observation (F3).
+      this.markUnattributedStops(record, writer)
       record.nodeHistoryHash = await this.finishNodeHistory(
         writer,
         complete ? 'complete' : 'partial',
@@ -6009,7 +6016,7 @@ export class StudyService {
       // The material is read after that wait: a save landing during it finds no count yet to refresh, so this count must include it.
       record.nodeLearning = this.nodeLearningOf(
         writer.learningNeeds(),
-        record.nodeLearningMaterial,
+        this.countedNodeLearningMaterial(record, writer),
         captureMissing,
       )
     } catch (error) {
@@ -6049,6 +6056,49 @@ export class StudyService {
       await this.sealRetryDelay(SEAL_RETRY_DELAY_MS)
       return writer.finish(status, reason)
     }
+  }
+
+  /**
+   * Gives the learning material a test run's coverage counts at its seal: the material this window saved, unless the seal attributed the run's stops to no test and the material cites one, which the store no longer reads either (F3); called by {@link StudyService.sealNodeHistory}, so the run resource and the history resource agree.
+   * @param record - The test run.
+   * @param writer - Its history writer, just sealed.
+   * @returns
+   * - The saved material, as the store reads it
+   * - `undefined` for a material saved while the run recorded that cites a stop the seal attributes to no test, as for no material
+   * @example this.countedNodeLearningMaterial(record, writer) // => undefined for a pause-time step citing a refused Bun run's stop
+   */
+  private countedNodeLearningMaterial(
+    record: StudyRecord,
+    writer: NodeTestHistoryWriter,
+  ): StudyRecord['nodeLearningMaterial'] {
+    const material = record.nodeLearningMaterial
+    // The store's citation check refuses the whole material for one such step, so the count does too.
+    const citesUnattributedStop =
+      writer.stopsUnattributed &&
+      material?.content.steps.some((step) => step.reference?.type === 'stop')
+    return citesUnattributedStop ? undefined : material
+  }
+
+  /**
+   * Marks, right before a test run's seal, that none of its stops is the cited test's observation, with the sanitized sentence a Bun test run's report refused the cited test with ({@link NodeTestRuntime.reportRefusal}): the seal then attributes the run's stops to no test (F3). Called by {@link StudyService.sealNodeHistory} inside its seal attempt.
+   * Why it exists: Bun has no listing, so a title pattern that matches two tests runs both, and the stops recorded meanwhile name no test; only the report at the run's end tells, and nothing withdrew them before.
+   * A Vitest run's history (header 2) gets no mark although its report can refuse the cited test too (Vitest 5 can select two tests with one anchored pattern): an older Codebook reads that history's seal strictly and would no longer open it.
+   * @param record - The test run.
+   * @param writer - Its history writer, still recording.
+   * @returns When the writer holds the mark, or when the run needs none: its report confirmed the cited test, was never read (the run stopped or failed before its result) or the run is no Bun test run.
+   * @example this.markUnattributedStops(record, writer) // the seal of a Bun run whose two matched tests both ran holds unattributedStops
+   */
+  private markUnattributedStops(
+    record: StudyRecord,
+    writer: NodeTestHistoryWriter,
+  ): void {
+    const refusal = record.nodeRun?.reportRefusal
+    if (
+      refusal === undefined ||
+      writer.header.configuration.adapter !== 'bun-test'
+    )
+      return
+    writer.markStopsUnattributed(this.sanitizedCause(refusal))
   }
 
   /**

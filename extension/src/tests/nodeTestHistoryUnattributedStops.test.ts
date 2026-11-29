@@ -1,0 +1,444 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { before, test, type TestContext } from 'node:test'
+
+import { NODE_TEST_HISTORY_DIRECTORY } from '../constants'
+import { StudyError } from '../errors'
+import {
+  nodeTestHistorySealSchema,
+  type NodeTestLearningMaterialContent,
+} from '../nodeTestHistorySchemas'
+import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
+import { sha256 } from '../runtimeSupport/utils/sha256'
+import { describeNodeLearningSave } from '../utils/describeNodeLearningSave'
+
+import {
+  bunTestHistoryHeader,
+  saveBunTestHistory,
+  saveRefusedBunTestHistory,
+} from './utils/bunTestHistoryFixture'
+import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
+import { realProcessStart } from './utils/realProcessStart'
+import { removeTestFolder } from './utils/removeTestFolder'
+
+before(async () => {
+  await realProcessStart(process.pid)
+})
+
+const WORKSPACE_KEY = sha256('node-test-history-unattributed-stops-workspace')
+
+/** The sentence Bun's report refused the run with: the cited test's title path joins like another test's, so the pattern ran both. */
+const TWO_TESTS_MATCHED =
+  'The title pattern matched 2 tests in test/core/redirect.test.ts: ["Redirect","handles redirect with explicit status"], ["Redirect handles","redirect with explicit status"]; Codebook requires exactly the cited test.'
+
+/** The source text of the fixture's stop, `src/redirect.ts`, whose hash a stop step cites. */
+const REDIRECT_SOURCE_TEXT =
+  'export function redirect(url: string, status = 302) {\n  return new Response(null, { status, headers: { location: url } })\n}\n'
+
+/**
+ * Makes a fresh learning directory for one test, removed when the test ends.
+ * @param context - The test.
+ * @returns The directory.
+ */
+async function learningDirectory(context: TestContext): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-unattributed-'))
+  context.after(() => removeTestFolder(directory))
+  return directory
+}
+
+/**
+ * Edits a sealed history's seal so that it attributes the history's stops to no test, as a hand edit of `sealed.json` would; the journal and its hash are untouched.
+ * @param directory - The learning directory.
+ * @param studyId - The history's study id.
+ */
+async function editSealToAttributeStops(
+  directory: string,
+  studyId: string,
+): Promise<void> {
+  const sealPath = join(
+    directory,
+    NODE_TEST_HISTORY_DIRECTORY,
+    studyId,
+    'sealed.json',
+  )
+  const seal = nodeTestHistorySealSchema.parse(
+    JSON.parse(await readFile(sealPath, 'utf8')),
+  )
+  await writeFile(
+    sealPath,
+    JSON.stringify({
+      ...seal,
+      unattributedStops: { reason: TWO_TESTS_MATCHED },
+    }),
+  )
+}
+
+/** Learning material whose one step cites the given event of the refused run. */
+function materialCiting(
+  reference: NonNullable<
+    NodeTestLearningMaterialContent['steps'][number]['reference']
+  >,
+): NodeTestLearningMaterialContent {
+  return {
+    question: 'How does a redirect keep its explicit status?',
+    title: 'Redirect status',
+    summary: 'The redirect helper builds a response with the given status.',
+    participants: [
+      { id: 'test', label: 'Bun test' },
+      { id: 'redirect', label: 'redirect()' },
+    ],
+    steps: [
+      {
+        id: 'step-one',
+        from: 'test',
+        to: 'redirect',
+        label: 'Build the response',
+        explanation: 'The helper held url and status at this moment.',
+        evidence: 'observed',
+        reference,
+      },
+    ],
+  }
+}
+
+/**
+ * Reads a refusal's code and message across realms.
+ * @param refusal - What a save rejected with.
+ * @returns The code and message, or the value itself when it is no error.
+ */
+function codeAndMessage(refusal: unknown): unknown {
+  return refusal instanceof StudyError
+    ? { code: refusal.code, message: refusal.message }
+    : refusal
+}
+
+// protects=F3: a Bun test replay whose report could not confirm the cited test reopens after a reload partial, with its stops attributed to no test: captureMissing names the report's sentence, the learning asks no step for the stop and counts none as explained; fails_when=the reloaded replay reads its stop as the cited test's (no stop-attribution part, the stop asked for an explanation, or counted as explained), so the chat could claim or complete saved learning on another test's pause; no_claim=that a real run's seal carries the mark (nodeTestBunReportRefusal tests) and the Study pane's drawing
+test('a Bun test replay whose report matched two tests reopens partial with its stops attributed to no test and no step asked for them', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const header = await saveRefusedBunTestHistory(
+    new NodeTestHistoryStore(directory, WORKSPACE_KEY),
+    TWO_TESTS_MATCHED,
+  )
+
+  // Act
+  const reloadedWindow = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const summary = await reloadedWindow.summarize(header.studyId)
+
+  // Assert
+  assert.deepEqual(
+    {
+      status: summary?.status,
+      verdict: summary?.verdict,
+      stopCount: summary?.stopCount,
+      explainedStopCount: summary?.explainedStopCount,
+      learningCoverage: summary?.learningCoverage,
+      learningMissing: summary?.learningMissing,
+      captureMissing: summary?.captureMissing,
+    },
+    {
+      status: 'partial',
+      verdict: 'Test failed · exit code 1',
+      stopCount: 1,
+      explainedStopCount: 0,
+      learningCoverage: 'none',
+      learningMissing: [{ kind: 'summary' }, { kind: 'result' }],
+      captureMissing: [{ kind: 'stop-attribution', reason: TWO_TESTS_MATCHED }],
+    },
+  )
+})
+
+// protects=F3: codebook_explain_node_history's save cannot bind a stop of a run whose report refused the cited test as evidence: the refusal names the stop, why (the report's sentence) and what to cite instead, while a step that cites the result saves and completes the learning the history asks for, its stop still listed as attributed to no test; fails_when=the stop step is saved (saved learning then presents a pause of another test as the cited test's observation), the refusal does not say why, or the history keeps asking for a step it refuses; no_claim=the chat's own wording, and a Vitest run (its header 2 seal carries no mark: nodeTestBunReportRefusal tests)
+test('the save of a refused Bun run’s learning refuses a step that cites its stop, naming the report, and keeps one that cites the result', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const header = await saveRefusedBunTestHistory(store, TWO_TESTS_MATCHED)
+  const stopStep = materialCiting({
+    type: 'stop',
+    sequence: 2,
+    sourceHash: sha256(REDIRECT_SOURCE_TEXT),
+  })
+  const resultStep = materialCiting({ type: 'result', sequence: 3 })
+
+  // Act
+  const refusal = await store
+    .saveLearningMaterial(header.studyId, 0, stopStep)
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+  const saved = await store.saveLearningMaterial(header.studyId, 0, resultStep)
+  const summary = await store.summarize(header.studyId)
+
+  // Assert
+  assert.deepEqual(codeAndMessage(refusal), {
+    code: 'INVALID_REFERENCE',
+    message:
+      'codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/redirect.ts:2 of a run whose test report could not confirm that exactly the cited test ran (The title pattern matched 2 tests in test/core/redirect.test.ts: ["Redirect","handles redirect with explicit status"], ["Redirect handles","redirect with explicit status"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.',
+  })
+  assert.equal(saved.revision, 1)
+  assert.deepEqual(
+    {
+      learningCoverage: summary?.learningCoverage,
+      learningMissing: summary?.learningMissing,
+      captureMissing: summary?.captureMissing,
+    },
+    {
+      learningCoverage: 'complete',
+      learningMissing: [],
+      captureMissing: [{ kind: 'stop-attribution', reason: TWO_TESTS_MATCHED }],
+    },
+  )
+})
+
+// protects=F3 on the read path: learning the chat saved while the Bun run still recorded, citing its stop, is no longer read once the seal attributes the stops to no test, so the reopened replay never shows another test's pause explained as the cited test's; fails_when=the summary still counts the earlier step or the replay's material read still returns it; no_claim=the material file's removal (it stays on disk) and the Study pane's notice of the refused read
+test('learning saved while a Bun run recorded that cites its stop is no longer read once the seal attributes the stops to no test', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const header = bunTestHistoryHeader(WORKSPACE_KEY)
+  const writer = await store.start(header)
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 100,
+    channel: 'stdout',
+    text: 'bun test v1.4.5\n',
+  })
+  await writer.appendStop({
+    index: 0,
+    runId: 'bun-test-run',
+    sessionId: 'bun-test-session',
+    threadId: 1,
+    elapsedMs: 200,
+    worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
+    source: header.configuration.source,
+    frame: { id: 1, name: 'redirect', line: 2, column: 3 },
+    variables: [],
+    facts: [
+      { path: 'url', mode: 'value', display: "'/hello'", type: 'string' },
+    ],
+    debuggerSnapshot: {
+      version: 1,
+      frames: [],
+      variables: [],
+      limitations: [],
+    },
+  })
+  await store.saveLearningMaterial(
+    header.studyId,
+    0,
+    materialCiting({
+      type: 'stop',
+      sequence: 2,
+      sourceHash: header.configuration.source.hash,
+    }),
+  )
+
+  // Act
+  writer.markStopsUnattributed(TWO_TESTS_MATCHED)
+  await writer.finish('partial', TWO_TESTS_MATCHED)
+  const summary = await store.summarize(header.studyId)
+  const read = await store.readLearningMaterial(header.studyId).then(
+    () => 'read',
+    (error: unknown) => (error instanceof StudyError ? error.code : error),
+  )
+
+  // Assert
+  assert.deepEqual(
+    {
+      learningCoverage: summary?.learningCoverage,
+      explainedStopCount: summary?.explainedStopCount,
+    },
+    { learningCoverage: 'none', explainedStopCount: 0 },
+  )
+  assert.equal(read, 'INVALID_REFERENCE')
+})
+
+// protects=the learner's Save notice of a refused Bun run names the missing attribution as recorded evidence no explanation adds, in the String catalog's words; fails_when=the notice asks the chat for steps for the stops, or does not name the gap; no_claim=the notice's own trigger (NodeLearningSave tests)
+test('the partial-save notice of a refused Bun run names the stops attributed to the cited test as not recorded', () => {
+  // Arrange
+  const message = {
+    kind: 'partial-notice' as const,
+    result: { exitCode: 1, signal: null },
+    explanations: [{ kind: 'summary' as const }, { kind: 'result' as const }],
+    capture: [{ kind: 'stop-attribution' as const, reason: TWO_TESTS_MATCHED }],
+  }
+
+  // Act
+  const notice = describeNodeLearningSave(message)
+
+  // Assert
+  assert.equal(
+    notice.text,
+    'Learning partially saved. The test did not pass (exit code 1); the replay holds the failing run. Ask the chat for learning summary and sequence, an explanation step for the result, then save again. Not recorded: stops attributed to the cited test. An explanation cannot add them; only a new test run records them.',
+  )
+})
+
+// protects=Codebook 0.2.151 and older still read every Vitest history: only a Bun test history (header 3, which they skip) can attribute its stops to no test, and a run whose stops no test owns never seals complete, even with every stop and a passing exit; fails_when=a Vitest history's seal gains the mark (an older Codebook's strict seal then refuses the whole history) or a marked history seals complete; no_claim=whether a Vitest run's stops belong to the cited test (the Vitest gap of F3)
+test('only a Bun test history can attribute its stops to no test, and never in a complete seal', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const vitestWriter = await store.start(nodeTestHistoryHeader(WORKSPACE_KEY))
+  const bunHeader = bunTestHistoryHeader(WORKSPACE_KEY)
+  const bunWriter = await store.start(bunHeader)
+  await bunWriter.appendStop({
+    index: 0,
+    runId: 'bun-test-run',
+    sessionId: 'bun-test-session',
+    threadId: 1,
+    elapsedMs: 200,
+    worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
+    source: bunHeader.configuration.source,
+    frame: { id: 1, name: 'redirect', line: 2, column: 3 },
+    variables: [],
+    facts: [],
+    debuggerSnapshot: {
+      version: 1,
+      frames: [],
+      variables: [],
+      limitations: [],
+    },
+  })
+  await bunWriter.appendResult(
+    {
+      exitCode: 0,
+      signal: null,
+      output: '2 pass\nRan 2 tests across 1 file.\n',
+    },
+    400,
+  )
+  bunWriter.markStopsUnattributed(TWO_TESTS_MATCHED)
+
+  // Act
+  const vitestMark = (() => {
+    try {
+      vitestWriter.markStopsUnattributed(TWO_TESTS_MATCHED)
+      return 'marked'
+    } catch (error) {
+      return error instanceof Error ? error.message : error
+    }
+  })()
+  const completeSeal = await bunWriter.finish('complete').then(
+    () => 'sealed',
+    (error: unknown) => (error instanceof Error ? error.message : error),
+  )
+
+  // Assert
+  assert.equal(
+    vitestMark,
+    'Only a Bun test history (header 3) attributes its stops to no test.',
+  )
+  assert.equal(
+    completeSeal,
+    'Node history cannot be marked complete without every ordered stop and an observed passing result.',
+  )
+})
+
+// protects=the seal's integrity rule for the mark: a seal that attributes stops to no test on a history no such run can leave (here a Vitest history, header 2) reads as damaged instead of withdrawing that history's stops; fails_when=a seal edited to carry the mark is read as a valid history; no_claim=other edits of a seal (nodeTestHistoryStore tests)
+test('a Vitest history whose seal was edited to attribute its stops to no test reads as unavailable', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const header = nodeTestHistoryHeader(WORKSPACE_KEY)
+  const writer = await store.start(header)
+  await writer.appendStop({
+    index: 0,
+    runId: 'vitest-run',
+    sessionId: 'vitest-session',
+    threadId: 1,
+    elapsedMs: 5,
+    worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
+    source: header.configuration.source,
+    frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+    variables: [],
+    facts: [],
+    debuggerSnapshot: {
+      version: 1,
+      frames: [],
+      variables: [],
+      limitations: [],
+    },
+  })
+  await writer.finish('partial', 'The learner stopped this run.')
+  await editSealToAttributeStops(directory, header.studyId)
+
+  // Act
+  const summary = await new NodeTestHistoryStore(
+    directory,
+    WORKSPACE_KEY,
+  ).summarize(header.studyId)
+
+  // Assert
+  assert.deepEqual(
+    { verification: summary?.verification, reason: summary?.reason },
+    {
+      verification: 'unavailable',
+      reason:
+        'History integrity check failed: Sealed Node history attributes stops to no test that no such run can have left.',
+    },
+  )
+})
+
+// protects=the seal's integrity rule for the mark on a Bun history: a complete seal never attributes its stops to no test (a run whose report confirmed the cited test passed), so a complete Bun history whose seal was edited to carry the mark reads as damaged; fails_when=the edited complete history reads as a verified replay whose stops no step may cite; no_claim=the writer's own refusal to seal such a history complete (the test above)
+test('a complete Bun test history whose seal was edited to attribute its stops to no test reads as unavailable', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const header = await saveBunTestHistory(
+    new NodeTestHistoryStore(directory, WORKSPACE_KEY),
+  )
+  await editSealToAttributeStops(directory, header.studyId)
+
+  // Act
+  const summary = await new NodeTestHistoryStore(
+    directory,
+    WORKSPACE_KEY,
+  ).summarize(header.studyId)
+
+  // Assert
+  assert.deepEqual(
+    { verification: summary?.verification, reason: summary?.reason },
+    {
+      verification: 'unavailable',
+      reason:
+        'History integrity check failed: Sealed Node history attributes stops to no test that no such run can have left.',
+    },
+  )
+})
+
+// protects=the seal's integrity rule for the mark on a Bun history without a stop: the writer writes no mark where there is nothing to attribute, so a stop-less Bun history whose seal was edited to carry it reads as damaged; fails_when=the edited history reads as verified with a stop-attribution gap for stops it never held; no_claim=the writer's own omission of the mark (buildSeal)
+test('a Bun test history without a stop whose seal was edited to attribute stops to no test reads as unavailable', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const header = bunTestHistoryHeader(WORKSPACE_KEY)
+  const writer = await new NodeTestHistoryStore(directory, WORKSPACE_KEY).start(
+    header,
+  )
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 100,
+    channel: 'stdout',
+    text: 'bun test v1.4.5\n',
+  })
+  await writer.finish('partial', 'The learner stopped this run.')
+  await editSealToAttributeStops(directory, header.studyId)
+
+  // Act
+  const summary = await new NodeTestHistoryStore(
+    directory,
+    WORKSPACE_KEY,
+  ).summarize(header.studyId)
+
+  // Assert
+  assert.deepEqual(
+    { verification: summary?.verification, reason: summary?.reason },
+    {
+      verification: 'unavailable',
+      reason:
+        'History integrity check failed: Sealed Node history attributes stops to no test that no such run can have left.',
+    },
+  )
+})

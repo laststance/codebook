@@ -11,6 +11,7 @@ import {
   nodeTestHistoryEntrySchema,
   type NodeTestHistoryEntry,
   type NodeTestHistoryHeader,
+  type NodeTestHistorySeal,
 } from '../nodeTestHistorySchemas'
 import type { NodeTestHistoryTypes } from '../nodeTestHistoryTypes'
 
@@ -29,6 +30,8 @@ export type CitableEvent =
       targetUrl?: string
       /** The service worker generation of a chrome-extension stop's pause; 0 for a page. */
       workerGeneration?: number
+      /** The report's sentence when a test history's seal attributes its stops to no test (a Bun test run whose report could not confirm that exactly the cited test ran, F3): no learning step may cite such a stop. */
+      unattributed?: string
     }
   | {
       /** A chrome-extension pause (the `pause-open` entry), citable beside its capture. */
@@ -137,16 +140,26 @@ function acceptJournalEntry(
 /**
  * Reduces an entry to what a learning step may cite.
  * @param entry - A journal entry.
+ * @param _progress - What the entries up to this one established; a test entry needs none of it.
+ * @param seal - The history's seal once it is sealed; a seal that attributes the stops to no test marks each stop so, and no step may cite it (F3).
  * @returns The citable form of the entry.
- * @example citableEventOf(outputEntry) // => { type: 'output', channel: 'stdout' }
+ * @example citableEventOf(outputEntry, progress) // => { type: 'output', channel: 'stdout' }
+ * citableEventOf(stopEntry, progress, sealOfRefusedBunRun) // => { type: 'stop', …, unattributed: 'The title pattern matched 2 tests in …' }
  */
-function citableEventOf(entry: NodeTestHistoryEntry): CitableEvent {
+function citableEventOf(
+  entry: NodeTestHistoryEntry,
+  _progress: JournalProgress,
+  seal?: NodeTestHistorySeal,
+): CitableEvent {
   if (entry.type === 'stop')
     return {
       type: 'stop',
       sourceHash: entry.source.hash,
       path: entry.source.path,
       line: entry.source.line,
+      ...(seal?.unattributedStops
+        ? { unattributed: seal.unattributedStops.reason }
+        : {}),
     }
   return entry.type === 'output'
     ? { type: 'output', channel: entry.channel }

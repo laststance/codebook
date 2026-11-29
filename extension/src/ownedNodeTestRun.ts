@@ -172,6 +172,8 @@ export class OwnedNodeTestRun {
   /** The native pause event behind {@link acceptedStop}; a client resume or a different later pause revokes its continuation authority, while a same-frame stack refresh inherits it. */
   private acceptedPause?: NativePause
   private launch?: PreparedOwnedTestLaunch
+  /** The sentence of the first result check that refused the run ({@link verifyResult}); {@link reportRefusal} gives it. */
+  private refusedByReport?: string
   /** The final continuation while it waits for the process and reads Vitest's report; the release removes the report only once it settled (EN5). */
   private completing?: Promise<unknown>
   /** The adapter's id for the breakpoint of the stop being awaited, from its registration receipt. */
@@ -1477,27 +1479,43 @@ export class OwnedNodeTestRun {
    * @param launch - The sealed command, whose report location, folders and cited test are read.
    * @param output - The run's captured output, which Bun's reader reads beside its report.
    * @returns `passed` or `failed`, as the report says.
-   * @throws The report's problem: missing, too large, or showing no test or more than one.
+   * @throws The report's problem: missing, too large, or showing no test or more than one; the first such problem is also kept as {@link reportRefusal}.
    * @example await this.verifyResult(launch, 'Ran 1 test across 1 file.') // => 'passed'
    */
-  private verifyResult(
+  private async verifyResult(
     launch: PreparedOwnedTestLaunch,
     output: string,
   ): Promise<'passed' | 'failed'> {
-    if (launch.runner === 'bun-test')
-      return verifyBunTestResult({
-        reportFile: launch.report.file,
-        workingFolder: launch.workingFolder,
-        testFile: launch.testFile,
-        citedFile: this.configuration.testFile,
-        testTitles: launch.testTitles,
-        output,
-      })
-    return verifyVitestTestResult(
-      launch.report.file,
-      launch.testFile,
-      launch.testTitles,
-    )
+    try {
+      if (launch.runner === 'bun-test')
+        return await verifyBunTestResult({
+          reportFile: launch.report.file,
+          workingFolder: launch.workingFolder,
+          testFile: launch.testFile,
+          citedFile: this.configuration.testFile,
+          testTitles: launch.testTitles,
+          output,
+        })
+      return await verifyVitestTestResult(
+        launch.report.file,
+        launch.testFile,
+        launch.testTitles,
+      )
+    } catch (error) {
+      // The report could not confirm that exactly the cited test ran, so no stop of the run is known to be the cited test's (F3); the report is read once, at the run's end.
+      this.refusedByReport ??= thrownMessage(error)
+      throw error
+    }
+  }
+
+  /**
+   * Gives the sentence the run's test report refused the cited test with, once a result check at the run's end ({@link verifyResult}) could not confirm that exactly the cited test ran: a title pattern that ran no test or several, another test or file, a failed hook, a describe that threw, or no readable report.
+   * Why it exists: a stop names no test, and Bun has no listing, so a pattern that matches two tests runs both while the stops are recorded; {@link StudyService.sealNodeHistory} attributes a Bun test history's stops to no test with this sentence (F3).
+   * @returns The report's sentence, or `undefined` while no check refused the run (also when the report confirmed the cited test, whatever its result).
+   * @example run.reportRefusal // => 'The title pattern matched 2 tests in test/slug.test.ts: ["slug a","b"], ["slug","a b"]; Codebook requires exactly the cited test.'
+   */
+  get reportRefusal(): string | undefined {
+    return this.refusedByReport
   }
 
   /** Cancels the run and releases only its tracked native sessions, breakpoint and process group. @example await run.stop() */

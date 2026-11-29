@@ -1374,12 +1374,12 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
 
   /**
    * Lists the events of a verified history a learning step may cite, by sequence; a profile that offers none for an entry (server histories, until their material arrives) leaves it out.
-   * @param history - The verified history.
+   * @param history - The verified history; its seal, once sealed, can withdraw events from citation (a Bun test history's stops attributed to no test).
    * @returns The citable events by sequence.
    * @example store.citableEventsOf(history).get(2) // => { type: 'stop', sourceHash: '…', path: 'src/scheduler.ts', line: 3 }
    */
   citableEventsOf(
-    history: Pick<HistoryIndexOf<Types>, 'header' | 'entries'>,
+    history: Pick<HistoryIndexOf<Types>, 'header' | 'entries' | 'seal'>,
   ): Map<number, CitableEvent> {
     const events = new Map<number, CitableEvent>()
     const rules = this.descriptor.scanRules
@@ -1387,7 +1387,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     const progress = rules.start()
     for (const entry of history.entries) {
       rules.accept(progress, entry, history.header)
-      const citable = rules.citableOf(entry, progress)
+      const citable = rules.citableOf(entry, progress, history.seal)
       if (citable) events.set(entry.sequence, citable)
     }
     return events

@@ -73,10 +73,10 @@ export function saveStepLead(stepId: string): string {
 }
 
 /**
- * Says whether a learning step's reference matches the event the sealed journal holds at its sequence: a stop with the same source hash, an output on the same channel, or an event of the same type.
+ * Says whether a learning step's reference matches the event the sealed journal holds at its sequence: a stop with the same source hash that the seal attributes to a test, an output on the same channel, or an event of the same type.
  * @param reference - The step's reference.
  * @param event - The journal's event at that sequence, or `undefined` when there is none.
- * @returns `true` when the reference cites the event as the journal holds it.
+ * @returns `true` when the reference cites the event as the journal holds it; `false` for any stop attributed to no test (F3).
  * @example citesEvent({ type: 'result', sequence: 4 }, { type: 'result' }) // => true
  */
 function citesEvent(
@@ -86,6 +86,7 @@ function citesEvent(
   if (reference.type === 'stop')
     return (
       event?.type === 'stop' &&
+      event.unattributed === undefined &&
       event.sourceHash === reference.sourceHash &&
       (reference.declaredStopIndex === undefined ||
         event.declaredStopIndex === reference.declaredStopIndex) &&
@@ -160,6 +161,26 @@ function nearestValidSequences(
 }
 
 /**
+ * Words the refusal of a step that cites a stop its history's seal attributes to no test: the run's test report could not confirm that exactly the cited test ran, so the stop may have paused in another test and is no observation of the cited test (F3).
+ * @param lead - The start of the sentence for the step.
+ * @param sequence - The cited sequence.
+ * @param stop - The stop the journal holds there, with the report's sentence.
+ * @returns The refusal's sentence: what the stop is, why no step may cite it, and what the step can cite instead.
+ * @example
+ * unattributedStopRefusal('codebook_explain_node_history refused step s1', 2, { type: 'stop', sourceHash: 'ab…', path: 'src/slug.ts', line: 3, unattributed: 'The title pattern matched 2 tests in test/slug.test.ts: ["slug a","b"], ["slug","a b"]; Codebook requires exactly the cited test.' })
+ * // => 'codebook_explain_node_history refused step s1: sequence 2 is a stop at src/slug.ts:3 of a run whose test report could not confirm that exactly the cited test ran (The title pattern matched 2 tests in …; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.'
+ */
+function unattributedStopRefusal(
+  lead: string,
+  sequence: number,
+  stop: Extract<CitableEvent, { type: 'stop' }>,
+): string {
+  // The report's sentence sits inside the parentheses, so its own full stop goes.
+  const reason = (stop.unattributed ?? '').replace(/\.$/, '')
+  return `${lead}: sequence ${sequence} is a stop at ${stop.path}:${stop.line} of a run whose test report could not confirm that exactly the cited test ran (${reason}), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.`
+}
+
+/**
  * Words the refusal of one step whose reference does not match the event the journal holds at its sequence.
  * @param lead - The start of the sentence for the step.
  * @param reference - The step's reference.
@@ -175,6 +196,9 @@ function refuseCitation(
   withNearest: boolean,
 ): string {
   const event = citable.get(reference.sequence)
+  // A stop attributed to no test is refused for that reason, whatever hash the step names: no other stop of its run can be cited either (F3).
+  if (reference.type === 'stop' && event?.type === 'stop' && event.unattributed)
+    return unattributedStopRefusal(lead, reference.sequence, event)
   // A stop cited with another hash is told the hash the journal holds.
   const expectedHash =
     reference.type === 'stop' && event?.type === 'stop'

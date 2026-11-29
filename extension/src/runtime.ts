@@ -95,6 +95,8 @@ import type { NodeTestVitestSearch } from './utils/searchRepositoryVitest'
 
 export interface NodeTestRuntime {
   readonly id: string
+  /** The sentence the run's test report refused the cited test with, once a result check at the run's end could not confirm that exactly the cited test ran; {@link StudyService.sealNodeHistory} attributes a Bun test history's stops to no test with it (F3). Absent while no check refused the run. */
+  readonly reportRefusal?: string
   prepare(): Promise<NodeTestSourceStop>
   hasNextStop(): boolean
   advance(): Promise<NodeTestSourceStop>
@@ -103,7 +105,7 @@ export interface NodeTestRuntime {
     signal: NodeJS.Signals | null
     output: string
     elapsedMs: number
-    /** Why Vitest's report could not confirm the cited test, for a run whose non-zero exit or signal already says it did not pass; the run's error names it beside the recorded result. */
+    /** Why the test runner's report (Vitest's, or Bun's for a `bun-test` run) could not confirm the cited test, for a run whose non-zero exit or signal already says it did not pass; the run's error names it beside the recorded result. */
     reportFailure?: string
   }>
   stop(): Promise<void>

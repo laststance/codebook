@@ -7,11 +7,16 @@ import { before, test } from 'node:test'
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
 import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { describeNodeTestReplay } from '../utils/describeNodeTestReplay'
 import { indexNodeTestOutput } from '../utils/indexNodeTestOutput'
 import { projectNodeTestApplication } from '../utils/projectNodeTestApplication'
+import { projectNodeTestSection } from '../utils/projectNodeTestSection'
 import { sanitizeNodeTestHistory } from '../utils/sanitizeNodeTestHistory'
 
-import { saveBunTestHistory } from './utils/bunTestHistoryFixture'
+import {
+  saveBunTestHistory,
+  saveRefusedBunTestHistory,
+} from './utils/bunTestHistoryFixture'
 import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
 import { realProcessStart } from './utils/realProcessStart'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -110,5 +115,47 @@ test('a Bun test replay reopened after a window reload names Bun test beside its
   assert.equal(
     vitestView.name,
     'Recorded test output · src/theme.test.ts › theme › switches to dark · 0.10 s',
+  )
+})
+
+// protects=F3 after a window reload: a Bun test replay whose report refused the cited test reopens with its stops attributed to no test: captureMissing names the report's sentence, the Saved studies row counts none of its stops explained, and the replay's capture line names the report; fails_when=the reopened replay lists no stop-attribution part, its row reads the stop as explained or askable, or its capture line drops the report's reason; no_claim=the Study pane's drawing of these lines (studyWorkspace tests) and the live seal of a real run (nodeTestBunReportRefusal tests)
+test('a Bun test replay whose report refused the cited test reopens after a window reload with its stops attributed to no test', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-bun-test-replay-'))
+  context.after(() => removeTestFolder(directory))
+  const refused = await saveRefusedBunTestHistory(
+    new NodeTestHistoryStore(directory, WORKSPACE_KEY),
+    'The title pattern matched 2 tests in test/core/redirect.test.ts: ["Redirect","handles redirect with explicit status"], ["Redirect handles","redirect with explicit status"]; Codebook requires exactly the cited test.',
+  )
+
+  // Act
+  const reloadedWindow = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const [row] = await reloadedWindow.list()
+  const shown = sanitizeNodeTestHistory(
+    await reloadedWindow.read(refused.studyId),
+  )
+  const section = projectNodeTestSection({
+    history: shown,
+    selected: shown.entries.find((entry) => entry.type === 'stop'),
+    selectedStopVerified: true,
+    applicationClosed: false,
+  })
+
+  // Assert
+  assert.ok(row)
+  assert.deepEqual(row.captureMissing, [
+    {
+      kind: 'stop-attribution',
+      reason:
+        'The title pattern matched 2 tests in test/core/redirect.test.ts: ["Redirect","handles redirect with explicit status"], ["Redirect handles","redirect with explicit status"]; Codebook requires exactly the cited test.',
+    },
+  ])
+  assert.equal(
+    describeNodeTestReplay({ kind: 'saved-row', summary: row }),
+    'Test replay · Test failed · exit code 1 · capture partial · 0 of 1 stops explained',
+  )
+  assert.equal(
+    section.captureReason,
+    'Capture partial: Test failed · exit code 1, and Bun\'s test report could not confirm the cited test: The title pattern matched 2 tests in test/core/redirect.test.ts: ["Redirect","handles redirect with explicit status"], ["Redirect handles","redirect with ex…',
   )
 })

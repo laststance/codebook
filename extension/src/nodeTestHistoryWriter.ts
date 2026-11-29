@@ -1,4 +1,5 @@
 import {
+  NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION,
   NODE_TEST_HISTORY_LIMIT_BYTES,
   NODE_TEST_HISTORY_MAX_ENTRIES,
   NODE_TEST_HISTORY_SEAL_LIMIT_BYTES,
@@ -16,6 +17,7 @@ import {
 import type { NodeTestHistoryTypes } from './nodeTestHistoryTypes'
 import type { NodeTestSourceStop } from './ownedNodeTestRun'
 import { sha256 } from './runtimeSupport/utils/sha256'
+import { cutHistoryReason } from './utils/cutHistoryReason'
 import type { NodeTestOutputEvent } from './utils/launchNodeTest'
 import type { NodeLearningNeeds } from './utils/listMissingNodeExplanations'
 
@@ -31,6 +33,8 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
   /** The journal sequence of each stop entry confirmed, in stop order, and of the result entry. */
   readonly stopSequences: number[] = []
   resultSequence?: number
+  /** The report's sentence once {@link NodeTestHistoryWriter.markStopsUnattributed} named one: the run's test report could not confirm that exactly the cited test ran, so the seal attributes the stops to no test. */
+  unattributedStopsReason?: string
 
   constructor(private readonly header: NodeTestHistoryHeader) {}
 
@@ -75,11 +79,13 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
   }
 
   assertSealable(status: 'complete' | 'partial', failed: boolean): void {
+    // Stops that no test owns are no complete evidence of the cited test, whatever its result.
     if (
       status === 'complete' &&
       (failed ||
         !this.resultPassed ||
-        this.stopCount !== this.declaredStopCount)
+        this.stopCount !== this.declaredStopCount ||
+        this.unattributedStopsReason !== undefined)
     )
       throw new Error(
         'Node history cannot be marked complete without every ordered stop and an observed passing result.',
@@ -103,6 +109,11 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
       status: input.status,
       endedAt: input.endedAt,
       reason: input.reason,
+      // A history without a stop has nothing to attribute, so only one with a stop carries the mark.
+      unattributedStops:
+        this.unattributedStopsReason !== undefined && this.stopCount > 0
+          ? { reason: this.unattributedStopsReason }
+          : undefined,
     })
   }
 }
@@ -179,13 +190,39 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
   }
 
   /**
+   * Marks, for the seal, that no stop of this run is the cited test's observation: the run's test report could not confirm that exactly the cited test ran (two tests matched its title pattern, another test or file ran, a hook failed, a describe threw, or no readable report came), so the seal attributes the stops to no test and names the report's sentence (F3).
+   * Called by {@link StudyService.sealNodeHistory} right before the seal of a Bun test run whose report refused the cited test; a history with no stop has nothing to attribute, so its seal carries no mark.
+   * @param reason - The report's sentence, already sanitized; it is cut to a seal reason's bound.
+   * @throws When the history is no Bun test history (header 3): an older Codebook reads a Vitest history's seal strictly, so the mark would make that history unreadable there.
+   * @example writer.markStopsUnattributed('The title pattern matched 2 tests in test/slug.test.ts: ["slug a","b"], ["slug","a b"]; Codebook requires exactly the cited test.')
+   */
+  markStopsUnattributed(reason: string): void {
+    if (this.header.version !== NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION)
+      throw new Error(
+        'Only a Bun test history (header 3) attributes its stops to no test.',
+      )
+    this.testRules.unattributedStopsReason = cutHistoryReason(reason)
+  }
+
+  /**
+   * Tells whether {@link markStopsUnattributed} attributed this run's stops to no test, so a learning material that cites one no longer counts; read by {@link StudyService.sealNodeHistory}, which counts the run's coverage as the store reads it (F3).
+   * @example writer.stopsUnattributed // => true once a refused Bun run's stops were marked
+   */
+  get stopsUnattributed(): boolean {
+    return this.testRules.unattributedStopsReason !== undefined
+  }
+
+  /**
    * Gives what the sealed journal asks a learning material to explain, from the sequences this writer assigned, so {@link StudyService} caches the run's learning coverage at the seal without reading the journal again (EN2).
-   * @returns The sequence of each stop entry in stop order, and of the result entry when one was written.
+   * @returns The sequence of each stop entry in stop order (none once {@link markStopsUnattributed} attributed them to no test: no step may cite such a stop, F3), and of the result entry when one was written.
    * @example writer.learningNeeds() // => { stopSequences: [2, 5], resultSequence: 7 }
    */
   learningNeeds(): NodeLearningNeeds {
     return {
-      stopSequences: [...this.testRules.stopSequences],
+      stopSequences:
+        this.testRules.unattributedStopsReason === undefined
+          ? [...this.testRules.stopSequences]
+          : [],
       ...(this.testRules.resultSequence === undefined
         ? {}
         : { resultSequence: this.testRules.resultSequence }),

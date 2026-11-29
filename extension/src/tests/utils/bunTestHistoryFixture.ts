@@ -83,12 +83,12 @@ export function bunTestHistoryHeader(workspaceKey: string) {
 }
 
 /**
- * Saves a sealed Bun test run through the real history writer, as the run's window writes it: Bun's first output line, the one stop holding the two declared values `url` = `'/hello'` and `status` = `303` (its debugger snapshot captured as a Bun stop is, without scope values), and a passing result. No Bun process runs.
+ * Starts a Bun test run's history and writes what every saved run of the fixture holds before its result: Bun's first output line (sequence 1) and the one stop (sequence 2) holding the two declared values `url` = `'/hello'` and `status` = `303`, its debugger snapshot captured as a Bun stop is, without scope values.
  * @param store - The store of the window that ran the test.
- * @returns The history's header input.
- * @example const header = await saveBunTestHistory(new NodeTestHistoryStore(directory, workspaceKey))
+ * @returns The history's header input and its writer, still recording.
+ * @example const { header, writer } = await startBunTestHistoryAtItsStop(store)
  */
-export async function saveBunTestHistory(store: NodeTestHistoryStore) {
+async function startBunTestHistoryAtItsStop(store: NodeTestHistoryStore) {
   const header = bunTestHistoryHeader(store.workspaceKey)
   const { source } = header.configuration
   const frame = {
@@ -106,6 +106,7 @@ export async function saveBunTestHistory(store: NodeTestHistoryStore) {
   })
   await writer.appendStop({
     index: 0,
+    // A stop carries its runtime run's own id (OwnedNodeTestRun.id, the run resource's runtimeRunId), never the header's runId, which names the service's run record; the writer does not persist it.
     runId: 'bun-test-run',
     sessionId: 'bun-test-session',
     threadId: 1,
@@ -131,6 +132,17 @@ export async function saveBunTestHistory(store: NodeTestHistoryStore) {
       savesNoScopeValues: true,
     }),
   } satisfies NodeTestSourceStop)
+  return { header, writer }
+}
+
+/**
+ * Saves a sealed Bun test run through the real history writer, as the run's window writes it: Bun's first output line, the one stop holding the two declared values `url` = `'/hello'` and `status` = `303` (its debugger snapshot captured as a Bun stop is, without scope values), and a passing result. No Bun process runs.
+ * @param store - The store of the window that ran the test.
+ * @returns The history's header input.
+ * @example const header = await saveBunTestHistory(new NodeTestHistoryStore(directory, workspaceKey))
+ */
+export async function saveBunTestHistory(store: NodeTestHistoryStore) {
+  const { header, writer } = await startBunTestHistoryAtItsStop(store)
   await writer.appendResult(
     {
       exitCode: 0,
@@ -140,5 +152,33 @@ export async function saveBunTestHistory(store: NodeTestHistoryStore) {
     400,
   )
   await writer.finish('complete')
+  return header
+}
+
+/**
+ * Saves a Bun test run whose report could not confirm the cited test, as the run's window seals it (F3): Bun's first output line (sequence 1), the stop (sequence 2) and the failing result of the two tests the title pattern ran (sequence 3, exit code 1), sealed partial with the run's error as its reason and the stops attributed to no test with the report's sentence. No Bun process runs.
+ * @param store - The store of the window that ran the test.
+ * @param refusal - The report's sentence.
+ * @returns The history's header input.
+ * @example const header = await saveRefusedBunTestHistory(store, 'The title pattern matched 2 tests in test/core/redirect.test.ts: …')
+ */
+export async function saveRefusedBunTestHistory(
+  store: NodeTestHistoryStore,
+  refusal: string,
+) {
+  const { header, writer } = await startBunTestHistoryAtItsStop(store)
+  await writer.appendResult(
+    {
+      exitCode: 1,
+      signal: null,
+      output: '1 pass\n1 fail\nRan 2 tests across 1 file.\n',
+    },
+    400,
+  )
+  writer.markStopsUnattributed(refusal)
+  await writer.finish(
+    'partial',
+    `Test failed · exit code 1, and Bun's test report could not confirm the cited test: ${refusal}`,
+  )
   return header
 }

@@ -824,6 +824,69 @@ test('a Bun test that ran no test ends before its first stop with the sentence o
   )
 })
 
+// protects=F3's source of truth: a Bun run whose report, read at the test's end, refuses the cited test (two tests matched its pattern) keeps the report's sentence as its refusal, which the service seals as stops attributed to no test; fails_when=the run keeps no refusal (its stops then stay citable as the cited test's observations) or keeps another sentence than the report's; no_claim=what the history records (nodeTestBunReportRefusal tests)
+test('a Bun run whose report refuses the cited test at its end keeps the report’s sentence as its refusal', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    exitCodeAtEnd: 1,
+    reportProblem: new Error(
+      'The title pattern matched 2 tests in packages/app/test/slug.test.ts: ["slug","joins lowercase words"], ["slug joins","lowercase words"]; Codebook requires exactly the cited test.',
+    ),
+  })
+  await harness.run.prepare()
+
+  // Act
+  const result = await harness.run.complete()
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(
+    harness.run.reportRefusal,
+    'The title pattern matched 2 tests in packages/app/test/slug.test.ts: ["slug","joins lowercase words"], ["slug joins","lowercase words"]; Codebook requires exactly the cited test.',
+  )
+  assert.equal(result.reportFailure, harness.run.reportRefusal)
+})
+
+// protects=F3: a Bun run whose report confirms the cited test keeps no refusal, also when that test failed, so its stops stay the cited test's observations; fails_when=a failing cited test, which the report names, marks the run's stops as attributed to no test; no_claim=the failing verdict itself (the exit-code tests above)
+test('a Bun run whose report confirms the cited test failed keeps no refusal', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    exitCodeAtEnd: 1,
+    reportStatus: 'failed',
+  })
+  await harness.run.prepare()
+
+  // Act
+  await harness.run.complete()
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(harness.run.reportRefusal, undefined)
+})
+
+// protects=F3 after an early exit: a Bun run that ends before a declared stop and whose report shows that the cited test did not run alone keeps the report's sentence as its refusal, so the stops it reached before are sealed as attributed to no test; fails_when=only the final continuation records a refusal, so the stops of a run that ended early under a refusing report stay citable; no_claim=the early-exit sentence itself (the zero-match test above)
+test('a Bun run that exits before its first stop under a refusing report keeps the report’s sentence as its refusal', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    exitsAfterRelease: 1,
+    reportProblem: new Error(
+      'Bun ran a different test instead of the cited test: ["slug joins","lowercase words"].',
+    ),
+  })
+
+  // Act
+  await rejectionOf(harness.run.prepare())
+
+  // Assert
+  assert.equal(
+    harness.run.reportRefusal,
+    'Bun ran a different test instead of the cited test: ["slug joins","lowercase words"].',
+  )
+})
+
 // protects=a Bun pause that names no hit ids (js-debug drops them for a Bun module's first pause) on the line the debugger verified, which named no column, is the declared stop at the column it paused at, judged by its place as the Bun server route judges it, and its capture saves no scope copy and reads no Vitest import binding; fails_when=the id-less pause at another column than declared fails the run as a moved stop ("stopped at 3:3 instead of declared 3:1"), the capture copies Bun's Closure scopes (which mix the function's own variables with the enclosing ones), or Vitest's module-binding names are looked for on Bun; no_claim=what the snapshot holds (captureReplayDebugSnapshotBun tests)
 test('an id-less Bun pause on the verified line is the declared stop, captured without scope copies or import bindings', async (t) => {
   // Arrange

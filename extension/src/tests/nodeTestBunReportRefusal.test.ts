@@ -1,0 +1,470 @@
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { NODE_TEST_PROFILE } from '../constants'
+import { StudyError } from '../errors'
+import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
+import type {
+  NodeTestHistoryIndex,
+  NodeTestLearningMaterialContent,
+} from '../nodeTestHistorySchemas'
+import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
+import type { NodeTestSourceStop } from '../ownedNodeTestRun'
+import type { NodeTestRuntime } from '../runtime'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { projectNodeTestSection } from '../utils/projectNodeTestSection'
+import { sanitizeNodeTestHistory } from '../utils/sanitizeNodeTestHistory'
+
+import { createHarness } from './helpers'
+
+/** Bun's report of a run whose title pattern ran the cited test and a second test whose titles join alike. */
+const BUN_TWO_TESTS =
+  'The title pattern matched 2 tests in src/theme.test.ts: ["theme","switches to dark"], ["theme switches","to dark"]; Codebook requires exactly the cited test.'
+
+/** Vitest's report of a run whose name pattern ran two tests. */
+const VITEST_TWO_TESTS =
+  'Vitest ran 2 tests (["theme","switches to dark"], ["theme switches","to dark"]); Codebook requires exactly the cited test.'
+
+/** The harness's cited source, `src/theme.ts`, whose hash the configuration's stop names. */
+const THEME_SOURCE_TEXT = 'const nextTheme = "dark";\n'
+
+/** What the fake owned run does: its runner, its stops, the report's refusal it keeps, and how its continuations end. */
+type RefusalRunSteps = {
+  adapter: NodeTestConfiguration['adapter']
+  stops?: 1 | 2
+  /** The sentence the run's report refused the cited test with, kept once the run read its report. */
+  refusal?: string
+  /** What the final continuation answers or throws. */
+  complete?: () => ReturnType<NodeTestRuntime['complete']>
+  /** Makes the advance to the next stop fail, as a test that exited before it does. */
+  advanceFails?: () => Error
+}
+
+/**
+ * Starts the harness's node-test service with a fake owned run of the given runner, recording into a real history store; the run keeps the report's refusal once its report was read, at the final continuation or at an advance that fails, as {@link OwnedNodeTestRun} does.
+ * @param steps - What the fake run does.
+ * @returns The harness, its service and a start function.
+ */
+async function refusalRunHarness(steps: RefusalRunSteps) {
+  const harness = await createHarness()
+  const { service } = harness
+  service.nodeHistoryStore = new NodeTestHistoryStore(
+    join(harness.directory, '.learning'),
+    '0'.repeat(64),
+  )
+  service.environment.build.sourceHash = 'f'.repeat(64)
+  const base = harness.configuration
+  const inspections: NodeTestConfiguration['inspections'] = [
+    { path: 'nextTheme', mode: 'value', required: true },
+  ]
+  const configuration: NodeTestConfiguration = {
+    version: 1,
+    adapter: steps.adapter,
+    book: base.book,
+    testFile: 'src/theme.test.ts',
+    testTitles: ['theme', 'switches to dark'],
+    testHash: 'a'.repeat(64),
+    source: base.source,
+    inspections,
+    ...(steps.stops === 2
+      ? {
+          additionalStops: [{ ...base.source, anchorIndex: 0, inspections }],
+        }
+      : {}),
+  }
+  const stops = Array.from({ length: steps.stops ?? 1 }, (_, index) => ({
+    index,
+    runId: 'node-run',
+    sessionId: 'owned-session',
+    threadId: 7,
+    elapsedMs: 10 + index * 10,
+    worker: {},
+    source: base.source,
+    frame: { id: 10 + index, name: 'selectTheme', line: 1, column: 1 },
+    variables: [{ name: 'nextTheme', value: "'dark'" }],
+    facts: [
+      { path: 'nextTheme', mode: 'value', display: "'dark'", type: 'string' },
+    ],
+    debuggerSnapshot: {
+      version: 1,
+      // The captured source verifies, so the stop's debugger state is no capture gap of its own.
+      frames: [
+        {
+          name: 'selectTheme',
+          line: 1,
+          column: 1,
+          source: {
+            name: base.source.path,
+            text: THEME_SOURCE_TEXT,
+            hash: base.source.hash,
+            line: 1,
+          },
+          scopes: [{ name: 'Local', variables: [0] }],
+        },
+      ],
+      variables: [{ name: 'nextTheme', value: "'dark'", children: [] }],
+      limitations: [],
+    },
+  })) as unknown as NodeTestSourceStop[]
+  let cursor = 0
+  let refusal: string | undefined
+  const runtime: NodeTestRuntime = {
+    id: 'node-run',
+    get reportRefusal() {
+      return refusal
+    },
+    async prepare() {
+      return stops[cursor]!
+    },
+    hasNextStop() {
+      return cursor < stops.length - 1
+    },
+    async advance() {
+      // A test that exited before the next stop has its report read, as the owned run's early-exit explanation does.
+      if (steps.advanceFails) {
+        refusal = steps.refusal
+        throw steps.advanceFails()
+      }
+      return stops[++cursor]!
+    },
+    async complete() {
+      refusal = steps.refusal
+      return steps.complete
+        ? steps.complete()
+        : { exitCode: 0, signal: null, output: 'ok', elapsedMs: 40 }
+    },
+    async stop() {},
+  }
+  service.environment.createNodeTestRun = async (_configuration, record) => {
+    await record('node-test.output', {
+      sequence: 1,
+      elapsedMs: 3,
+      channel: 'stdout',
+      text: 'bun test v1.4.5',
+    })
+    return runtime
+  }
+  return {
+    harness,
+    service,
+    /** Starts the run and waits for its preparation, paused at its first stop. */
+    start: async () => {
+      const receipt = service.start({
+        instanceId: service.instanceId,
+        profile: NODE_TEST_PROFILE,
+        key: 'theme-run',
+        configuration,
+      })
+      const record = service.record(receipt)
+      await record.preparation
+      return { record, studyId: `${service.instanceId}_${record.id}` }
+    },
+  }
+}
+
+/**
+ * Continues the run's current pause with the arguments its run resource gives, and says how the continuation ended.
+ * @param service - The run's service.
+ * @param record - The run.
+ * @returns `continued`, or the code of the error the continuation ended with.
+ */
+async function continueCurrentPause(
+  service: Awaited<ReturnType<typeof refusalRunHarness>>['service'],
+  record: ReturnType<
+    Awaited<ReturnType<typeof refusalRunHarness>>['service']['record']
+  >,
+): Promise<string> {
+  const args = service.state(record).participants.server?.continueArguments
+  assert.ok(args, 'the run is paused at a stop it can continue')
+  return service.continue(args).then(
+    () => 'continued',
+    (error: unknown) => (error instanceof StudyError ? error.code : 'unknown'),
+  )
+}
+
+/**
+ * Words the capture line a reopened test replay shows for its sealed history, at its first stop, as the Study pane does.
+ * @param history - The history as the store read it.
+ * @returns The Study section's capture line, or `undefined` for a complete capture.
+ */
+function captureLineOf(history: NodeTestHistoryIndex): string | undefined {
+  const shown = sanitizeNodeTestHistory(history)
+  return projectNodeTestSection({
+    history: shown,
+    selected: shown.entries.find((entry) => entry.type === 'stop'),
+    selectedStopVerified: true,
+    applicationClosed: false,
+  }).captureReason
+}
+
+/** Learning material whose one step cites the given event as the cited test's observation. */
+function materialCiting(
+  reference: NonNullable<
+    NodeTestLearningMaterialContent['steps'][number]['reference']
+  >,
+): NodeTestLearningMaterialContent {
+  return {
+    question: 'How does the theme switch to dark?',
+    title: 'Theme switch',
+    summary: 'The selector reads the next theme.',
+    participants: [
+      { id: 'test', label: 'Test' },
+      { id: 'theme', label: 'Theme' },
+    ],
+    steps: [
+      {
+        id: 'step-one',
+        from: 'test',
+        to: 'theme',
+        label: 'Select the theme',
+        explanation: 'The next theme read dark at this moment.',
+        evidence: 'observed',
+        reference,
+      },
+    ],
+  }
+}
+
+// protects=F3 and F12 for a Bun run that exits 1 after Bun's report shows two matched tests: the run's error names Bun's report (never Vitest's), the sealed history's reason and the reopened replay's capture line name the report's sentence whole, the seal attributes the run's stops to no test, nodeTest.captureMissing names the report's sentence and nodeTest.learningMissing asks no step for the stop, and codebook_explain_node_history refuses a step that cites it; fails_when=the error says "Vitest's test report" for a Bun run, the replay's capture line loses the report, the seal holds no mark, captureMissing is empty (the chat could then claim saved learning), the stop is asked for, or the stop step is saved as the cited test's observation; no_claim=the real run's report reading (ownedNodeTestRunBun tests) and the Study pane's drawing of the line
+test('a Bun run whose report matched two tests names Bun’s report and seals its stops as attributed to no test, which no saved step can cite', async () => {
+  // Arrange
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    refusal: BUN_TWO_TESTS,
+    complete: async () => ({
+      exitCode: 1,
+      signal: null,
+      output: '1 pass\n1 fail\n',
+      elapsedMs: 40,
+      reportFailure: BUN_TWO_TESTS,
+    }),
+  })
+  try {
+    const { record, studyId } = await run.start()
+    const stopHash = record.nodeStops![0]!.source.hash
+
+    // Act
+    const continued = await continueCurrentPause(run.service, record)
+    await waitUntil(() => record.stopped, 'the refused run released')
+    const state = run.service.state(record)
+    const history = await run.service.nodeHistoryStore!.read(studyId)
+    const explained = await run.service
+      .explainNodeHistory({
+        studyId,
+        expectedRevision: 0,
+        content: materialCiting({
+          type: 'stop',
+          sequence: 2,
+          sourceHash: stopHash,
+        }),
+      })
+      .then(
+        () => undefined,
+        (error: unknown) =>
+          error instanceof StudyError
+            ? { code: error.code, message: error.message }
+            : error,
+      )
+
+    // Assert
+    assert.equal(continued, 'continued')
+    assert.equal(
+      history.reason,
+      'Test failed · exit code 1, and Bun\'s test report could not confirm the cited test: The title pattern matched 2 tests in src/theme.test.ts: ["theme","switches to dark"], ["theme switches","to dark"]; Codebook requires exactly the cited test.',
+    )
+    assert.equal(
+      captureLineOf(history),
+      'Capture partial: Test failed · exit code 1, and Bun\'s test report could not confirm the cited test: The title pattern matched 2 tests in src/theme.test.ts: ["theme","switches to dark"], ["theme switches","to dark"]; Codebook requires exactly the cited test.',
+    )
+    assert.equal(
+      state.error?.message,
+      'Test failed · exit code 1, and Bun\'s test report could not confirm the cited test: The title pattern matched 2 tests in src/theme.test.ts: ["theme","switches to dark"], ["theme switches","to dark"]; Codebook requires exactly the cited test.',
+    )
+    assert.equal(state.nodeTest?.historyStatus, 'partial')
+    assert.deepEqual(history.seal?.unattributedStops, {
+      reason: BUN_TWO_TESTS,
+    })
+    assert.deepEqual(state.nodeTest?.captureMissing, [
+      { kind: 'stop-attribution', reason: BUN_TWO_TESTS },
+    ])
+    assert.deepEqual(state.nodeTest?.learningMissing, [
+      { kind: 'summary' },
+      { kind: 'result' },
+    ])
+    assert.deepEqual(explained, {
+      code: 'INVALID_REFERENCE',
+      message: `codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 of a run whose test report could not confirm that exactly the cited test ran (The title pattern matched 2 tests in src/theme.test.ts: ["theme","switches to dark"], ["theme switches","to dark"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference. (history codebook://node-history/${studyId})`,
+    })
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// protects=F3 for a Bun run that exits 0 while its report refuses the cited test: the run ends with the report's error and no result entry, its reopened replay's capture line names the report's sentence, and its sealed history attributes the stops to no test beside the missing execution; fails_when=a refused run that Bun exited 0 keeps citable stops, loses the execution gap, or its capture line drops the report; no_claim=the error's own wording (completeOwned's tests) and the Study pane's drawing
+test('a Bun run that exits 0 under a refusing report seals its stops as attributed to no test beside the missing execution', async () => {
+  // Arrange
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    refusal: BUN_TWO_TESTS,
+    complete: async () => {
+      throw new Error(BUN_TWO_TESTS)
+    },
+  })
+  try {
+    const { record, studyId } = await run.start()
+
+    // Act
+    const continued = await continueCurrentPause(run.service, record)
+    await waitUntil(() => record.stopped, 'the refused run released')
+    const state = run.service.state(record)
+    const history = await run.service.nodeHistoryStore!.read(studyId)
+
+    // Assert
+    assert.equal(continued, 'RUNTIME_FAILED')
+    assert.equal(state.nodeTest?.historyStatus, 'partial')
+    assert.equal(
+      captureLineOf(history),
+      'Capture partial: The study operation failed. Cause: The title pattern matched 2 tests in src/theme.test.ts: ["theme","switches to dark"], ["theme switches","to dark"]; Codebook requires exactly the cited test.',
+    )
+    assert.deepEqual(history.seal?.unattributedStops, {
+      reason: BUN_TWO_TESTS,
+    })
+    assert.deepEqual(state.nodeTest?.captureMissing, [
+      { kind: 'stop-attribution', reason: BUN_TWO_TESTS },
+      { kind: 'execution' },
+    ])
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// protects=F3 after an early exit: a Bun run that ended before its second stop under a refusing report seals the stop it reached as attributed to no test, so that stop asks no step either; fails_when=only a run that reached its result is marked, so the stop of a run that exited early under the same report stays citable as the cited test's; no_claim=the early-exit sentence (ownedNodeTestRunBun tests)
+test('a Bun run that exits before its second stop under a refusing report seals its first stop as attributed to no test', async () => {
+  // Arrange
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    stops: 2,
+    refusal: BUN_TWO_TESTS,
+    advanceFails: () =>
+      new Error(
+        `Owned Node test exited with code 0 before declared stop 2. ${BUN_TWO_TESTS} Its output is in the Codebook test output; see codebook://help/node-test.`,
+      ),
+  })
+  try {
+    const { record, studyId } = await run.start()
+
+    // Act
+    const continued = await continueCurrentPause(run.service, record)
+    await waitUntil(() => record.stopped, 'the refused run released')
+    const state = run.service.state(record)
+    const history = await run.service.nodeHistoryStore!.read(studyId)
+
+    // Assert
+    assert.equal(continued, 'RUNTIME_FAILED')
+    assert.equal(
+      history.entries.filter((entry) => entry.type === 'stop').length,
+      1,
+    )
+    assert.deepEqual(history.seal?.unattributedStops, {
+      reason: BUN_TWO_TESTS,
+    })
+    assert.deepEqual(state.nodeTest?.learningMissing, [{ kind: 'summary' }])
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// protects=F12's Vitest wording and the header 2 compatibility: a Vitest run whose report refused the cited test names Vitest's report in its error and seals without the Bun-only mark, so Codebook 0.2.151 still reads its history; fails_when=the error names Bun for a Vitest run, or a Vitest seal gains the mark an older Codebook's strict seal refuses; no_claim=that this Vitest run's stops belong to the cited test (F3's Vitest gap: they stay citable)
+test('a Vitest run whose report matched two tests names Vitest’s report and keeps its seal readable by an older Codebook', async () => {
+  // Arrange
+  const run = await refusalRunHarness({
+    adapter: 'vitest-node',
+    refusal: VITEST_TWO_TESTS,
+    complete: async () => ({
+      exitCode: 1,
+      signal: null,
+      output: 'Tests 1 failed | 1 passed',
+      elapsedMs: 40,
+      reportFailure: VITEST_TWO_TESTS,
+    }),
+  })
+  try {
+    const { record, studyId } = await run.start()
+
+    // Act
+    await continueCurrentPause(run.service, record)
+    await waitUntil(() => record.stopped, 'the refused run released')
+    const state = run.service.state(record)
+    const history = await run.service.nodeHistoryStore!.read(studyId)
+
+    // Assert
+    assert.equal(
+      state.error?.message,
+      'Test failed · exit code 1, and Vitest\'s test report could not confirm the cited test: Vitest ran 2 tests (["theme","switches to dark"], ["theme switches","to dark"]); Codebook requires exactly the cited test.',
+    )
+    assert.equal(history.header.version, 2)
+    assert.equal(history.seal?.unattributedStops, undefined)
+    assert.deepEqual(state.nodeTest?.captureMissing, [])
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// protects=F3's one rule for learning saved while a Bun run still recorded: once the refused seal attributes the stops to no test, the run resource counts the earlier step that cites a stop as the store does, as no material, so nodeTest.learningCoverage and learningMissing agree with the history resource and Saved studies; fails_when=the run resource still counts the earlier material (coverage partial with the summary explained) while the store no longer reads it; no_claim=the store's own refusal (nodeTestHistoryUnattributedStops tests)
+test('learning saved at a Bun run’s pause that cites its stop counts as none in the run resource once the refused seal attributes the stops to no test', async () => {
+  // Arrange
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    refusal: BUN_TWO_TESTS,
+    complete: async () => ({
+      exitCode: 1,
+      signal: null,
+      output: '1 pass\n1 fail\n',
+      elapsedMs: 40,
+      reportFailure: BUN_TWO_TESTS,
+    }),
+  })
+  try {
+    const { record, studyId } = await run.start()
+    await run.service.explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: materialCiting({
+        type: 'stop',
+        sequence: 2,
+        sourceHash: record.nodeStops![0]!.source.hash,
+      }),
+    })
+
+    // Act
+    await continueCurrentPause(run.service, record)
+    await waitUntil(() => record.stopped, 'the refused run released')
+    const state = run.service.state(record)
+    const summary = await run.service.nodeHistoryStore!.summarize(studyId)
+
+    // Assert
+    assert.deepEqual(
+      {
+        learningCoverage: state.nodeTest?.learningCoverage,
+        learningMissing: state.nodeTest?.learningMissing,
+      },
+      {
+        learningCoverage: 'none',
+        learningMissing: [{ kind: 'summary' }, { kind: 'result' }],
+      },
+    )
+    assert.deepEqual(
+      {
+        learningCoverage: summary?.learningCoverage,
+        learningMissing: summary?.learningMissing,
+      },
+      {
+        learningCoverage: 'none',
+        learningMissing: [{ kind: 'summary' }, { kind: 'result' }],
+      },
+    )
+  } finally {
+    await run.harness.close()
+  }
+})

@@ -10,6 +10,7 @@ import type { NodeLearningPart } from './listMissingNodeLearning'
  * describeNodeLearningPart({ kind: 'result' })               // => 'an explanation step for the result'
  * describeNodeLearningPart({ kind: 'stop-state', stop: 1 })  // => 'recorded debugger state of stop 1'
  * describeNodeLearningPart({ kind: 'execution' })            // => 'complete execution evidence'
+ * describeNodeLearningPart({ kind: 'stop-attribution', reason: 'The title pattern matched 2 tests in …' }) // => 'stops attributed to the cited test'
  */
 export function describeNodeLearningPart(part: NodeLearningPart): string {
   switch (part.kind) {
@@ -23,5 +24,8 @@ export function describeNodeLearningPart(part: NodeLearningPart): string {
       return `recorded debugger state of stop ${part.stop}`
     case 'execution':
       return 'complete execution evidence'
+    // The report's sentence stays in the history's reason and the replay's capture line; a tooltip names the gap.
+    case 'stop-attribution':
+      return 'stops attributed to the cited test'
   }
 }

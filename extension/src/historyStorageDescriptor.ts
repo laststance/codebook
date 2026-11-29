@@ -117,10 +117,11 @@ export type HistoryScanRules<Types extends HistoryTypes> = {
     entry: Types['Entry'],
     header: Types['Header'],
   ): void
-  /** `progress` is what the entries up to and including this one established, for a profile whose citable event needs an earlier entry (an extension capture takes its context from its pause). */
+  /** `progress` is what the entries up to and including this one established, for a profile whose citable event needs an earlier entry (an extension capture takes its context from its pause); `seal` is the sealed history's seal (absent while it records), for a profile whose seal withdraws events from citation (a Bun test history's stops attributed to no test). */
   citableOf(
     entry: Types['Entry'],
     progress: Types['Progress'],
+    seal?: Types['Seal'],
   ): CitableEvent | undefined
   /** Whether a scan keeps the whole entry (a recording keeps only what a summary counts). */
   keeps(entry: Types['Entry']): boolean
