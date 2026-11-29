@@ -35,11 +35,15 @@ export const nodeTestStopSchema = repositorySourceStopSchema.extend({
   inspections: nodeTestStopInspectionsSchema,
 })
 
-/** Bounds the intended repository-local Vitest test and its debugger observations before a Node runtime is acquired. @example nodeTestConfigSchema.parse({ version: 1, adapter: 'vitest-node', book, testFile: 'src/a.test.ts', testTitles: ['subscription', 'notifies once'], source, inspections }) */
+/** Bounds the intended repository-local test (Vitest on Node, or Bun's test runner) and its debugger observations before a runtime is acquired. @example nodeTestConfigSchema.parse({ version: 1, adapter: 'vitest-node', book, testFile: 'src/a.test.ts', testTitles: ['subscription', 'notifies once'], source, inspections }) */
 export const nodeTestConfigSchema = z
   .strictObject({
     version: z.literal(1),
-    adapter: z.literal('vitest-node'),
+    adapter: z
+      .enum(['vitest-node', 'bun-test'])
+      .describe(
+        'The test runner, declared and never detected: "vitest-node" runs the test with the repository\'s own Vitest on Node; "bun-test" (API 1.47 or later) runs it with Bun\'s test runner (`bun test`).',
+      ),
     book: repositoryBookSelectionSchema,
     testFile: testFileSchema,
     testHash: repositoryHashSchema,
@@ -54,7 +58,7 @@ export const nodeTestConfigSchema = z
       .max(NODE_TEST_TITLE_PATH_LIMIT)
       .optional()
       .describe(
-        'Required for a new run: every enclosing describe title, outermost first, then the test title, exactly as Vitest reports them. Example: ["job scheduler", "runs a delayed job after its timer"].',
+        'Required for a new run: every enclosing describe title, outermost first, then the test title, exactly as the test runner reports them (Vitest, or `bun test`). Example: ["job scheduler", "runs a delayed job after its timer"].',
       ),
     source: repositorySourceStopSchema,
     inspections: nodeTestStopInspectionsSchema,
