@@ -107,8 +107,13 @@ export interface OwnedBrowserLaunchOptions {
   onPhase?: ExtensionPhaseReporter
 }
 
-/** The real process, socket, timer, signals and sweep. */
-const REAL_OWNED_BROWSER_DEPENDENCIES: OwnedBrowserDependencies = {
+/**
+ * The real process, socket, timer, signals and sweep: what {@link launchOwnedExtensionBrowser} acts through unless a caller names its own.
+ * Exported so the real-Chrome tests launch the browser learners get and override only what they observe (the connection, Chrome's own log).
+ * @example
+ * await launchOwnedExtensionBrowser(options, { ...REAL_OWNED_BROWSER_DEPENDENCIES, connect: observedConnect })
+ */
+export const REAL_OWNED_BROWSER_DEPENDENCIES: OwnedBrowserDependencies = {
   readExecutableVersion: readChromeExecutableVersion,
   spawnBrowser: (executable, args) => {
     // On POSIX the browser leads its own process group, so one signal ends its helpers too (B8); Windows ends the tree with `taskkill /T`.

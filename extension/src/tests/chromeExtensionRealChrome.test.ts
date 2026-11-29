@@ -29,9 +29,9 @@ import {
   EXTENSION_STOP_WORKERS_BOUND_MS,
 } from '../constants'
 import { StudyError } from '../errors'
-import { connectFlatCdp } from '../runtimeSupport/flatCdpConnection'
 import {
   launchOwnedExtensionBrowser,
+  REAL_OWNED_BROWSER_DEPENDENCIES,
   type OwnedBrowserDependencies,
 } from '../runtimeSupport/ownedExtensionBrowser'
 import { assertSupportedChromeVersion } from '../runtimeSupport/utils/assertSupportedChromeVersion'
@@ -42,8 +42,6 @@ import {
 } from '../runtimeSupport/utils/cdpFieldReaders'
 import { listProcesses } from '../runtimeSupport/utils/listProcesses'
 import { readChromeExecutableVersion } from '../runtimeSupport/utils/readChromeExecutableVersion'
-import { removeAbandonedProfiles } from '../runtimeSupport/utils/removeAbandonedProfiles'
-import { REAL_PROCESS_STOPPER } from '../runtimeSupport/utils/stopListedProcesses'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { resolveChromeExecutable } from '../utils/resolveChromeExecutable'
 
@@ -159,8 +157,29 @@ const SERVICE_WORKER_EVENT_TEXTS = {
 } satisfies Record<string, (params: Record<string, unknown>) => string>
 
 /**
- * Builds the dependencies of a recording launch: the product's own (the parts of the private `REAL_OWNED_BROWSER_DEPENDENCIES` of ownedExtensionBrowser.ts), with every ServiceWorker event of the browser connection noted from the moment the connection exists.
- * Why: Chrome reports what it registered and activated only to a listener that is there when it sends the report, and the connection is the earliest place a test can listen, before the extension is installed (Cycle 0155 task 2). With {@link CHROME_LOG_SWITCHES} Chrome also writes its own log to the test's standard error.
+ * Starts Chrome as the product's `spawnBrowser` does, with {@link CHROME_LOG_SWITCHES} before the product's switches and Chrome's standard error on the test's, for a recording launch that asked for Chrome's own log.
+ * Called through {@link recordingDependencies} only when CODEBOOK_REAL_CHROME_LOG is 1; every other launch starts Chrome with the product's own spawn.
+ * @param executable - The Chrome executable.
+ * @param args - The product's switches.
+ * @returns The browser process.
+ * @example spawnLoggingBrowser('/opt/google/chrome/chrome', ['--headless=new', 'about:blank']) // Chrome starts with --enable-logging=stderr --v=1 first
+ */
+const spawnLoggingBrowser: OwnedBrowserDependencies['spawnBrowser'] = (
+  executable,
+  args,
+) =>
+  browserProcessOf(
+    spawn(executable, [...CHROME_LOG_SWITCHES, ...args], {
+      stdio: ['ignore', 'ignore', 'inherit'],
+      windowsHide: true,
+      // As in the product: on POSIX the browser leads its own process group, so the close ends its helpers too.
+      detached: process.platform !== 'win32',
+    }),
+  )
+
+/**
+ * Builds the dependencies of a recording launch: the product's own ({@link REAL_OWNED_BROWSER_DEPENDENCIES}), so the start tests launch the browser learners get, with every ServiceWorker event of the browser connection noted from the moment the connection exists.
+ * Why: Chrome reports what it registered and activated only to a listener that is there when it sends the report, and the connection is the earliest place a test can listen, before the extension is installed (Cycle 0155 task 2). Only `connect` differs, and `spawnBrowser` when {@link CHROME_LOG_SWITCHES} has Chrome write its own log to the test's standard error ({@link spawnLoggingBrowser}).
  * Called by {@link launch} for a launch with a record, which only the two start tests ask for.
  * @param record - The record the events go to.
  * @returns The dependencies to launch with.
@@ -168,29 +187,16 @@ const SERVICE_WORKER_EVENT_TEXTS = {
  */
 function recordingDependencies(record: LaunchRecord): OwnedBrowserDependencies {
   return {
-    readExecutableVersion: readChromeExecutableVersion,
-    spawnBrowser: (executable, args) =>
-      browserProcessOf(
-        spawn(executable, [...CHROME_LOG_SWITCHES, ...args], {
-          // Chrome's own log reaches the test's standard error only when it was asked for; otherwise the product's `ignore`.
-          stdio:
-            CHROME_LOG_SWITCHES.length > 0
-              ? ['ignore', 'ignore', 'inherit']
-              : 'ignore',
-          windowsHide: true,
-          detached: process.platform !== 'win32',
-        }),
-      ),
+    ...REAL_OWNED_BROWSER_DEPENDENCIES,
     connect: async (url, timeoutMs) => {
-      const cdp = await connectFlatCdp(url, timeoutMs)
+      const cdp = await REAL_OWNED_BROWSER_DEPENDENCIES.connect(url, timeoutMs)
       observeServiceWorkerEvents(cdp, record)
       return cdp
     },
-    sleep: (ms): Promise<void> => delay(ms),
-    stopper: REAL_PROCESS_STOPPER,
-    startSweep: (root, owner): void => {
-      void removeAbandonedProfiles(root, owner).catch(() => undefined)
-    },
+    // Chrome's own log needs its switches and the test's standard error; without it the product's own spawn starts Chrome.
+    ...(CHROME_LOG_SWITCHES.length > 0 && {
+      spawnBrowser: spawnLoggingBrowser,
+    }),
   }
 }
 
@@ -320,7 +326,7 @@ async function launch(
   run: ResolvedExtensionRun,
   /** The profile root to use; a fresh temporary folder when omitted. A test that names one can look at it after a failed launch. */
   givenRoot?: string,
-  /** The record that notes this launch's ServiceWorker events and phases ({@link launchRecording}); without one the product's own dependencies launch. */
+  /** The record that notes this launch's ServiceWorker events and phases ({@link launchRecording}); a launch with one still runs on the product's own dependencies, observed at the connection ({@link recordingDependencies}). */
   record?: LaunchRecord,
 ): Promise<{ browser: OwnedExtensionBrowser; root: string }> {
   const root =
