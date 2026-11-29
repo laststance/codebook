@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -7,6 +7,7 @@ import { BUN_TEST_BOOTSTRAP } from '../bunTestBootstrapPath'
 import { REPOSITORY_RUN_TIMEOUT_MS } from '../constants'
 import { StudyError } from '../errors'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
+import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import {
   checkNodeTestFiles,
@@ -23,6 +24,7 @@ import { repositoryPosixPath } from './repositoryPosixPath'
 import { requireBunTestRuntime } from './requireBunTestRuntime'
 import { requireNodeTestTitles } from './requireNodeTestTitles'
 import type { ResolvedBunRuntime } from './resolveBunRuntime'
+import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
 
 /** One `bun test` command of an `adapter: "bun-test"` run, sealed right before the launch, with the private report folder the run removes on release. */
 export type PreparedBunTestLaunch = {
@@ -97,7 +99,54 @@ async function verifyBunTestPlan(
 }
 
 /**
- * Seals one `bun test` command that runs exactly the cited test under the native debugger, after checking every cited source again, the plan's working folder and test path, and the learner's Bun.
+ * Compares the cited test file once more with what the launch's checks verified: the cited path still leads to the same real file, and that file still has the declared `testHash`.
+ *
+ * Why it exists: Bun reads the test file only once it runs, and the launch's first check of it ({@link checkNodeTestFiles}) comes before the second Bun lookup, the output terminal, the spawn and the debugger's attach; a test saved meanwhile keeps its path and titles but not what it asserts, and the history would name a `testHash` Bun never ran.
+ * Called by {@link prepareBunTestLaunch} as its last check, right before the run starts Bun, and by the owned Node test run at the test bootstrap's hold (`prepareFirstBunStop`), once Bun has loaded the file and before the hold is released.
+ * @param launch - The repository's real root, the working folder (real, and repository-relative in `execution`) and the real test file the launch's checks verified.
+ * @param configuration - The cited test path and its declared hash.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} with the changed-plan sentence ({@link nodeTestPlanChangedText}) naming the test file and what changed: a cited path that now leads to another file, to none or to one that can no longer be read, or other bytes than the `testHash`.
+ * @example
+ * await verifyBunTestFile(launch, configuration) // resolves while the test file is as checked
+ * // a test saved since rejects: "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (the test file now has SHA-256 c7b3…6c1f, not its testHash b923…69f5); start the test again."
+ */
+export async function verifyBunTestFile(
+  launch: Pick<
+    PreparedBunTestLaunch,
+    'workspace' | 'workingFolder' | 'execution' | 'testFile'
+  >,
+  configuration: Pick<NodeTestConfiguration, 'testFile' | 'testHash'>,
+): Promise<void> {
+  const changed = (what: string) =>
+    new StudyError(
+      'INVALID_CONFIGURATION',
+      nodeTestPlanChangedText(
+        repositoryPosixPath(launch.workspace, launch.testFile),
+        what,
+      ),
+    )
+  const now = await resolveOwnedRepositoryFile(
+    launch.workspace,
+    configuration.testFile,
+  )
+  // A link moved since the checks would leave the cited path naming another file than the one Bun runs; a file gone or unreadable since is refused alike, never with the file system's own words, which name the learner's folders.
+  const bytes =
+    now === launch.testFile
+      ? await readFile(now).catch(() => undefined)
+      : undefined
+  if (bytes === undefined)
+    throw changed(
+      `the test file path ${configuration.testFile} no longer leads to ./${repositoryPosixPath(launch.workingFolder, launch.testFile)} from ${launch.execution.workingFolder}`,
+    )
+  const hash = sha256(bytes)
+  if (hash !== configuration.testHash)
+    throw changed(
+      `the test file now has SHA-256 ${hash}, not its testHash ${configuration.testHash}`,
+    )
+}
+
+/**
+ * Seals one `bun test` command that runs exactly the cited test under the native debugger, after checking every cited source again, the plan's working folder and test path, and the learner's Bun, then the test file's path and hash once more, last.
  *
  * Bun selects the file by its `./` path, relative to the working folder, and the test by a regular expression over its titles joined by one space, so the command passes the literal title path anchored at both ends. Bun has no listing, so a pattern that matches two tests (titles that differ only in how they nest) runs both; the JUnit report shows it after the run, and the run is then refused ({@link verifyBunTestResult}).
  * The command preloads Codebook's test bootstrap ({@link BUN_TEST_BOOTSTRAP}), which opens the inspector and holds the tests until the run's first stop is armed, and gives every test {@link REPOSITORY_RUN_TIMEOUT_MS} (Bun's default 5 s would fail a test paused at a stop); `--no-install` keeps Bun from installing missing packages.
@@ -107,7 +156,7 @@ async function verifyBunTestPlan(
  * @param plan - The plan of the run's pre-history check ({@link planBunTestExecution}).
  * @param resolveBun - Looks the learner's Bun up again; the real lookup ({@link requireBunTestRuntime}) unless a test replaces it.
  * @returns The Bun program, its arguments, the working folder, the checked stops, the cited title path, the plan's facts, the private report location the caller must remove, and the run's hold token.
- * @throws The typed refusal of {@link checkNodeTestFiles}, the refusal of a retired or missing title path, a changed plan's `INVALID_CONFIGURATION` (another working folder, a `bunfig.toml` that appeared, is gone or has other bytes, another test file or Bun than planned), and the lookup's `PREREQUISITE_MISSING` when no usable Bun is found now.
+ * @throws The typed refusal of {@link checkNodeTestFiles}, the refusal of a retired or missing title path, a changed plan's `INVALID_CONFIGURATION` (another working folder, a `bunfig.toml` that appeared, is gone or has other bytes, another test file or Bun than planned, or a test file whose path or bytes changed while Bun was looked up again: {@link verifyBunTestFile}), and the lookup's `PREREQUISITE_MISSING` when no usable Bun is found now.
  * @example
  * ```ts
  * await prepareBunTestLaunch('/repo', configuration, plan)
@@ -126,6 +175,16 @@ export async function prepareBunTestLaunch(
     configuration,
   )
   await verifyBunTestPlan(root, testFile, plan, resolveBun)
+  // Asking Bun again runs a Bun process, so the test file is compared once more after it, the last check before the run starts Bun.
+  await verifyBunTestFile(
+    {
+      workspace: root,
+      workingFolder: plan.workingFolder,
+      execution: plan.summary,
+      testFile,
+    },
+    configuration,
+  )
   // Created last so a refused preparation leaves nothing behind; the run removes it on release.
   const reportDirectory = await mkdtemp(
     join(tmpdir(), 'codebook-bun-test-report-'),

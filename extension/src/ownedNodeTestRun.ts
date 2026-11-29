@@ -67,6 +67,7 @@ import type {
 } from './utils/planNodeTestExecution'
 import {
   prepareBunTestLaunch,
+  verifyBunTestFile,
   type PreparedBunTestLaunch,
 } from './utils/prepareBunTestLaunch'
 import { prepareNodeTestLaunch } from './utils/prepareNodeTestLaunch'
@@ -610,13 +611,13 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Lets a Bun test run to its first declared stop once its file has loaded: waits until the test bootstrap's hold reports reached ({@link waitForBunHold}), arms the first stop and waits until the debugger verifies it ({@link armDeclaredStop}), checks the cited sources open in the editor once more, releases the hold and captures the stop.
+   * Lets a Bun test run to its first declared stop once its file has loaded: waits until the test bootstrap's hold reports reached ({@link waitForBunHold}), arms the first stop and waits until the debugger verifies it ({@link armDeclaredStop}), compares the test file Bun loaded with its `testHash` once more ({@link verifyBunTestFile}), checks the cited sources open in the editor once more, releases the hold and captures the stop.
    *
-   * Why it exists: Bun offers no entry pause like Vitest's `--inspect-brk`, and a stop armed before Bun loads its file can silently never pause (Cycle 0156 probe: "Breakpoint for given location already exists"). The hold runs after the file and the library code it imports loaded, before the first test, so the stop binds once, at its mapped place; the hold is released only after it verified.
+   * Why it exists: Bun offers no entry pause like Vitest's `--inspect-brk`, and a stop armed before Bun loads its file can silently never pause (Cycle 0156 probe: "Breakpoint for given location already exists"). The hold runs after the file and the library code it imports loaded, before the first test, so the stop binds once, at its mapped place; the hold is released only after it verified, and only on the test file the history names.
    * Called by {@link prepareOwned} for an `adapter: "bun-test"` run, once the debugger is bound. The arming gets its own budget once the hold is reached, however long the test file took to load, as the Bun server route's late arming does.
    * @param launch - The sealed `bun test` command, with the run's hold token.
    * @returns The first declared stop, captured at its native pause.
-   * @throws The hold's or the release's failure, the refusal of a stop bound elsewhere or not at all ({@link unboundBunStopText}), a `SOURCE_CHANGED` {@link StudyError} before the release while the editor holds other text for a cited source than the article cites, or the capture's failure.
+   * @throws The hold's or the release's failure, the refusal of a stop bound elsewhere or not at all ({@link unboundBunStopText}), a changed plan's `INVALID_CONFIGURATION` {@link StudyError} before the release for a test file saved with other content or whose cited path leads elsewhere since the launch's checks, a `SOURCE_CHANGED` {@link StudyError} before the release while the editor holds other text for a cited source than the article cites, or the capture's failure.
    * @example await this.prepareFirstBunStop(launch) // => { index: 0, frame: { line: 3, column: 3, … }, … }
    */
   private async prepareFirstBunStop(
@@ -635,6 +636,8 @@ export class OwnedNodeTestRun {
       status: registration.status,
       elapsedMs: this.owned!.elapsedMs(),
     })
+    // Bun has loaded the test file by now: one saved with other content since the launch's last check (while the output terminal opened, Bun started or the debugger attached) is refused before any of its tests runs, so the history never names a testHash Bun did not run.
+    await verifyBunTestFile(launch, this.configuration)
     // Every pause from the release on may be the first declared stop.
     const fromIndex = this.stops.length
     // Nor is the test released on a cited source the learner changed in the editor without saving while it loaded or while its stop was armed, as a Vitest test is not resumed on one: the stop would mark a line of that text. Compared last, so nothing is awaited between this and the release.

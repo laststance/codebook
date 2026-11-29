@@ -19,6 +19,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { describeNodeTestResult } from '../utils/describeNodeTestResult'
 import { nodeTestResultKind } from '../utils/nodeTestResultKind'
 import type { BunTestExecutionPlan } from '../utils/planBunTestExecution'
+import * as prepareBunTestLaunchModule from '../utils/prepareBunTestLaunch'
 import { verifyNodeTestInspectorOwnership } from '../utils/verifyNodeTestInspectorOwnership'
 
 import { defer } from './utils/defer'
@@ -35,6 +36,12 @@ const HOLD_ID = '0f3c'.repeat(8)
 /** The library the stops are declared in: `slugify`'s body, below an import of the module it calls. */
 const LIBRARY_TEXT =
   'import { lower } from "./lower"\nexport function slugify(title: string, separator: string): string {\n  const words = lower(title).split(" ")\n  return words.join(separator)\n}\n'
+/** The cited test file as the launch's checks verified it, whose SHA-256 the configuration declares as its testHash: the `slug` suite's `joins lowercase words` test. */
+const TEST_TEXT =
+  "import { describe, expect, test } from 'bun:test'\nimport { slugify } from '../src/slug'\n\ndescribe('slug', () => {\n  test('joins lowercase words', () => {\n    expect(slugify('A B', '-')).toBe('a-b')\n  })\n})\n"
+/** The same test file saved with another expectation: its path and titles stay, what it asserts does not. */
+const SAVED_TEST_TEXT =
+  "import { describe, expect, test } from 'bun:test'\nimport { slugify } from '../src/slug'\n\ndescribe('slug', () => {\n  test('joins lowercase words', () => {\n    expect(slugify('A B', '_')).toBe('a_b')\n  })\n})\n"
 /** The first declared stop: `slugify`'s first statement, line 3 at column 3. */
 const STOP = {
   path: 'packages/app/src/slug.ts',
@@ -101,6 +108,8 @@ type BunRunSteps = {
   answersWorkingFolder?: string
   /** The binding reads the test process's identity through the product's ownership check, as with {@link BunRunSteps.answersWorkingFolder}, and the first read fails, as js-debug's connection answers before the test's execution context exists; every later read finds the test in its working folder. */
   firstIdentityReadFails?: boolean
+  /** The learner saves the test file with this text while the run waits for its output terminal: after the launch's checks, before Bun starts and loads it. */
+  testFileSavedWhileTheTerminalOpens?: string
 }
 
 /**
@@ -135,8 +144,11 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   })
   const workingFolder = join(directory, 'packages', 'app')
   const sourceFile = join(workingFolder, 'src', 'slug.ts')
+  const testFile = join(workingFolder, 'test', 'slug.test.ts')
   await mkdir(join(workingFolder, 'src'), { recursive: true })
+  await mkdir(join(workingFolder, 'test'))
   await writeFile(sourceFile, LIBRARY_TEXT)
+  await writeFile(testFile, TEST_TEXT)
   /** The folder the test process answers that it runs in when the binding reads its identity: the one a step names (created, so its real path can be read), else the working folder it was started in. */
   const answeredFolder =
     steps.answersWorkingFolder === undefined
@@ -157,7 +169,7 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       workingFolderHasBunfig: false,
       bunVersion: '1.4.5',
     },
-    testFile: join(workingFolder, 'test', 'slug.test.ts'),
+    testFile,
     testTitles,
     stops: [
       { file: sourceFile, source, inspections: [] },
@@ -541,7 +553,11 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   }
   class OutputTerminal {
     readonly terminal = { name: 'Codebook · Test output' }
-    async ready(): Promise<void> {}
+    /** The run waits for its terminal after the launch's checks and before Bun starts: the learner saves the test file meanwhile when a step says so. */
+    async ready(): Promise<void> {
+      if (steps.testFileSavedWhileTheTerminalOpens !== undefined)
+        await writeFile(testFile, steps.testFileSavedWhileTheTerminalOpens)
+    }
     write(): void {}
     reveal(): void {}
     dispose(): void {}
@@ -611,7 +627,9 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         OwnedBreakpointMovedError: class extends Error {},
       },
       './nodeTestOutputTerminal': { NodeTestOutputTerminal: OutputTerminal },
+      // Only the sealing is replaced: the module's other checks run on the real test file.
       './utils/prepareBunTestLaunch': {
+        ...prepareBunTestLaunchModule,
         prepareBunTestLaunch: async () => launch,
       },
       './utils/launchNodeTest': {
@@ -713,7 +731,7 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     book: { bookId: 'slug', revision: 1, nodeId: 'slugify', anchorIndex: 0 },
     testFile: 'packages/app/test/slug.test.ts',
     testTitles,
-    testHash: sha256('test'),
+    testHash: sha256(TEST_TEXT),
     source,
     inspections: [],
   }
@@ -1483,4 +1501,29 @@ test('a cited source changed in the editor while a Bun test’s first stop is ar
   assert.ok(failure instanceof StudyError)
   assert.equal(failure.code, 'SOURCE_CHANGED')
   assert.equal(harness.calls.includes('release'), false)
+})
+
+// Value: protects=a Bun test whose test file the learner saves with other content after the launch's checks (here while the output terminal opens, before Bun starts and loads it) is refused at the test bootstrap's hold as a changed plan naming the test file and both hashes, and the hold is never released, so none of its tests runs and no history seals the declared testHash for the bytes Bun loaded; fails_when=the hold is released on a test file whose bytes no longer match the testHash (the run then pauses at its stops and can seal complete under a hash Bun never ran); why_new=Cycle 0156 /gstack-ship pass 1 (outside voice High, Codex P1): the hold's release checked only the editor's unsaved text of the cited sources, never the test file on disk once Bun had loaded it; seam=none; no_claim=which bytes a real Bun loaded (a test saved after Bun read it is refused all the same), or a module the test file imports
+test('a test file saved with other content after the launch’s checks refuses the Bun run at its hold, which is never released', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    testFileSavedWhileTheTerminalOpens: SAVED_TEST_TEXT,
+  })
+
+  // Act
+  const failure = await rejectionOf(harness.run.prepare())
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.deepEqual(
+    { code: failure.code, message: failure.message },
+    {
+      code: 'INVALID_CONFIGURATION',
+      message:
+        "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (the test file now has SHA-256 0c6261e6e421a9ea48bc2e8b773c968fad6f4a18ff6b90bed911fbd209c69509, not its testHash abb81d732cb4681c9e7d9810610cbaf7b300e860d97edf37780d961ea6ae5d19); start the test again.",
+    },
+  )
+  assert.equal(harness.calls.includes('release'), false)
+  assert.equal(harness.calls.includes('close'), true)
 })

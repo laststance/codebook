@@ -326,6 +326,97 @@ test('a bun-test launch whose working folder’s bunfig.toml was edited after th
   )
 })
 
+// Value: protects=the test file Bun starts is the one whose testHash the run's history names: a test saved with other content while the launch looks the learner's Bun up again, after the launch's first check of the test file, refuses the launch as a changed plan naming the test file and both hashes, before anything runs; fails_when=the launch's last look at the test file comes before the Bun lookup, so Bun starts bytes that no longer match the testHash and the run can seal complete under the old hash; why_new=Cycle 0156 /gstack-ship pass 1 (outside voice High, Codex P1): every changed-plan test changes the repository before the launch begins, none while it runs, and no check of the test file followed the Bun lookup; seam=none; no_claim=a test saved once the launch's checks ended (the hold's check refuses it: ownedNodeTestRunBun tests), or a module the test file imports
+test('a bun-test launch whose test file is saved with other content while Bun is looked up again is refused as a changed plan', async (t) => {
+  // Arrange
+  const { root, configuration, plan } = await packageTest(t, [
+    'slug',
+    'lowers the title',
+  ])
+  const testFile = join(root, 'packages', 'app', 'test', 'slug.test.ts')
+  const bunLookupWhileTheTestIsSaved =
+    async (): Promise<ResolvedBunRuntime> => {
+      await writeFile(testFile, "import { expect, test } from 'bun:test'\n")
+      return LEARNER_BUN
+    }
+
+  // Act
+  const refusal = await launchRefusalOf(
+    root,
+    configuration,
+    plan,
+    bunLookupWhileTheTestIsSaved,
+  )
+
+  // Assert
+  assert.deepEqual(
+    refusal instanceof StudyError
+      ? { code: refusal.code, message: refusal.message }
+      : refusal,
+    {
+      code: 'INVALID_CONFIGURATION',
+      message:
+        "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (the test file now has SHA-256 c7b305b6a1f7b5e27e0e657c3f667006b01f3f3ea60384da5fb8c9bcd73d6c1f, not its testHash b9230b31ceebd0e78a97040739903938f42379a40444450f157e3254b5f369f5); start the test again.",
+    },
+  )
+})
+
+// Value: protects=the file Bun starts is the file the launch's checks verified: a cited test path that is a link, pointed at another file of the same text while the launch looks the learner's Bun up again, refuses the launch as a changed plan naming the cited path, before anything runs; fails_when=the launch seals the ./ path its first check resolved without resolving the cited path again after the Bun lookup, so the history names a cited path that no longer leads to the file Bun runs; why_new=Cycle 0156 /gstack-ship pass 1 (outside voice High, Codex P1): the link test moves the link before the launch begins, never while it runs; seam=none; no_claim=a link moved once the launch's checks ended (the hold's check refuses it)
+test('a bun-test launch whose test file link is pointed at another file while Bun is looked up again is refused as a changed plan', async (t) => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-bun-test-link-')),
+  )
+  t.after(() => removeTestFolder(root))
+  const testFolder = join(root, 'packages', 'app', 'test')
+  await mkdir(join(root, 'packages', 'app', 'src'), { recursive: true })
+  await mkdir(testFolder)
+  await writeFile(
+    join(root, 'packages', 'app', 'package.json'),
+    '{ "name": "app", "private": true }\n',
+  )
+  await writeFile(join(root, 'packages', 'app', 'src', 'slug.ts'), LIBRARY_TEXT)
+  await writeFile(join(testFolder, 'slug-v1.test.ts'), TEST_TEXT)
+  await writeFile(join(testFolder, 'slug-v2.test.ts'), TEST_TEXT)
+  await symlink('slug-v1.test.ts', join(testFolder, 'slug.test.ts'))
+  const configuration = packageConfiguration('packages/app/test/slug.test.ts', [
+    'slug',
+    'lowers the title',
+  ])
+  // The plan starts from the real file the pre-history check resolved, as the study environment's check does.
+  const { testFile } = await checkNodeTestFiles(root, configuration)
+  const plan = await planBunTestExecution({
+    root,
+    testFile,
+    resolveBun: async () => LEARNER_BUN,
+  })
+  const bunLookupWhileTheLinkMoves = async (): Promise<ResolvedBunRuntime> => {
+    await rm(join(testFolder, 'slug.test.ts'))
+    await symlink('slug-v2.test.ts', join(testFolder, 'slug.test.ts'))
+    return LEARNER_BUN
+  }
+
+  // Act
+  const refusal = await launchRefusalOf(
+    root,
+    configuration,
+    plan,
+    bunLookupWhileTheLinkMoves,
+  )
+
+  // Assert
+  assert.deepEqual(
+    refusal instanceof StudyError
+      ? { code: refusal.code, message: refusal.message }
+      : refusal,
+    {
+      code: 'INVALID_CONFIGURATION',
+      message:
+        "node-test's plan for packages/app/test/slug-v1.test.ts changed while the run was preparing (the test file path packages/app/test/slug.test.ts no longer leads to ./test/slug-v1.test.ts from packages/app); start the test again.",
+    },
+  )
+})
+
 // protects=F27: the file Bun runs is the file the launch's checks verified: a cited test path that is a link, pointed at another file of the same text after the plan, is refused as a changed plan instead of running the planned ./ path while the checks and the history name the new file; fails_when=the launch seals the planned ./test/slug-v1.test.ts after checking slug-v2.test.ts, so Bun runs a file no check verified right before the launch; no_claim=a link changed after the launch (Bun reads the file at its start)
 test('a bun-test launch whose test file link points at another file since the plan is refused as a changed plan', async (t) => {
   // Arrange
