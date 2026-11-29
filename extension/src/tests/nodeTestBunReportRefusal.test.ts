@@ -11,6 +11,7 @@ import type {
 } from '../nodeTestHistorySchemas'
 import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 import type { NodeTestSourceStop } from '../ownedNodeTestRun'
+import { readResource } from '../resources'
 import type { NodeTestRuntime } from '../runtime'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { projectNodeTestSection } from '../utils/projectNodeTestSection'
@@ -206,6 +207,25 @@ function captureLineOf(history: NodeTestHistoryIndex): string | undefined {
     selectedStopVerified: true,
     applicationClosed: false,
   }).captureReason
+}
+
+/**
+ * Reads a history's learning-material resource as the agent does and parses its JSON; the material fits one page.
+ * @param service - The run's service.
+ * @param studyId - The history's study id.
+ * @returns The resource's JSON.
+ */
+async function learningMaterialResourceOf(
+  service: Parameters<typeof readResource>[0],
+  studyId: string,
+): Promise<{ revision: number; withdrawnCitations?: unknown }> {
+  const resource = await readResource(
+    service,
+    `codebook://node-history/${studyId}/learning-material`,
+  )
+  if (!('text' in resource))
+    throw new Error('The learning-material resource answered no text.')
+  return JSON.parse(JSON.parse(resource.text).content)
 }
 
 /** Learning material whose one step cites the given event as the cited test's observation. */
@@ -518,6 +538,70 @@ test('learning saved at a Bun run’s pause that cites its stop counts as none i
         learningMissing: [{ kind: 'summary' }, { kind: 'result' }],
       },
     )
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// Value: protects=F3's recovery for learning saved at a Bun run's pause that cites its stop: once the refused seal attributes the stops to no test, the history's learning-material resource still answers revision 1 and names the step that cites the withdrawn stop, so the agent's next codebook_explain_node_history, sent with that revision and citing the output only, saves revision 2; fails_when=the resource refuses the whole material with INVALID_REFERENCE, so the agent has no expectedRevision to send (a save at 0 answers IDEMPOTENCY_CONFLICT, whose recovery, re-reading the material, fails again), or it hides which step no longer counts; why_new=/gstack-ship pass 1 (specialist api-contract, native adversarial): the tests read such a material through the store's replay read only, never through the agent's resource; seam=none; no_claim=the Study pane's read of such a material (it still refuses it: nodeTestHistoryUnattributedStops tests) and the coverage of the new revision
+test('a refused Bun run’s learning-material resource still answers the revision whose step cites a withdrawn stop, and a save at that revision citing the output succeeds', async () => {
+  // Arrange
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    refusal: BUN_TWO_TESTS,
+    complete: async () => ({
+      exitCode: 1,
+      signal: null,
+      output: '1 pass\n1 fail\n',
+      elapsedMs: 40,
+      reportFailure: BUN_TWO_TESTS,
+    }),
+  })
+  try {
+    const { record, studyId } = await run.start()
+    await run.service.explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: materialCiting({
+        type: 'stop',
+        sequence: 2,
+        sourceHash: record.nodeStops![0]!.source.hash,
+      }),
+    })
+    await continueCurrentPause(run.service, record)
+    await waitUntil(() => record.stopped, 'the refused run released')
+
+    // Act
+    const material = await learningMaterialResourceOf(run.service, studyId)
+    const saved = await run.service.explainNodeHistory({
+      studyId,
+      expectedRevision: material.revision,
+      content: materialCiting({
+        type: 'output',
+        sequence: 1,
+        channel: 'stdout',
+      }),
+    })
+
+    // Assert
+    assert.deepEqual(
+      {
+        revision: material.revision,
+        withdrawnCitations: material.withdrawnCitations,
+      },
+      {
+        revision: 1,
+        withdrawnCitations: [
+          {
+            stepId: 'step-one',
+            sequence: 2,
+            reason:
+              'Saved learning step step-one: sequence 2 is a stop at src/theme.ts:1 of a run whose test report could not confirm that exactly the cited test ran (The title pattern matched 2 tests in src/theme.test.ts: ["theme","switches to dark"], ["theme switches","to dark"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.',
+          },
+        ],
+      },
+    )
+    assert.equal(saved.revision, 2)
   } finally {
     await run.harness.close()
   }

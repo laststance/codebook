@@ -23,6 +23,14 @@ type CitingContent = {
   steps: readonly { id: string; reference?: CitationReference }[]
 }
 
+/** A saved learning step whose cited stop the history's seal attributes to no test, as the learning-material resource names it (F3): the step matched the journal when it was saved, while the run recorded, and now counts as no explanation. */
+export type WithdrawnStopCitation = {
+  stepId: string
+  sequence: number
+  /** The sentence a read that refuses the step gives: the stop, the report's sentence, and what the step can cite instead. */
+  reason: string
+}
+
 /**
  * Words what a sequence is in the sealed history, for the step refusal of {@link assertNodeLearningCitations}.
  * @param event - The cited event, or `undefined` for a sequence the history does not have.
@@ -216,6 +224,44 @@ function nearestWords(
   return nearest.length > 0
     ? ` Nearest valid sequences for ${describeCitationClaim(reference)}: ${nearest.join(', ')}.`
     : ` No sequence of this history holds ${describeCitationClaim(reference)}.`
+}
+
+/**
+ * Lists the steps of a saved learning material that cite a stop the history's seal attributes to no test (F3), so the learning-material resource can answer the material's revision and name them instead of refusing the read; called by {@link NodeHistoryStore.readLearningMaterialWithWithdrawals} once the material passed the citation check against the events as the run recorded them.
+ * Why it exists: a step saved while a Bun test run recorded could cite its stop; the seal of a run whose report then refused the cited test withdraws that stop, and the agent needs the stored revision to save the material again without it.
+ * @param content - The material's content, already checked against the events as the run recorded them, so each stop step names its stop's source hash.
+ * @param citable - The history's citable events, with the seal's marks.
+ * @returns One entry per such step, in step order, with the sentence {@link assertNodeLearningCitations} refuses it with on a read path; none when the seal withdrew no stop a step cites.
+ * @example
+ * listWithdrawnStopCitations(content, citable)
+ * // => [{ stepId: 'step-one', sequence: 2, reason: 'Saved learning step step-one: sequence 2 is a stop at src/redirect.ts:2 of a run whose test report could not confirm that exactly the cited test ran (…), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.' }]
+ */
+export function listWithdrawnStopCitations(
+  content: CitingContent,
+  citable: ReadonlyMap<number, CitableEvent>,
+): WithdrawnStopCitation[] {
+  return content.steps.flatMap((step) => {
+    const reference = step.reference
+    const event = reference && citable.get(reference.sequence)
+    // Only a step that cites a stop the seal attributes to no test is listed.
+    if (
+      reference?.type !== 'stop' ||
+      event?.type !== 'stop' ||
+      event.unattributed === undefined
+    )
+      return []
+    return [
+      {
+        stepId: step.id,
+        sequence: reference.sequence,
+        reason: unattributedStopRefusal(
+          neutralStepLead(step.id),
+          reference.sequence,
+          event,
+        ),
+      },
+    ]
+  })
 }
 
 /**

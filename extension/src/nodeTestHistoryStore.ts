@@ -57,7 +57,11 @@ import type {
   StepUnderstandingDecision,
   StepUnderstandingFile,
 } from './stepUnderstandingSchemas'
-import { saveStepLead } from './utils/assertNodeLearningCitations'
+import {
+  listWithdrawnStopCitations,
+  saveStepLead,
+  type WithdrawnStopCitation,
+} from './utils/assertNodeLearningCitations'
 import { atomicPrivateWrite } from './utils/atomicPrivateWrite'
 import { causeRootsFor } from './utils/causeRootsFor'
 import { cutHistoryReason } from './utils/cutHistoryReason'
@@ -1143,7 +1147,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     })
   }
 
-  /** Restores AI-authored explanations only when every referenced stop, output or result exists in the sealed journal.
+  /** Restores AI-authored explanations only when every referenced stop, output or result exists in the sealed journal; the read of a replay the Study workspace opens and of the server, extension and script histories' material resources, while a test history's resource reads {@link readLearningMaterialWithWithdrawals}.
    * @param studyId - The exact workspace-bound Node history to inspect.
    * @returns The saved learning material, or undefined before an agent explanation is saved.
    * @throws When the material is malformed, stale, foreign or refers to different recorded evidence.
@@ -1159,6 +1163,42 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       this.citableEventsOf(await this.read(studyId)),
     )
     return material
+  }
+
+  /**
+   * Reads a history's learning material for the agent's `learning-material` resource, the revision the next save sends as `expectedRevision`; called by {@link readResource} for a test history.
+   * Unlike {@link readLearningMaterial}, the replay's read, a step that cites a stop the seal attributed to no test after the step was saved (at a pause of a Bun test run whose report then refused the cited test, F3) does not refuse the read: the step is named, and the agent saves the material again at this revision without it.
+   * @param studyId - The history's study id.
+   * @returns `undefined` before the first save; otherwise the saved material, with `withdrawnCitations` ({@link listWithdrawnStopCitations}) only when a step cites such a stop: the material then counts as no learning, as its summary says.
+   * @throws The `INVALID_REFERENCE` refusal of a step that cites what the journal never held as cited, as {@link readLearningMaterial} throws it; when the material or the journal does not read or verify.
+   * @example await store.readLearningMaterialWithWithdrawals(studyId) // => { revision: 1, content: { … }, withdrawnCitations: [{ stepId: 'step-one', sequence: 2, reason: 'Saved learning step step-one: …' }] }
+   */
+  // Called by the resources on the service's test store, typed as the subclass NodeTestHistoryStore, which static analysis cannot trace to this class.
+  // fallow-ignore-next-line unused-class-member
+  async readLearningMaterialWithWithdrawals(
+    studyId: string,
+  ): Promise<
+    | (Types['Material'] & { withdrawnCitations?: WithdrawnStopCitation[] })
+    | undefined
+  > {
+    const material = await this.readLearningMaterialFile(studyId)
+    if (!material) return undefined
+    const history = await this.read(studyId)
+    // The material is checked against the events as the run recorded them, before its seal could withdraw a stop: any other mismatch still refuses the read.
+    this.descriptor.learningMaterial.assertCitations(
+      material.content,
+      this.citableEventsOf({
+        header: history.header,
+        entries: history.entries,
+      }),
+    )
+    const withdrawnCitations = listWithdrawnStopCitations(
+      material.content,
+      this.citableEventsOf(history),
+    )
+    return withdrawnCitations.length > 0
+      ? { ...material, withdrawnCitations }
+      : material
   }
 
   /**
