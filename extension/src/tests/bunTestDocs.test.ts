@@ -65,6 +65,23 @@ test("the README quotes every report refusal the node-test help lists for Bun's 
   assert.deepEqual(missing, [])
 })
 
+// Value: protects=the README tells a learner which Bun pauses count: a pause at a declared stop only while the cited test runs (from Bun's beforeEach to its afterEach), a hook's pause resumed unless the learner's own breakpoint or step made it too, the events that show it, the stop the test never reaches ending at its exit, and a timer a hook set or an unreadable window still counting; fails_when=the README still reads as if every pause at a declared stop were the test's (a learner then takes a beforeAll or afterAll hook's values for the test's), or drops the event names the run journals; why_new=Cycle 0156 /gstack-ship pass 1 (outside voice): the run now counts a Bun pause only inside the cited test's window; seam=none; no_claim=that the run behaves this way (the run's harness tests and the real-Bun tests show it)
+test('the README says a Bun pause at a declared stop counts only while the cited test runs, and names the events of the other pauses', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const section = bunTestSectionOf(readme)
+  const missing = [
+    "A pause at a declared stop counts only while the cited test runs: the bootstrap marks the test from Bun's `beforeEach` to its `afterEach`",
+    "so a pause there in a `beforeAll` or `afterAll` hook is not the test's observation. Codebook resumes such a pause (one that your own breakpoint or step made too stays yours), the run's events show `node-test.stop-outside-test`",
+    "ends the run at the test's exit, saying that the stop paused only outside the cited test.",
+    "a timer that a `beforeAll` hook set and that fires while the test runs still counts as the test's",
+    '`node-test.test-window-unconfirmed`',
+  ].filter((phrase) => !section.includes(phrase))
+  // Assert
+  assert.deepEqual(missing, [])
+})
+
 // Value: protects=the README's API paragraph names API 1.47 as the current API and says what it adds; fails_when=the API sentence still names the previous API as current or omits the bun-test adapter; no_claim=the value of API_VERSION (the API pins test it)
 test('the README names API 1.47 and its bun-test adapter as the newest additive change', async () => {
   // Arrange

@@ -8,6 +8,7 @@ import {
   BUN_TEST_HOLD_TOKEN_VARIABLE,
   bunTestHoldGlobalName,
   type BunTestHold,
+  type BunTestWindow,
 } from './runtimeSupport/bunTestHold'
 
 /** The environment variable that names the one process this bootstrap opened an inspector in; a child the test starts through `node:child_process` (a `fork()` too) inherits it and so recognises it is not that process. `Bun.spawn` or `Bun.spawnSync` without `env`, and a global `Worker`, get the environment Bun started with instead, which lacks it (Bun 1.4.5); none of them runs this bootstrap anyway, since `bun test` hands its `--preload` to no child and no Worker. It differs from the server bootstrap's, so neither bootstrap mistakes the other's process for its own. */
@@ -30,7 +31,49 @@ function takeHoldToken(): string | undefined {
 }
 
 /**
- * Holds the test file's tests in a preload `beforeAll` until the debugger releases them, and keeps the hold under the run's own global name ({@link bunTestHoldGlobalName}), not enumerable, so the test's code neither lists nor sets it.
+ * Keeps the cited test's window in a preload `beforeEach` and `afterEach`: open from the first, which also counts the test Bun entered, to the second, so the run can tell at a pause whether the cited test was running.
+ *
+ * Why it exists: a `beforeAll` or `afterAll` hook of the test file, or of a describe, can run a declared stop's line while Bun's report still shows that the cited test passed, and such a pause must not count as the test's observation. Bun runs the preload's `beforeEach` before the test file's own and its `afterEach` after the file's own (Bun 1.4.5), so the file's `beforeEach` and `afterEach` run inside the window and its `beforeAll` and `afterAll` outside it.
+ * When it runs: once, at preload, from {@link holdTestsUntilReleased}, after the hold's `beforeAll` was registered; the hooks then run around every test Bun runs.
+ *
+ * @param bunTest - The `bun:test` module, `undefined` outside Bun.
+ * @returns The window the hooks keep; `undefined` when Bun refused one of the hooks, so the run reads no window and keeps every pause at a declared stop as before.
+ * @example
+ * ```ts
+ * keepTestWindow(bunTest) // => { insideTest: false, testsEntered: 0 }; { insideTest: true, testsEntered: 1 } while the first test runs
+ * ```
+ */
+function keepTestWindow(
+  bunTest: object | undefined,
+): BunTestWindow | undefined {
+  const beforeEach: unknown =
+    bunTest === undefined ? undefined : Reflect.get(bunTest, 'beforeEach')
+  const afterEach: unknown =
+    bunTest === undefined ? undefined : Reflect.get(bunTest, 'afterEach')
+  if (typeof beforeEach !== 'function' || typeof afterEach !== 'function')
+    return undefined
+  const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
+  try {
+    Reflect.apply(beforeEach, bunTest, [
+      function enterTest(): void {
+        testWindow.insideTest = true
+        testWindow.testsEntered += 1
+      },
+    ])
+    Reflect.apply(afterEach, bunTest, [
+      function leaveTest(): void {
+        testWindow.insideTest = false
+      },
+    ])
+  } catch {
+    // A hook Bun refused leaves a window that could open without closing, so none is kept.
+    return undefined
+  }
+  return testWindow
+}
+
+/**
+ * Holds the test file's tests in a preload `beforeAll` until the debugger releases them, and keeps the hold under the run's own global name ({@link bunTestHoldGlobalName}), not enumerable, so the test's code neither lists nor sets it. The hold also keeps the cited test's window ({@link keepTestWindow}).
  *
  * Why it exists: Bun has no paused entry like Node's `--inspect-brk`, and a stop armed before Bun loads its file can silently never pause ("Breakpoint for given location already exists", Cycle 0156 probe). The hook runs once Bun has loaded the test file and the library code it imports, before its first test: the run arms the first declared stop then, and calls the hold's `release` through the debugger once the stop is verified.
  * When it runs: once, at preload, in the launched process, after the debugger attached. `bun test` exposes its hooks through `bun:test`, which is read with `process.getBuiltinModule` so the bundle imports no module Node lacks. Outside `bun test` nothing is held and no hold is installed: Node has no `bun:test`, and Bun's `bun run` has it but refuses its hooks.
@@ -70,6 +113,7 @@ function holdTestsUntilReleased(token: string): void {
     // Bun outside `bun test` refuses the hook ("Cannot use beforeAll() outside of the test runner.", Bun 1.4.5): no test runs there either, and a throw would end the program before it starts.
     return
   }
+  hold.testWindow = keepTestWindow(bunTest)
   // Installed only once the hook is, so a process that holds nothing has no hold for the run's release to find.
   Object.defineProperty(globalThis, bunTestHoldGlobalName(token), {
     value: hold,

@@ -10,10 +10,12 @@ import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
 import {
   bunTestHoldReachedExpression,
   bunTestHoldReleaseExpression,
+  bunTestWindowExpression,
 } from '../runtimeSupport/bunTestHold'
 import { Cdp } from '../runtimeSupport/cdp'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { bunTestWindowOf } from '../utils/bunTestWindowOf'
 import { isProcessGroupGone } from '../utils/isProcessGroupGone'
 import { launchNodeTest } from '../utils/launchNodeTest'
 import { planBunTestExecution } from '../utils/planBunTestExecution'
@@ -71,6 +73,24 @@ const HELPER_TEST_TEXT = [
   '    helper.unref()',
   "    expect(slugify('Hello Bun World', '-')).toBe('hello-bun-world')",
   '  })',
+  '})',
+  '',
+].join('\n')
+
+/** A fixture test file whose one test passes without calling the library, while the file's afterAll hook calls it once the test has run. */
+const AFTER_ALL_TEST_TEXT = [
+  "import { afterAll, describe, expect, test } from 'bun:test'",
+  '',
+  "import { slugify } from '../src/slug'",
+  '',
+  "describe('slug', () => {",
+  "  test('keeps an empty title empty', () => {",
+  "    expect(''.trim()).toBe('')",
+  '  })',
+  '})',
+  '',
+  'afterAll(() => {',
+  "  slugify('Clean Up After All', '+')",
   '})',
   '',
 ].join('\n')
@@ -221,7 +241,7 @@ async function valueOn(
   return answer.result.value
 }
 
-// protects=AC 3's live run of a bun:test test on a real Bun 1.4.5: the run's own plan, command and launch start `bun test` in the package's folder with Codebook's compiled test bootstrap, which announces its inspector, passes the ownership probe (pid, folder, process group) and holds the test until the debugger releases it; a stop armed during the hold pauses in the library code the test executes with the breakpoint's hit, two declared values read there, and the continued test's JUnit report reads passed; fails_when=the bootstrap is missing from dist, opens no inspector or does not hold, the hold cannot be released by the run's expression, a stop armed after the file loaded never pauses, the values differ, the process group survives, or the report is not read as passed; no_claim=js-debug's attach, source-map overrides and DAP breakpoints (the native check covers them), and the JUnit reader's own rules beyond this report
+// Value: protects=AC 3's live run of a bun:test test on a real Bun 1.4.5: the run's own plan, command and launch start `bun test` in the package's folder with Codebook's compiled test bootstrap, which announces its inspector, passes the ownership probe (pid, folder, process group) and holds the test until the debugger releases it; a stop armed during the hold pauses in the library code the test executes with the breakpoint's hit, the run's read of the cited test's window there answers that the test is running (one test entered), so the pause is still captured, two declared values read there, and the continued test's JUnit report reads passed; fails_when=the bootstrap is missing from dist, opens no inspector or does not hold, the hold cannot be released by the run's expression, a stop armed after the file loaded never pauses, the window reads closed or absent inside the test body (the run would then resume the cited test's own stop), the values differ, the process group survives, or the report is not read as passed; why_new=Cycle 0156 /gstack-ship pass 1 (outside voice): the bootstrap now keeps the cited test's window, and the stop in the test body must still read inside it; seam=none; no_claim=js-debug's attach, source-map overrides and DAP breakpoints (the native check covers them), and the JUnit reader's own rules beyond this report
 test(
   'a bun:test test held by the test bootstrap pauses at a stop armed in its library, reads two declared values and passes',
   { timeout: BUN_TEST_CASE_TIMEOUT_MS },
@@ -254,6 +274,9 @@ test(
       BUN_STEP_TIMEOUT_MS,
     )
     const frame = pause.callFrames[0]!
+    const testWindow = bunTestWindowOf(
+      await evaluate(inspector, bunTestWindowExpression(launch.holdToken)),
+    )
     const separator = await valueOn(inspector, frame, 'separator')
     const wordCount = await valueOn(inspector, frame, 'words.length')
     await inspector.request('Debugger.resume', {})
@@ -279,6 +302,7 @@ test(
     assert.deepEqual(pause.hitBreakpoints, [breakpoint.breakpointId])
     assert.equal(frame.functionName, 'slugify')
     assert.equal(frame.location.lineNumber, 5)
+    assert.deepEqual(testWindow, { insideTest: true, testsEntered: 1 })
     assert.equal(separator, '-')
     assert.equal(wordCount, 3)
     assert.deepEqual(
@@ -326,6 +350,67 @@ test(
       { exitCode: 1, signal: null },
     )
     assert.equal(verdict, 'failed')
+  },
+)
+
+// Value: protects=the test bootstrap's window on a real Bun 1.4.5, in the case behind the Cycle 0156 outside-voice finding: when only the test file's afterAll hook calls the library, after the cited test passed without reaching it, a stop armed during the hold pauses there with the hook's values, and the run's read of the cited test's window at that pause answers that no test is running (one test entered), so the run tells the hook's pause from the test's own although Bun's JUnit report confirms the one cited test passed; fails_when=the bootstrap keeps no window (the read answers null), never closes it after the test (the read answers inside at the hook), or Bun runs the file's afterAll before the preload's afterEach; why_new=no test let a hook reach a declared stop, so a hook's pause was captured as the cited test's observation; seam=none; no_claim=what the run does with the answer (the run's harness tests: it resumes the pause and ends naming why) and js-debug's channel for the read
+test(
+  'a stop that only the test file’s afterAll hook reaches pauses outside the cited test’s window, while Bun’s report reads the cited test passed',
+  { timeout: BUN_TEST_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { root, configuration } = await bunFixture(
+      t,
+      ['slug', 'keeps an empty title empty'],
+      6,
+      AFTER_ALL_TEST_TEXT,
+    )
+    const { owned, inspector, launch, pauses } = await startBunTest(
+      t,
+      root,
+      configuration,
+    )
+
+    // Act
+    await holdReached(inspector, launch.holdToken)
+    await inspector.request('Debugger.setBreakpointByUrl', {
+      url: join(root, 'src', 'slug.ts'),
+      lineNumber: 5,
+    })
+    await evaluate(inspector, bunTestHoldReleaseExpression(launch.holdToken))
+    const pause = await waitUntil(
+      () => pauses[0],
+      'the pause in the afterAll hook',
+      BUN_STEP_TIMEOUT_MS,
+    )
+    const separator = await valueOn(
+      inspector,
+      pause.callFrames[0]!,
+      'separator',
+    )
+    const testWindow = bunTestWindowOf(
+      await evaluate(inspector, bunTestWindowExpression(launch.holdToken)),
+    )
+    await inspector.request('Debugger.resume', {})
+    const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
+    const verdict = await verifyBunTestResult({
+      reportFile: launch.report.file,
+      workingFolder: launch.workingFolder,
+      testFile: launch.testFile,
+      citedFile: configuration.testFile,
+      testTitles: launch.testTitles,
+      output: result.output,
+    })
+
+    // Assert
+    assert.equal(separator, '+')
+    assert.deepEqual(testWindow, { insideTest: false, testsEntered: 1 })
+    assert.equal(pauses.length, 1)
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal },
+      { exitCode: 0, signal: null },
+    )
+    assert.equal(verdict, 'passed')
   },
 )
 

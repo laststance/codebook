@@ -9,6 +9,8 @@ import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
   ACTIVE_TIMEOUT_MS,
   BUN_TEST_LOAD_TIME_STOP_TEXT,
+  BUN_TEST_OUTSIDE_TEST_STOP_TEXT,
+  BUN_TEST_WINDOW_READ_TIMEOUT_MS,
   NODE_REPLAY_DEBUG_CAPTURE_TIMEOUT_MS,
   NODE_REPLAY_DEBUG_MAX_DEPTH,
   NODE_REPLAY_DEBUG_MAX_FRAMES,
@@ -34,6 +36,8 @@ import type { NodeTestRuntime } from './runtime'
 import {
   bunTestHoldReachedExpression,
   bunTestHoldReleaseExpression,
+  bunTestWindowExpression,
+  type BunTestWindow,
 } from './runtimeSupport/bunTestHold'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import { RESUME_COMMANDS } from './runtimeSupport/constants'
@@ -45,6 +49,7 @@ import { bindOwnedNodeTestDebugSession } from './utils/bindOwnedNodeTestDebugSes
 import { boundElsewhereRefusalText } from './utils/boundElsewhereRefusalText'
 import { bunTestAttachOptions } from './utils/bunTestAttachOptions'
 import { bunTestFolderChangedText } from './utils/bunTestFolderChangedText'
+import { bunTestWindowOf } from './utils/bunTestWindowOf'
 import { canonicalFsPath } from './utils/canonicalFsPath'
 import { captureReplayDebugSnapshot } from './utils/captureReplayDebugSnapshot'
 import { causeRootsFor } from './utils/causeRootsFor'
@@ -101,6 +106,13 @@ type NativePause = {
   hitBreakpointIds?: number[]
   /** A Bun run: the learner's enabled source breakpoints (none of the run's own) as the editor listed them when the pause arrived, so a pause that names no hit id is not taken for the declared stop where one of them could have made it, also after the learner removed it while the stack was read. */
   learnerBreakpoints?: LearnerBreakpointPlace[]
+}
+
+/** A pause at the declared stop's place, as {@link OwnedNodeTestRun.captureStop} captures it: the pause, its matched top frame and its stack. */
+type StopCandidate = {
+  stop: NativePause
+  frame: DebugProtocol.StackFrame
+  trace: DebugProtocol.StackTraceResponse['body']
 }
 
 export type NodeTestSourceStop = {
@@ -177,6 +189,8 @@ export class OwnedNodeTestRun {
   private acceptedStop?: NodeTestSourceStop
   /** The index of the last declared stop the test paused at as declared, set before its values are captured; {@link explainEarlyExit} explains no failure after it. */
   private reachedStopIndex?: number
+  /** The indexes of the declared stops a Bun test paused at outside the cited test ({@link stopInsideCitedTest}); {@link bunEarlyExitText} names that when the test then ends before the stop. */
+  private readonly stopsPausedOutsideTest = new Set<number>()
   /** The native pause event behind {@link acceptedStop}; a client resume or a different later pause revokes its continuation authority, while a same-frame stack refresh inherits it. */
   private acceptedPause?: NativePause
   private launch?: PreparedOwnedTestLaunch
@@ -794,18 +808,20 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Evaluates one expression in the test process through the bound session's CDP connection, as the ownership check does; used for the Bun test bootstrap's hold.
-   * @param expression - The expression ({@link bunTestHoldReachedExpression}, {@link bunTestHoldReleaseExpression}).
+   * Evaluates one expression in the test process through the bound session's CDP connection, as the ownership check does; used for the Bun test bootstrap's hold and the cited test's window.
+   * @param expression - The expression ({@link bunTestHoldReachedExpression}, {@link bunTestHoldReleaseExpression}, {@link bunTestWindowExpression}).
    * @param description - What is asked, named when the answer does not come in time.
    * @param signal - Ends the wait for the answer: the run's cancellation unless a caller stops reading earlier ({@link evaluateUnlessPaused}).
+   * @param timeoutMs - How long the answer may take: the active bound unless a caller names a shorter one ({@link BUN_TEST_WINDOW_READ_TIMEOUT_MS}).
    * @returns The value the expression evaluated to, or `undefined` when it threw.
-   * @throws When the signal aborts, or the answer does not come within the active bound.
+   * @throws When the signal aborts, or the answer does not come within the bound.
    * @example await this.evaluateInTest(bunTestHoldReachedExpression(token), 'the Bun test hold') // => true
    */
   private async evaluateInTest(
     expression: string,
     description: string,
     signal: AbortSignal = this.abort.signal,
+    timeoutMs = ACTIVE_TIMEOUT_MS,
   ): Promise<unknown> {
     const answer = await awaitResponse(
       this.bound!.cdp.request('Runtime.evaluate', {
@@ -814,7 +830,7 @@ export class OwnedNodeTestRun {
       }),
       description,
       signal,
-      ACTIVE_TIMEOUT_MS,
+      timeoutMs,
     )
     return answer.exceptionDetails ? undefined : answer.result.value
   }
@@ -1192,6 +1208,7 @@ export class OwnedNodeTestRun {
    *
    * A pause Codebook did not make, such as the learner's own breakpoint, is never resumed here. It is reported once as `node-test.learner-paused`,
    * and the time the test spends held there does not count against the stop budget. Called by {@link prepareOwned} and {@link advance}.
+   * A Bun pause at the stop's place counts only inside the cited test ({@link stopInsideCitedTest}); one outside it is not captured, and the stop is awaited on.
    * A required fact the debugger cannot read fails nothing: the stop is accepted with the facts that could be read and names the missing one among its debugger limitations, and the service refuses the continuation that reached it (Cycle 0052 task 5).
    *
    * @param index - Declared stop to capture.
@@ -1266,7 +1283,11 @@ export class OwnedNodeTestRun {
               elapsedMs: this.owned?.elapsedMs() ?? 0,
             })
             if (checkedFrame.status === 'matched')
-              return { stop: latest, frame: checkedFrame.frame, trace }
+              return this.stopInsideCitedTest(index, {
+                stop: latest,
+                frame: checkedFrame.frame,
+                trace,
+              })
             // The learner's own breakpoint may sit anywhere, even in the declared source; only the owned breakpoint pausing elsewhere means the stop moved. An id-less Bun pause away from the bound place cannot be the owned breakpoint, whose binding verified before the test ran on.
             const learnerBreakpoint =
               this.isPlaceJudgedPause(latest) ||
@@ -1284,12 +1305,7 @@ export class OwnedNodeTestRun {
             }
             this.recordLearnerPause(index, latest, trace.stackFrames[0])
           }
-          if (examination.checkedFrame.status === 'matched')
-            return {
-              stop: latest,
-              frame: examination.checkedFrame.frame,
-              trace: examination.trace,
-            }
+          // A pause seen before was not captured at its first look, the only look that captures: the learner holds it, or Codebook resumed it outside the cited test.
           held = true
           return undefined
         }
@@ -1421,6 +1437,115 @@ export class OwnedNodeTestRun {
     })
     this.revealOutput()
     return stop
+  }
+
+  /**
+   * Decides whether a pause at the declared stop's place is the cited test's observation, for {@link captureStop}: every Vitest pause there is; a Bun pause is only inside the cited test's window, which the test bootstrap keeps from Bun's `beforeEach` to its `afterEach` ({@link bunTestWindowExpression}).
+   *
+   * Why it exists: on Bun a `beforeAll` or `afterAll` hook of the test file, or of a describe, can run the declared line while Bun's report still shows that the cited test passed; captured there, the hook's values would be replayed as the test's (Cycle 0156 /gstack-ship pass 1, outside voice).
+   * A Bun pause outside the window is not captured and is journaled as `node-test.stop-outside-test`: Codebook resumes it when its own breakpoint alone can have made it ({@link isOwnedBreakpointPauseAlone}), and leaves one that a breakpoint or step of the learner made too to the learner, as `node-test.learner-paused`; {@link bunEarlyExitText} names it when the test then ends before the stop. A window that cannot be read keeps the pause as the stop, as before the window was kept ({@link readBunTestWindow}).
+   * Called by {@link captureStop} at the first look at each pause whose frame matched the stop, the only look that captures, so a pause it refuses is never captured later.
+   * @param index - The declared stop being awaited.
+   * @param candidate - The pause at the stop's place, with its matched frame and stack.
+   * @returns The candidate when the pause counts; `undefined` when it does not.
+   * @throws When the run is cancelled, or the continuation of a pause outside the test fails.
+   * @example await this.stopInsideCitedTest(0, candidate) // => undefined for a pause in an afterAll hook, which Codebook resumed
+   */
+  private async stopInsideCitedTest(
+    index: number,
+    candidate: StopCandidate,
+  ): Promise<StopCandidate | undefined> {
+    const launch = this.launch
+    // Vitest runs only the cited test once it listed it, so a pause at the stop's place is the test's.
+    if (launch?.runner !== 'bun-test') return candidate
+    const testWindow = await this.readBunTestWindow(index, launch.holdToken)
+    if (testWindow === undefined || testWindow.insideTest) return candidate
+    this.stopsPausedOutsideTest.add(index)
+    const resumed = this.isOwnedBreakpointPauseAlone(
+      candidate.stop,
+      launch.stops[index]!,
+    )
+    this.record('node-test.stop-outside-test', {
+      index,
+      testsEntered: testWindow.testsEntered,
+      resumed,
+    })
+    // A pause a breakpoint or step of the learner made too stays theirs to continue.
+    if (!resumed) {
+      this.recordLearnerPause(index, candidate.stop, candidate.frame)
+      return undefined
+    }
+    await awaitResponse(
+      this.bound!.session.customRequest('continue', {
+        threadId: candidate.stop.threadId,
+      }),
+      'the continuation of a pause outside the cited test',
+      this.abort.signal,
+    )
+    return undefined
+  }
+
+  /**
+   * Reads the cited test's window at a Bun test's pause: one read of the test bootstrap's window ({@link bunTestWindowExpression}) through the bound session's CDP connection, as the hold is read, within {@link BUN_TEST_WINDOW_READ_TIMEOUT_MS}; a window it cannot read is journaled as `node-test.test-window-unconfirmed` with why.
+   * Called by {@link stopInsideCitedTest} for each Bun pause at a declared stop's place.
+   * @param index - The declared stop being awaited.
+   * @param holdToken - The run's hold token.
+   * @returns The window ({@link bunTestWindowOf}); `undefined` when the read got no answer in time, failed, or was answered with no window.
+   * @throws When the run is cancelled.
+   * @example await this.readBunTestWindow(0, launch.holdToken) // => { insideTest: false, testsEntered: 1 } at a pause in an afterAll hook
+   */
+  private async readBunTestWindow(
+    index: number,
+    holdToken: string,
+  ): Promise<BunTestWindow | undefined> {
+    let answer: unknown
+    try {
+      answer = await this.evaluateInTest(
+        bunTestWindowExpression(holdToken),
+        "the cited test's window",
+        this.abort.signal,
+        BUN_TEST_WINDOW_READ_TIMEOUT_MS,
+      )
+    } catch (error) {
+      // A cancelled run ends here; any other failure leaves the window unconfirmed.
+      this.abort.signal.throwIfAborted()
+      this.record('node-test.test-window-unconfirmed', {
+        index,
+        reason: thrownMessage(error),
+      })
+      return undefined
+    }
+    const testWindow = bunTestWindowOf(answer)
+    if (testWindow === undefined)
+      this.record('node-test.test-window-unconfirmed', {
+        index,
+        reason: 'The test bootstrap answered no test window.',
+      })
+    return testWindow
+  }
+
+  /**
+   * Tells whether the run's own breakpoint alone can have made a pause at the declared stop's place, so Codebook may resume it: a `breakpoint` pause that names only the owned breakpoint's id, or names none (a Bun module's pause, Cycle 0152 N0) while no breakpoint of the learner lay on the declared line when it arrived.
+   * Called by {@link stopInsideCitedTest} for a Bun pause outside the cited test; a pause it refuses stays the learner's (fail closed).
+   * @param pause - The pause, with the learner's breakpoints as they stood when it arrived.
+   * @param selected - The declared stop: its file and line.
+   * @returns `true` when no breakpoint or step of the learner can have made the pause.
+   * @example this.isOwnedBreakpointPauseAlone({ reason: 'breakpoint', hitBreakpointIds: [7, 12], … }, stop) // => false while 12 is the learner's
+   */
+  private isOwnedBreakpointPauseAlone(
+    pause: NativePause,
+    selected: { file: string; source: { line: number } },
+  ): boolean {
+    if (pause.reason !== 'breakpoint') return false
+    const hitIds = pause.hitBreakpointIds ?? []
+    // An id-less pause is the owned breakpoint's alone only while no breakpoint of the learner lay on the line.
+    if (hitIds.length === 0)
+      return !(pause.learnerBreakpoints ?? []).some(
+        (place) =>
+          place.file === resolve(selected.file) &&
+          place.line === selected.source.line,
+      )
+    return hitIds.every((id) => id === this.ownedBreakpointId)
   }
 
   /**
@@ -1653,7 +1778,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Words why a Bun test ended before a declared stop, from Bun's own report of the run: the report's problem when it shows that the title pattern ran no test or more than one (or Bun wrote none), else, the report having shown exactly the cited test, when the stop is reached, with why a line that runs while a file loads never is on Bun.
+   * Words why a Bun test ended before a declared stop, from Bun's own report of the run: the report's problem when it shows that the title pattern ran no test or more than one (or Bun wrote none), else, the report having shown exactly the cited test, when the stop is reached, with why on Bun: the stop paused only outside the cited test when it did ({@link BUN_TEST_OUTSIDE_TEST_STOP_TEXT}), else a line that runs while a file loads is never reached ({@link BUN_TEST_LOAD_TIME_STOP_TEXT}).
    * Called by {@link explainEarlyExit} once the process exited, before the release removes the report; a release that a stop begins meanwhile waits for this read ({@link readingEarlyExitReport}) before it removes the report.
    * @param exit - How the process ended.
    * @param stopNumber - The one-based number of the declared stop the test did not reach.
@@ -1676,8 +1801,8 @@ export class OwnedNodeTestRun {
     // A report that shows the cited test did not run alone names the cause before anything else.
     if (reportProblem !== undefined)
       return `${earlyExitSentence(exit, stopNumber)} ${reportProblem} Its output is in the Codebook test output; see codebook://help/node-test.`
-    // The report confirmed that exactly the cited test ran, so Bun skipped nothing: only the stop's line can be the cause.
-    return `${earlyExitSentence(exit, stopNumber)} ${stopReachClause(stopNumber)}; its output is in the Codebook test output. ${BUN_TEST_LOAD_TIME_STOP_TEXT} See codebook://help/node-test.`
+    // The report confirmed that exactly the cited test ran, so Bun skipped nothing: only the stop's line can be the cause, which ran outside the cited test when the stop paused only there.
+    return `${earlyExitSentence(exit, stopNumber)} ${stopReachClause(stopNumber)}; its output is in the Codebook test output. ${this.stopsPausedOutsideTest.has(stopNumber - 1) ? BUN_TEST_OUTSIDE_TEST_STOP_TEXT : BUN_TEST_LOAD_TIME_STOP_TEXT} See codebook://help/node-test.`
   }
 
   private owner(session: vscode.DebugSession): boolean {
