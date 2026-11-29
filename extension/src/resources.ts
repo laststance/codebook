@@ -22,6 +22,7 @@ import {
   SOURCE_LIMIT_BYTES,
   NODE_TEST_MINIMUM_VITEST_MAJOR,
   NODE_TEST_OUTPUT_DRAIN_MS,
+  NODE_TEST_GROUP_RELEASE_MS,
   CHROME_EXTENSION_PROFILE,
   NODE_SCRIPT_PROFILE,
   NODE_SERVER_PROFILE,
@@ -370,7 +371,7 @@ export async function readResource(
       limits: {
         stops: 8,
         runTimeoutMs: REPOSITORY_RUN_TIMEOUT_MS,
-        output: `Bounded by the owned Node process adapter. The result is read when the test process exits, also while a process the test started still holds its output open: what is left of the test's process group is then ended ${NODE_TEST_OUTPUT_DRAIN_MS / MILLISECONDS_PER_SECOND} seconds after the exit, as a stop ends it, and output still arriving ${NODE_TEST_OUTPUT_DRAIN_MS / MILLISECONDS_PER_SECOND} seconds later is not recorded.`,
+        output: `Bounded by the owned Node process adapter. The result is read when the test process exits, also while a process the test started still holds its output open: what is left of the test's process group is then ended ${NODE_TEST_OUTPUT_DRAIN_MS / MILLISECONDS_PER_SECOND} seconds after the exit, as a stop ends it (SIGTERM, then SIGKILL to a process still running ${NODE_TEST_GROUP_RELEASE_MS / MILLISECONDS_PER_SECOND} seconds later), and output still arriving ${NODE_TEST_OUTPUT_DRAIN_MS / MILLISECONDS_PER_SECOND} seconds later is not recorded; a process that even SIGKILL does not end fails the result, and the run's error names the process group. Once the test process has exited, Codebook signals the group, then and at a stop, only while no other process holds the test process's id, so another job that got that id is never signalled.`,
         vitest: `node-test runs a test the way its package's own vitest command would: in its Vitest root, the nearest folder above the test that holds a Vitest or Vite config (the repository root when none does), with that config and the Vitest ${NODE_TEST_MINIMUM_VITEST_MAJOR} or later Node resolves from there (the package's own or one hoisted to an ancestor inside the repository), unless the repository root's config already selects the test exactly once, which keeps the run at the root as before. The run manifest names it as vitestRoot with vitestRootReason, rootClaim, vitestConfigFiles and skippedConfigFiles. The run uses Codebook's fixed environment (CI=true, NODE_ENV=test), not the variables or options of the package's test script. The test runs in whatever environment that config sets (jsdom or happy-dom included) in Vitest's Node mode (browser mode is not supported): Codebook passes no --environment, so the environment changes only through that config or the test file's own // @vitest-environment comment. Verified on macOS: jsdom with Vitest 5 in VS Code Copilot Chat and Cursor Agent, jsdom with Vitest 4 and happy-dom with Vitest 5 in VS Code Copilot Chat; other combinations are not verified.`,
       },
       // A test of Bun's test runner (adapter "bun-test", API 1.47) runs, pauses and reports otherwise than the Vitest test the rest of this help describes.

@@ -18,6 +18,7 @@ import {
   type NodeTestOutputEvent,
 } from '../utils/launchNodeTest'
 import { signalProcessGroup } from '../utils/signalProcessGroup'
+import { systemErrorCode } from '../utils/systemErrorCode'
 import { verifyNodeTestInspectorOwnership } from '../utils/verifyNodeTestInspectorOwnership'
 
 import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
@@ -61,6 +62,83 @@ async function launchTestWithStderrHoldingHelper(t: TestContext) {
       signalProcessGroup(owned.processGroup!, 'SIGKILL')
   })
   return owned
+}
+
+/** A stand-in test command that starts a helper sharing its stderr pipe, waits until the helper handles SIGTERM by carrying on (as a server that ignores it would), prints its summary and ends with code 0: the helper keeps running in the test's process group after SIGTERM. */
+const RUNNER_WITH_SIGTERM_IGNORING_HELPER = [
+  "const { spawn } = require('node:child_process')",
+  "const helper = spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); process.stdout.write('ready')\"], { stdio: ['ignore', 'pipe', 'inherit'] })",
+  "helper.stdout.once('data', () => {",
+  '  helper.stdout.destroy()',
+  '  helper.unref()',
+  "  process.stdout.write('1 test passed\\n')",
+  '})',
+  '',
+].join('\n')
+
+/** A stand-in test command that starts a detached helper (a process group and session of its own) sharing its stderr pipe and leaves it running, prints the helper's id and ends with code 0: once it exits, no member of the test's process group is left while the helper still holds the pipe. */
+const RUNNER_WITH_DETACHED_STDERR_HOLDING_HELPER = [
+  "const { spawn } = require('node:child_process')",
+  "const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: ['ignore', 'ignore', 'inherit'] })",
+  'helper.unref()',
+  "process.stdout.write('helper ' + helper.pid + '\\n')",
+  '',
+].join('\n')
+
+/**
+ * Launches a stand-in test command as an owned test, as the Vitest route launches its command; the folder is removed, and a process group the test's own release left behind is ended, after the test.
+ * @param t - The test.
+ * @param runnerText - The stand-in command's program text.
+ * @returns The owned test.
+ */
+async function launchStandInTest(t: TestContext, runnerText: string) {
+  const workspace = await mkdtemp(join(tmpdir(), 'codebook-node-test-group-'))
+  t.after(() => removeTestFolder(workspace))
+  const program = join(workspace, 'runner.cjs')
+  await writeFile(program, runnerText)
+  const launch = {
+    vitestRoot: workspace,
+    execution: ROOT_MODE_EXECUTION,
+    program,
+    args: ['run', 'src/test.test.ts', '--inspect-brk'],
+  }
+  const owned = await launchNodeTest(launch, process.execPath, () => undefined)
+  // A helper in the test's group that a failing launcher left running is ended here, once the test's own seam is restored.
+  t.after(() => {
+    if (!isProcessGroupGone(owned.processGroup!))
+      signalProcessGroup(owned.processGroup!, 'SIGKILL')
+  })
+  return owned
+}
+
+/**
+ * Answers for an exited test's leader id as the system would once the test's own process group ended and another job got that id and leads a group of it: a probe of the process or of the group of that id succeeds, and a signal sent to that group is recorded instead of sent. While anything of the test still holds the id, and for every other id, the real process.kill answers.
+ * @param t - The test, whose mock the seam is.
+ * @param processGroup - The test's process group id: its leader's pid.
+ * @returns The signals that were sent to the other job's group, and the seam's restore, which the test runs before its cleanups signal anything.
+ */
+function answerAsAnotherJobOfLeaderId(t: TestContext, processGroup: number) {
+  const kill = process.kill.bind(process)
+  const signalled: string[] = []
+  const killMock = t.mock.method(
+    process,
+    'kill',
+    (pid: number, signal?: string | number): true => {
+      try {
+        return kill(pid, signal)
+      } catch (error) {
+        // Only the test's own id is taken by the other job, and only once nothing of the test holds it.
+        if (
+          Math.abs(pid) !== processGroup ||
+          systemErrorCode(error) !== 'ESRCH'
+        )
+          throw error
+        if (pid < 0 && signal !== 0) signalled.push(String(signal))
+        return true
+      }
+    },
+  )
+  return { signalled, restore: (): void => killMock.mock.restore() }
 }
 
 test('an owned Node test announces its own loopback debugger and releases the paused process', async () => {
@@ -893,4 +971,110 @@ test('an owned test that exits while a helper it started holds its stderr open g
     output: '1 test passed\n',
   })
   assert.equal(isProcessGroupGone(owned.processGroup!), true)
+})
+
+// Value: protects=a completed test leaves no helper of its process group running: a helper that handles SIGTERM by carrying on while it holds the exited test's stderr is ended with SIGKILL before the result comes, so it holds no port and changes no test state until a later stop; fails_when=the output drain sends SIGTERM and returns the result without confirming that the group ended, so the helper still runs when the result comes; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice 6): the pass 1 helper ended at SIGTERM; seam=a Node stand-in for the test command; no_claim=a helper that leaves the test's process group, a helper that does not hold the test's output (the drain signals nothing then and the release ends it), Bun's own children (launchNodeTestBun tests)
+test('a helper that ignores SIGTERM while it holds an exited test’s stderr open is ended with SIGKILL before the test’s result comes', async (t) => {
+  // Arrange
+  const owned = await launchStandInTest(t, RUNNER_WITH_SIGTERM_IGNORING_HELPER)
+
+  // Act
+  const result = await owned.result(AbortSignal.timeout(PROMPT_EXIT_BUDGET_MS))
+  const groupGoneAtResult = isProcessGroupGone(owned.processGroup!)
+  await owned.close()
+
+  // Assert
+  assert.deepEqual(result, {
+    exitCode: 0,
+    signal: null,
+    output: '1 test passed\n',
+  })
+  assert.equal(groupGoneAtResult, true)
+})
+
+// Value: protects=an unrelated job that got an exited test's process id after the test's own process group ended (its detached helper still holding the test's stderr) is never signalled by the output drain, and the test still gives its result; fails_when=the drain asks only whether some group has that id, then sends that group SIGTERM; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice 5): no test gave the exited leader's id to another job; seam=process.kill answering for the leader's id, once nothing of the test holds it, as another job's process and group would; no_claim=a real reuse of the id by the system, a group of that id whose own leader already ended (no process then holds the id), a helper the test left in its own group (the test above)
+test('the output drain of an exited test signals no job that got the test’s process id after the test’s own process group ended', async (t) => {
+  // Arrange
+  const owned = await launchStandInTest(
+    t,
+    RUNNER_WITH_DETACHED_STDERR_HOLDING_HELPER,
+  )
+  // The detached helper is a group of its own; it is ended after the test by its id.
+  t.after(() => {
+    const helperPid = Number(/^helper (\d+)$/m.exec(owned.output())?.[1])
+    if (helperPid > 1 && !isProcessGroupGone(helperPid))
+      signalProcessGroup(helperPid, 'SIGKILL')
+  })
+  const otherJob = answerAsAnotherJobOfLeaderId(t, owned.processGroup!)
+  try {
+    // Act
+    const result = await owned.result(
+      AbortSignal.timeout(PROMPT_EXIT_BUDGET_MS),
+    )
+    const signalledByDrain = [...otherJob.signalled]
+
+    // Assert
+    assert.deepEqual(signalledByDrain, [])
+    assert.equal(result.exitCode, 0)
+    assert.match(result.output, /^helper \d+\n$/)
+  } finally {
+    otherJob.restore()
+  }
+})
+
+// Value: protects=the stop of a test that exited earlier never signals a job that got the test's process id once the test's process group ended, and the release completes; fails_when=the release sends SIGTERM to whatever group has the id, waits for that group to end and sends it SIGKILL, ending the unrelated job and failing the release; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice 5): every release test closed a group whose id nothing else held; seam=process.kill answering for the leader's id, once nothing of the test holds it, as another job's process and group would; no_claim=a real reuse of the id by the system, a group of that id whose own leader already ended (no process then holds the id)
+test('the release of an exited test signals no job that got the test’s process id after the test’s own process group ended, and completes', async (t) => {
+  // Arrange
+  const owned = await launchStandInTest(
+    t,
+    "process.stdout.write('1 test passed\\n')\n",
+  )
+  await owned.result(AbortSignal.timeout(PROMPT_EXIT_BUDGET_MS))
+  const otherJob = answerAsAnotherJobOfLeaderId(t, owned.processGroup!)
+  try {
+    // Act
+    const release = await owned.close().then(
+      () => 'released',
+      (error: Error) => error.message,
+    )
+
+    // Assert
+    assert.equal(release, 'released')
+    assert.deepEqual(otherJob.signalled, [])
+  } finally {
+    otherJob.restore()
+  }
+})
+
+// Value: protects=a result never claims that what is left of the test's process group ended while a process the test started outlived the drain's SIGTERM and SIGKILL: the result fails naming the group, so the run reports the process that may still hold a port instead of a clean result; fails_when=the drain returns the result after its signals without confirming that the group ended; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice 6): no test had a member that SIGKILL did not end; seam=process.kill taking SIGKILL to the test's group without effect, as for a process in an uninterruptible wait; no_claim=a real process that SIGKILL cannot end, the release's own refusal of such a group (close), the run error's wording (service tests)
+test('a test’s result fails naming its process group when a process the test started outlives the output drain’s SIGTERM and SIGKILL', async (t) => {
+  // Arrange
+  const owned = await launchStandInTest(t, RUNNER_WITH_SIGTERM_IGNORING_HELPER)
+  const kill = process.kill.bind(process)
+  const killMock = t.mock.method(
+    process,
+    'kill',
+    (pid: number, signal?: string | number): true => {
+      // A member that SIGKILL cannot end: SIGKILL sent to the test's group is taken without effect.
+      if (pid === -owned.processGroup! && signal === 'SIGKILL') return true
+      return kill(pid, signal)
+    },
+  )
+  try {
+    // Act
+    const outcome = await owned
+      .result(AbortSignal.timeout(PROMPT_EXIT_BUDGET_MS))
+      .then(
+        () => 'a result',
+        (error: Error) => error.message,
+      )
+
+    // Assert
+    assert.equal(
+      outcome,
+      `The test process exited, but Codebook could not confirm that its process group ${owned.processGroup} ended after SIGTERM and SIGKILL, so a process the test started may still run, and the test's result is not reported. Once that process has ended, codebook_stop releases the run.`,
+    )
+  } finally {
+    killMock.mock.restore()
+  }
 })
