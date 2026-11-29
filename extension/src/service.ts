@@ -25,6 +25,7 @@ import {
   REPOSITORY_SOURCE_LIMIT_BYTES,
   ACTIVE_TIMEOUT_MS,
   API_VERSION,
+  BUN_TEST_API,
   CHROME_EXTENSION_FAILED_STATE_CODES,
   CHROME_EXTENSION_PROFILE,
   CHROME_EXTENSION_EXPLAIN_REDIRECT,
@@ -44,6 +45,7 @@ import {
   NODE_SERVER_STATE_CHANGING_METHODS,
   NODE_TEST_MINIMUM_EXTENSION_VERSION,
   NODE_TEST_PROFILE,
+  NODE_TEST_READINESS_NOTE,
   RECORDING_REASON_LIMIT_CHARS,
   OPERATIONS_CONFIG_VERSION,
   REPOSITORY_BROWSER_ACTION,
@@ -95,7 +97,10 @@ import {
 import type { NodeServerHistoryRecorder } from './nodeServerHistoryRecorder'
 import { nodeServerLearningMaterialContentSchema } from './nodeServerLearningSchemas'
 import { describeNodeServerProfile } from './nodeServerProfile'
-import type { NodeTestConfiguration } from './nodeTestConfigSchemas'
+import {
+  nodeTestConfigSchema,
+  type NodeTestConfiguration,
+} from './nodeTestConfigSchemas'
 import { nodeTestLearningMaterialContentSchema } from './nodeTestHistorySchemas'
 import type { NodeTestLearningMaterialContent } from './nodeTestHistorySchemas'
 import type { NodeTestHistoryStore } from './nodeTestHistoryStore'
@@ -167,6 +172,7 @@ import { canonicalDefinition } from './utils/canonicalDefinition'
 import { canonicalPackageRootOfConfiguration } from './utils/canonicalPackageRootOfConfiguration'
 import { causeRootsFor } from './utils/causeRootsFor'
 import { configuredStops } from './utils/configuredStops'
+import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
 import { createChromeExtensionJournal } from './utils/createChromeExtensionJournal'
 import { createNodeServerJournal } from './utils/createNodeServerJournal'
 import { cutCauseForDisplay } from './utils/cutCauseForDisplay'
@@ -1259,9 +1265,40 @@ export class StudyService {
     return { savedSession }
   }
 
+  /**
+   * Builds the `bunTest` and `readiness` members of the node-test profile's prerequisites for {@link StudyService.status}: what the environment's Bun check found ({@link StudyEnvironment.bunTestReadiness}), each sentence sanitized as the other prerequisites are, and the sentence that says which runner `ready` answers for.
+   * Called once per status answer, beside the environment's prerequisites, so the Bun probe runs in parallel with the other checks.
+   * @returns
+   * - `{ bunTest, readiness }` when the environment checks Bun; a check that fails reads as not ready with its sanitized cause
+   * - `{}` for an environment without the check, which then reports no `bunTest`
+   * @example await this.bunTestReadinessField() // => { bunTest: { ready: true, missing: [], version: '1.4.5' }, readiness: 'ready and missing answer for adapter "vitest-node" …' }
+   */
+  private async bunTestReadinessField(): Promise<{
+    bunTest?: BunTestReadiness
+    readiness?: string
+  }> {
+    if (!this.environment.bunTestReadiness) return {}
+    const bunTest = await this.environment
+      .bunTestReadiness()
+      .catch((error: unknown): BunTestReadiness => ({
+        ready: false,
+        missing: [this.sanitizedCause(error)],
+      }))
+    return {
+      // Every sentence reaches the agent sanitized, as the profile's own missing entries do (F257).
+      bunTest: {
+        ...bunTest,
+        missing: bunTest.missing.map((sentence) =>
+          this.sanitizedCause(sentence),
+        ),
+      },
+      readiness: NODE_TEST_READINESS_NOTE,
+    }
+  }
+
   /** Describes actual capabilities before an agent chooses an operation; called by discovery. @example await service.status() */
   async status() {
-    const [reportedPrerequisites, repository] = await Promise.all([
+    const [reportedPrerequisites, repository, bunFields] = await Promise.all([
       // Status alone discovers the Next apps below the root (AC 4); a start judges its own package.
       this.environment
         .prerequisites({ discoverPackages: true })
@@ -1278,6 +1315,8 @@ export class StudyService {
             ready: false,
             reason: 'Repository storage is unavailable.',
           }),
+      // The bun-test adapter's Bun is looked for beside the other checks, never after them.
+      this.bunTestReadinessField(),
     ])
     // A missing prerequisite can quote a file error that names the repository or the home directory: every sentence reaches the agent sanitized (F257).
     const prerequisites = this.sanitizedPrerequisites(reportedPrerequisites)
@@ -1345,13 +1384,14 @@ export class StudyService {
         {
           id: NODE_TEST_PROFILE,
           title: 'Repository Node test',
-          description:
-            'Run one cited repository Vitest test with ordered native Node source stops.',
+          description: `Run one cited repository test (Vitest on Node, or Bun's test runner from API ${BUN_TEST_API}) with ordered native source stops.`,
           requiresConfiguration: true,
           configurationVersions: [1],
           minimumExtensionVersion: NODE_TEST_MINIMUM_EXTENSION_VERSION,
           helpUri: 'codebook://help/node-test',
           adapter: 'vitest-node',
+          // Every runner a configuration may name, read from its schema; `adapter` stays the Vitest default for older readers.
+          adapters: [...nodeTestConfigSchema.shape.adapter.options],
           actions: [],
           items: [],
           expectations: [],
@@ -1368,7 +1408,8 @@ export class StudyService {
             inspections: REPOSITORY_INSPECTION_LIMIT,
             sourceBytes: { typescript: REPOSITORY_SOURCE_LIMIT_BYTES },
           },
-          prerequisites: nodeTestAdapter,
+          // The bun-test adapter's Bun sits beside the Vitest search; `ready` keeps its Vitest meaning.
+          prerequisites: { ...nodeTestAdapter, ...bunFields },
           recording: {
             available: true,
             reason:

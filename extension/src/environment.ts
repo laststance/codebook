@@ -56,6 +56,7 @@ import { causeRootsFor } from './utils/causeRootsFor'
 import { checkNodeTestFiles } from './utils/checkNodeTestFiles'
 import { chromeExtensionPrerequisiteGaps } from './utils/chromeExtensionPrerequisiteGaps'
 import { composeAdapterReadiness } from './utils/composeAdapterReadiness'
+import { createBunTestReadinessCheck } from './utils/createBunTestReadinessCheck'
 import { createChromeExecutableLookup } from './utils/createChromeExecutableLookup'
 import { createLearnerSecretAsker } from './utils/createLearnerSecretAsker'
 import { createMemoryOrphanStore } from './utils/createMemoryOrphanStore'
@@ -81,6 +82,7 @@ import {
 import { readRepositoryAdapterReadiness } from './utils/readRepositoryAdapterReadiness'
 import { readStatusAdapterReadiness } from './utils/readStatusAdapterReadiness'
 import { readWxtProjectStatus } from './utils/readWxtProjectStatus'
+import { runBunProgram } from './utils/resolveBunRuntime'
 import {
   resolveExternalNode,
   resolveExternalNodeExecutable,
@@ -253,6 +255,10 @@ export async function createEnvironment(
   })
   // One lookup for the window's life: it remembers the last PATH search between prerequisite checks.
   const lookUpChromeExecutable = createChromeExecutableLookup()
+  // One Bun check for the window's life: it remembers a usable Bun between status calls and runs one probe at a time.
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: runBunProgram,
+  })
   const configuredNodeExecutable = () =>
     resolveExternalNodeExecutable(
       vscode.workspace
@@ -721,6 +727,8 @@ export async function createEnvironment(
       const { nodeMissing } = await resolveNodePrerequisites()
       return { ready: nodeMissing.length === 0, missing: nodeMissing }
     },
+    // Bun is looked for where a `loader: "bun"` start looks (findBunRuntime): the extension host's own PATH, then the learner's home.
+    bunTestReadiness: () => checkBunTest(process.env.PATH, homedir()),
     async checkNodeTestFiles(
       configuration: NodeTestConfiguration,
       citedSources: ConfiguredDescriptor['sources'],

@@ -9,11 +9,11 @@ import {
 } from '../constants'
 
 import { listFolderTreeWithoutFollowing } from './listFolderTreeWithoutFollowing'
+import { readFileStamp } from './readFileStamp'
 
-/** Names one file by inode number, modification time in nanoseconds and size, all read exactly (a number would round an inode number above 2^53, which a file id on NTFS can be); `-` when it is missing. */
+/** Names one file by inode number, modification time in nanoseconds and size ({@link readFileStamp}), read through this module's own `stat` (which its tests replace with one of file ids above 2^53); `-` when it is missing. */
 async function fileStamp(path: string): Promise<string> {
-  const fileStat = await stat(path, { bigint: true }).catch(() => undefined)
-  return fileStat ? `${fileStat.ino}:${fileStat.mtimeNs}:${fileStat.size}` : '-'
+  return (await readFileStamp(path, stat)) ?? '-'
 }
 
 /** Counts the output folder and its subfolders and names the latest modification time among them; creating, removing or renaming a file changes its folder's time. `0:0` while the folder cannot be listed, and for a path that holds a link or a file instead of a folder of its own, which is never listed through ({@link listFolderTreeWithoutFollowing}). */

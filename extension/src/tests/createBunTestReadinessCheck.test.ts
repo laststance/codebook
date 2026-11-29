@@ -1,0 +1,317 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { createBunTestReadinessCheck } from '../utils/createBunTestReadinessCheck'
+import type { RunBunProgram } from '../utils/resolveBunRuntime'
+
+import { removeTestFolder } from './utils/removeTestFolder'
+
+/** An error as `spawn` raises it when no such program exists. */
+function missingProgram(): Error {
+  return Object.assign(new Error('spawn bun ENOENT'), { code: 'ENOENT' })
+}
+
+/** The identity line a Bun prints for the lookup's script. */
+function identity(version: string, executable: string): string {
+  return `${JSON.stringify({ version, executable })}\n`
+}
+
+/** A program reader that answers per program and records every program it was asked to run. */
+function scriptedPrograms(answers: Record<string, () => Promise<string>>) {
+  const asked: string[] = []
+  const runProgram: RunBunProgram = async (program) => {
+    asked.push(program)
+    const answer = answers[program]
+    if (!answer) throw missingProgram()
+    return answer()
+  }
+  return { asked, runProgram }
+}
+
+/** Resolves with what the promise answers, or with 'hung' when it has not answered within the bound; the bound's timer is cleared either way. */
+async function withinBound<Value>(
+  promise: Promise<Value>,
+  boundMs: number,
+): Promise<Value | 'hung'> {
+  let timer: NodeJS.Timeout | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<'hung'>((resolve) => {
+        timer = setTimeout(() => resolve('hung'), boundMs)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// protects=codebook_status telling the agent that a run with adapter bun-test can find its Bun here, with the release it found; fails_when=a Bun 1.4.5 on the editor's PATH reads not ready, its release is dropped, or a sentence is left in missing; no_claim=a real Bun installation, or that a bun-test run starts (the run path's own tests)
+test('a Bun 1.4.5 on the editor PATH makes the bun-test readiness ready with its release', async () => {
+  // Arrange
+  const programs = scriptedPrograms({
+    bun: async () => identity('1.4.5', '/opt/homebrew/bin/bun'),
+  })
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+  })
+
+  // Act
+  const readiness = await checkBunTest('/opt/homebrew/bin', '/Users/learner')
+
+  // Assert
+  assert.deepEqual(readiness, { ready: true, missing: [], version: '1.4.5' })
+  assert.deepEqual(programs.asked, ['bun'])
+})
+
+// protects=a learner without Bun is named as such before any bun-test start, with where Codebook looked and how to install it; fails_when=no Bun reads ready, or missing names neither Bun nor its minimum release nor the places looked in; no_claim=the installer itself, or a Bun installed outside those two places
+test('no Bun on the PATH or in ~/.bun/bin makes the bun-test readiness name Bun, where it looked and how to install it', async () => {
+  // Arrange
+  const programs = scriptedPrograms({})
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+  })
+
+  // Act
+  const readiness = await checkBunTest('/usr/bin', '/Users/learner')
+
+  // Assert
+  assert.deepEqual(readiness, {
+    ready: false,
+    missing: [
+      `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and no bun was found (the first bun on the editor's PATH, then ~/.bun/bin/bun). Ask the learner to install Bun 1.4.4 or later (https://bun.sh) so that \`bun\` is on the editor's PATH or in ~/.bun/bin and to reload the editor window, then call codebook_status again.`,
+    ],
+  })
+  assert.deepEqual(programs.asked, ['bun', '/Users/learner/.bun/bin/bun'])
+})
+
+// protects=a learner whose Bun is older than the minimum is told which release was found and how to update it; fails_when=Bun 1.4.3 reads ready, or missing and version leave out the release found; no_claim=how real old Bun releases behave
+test('a Bun older than 1.4.4 makes the bun-test readiness not ready, naming the release found', async () => {
+  // Arrange
+  const programs = scriptedPrograms({
+    bun: async () => identity('1.4.3', '/usr/local/bin/bun'),
+  })
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+  })
+
+  // Act
+  const readiness = await checkBunTest('/usr/local/bin', '/Users/learner')
+
+  // Assert
+  assert.deepEqual(readiness, {
+    ready: false,
+    missing: [
+      `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (the first bun on the editor's PATH, then ~/.bun/bin/bun) is 1.4.3. Ask the learner to update Bun (\`bun upgrade\`), then call codebook_status again.`,
+    ],
+    version: '1.4.3',
+  })
+})
+
+// protects=a status call while the learner's Bun hangs: it answers within its wait and names Bun as not answering instead of holding the chat; fails_when=the check waits for a Bun that never answers, or the answer reads ready or names no Bun; no_claim=the real probe's own 5 s deadline and process-tree kill (resolveBunRuntime's runBunProgram tests)
+test('a Bun that never answers leaves the bun-test readiness bounded by its wait, naming Bun as not answering', async () => {
+  // Arrange
+  const asked: string[] = []
+  const neverAnswers: RunBunProgram = (program) => {
+    asked.push(program)
+    return new Promise<string>(() => {})
+  }
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: neverAnswers,
+    waitMs: 100,
+  })
+
+  // Act
+  const readiness = await withinBound(
+    checkBunTest('/opt/homebrew/bin', '/Users/learner'),
+    5_000,
+  )
+
+  // Assert
+  assert.deepEqual(readiness, {
+    ready: false,
+    missing: [
+      `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (the first bun on the editor's PATH, then ~/.bun/bin/bun) did not answer \`bun -e\` within 0.1 seconds. Call codebook_status again; if Bun still does not answer, ask the learner to check that \`bun --version\` works in a terminal.`,
+    ],
+  })
+  assert.deepEqual(asked, ['bun'])
+})
+
+// protects=at most one Bun probe at a time: a second status call made while the first probe still runs waits for that probe instead of starting another; fails_when=every status call starts its own probe, so a hung Bun piles up processes while the chat polls status; no_claim=how long the real probe lives (its own deadline)
+test('a second bun-test readiness call while the first Bun probe still runs starts no second probe', async () => {
+  // Arrange
+  const asked: string[] = []
+  const neverAnswers: RunBunProgram = (program) => {
+    asked.push(program)
+    return new Promise<string>(() => {})
+  }
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: neverAnswers,
+    waitMs: 50,
+  })
+  await withinBound(checkBunTest('/opt/homebrew/bin', '/Users/learner'), 5_000)
+
+  // Act
+  const second = await withinBound(
+    checkBunTest('/opt/homebrew/bin', '/Users/learner'),
+    5_000,
+  )
+
+  // Assert
+  assert.notEqual(second, 'hung')
+  assert.deepEqual(asked, ['bun'])
+})
+
+// protects=status called often (a chat polling it) does not start Bun at every call: a usable Bun is asked once while its file stays the same; fails_when=each call probes Bun again, or the remembered answer loses its release; no_claim=a Bun replaced without any change to its file's inode, time or size
+test('a usable Bun is asked once while its file stays the same', async (context) => {
+  // Arrange
+  const folder = await mkdtemp(join(tmpdir(), 'codebook-bun-readiness-'))
+  context.after(() => removeTestFolder(folder))
+  const bunFile = join(folder, 'bun')
+  await writeFile(bunFile, 'bun 1.4.5')
+  const programs = scriptedPrograms({
+    bun: async () => identity('1.4.5', bunFile),
+  })
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+  })
+  await checkBunTest(folder, '/Users/learner')
+
+  // Act
+  const second = await checkBunTest(folder, '/Users/learner')
+
+  // Assert
+  assert.deepEqual(second, { ready: true, missing: [], version: '1.4.5' })
+  assert.deepEqual(programs.asked, ['bun'])
+})
+
+// protects=a learner who updates Bun sees the new release in the next status call; fails_when=the remembered answer is given again after the Bun's file changed, so status keeps naming the old release; no_claim=an update that installs a second Bun earlier on the PATH and leaves the first file unchanged
+test('a usable Bun whose file changed is asked again and its new release is named', async (context) => {
+  // Arrange
+  const folder = await mkdtemp(join(tmpdir(), 'codebook-bun-readiness-'))
+  context.after(() => removeTestFolder(folder))
+  const bunFile = join(folder, 'bun')
+  await writeFile(bunFile, 'bun 1.4.5')
+  let release = '1.4.5'
+  const programs = scriptedPrograms({
+    bun: async () => identity(release, bunFile),
+  })
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+  })
+  await checkBunTest(folder, '/Users/learner')
+  await writeFile(bunFile, 'bun 1.4.6, a longer file')
+  release = '1.4.6'
+
+  // Act
+  const afterUpdate = await checkBunTest(folder, '/Users/learner')
+
+  // Assert
+  assert.deepEqual(afterUpdate, { ready: true, missing: [], version: '1.4.6' })
+  assert.deepEqual(programs.asked, ['bun', 'bun'])
+})
+
+// protects=a remembered Bun belongs to the PATH it was found on: a status call under another PATH looks again; fails_when=a Bun found under one PATH is given for another, where the first bun may be a different program; no_claim=a PATH that changes while a probe runs
+test('a usable Bun found under one PATH is asked again when the PATH changes', async (context) => {
+  // Arrange
+  const folder = await mkdtemp(join(tmpdir(), 'codebook-bun-readiness-'))
+  context.after(() => removeTestFolder(folder))
+  const bunFile = join(folder, 'bun')
+  await writeFile(bunFile, 'bun 1.4.5')
+  const programs = scriptedPrograms({
+    bun: async () => identity('1.4.5', bunFile),
+  })
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+  })
+  await checkBunTest(folder, '/Users/learner')
+
+  // Act
+  const underOtherPath = await checkBunTest(
+    `/opt/other/bin:${folder}`,
+    '/Users/learner',
+  )
+
+  // Assert
+  assert.deepEqual(underOtherPath, {
+    ready: true,
+    missing: [],
+    version: '1.4.5',
+  })
+  assert.deepEqual(programs.asked, ['bun', 'bun'])
+})
+
+// protects=a learner who updates an older Bun sees it ready at the next status call, without a window reload; fails_when=a not-ready answer is remembered, so status keeps naming Bun 1.4.3 after the update; no_claim=the update itself (`bun upgrade`)
+test('an older Bun is asked again at the next call, so its update is seen at once', async (context) => {
+  // Arrange
+  const folder = await mkdtemp(join(tmpdir(), 'codebook-bun-readiness-'))
+  context.after(() => removeTestFolder(folder))
+  const bunFile = join(folder, 'bun')
+  await writeFile(bunFile, 'bun 1.4.3')
+  let release = '1.4.3'
+  const programs = scriptedPrograms({
+    bun: async () => identity(release, bunFile),
+  })
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+  })
+  const beforeUpdate = await checkBunTest(folder, '/Users/learner')
+  release = '1.4.5'
+
+  // Act
+  const afterUpdate = await checkBunTest(folder, '/Users/learner')
+
+  // Assert
+  assert.equal(beforeUpdate.ready, false)
+  assert.deepEqual(afterUpdate, { ready: true, missing: [], version: '1.4.5' })
+  assert.deepEqual(programs.asked, ['bun', 'bun'])
+})
+
+// protects=a Bun that exists but fails at once is named with how it failed, so the learner is not sent to install Bun again; fails_when=the failure reads as no Bun found, as a slow Bun, or as ready; no_claim=which failures real Bun produces
+test('a Bun that ends bun -e with an exit code makes the bun-test readiness name that exit code', async () => {
+  // Arrange
+  const programs = scriptedPrograms({
+    bun: async () => {
+      throw Object.assign(new Error('Command failed: bun -e'), { code: 1 })
+    },
+  })
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+  })
+
+  // Act
+  const readiness = await checkBunTest('/usr/local/bin', '/Users/learner')
+
+  // Assert
+  assert.deepEqual(readiness, {
+    ready: false,
+    missing: [
+      `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (the first bun on the editor's PATH, then ~/.bun/bin/bun) ended \`bun -e\` with exit code 1. Ask the learner to check that \`bun --version\` works in a terminal and to reinstall Bun 1.4.4 or later if it does not, then call codebook_status again.`,
+    ],
+  })
+})
+
+// protects=a program named bun that does not print Bun's identity (a wrapper's banner) is named as an unreadable Bun, never quoted and never ready; fails_when=the banner reads ready, is quoted into status, or reads as no Bun found; no_claim=every wrapper's output
+test('a bun that prints no Bun identity makes the bun-test readiness name an unreadable release', async () => {
+  // Arrange
+  const programs = scriptedPrograms({
+    bun: async () => 'sfw: wrapped bun\n',
+  })
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+  })
+
+  // Act
+  const readiness = await checkBunTest('/usr/local/bin', '/Users/learner')
+
+  // Assert
+  assert.deepEqual(readiness, {
+    ready: false,
+    missing: [
+      `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and the release of the Bun found (the first bun on the editor's PATH, then ~/.bun/bin/bun) could not be read. Ask the learner to check that \`bun --version\` prints a release in a terminal and to reinstall Bun 1.4.4 or later if it does not, then call codebook_status again.`,
+    ],
+  })
+})

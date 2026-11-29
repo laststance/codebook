@@ -41,14 +41,31 @@ const executionFailureSchema = z
 const BUN_IDENTITY_SCRIPT =
   'console.log(JSON.stringify({version:Bun.version,executable:process.execPath}))'
 
-/** Where {@link resolveBunRuntime} looks for Bun, in its order, as a refusal sentence names it. */
+/** Where {@link findBunRuntime} looks for Bun, in its order, as a refusal or status sentence names it. */
 export const BUN_LOOKUP_DESCRIPTION =
   "the first bun on the editor's PATH, then ~/.bun/bin/bun"
 
 /** The Bun a `loader: "bun"` node-server run launches: its absolute path and its release. */
 export type ResolvedBunRuntime = { executable: string; version: string }
 
-/** Runs one program with arguments and answers its stdout; {@link resolveBunRuntime} reads Bun through it, and tests replace it. */
+/**
+ * What {@link findBunRuntime} found where it looks for Bun ({@link BUN_LOOKUP_DESCRIPTION}), before a caller decides what to do with it:
+ * - `usable`: a Bun of {@link BUN_MINIMUM_VERSION} or later, with its absolute path and its release as it reported it;
+ * - `too-old`: a Bun older than that, with its release;
+ * - `not-a-release`: a Bun whose release is no SemVer release number, with what it printed;
+ * - `unreadable-identity`: a program that answered without Bun's identity or with a relative executable;
+ * - `not-answering`: a Bun that exists and did not answer, with the clause that says how ({@link bunIdentityFailureOf});
+ * - `none`: no candidate exists.
+ */
+export type BunRuntimeFinding =
+  | ({ state: 'usable' } & ResolvedBunRuntime)
+  | { state: 'too-old'; version: string }
+  | { state: 'not-a-release'; version: string }
+  | { state: 'unreadable-identity' }
+  | { state: 'not-answering'; failure: string }
+  | { state: 'none' }
+
+/** Runs one program with arguments and answers its stdout; {@link findBunRuntime} reads Bun through it, and tests replace it. */
 export type RunBunProgram = (program: string, args: string[]) => Promise<string>
 
 /**
@@ -88,7 +105,7 @@ function endProbeTree(child: ChildProcess): void {
  *
  * The probe leads its own process group (POSIX) and the deadline ends the whole tree ({@link endProbeTree}), so a `bun` wrapper that starts the real Bun as a child and waits leaves nothing running when it times out. The deadline and the output cap also close the parent's stdout pipe and reject at once, never waiting for `close`, so a helper that left the group and keeps the pipe open cannot hold the start or the folder removal.
  *
- * Called by {@link resolveBunRuntime} when a `loader: "bun"` run resolves its Bun.
+ * Called by {@link findBunRuntime}, when a `loader: "bun"` run resolves its Bun ({@link resolveBunRuntime}) and when `codebook_status` checks Bun for `adapter: "bun-test"` ({@link createBunTestReadinessCheck}).
  * @param program - `bun` (looked up on the PATH) or an absolute path.
  * @param args - The arguments, here the identity script.
  * @param timeoutMs - The deadline; tests shorten it.
@@ -211,17 +228,17 @@ function bunIdentityFailureOf(error: unknown): string {
  * @param program - The candidate Bun.
  * @param runProgram - Runs it ({@link RunBunProgram}).
  * @returns
- * - the identity output when the program ran
+ * - `{ output }`: the identity output when the program ran
+ * - `{ failure }`: how a Bun that exists did not answer (a timeout, a crash, a non-zero exit), worded by {@link bunIdentityFailureOf}
  * - `undefined` when no such program exists (`ENOENT`) or it cannot be executed (`EACCES`, so a stray non-executable `bun` earlier on the PATH does not hide a valid `~/.bun/bin/bun`)
- * @throws The refusal naming the unreadable Bun when it exists but does not answer (a timeout, a crash, a non-zero exit).
- * @example await askBunIdentity('bun', runBunProgram) // => '{"version":"1.4.5","executable":"/Users/learner/.bun/bin/bun"}\n'
+ * @example await askBunIdentity('bun', runBunProgram) // => { output: '{"version":"1.4.5","executable":"/Users/learner/.bun/bin/bun"}\n' }
  */
 async function askBunIdentity(
   program: string,
   runProgram: RunBunProgram,
-): Promise<string | undefined> {
+): Promise<{ output: string } | { failure: string } | undefined> {
   try {
-    return await runProgram(program, ['-e', BUN_IDENTITY_SCRIPT])
+    return { output: await runProgram(program, ['-e', BUN_IDENTITY_SCRIPT]) }
   } catch (error) {
     // A missing or non-executable candidate lets the lookup go on; any other failure is a Bun that exists and does not answer.
     if (
@@ -230,10 +247,111 @@ async function askBunIdentity(
       (error.code === 'ENOENT' || error.code === 'EACCES')
     )
       return undefined
-    throw bunRefusal(
-      `node-server's loader "bun" found a Bun (${BUN_LOOKUP_DESCRIPTION}) that ${bunIdentityFailureOf(error)}, so nothing was launched.`,
-      `Check that \`bun --version\` works in a terminal, reinstall Bun ${BUN_MINIMUM_VERSION} or later if it does not, then start a new run.`,
-    )
+    return { failure: bunIdentityFailureOf(error) }
+  }
+}
+
+/**
+ * Reads the identity a Bun printed and places its release against {@link BUN_MINIMUM_VERSION}; called by {@link findBunRuntime} once a candidate answered.
+ * @param output - What the candidate printed for {@link BUN_IDENTITY_SCRIPT}; its last line is the identity.
+ * @returns
+ * - `usable` with the absolute executable and the release exactly as reported (a pre-release such as `1.4.5-canary.1+local` keeps its suffix)
+ * - `too-old` with the release when it is older than the minimum (a pre-release of the minimum is older than it)
+ * - `not-a-release` with what was printed when it is no SemVer release
+ * - `unreadable-identity` when the last line is no identity or names a relative executable
+ * @example
+ * identityFindingOf('{"version":"1.4.3","executable":"/usr/local/bin/bun"}\n') // => { state: 'too-old', version: '1.4.3' }
+ * identityFindingOf('sfw: wrapped bun\n')                                      // => { state: 'unreadable-identity' }
+ */
+function identityFindingOf(output: string): BunRuntimeFinding {
+  let identity: unknown
+  // The identity is the last line Bun printed; text that is no JSON leaves it unknown, which the schema refuses.
+  try {
+    identity = JSON.parse(output.trim().split('\n').at(-1) ?? '')
+  } catch {
+    identity = undefined
+  }
+  const parsed = bunIdentitySchema.safeParse(identity)
+  if (!parsed.success || !isAbsolute(parsed.data.executable))
+    return { state: 'unreadable-identity' }
+  const { executable, version } = parsed.data
+  const release = SEMVER_PATTERN.exec(version)
+  if (!release) return { state: 'not-a-release', version }
+  const [, numbers = '', preRelease] = release
+  // SemVer precedence: a pre-release of the minimum is below it, a pre-release of a later release is above it.
+  const belowMinimum =
+    isNewerExtensionVersion(BUN_MINIMUM_VERSION, numbers) ||
+    (preRelease !== undefined &&
+      !isNewerExtensionVersion(numbers, BUN_MINIMUM_VERSION))
+  return belowMinimum
+    ? { state: 'too-old', version }
+    : { state: 'usable', executable, version }
+}
+
+/**
+ * Finds the learner's Bun and reads its release, refusing nothing, so that each caller words what it found for its own profile.
+ *
+ * Why it exists: a `loader: "bun"` node-server start refuses a Bun it cannot use ({@link resolveBunRuntime}), while `codebook_status` only names it for a node-test run with `adapter: "bun-test"` ({@link createBunTestReadinessCheck}); both look in the same places, in the same order.
+ * When it runs: at each of those calls; it asks at most one candidate that exists (a later candidate only when the earlier one does not exist).
+ *
+ * @param runProgram - Runs a candidate Bun ({@link RunBunProgram}); tests pass a fake.
+ * @param home - The learner's home folder, where `~/.bun/bin/bun` lives.
+ * @returns What was found ({@link BunRuntimeFinding}); it never rejects, since a candidate that fails to answer is itself a finding.
+ * @example
+ * await findBunRuntime(runBunProgram, '/Users/learner') // => { state: 'usable', executable: '/Users/learner/.bun/bin/bun', version: '1.4.5' }
+ */
+export async function findBunRuntime(
+  runProgram: RunBunProgram = runBunProgram,
+  home: string = homedir(),
+): Promise<BunRuntimeFinding> {
+  const candidates = ['bun', join(home, '.bun', 'bin', 'bun')]
+  let answer: Awaited<ReturnType<typeof askBunIdentity>> = undefined
+  // The first candidate that exists answers; a later one is asked only when the earlier one does not exist.
+  for (const candidate of candidates) {
+    answer = await askBunIdentity(candidate, runProgram)
+    if (answer !== undefined) break
+  }
+  if (answer === undefined) return { state: 'none' }
+  if ('failure' in answer)
+    return { state: 'not-answering', failure: answer.failure }
+  return identityFindingOf(answer.output)
+}
+
+/**
+ * Words what {@link findBunRuntime} found as the refusal of a `loader: "bun"` node-server start; called by {@link resolveBunRuntime} for every finding but a usable Bun.
+ * @param finding - The Bun that cannot be used, or none.
+ * @returns The `NODE_SERVER_SOURCE_REFUSED` {@link StudyError} that names what was found and how to install or update Bun.
+ * @example nodeServerBunRefusal({ state: 'too-old', version: '1.4.3' }).message // => 'node-server\'s loader "bun" needs Bun 1.4.4 or later, and the Bun found (…) is 1.4.3, so nothing was launched.'
+ */
+function nodeServerBunRefusal(
+  finding: Exclude<BunRuntimeFinding, { state: 'usable' }>,
+): StudyError {
+  switch (finding.state) {
+    case 'none':
+      return bunRefusal(
+        `node-server's loader "bun" needs Bun ${BUN_MINIMUM_VERSION} or later, and no bun was found (${BUN_LOOKUP_DESCRIPTION}), so nothing was launched.`,
+        `Install Bun ${BUN_MINIMUM_VERSION} or later (https://bun.sh) so that \`bun\` is on the editor's PATH or in ~/.bun/bin, reload the editor window, then start a new run.`,
+      )
+    case 'not-answering':
+      return bunRefusal(
+        `node-server's loader "bun" found a Bun (${BUN_LOOKUP_DESCRIPTION}) that ${finding.failure}, so nothing was launched.`,
+        `Check that \`bun --version\` works in a terminal, reinstall Bun ${BUN_MINIMUM_VERSION} or later if it does not, then start a new run.`,
+      )
+    case 'unreadable-identity':
+      return bunRefusal(
+        `node-server's loader "bun" could not read the release of the Bun it found (${BUN_LOOKUP_DESCRIPTION}), so nothing was launched.`,
+        `Check that \`bun --version\` prints a release in a terminal, reinstall Bun ${BUN_MINIMUM_VERSION} or later if it does not, then start a new run.`,
+      )
+    case 'not-a-release':
+      return bunRefusal(
+        `node-server's loader "bun" found a Bun whose release (${finding.version}) is not a release number, so nothing was launched.`,
+        `Install a released Bun ${BUN_MINIMUM_VERSION} or later (https://bun.sh), then start a new run.`,
+      )
+    case 'too-old':
+      return bunRefusal(
+        `node-server's loader "bun" needs Bun ${BUN_MINIMUM_VERSION} or later, and the Bun found (${BUN_LOOKUP_DESCRIPTION}) is ${finding.version}, so nothing was launched.`,
+        `Update Bun to ${BUN_MINIMUM_VERSION} or later (\`bun upgrade\`), then start a new run.`,
+      )
   }
 }
 
@@ -254,48 +372,8 @@ export async function resolveBunRuntime(
   runProgram: RunBunProgram = runBunProgram,
   home: string = homedir(),
 ): Promise<ResolvedBunRuntime> {
-  const candidates = ['bun', join(home, '.bun', 'bin', 'bun')]
-  let output: string | undefined
-  // The first candidate that exists answers; a later one is asked only when the earlier one does not exist.
-  for (const candidate of candidates) {
-    output = await askBunIdentity(candidate, runProgram)
-    if (output !== undefined) break
-  }
-  if (output === undefined)
-    throw bunRefusal(
-      `node-server's loader "bun" needs Bun ${BUN_MINIMUM_VERSION} or later, and no bun was found (${BUN_LOOKUP_DESCRIPTION}), so nothing was launched.`,
-      `Install Bun ${BUN_MINIMUM_VERSION} or later (https://bun.sh) so that \`bun\` is on the editor's PATH or in ~/.bun/bin, reload the editor window, then start a new run.`,
-    )
-  let identity: unknown
-  // The identity is the last line Bun printed; text that is no JSON leaves it unknown, which the schema refuses.
-  try {
-    identity = JSON.parse(output.trim().split('\n').at(-1) ?? '')
-  } catch {
-    identity = undefined
-  }
-  const parsed = bunIdentitySchema.safeParse(identity)
-  if (!parsed.success || !isAbsolute(parsed.data.executable))
-    throw bunRefusal(
-      `node-server's loader "bun" could not read the release of the Bun it found (${BUN_LOOKUP_DESCRIPTION}), so nothing was launched.`,
-      `Check that \`bun --version\` prints a release in a terminal, reinstall Bun ${BUN_MINIMUM_VERSION} or later if it does not, then start a new run.`,
-    )
-  const version = parsed.data.version
-  const release = SEMVER_PATTERN.exec(version)
-  if (!release)
-    throw bunRefusal(
-      `node-server's loader "bun" found a Bun whose release (${version}) is not a release number, so nothing was launched.`,
-      `Install a released Bun ${BUN_MINIMUM_VERSION} or later (https://bun.sh), then start a new run.`,
-    )
-  const [, numbers = '', preRelease] = release
-  // SemVer precedence: a pre-release of the minimum is below it, a pre-release of a later release is above it.
-  const belowMinimum =
-    isNewerExtensionVersion(BUN_MINIMUM_VERSION, numbers) ||
-    (preRelease !== undefined &&
-      !isNewerExtensionVersion(numbers, BUN_MINIMUM_VERSION))
-  if (belowMinimum)
-    throw bunRefusal(
-      `node-server's loader "bun" needs Bun ${BUN_MINIMUM_VERSION} or later, and the Bun found (${BUN_LOOKUP_DESCRIPTION}) is ${version}, so nothing was launched.`,
-      `Update Bun to ${BUN_MINIMUM_VERSION} or later (\`bun upgrade\`), then start a new run.`,
-    )
-  return { executable: parsed.data.executable, version }
+  const finding = await findBunRuntime(runProgram, home)
+  if (finding.state === 'usable')
+    return { executable: finding.executable, version: finding.version }
+  throw nodeServerBunRefusal(finding)
 }

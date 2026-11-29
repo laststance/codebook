@@ -73,6 +73,7 @@ import type {
 import type { SecretFrameWithholdReason } from './runtimeSupport/secretFrameGate'
 import type { SourceMapLimits } from './sourceMapLimits'
 import type { StateChangingRequestQuestion } from './utils/askToSendStateChangingRequest'
+import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
 import type { RepositoryPackageManagerStatus } from './utils/describeRepositoryPackageManager'
 import type { WxtProjectReport } from './utils/discoverWxtProjects'
 import type {
@@ -790,6 +791,10 @@ export interface StudyEnvironment {
    * The prerequisites a node-test start waits on: the editor's own, the bundled debugger and the external Node, never the repository-wide Vitest search, since the start checks the cited test's own Vitest before its history begins. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}.
    */
   nodeTestStartPrerequisites?(): Promise<{ ready: boolean; missing: string[] }>
+  /**
+   * Whether a node-test run with `adapter: "bun-test"` finds a usable Bun here, as `codebook_status` reports it under `profiles['node-test'].prerequisites.bunTest` ({@link createBunTestReadinessCheck}); called by {@link StudyService.status} only, beside {@link StudyEnvironment.prerequisites}, and never by a start. It answers within its own wait even when Bun hangs, and never rejects. Environments without it report no `bunTest`.
+   */
+  bunTestReadiness?(): Promise<BunTestReadiness>
   nodeServerStartPrerequisites?(): Promise<{
     ready: boolean
     missing: string[]
