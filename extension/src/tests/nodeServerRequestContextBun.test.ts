@@ -320,6 +320,61 @@ function bunStaticRouteSource(port: number, mode: string): string {
 }
 
 /**
+ * A Bun server that starts with a placeholder `fetch`, then hands its sign-in route and the declared request's `fetch` to `server.reload`, in the route table it names.
+ * @param port - The port it listens on.
+ * @param mode - `sign-in-timer`: a timer the sign-in handler starts reaches the line once the declared request is out.
+ * @param table - The reload's route table for the sign-in route: `routes`, or `static`, which Bun's reload takes too (Bun 1.4.5).
+ * @returns The server's TypeScript source.
+ */
+function bunReloadSource(
+  port: number,
+  mode: string,
+  table: 'routes' | 'static',
+): string {
+  return [
+    `const port: number = ${port}`,
+    `const mode: string = '${mode}'`,
+    'let declaredArrived = false',
+    'let otherWorkPassed: () => void = () => undefined',
+    'const otherWorkFinished = new Promise<void>((resolve) => { otherWorkPassed = resolve })',
+    'function explain(origin: string): string {',
+    '  debugger',
+    '  return `${origin} explained`',
+    '}',
+    'function onceDeclaredIsOut(work: () => void): void {',
+    '  const poll = setInterval(() => {',
+    '    if (!declaredArrived) return',
+    '    clearInterval(poll)',
+    '    work()',
+    '    otherWorkPassed()',
+    '  }, 5)',
+    '}',
+    'const server = Bun.serve({',
+    '  port,',
+    "  hostname: '127.0.0.1',",
+    "  fetch: () => new Response('placeholder'),",
+    '})',
+    'server.reload({',
+    `  ${table}: {`,
+    "    '/sign-in': {",
+    '      POST: async (request: Request) => {',
+    '        await request.text()',
+    "        if (mode === 'sign-in-timer') onceDeclaredIsOut(() => explain('sign-in timer'))",
+    "        return new Response('{}')",
+    '      },',
+    '    },',
+    '  },',
+    '  async fetch() {',
+    '    declaredArrived = true',
+    '    await otherWorkFinished',
+    "    return new Response(explain('declared request'))",
+    '  },',
+    '})',
+    '',
+  ].join('\n')
+}
+
+/**
  * Starts the Bun server with Codebook's compiled bootstrap, attaches a raw inspector connection that reads, at every `debugger` stop, the product's request-context expression and the stop's `origin` on the paused top frame, then lets the stop run on, also when a read failed; the server ends after the test.
  * @param t - The test.
  * @param mode - The server's mode ({@link bunServerSource}).
@@ -624,6 +679,74 @@ test(
       t,
       'sign-in-timer',
       bunStaticRouteSource,
+    )
+    await send('sign-in', {
+      method: 'POST',
+      path: '/sign-in',
+      contentType: 'application/json',
+      body: '{}',
+    })
+    // Act
+    const answer = await send('declared', { method: 'GET', path: '/profile' })
+    // Assert: a failed read shows its message beside the stops it left unread.
+    assert.equal(answer, 'declared request explained')
+    assert.deepEqual(
+      { stops, failures },
+      {
+        stops: [
+          { origin: 'sign-in timer', verdict: 'sign-in' },
+          { origin: 'declared request', verdict: 'declared' },
+        ],
+        failures: [],
+      },
+    )
+  },
+)
+
+// Value: protects=on a real Bun 1.4.5, a server that swaps its handlers with server.reload (a placeholder fetch first, then its sign-in route and the declared fetch) keeps each request's context in the reloaded handlers; fails_when=the bootstrap replaces Bun.serve but not the started server's reload, so the reloaded handlers run without context and the run judges their stops by the request window; why_new=Cycle 0155 /gstack-ship pass 1 review: no test ran the reload wrapper; seam=a real Bun with the compiled bootstrap, the product's sender, expression, answer reader and verdict, a raw inspector connection; no_claim=a reload Bun's --hot mode performs itself, and js-debug's DAP evaluate on Bun
+test(
+  'on Bun a server that reloads its routes and fetch keeps each request context in them',
+  { timeout: BUN_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { stops, failures, send } = await bunContextServer(
+      t,
+      'sign-in-timer',
+      (port, mode) => bunReloadSource(port, mode, 'routes'),
+    )
+    await send('sign-in', {
+      method: 'POST',
+      path: '/sign-in',
+      contentType: 'application/json',
+      body: '{}',
+    })
+    // Act
+    const answer = await send('declared', { method: 'GET', path: '/profile' })
+    // Assert: a failed read shows its message beside the stops it left unread.
+    assert.equal(answer, 'declared request explained')
+    assert.deepEqual(
+      { stops, failures },
+      {
+        stops: [
+          { origin: 'sign-in timer', verdict: 'sign-in' },
+          { origin: 'declared request', verdict: 'declared' },
+        ],
+        failures: [],
+      },
+    )
+  },
+)
+
+// Value: protects=on a real Bun 1.4.5, a server that reloads with its sign-in route in a static table keeps each request's context in that handler and in the reloaded fetch; fails_when=the reload's options wrap routes but not static, or the started server's reload is not replaced, so the reloaded sign-in's timer reads as outside the request or the request window decides; why_new=the static route table (Cycle 0155 /gstack-ship pass 1) reaches Bun through reload too; seam=a real Bun with the compiled bootstrap, the product's sender, expression, answer reader and verdict, a raw inspector connection; no_claim=a reload Bun's --hot mode performs itself, and js-debug's DAP evaluate on Bun
+test(
+  'on Bun a server that reloads with a static route table keeps each request context in its handlers',
+  { timeout: BUN_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { stops, failures, send } = await bunContextServer(
+      t,
+      'sign-in-timer',
+      (port, mode) => bunReloadSource(port, mode, 'static'),
     )
     await send('sign-in', {
       method: 'POST',
