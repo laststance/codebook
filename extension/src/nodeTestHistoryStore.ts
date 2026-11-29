@@ -1206,7 +1206,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       throw new Error('No Node history has this study id.')
     const previous =
       this.learningMaterialWrites.get(studyId) ?? Promise.resolve(undefined)
-    // The journal is read and the citations checked before the storage lock is taken, so the lock is held only for the revision check and the write; a refusal waits for the revision check, which has always come first.
+    // The journal is read and the citations checked before the storage lock is taken, so for a sealed history the lock is held only for the revision check and the write; a history still recording is checked again under the lock, right before the write. A refusal waits for the revision check, which has always come first.
     const prepared = this.prepareLearningMaterial(studyId, content)
     prepared.catch(() => undefined)
     // This window's saves queue in order; the revision check and the write of each run under the storage lock, so a save of another window never interleaves between them.
@@ -1241,7 +1241,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /**
-   * Reads the history's journal, parses the offered content and checks its citations, all before the storage lock; the outcome is what {@link writeLearningMaterial} throws or writes after its revision check.
+   * Reads the history's journal, parses the offered content and checks its citations, before the storage lock and, for a history that still recorded then, again under it ({@link writeLearningMaterial}); the outcome is what {@link writeLearningMaterial} throws or writes after its revision check.
    * @param studyId - The history the material explains.
    * @param content - The content an agent offered.
    * @returns The parsed content, the journal it was checked against and the refusal a citation earned, if any.
@@ -1267,6 +1267,17 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     return { content: parsedContent, status: history.status, refusal }
   }
 
+  /**
+   * Checks the stored revision and writes the next one; the body of {@link saveLearningMaterial}, run under the storage lock once this window's earlier saves of the history ended.
+   * A history that still recorded at the check before the lock is read and checked again right before the write: a save can wait for the lock while the run goes on, and the seal of a Bun test run whose report refused the cited test withdraws the stops a step could cite until then (F3).
+   * @param studyId - The history the material explains.
+   * @param expectedRevision - The revision the agent read, 0 before the first save.
+   * @param content - The content the agent offered.
+   * @param preparing - The check {@link prepareLearningMaterial} made before the lock.
+   * @returns The material as written, at the stored revision plus one.
+   * @throws {@link NodeLearningRevisionChangedError} when the stored revision is not `expectedRevision`; then the refusal (`INVALID_REFERENCE`) of the latest check of the citations; what the write throws. Nothing is written in any of these cases.
+   * @example await withStorageLock(this.learningDirectory, () => this.writeLearningMaterial(studyId, 1, content, prepared))
+   */
   private async writeLearningMaterial(
     studyId: string,
     expectedRevision: number,
@@ -1275,10 +1286,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   ): Promise<Types['Material']> {
     const codec = this.descriptor.learningMaterial
     let prepared = await preparing
-    // A history another window still records may have gained the entries a citation names since the first read: it is read again under the lock before the citation is refused.
-    if (prepared.refusal && prepared.status === 'recording')
-      prepared = await this.prepareLearningMaterial(studyId, content)
-    // Under the lock only the stored file is read for its revision: the journal was verified and the new citations checked before the lock, and the stored material's own citations are not this save's concern.
+    // Under the lock the stored file is read for its revision; the stored material's own citations are not this save's concern.
     const current = await this.readLearningMaterialFile(studyId)
     const currentRevision = current?.revision ?? 0
     if (expectedRevision !== currentRevision)
@@ -1286,6 +1294,9 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
         expectedRevision,
         currentRevision,
       )
+    // A sealed history's journal and seal no longer change, so its check before the lock stands. One that still recorded is checked again against what it holds now: the entries a refused citation names may have arrived since, or a seal that attributes the stops to no test, which a step may no longer cite (F3).
+    if (prepared.status === 'recording')
+      prepared = await this.prepareLearningMaterial(studyId, content)
     if (prepared.refusal || !prepared.content)
       throw (
         prepared.refusal ?? new Error('The learning material was not parsed.')

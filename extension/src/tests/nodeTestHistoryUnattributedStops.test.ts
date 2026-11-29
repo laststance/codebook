@@ -13,6 +13,7 @@ import {
 import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { describeNodeLearningSave } from '../utils/describeNodeLearningSave'
+import { withStorageLock } from '../utils/withStorageLock'
 
 import {
   bunTestHistoryHeader,
@@ -255,6 +256,98 @@ test('learning saved while a Bun run recorded that cites its stop is no longer r
     { learningCoverage: 'none', explainedStopCount: 0 },
   )
   assert.equal(read, 'INVALID_REFERENCE')
+})
+
+// Value: protects=F3 for a save queued across the seal: a codebook_explain_node_history save the store checked while the Bun run recorded, then held behind another writer of the learning storage until the refused report's seal attributed the stops to no test, is refused with INVALID_REFERENCE naming the stop and the report, and the stored material keeps revision 1; fails_when=the queued save is written after the seal because its citation was checked only before the lock (the check under the lock ran only for a refused citation), so the store holds revision 2 whose step cites a stop no test owns; why_new=/gstack-ship pass 1 (outside voice, Codex structured review): the other tests save either before the seal or after it, never one that waits across it; seam=none (the store's read is only observed, so the seal lands after the save's first check); no_claim=a seal that lands between the check under the lock and the write (that save is a pause-time save, whose resource read nodeTestBunReportRefusal tests), and the service's wording of the refusal
+test('a save checked while a Bun run records and held behind another write until the refused seal lands is refused, and the stored revision stays', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const header = bunTestHistoryHeader(WORKSPACE_KEY)
+  const writer = await store.start(header)
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 100,
+    channel: 'stdout',
+    text: 'bun test v1.4.5\n',
+  })
+  await writer.appendStop({
+    index: 0,
+    runId: 'bun-test-run',
+    sessionId: 'bun-test-session',
+    threadId: 1,
+    elapsedMs: 200,
+    worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
+    source: header.configuration.source,
+    frame: { id: 1, name: 'redirect', line: 2, column: 3 },
+    variables: [],
+    facts: [
+      { path: 'url', mode: 'value', display: "'/hello'", type: 'string' },
+    ],
+    debuggerSnapshot: {
+      version: 1,
+      frames: [],
+      variables: [],
+      limitations: [],
+    },
+  })
+  await store.saveLearningMaterial(
+    header.studyId,
+    0,
+    materialCiting({ type: 'output', sequence: 1, channel: 'stdout' }),
+  )
+  let releaseOtherWrite!: () => void
+  const otherWriteMayEnd = new Promise<void>((resolve) => {
+    releaseOtherWrite = resolve
+  })
+  let otherWrite!: Promise<void>
+  await new Promise<void>((otherWriteHoldsLock) => {
+    otherWrite = withStorageLock(directory, async () => {
+      otherWriteHoldsLock()
+      await otherWriteMayEnd
+    })
+  })
+  const reads = context.mock.method(store, 'read')
+
+  // Act
+  const queuedSave = store
+    .saveLearningMaterial(
+      header.studyId,
+      1,
+      materialCiting({
+        type: 'stop',
+        sequence: 2,
+        sourceHash: header.configuration.source.hash,
+      }),
+    )
+    .then(
+      (material) => ({ savedRevision: material.revision }),
+      (error: unknown) => codeAndMessage(error),
+    )
+  await reads.mock.calls[0]!.result
+  writer.markStopsUnattributed(TWO_TESTS_MATCHED)
+  await writer.finish('partial', TWO_TESTS_MATCHED)
+  releaseOtherWrite()
+  await otherWrite
+  const refusal = await queuedSave
+  const stored = await store.readLearningMaterial(header.studyId).then(
+    (material) => ({
+      revision: material?.revision,
+      reference: material?.content.steps[0]?.reference,
+    }),
+    (error: unknown) => codeAndMessage(error),
+  )
+
+  // Assert
+  assert.deepEqual(refusal, {
+    code: 'INVALID_REFERENCE',
+    message:
+      'codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/redirect.ts:2 of a run whose test report could not confirm that exactly the cited test ran (The title pattern matched 2 tests in test/core/redirect.test.ts: ["Redirect","handles redirect with explicit status"], ["Redirect handles","redirect with explicit status"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.',
+  })
+  assert.deepEqual(stored, {
+    revision: 1,
+    reference: { type: 'output', sequence: 1, channel: 'stdout' },
+  })
 })
 
 // protects=the learner's Save notice of a refused Bun run names the missing attribution as recorded evidence no explanation adds, in the String catalog's words; fails_when=the notice asks the chat for steps for the stops, or does not name the gap; no_claim=the notice's own trigger (NodeLearningSave tests)
