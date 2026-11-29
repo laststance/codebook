@@ -145,7 +145,7 @@ async function verifyBunTestPlan(
  * Compares the cited test file once more with what the launch's checks verified: the cited path still leads to the same real file, and that file still has the declared `testHash`.
  *
  * Why it exists: Bun reads the test file only once it runs, and the launch's first check of it ({@link checkNodeTestFiles}) comes before the second Bun lookup, the output terminal, the spawn and the debugger's attach; a test saved meanwhile keeps its path and titles but not what it asserts, and the history would name a `testHash` Bun never ran.
- * Called by {@link prepareBunTestLaunch} as its last check, after Bun was looked up again, and by the owned Node test run at the test bootstrap's hold (`prepareFirstBunStop`), once Bun has loaded the file and before the hold is released.
+ * Called by {@link prepareBunTestLaunch} as its last check, after Bun was looked up again; by the owned Node test run right before it starts Bun, after the output terminal's wait, so a folder of the cited path replaced by a link meanwhile never has Bun load another file; and by the run at the test bootstrap's hold (`prepareFirstBunStop`), once Bun has loaded the file and before the hold is released.
  * @param launch - The repository's real root, the working folder (real, and repository-relative in `execution`) and the real test file the launch's checks verified.
  * @param configuration - The cited test path and its declared hash.
  * @throws An `INVALID_CONFIGURATION` {@link StudyError} with the changed-plan sentence ({@link nodeTestPlanChangedText}) naming the test file and what changed: a cited path that now leads to another file, to none or to one that can no longer be read, or other bytes than the `testHash`.
@@ -189,7 +189,7 @@ export async function verifyBunTestFile(
 }
 
 /**
- * Seals one `bun test` command that runs exactly the cited test under the native debugger, after checking every cited source again, the plan's working folder and test path, and the learner's Bun, then the test file's path and hash once more, last. The sealed launch keeps the plan's content identity of the working folder's `bunfig.toml`, so the run compares that folder and file once more right before it starts Bun ({@link verifyBunTestWorkingFolder}).
+ * Seals one `bun test` command that runs exactly the cited test under the native debugger, after checking every cited source again, the plan's working folder and test path, and the learner's Bun, then the test file's path and hash once more, last. The sealed launch keeps the plan's content identity of the working folder's `bunfig.toml`, so the run compares that folder and file ({@link verifyBunTestWorkingFolder}), then the test file's path and hash ({@link verifyBunTestFile}), once more right before it starts Bun.
  *
  * Bun selects the file by its `./` path, relative to the working folder, and the test by a regular expression over its titles joined by one space, so the command passes the literal title path anchored at both ends. Bun has no listing, so a pattern that matches two tests (titles that differ only in how they nest) runs both; the JUnit report shows it after the run, and the run is then refused ({@link verifyBunTestResult}).
  * The command preloads Codebook's test bootstrap ({@link BUN_TEST_BOOTSTRAP}), which opens the inspector and holds the tests until the run's first stop is armed, and gives every test {@link REPOSITORY_RUN_TIMEOUT_MS} (Bun's default 5 s would fail a test paused at a stop); `--no-install` keeps Bun from installing missing packages.
@@ -218,7 +218,7 @@ export async function prepareBunTestLaunch(
     configuration,
   )
   await verifyBunTestPlan(root, testFile, plan, resolveBun)
-  // Asking Bun again runs a Bun process, so the test file is compared once more after it, the sealing's last check; the run compares the working folder and its bunfig.toml once more right before it starts Bun.
+  // Asking Bun again runs a Bun process, so the test file is compared once more after it, the sealing's last check; the run compares the working folder, its bunfig.toml and the test file once more right before it starts Bun.
   await verifyBunTestFile(
     {
       workspace: root,
