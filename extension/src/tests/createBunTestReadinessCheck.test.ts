@@ -307,6 +307,145 @@ test('an older Bun is asked again at the next call, so its update is seen at onc
   assert.deepEqual(programs.asked, ['bun', 'bun'])
 })
 
+// protects=a status call while the remembered Bun's file sits on a home folder whose file system stopped answering (NFS, SMB): it answers within its wait, naming Bun as not answering, instead of holding codebook_status; fails_when=the remembered Bun's file read is awaited outside the call's wait, so the call never answers; no_claim=a real network file system, or the probe's own deadline
+test('a remembered Bun whose file stops answering leaves the bun-test readiness bounded by its wait, naming Bun as not answering', async () => {
+  // Arrange
+  let fileAnswers = true
+  const programs = scriptedPrograms({
+    '/Users/learner/.bun/bin/bun': async () =>
+      identity('1.4.5', '/Users/learner/.bun/bin/bun'),
+  })
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+    fileStampOf: () =>
+      fileAnswers
+        ? Promise.resolve('41203398:1790000000123456789:61734320')
+        : new Promise<string | undefined>(() => {}),
+    waitMs: 100,
+  })
+  await checkBunTest('/usr/bin', '/Users/learner')
+  fileAnswers = false
+
+  // Act
+  const readiness = await withinBound(
+    checkBunTest('/usr/bin', '/Users/learner'),
+    5_000,
+  )
+
+  // Assert
+  assert.deepEqual(readiness, {
+    ready: false,
+    missing: [
+      `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (the first bun on the editor's PATH, then ~/.bun/bin/bun) did not answer \`bun -e\` within 0.1 seconds. Call codebook_status again; if Bun still does not answer, ask the learner to check that \`bun --version\` works in a terminal.`,
+    ],
+  })
+  assert.deepEqual(programs.asked, ['bun', '/Users/learner/.bun/bin/bun'])
+})
+
+// protects=a chat that polls codebook_status while the remembered Bun's file system stopped answering: the polls wait for one read of that file instead of each holding one of libuv's worker threads with its own stat, and start no probe; fails_when=every status call starts its own read of the remembered Bun's file, or a probe; no_claim=how many worker threads libuv has
+test('status calls made while the remembered Bun file read still hangs wait for that one read', async () => {
+  // Arrange
+  let fileAnswers = true
+  const reads: string[] = []
+  const programs = scriptedPrograms({
+    bun: async () => identity('1.4.5', '/opt/homebrew/bin/bun'),
+  })
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+    fileStampOf: (path) => {
+      reads.push(path)
+      return fileAnswers
+        ? Promise.resolve('41203398:1790000000123456789:61734320')
+        : new Promise<string | undefined>(() => {})
+    },
+    waitMs: 50,
+  })
+  await checkBunTest('/opt/homebrew/bin', '/Users/learner')
+  fileAnswers = false
+
+  // Act
+  const firstPoll = await withinBound(
+    checkBunTest('/opt/homebrew/bin', '/Users/learner'),
+    5_000,
+  )
+  const secondPoll = await withinBound(
+    checkBunTest('/opt/homebrew/bin', '/Users/learner'),
+    5_000,
+  )
+
+  // Assert
+  assert.deepEqual(
+    [firstPoll, secondPoll].map((poll) =>
+      poll === 'hung' ? poll : poll.ready,
+    ),
+    [false, false],
+  )
+  assert.deepEqual(reads, ['/opt/homebrew/bin/bun', '/opt/homebrew/bin/bun'])
+  assert.deepEqual(programs.asked, ['bun'])
+})
+
+// protects=a learner who removed or moved the remembered Bun is told at the next status call what the PATH leads to now; fails_when=a missing file reads as an unchanged one, so status keeps naming the removed Bun as ready, or reads as a read that ran out of time; no_claim=a Bun replaced by another file with the same inode, time and size
+test('a remembered Bun whose file is gone is asked again at the next call', async () => {
+  // Arrange
+  let bunInstalled = true
+  const answers: Record<string, () => Promise<string>> = {
+    bun: async () => identity('1.4.5', '/opt/homebrew/bin/bun'),
+  }
+  const programs = scriptedPrograms(answers)
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+    fileStampOf: async () =>
+      bunInstalled ? '41203398:1790000000123456789:61734320' : undefined,
+  })
+  await checkBunTest('/opt/homebrew/bin', '/Users/learner')
+  bunInstalled = false
+  delete answers.bun
+
+  // Act
+  const readiness = await checkBunTest('/opt/homebrew/bin', '/Users/learner')
+
+  // Assert
+  assert.deepEqual(readiness, {
+    ready: false,
+    missing: [
+      `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and no bun was found (the first bun on the editor's PATH, then ~/.bun/bin/bun). Ask the learner to install Bun 1.4.4 or later (https://bun.sh) so that \`bun\` is on the editor's PATH or in ~/.bun/bin and to reload the editor window, then call codebook_status again.`,
+    ],
+  })
+  assert.deepEqual(programs.asked, [
+    'bun',
+    'bun',
+    '/Users/learner/.bun/bin/bun',
+  ])
+})
+
+// protects=a status call whose read of the remembered Bun's file fails outright (a permission error a stamp reader passes on) still answers with what Bun now is; fails_when=the failed read rejects the check, so status reports the read's error instead of Bun, or the remembered Bun is given again unverified; no_claim=which errors the real stamp reader passes on (it reads every failure as a missing file itself)
+test('a remembered Bun whose file read fails is asked again at the next call', async () => {
+  // Arrange
+  let fileReadFails = false
+  const programs = scriptedPrograms({
+    bun: async () => identity('1.4.5', '/opt/homebrew/bin/bun'),
+  })
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+    fileStampOf: async () => {
+      if (fileReadFails)
+        throw Object.assign(new Error('EACCES: permission denied'), {
+          code: 'EACCES',
+        })
+      return '41203398:1790000000123456789:61734320'
+    },
+  })
+  await checkBunTest('/opt/homebrew/bin', '/Users/learner')
+  fileReadFails = true
+
+  // Act
+  const readiness = await checkBunTest('/opt/homebrew/bin', '/Users/learner')
+
+  // Assert
+  assert.deepEqual(readiness, { ready: true, missing: [], version: '1.4.5' })
+  assert.deepEqual(programs.asked, ['bun', 'bun'])
+})
+
 // protects=a Bun that exists but fails at once is named with how it failed, so the learner is not sent to install Bun again; fails_when=the failure reads as no Bun found, as a slow Bun, or as ready; no_claim=which failures real Bun produces
 test('a Bun that ends bun -e with an exit code makes the bun-test readiness name that exit code', async () => {
   // Arrange

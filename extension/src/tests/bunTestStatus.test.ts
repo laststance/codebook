@@ -32,7 +32,7 @@ const noBun: RunBunProgram = async () => {
 
 /**
  * Prepares a service whose node-test profile has its run factory and history store, whose environment reports the given node-test prerequisites, and whose Bun check is the real one over a scripted Bun reader.
- * @param inputs - The node-test prerequisites the environment reports, the Bun reader and the check's wait.
+ * @param inputs - The node-test prerequisites the environment reports, the Bun reader, the check's wait and the reader of the Bun file's stamp.
  * @returns The harness and its service.
  * @example const { harness, service } = await bunTestStatusService({ nodeTest, runProgram: bunOnPath })
  */
@@ -44,6 +44,7 @@ async function bunTestStatusService(inputs: {
   }
   runProgram: RunBunProgram
   waitMs?: number
+  fileStampOf?: (path: string) => Promise<string | undefined>
 }) {
   const harness = await createHarness(),
     { service } = harness
@@ -62,6 +63,9 @@ async function bunTestStatusService(inputs: {
   const checkBunTest = createBunTestReadinessCheck({
     runProgram: inputs.runProgram,
     ...(inputs.waitMs === undefined ? {} : { waitMs: inputs.waitMs }),
+    ...(inputs.fileStampOf === undefined
+      ? {}
+      : { fileStampOf: inputs.fileStampOf }),
   })
   service.environment.bunTestReadiness = () =>
     checkBunTest('/opt/homebrew/bin', '/Users/learner')
@@ -163,6 +167,55 @@ test('codebook_status answers within its bound while Bun never answers, naming B
       status,
       'hung',
       'codebook_status must answer while Bun hangs',
+    )
+    const profile =
+      status === 'hung'
+        ? undefined
+        : status.profiles.find(
+            (candidate) => candidate.id === NODE_TEST_PROFILE,
+          )
+    assert.deepEqual(
+      profile?.prerequisites && 'bunTest' in profile.prerequisites
+        ? profile.prerequisites.bunTest
+        : undefined,
+      {
+        ready: false,
+        missing: [
+          `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (the first bun on the editor's PATH, then ~/.bun/bin/bun) did not answer \`bun -e\` within 0.1 seconds. Call codebook_status again; if Bun still does not answer, ask the learner to check that \`bun --version\` works in a terminal.`,
+        ],
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=codebook_status answering while the remembered Bun's file sits on a home folder whose file system stopped answering (NFS, SMB): the chat gets the status with Bun named as not answering instead of waiting on that file; fails_when=the status call waits for the remembered Bun's file read without a bound; no_claim=a real network file system, or the probe's own deadline
+test('codebook_status answers within its bound while the remembered Bun file stops answering, naming Bun as not answering', async () => {
+  // Arrange
+  let fileAnswers = true
+  const { harness, service } = await bunTestStatusService({
+    nodeTest: { ready: true, missing: [], vitestSearch: 'usable' },
+    runProgram: bunOnPath,
+    waitMs: 100,
+    fileStampOf: () =>
+      fileAnswers
+        ? Promise.resolve('41203398:1790000000123456789:61734320')
+        : new Promise<string | undefined>(() => {}),
+  })
+  try {
+    // The first status call remembers the usable Bun; then its file stops answering.
+    await service.status()
+    fileAnswers = false
+
+    // Act
+    const status = await withinBound(service.status(), 10_000)
+
+    // Assert
+    assert.notEqual(
+      status,
+      'hung',
+      'codebook_status must answer while the remembered Bun file hangs',
     )
     const profile =
       status === 'hung'

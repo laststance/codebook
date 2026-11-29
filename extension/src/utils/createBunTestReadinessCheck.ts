@@ -23,9 +23,9 @@ export type BunTestReadiness = {
 type BunTestReadinessInputs = {
   /** Runs a candidate Bun: {@link runBunProgram} in the editor, a scripted fake in tests. */
   runProgram: RunBunProgram
-  /** Names a file so a changed or removed Bun is noticed ({@link readFileStamp} unless a test names its own). */
+  /** Names a file so a changed or removed Bun is noticed ({@link readFileStamp} unless a test names its own); a read that throws or rejects reads as a missing file. */
   fileStampOf?: (path: string) => Promise<string | undefined>
-  /** How long one call waits for the lookup ({@link BUN_TEST_STATUS_WAIT_MS} unless a test shortens it). */
+  /** How long one call waits in all, for the remembered Bun's file read and the lookup together ({@link BUN_TEST_STATUS_WAIT_MS} unless a test shortens it). */
   waitMs?: number
 }
 
@@ -37,8 +37,8 @@ type RememberedBun = {
   stamp: string
 }
 
-/** One running lookup and the question (PATH and home) it answers. */
-type RunningLookup = { question: string; finding: Promise<BunRuntimeFinding> }
+/** The one running check of a question (PATH and home): the remembered Bun's file read and, when that does not settle it, the lookup; every call for the same question waits for it while it runs. */
+type RunningCheck = { question: string; readiness: Promise<BunTestReadiness> }
 
 /**
  * Words what the Bun lookup found as the bun-test readiness, in the words of the start it would refuse ({@link bunTestFindingWordsOf}); called by the check {@link createBunTestReadinessCheck} makes, once its lookup answered or its remembered Bun is given again.
@@ -65,9 +65,9 @@ function bunTestReadinessOf(finding: BunRuntimeFinding): BunTestReadiness {
 }
 
 /**
- * Words the readiness of a lookup still running when one call's wait ended; called by the check {@link createBunTestReadinessCheck} makes.
+ * Words the readiness of a check still running when one call's wait ended (its read of the remembered Bun's file, or its lookup); called by the check {@link createBunTestReadinessCheck} makes.
  * @param waitMs - How long the call waited.
- * @returns Not ready, with the start's own opening for a Bun that did not answer in time ({@link bunTestFindingWordsOf}) and the request for another status call (the lookup goes on and its answer serves that call).
+ * @returns Not ready, with the start's own opening for a Bun that did not answer in time ({@link bunTestFindingWordsOf}) and the request for another status call (the check goes on and its answer serves that call).
  * @example notAnsweredInTime(2_000).missing[0] // => 'node-test\'s adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (…) did not answer `bun -e` within 2 seconds. …'
  */
 function notAnsweredInTime(waitMs: number): BunTestReadiness {
@@ -87,17 +87,17 @@ function notAnsweredInTime(waitMs: number): BunTestReadiness {
  * Gives what a settled lookup leaves remembered; called by the check {@link createBunTestReadinessCheck} makes, each time a lookup settles.
  * @param question - The PATH and home the lookup answered, as one key.
  * @param finding - What the lookup found.
- * @param fileStampOf - Names the Bun's file ({@link readFileStamp}).
+ * @param stampOf - Names the Bun's file (the check's shared read of {@link readFileStamp}).
  * @returns The usable Bun with its file's stamp; `undefined` for any other finding, and for a Bun whose file cannot be named, since its later change could not be told.
  * @example await rememberedBunOf('["/opt/homebrew/bin","/Users/learner"]', { state: 'usable', executable: '/opt/homebrew/bin/bun', version: '1.4.5' }, readFileStamp) // => { question: '…', executable: '/opt/homebrew/bin/bun', version: '1.4.5', stamp: '41203398:1790000000123456789:61734320' }
  */
 async function rememberedBunOf(
   question: string,
   finding: BunRuntimeFinding,
-  fileStampOf: NonNullable<BunTestReadinessInputs['fileStampOf']>,
+  stampOf: NonNullable<BunTestReadinessInputs['fileStampOf']>,
 ): Promise<RememberedBun | undefined> {
   if (finding.state !== 'usable') return undefined
-  const stamp = await fileStampOf(finding.executable)
+  const stamp = await stampOf(finding.executable)
   return stamp === undefined
     ? undefined
     : {
@@ -111,8 +111,8 @@ async function rememberedBunOf(
 /**
  * Makes the Bun check behind `codebook_status`'s `profiles['node-test'].prerequisites.bunTest`; created once per editor window by {@link createEnvironment}, whose `bunTestReadiness` calls it for every status answer and never for a start.
  *
- * Why it exists: a run with `adapter: "bun-test"` needs the learner's own Bun ({@link findBunRuntime}), and the agent should learn before a start whether one is usable here, without status ever waiting on a hung Bun.
- * Bound: one lookup runs at a time, so a call made while one runs for the same PATH and home waits for it and starts no other probe; a call waits at most `waitMs` and then answers that Bun did not answer in time, while the probe ends at its own deadline. Only a usable Bun is remembered: it is given again without a probe while the same PATH and home lead to its file unchanged ({@link readFileStamp}); any other finding is looked up again at the next call, so a Bun the learner installs or updates meanwhile is found.
+ * Why it exists: a run with `adapter: "bun-test"` needs the learner's own Bun ({@link findBunRuntime}), and the agent should learn before a start whether one is usable here, without status ever waiting on a hung Bun or on a file system that stopped answering (a home folder on NFS or SMB).
+ * Bound: one check runs at a time for a PATH and home, reading the remembered Bun's file and, when that does not settle it, looking Bun up; a call made while one runs for the same PATH and home waits for it and starts no other read or probe, and each file has at most one stamp read pending, so polls never pile up `stat` calls or probes. A call waits at most `waitMs` in all, the file read included, and then answers that Bun did not answer in time, while the check goes on (the probe ends at its own deadline). Only a usable Bun is remembered: it is given again without a probe while the same PATH and home lead to its file unchanged ({@link readFileStamp}); any other finding is looked up again at the next call, so a Bun the learner installs or updates meanwhile is found.
  *
  * @param inputs - The program reader, the file stamp and the wait ({@link BunTestReadinessInputs}).
  * @returns A function of the PATH and the home folder the lookup uses that answers the readiness ({@link BunTestReadiness}); it never rejects.
@@ -132,50 +132,73 @@ export function createBunTestReadinessCheck(
   // The waits are bounded by their time alone; nothing aborts them.
   const neverAborted = new AbortController().signal
   let remembered: RememberedBun | undefined
-  let running: RunningLookup | undefined
-  /** Starts the one lookup of a question; when it settles it replaces what was remembered and lets the next call start a new one. */
-  const startLookup = (question: string, home: string): RunningLookup => {
-    const lookup: RunningLookup = {
+  let running: RunningCheck | undefined
+  // The stamp read of each file still pending.
+  const pendingStamps = new Map<string, Promise<string | undefined>>()
+  /** Reads a file's stamp, or waits for its read still pending, so a file system that stopped answering holds one `stat` of that file at most; a read that throws or rejects reads as a missing file. */
+  const stampOnce = (path: string): Promise<string | undefined> => {
+    const pending = pendingStamps.get(path)
+    if (pending) return pending
+    const read = (async () => fileStampOf(path))()
+      .catch(() => undefined)
+      // No other read of the file starts while this one is pending, so the entry it leaves is its own.
+      .finally(() => pendingStamps.delete(path))
+    pendingStamps.set(path, read)
+    return read
+  }
+  /** Gives the remembered Bun again, without a probe, while the same PATH and home lead to its unchanged file; `undefined` when a lookup must answer instead (another question, a changed or missing file). */
+  const reusedReadinessOf = async (
+    question: string,
+  ): Promise<BunTestReadiness | undefined> => {
+    const known = remembered
+    // Another question, or a file that changed or is gone, needs a lookup.
+    if (
+      known?.question !== question ||
+      (await stampOnce(known.executable)) !== known.stamp
+    )
+      return undefined
+    return bunTestReadinessOf({
+      state: 'usable',
+      executable: known.executable,
+      version: known.version,
+    })
+  }
+  /** Looks Bun up for a question; what it finds replaces whatever was remembered before. */
+  const lookedUpReadinessOf = async (
+    question: string,
+    home: string,
+  ): Promise<BunTestReadiness> => {
+    const finding = await findBunRuntime(runProgram, home)
+    remembered = await rememberedBunOf(question, finding, stampOnce)
+    return bunTestReadinessOf(finding)
+  }
+  /** Starts the one check of a question: the remembered Bun's file read, then the lookup when that does not settle it; when it settles, the next call starts a new one. */
+  const startCheck = (question: string, home: string): RunningCheck => {
+    const check: RunningCheck = {
       question,
-      finding: findBunRuntime(runProgram, home)
-        .then(async (finding) => {
-          // The last settled answer replaces whatever was remembered before.
-          remembered = await rememberedBunOf(question, finding, fileStampOf)
-          return finding
-        })
-        // However it settled, the lookup no longer runs, so the next call starts a new one.
+      readiness: reusedReadinessOf(question)
+        .then((reused) => reused ?? lookedUpReadinessOf(question, home))
         .finally(() => {
-          if (running === lookup) running = undefined
+          // However it settled, the check no longer runs, so the next call starts a new one.
+          if (running === check) running = undefined
         }),
     }
-    return lookup
+    return check
   }
   return async (searchPath, home) => {
     const question = JSON.stringify([searchPath ?? '', home])
-    const known = remembered
-    // A usable Bun is given again without a probe while the same PATH and home lead to its unchanged file.
-    if (
-      known?.question === question &&
-      (await fileStampOf(known.executable)) === known.stamp
-    )
-      return bunTestReadinessOf({
-        state: 'usable',
-        executable: known.executable,
-        version: known.version,
-      })
-    let lookup = running
-    // One lookup at a time: a call made while one runs for the same question waits for it.
-    if (lookup?.question !== question) {
-      lookup = startLookup(question, home)
-      running = lookup
+    let check = running
+    // One check at a time: a call made while one runs for the same question waits for it, its file read and its lookup included.
+    if (check?.question !== question) {
+      check = startCheck(question, home)
+      running = check
     }
-    const finding = await waitWithin(lookup.finding, {
+    // One wait bounds the whole call, so a slow file read and a slow probe never add up.
+    const readiness = await waitWithin(check.readiness, {
       timeoutMs: waitMs,
       signal: neverAborted,
       sleep: sleepUntilAborted,
     })
-    return finding === undefined
-      ? notAnsweredInTime(waitMs)
-      : bunTestReadinessOf(finding)
+    return readiness ?? notAnsweredInTime(waitMs)
   }
 }

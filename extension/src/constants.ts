@@ -2099,7 +2099,7 @@ export const NODE_TEST_READINESS_DIRECTORY_LIMIT = 256
 export const NODE_TEST_READINESS_ENTRY_LIMIT = 20_000
 /** How long one `codebook_status` readiness search may look before it stops and says it did not look further; checked between folders and entries, so a slow file system cannot hold the status call ({@link searchRepositoryVitest}). */
 export const NODE_TEST_READINESS_TIMEOUT_MS = 2_000
-/** How long one `codebook_status` waits for the Bun lookup of `adapter: "bun-test"` before it names Bun as not answering; the probe itself ends at its own deadline ({@link BUN_VERSION_READ_TIMEOUT_MS}), so a hung Bun never holds the status call longer than this ({@link createBunTestReadinessCheck}). */
+/** How long one `codebook_status` waits for the Bun of `adapter: "bun-test"` (the read of the remembered Bun's file and the lookup together) before it names Bun as not answering; the probe itself ends at its own deadline ({@link BUN_VERSION_READ_TIMEOUT_MS}), so neither a hung Bun nor a file system that stopped answering holds the status call longer than this ({@link createBunTestReadinessCheck}). */
 export const BUN_TEST_STATUS_WAIT_MS = 2_000
 /** What `codebook_status` says beside the node-test profile's `bunTest`: which runner `ready` and `missing` answer for, and what a start with `adapter: "bun-test"` needs instead. */
 export const NODE_TEST_READINESS_NOTE = `ready and missing answer for adapter "vitest-node" (vitestSearch names what the search for a usable Vitest found). A start with adapter "bun-test" (API ${BUN_TEST_API}) needs bunTest.ready instead of that Vitest; bunTest.missing names what Bun lacks, and every missing entry other than the Vitest search's applies to it too.`
