@@ -82,6 +82,22 @@ test('the README says a Bun pause at a declared stop counts only while the cited
   assert.deepEqual(missing, [])
 })
 
+// Value: protects=p1/outside-voice#3 in the README: a run saved or stopped at a pause read after Bun started a second test has its stops attributed to no test before Bun's report, with the run's own sentence, until the report confirms the cited test, while a pause of the first test Bun entered keeps them citable; fails_when=the README still says every run saved before its report keeps its stops citable (a learner then claims a second test's stop as the cited test's), or drops the retry and repeats case the report tells apart; why_new=the run now withdraws the stops' attribution at such a pause; seam=none; no_claim=that the run and the seal behave this way (ownedNodeTestRunBun and nodeTestBunReportRefusal tests)
+test('the README says a pause after Bun started a second test withdraws the stops’ attribution before Bun’s report', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const section = bunTestSectionOf(readme)
+  const missing = [
+    'and, before the report, from a pause at a declared stop after Bun has started a second test, caught at run time once that test starts',
+    'or the cited test ran again through its `retry` or `repeats` option, so a run saved or stopped at such a pause has its stops attributed to no test too',
+    "`Bun had entered <N> tests of <testFile> when declared stop <K> paused (…)`, until Bun's report, once read, confirms the cited test.",
+    'Otherwise only a report that was read and refused does this: a run saved or stopped at a pause of the first test Bun entered',
+  ].filter((phrase) => !section.includes(phrase))
+  // Assert
+  assert.deepEqual(missing, [])
+})
+
 // Value: protects=the README's API paragraph names API 1.47 as the current API and says what it adds; fails_when=the API sentence still names the previous API as current or omits the bun-test adapter; no_claim=the value of API_VERSION (the API pins test it)
 test('the README names API 1.47 and its bun-test adapter as the newest additive change', async () => {
   // Arrange

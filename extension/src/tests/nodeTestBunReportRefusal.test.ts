@@ -54,6 +54,8 @@ type RefusalRunSteps = {
   advanceFails?: () => Error
   /** Makes the preparation fail before the first stop, as a test that exited before it does; nothing reaches a stop. */
   prepareFails?: () => Error
+  /** The sentence the run keeps from its first stop on, before any report, as the owned run does at a pause read after Bun entered a second test. */
+  refusalAtFirstStop?: string
 }
 
 /**
@@ -135,6 +137,7 @@ async function refusalRunHarness(steps: RefusalRunSteps) {
         refusal = steps.refusal
         throw steps.prepareFails()
       }
+      refusal = steps.refusalAtFirstStop
       return stops[cursor]!
     },
     hasNextStop() {
@@ -489,6 +492,39 @@ test('a Vitest run whose report matched two tests names Vitest’s report and ke
     assert.equal(history.header.version, 2)
     assert.equal(history.seal?.unattributedStops, undefined)
     assert.deepEqual(state.nodeTest?.captureMissing, [])
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// Value: protects=p1/outside-voice#3 end to end in the service: a Bun run that keeps its attribution refusal from a pause on, before any report (the second matched test reached the stop), and is saved at that pause seals its stops as attributed to no test, so nodeTest.captureMissing names the refusal and no saved step can claim the stop; fails_when=a seal at a pause reads the run's refusal only after its result, so the save keeps the second test's stop citable as the cited test's; why_new=no test sealed a run at a pause while its run already refused the attribution (a guard of the seal path the run's new refusal relies on, green before it, not a red test); seam=none; no_claim=when the owned run keeps the refusal (ownedNodeTestRunBun tests), and a pause of the first matched test (O10 keeps it citable)
+test('a Bun run saved at a pause after its run withdrew the stops’ attribution seals them as attributed to no test, before any report', async () => {
+  // Arrange
+  const runTimeRefusal =
+    "Bun had entered 2 tests of src/theme.test.ts when declared stop 1 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test."
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    refusalAtFirstStop: runTimeRefusal,
+  })
+  try {
+    const { record, studyId } = await run.start()
+
+    // Act
+    const state = await run.service.stop({
+      instanceId: run.service.instanceId,
+      runId: record.id,
+    })
+    const history = await run.service.nodeHistoryStore!.read(studyId)
+
+    // Assert
+    assert.equal(state.nodeTest?.historyStatus, 'partial')
+    assert.deepEqual(history.seal?.unattributedStops, {
+      reason: runTimeRefusal,
+    })
+    assert.deepEqual(state.nodeTest?.captureMissing, [
+      { kind: 'stop-attribution', reason: runTimeRefusal },
+      { kind: 'execution' },
+    ])
   } finally {
     await run.harness.close()
   }

@@ -2193,6 +2193,52 @@ test('a pause at a Bun test’s declared stop whose test window is not answered 
   assert.deepEqual(eventsOf(harness.events, 'node-test.stop-outside-test'), [])
 })
 
+// Value: protects=p1/outside-voice#3: a Bun pause at a declared stop read after Bun had entered a second test (two tests whose titles join alike both matched the anchored pattern, and the second reached the stop) attributes the run's stops to no test at once, before Bun's report is read, so a save at that pause no longer keeps the stop citable as the cited test's; the stop itself is still captured; fails_when=only the report read at the test's end refuses the run, so a run saved at the second test's pause keeps that stop citable as the cited test's observation; why_new=the run had no run-time sign of a second test before the test window counted the tests Bun entered; seam=none; no_claim=a pause during the first matched test (owner decision O10 keeps its stops citable until the report) and the seal's own marking (nodeTestBunReportRefusal tests)
+test('a Bun pause at a declared stop after Bun entered a second test attributes the run’s stops to no test before Bun’s report is read', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    windowAnswer: { insideTest: true, testsEntered: 2 },
+  })
+
+  // Act
+  const stop = await within(harness.run.prepare(), 5_000)
+  const refusalAtPause = harness.run.reportRefusal
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(typeof stop === 'object', 'the run captured its first stop')
+  assert.equal(stop.index, 0)
+  assert.equal(
+    refusalAtPause,
+    "Bun had entered 2 tests of packages/app/test/slug.test.ts when declared stop 1 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.",
+  )
+  assert.deepEqual(harness.verifiedReports, [])
+})
+
+// Value: protects=p1/outside-voice#3's limit: a second test Bun entered may be the cited test run again (its retry or repeats option), which only Bun's report tells, so the stops withdrawn at the pause become the cited test's again once the report, read at the test's end, confirms exactly the cited test; fails_when=the pause's withdrawal outlives a report that confirms the cited test, so a retried test's finished run seals its stops as attributed to no test; why_new=the run withdrew no stop before its report until the window counted the tests Bun entered; seam=none; no_claim=how Bun reports a retried test (the probe: one testcase for retry and for repeats, Bun 1.4.5)
+test('a Bun run that entered its cited test twice keeps its stops once Bun’s report confirms the cited test', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    windowAnswer: { insideTest: true, testsEntered: 2 },
+    reportStatus: 'passed',
+  })
+  await harness.run.prepare()
+  const refusalAtPause = harness.run.reportRefusal
+
+  // Act
+  await harness.run.complete()
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(
+    refusalAtPause,
+    "Bun had entered 2 tests of packages/app/test/slug.test.ts when declared stop 1 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.",
+  )
+  assert.equal(harness.run.reportRefusal, undefined)
+})
+
 // Value: protects=a read of a Bun test's window that the paused test never answers ends at its own bound, and the pause is then captured as the stop with node-test.test-window-unconfirmed naming the timeout; fails_when=the read waits for its answer without a bound, so a Bun that does not answer while paused holds the stop for good, or the timeout drops the stop; why_new=the run read no test window before; seam=none; no_claim=the bound's production length (BUN_TEST_WINDOW_READ_TIMEOUT_MS, 2 s)
 test('a read of a Bun test’s window that gets no answer ends at its bound, and the pause is captured as before', async (t) => {
   // Arrange

@@ -83,6 +83,7 @@ import { releaseVitestListings } from './utils/releaseVitestListings'
 import { repositoryPosixPath } from './utils/repositoryPosixPath'
 import type { CauseRoots } from './utils/sanitizeCause'
 import { selectCheckedNodeFrame } from './utils/selectCheckedNodeFrame'
+import { severalBunTestsEnteredText } from './utils/severalBunTestsEnteredText'
 import { REAL_DEADLINE_TIMERS, startSlotDeadline } from './utils/slotDeadline'
 import {
   sourceImportBindings,
@@ -196,6 +197,8 @@ export class OwnedNodeTestRun {
   private launch?: PreparedOwnedTestLaunch
   /** The sentence of the first result check that refused the run ({@link verifyResult}); {@link reportRefusal} gives it. */
   private refusedByReport?: string
+  /** The sentence a Bun run keeps from a pause at a declared stop read after Bun had entered a second test ({@link severalBunTestsEnteredText}) until Bun's report is read: a report that confirms the cited test clears it (the second test was the cited test again), one that refuses it gives its own sentence ({@link reportRefusal}). */
+  private refusedAfterSecondTest?: string
   /** The final continuation while it waits for the process and reads Vitest's report; the release removes the report only once it settled (EN5). */
   private completing?: Promise<unknown>
   /** The read of Bun's report after the test ended before a declared stop ({@link bunEarlyExitText}); the release removes the report only once it settled, as it waits for {@link completing}. */
@@ -1459,6 +1462,13 @@ export class OwnedNodeTestRun {
     // Vitest runs only the cited test once it listed it, so a pause at the stop's place is the test's.
     if (launch?.runner !== 'bun-test') return candidate
     const testWindow = await this.readBunTestWindow(index, launch.holdToken)
+    // A pause after Bun entered a second test can be no stop the run attributes to the cited test before Bun's report tells which tests ran (p1/outside-voice#3).
+    if (testWindow !== undefined && testWindow.testsEntered > 1)
+      this.refusedAfterSecondTest ??= severalBunTestsEnteredText(
+        testWindow.testsEntered,
+        this.configuration.testFile,
+        index + 1,
+      )
     if (testWindow === undefined || testWindow.insideTest) return candidate
     this.stopsPausedOutsideTest.add(index)
     const resumed = this.isOwnedBreakpointPauseAlone(
@@ -1696,8 +1706,8 @@ export class OwnedNodeTestRun {
     output: string,
   ): Promise<'passed' | 'failed'> {
     try {
-      if (launch.runner === 'bun-test')
-        return await verifyBunTestResult({
+      if (launch.runner === 'bun-test') {
+        const status = await verifyBunTestResult({
           reportFile: launch.report.file,
           workingFolder: launch.workingFolder,
           testFile: launch.testFile,
@@ -1705,6 +1715,10 @@ export class OwnedNodeTestRun {
           testTitles: launch.testTitles,
           output,
         })
+        // Bun's report shows exactly the cited test, so a second test Bun entered was the cited test again (its retry or repeats): the stops are the cited test's.
+        this.refusedAfterSecondTest = undefined
+        return status
+      }
       return await verifyVitestTestResult(
         launch.report.file,
         launch.testFile,
@@ -1719,13 +1733,13 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Gives the sentence the run's test report refused the cited test with, once a result check at the run's end ({@link verifyResult}) could not confirm that exactly the cited test ran: a title pattern that ran no test or several, another test or file, a failed hook, a describe that threw, or no readable report.
-   * Why it exists: a stop names no test, and Bun has no listing, so a pattern that matches two tests runs both while the stops are recorded; {@link StudyService.sealNodeHistory} attributes a Bun test history's stops to no test with this sentence (F3).
-   * @returns The report's sentence, or `undefined` while no check refused the run (also when the report confirmed the cited test, whatever its result, and when the run was stopped before a check refused it).
+   * Gives the sentence the run's test report refused the cited test with, once a result check at the run's end ({@link verifyResult}) could not confirm that exactly the cited test ran: a title pattern that ran no test or several, another test or file, a failed hook, a describe that threw, or no readable report. Before Bun's report is read, a Bun run gives {@link severalBunTestsEnteredText}'s sentence from a pause at a declared stop read after Bun had entered a second test on, until the report decides.
+   * Why it exists: a stop names no test, and Bun has no listing, so a pattern that matches two tests runs both while the stops are recorded; {@link StudyService.sealNodeHistory} attributes a Bun test history's stops to no test with this sentence (F3), also when the learner saves at a pause before the report exists.
+   * @returns The report's sentence, else the second-test sentence while the report is unread; `undefined` while neither refused the run (also when the report confirmed the cited test, whatever its result, and when the run was stopped before a check refused it).
    * @example run.reportRefusal // => 'The title pattern matched 2 tests in test/slug.test.ts: ["slug a","b"], ["slug","a b"]; Codebook requires exactly the cited test.'
    */
   get reportRefusal(): string | undefined {
-    return this.refusedByReport
+    return this.refusedByReport ?? this.refusedAfterSecondTest
   }
 
   /** Cancels the run and releases only its tracked native sessions, breakpoint and process group. @example await run.stop() */
