@@ -259,6 +259,7 @@ async function runDirectoriesIn(temporary) {
   )
 }
 
+// Value: protects=the measured gate's budget: `pnpm health`, the gate's health check and the CI health shards score against the baseline retaken on revision 1869be71 (Fallow 3.50.0, Cycle 0155) at cyclomatic 20, cognitive 15 and CRAP 30; fails_when=the reference names another revision or a baseline file whose bytes differ from the retake, or the limits are loosened, so a later baseline would absorb findings the retake did not have; seam=the real reference and the real measured baseline, hashed with CRLF read as LF; no_claim=that the retake itself was measured correctly (its suite and coverage hashes are recorded in the reference and the cycle Issue)
 test('the measured gate keeps the budget retaken on revision 1869be71 at the 20/15/30 limits', async () => {
   // Arrange
   const reference = JSON.parse(
