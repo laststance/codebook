@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 import type * as vscode from 'vscode'
@@ -20,6 +21,7 @@ import type { BunTestExecutionPlan } from '../utils/planBunTestExecution'
 import { defer } from './utils/defer'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { within } from './utils/within'
 
 /** The adapter's DAP id for Codebook's own breakpoint. */
 const OWNED_BREAKPOINT_ID = 7
@@ -43,6 +45,8 @@ const SECOND_STOP = { ...STOP, line: 4 }
 const MOVED_PLACE = { line: 6, column: 3 }
 /** Where the learner's own breakpoint holds the test while its file loads: the body of `lower`, in `src/lower.ts` of the working folder, which the library imports. */
 const LOAD_PAUSE = { name: 'lower', line: 2, column: 3 }
+/** How long a test lets the run look at a pause that still holds the test, so that a second report of one pause would show. */
+const LOOKS_AT_A_HELD_PAUSE_MS = 300
 
 /** What one harness run does: when its owned breakpoints verify, whether the test reaches the hold, how the test goes on after the release, and what Bun's report says. */
 type BunRunSteps = {
@@ -974,4 +978,186 @@ test('a Bun test’s second stop that never verifies during the first stop’s p
     "Declared stop 2 at packages/app/src/slug.ts:4 did not bind on Bun: the debugger verified no breakpoint on that line while the test was paused at declared stop 1, so the test was not run on. On Bun the first line a module can pause at (in a module that only declares functions, the first statement of its first function) holds the debugger's own module-entry breakpoint, and code that is not loaded yet (a module the test loads later) cannot be armed. Declare the stop on another line of the same function, or in code the test file loads, then start the test again with a new key.",
   )
   assert.equal(harness.calls.includes('continue'), false)
+})
+
+// protects=a learner's own breakpoint that holds a Bun test while its file loads, longer than the run's budget for the hold and while the run's read of the hold waits for its answer, does not count against that budget or that answer's bound: once the learner continues, the run reaches the hold and pauses at the first declared stop; fails_when=the wait counts the paused interval as running time (it sampled the pause state at each look, so a pause that began and ended while a read was pending was added whole) and fails with "Timed out waiting for the Bun test hold", or a read the pause holds back fails at its answer's bound; no_claim=whether a real paused Bun answers Runtime.evaluate at once or only after the resume (the run serves both)
+test('a learner’s pause while a Bun test loads, longer than the hold’s budget and holding back the run’s read, still lets the test reach its first stop', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    budgetMs: 500,
+    answerBoundMs: 500,
+    learnerPausesWhileLoading: { holdsBackRead: true, continuesAfterMs: 1_200 },
+  })
+
+  // Act
+  const stop = await harness.run.prepare()
+  await harness.run.stop()
+
+  // Assert
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+  assert.deepEqual(
+    harness.calls.filter((call) => call !== 'hold-asked'),
+    [
+      'hold-reached',
+      'arm',
+      'bound',
+      'release',
+      'stop-debugging',
+      'stop-debugging',
+      'close',
+    ],
+  )
+})
+
+// protects=the answer bound of a read of a Bun test's hold still holds while the test runs: a read the running test never answers ends the run at that bound, before anything is armed, though a pause no longer counts against it; fails_when=the pause-aware read waits for an answer without a bound, so a test process that stops answering holds the run for its whole budget or for good; no_claim=the bound's production length (ACTIVE_TIMEOUT_MS, 20 s); a guard of the bound the pause-aware read keeps, not a red test of an earlier defect
+test('a read of a Bun test’s hold that the running test never answers ends the run at the answer’s bound', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    holdReadsUnanswered: true,
+    answerBoundMs: 300,
+  })
+
+  // Act
+  const failure = await rejectionOf(harness.run.prepare())
+
+  // Assert
+  assert.equal(messageOf(failure), 'Timed out waiting for the Bun test hold')
+  assert.equal(harness.calls.includes('arm'), false)
+})
+
+// protects=a learner's own breakpoint that holds a Bun test while its file loads is reported once as node-test.learner-paused with its repository path, line, column and reason, as a pause before a declared stop is, so the agent can ask the learner to continue it; Codebook never resumes it, and once the learner continues the run reaches its first stop; fails_when=the hold's wait records nothing (the agent cannot tell the learner to continue in the native debugger), records the pause again at each look, or resumes it itself; no_claim=what the agent says to the learner (the node-test help's sentence)
+test('a learner’s pause while a Bun test loads is reported once as a learner pause and is left for the learner to continue', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    learnerPausesWhileLoading: {},
+  })
+  const preparation = harness.run.prepare()
+  await waitUntil(
+    () =>
+      harness.events.some((event) => event.type === 'node-test.learner-paused'),
+    'the learner pause the run reports',
+    5_000,
+  )
+  // The run looks at the pause several more times while it still holds the test.
+  await delay(LOOKS_AT_A_HELD_PAUSE_MS)
+
+  // Act
+  harness.learnerContinues()
+  const stop = await preparation
+  await harness.run.stop()
+
+  // Assert
+  assert.deepEqual(
+    harness.events.filter((event) => event.type === 'node-test.learner-paused'),
+    [
+      {
+        type: 'node-test.learner-paused',
+        detail: {
+          index: 0,
+          path: 'packages/app/src/lower.ts',
+          line: 2,
+          column: 3,
+          reason: 'breakpoint',
+        },
+      },
+    ],
+  )
+  assert.equal(harness.calls.includes('continue'), false)
+  assert.equal(stop.index, 0)
+})
+
+// protects=a Bun test whose file fails at once (a missing package under --no-install, a syntax error), so its process exits while the debugger attaches, ends the run at once with the early-exit explanation from Bun's report and the Bun recovery, well before the attach budget; fails_when=the binding wait polls the ended sessions until its 45 s budget and only then explains the exit; no_claim=how fast js-debug ends the sessions of an exited process
+test('a Bun test that exits while the debugger attaches ends the run at once, naming the exit and Bun’s report', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    exitsDuringAttach: 1,
+    reportProblem: new Error(
+      'Bun wrote no test report, so Codebook cannot confirm that the cited test ran.',
+    ),
+  })
+
+  // Act
+  const outcome = await within(
+    harness.run.prepare().then(
+      () => 'prepared' as const,
+      (error: unknown) => error,
+    ),
+    5_000,
+  )
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(outcome instanceof StudyError)
+  assert.equal(
+    outcome.message,
+    'Owned Node test exited with code 1 before declared stop 1. Bun wrote no test report, so Codebook cannot confirm that the cited test ran. Its output is in the Codebook test output; see codebook://help/node-test.',
+  )
+  assert.equal(outcome.recoveryOverride, NODE_TEST_BUN_FAILED_RECOVERY)
+})
+
+// protects=on a Bun test whose stop the debugger verified by its line alone (no column), an id-less pause of the learner's own breakpoint on that line at another column is not taken for the declared stop: it is reported as the learner's pause and left to the learner, and the owned breakpoint's own pause at the declared place is captured once the learner continues, as the Bun server route judges an id-less pause; fails_when=any column of the verified line counts as the owned breakpoint's place, so the learner's pause at 3:7 is captured as the declared stop with another statement's values; no_claim=whether js-debug names hit ids for a given Bun pause (Cycle 0152 N0 shows it can drop them)
+test('an id-less pause of the learner’s breakpoint on a Bun stop’s line, verified without a column, stays the learner’s and is not captured', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    bindsAtLineOnly: true,
+    pauseWithoutIds: true,
+    learnerPausesFirstOnStopLineAtColumn: 7,
+  })
+  const preparation = harness.run.prepare()
+  await waitUntil(
+    () =>
+      harness.events.some((event) => event.type === 'node-test.learner-paused'),
+    'the learner pause the run reports',
+    5_000,
+  )
+
+  // Act
+  harness.learnerContinues()
+  const stop = await preparation
+  await harness.run.stop()
+
+  // Assert
+  assert.deepEqual(
+    harness.events.filter((event) => event.type === 'node-test.learner-paused'),
+    [
+      {
+        type: 'node-test.learner-paused',
+        detail: {
+          index: 0,
+          path: 'packages/app/src/slug.ts',
+          line: 3,
+          column: 7,
+          reason: 'breakpoint',
+        },
+      },
+    ],
+  )
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+})
+
+// protects=a cited source that the learner changes in the editor without saving while a Bun test's first stop is armed refuses the run with SOURCE_CHANGED before the hold is released, as a Vitest test is not resumed on such a source, so the test never runs on to the stop; fails_when=the run releases the hold on the changed source and refuses only at the stop, after the test ran on; no_claim=the refusal's wording (assertConfiguredSourceDocuments' own tests)
+test('a cited source changed in the editor while a Bun test’s first stop is armed refuses the run before the hold is released', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    typedWhileArming: 'export function slugify() {}\n',
+  })
+
+  // Act
+  const failure = await rejectionOf(harness.run.prepare())
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'SOURCE_CHANGED')
+  assert.equal(harness.calls.includes('release'), false)
 })

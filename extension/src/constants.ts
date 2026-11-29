@@ -2246,6 +2246,8 @@ export const PRINTABLE_VITEST_VERSION =
   /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:[-+][0-9A-Za-z.-]{1,64})?$/
 /** Wait for the owned test process to report its exit after its debugger session ended early. */
 export const NODE_TEST_EXIT_GRACE_MS = 2_000
+/** Wait of a look at whether the owned test process exited while its debugger attaches: none, an exit already observed answers at once. */
+export const NODE_TEST_EXIT_PROBE_MS = 0
 /** Budget for each owned Node test phase: attach through the entry pause, reaching a declared stop while the test runs, and capturing it. */
 export const NODE_TEST_ATTACH_TIMEOUT_MS = 45_000
 export const REPOSITORY_BROWSER_ACTION = 'repository-click'

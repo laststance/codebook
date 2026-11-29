@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
-import { basename, isAbsolute, relative } from 'node:path'
+import { basename, isAbsolute, relative, resolve } from 'node:path'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 import * as vscode from 'vscode'
 
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
+  ACTIVE_TIMEOUT_MS,
   BUN_TEST_LOAD_TIME_STOP_TEXT,
   NODE_REPLAY_DEBUG_CAPTURE_TIMEOUT_MS,
   NODE_REPLAY_DEBUG_MAX_DEPTH,
@@ -14,6 +15,7 @@ import {
   NODE_REPLAY_DEBUG_MAX_VARIABLES,
   NODE_TEST_ATTACH_TIMEOUT_MS,
   NODE_TEST_EXIT_GRACE_MS,
+  NODE_TEST_EXIT_PROBE_MS,
   NODE_TEST_LISTING_PHASE_TIMEOUT_MS,
 } from './constants'
 import {
@@ -56,6 +58,7 @@ import {
   type RetryVitestListingRelease,
 } from './utils/listVitestTestFiles'
 import { nodeTestVitestFailure } from './utils/nodeTestVitestFailure'
+import { PausedSessions } from './utils/pausedSessions'
 import type {
   NodeTestExecutionPlan,
   NodeTestRunPlan,
@@ -78,6 +81,9 @@ import { unboundBunStopText } from './utils/unboundBunStopText'
 import { verifyBunTestResult } from './utils/verifyBunTestResult'
 import { verifyVitestTestResult } from './utils/verifyVitestTestResult'
 
+/** The place of one source breakpoint the learner set: the resolved file path and the one-based line. */
+type LearnerBreakpointPlace = { file: string; line: number }
+
 /** One DAP `stopped` event observed on an owned session, in arrival order; `hitBreakpointIds` names the breakpoints the adapter says caused it. */
 type NativePause = {
   sessionId: string
@@ -85,6 +91,8 @@ type NativePause = {
   reason: string
   afterClientResume: boolean
   hitBreakpointIds?: number[]
+  /** A Bun run: the learner's enabled source breakpoints (none of the run's own) as the editor listed them when the pause arrived, so a pause that names no hit id is not taken for the declared stop where one of them could have made it, also after the learner removed it while the stack was read. */
+  learnerBreakpoints?: LearnerBreakpointPlace[]
 }
 
 export type NodeTestSourceStop = {
@@ -142,7 +150,8 @@ export class OwnedNodeTestRun {
   private readonly abort = new AbortController()
   private readonly active = new Map<string, vscode.DebugSession>()
   private readonly stops: NativePause[] = []
-  private readonly pausedSessions = new Set<string>()
+  /** The owned sessions paused now, with the time each spent paused; a Bun test's wait for its hold counts only the time between them. */
+  private readonly pausedSessions = new PausedSessions()
   /** Sessions whose client sent a resume or step request after their latest `stopped` event. */
   private readonly clientResumes = new Set<string>()
   private readonly name = `codebook node test ${this.id}`
@@ -176,7 +185,7 @@ export class OwnedNodeTestRun {
     private readonly configuration: NodeTestConfiguration,
     private readonly node: string,
     private readonly record: (type: string, detail?: unknown) => unknown,
-    /** The article's text of every source the selected node cites; {@link prepareOwned} refuses the run, and {@link advance} and {@link captureStop} end it at a continuation or at a stop, while the editor holds other text for one of them. A trial without an article gives none. */
+    /** The article's text of every source the selected node cites; {@link prepareOwned} refuses the run, and {@link prepareFirstBunStop}, {@link advance} and {@link captureStop} end it at a Bun test's release, at a continuation or at a stop, while the editor holds other text for one of them. A trial without an article gives none. */
     private readonly citedSources: ConfiguredDescriptor['sources'],
     /** The execution plan of the run's pre-history check: for Vitest the Vitest root, the Vitest and the filter, for Bun the working folder, the test's path and the Bun, which {@link prepareOwned} compares again and launches with. */
     private readonly plan: NodeTestRunPlan,
@@ -198,7 +207,7 @@ export class OwnedNodeTestRun {
             this.breakpoint?.onRequest(session, request)
             // Adapters need not send `continued` after a client resume or step, so the request itself revokes the captured pause.
             if (RESUME_COMMANDS.has(request.command)) {
-              this.pausedSessions.delete(session.id)
+              this.pausedSessions.resume(session.id)
               this.clientResumes.add(session.id)
             }
           },
@@ -214,31 +223,15 @@ export class OwnedNodeTestRun {
               message.type === 'event' &&
               (message as DebugProtocol.Event).event === 'continued'
             )
-              this.pausedSessions.delete(session.id)
+              this.pausedSessions.resume(session.id)
             if (
               message.type === 'event' &&
               (message as DebugProtocol.Event).event === 'stopped'
-            ) {
-              const body = (message as DebugProtocol.StoppedEvent).body
-              if (Number.isInteger(body.threadId)) {
-                this.pausedSessions.add(session.id)
-                const hitBreakpointIds = Array.isArray(body.hitBreakpointIds)
-                  ? body.hitBreakpointIds.filter((id) => Number.isInteger(id))
-                  : undefined
-                this.stops.push({
-                  sessionId: session.id,
-                  threadId: body.threadId!,
-                  reason: body.reason,
-                  afterClientResume: this.clientResumes.delete(session.id),
-                  hitBreakpointIds,
-                })
-                this.record('node-test.dap-stopped', {
-                  sessionId: session.id,
-                  threadId: body.threadId,
-                  reason: body.reason,
-                })
-              }
-            }
+            )
+              this.onStopped(
+                session,
+                (message as DebugProtocol.StoppedEvent).body,
+              )
           },
           onError: (error) =>
             this.record('node-test.debugger-error', { message: error.message }),
@@ -246,12 +239,67 @@ export class OwnedNodeTestRun {
       },
     })
     this.termination = vscode.debug.onDidTerminateDebugSession((session) => {
-      this.pausedSessions.delete(session.id)
+      this.pausedSessions.resume(session.id)
       this.clientResumes.delete(session.id)
       codebookStopLedger.forget(session.id)
       if (this.active.delete(session.id))
         this.record('node-test.session-terminated', { sessionId: session.id })
     })
+  }
+
+  /**
+   * Keeps one `stopped` event of an owned session as a pause of the run, in arrival order, and marks the session paused; the tracker of every owned session calls it.
+   * A Bun pause also keeps the learner's breakpoints as they stood when it arrived ({@link learnerBreakpointsNow}), because such a pause may name no hit id and is then judged by its place.
+   * @param session - The owned session that stopped.
+   * @param body - The event's body; a stop that names no thread is no pause the run can read, and is not kept.
+   * @example this.onStopped(session, { reason: 'breakpoint', threadId: 1, hitBreakpointIds: [7] })
+   */
+  private onStopped(
+    session: vscode.DebugSession,
+    body: DebugProtocol.StoppedEvent['body'],
+  ): void {
+    if (!Number.isInteger(body.threadId)) return
+    this.pausedSessions.pause(session.id)
+    const hitBreakpointIds = Array.isArray(body.hitBreakpointIds)
+      ? body.hitBreakpointIds.filter((id) => Number.isInteger(id))
+      : undefined
+    this.stops.push({
+      sessionId: session.id,
+      threadId: body.threadId!,
+      reason: body.reason,
+      afterClientResume: this.clientResumes.delete(session.id),
+      hitBreakpointIds,
+      ...(this.runsOnBun
+        ? { learnerBreakpoints: this.learnerBreakpointsNow() }
+        : {}),
+    })
+    this.record('node-test.dap-stopped', {
+      sessionId: session.id,
+      threadId: body.threadId,
+      reason: body.reason,
+    })
+  }
+
+  /**
+   * Reads the learner's enabled source breakpoints that are not the run's own, at the moment a Bun pause arrives, as the Bun server route does.
+   * Why it exists: the pause is judged after its stack was read, and the learner may remove the breakpoint that made it meanwhile. Called by {@link onStopped} for a Bun run.
+   * @returns The place of each enabled source breakpoint of the learner.
+   * @example this.learnerBreakpointsNow() // => [{ file: '/repo/packages/app/src/slug.ts', line: 3 }]
+   */
+  private learnerBreakpointsNow(): LearnerBreakpointPlace[] {
+    const ownedId = this.breakpoint?.breakpoint.id
+    return vscode.debug.breakpoints.flatMap((candidate) =>
+      candidate instanceof vscode.SourceBreakpoint &&
+      candidate.enabled &&
+      candidate.id !== ownedId
+        ? [
+            {
+              file: resolve(candidate.location.uri.fsPath),
+              line: candidate.location.range.start.line + 1,
+            },
+          ]
+        : [],
+    )
   }
 
   /** Acquires the exact checked test and waits for its native source breakpoint and variable scope. @example const sourceStop = await run.prepare() */
@@ -442,6 +490,11 @@ export class OwnedNodeTestRun {
             if (signal.aborted) throw error
           }
         }
+        // A test process that exited binds no session (a Bun test whose file failed at once, before any pause): the wait ends now, and the run explains the exit.
+        if (await this.hasTestExited())
+          throw new Error(
+            'Owned Node test exited before its debugger session was bound.',
+          )
         return undefined
       },
       'owned native Node test debugger',
@@ -452,6 +505,18 @@ export class OwnedNodeTestRun {
       sessionId: this.bound.session.id,
       identity: this.bound.identity,
     })
+  }
+
+  /**
+   * Tells whether the owned test process has exited, without waiting for an exit that has not happened.
+   * Called by {@link attachOwned} when no session of the run binds: Bun has no entry pause, so a test file that fails at once (a missing package under `--no-install`, a syntax error) ends the process while the debugger attaches.
+   * @returns `true` once the process's exit was observed; `false` while it runs.
+   * @example await this.hasTestExited() // => true after Bun exited with code 1
+   */
+  private async hasTestExited(): Promise<boolean> {
+    return (
+      (await this.owned!.waitForExit(NODE_TEST_EXIT_PROBE_MS)) !== undefined
+    )
   }
 
   /**
@@ -506,13 +571,13 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Lets a Bun test run to its first declared stop once its file has loaded: waits until the test bootstrap's hold reports reached ({@link waitForBunHold}), arms the first stop and waits until the debugger verifies it ({@link armDeclaredStop}), releases the hold and captures the stop.
+   * Lets a Bun test run to its first declared stop once its file has loaded: waits until the test bootstrap's hold reports reached ({@link waitForBunHold}), arms the first stop and waits until the debugger verifies it ({@link armDeclaredStop}), checks the cited sources open in the editor once more, releases the hold and captures the stop.
    *
    * Why it exists: Bun offers no entry pause like Vitest's `--inspect-brk`, and a stop armed before Bun loads its file can silently never pause (Cycle 0156 probe: "Breakpoint for given location already exists"). The hold runs after the file and the library code it imports loaded, before the first test, so the stop binds once, at its mapped place; the hold is released only after it verified.
    * Called by {@link prepareOwned} for an `adapter: "bun-test"` run, once the debugger is bound. The arming gets its own budget once the hold is reached, however long the test file took to load, as the Bun server route's late arming does.
    * @param launch - The sealed `bun test` command, with the run's hold token.
    * @returns The first declared stop, captured at its native pause.
-   * @throws The hold's or the release's failure, the refusal of a stop bound elsewhere or not at all ({@link unboundBunStopText}), or the capture's failure.
+   * @throws The hold's or the release's failure, the refusal of a stop bound elsewhere or not at all ({@link unboundBunStopText}), a `SOURCE_CHANGED` {@link StudyError} before the release while the editor holds other text for a cited source than the article cites, or the capture's failure.
    * @example await this.prepareFirstBunStop(launch) // => { index: 0, frame: { line: 3, column: 3, … }, … }
    */
   private async prepareFirstBunStop(
@@ -533,6 +598,12 @@ export class OwnedNodeTestRun {
     })
     // Every pause from the release on may be the first declared stop.
     const fromIndex = this.stops.length
+    // Nor is the test released on a cited source the learner changed in the editor without saving while it loaded or while its stop was armed, as a Vitest test is not resumed on one: the stop would mark a line of that text. Compared last, so nothing is awaited between this and the release.
+    assertConfiguredSourceDocuments(
+      this.workspace,
+      this.citedSources,
+      vscode.workspace.textDocuments,
+    )
     const released = await this.evaluateInTest(
       bunTestHoldReleaseExpression(launch.holdToken),
       'the release of the Bun test hold',
@@ -549,33 +620,35 @@ export class OwnedNodeTestRun {
 
   /**
    * Waits until a Bun test reached the test bootstrap's hold: its file and the modules it imports have loaded, and its first test waits for the release.
-   * Time a pause holds the test (the learner's own breakpoint in code that runs while the file loads) does not count against the budget, and nothing is asked of a paused test; only the learner continues such a pause.
+   * Only time the test could run counts against the budget: the session's running clock ({@link PausedSessions.runningClockMs}) stands still from each pause (the learner's own breakpoint in code that runs while the file loads) to its resume. A paused test is asked nothing, and a read of the hold that a pause overtakes is not waited for ({@link evaluateUnlessPaused}); only the learner continues such a pause, which the run reports once ({@link reportLoadPause}).
    * Called by {@link prepareFirstBunStop}.
    * @param token - The run's hold token.
-   * @throws When the test's session ends (the process exited before the hold, for instance when its file failed to load), the run is cancelled, or the test runs {@link NODE_TEST_ATTACH_TIMEOUT_MS} without reaching the hold.
+   * @throws When the test's session ends (the process exited before the hold, for instance when its file failed to load), the run is cancelled, a read of the hold gets no answer within the active bound while the test runs, or the test runs {@link NODE_TEST_ATTACH_TIMEOUT_MS} without reaching the hold.
    * @example await this.waitForBunHold('0f3c…') // resolves once the hold reports reached
    */
   private async waitForBunHold(token: string): Promise<void> {
     const sessionId = this.bound!.session.id
-    let runningMs = 0,
-      lastPollMs = performance.now()
+    const startedMs = this.pausedSessions.runningClockMs(sessionId)
+    const reportedPauses = new Set<NativePause>()
     await waitUntil(
       async () => {
         this.assertActive(sessionId)
-        const nowMs = performance.now(),
-          isHeld = this.pausedSessions.has(sessionId)
         // Only time the test could run counts.
-        if (!isHeld) runningMs += nowMs - lastPollMs
-        lastPollMs = nowMs
-        if (runningMs > NODE_TEST_ATTACH_TIMEOUT_MS)
-          throw new Error('Timed out waiting for the Bun test hold')
-        if (isHeld) return false
-        return (
-          (await this.evaluateInTest(
-            bunTestHoldReachedExpression(token),
-            'the Bun test hold',
-          )) === true
+        if (
+          this.pausedSessions.runningClockMs(sessionId) - startedMs >
+          NODE_TEST_ATTACH_TIMEOUT_MS
         )
+          throw new Error('Timed out waiting for the Bun test hold')
+        // A paused test is asked nothing: the learner continues it.
+        if (this.pausedSessions.has(sessionId)) {
+          await this.reportLoadPause(sessionId, reportedPauses)
+          return false
+        }
+        const answer = await this.evaluateUnlessPaused(
+          bunTestHoldReachedExpression(token),
+          'the Bun test hold',
+        )
+        return answer?.value === true
       },
       'the Bun test hold',
       Number.POSITIVE_INFINITY,
@@ -584,16 +657,86 @@ export class OwnedNodeTestRun {
   }
 
   /**
+   * Reports the pause that holds a Bun test while its file loads, once per pause, as `node-test.learner-paused` with its place ({@link recordLearnerPause}), so the agent can ask the learner to continue it in the native debugger as at a pause before a declared stop; Codebook never resumes it.
+   * Called by {@link waitForBunHold} at each look while the test is paused; a pause already reported records nothing, and neither does one whose stack can no longer be read (the learner continued it meanwhile).
+   * @param sessionId - The bound session.
+   * @param reported - The pauses this wait has reported.
+   * @example await this.reportLoadPause(sessionId, reported) // records { index: 0, path: 'packages/app/src/lower.ts', line: 2, column: 3, reason: 'breakpoint' }
+   */
+  private async reportLoadPause(
+    sessionId: string,
+    reported: Set<NativePause>,
+  ): Promise<void> {
+    const latest = this.stops
+      .filter((stop) => stop.sessionId === sessionId)
+      .at(-1)
+    if (!latest || reported.has(latest)) return
+    reported.add(latest)
+    let trace: DebugProtocol.StackTraceResponse['body']
+    try {
+      trace = (await awaitResponse(
+        this.bound!.session.customRequest('stackTrace', {
+          threadId: latest.threadId,
+          startFrame: 0,
+          levels: 1,
+        }),
+        'the paused stack',
+        this.abort.signal,
+      )) as DebugProtocol.StackTraceResponse['body']
+    } catch {
+      // A pause continued while its stack was read names no place any more; a cancelled run ends the wait at its next look.
+      return
+    }
+    this.recordLearnerPause(0, latest, trace.stackFrames[0])
+  }
+
+  /**
+   * Evaluates one expression in a Bun test that may pause while the answer is awaited: a pause that begins first leaves the answer unread, so a paused test's late answer neither holds the wait nor fails it at the answer's bound, and the caller asks again once the learner continued. The bound ({@link evaluateInTest}) thus counts only time the test runs.
+   * Called by {@link waitForBunHold} for each read of the hold.
+   * @param expression - The expression ({@link bunTestHoldReachedExpression}).
+   * @param description - What is asked, named when the answer does not come in time.
+   * @returns `{ value }` with the expression's value (`undefined` when it threw); `undefined` when the test paused before it answered.
+   * @throws When the run is cancelled, or the answer does not come within the active bound while the test runs.
+   * @example await this.evaluateUnlessPaused(bunTestHoldReachedExpression(token), 'the Bun test hold') // => { value: true }
+   */
+  private async evaluateUnlessPaused(
+    expression: string,
+    description: string,
+  ): Promise<{ value: unknown } | undefined> {
+    const sessionId = this.bound!.session.id
+    const reading = new AbortController()
+    const signal = AbortSignal.any([this.abort.signal, reading.signal])
+    try {
+      return await Promise.race([
+        this.evaluateInTest(expression, description, signal).then((value) => ({
+          value,
+        })),
+        waitUntil(
+          () => this.pausedSessions.has(sessionId),
+          description,
+          Number.POSITIVE_INFINITY,
+          signal,
+        ).then(() => undefined),
+      ])
+    } finally {
+      // The side that lost ends here: the watch for a pause stops, and an answer that comes later is not read.
+      reading.abort()
+    }
+  }
+
+  /**
    * Evaluates one expression in the test process through the bound session's CDP connection, as the ownership check does; used for the Bun test bootstrap's hold.
    * @param expression - The expression ({@link bunTestHoldReachedExpression}, {@link bunTestHoldReleaseExpression}).
    * @param description - What is asked, named when the answer does not come in time.
+   * @param signal - Ends the wait for the answer: the run's cancellation unless a caller stops reading earlier ({@link evaluateUnlessPaused}).
    * @returns The value the expression evaluated to, or `undefined` when it threw.
-   * @throws When the run is cancelled, or the answer does not come within the active bound.
+   * @throws When the signal aborts, or the answer does not come within the active bound.
    * @example await this.evaluateInTest(bunTestHoldReachedExpression(token), 'the Bun test hold') // => true
    */
   private async evaluateInTest(
     expression: string,
     description: string,
+    signal: AbortSignal = this.abort.signal,
   ): Promise<unknown> {
     const answer = await awaitResponse(
       this.bound!.cdp.request('Runtime.evaluate', {
@@ -601,7 +744,8 @@ export class OwnedNodeTestRun {
         returnByValue: true,
       }),
       description,
-      this.abort.signal,
+      signal,
+      ACTIVE_TIMEOUT_MS,
     )
     return answer.exceptionDetails ? undefined : answer.result.value
   }
@@ -801,7 +945,7 @@ export class OwnedNodeTestRun {
 
   /**
    * Classifies the paused stack against the declared stop, at the column the debugger bound the owned breakpoint at on the declared line; called by {@link captureStop} once for each pause.
-   * The debugger may bind a breakpoint requested at one column to another column of the same line, and the stop is then captured there (F155). The bound column is the verified place of the owned breakpoint, or, while its registration is still pending and names no place, the column of a pause that the owned breakpoint itself hit on the declared line. A pause on another line, and a learner's breakpoint on the declared line, keep the declared column.
+   * The debugger may bind a breakpoint requested at one column to another column of the same line, and the stop is then captured there (F155). The bound column is the verified place of the owned breakpoint, or, while its registration is still pending and names no place, the column of a pause that the owned breakpoint itself hit on the declared line. A pause on another line, and a learner's breakpoint on the declared line, keep the declared column; a Bun pause that names no hit id is judged by its place ({@link isAtBoundPlace}).
    * @param frames - The paused thread's frames, top first.
    * @param selected - The declared stop: its file and position.
    * @param pause - The stopped event being examined.
@@ -812,7 +956,10 @@ export class OwnedNodeTestRun {
   private checkFrameAtBoundColumn(
     frames: DebugProtocol.StackFrame[],
     selected: { file: string; source: { line: number; column: number } },
-    pause: { reason: string; hitBreakpointIds?: number[] },
+    pause: Pick<
+      NativePause,
+      'reason' | 'hitBreakpointIds' | 'learnerBreakpoints'
+    >,
   ): ReturnType<typeof selectCheckedNodeFrame> {
     const { line, column } = selected.source
     const verified = this.breakpoint?.verifiedPlace(this.bound!.session)
@@ -834,7 +981,7 @@ export class OwnedNodeTestRun {
     const observedColumn = atDeclared.observedFrame.column
     // A Bun pause that names no hit id is judged by its place alone (js-debug drops a Bun pause's hit ids in some modules, Cycle 0152 N0).
     if (this.isPlaceJudgedPause(pause))
-      return this.isAtBoundPlace(line, observedColumn)
+      return this.isAtBoundPlace(selected.file, observedColumn, line, pause)
         ? check(observedColumn)
         : atDeclared
     const isOwnedHit =
@@ -861,17 +1008,26 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Tells whether a paused column of the declared line is where the debugger bound the owned breakpoint: its bound column when the adapter named one, any column of the line when it named none, as the Bun server route judges an id-less pause.
-   * @param line - The declared line, on which the pause is.
+   * Tells whether a paused column of the declared line is where the debugger bound the owned breakpoint, for a pause that names no hit id: its bound column when the adapter named one; when it named none, any column of the line, unless a breakpoint of the learner lay on that line when the pause arrived, which could have made it. Such a pause is not told apart and stays the learner's (fail closed), as the Bun server route judges an id-less pause.
+   * @param file - The declared source, in which the pause is.
    * @param observedColumn - The paused frame's column.
-   * @returns `true` when the owned breakpoint is bound on that line at that column, or at no named column.
-   * @example this.isAtBoundPlace(3, 3) // => true for a breakpoint bound at 3:3
+   * @param line - The declared line, on which the pause is.
+   * @param pause - The pause, with the learner's breakpoints as they stood when it arrived.
+   * @returns `true` when the owned breakpoint is bound on that line at that column, or at no named column while no breakpoint of the learner lay on the line.
+   * @example this.isAtBoundPlace('/repo/src/slug.ts', 3, 3, pause) // => true for a breakpoint bound at 3:3
    */
-  private isAtBoundPlace(line: number, observedColumn: number): boolean {
+  private isAtBoundPlace(
+    file: string,
+    observedColumn: number,
+    line: number,
+    pause: Pick<NativePause, 'learnerBreakpoints'>,
+  ): boolean {
     const bound = this.breakpoint?.boundPlace(this.bound!.session)
-    return (
-      bound?.line === line &&
-      (bound.column === undefined || bound.column === observedColumn)
+    if (bound?.line !== line) return false
+    // A named column is the owned breakpoint's own place.
+    if (bound.column !== undefined) return bound.column === observedColumn
+    return !(pause.learnerBreakpoints ?? []).some(
+      (place) => place.file === resolve(file) && place.line === line,
     )
   }
 
@@ -1051,27 +1207,7 @@ export class OwnedNodeTestRun {
                 `Native Node debugger stopped at ${checkedFrame.observedFrame.line}:${checkedFrame.observedFrame.column} instead of declared ${selected.source.line}:${selected.source.column}.`,
               )
             }
-            const pausedFrame = trace.stackFrames[0],
-              pausedPath = pausedFrame?.source?.path
-            const repositoryPath =
-              pausedPath === undefined
-                ? undefined
-                : relative(launch.workspace, pausedPath)
-            // Events leave the editor, so a location outside the repository is named by its file name only.
-            this.record('node-test.learner-paused', {
-              index,
-              path:
-                pausedPath === undefined
-                  ? null
-                  : repositoryPath &&
-                      !repositoryPath.startsWith('..') &&
-                      !isAbsolute(repositoryPath)
-                    ? repositoryPath
-                    : basename(pausedPath),
-              line: pausedFrame?.line ?? null,
-              column: pausedFrame?.column ?? null,
-              reason: latest.reason,
-            })
+            this.recordLearnerPause(index, latest, trace.stackFrames[0])
           }
           if (examination.checkedFrame.status === 'matched')
             return {
@@ -1210,6 +1346,40 @@ export class OwnedNodeTestRun {
     })
     this.revealOutput()
     return stop
+  }
+
+  /**
+   * Journals a pause Codebook did not make as `node-test.learner-paused`, with the place of its paused frame, so the agent asks the learner to continue it in the native debugger; Codebook never resumes it.
+   * Called by {@link captureStop} for a pause before a declared stop, and by {@link reportLoadPause} for a pause while a Bun test loads.
+   * @param index - The declared stop the run waits for.
+   * @param pause - The pause.
+   * @param pausedFrame - Its top frame, when the adapter named one; events leave the editor, so a place outside the repository is named by its file name only.
+   * @example this.recordLearnerPause(0, pause, { id: 1, name: 'lower', line: 2, column: 3, source: { path: '/repo/src/lower.ts' } }) // records path 'src/lower.ts'
+   */
+  private recordLearnerPause(
+    index: number,
+    pause: NativePause,
+    pausedFrame: DebugProtocol.StackFrame | undefined,
+  ): void {
+    const pausedPath = pausedFrame?.source?.path
+    const repositoryPath =
+      pausedPath === undefined
+        ? undefined
+        : relative(this.launch!.workspace, pausedPath)
+    this.record('node-test.learner-paused', {
+      index,
+      path:
+        pausedPath === undefined
+          ? null
+          : repositoryPath &&
+              !repositoryPath.startsWith('..') &&
+              !isAbsolute(repositoryPath)
+            ? repositoryPath
+            : basename(pausedPath),
+      line: pausedFrame?.line ?? null,
+      column: pausedFrame?.column ?? null,
+      reason: pause.reason,
+    })
   }
 
   /**
