@@ -542,7 +542,7 @@ test('the node-server help names the Bun command with --no-install and says to i
   assert.match(howItRuns, /install the repository's dependencies first/)
 })
 
-// Value: protects=the chat learns from the help which request a declared stop is tied to: attribution request for the declared request's own work, the sign-in's and the server's own work kept out of the capture even while the declared request is out, the work the request's context does not reach (callbacks of a connection, pool or emitter another origin created, an internal HTTP call, a Bun.serve error handler), and the cases where timing still decides (requests that bypass node:http or Bun.serve, no answer, a stop before the headers are read in a run without signIn); fails_when=one of those sentences leaves the help, so the chat explains a timing stop as certainly the request's, cannot read attribution request, or expects every stop of the request's work to read as the request's; why_new=Issue 388 task 1: the help says when the request's own context decides and when timing still does; Cycle 0155 review round (D7 lens): the context's limits; seam=the served help; no_claim=that a chat follows it
+// Value: protects=the chat learns from the help which request a declared stop is tied to: attribution request for a stop that ran in the declared request's async context (its own promises, timers and I/O, including callbacks of connections it opened), the sign-in's and the server's own work kept out of the capture even while the declared request is out, the work the request's context does not reach (callbacks of a connection, pool or emitter another origin created, an internal HTTP call, a Bun.serve error handler), the other work it does cover (a background job's callback on a connection the declared request opened, captured with attribution request), and the cases where timing still decides (requests that bypass node:http or Bun.serve, no answer, a stop before the headers are read in a run without signIn); fails_when=one of those sentences leaves the help, so the chat explains a timing stop as certainly the request's, cannot read attribution request, expects every stop of the request's work to read as the request's, or explains a stop on a connection the request opened as certainly the request's own work; why_new=Issue 388 task 1: the help says when the request's own context decides and when timing still does; Cycle 0155 review round (D7 lens): the context's limits; Cycle 0155 ship pass 1 (Codex structured): attribution request claimed the declared request's own handling, while a pooled connection it opened runs other work's callbacks in its context; seam=the served help; no_claim=that a chat follows it
 test('the node-server help says when the request context ties a stop to the request and when timing still decides', async () => {
   // Arrange
   const { body } = await servedHelp()
@@ -553,16 +553,23 @@ test('the node-server help says when the request context ties a stop to the requ
     'Each request Codebook sends carries x-codebook-request (<runId>/sign-in or <runId>/declared).',
     'through node:http on node and tsx, and through Bun.serve on Bun',
     "(its fetch, its routes and a default export with fetch; a Bun.serve error handler runs outside the request's context, so a stop there reads as no request)",
-    "Callbacks and listeners that a connection, pool or emitter calls from its own I/O run in the context of whoever created that connection, pool or emitter (the server's start, or the sign-in), not in the request's",
-    'a callback-style database pool that the sign-in used first reads as the sign-in, and one warmed at boot reads as no request.',
+    "Callbacks and listeners that a connection, pool or emitter calls from its own I/O run in the context of whoever created that connection, pool or emitter (the server's start, the sign-in, or the declared request), not in the context of the work that uses it",
+    'a callback-style database pool that the sign-in used first reads as the sign-in, one warmed at boot reads as no request, and one that the declared request opened reads as the declared request, also in the callback of a background job that uses it while the request is out.',
     'A request the handler sends to the same server over HTTP (an internal call) carries no Codebook value unless it copies the incoming headers, so a stop in that inner route reads as no request.',
-    "nodeServer.pause.attribution request: the declared request's own handling reached the stop",
+    'Such a stop is classified by that context, not by the work that reached it: it is resumed and listed in stopsHitDuringSignIn, held as unattributed, or captured with attribution request.',
+    "nodeServer.pause.attribution request: the stop ran in the declared request's async context (its own promises, timers and I/O, including callbacks of connections it opened); explain its values as the request's.",
+    'A stop in a callback of a connection the request opened may be other work that used that connection: say so when you explain its values.',
     'is resumed and listed in stopsHitDuringSignIn',
     'is held as unattributed and reported as outside the request; both hold also while the declared request is out, and neither is captured.',
     "nodeServer.pause.attribution timing: the request's context could not decide",
     "when the server's requests do not pass node:http or Bun.serve (another HTTP stack, or a node:http server run on Bun), when the runtime does not answer the read, and, in a run without signIn, for a stop after the request's first byte but before the server read its headers.",
   ])
     assert.ok(attribution.includes(phrase), phrase)
+  assert.ok(
+    !attribution.includes(
+      "the declared request's own handling reached the stop",
+    ),
+  )
   assert.match(
     body.entry,
     /`node --import <Codebook's request-context preload> \[--import <the repository's tsx>\] <entry>`/,
@@ -589,7 +596,7 @@ test('the signIn help says a stop of the sign-in work is resumed only while a re
   assert.doesNotMatch(stops, /reaches later/)
 })
 
-// Value: protects=the packaged README tells the learner where the request context does not reach (callbacks of a connection, pool or emitter another origin created, an internal HTTP call, a Bun.serve error handler) and that a stop of the declared request's own work counts as the request's only when it arrives while the request is out; fails_when=one of those sentences leaves the README, or it says again that such a stop stays the capture whenever the response comes first; why_new=Cycle 0155 review round (D7 lens): the README named no limit of the context; seam=the packaged README text; no_claim=the run's classification (the run and real-process tests cover it)
+// Value: protects=the packaged README tells the learner where the request context does not reach (callbacks of a connection, pool or emitter another origin created, an internal HTTP call, a Bun.serve error handler), that a background job's callback on a connection the declared request opened reads as the declared request, and that a stop in the declared request's async context (its own promises, timers and I/O, including callbacks of connections it opened) counts as the request's only when it arrives while the request is out; fails_when=one of those sentences leaves the README, it says again that such a stop stays the capture whenever the response comes first, or it claims again that only the request's own work reads as the request's; why_new=Cycle 0155 review round (D7 lens): the README named no limit of the context; Cycle 0155 ship pass 1 (Codex structured): a pooled connection the declared request opened runs other work's callbacks in its context; seam=the packaged README text; no_claim=the run's classification (the run and real-process tests cover it)
 test('the README names the limits of the request context and when a stop of the declared request own work counts', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -601,13 +608,15 @@ test('the README names the limits of the request context and when a stop of the 
   // Assert
   for (const phrase of [
     "(its `fetch`, its `routes` and a default export with `fetch`; a `Bun.serve` `error` handler runs outside the request's context, so a stop there reads as no request)",
-    "Callbacks and listeners that a connection, pool or emitter calls from its own I/O run in the context of whoever created that connection, pool or emitter (the server's start, or the sign-in): a callback-style database pool that the sign-in used first reads as the sign-in, and one warmed at boot reads as no request.",
+    "Callbacks and listeners that a connection, pool or emitter calls from its own I/O run in the context of whoever created that connection, pool or emitter (the server's start, the sign-in, or the declared request): a callback-style database pool that the sign-in used first reads as the sign-in, one warmed at boot reads as no request, and one that the declared request opened reads as the declared request, also in the callback of a background job that uses it while the request is out.",
+    'A stop in such a callback is classified by that context, not by the work that reached it.',
     'A request that the handler sends to the same server over HTTP (an internal call) carries no Codebook value unless it copies the incoming headers, so a stop in that inner route reads as no request.',
-    'A stop that the declared request\'s own work reached counts as the request\'s, captured with `attribution: "request"`, only when it arrives while the declared request is out, even if the response is sent before the capture finishes; a stop that arrives after the response is reported as outside the request, whatever started its work.',
+    'A stop that ran in the declared request\'s async context (its own promises, timers and I/O, including callbacks of connections it opened) counts as the request\'s, captured with `attribution: "request"`, only when it arrives while the declared request is out, even if the response is sent before the capture finishes; a stop that arrives after the response is reported as outside the request, whatever started its work.',
     "A stop that work the sign-in started reaches while a request of the run is out (a timer its handler set, for example) is resumed and listed with the sign-in's stops",
   ])
     assert.ok(bullet.includes(phrase), phrase)
   assert.ok(
     !bullet.includes('stays its capture even when the response comes first'),
   )
+  assert.ok(!bullet.includes("the declared request's own work reached counts"))
 })

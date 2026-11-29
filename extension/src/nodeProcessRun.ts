@@ -1012,7 +1012,7 @@ export class NodeProcessRun {
 
   /**
    * Tells which kind of pause a native pause is.
-   * Inside a window of the run, the request whose own handling reached a declared stop decides first ({@link requestContextVerdictOf}); the window's timing decides only when that context cannot tell.
+   * Inside a window of the run, the request in whose async context a declared stop ran decides first ({@link requestContextVerdictOf}); the window's timing decides only when that context cannot tell.
    * @param pause - The debugger's report.
    * @returns
    * - `learner` for a pause that is no hit of a declared stop, or one the learner asked for (the Pause button) whatever line it landed on
