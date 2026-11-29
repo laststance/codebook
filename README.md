@@ -37,7 +37,7 @@ Until final acceptance begins, actual-editor development verification uses the o
 | How do development and review work?             | [Delivery](AGENTS.md#delivery)                                                                      |
 | What is the current design authority?           | [Design target](PRODUCT_GOAL.md#design-target)                                                      |
 
-Read [AGENTS.md](AGENTS.md) when starting or resuming work; Codex loads it as its project instructions, and so does Claude Code while no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` overrides it. PRODUCT_GOAL.md owns the outcomes, AGENTS.md the way of working, and the active cycle Issue the state.
+Read [AGENTS.md](AGENTS.md) when starting or resuming work. Its text lives in [CLAUDE.md](CLAUDE.md), and `AGENTS.md` is a symbolic link to that file, so Codex (which loads `AGENTS.md`) and Claude Code (which loads `CLAUDE.md`) read the same project instructions; a `.claude/CLAUDE.md` or `CLAUDE.local.md` would make Claude Code read that file instead. PRODUCT_GOAL.md owns the outcomes, AGENTS.md the way of working, and the active cycle Issue the state.
 
 ## Tracking and continuation
 
