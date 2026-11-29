@@ -604,7 +604,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   const run = new module.OwnedNodeTestRun(
     directory,
     configuration,
-    process.execPath,
+    // A Bun plan's run gets no external Node, as the run factory gives it none: only a Vitest run's listing and launch read the Node path.
+    '',
     (type, detail) => {
       // Copied into this realm, so a test compares the values the run journaled, not the context they were made in.
       events.push({
