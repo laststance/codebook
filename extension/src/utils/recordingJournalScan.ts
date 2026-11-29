@@ -15,6 +15,8 @@ import {
 } from '../nodeTestHistorySchemas'
 import type { NodeTestHistoryTypes } from '../nodeTestHistoryTypes'
 
+import { nodeTestResultKind } from './nodeTestResultKind'
+
 /** A journal event a learning step can cite, as the store keeps it to check a learning material without reading the journal again. */
 export type CitableEvent =
   | {
@@ -131,7 +133,8 @@ function acceptJournalEntry(
   if (entry.type === 'stop') progress.stopCount++
   if (entry.type === 'result') {
     progress.hasResult = true
-    progress.passingResult = entry.exitCode === 0 && entry.signal === null
+    // A report's failed verdict beside exit code 0 is no passing result, so no complete seal can stand on it.
+    progress.passingResult = nodeTestResultKind(entry) === 'passed'
   }
   progress.lastElapsedMs = entry.elapsedMs
   progress.entryCount++

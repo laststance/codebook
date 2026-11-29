@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { mock, test } from 'node:test'
+import { mock, test, type TestContext } from 'node:test'
 
 import type * as vscode from 'vscode'
 
@@ -12,15 +12,56 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { bindOwnedNodeTestDebugSession } from '../utils/bindOwnedNodeTestDebugSession'
 import { causeRootsFor } from '../utils/causeRootsFor'
+import { isProcessGroupGone } from '../utils/isProcessGroupGone'
 import {
   launchNodeTest,
   type NodeTestOutputEvent,
 } from '../utils/launchNodeTest'
+import { signalProcessGroup } from '../utils/signalProcessGroup'
 import { verifyNodeTestInspectorOwnership } from '../utils/verifyNodeTestInspectorOwnership'
 
 import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
 import { removeTestFolder } from './utils/removeTestFolder'
 import { ROOT_MODE_EXECUTION } from './utils/rootModeExecutionPlan'
+
+/** A stand-in test command that starts a helper sharing its stderr pipe and leaves it running, prints its summary and ends with code 0: its own exit comes long before the helper lets the pipe close. */
+const RUNNER_WITH_STDERR_HOLDING_HELPER = [
+  "const { spawn } = require('node:child_process')",
+  "const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'ignore', 'inherit'] })",
+  'helper.unref()',
+  "process.stdout.write('1 test passed\\n')",
+  '',
+].join('\n')
+
+/** How long a test waits for a result or an exit that must come without the helper's end: far below the run's deadline, well above the launcher's own output bounds. */
+const PROMPT_EXIT_BUDGET_MS = 10_000
+
+/**
+ * Launches {@link RUNNER_WITH_STDERR_HOLDING_HELPER} as an owned test, as the Vitest route launches its command; the folder is removed, and a group the test's own release left behind is ended, after the test.
+ * @param t - The test.
+ * @returns The owned test.
+ */
+async function launchTestWithStderrHoldingHelper(t: TestContext) {
+  const workspace = await mkdtemp(
+    join(tmpdir(), 'codebook-node-test-helper-exit-'),
+  )
+  t.after(() => removeTestFolder(workspace))
+  const program = join(workspace, 'runner.cjs')
+  await writeFile(program, RUNNER_WITH_STDERR_HOLDING_HELPER)
+  const launch = {
+    vitestRoot: workspace,
+    execution: ROOT_MODE_EXECUTION,
+    program,
+    args: ['run', 'src/test.test.ts', '--inspect-brk'],
+  }
+  const owned = await launchNodeTest(launch, process.execPath, () => undefined)
+  // The helper belongs to the test's group; a release that failed leaves it to this cleanup.
+  t.after(() => {
+    if (!isProcessGroupGone(owned.processGroup!))
+      signalProcessGroup(owned.processGroup!, 'SIGKILL')
+  })
+  return owned
+}
 
 test('an owned Node test announces its own loopback debugger and releases the paused process', async () => {
   // Arrange
@@ -816,4 +857,40 @@ test('a Vitest test’s inspector lines reach no output event and no kept output
     await owned.close()
     await removeTestFolder(workspace)
   }
+})
+
+// Value: protects=the run's attach check and its early-exit explanation seeing an owned test's exit at its exit event while a helper the test started still holds the inherited stderr open, and the release still ending that helper with the test's process group; fails_when=waitForExit waits for the output pipes to close (the child's close event), so an exited test reads as still running until its helper ends: the attach waits out its 45 s budget and the early-exit explanation never reads the test's report; why_new=Cycle 0156 /gstack-ship pass 1 (Codex structured P1): every launcher test's process closed its pipes when it exited; seam=a Node stand-in for the test command; no_claim=js-debug's view of the exit, Bun's own children (launchNodeTestBun tests), a helper that leaves the test's process group
+test('an owned test that exits while a helper it started holds its stderr open is seen as exited at once, and its release ends the helper', async (t) => {
+  // Arrange
+  const owned = await launchTestWithStderrHoldingHelper(t)
+
+  // Act
+  const exit = await waitUntil(
+    () => owned.waitForExit(0),
+    'the owned test seen as exited while its helper still runs',
+    PROMPT_EXIT_BUDGET_MS,
+  )
+  await owned.close()
+
+  // Assert
+  assert.deepEqual(exit, { exitCode: 0, signal: null })
+  assert.equal(isProcessGroupGone(owned.processGroup!), true)
+})
+
+// Value: protects=the final continuation's result of an owned test that exits while a helper it started still holds the inherited stderr open: the exit code and the whole output come within the launcher's own output bound, so the run reads the test's report then, and the release still ends the helper with the test's process group; fails_when=the result waits for the output pipes to close (the child's close event), so it comes only at the run's deadline, cancelled here at the budget, and a report that already says how the test went is removed at the release without being read; why_new=Cycle 0156 /gstack-ship pass 1 (Codex structured P1): every launcher test's process closed its pipes when it exited; seam=a Node stand-in for the test command; no_claim=the report's reading (ownedNodeTestRun tests), a helper that leaves the test's process group
+test('an owned test that exits while a helper it started holds its stderr open gives its result and output promptly, and its release ends the helper', async (t) => {
+  // Arrange
+  const owned = await launchTestWithStderrHoldingHelper(t)
+
+  // Act
+  const result = await owned.result(AbortSignal.timeout(PROMPT_EXIT_BUDGET_MS))
+  await owned.close()
+
+  // Assert
+  assert.deepEqual(result, {
+    exitCode: 0,
+    signal: null,
+    output: '1 test passed\n',
+  })
+  assert.equal(isProcessGroupGone(owned.processGroup!), true)
 })

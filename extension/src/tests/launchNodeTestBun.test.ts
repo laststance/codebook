@@ -58,17 +58,36 @@ const TEST_TEXT = [
   '',
 ].join('\n')
 
+/** A fixture test file whose one test starts a helper sharing Bun's stderr and leaves it running, then passes: Bun writes its report and exits long before the helper lets the pipe close. */
+const HELPER_TEST_TEXT = [
+  "import { spawn } from 'node:child_process'",
+  "import { describe, expect, test } from 'bun:test'",
+  '',
+  "import { slugify } from '../src/slug'",
+  '',
+  "describe('slug', () => {",
+  "  test('joins lowercase words beside a helper', () => {",
+  "    const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'ignore', 'inherit'] })",
+  '    helper.unref()',
+  "    expect(slugify('Hello Bun World', '-')).toBe('hello-bun-world')",
+  '  })',
+  '})',
+  '',
+].join('\n')
+
 /**
  * Writes the fixture repository (a package with the library in `src/slug.ts` and its `bun:test` test in `test/slug.test.ts`) and the node-test configuration of one cited test with one stop in the library; the folder is removed after the test.
  * @param t - The test.
  * @param testTitles - The cited test's title path.
  * @param stopLine - The library line the stop is declared on.
+ * @param testText - The test file's text: {@link TEST_TEXT} unless a test names another.
  * @returns The repository's real root and the configuration.
  */
 async function bunFixture(
   t: TestContext,
   testTitles: string[],
   stopLine: number,
+  testText = TEST_TEXT,
 ): Promise<{ root: string; configuration: NodeTestConfiguration }> {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-bun-test-run-')),
@@ -81,7 +100,7 @@ async function bunFixture(
     '{ "name": "bun-fixture", "private": true }\n',
   )
   await writeFile(join(root, 'src', 'slug.ts'), LIBRARY_TEXT)
-  await writeFile(join(root, 'test', 'slug.test.ts'), TEST_TEXT)
+  await writeFile(join(root, 'test', 'slug.test.ts'), testText)
   return {
     root,
     configuration: {
@@ -89,7 +108,7 @@ async function bunFixture(
       adapter: 'bun-test',
       book: { bookId: 'slug', revision: 1, nodeId: 'slugify', anchorIndex: 0 },
       testFile: 'test/slug.test.ts',
-      testHash: sha256(TEST_TEXT),
+      testHash: sha256(testText),
       testTitles,
       source: {
         path: 'src/slug.ts',
@@ -344,5 +363,47 @@ test(
       { exitCode: result.exitCode, signal: result.signal },
       { exitCode: 0, signal: null },
     )
+  },
+)
+
+// Value: protects=on a real Bun 1.4.5, a test that leaves a helper holding Bun's inherited stderr open gives its result at Bun's exit, within the launcher's own output bound, so its JUnit report is read then and reads passed, and the release still ends the helper with the test's process group; fails_when=the result waits for the output pipes to close (the child's close event), so it comes only at the run's deadline (cancelled here at the step budget) and the report that already shows the cited test is removed at the release without being read; why_new=Cycle 0156 /gstack-ship pass 1 (Codex structured P1): no fixture test left a process behind; seam=none; no_claim=js-debug's view of the exit (the native check), a helper that leaves the test's process group
+test(
+  'a bun:test test that leaves a helper holding its stderr gives its result and its report’s verdict promptly, and its release ends the helper',
+  { timeout: BUN_TEST_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { root, configuration } = await bunFixture(
+      t,
+      ['slug', 'joins lowercase words beside a helper'],
+      6,
+      HELPER_TEST_TEXT,
+    )
+    const { owned, inspector, launch } = await startBunTest(
+      t,
+      root,
+      configuration,
+    )
+    await holdReached(inspector, launch.holdToken)
+
+    // Act
+    await evaluate(inspector, bunTestHoldReleaseExpression(launch.holdToken))
+    const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
+    const verdict = await verifyBunTestResult({
+      reportFile: launch.report.file,
+      workingFolder: launch.workingFolder,
+      testFile: launch.testFile,
+      citedFile: configuration.testFile,
+      testTitles: launch.testTitles,
+      output: result.output,
+    })
+    await owned.close()
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal },
+      { exitCode: 0, signal: null },
+    )
+    assert.equal(verdict, 'passed')
+    assert.equal(isProcessGroupGone(owned.processGroup!), true)
   },
 )

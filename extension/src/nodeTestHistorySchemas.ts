@@ -118,6 +118,8 @@ export const nodeTestHistoryEntrySchema = z.discriminatedUnion('type', [
     exitCode: z.number().int().nullable(),
     signal: z.string().max(32).nullable(),
     outputTail: z.string().max(32_768),
+    // Only a Bun test history (header 3) holds it: Bun's report showed the cited test failed although Bun exited with code 0, so the result reads failed beside that exit code.
+    reportStatus: z.literal('failed').optional(),
   }),
 ])
 

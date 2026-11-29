@@ -80,6 +80,7 @@ import type {
   RetryVitestListingRelease,
   VitestListingReleaseFailure,
 } from './utils/listVitestTestFiles'
+import type { NodeTestResultFacts } from './utils/nodeTestResultKind'
 import type { PagesDataFunctionName } from './utils/pagesDataFunctionHitVerdictOf'
 import type {
   PagesAttributionSummary,
@@ -107,6 +108,8 @@ export interface NodeTestRuntime {
     elapsedMs: number
     /** Why the test runner's report (Vitest's, or Bun's for a `bun-test` run) could not confirm the cited test, for a run whose non-zero exit or signal already says it did not pass; the run's error names it beside the recorded result. */
     reportFailure?: string
+    /** `failed` for a `bun-test` run whose report showed the cited test failed although Bun exited with code 0: the result reads failed with that exit code ({@link nodeTestResultKind}), and the history's result entry keeps both facts. */
+    reportStatus?: NodeTestResultFacts['reportStatus']
   }>
   stop(): Promise<void>
 }

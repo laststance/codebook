@@ -184,6 +184,8 @@ export class OwnedNodeTestRun {
   private refusedByReport?: string
   /** The final continuation while it waits for the process and reads Vitest's report; the release removes the report only once it settled (EN5). */
   private completing?: Promise<unknown>
+  /** The read of Bun's report after the test ended before a declared stop ({@link bunEarlyExitText}); the release removes the report only once it settled, as it waits for {@link completing}. */
+  private readingEarlyExitReport?: Promise<unknown>
   /** The adapter's id for the breakpoint of the stop being awaited, from its registration receipt. */
   private ownedBreakpointId?: number
   private advancing = false
@@ -1465,10 +1467,13 @@ export class OwnedNodeTestRun {
 
   /**
    * Continues only the accepted paused session and waits for the real test command outcome; the last continuation {@link StudyService.continue} makes.
-   * The process's exit facts are kept when Vitest's report cannot confirm the cited test (EN5): a non-zero exit or a signal already says the test did not pass, so it is returned with the report's problem beside it; an exit 0 rejects, so nothing claims a pass the report did not confirm.
-   * @returns The exit code or signal, the bounded output, the elapsed time, and `reportFailure` for a failing exit whose report could not confirm the cited test.
-   * @throws When there is no final accepted pause, the pause was resumed, the run was cancelled (also while the adapter has not answered the continue, which is otherwise bounded by {@link ACTIVE_TIMEOUT_MS}), or an exit 0 has no report that shows the cited test passed.
-   * @example const result = await run.complete() // => { exitCode: 0, signal: null, output: '…', elapsedMs: 3120 }
+   * The process's exit facts are kept when the test runner's report cannot confirm the cited test (EN5): a non-zero exit or a signal already says the test did not pass, so it is returned with the report's problem beside it; an exit 0 rejects, so nothing claims a pass the report did not confirm.
+   * A Bun run's exit 0 whose report shows the cited test failed is kept with the report's verdict beside it, so its history reads failed with exit code 0; a Vitest run's rejects instead, since its header 2 history cannot hold that verdict.
+   * @returns The exit code or signal, the bounded output, the elapsed time, `reportFailure` for a failing exit whose report could not confirm the cited test, and `reportStatus: 'failed'` for a Bun run's exit 0 whose report shows the cited test failed.
+   * @throws When there is no final accepted pause, the pause was resumed, the run was cancelled (also while the adapter has not answered the continue, which is otherwise bounded by {@link ACTIVE_TIMEOUT_MS}), an exit 0 has no report that confirms the cited test, or a Vitest run's exit 0 has a report that shows the cited test failed.
+   * @example
+   * const result = await run.complete() // => { exitCode: 0, signal: null, output: '…', elapsedMs: 3120 }
+   * const failed = await bunRun.complete() // => { exitCode: 0, signal: null, output: ' 0 pass\n 1 fail\n', elapsedMs: 2210, reportStatus: 'failed' }
    */
   complete(): ReturnType<NodeTestRuntime['complete']> {
     const completing = this.completeOwned()
@@ -1527,9 +1532,12 @@ export class OwnedNodeTestRun {
     if (exitPassed && report.failure !== undefined)
       throw new Error(report.failure)
     // A plugin can reset process.exitCode after failed assertions; a successful exit cannot override the report.
-    if (exitPassed && report.status === 'failed')
+    const reportStatus =
+      exitPassed && report.status === 'failed' ? 'failed' : undefined
+    // A Vitest history (header 2) keeps the result entry an older Codebook reads strictly, so only a Bun run records the report's verdict beside its exit; a Vitest run is refused.
+    if (reportStatus === 'failed' && launch.runner !== 'bun-test')
       throw new Error(
-        `${launch.runner === 'bun-test' ? 'Bun' : 'Vitest'} reported that the cited test failed despite process exit code 0; the run cannot be marked successful.`,
+        'Vitest reported that the cited test failed despite process exit code 0; the run cannot be marked successful.',
       )
     this.record('node-test.result', {
       exitCode: result.exitCode,
@@ -1538,10 +1546,15 @@ export class OwnedNodeTestRun {
       output: result.output,
     })
     this.revealOutput()
-    // A failing exit is a fact of its own; the report's problem goes beside it.
-    return report.failure === undefined
-      ? { ...result, elapsedMs }
-      : { ...result, elapsedMs, reportFailure: report.failure }
+    // A failing exit is a fact of its own, with the report's problem beside it; a Bun run's exit 0 keeps the report's failed verdict beside it.
+    return {
+      ...result,
+      elapsedMs,
+      ...(report.failure === undefined
+        ? {}
+        : { reportFailure: report.failure }),
+      ...(reportStatus === undefined ? {} : { reportStatus }),
+    }
   }
 
   /**
@@ -1550,7 +1563,7 @@ export class OwnedNodeTestRun {
    * @param launch - The sealed command, whose report location, folders and cited test are read.
    * @param output - The run's captured output, which Bun's reader reads beside its report.
    * @returns `passed` or `failed`, as the report says.
-   * @throws The report's problem: missing, too large, or showing no test or more than one; the first such problem is also kept as {@link reportRefusal}.
+   * @throws The report's problem: missing, too large, or showing no test or more than one; the first such problem is also kept as {@link reportRefusal}, unless the run was stopped by then (a stopped run keeps its stops citable, F3).
    * @example await this.verifyResult(launch, 'Ran 1 test across 1 file.') // => 'passed'
    */
   private async verifyResult(
@@ -1573,8 +1586,9 @@ export class OwnedNodeTestRun {
         launch.testTitles,
       )
     } catch (error) {
-      // The report could not confirm that exactly the cited test ran, so no stop of the run is known to be the cited test's (F3); the report is read once, at the run's end.
-      this.refusedByReport ??= thrownMessage(error)
+      // The report could not confirm that exactly the cited test ran, so no stop of the run is known to be the cited test's (F3); the report is read once, at the run's end. A run stopped meanwhile keeps its stops citable, as a stopped run does.
+      if (!this.abort.signal.aborted)
+        this.refusedByReport ??= thrownMessage(error)
       throw error
     }
   }
@@ -1582,7 +1596,7 @@ export class OwnedNodeTestRun {
   /**
    * Gives the sentence the run's test report refused the cited test with, once a result check at the run's end ({@link verifyResult}) could not confirm that exactly the cited test ran: a title pattern that ran no test or several, another test or file, a failed hook, a describe that threw, or no readable report.
    * Why it exists: a stop names no test, and Bun has no listing, so a pattern that matches two tests runs both while the stops are recorded; {@link StudyService.sealNodeHistory} attributes a Bun test history's stops to no test with this sentence (F3).
-   * @returns The report's sentence, or `undefined` while no check refused the run (also when the report confirmed the cited test, whatever its result).
+   * @returns The report's sentence, or `undefined` while no check refused the run (also when the report confirmed the cited test, whatever its result, and when the run was stopped before a check refused it).
    * @example run.reportRefusal // => 'The title pattern matched 2 tests in test/slug.test.ts: ["slug a","b"], ["slug","a b"]; Codebook requires exactly the cited test.'
    */
   get reportRefusal(): string | undefined {
@@ -1618,7 +1632,8 @@ export class OwnedNodeTestRun {
     // A still-attached session means the process is alive, so this failure has another cause.
     if (this.bound && this.active.has(this.bound.session.id)) return error
     const exit = await this.owned.waitForExit(NODE_TEST_EXIT_GRACE_MS)
-    if (!exit) return error
+    // A stop during that wait began the release, which may remove the report before a read now starts; the read starts only while the run goes on, and the release then waits for it.
+    if (!exit || this.abort.signal.aborted) return error
     const message = this.runsOnBun
       ? await this.bunEarlyExitText(exit, stopNumber)
       : `${earlyExitSentence(exit, stopNumber)} ${stopReachClause(stopNumber)}; its output is in the Codebook test output. If Vitest skipped the cited test, check that testTitles names it exactly; see codebook://help/node-test.`
@@ -1639,7 +1654,7 @@ export class OwnedNodeTestRun {
 
   /**
    * Words why a Bun test ended before a declared stop, from Bun's own report of the run: the report's problem when it shows that the title pattern ran no test or more than one (or Bun wrote none), else, the report having shown exactly the cited test, when the stop is reached, with why a line that runs while a file loads never is on Bun.
-   * Called by {@link explainEarlyExit} once the process exited, before the release removes the report.
+   * Called by {@link explainEarlyExit} once the process exited, before the release removes the report; a release that a stop begins meanwhile waits for this read ({@link readingEarlyExitReport}) before it removes the report.
    * @param exit - How the process ended.
    * @param stopNumber - The one-based number of the declared stop the test did not reach.
    * @returns The explanation.
@@ -1651,13 +1666,13 @@ export class OwnedNodeTestRun {
     exit: { exitCode: number | null; signal: NodeJS.Signals | null },
     stopNumber: number,
   ): Promise<string> {
-    const reportProblem = await this.verifyResult(
-      this.launch!,
-      this.owned!.output(),
-    ).then(
+    const reading = this.verifyResult(this.launch!, this.owned!.output()).then(
       () => undefined,
       (failure: unknown) => thrownMessage(failure),
     )
+    // Kept before the read is awaited, so a stop that lands during it removes the report only once it ended.
+    this.readingEarlyExitReport = reading
+    const reportProblem = await reading
     // A report that shows the cited test did not run alone names the cause before anything else.
     if (reportProblem !== undefined)
       return `${earlyExitSentence(exit, stopNumber)} ${reportProblem} Its output is in the Codebook test output; see codebook://help/node-test.`
@@ -1792,8 +1807,9 @@ export class OwnedNodeTestRun {
           processFailure = error
         },
       )
-    // The private Vitest report is evidence only until the result check; nothing else reads it. A check under way finishes reading first (EN5).
+    // The private report is evidence only until the result check, or the read after a Bun test ended early; nothing else reads it. A check or read under way finishes reading first (EN5, F3).
     await this.completing
+    await this.readingEarlyExitReport
     if (this.launch)
       await rm(this.launch.report.directory, {
         recursive: true,

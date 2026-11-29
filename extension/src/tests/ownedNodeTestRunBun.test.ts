@@ -125,6 +125,10 @@ type BunRunSteps = {
   testFileSavedWhileTheTerminalOpens?: string
   /** The learner's own breakpoint pauses the test when the run arms the first stop, after the hold was reached ({@link ARMING_PAUSE}), and the learner continues it this long after; a release sent meanwhile lets the test run on to the first stop only once it is continued. */
   learnerPausesWhileArming?: { continuesAfterMs: number }
+  /** The continuation from the first stop lets the test process exit with this code before it reaches the second stop ({@link SECOND_STOP}): its session ends with it. */
+  exitsBeforeSecondStop?: number
+  /** Each read of Bun's report waits until the test lets it end ({@link bunRunHarness}'s `finishReportRead`), and reads the report on disk then: a report folder removed meanwhile reads as no report, as Bun's reader answers a missing report file. */
+  holdsReportRead?: boolean
 }
 
 /**
@@ -235,6 +239,11 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   /** Whether the learner's pause while the first stop is armed has not begun, holds the test, or ended, and whether the run released the hold while it held the test. */
   let armingPause: 'none' | 'held' | 'ended' = 'none',
     releasedDuringArmingPause = false
+  /** A held read of Bun's report ({@link BunRunSteps.holdsReportRead}): begun once the run asks for the report, ended once the test lets it. */
+  const reportReadBegun = defer<void>()
+  const reportReadMayEnd = defer<void>()
+  /** Whether the report folder was still on disk when the held read ended; unknown before it ended. */
+  let reportOnDiskWhenReadEnded: boolean | undefined
   /** The test pauses at a place: its stack shows it, and the adapter announces the pause with the hit ids it names. */
   const pauseAt = (
     frame: typeof pausedFrame,
@@ -295,6 +304,14 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         calls.push('continue')
         // A continuation from a stop with a next one runs the test to that stop; the final one lets the test finish.
         if (pausedAtStop + 1 < stopPlaces.length) {
+          // The test exits before its next stop when a step says so: its process ends, and its session with it.
+          if (steps.exitsBeforeSecondStop !== undefined) {
+            exitCode = steps.exitsBeforeSecondStop
+            queueMicrotask(() =>
+              terminate?.(session as unknown as vscode.DebugSession),
+            )
+            return {}
+          }
           const next = pausedAtStop + 1
           queueMicrotask(() => pauseAtStop(next))
           return {}
@@ -803,6 +820,19 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         verifyBunTestResult: async (input: unknown) => {
           // Copied into this realm, so the test compares the values the run passed, not the context they were made in.
           verifiedReports.push(JSON.parse(JSON.stringify(input)))
+          // A held read reads the report on disk when it ends: a folder the release removed meanwhile holds no report.
+          if (steps.holdsReportRead) {
+            reportReadBegun.resolve()
+            await reportReadMayEnd.promise
+            reportOnDiskWhenReadEnded = await stat(reportDirectory).then(
+              () => true,
+              () => false,
+            )
+            if (!reportOnDiskWhenReadEnded)
+              throw new Error(
+                'Bun wrote no test report, so Codebook cannot confirm that the cited test ran.',
+              )
+          }
           if (steps.reportProblem) throw steps.reportProblem
           return steps.reportStatus ?? 'passed'
         },
@@ -858,6 +888,13 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     launch,
     learnerContinues,
     learnerContinueRefused,
+    /** Settles once a held read of Bun's report began ({@link BunRunSteps.holdsReportRead}). */
+    reportReadBegun: reportReadBegun.promise,
+    /** Lets a held read of Bun's report end. */
+    finishReportRead: (): void => reportReadMayEnd.resolve(),
+    /** Whether the report folder was still on disk when the held read ended; `undefined` before it ended. */
+    reportOnDiskWhenReadEnded: (): boolean | undefined =>
+      reportOnDiskWhenReadEnded,
   }
 }
 
@@ -1114,6 +1151,48 @@ test('a Bun run that exits before its first stop under a refusing report keeps t
   )
 })
 
+// Value: protects=F3's rule that a stopped run keeps its stops citable, for a Stop (codebook_stop, the status item's Stop or the run's deadline) that lands while a Bun test that ended before its next declared stop has its report read: the release removes the private report only once that read ended, and a refusal the read then gives is not kept, so the seal attributes no stop of the stopped run to no test; fails_when=the release removes the report folder under the read, which then reads no report, and the run keeps that refusal, so markUnattributedStops takes the stopped run's captured stop away from citation; why_new=Cycle 0156 /gstack-ship pass 1 (native adversarial review, Low): no early-exit test stopped the run during the report's read; seam=none; no_claim=what the seal writes for a kept refusal (nodeTestBunReportRefusal tests), a Stop before the early exit was noticed (the run then reads no report)
+test('a stop while a Bun test that ended before its next stop has its report read leaves the run’s stops citable', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    declaresSecondStop: true,
+    exitsBeforeSecondStop: 0,
+    holdsReportRead: true,
+    reportProblem: new Error(
+      'The title pattern matched 2 tests in packages/app/test/slug.test.ts: ["slug","joins lowercase words"], ["slug joins","lowercase words"]; Codebook requires exactly the cited test.',
+    ),
+  })
+  await harness.run.prepare()
+  const advancing = rejectionOf(harness.run.advance())
+  await harness.reportReadBegun
+
+  // Act
+  const stopping = harness.run.stop()
+  await waitUntil(
+    () => harness.calls.includes('close'),
+    'the release reaching the test process',
+    5_000,
+  )
+  // The release goes on as far as it can while the read is held.
+  await delay(LOOKS_AT_A_HELD_PAUSE_MS)
+  harness.finishReportRead()
+  await advancing
+  await stopping
+
+  // Assert
+  assert.deepEqual(
+    {
+      reportOnDiskWhenReadEnded: harness.reportOnDiskWhenReadEnded(),
+      reportRefusal: harness.run.reportRefusal,
+    },
+    { reportOnDiskWhenReadEnded: true, reportRefusal: undefined },
+  )
+  await assert.rejects(stat(harness.launch.report.directory), {
+    code: 'ENOENT',
+  })
+})
+
 // Value: protects=a Bun pause that names no hit ids (js-debug drops them for a Bun module's first pause) on the line the debugger verified, which named no column, is the declared stop at the column it paused at, judged by its place as the Bun server route judges it, also while the editor lists the run's own breakpoint on that line (as it does once OwnedRepositoryBreakpoint adds it), and its capture saves no scope copy and reads no Vitest import binding; fails_when=the id-less pause at another column than declared fails the run as a moved stop ("stopped at 3:3 instead of declared 3:1"), the run's own breakpoint counts among the learner's, so the declared stop's pause is reported as the learner's and the run waits for good for a continuation nobody makes, the capture copies Bun's Closure scopes (which mix the function's own variables with the enclosing ones), or Vitest's module-binding names are looked for on Bun; why_new=Cycle 0156 /gstack-ship Step 7 coverage audit: the harness never listed the run's own breakpoint, so no test reached learnerBreakpointsNow's exclusion of it; seam=none; no_claim=what the snapshot holds (captureReplayDebugSnapshotBun tests), and whether js-debug verifies a given Bun breakpoint without a column
 test('an id-less Bun pause on the verified line is the declared stop although the editor lists the run’s own breakpoint there, captured without scope copies or import bindings', async (t) => {
   // Arrange
@@ -1171,8 +1250,8 @@ test('the final continuation of a Bun test reads Bun’s report with the run’s
   )
 })
 
-// protects=a Bun test whose report shows it failed while its process exited 0 is never marked successful, and the refusal names Bun; fails_when=an exit 0 overrides the report, or the sentence names Vitest for a Bun run; no_claim=why the exit was 0 (a test can reset process.exitCode)
-test('an exit 0 whose Bun report shows the cited test failed fails the run, naming Bun', async (t) => {
+// Value: protects=a Bun test whose JUnit report shows the cited test failed while Bun exited 0 keeps both facts in its result, the actual exit code 0 and the report's failed verdict, so its history, its replay and nodeTest.testResult read failed with exit code 0 and nothing claims a pass, and the report's confirmation of the cited test leaves the stops citable; fails_when=the run throws the result away (the history then holds no result entry and testResult reads none although the report named the cited test and its failure), or keeps exit code 0 alone, which reads passed; why_new=Cycle 0156 /gstack-ship pass 1 (Codex structured P2): the earlier test pinned the run's refusal, which dropped the confirmed result; seam=none; no_claim=why Bun exited 0 (a test can reset process.exitCode), what the history store writes (nodeTestBunReportRefusal tests)
+test('an exit 0 whose Bun report shows the cited test failed is recorded as failed with exit code 0', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
     bindsAfterMs: 0,
@@ -1181,14 +1260,21 @@ test('an exit 0 whose Bun report shows the cited test failed fails the run, nami
   await harness.run.prepare()
 
   // Act
-  const failure = await rejectionOf(harness.run.complete())
+  const result = await harness.run.complete()
   await harness.run.stop()
 
   // Assert
-  assert.equal(
-    messageOf(failure),
-    'Bun reported that the cited test failed despite process exit code 0; the run cannot be marked successful.',
+  assert.deepEqual(
+    {
+      exitCode: result.exitCode,
+      signal: result.signal,
+      reportFailure: result.reportFailure,
+    },
+    { exitCode: 0, signal: null, reportFailure: undefined },
   )
+  assert.equal(nodeTestResultKind(result), 'failed')
+  assert.equal(describeNodeTestResult(result), 'Test failed · exit code 0')
+  assert.equal(harness.run.reportRefusal, undefined)
 })
 
 // protects=a Bun test whose report reads passed while Bun exits non-zero (a timer error fired in a beforeAll, or another describe block that threw while Bun loaded the file: Bun prints "1 error" and exits 1) is recorded as the failed run it is, with its exit code, exactly as a Vitest run with a passing report and a non-zero exit is: the result keeps the exit, which decides testResult and the learner's verdict; fails_when=the run takes the report's pass for the result (a clean pass with a failing exit), throws the result away, or names no exit code; no_claim=Bun's own exit for a hook's timer error (verifyBunTestResult's tests pin the report it writes)

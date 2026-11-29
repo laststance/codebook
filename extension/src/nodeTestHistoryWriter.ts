@@ -20,6 +20,10 @@ import { sha256 } from './runtimeSupport/utils/sha256'
 import { cutHistoryReason } from './utils/cutHistoryReason'
 import type { NodeTestOutputEvent } from './utils/launchNodeTest'
 import type { NodeLearningNeeds } from './utils/listMissingNodeExplanations'
+import {
+  nodeTestResultKind,
+  type NodeTestResultFacts,
+} from './utils/nodeTestResultKind'
 
 /** The node-test profile's writer rules: declared stops in order, then one result, time never going back; holds the state of one writer. */
 class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
@@ -69,7 +73,8 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
     }
     if (entry.type === 'result') {
       this.resultWritten = true
-      this.resultPassed = entry.exitCode === 0 && entry.signal === null
+      // A report's failed verdict beside exit code 0 is no pass either.
+      this.resultPassed = nodeTestResultKind(entry) === 'passed'
       this.resultSequence = entry.sequence
     }
   }
@@ -171,12 +176,19 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
     })
   }
 
-  /** Records the actual process exit and bounded final output tail. @example await writer.appendResult(result, elapsedMs) */
+  /**
+   * Records the actual process exit and bounded final output tail, with the test report's failed verdict when the report showed the cited test failed although the process exited with code 0 (a Bun test run's), so the history reads failed beside that exit code; called by {@link StudyService.completeNodeTest} with the final continuation's result.
+   * @param result - The run's result.
+   * @param elapsedMs - When the result arrived.
+   * @returns Settles once the entry is durable.
+   * @example await writer.appendResult({ exitCode: 0, signal: null, output: ' 0 pass\n 1 fail\n', reportStatus: 'failed' }, 40)
+   */
   appendResult(
     result: {
       exitCode: number | null
       signal: NodeJS.Signals | null
       output: string
+      reportStatus?: NodeTestResultFacts['reportStatus']
     },
     elapsedMs: number,
   ): Promise<void> {
@@ -186,6 +198,8 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
       exitCode: result.exitCode,
       signal: result.signal,
       outputTail: result.output,
+      // Written only when the report gave it, so a result without it keeps the entry an older reader knows.
+      ...(result.reportStatus ? { reportStatus: result.reportStatus } : {}),
     })
   }
 

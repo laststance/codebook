@@ -1,8 +1,9 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
 
 import {
   NODE_TEST_HISTORY_LIMIT_BYTES,
+  NODE_TEST_OUTPUT_DRAIN_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
 } from '../constants'
 import { BUN_TEST_HOLD_TOKEN_VARIABLE } from '../runtimeSupport/bunTestHold'
@@ -11,7 +12,10 @@ import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { buildNodeTestEnvironment } from './buildNodeTestEnvironment'
-import type { ProcessOutputEvent } from './captureProcessOutput'
+import type {
+  ProcessOutputCapture,
+  ProcessOutputEvent,
+} from './captureProcessOutput'
 import { isProcessGroupGone } from './isProcessGroupGone'
 import type { PreparedBunTestLaunch } from './prepareBunTestLaunch'
 import type { PreparedNodeTestLaunch } from './prepareNodeTestLaunch'
@@ -144,6 +148,44 @@ function bunTestCommand(
 }
 
 /**
+ * Ends the reading of an exited owned test's output within its own bound, so neither its result nor its release waits on output pipes: they close at once unless a process the test started still holds them. Such a descendant is ended after {@link NODE_TEST_OUTPUT_DRAIN_MS} (SIGTERM to the owned group, whose leader has exited, while that group still exists), and pipes still open one such wait later (a process outside the group holds them) are no longer read; then every delivered chunk settles.
+ * Why it exists: a helper the test started may inherit its stdout or stderr and outlive it, and the child's `close` waits for that helper, so a result read at `close` would wait until the run's deadline and the report would be removed unread (Cycle 0156 /gstack-ship pass 1).
+ * Called by {@link launchNodeTest}'s `result`, `waitForExit` and `close`, once the test's exit event fired.
+ * @param child - The exited test process.
+ * @param closed - Settles at the child's `close`: its exit and the end of both pipes.
+ * @param capture - The process's output capture, whose deliveries are awaited.
+ * @example await drainExitedTestOutput(child, exit, capture) // resolves at once after a plain exit, within about twice NODE_TEST_OUTPUT_DRAIN_MS while a helper holds stderr
+ */
+async function drainExitedTestOutput(
+  child: ChildProcess,
+  closed: Promise<void>,
+  capture: ProcessOutputCapture,
+): Promise<void> {
+  const closesWithin = (timeoutMs: number): Promise<boolean> =>
+    awaitResponse(closed, 'owned Node test output', undefined, timeoutMs).then(
+      () => true,
+      () => false,
+    )
+  if (!(await closesWithin(NODE_TEST_OUTPUT_DRAIN_MS))) {
+    const processGroup = child.pid
+    // The leader has exited, so a member left in its group is the test's own descendant, ended as the release ends it; a group that is gone is never signalled, since its id may belong to another group by now.
+    try {
+      if (processGroup && !isProcessGroupGone(processGroup))
+        signalProcessGroup(processGroup, 'SIGTERM')
+    } catch {
+      // The release reports a group it cannot end; the drain goes on to its next bound.
+    }
+    // A process outside the group can hold the pipes for good, so their reading ends here; each channel then finishes at its close.
+    if (!(await closesWithin(NODE_TEST_OUTPUT_DRAIN_MS))) {
+      child.stdout?.destroy()
+      child.stderr?.destroy()
+      await closesWithin(NODE_TEST_OUTPUT_DRAIN_MS)
+    }
+  }
+  await capture.settled()
+}
+
+/**
  * Starts exactly the sealed test file in an owned process group, before native debugger attachment: a Vitest file in its Vitest root, or a `bun test` file in its working folder. Called by the Node test runtime ({@link OwnedNodeTestRun}) after source verification.
  * Its output, on both runners, reaches `onOutput`, `output()` and the result with the launch's private roots hidden and without the inspector's own lines (the live debugger's `ws://` address among them); the attach still reads the endpoint from the raw announcement.
  * @param launch - Checked program and argv, the folder it runs in, the plan's facts the start journals and the private roots its output must not carry: a Vitest launch, or a Bun launch with its hold token.
@@ -173,7 +215,7 @@ export async function launchNodeTest(
   })
   let closing: Promise<void> | undefined
   // Each channel is redacted before the 32 KiB tail and the 4,096-character event split, so a secret never reaches either; the inspector's own lines are left out and the private roots hidden before that.
-  const { exit, hasExited, failure, capture } = watchOwnedProcess(child, {
+  const watched = watchOwnedProcess(child, {
     startedAt: started,
     onOutput,
     // Output beyond the durable history's capacity can never be saved; fail capture instead of buffering it behind slow history writes.
@@ -185,6 +227,8 @@ export async function launchNodeTest(
     dropInspectorLines: true,
     ...(launch.privateRoots ? { privateRoots: launch.privateRoots } : {}),
   })
+  // The exit event tells the test's end; `exit` (the close) also waits for the output pipes, which only the drain reads to their end.
+  const { exit, exitEvent, exitFact, failure, capture } = watched
   record('node-test.started', {
     pid: child.pid,
     ...command.journal,
@@ -196,47 +240,67 @@ export async function launchNodeTest(
     elapsedMs: () =>
       Number(process.hrtime.bigint() - started) / NANOSECONDS_PER_MILLISECOND,
     output: () => capture.tail(),
-    /** Waits for the launched test command's actual exit before sealing its output result. @example const result = await testRun.result(signal) */
+    /**
+     * Waits for the launched test command's actual exit, then seals its output result once the output drained ({@link drainExitedTestOutput}); the final continuation's result, which the run reads its test report after.
+     * The exit is the process's `exit` event, not its `close`: a helper the test started that still holds the output pipes holds neither the exit nor the result.
+     * @param signal - The run's cancellation.
+     * @returns The exit code or signal and the bounded, redacted output tail.
+     * @throws When the run is cancelled, the run deadline passes before the exit, or the output capture failed.
+     * @example const result = await testRun.result(signal) // => { exitCode: 0, signal: null, output: ' 1 pass\n' }
+     */
     async result(signal: AbortSignal): Promise<{
       exitCode: number | null
       signal: NodeJS.Signals | null
       output: string
     }> {
-      // The rest of the test file runs after the final continuation, so only cancellation and the owned run deadline bound it.
-      await awaitResponse(
-        exit,
+      // The rest of the test file runs after the final continuation, so only cancellation and the owned run deadline bound its exit.
+      const ended = await awaitResponse(
+        exitEvent,
         'owned Node test result',
         signal,
         REPOSITORY_RUN_TIMEOUT_MS,
       )
-      await capture.settled()
-      const ended = failure()
-      if (ended) throw ended
+      await drainExitedTestOutput(child, exit, capture)
+      const captureFailure = failure()
+      if (captureFailure) throw captureFailure
       return {
-        exitCode: child.exitCode,
-        signal: child.signalCode,
+        exitCode: ended.exitCode,
+        signal: ended.signal,
         output: capture.tail(),
       }
     },
-    /** Reports how the process ended once it exits within `timeoutMs`, or `undefined` while it is still running. Used to explain a debugger session that ended before its first stop. @example await testRun.waitForExit(2_000) // => { exitCode: 0, signal: null } */
+    /**
+     * Reports how the process ended once its `exit` event fires within `timeoutMs`, after its output drained ({@link drainExitedTestOutput}), so a report read next sees what the test printed; used to explain a debugger session that ended before a declared stop and, with no wait, to look whether the test exited while the debugger attaches.
+     * @param timeoutMs - How long to wait for the exit.
+     * @returns How the process ended, or `undefined` while it is still running.
+     * @example await testRun.waitForExit(2_000) // => { exitCode: 0, signal: null }, also while a helper the test started holds stderr open
+     */
     async waitForExit(
       timeoutMs: number,
     ): Promise<
       { exitCode: number | null; signal: NodeJS.Signals | null } | undefined
     > {
+      let ended: Awaited<typeof exitEvent>
       try {
-        await awaitResponse(exit, 'owned Node test exit', undefined, timeoutMs)
+        ended = await awaitResponse(
+          exitEvent,
+          'owned Node test exit',
+          undefined,
+          timeoutMs,
+        )
       } catch {
         return undefined
       }
-      return { exitCode: child.exitCode, signal: child.signalCode }
+      await drainExitedTestOutput(child, exit, capture)
+      return { exitCode: ended.exitCode, signal: ended.signal }
     },
     /** Waits for this process's complete Inspector announcement, never guessing an endpoint from a partial chunk. @example await testRun.inspectorEndpoint(signal) */
     async inspectorEndpoint(signal: AbortSignal): Promise<string> {
       return waitUntil(
         () => {
           const ended = failure()
-          if (ended || hasExited())
+          // The exit event, not the pipes' close: a helper that holds them does not keep an exited test attachable.
+          if (ended || exitFact() !== undefined)
             throw (
               ended ??
               new Error(
@@ -258,7 +322,7 @@ export async function launchNodeTest(
         signal,
       )
     },
-    /** Releases the entire owned test process group, including a paused worker, after success or failure. @example await testRun.close() */
+    /** Releases the entire owned test process group, including a paused worker, after success or failure; a process outside the group that holds the output pipes holds the release no longer than the output's drain ({@link drainExitedTestOutput}). @example await testRun.close() */
     async close(): Promise<void> {
       const attempt = (closing ??= (async () => {
         if (!child.pid) {
@@ -271,8 +335,9 @@ export async function launchNodeTest(
         signalProcessGroup(processGroup, 'SIGTERM')
         const groupGone = (): boolean => isProcessGroupGone(processGroup)
         const waitForRelease = async (): Promise<void> => {
+          // The leader's exit event: what holds its pipes is the drain's to deal with, below.
           await awaitResponse(
-            exit,
+            exitEvent,
             'owned Node test exit',
             undefined,
             SHUTDOWN_TIMEOUT_MS,
@@ -290,7 +355,7 @@ export async function launchNodeTest(
           signalProcessGroup(processGroup, 'SIGKILL')
           await waitForRelease()
         }
-        await capture.settled()
+        await drainExitedTestOutput(child, exit, capture)
         record('node-test.closed', {
           pid: child.pid,
           exitCode: child.exitCode,

@@ -33,6 +33,15 @@ const VITEST_TWO_TESTS =
 /** The harness's cited source, `src/theme.ts`, whose hash the configuration's stop names. */
 const THEME_SOURCE_TEXT = 'const nextTheme = "dark";\n'
 
+/** What a Bun run's final continuation answers when Bun's report shows the cited test failed while Bun exited 0: the actual exit beside the report's verdict. */
+const BUN_FAILED_DESPITE_EXIT_ZERO = {
+  exitCode: 0,
+  signal: null,
+  output: ' 0 pass\n 1 fail\n',
+  elapsedMs: 40,
+  reportStatus: 'failed' as const,
+}
+
 /** What the fake owned run does: its runner, its stops, the report's refusal it keeps, and how its continuations end. */
 type RefusalRunSteps = {
   adapter: NodeTestConfiguration['adapter']
@@ -602,6 +611,73 @@ test('a refused Bun run’s learning-material resource still answers the revisio
       },
     )
     assert.equal(saved.revision, 2)
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// Value: protects=a Bun run whose report shows the cited test failed while Bun exited 0 is recorded with both facts, as a test that exits 1 is: its history's result entry keeps exit code 0 beside the report's failed verdict, the run resource's nodeTest.testResult and the history's Saved studies verdict read failed with exit code 0, the reopened replay's status line and result locator say "Test failed · exit code 0", the history seals partial because the test did not pass, and the continuation ends without an error of its own; fails_when=the result entry keeps exit code 0 alone, so the history, Saved studies and the replay read passed, or the run throws the confirmed result away, leaving no result entry; why_new=Cycle 0156 /gstack-ship pass 1 (Codex structured P2): no test recorded a failed verdict beside exit code 0; seam=none; no_claim=how the owned run reads Bun's report (ownedNodeTestRunBun tests) and the Study pane's drawing
+test('a Bun run whose report shows the cited test failed while Bun exited 0 records the failed result with exit code 0 in its history and replay', async () => {
+  // Arrange
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    complete: async () => BUN_FAILED_DESPITE_EXIT_ZERO,
+  })
+  try {
+    const { record, studyId } = await run.start()
+
+    // Act
+    const continued = await continueCurrentPause(run.service, record)
+    await run.service.stop({
+      instanceId: run.service.instanceId,
+      runId: record.id,
+    })
+    const state = run.service.state(record)
+    const history = await run.service.nodeHistoryStore!.read(studyId)
+    const summary = await run.service.nodeHistoryStore!.summarize(studyId)
+    const shown = sanitizeNodeTestHistory(history)
+    const replayAtResult = projectNodeTestSection({
+      history: shown,
+      selected: shown.entries.find((entry) => entry.type === 'result'),
+      selectedStopVerified: true,
+      applicationClosed: false,
+    })
+
+    // Assert
+    assert.equal(continued, 'continued')
+    assert.equal(state.error, undefined)
+    assert.deepEqual(
+      history.entries.find((entry) => entry.type === 'result'),
+      {
+        type: 'result',
+        sequence: 3,
+        elapsedMs: 40,
+        exitCode: 0,
+        signal: null,
+        outputTail: ' 0 pass\n 1 fail\n',
+        reportStatus: 'failed',
+      },
+    )
+    assert.equal(state.nodeTest?.testResult, 'failed')
+    assert.deepEqual(
+      { verdict: summary?.verdict, testResult: summary?.testResult },
+      { verdict: 'Test failed · exit code 0', testResult: 'failed' },
+    )
+    assert.deepEqual(
+      {
+        status: replayAtResult.status,
+        position: replayAtResult.position,
+      },
+      {
+        status:
+          'Test failed · exit code 0 · capture partial · 0 of 1 stops explained',
+        position: 'Result · Test failed · exit code 0 · 0.04 s',
+      },
+    )
+    assert.equal(
+      history.reason,
+      'The test did not pass: Test failed · exit code 0.',
+    )
   } finally {
     await run.harness.close()
   }
