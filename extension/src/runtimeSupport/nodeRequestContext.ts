@@ -60,6 +60,27 @@ function emitInRequestContext(
 }
 
 /**
+ * Reads the `x-codebook-request` header of one request from its raw header lines, so the preload never builds `request.headers`.
+ * Why it exists: Node 24 builds `request.headers` from `rawHeaders` on its first read and keeps it; a read here would keep what a later `http.server.request.start` subscriber of the server's own changes in `rawHeaders` out of `request.headers`, on every request (measured on Node 24.22.1).
+ * Called by {@link enterRequest}.
+ * @param rawHeaders - The request's header names and values in turn, each name as the client wrote it.
+ * @returns The value of the one header named `x-codebook-request` in any case; `undefined` when there is none or more than one (`request.headers` joins a repeat into one value, which Codebook refuses).
+ * @example codebookHeaderOf(['Host', '127.0.0.1', 'X-Codebook-Request', 'run-1/declared']) // => 'run-1/declared'
+ * @example codebookHeaderOf(['x-codebook-request', 'run-1/declared', 'x-codebook-request', 'run-1/sign-in']) // => undefined
+ */
+function codebookHeaderOf(
+  rawHeaders: IncomingMessage['rawHeaders'],
+): string | undefined {
+  // Each value sits at an odd position, right after its header's name.
+  const values = rawHeaders.filter(
+    (_entry, index) =>
+      index % 2 === 1 &&
+      rawHeaders[index - 1]?.toLowerCase() === CODEBOOK_REQUEST_HEADER,
+  )
+  return values.length === 1 ? values[0] : undefined
+}
+
+/**
  * Enters the context of one request a `node:http` server received, for the handling it is about to start.
  * Why it exists: the request's `x-codebook-request` value then follows all work the handler starts (promises, timers and I/O callbacks), so a declared stop tells the declared request's own work from work the sign-in or the server itself started (Issue 388, O1).
  * Called by the `http.server.request.start` subscription, synchronously before the server's `request` event.
@@ -71,7 +92,7 @@ function enterRequest(
   holder: RequestContextHolder,
   { request, response }: RequestStartMessage,
 ): void {
-  const value = requestValueOf(request.headers[CODEBOOK_REQUEST_HEADER])
+  const value = requestValueOf(codebookHeaderOf(request.rawHeaders))
   // A request no Codebook run sent clears a value an earlier request of the same connection left, and only then.
   if (value !== undefined || holder.store.getStore() !== undefined)
     holder.store.enterWith(value)

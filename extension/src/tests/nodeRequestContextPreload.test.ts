@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import {
   createServer,
   request as httpRequest,
-  type IncomingMessage,
+  IncomingMessage,
+  type OutgoingHttpHeaders,
   type ServerResponse,
 } from 'node:http'
 import { test, type TestContext } from 'node:test'
@@ -66,14 +68,32 @@ async function startServer(
 }
 
 /**
+ * Reads the request of an `http.server.request.start` message, as a subscriber of the server's own does.
+ * @param message - What the channel delivered.
+ * @returns The request; `undefined` for a message without one.
+ */
+function requestOfStart(message: unknown): IncomingMessage | undefined {
+  const request: unknown =
+    typeof message === 'object' && message !== null
+      ? Reflect.get(message, 'request')
+      : undefined
+  return request instanceof IncomingMessage ? request : undefined
+}
+
+/**
  * Sends one request and reads its whole answer.
  * @param port - The server's port.
- * @param options - The method, the `x-codebook-request` value (none when absent) and a body.
+ * @param options - The method, the `x-codebook-request` value (none when absent), other headers (a list value goes out as one header line per item) and a body.
  * @returns The answer's body.
  */
 function send(
   port: number,
-  options: { method?: string; codebookRequest?: string; body?: string } = {},
+  options: {
+    method?: string
+    codebookRequest?: string
+    headers?: OutgoingHttpHeaders
+    body?: string
+  } = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const outgoing = httpRequest(
@@ -87,6 +107,7 @@ function send(
           ...(options.codebookRequest === undefined
             ? {}
             : { 'x-codebook-request': options.codebookRequest }),
+          ...options.headers,
         },
       },
       (response) => {
@@ -186,6 +207,62 @@ test('work outside every request and requests without a Codebook value carry no 
   assert.deepEqual(JSON.parse(signIn), { context: 'run-2/sign-in' })
   assert.equal(holder.seen.has('run-1/other'), false)
   assert.equal(holder.seen.has('run-2/sign-in'), true)
+})
+
+// Value: protects=the preload reads x-codebook-request from rawHeaders and never builds request.headers, so a request-start subscriber of the server's own that normalizes rawHeaders before its first headers read finds its change in request.headers, as without Codebook, on requests with and without the Codebook header; fails_when=the preload reads request.headers, which Node 24 builds once from rawHeaders and keeps, so the subscriber and the handler read the header as the client sent it; why_new=Cycle 0155 /gstack-ship pass 1 (Codex structured): the preload read request.headers at the request's start; seam=the real preload in this test's process, a later request-start subscriber standing for the server's own, and a real node:http server over HTTP/1.1; no_claim=middleware in the request handler (Node 24.22.1 builds request.headers itself before the request event, preload or not)
+test('a request-start subscriber of the server that normalizes rawHeaders finds its change in request.headers, with and without the Codebook header', async (t) => {
+  // Arrange
+  const lowercaseTenant = (message: unknown): void => {
+    const rawHeaders = requestOfStart(message)?.rawHeaders ?? []
+    const index = rawHeaders.findIndex(
+      (name) => name.toLowerCase() === 'x-tenant',
+    )
+    // Only a request that names a tenant has a value to normalize.
+    if (index >= 0)
+      rawHeaders[index + 1] = rawHeaders[index + 1]?.toLowerCase() ?? ''
+  }
+  subscribe('http.server.request.start', lowercaseTenant)
+  t.after(() => {
+    unsubscribe('http.server.request.start', lowercaseTenant)
+  })
+  const port = await startServer(t, (request, response) =>
+    response.end(JSON.stringify({ tenant: request.headers['x-tenant'] })),
+  )
+  // Act
+  const withCodebook = await send(port, {
+    codebookRequest: 'run-4/declared',
+    headers: { 'X-Tenant': 'ACME' },
+  })
+  const withoutCodebook = await send(port, { headers: { 'X-Tenant': 'ACME' } })
+  // Assert
+  assert.deepEqual(JSON.parse(withCodebook), { tenant: 'acme' })
+  assert.deepEqual(JSON.parse(withoutCodebook), { tenant: 'acme' })
+})
+
+// Value: protects=the preload's raw header read keeps what request.headers gave it: a Codebook header whose name the client wrote in capitals carries its value, and one sent twice carries no context and enters no value in seen; fails_when=the raw read matches the name case-sensitively, so a client or proxy that capitalizes header names loses the request's context, or it takes one of two repeated values, so a request that names two roles passes for one of them; why_new=the preload now reads rawHeaders, where Node keeps each name as sent and each repeat apart (request.headers lowercased the names and joined a repeat into one value, which Codebook refuses); seam=the real preload in this test's process and a real node:http server; no_claim=header spellings Node's parser refuses
+test('a Codebook header written in capitals carries its value and one sent twice carries no context', async (t) => {
+  // Arrange
+  const holder = holderOfProcess()
+  const port = await startServer(t, (_request, response) =>
+    response.end(JSON.stringify({ context: holder.store.getStore() ?? null })),
+  )
+  // Act
+  const capitalized = await send(port, {
+    headers: { 'X-Codebook-Request': 'run-5/declared' },
+  })
+  const repeated = await send(port, {
+    headers: { 'x-codebook-request': ['run-6/declared', 'run-6/sign-in'] },
+  })
+  // Assert
+  assert.deepEqual(JSON.parse(capitalized), { context: 'run-5/declared' })
+  assert.deepEqual(JSON.parse(repeated), { context: null })
+  assert.deepEqual(
+    {
+      declared: holder.seen.has('run-6/declared'),
+      signIn: holder.seen.has('run-6/sign-in'),
+    },
+    { declared: false, signIn: false },
+  )
 })
 
 // Value: protects=the expression the debugger evaluates on a paused frame reads the holder this preload installs: inside a request it answers that request's value and every value met, outside it a context of null; fails_when=the expression and the holder disagree (symbol, field names, shape), so every read answers no answer or no-store and the run silently keeps timing; why_new=Issue 388 task 1: the preload cannot import the constant it must match; seam=the product's expression text evaluated in this process, inside a real request's handler and at the top level; no_claim=an evaluate on a paused call frame (the real-process tests do it)
