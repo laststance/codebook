@@ -1,0 +1,167 @@
+name: Stress
+
+# Runs compiled test files many times on GitHub's runner, where a load-sensitive test fails that the Mac does not reproduce
+# (Cycle 0155 task 2, decision O2 of Issue 388). It never starts for a pull request or a push to main. A push to a
+# `stress/**` branch runs this file as the pushed commit has it, so an experiment needs no merge first; `workflow_dispatch`
+# runs it by hand once the file is on main.
+#
+# A push reads `stress-ci.json` at the root of the pushed commit, a manual run its inputs (the files separated by spaces):
+#
+#   { "files": ["dist/tests/<name>.test.js"], "jobs": 10, "runs": 20, "concurrency": 2, "coverage": false }
+#
+# extension/scripts/stress-ci-plan.mjs checks the plan in the first job. Then `jobs` parallel jobs (1 to 20) each run every
+# file `runs` times through extension/scripts/stress-tests.mjs, `concurrency` runs at once, after the setup of a measured-
+# health shard (the shared prepare action, then Bun) and the Test shards' build; `coverage: true` collects V8 coverage in
+# every run, as the measured-health shards do. Each job uploads the logs of its failed runs and its report as the artifact
+# `stress-<job>-attempt-<attempt>`, and adds the report to its summary.
+on:
+  push:
+    branches: ['stress/**']
+  workflow_dispatch:
+    inputs:
+      files:
+        description: Compiled test files from extension/, separated by spaces (dist/tests/<name>.test.js)
+        required: true
+        type: string
+      jobs:
+        description: Parallel jobs, 1 to 20
+        required: true
+        type: number
+        default: 10
+      runs:
+        description: Runs of every file in each job
+        required: true
+        type: number
+        default: 20
+      concurrency:
+        description: Runs at once in each job
+        required: true
+        type: number
+        default: 2
+      coverage:
+        description: Collect V8 coverage in every run, as the measured-health shards do
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run per stress branch at a time. A later push waits until the running one has ended instead of cancelling it, so
+  # the runs of an experiment are never cut short by the next push (GitHub keeps only the newest waiting run).
+  group: stress-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    # Checks the plan once, before any stress job sets up a runner: a refused plan ends the run here and names its reason.
+    name: Check the stress plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      files: ${{ steps.plan.outputs.files }}
+      runs: ${{ steps.plan.outputs.runs }}
+      concurrency: ${{ steps.plan.outputs.concurrency }}
+      coverage: ${{ steps.plan.outputs.coverage }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+
+      # A push reads stress-ci.json of the pushed commit; a manual run reads these inputs.
+      - name: Check the plan
+        id: plan
+        env:
+          STRESS_INPUTS: ${{ toJSON(inputs) }}
+        run: node extension/scripts/stress-ci-plan.mjs
+
+  stress:
+    # Each job runs the whole plan, so the jobs together run every file `jobs` × `runs` times.
+    name: Stress (${{ matrix.job }}/${{ strategy.job-total }})
+    needs: plan
+    runs-on: ubuntu-24.04
+    # Ends a job that hangs. Twenty runs of a file at two at once whose every run waits out the real-Chrome start tests'
+    # 60-second activation wait take about half an hour; the limit leaves room for coverage and a heavier plan.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # pnpm, Node from .node-version and the dependencies, installed as the Fallow health shards install them; restoring a
+      # Test shard's node_modules cache would add a secret-named cache input that the pre-gate secrets check refuses.
+      - name: Prepare environment
+        uses: ./.github/actions/prepare
+
+      # The Bun server-launch test (`launchNodeServerBun.test.ts`) runs a learner's `loader: "bun"` launch on a real Bun,
+      # found on the PATH as a learner's is; .bun-version pins it, as for the Format workflow and the exact-HEAD gate.
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      # The command of `pnpm build:fast`; it writes the build metadata itself. Type errors are reported by the TypeCheck
+      # and Build workflows; package.yml proves that this emit equals the compiler's output.
+      - name: Emit the compiled tests without type checking
+        working-directory: extension
+        run: node scripts/build-fast.mjs
+
+      # The experiment's record names the runner: the Google Chrome the real-Chrome tests drive, and the processors and
+      # memory the runs share.
+      - name: Record the runner's Google Chrome, processors and memory
+        run: |
+          google-chrome --version
+          nproc
+          free -m
+
+      # With coverage on, V8 writes every process's coverage into a folder of the job's own, as checkHealth.mjs --shard does
+      # for the measured-health shards (NODE_V8_COVERAGE, no report); the folder is not kept. The report goes to the log,
+      # the artifact and the job's summary also when runs failed; the step then fails, as stress-tests.mjs exits 1.
+      - name: Stress the planned test files
+        working-directory: extension
+        shell: bash
+        env:
+          STRESS_FILES: ${{ needs.plan.outputs.files }}
+          STRESS_RUNS: ${{ needs.plan.outputs.runs }}
+          STRESS_CONCURRENCY: ${{ needs.plan.outputs.concurrency }}
+          STRESS_COVERAGE: ${{ needs.plan.outputs.coverage }}
+          STRESS_JOB: ${{ matrix.job }}
+          STRESS_JOB_TOTAL: ${{ strategy.job-total }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/stress"
+          if [ "$STRESS_COVERAGE" = true ]; then
+            export NODE_V8_COVERAGE="$RUNNER_TEMP/v8-coverage"
+            mkdir -p "$NODE_V8_COVERAGE"
+          fi
+          read -ra files <<< "$STRESS_FILES"
+          status=0
+          node scripts/stress-tests.mjs --runs "$STRESS_RUNS" --concurrency "$STRESS_CONCURRENCY" --failures "$RUNNER_TEMP/stress/failures" "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/stress/stress-report.txt" || status=$?
+          {
+            echo "### Stress job $STRESS_JOB of $STRESS_JOB_TOTAL (coverage: $STRESS_COVERAGE)"
+            echo '```'
+            cat "$RUNNER_TEMP/stress/stress-report.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      # The logs of the failed runs (stress-tests.mjs --failures, beside its stress-run.txt) and the report, per job and
+      # attempt; also after failed runs and after a job that ran out of time, whose logs so far are on disk.
+      - name: Keep the failed runs' logs and the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stress-${{ matrix.job }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/stress
+          if-no-files-found: warn
+          retention-days: 7

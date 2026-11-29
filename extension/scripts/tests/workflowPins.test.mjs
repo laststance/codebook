@@ -2114,3 +2114,65 @@ test('the Fallow health shards install the pinned Bun before they measure the su
   assert.notEqual(measure, -1)
   assert.ok(install < measure)
 })
+
+// Value: protects=the stress experiment's workflow (Cycle 0155 task 2, decision O2 of Issue 388): it starts only for a push to a `stress/**` branch or by hand, its stress jobs start only from the plan its first job checked, install the dependencies with the shared prepare action alone before they build (as the Fallow health shards do: a restored node_modules cache needs a secret-named cache input that the pre-gate secrets check refuses, and only the owner changes that policy), install the pinned Bun before the stress, collect V8 coverage when the plan asks for it, and every job keeps its failed runs' logs and report also after failed runs; fails_when=a pull_request or main trigger is added (every pull request would then wait for up to twenty stress jobs, and merge-pr.mjs would require the workflow's run), the matrix is not the checked plan's, a stress job restores extension/node_modules from a cache again or builds before the prepare action, Bun is installed unpinned or after the stress, the coverage mode sets no NODE_V8_COVERAGE, the stress step's pipe to tee runs without the pipefail of an explicit bash shell (a failed stress would then read as passed), or the upload is skipped after failed runs or pinned by a tag; why_new=Cycle 0155 task 2; seam=the text of .github/workflows/stress-ci.yml; no_claim=that GitHub runs the matrix, or that a stress run reproduces a failure (the experiment's runs show both)
+test('the Stress workflow starts only for a push to a stress branch or by hand, runs the plan its first job checked and keeps every job’s failed runs', async () => {
+  // Arrange
+  const workflow = await repositoryText('.github/workflows/stress-ci.yml')
+  // The comment lines explain the keys and are no setting.
+  const settings = workflow
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('#'))
+    .join('\n')
+  const triggers = /^on:\n((?: {2}.*\n)+)/m.exec(settings)?.[1] ?? ''
+  const stressJob = settings.slice(settings.indexOf('\n  stress:\n'))
+
+  // Act
+  const events = [...triggers.matchAll(/^ {2}([a-z_]+):/gm)].map(
+    ([, event]) => event,
+  )
+  const prepare = stressJob.indexOf('uses: ./.github/actions/prepare\n')
+  const build = stressJob.indexOf('run: node scripts/build-fast.mjs\n')
+  const bunInstall = stressJob.search(
+    /uses: oven-sh\/setup-bun@[0-9a-f]{40} # v\d+\.\d+\.\d+\n\s+with:\n\s+bun-version-file: \.bun-version\n/,
+  )
+  const stressRun = stressJob.indexOf('node scripts/stress-tests.mjs')
+  const stressStep = stepLines(workflow, 'Stress the planned test files')
+  const [uploadName, uploadCondition, uploadAction] = stepLines(
+    workflow,
+    "Keep the failed runs' logs and the report",
+  )
+
+  // Assert
+  assert.deepEqual(events, ['push', 'workflow_dispatch'])
+  assert.match(triggers, /^ {2}push:\n {4}branches: \['stress\/\*\*'\]\n/)
+  assert.match(stressJob, /\n {4}needs: plan\n/)
+  assert.match(
+    stressJob,
+    /\n {8}job: \$\{\{ fromJSON\(needs\.plan\.outputs\.jobs\) \}\}\n/,
+  )
+  assert.equal(stressJob.includes('path: extension/node_modules'), false)
+  assert.notEqual(prepare, -1)
+  assert.ok(prepare < build)
+  assert.notEqual(bunInstall, -1)
+  assert.notEqual(stressRun, -1)
+  assert.ok(build < stressRun)
+  assert.ok(bunInstall < stressRun)
+  assert.equal(stressStep.includes('shell: bash'), true)
+  assert.equal(
+    stressStep.includes('export NODE_V8_COVERAGE="$RUNNER_TEMP/v8-coverage"'),
+    true,
+  )
+  assert.equal(
+    stressStep.includes(
+      'node scripts/stress-tests.mjs --runs "$STRESS_RUNS" --concurrency "$STRESS_CONCURRENCY" --failures "$RUNNER_TEMP/stress/failures" "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/stress/stress-report.txt" || status=$?',
+    ),
+    true,
+  )
+  assert.equal(uploadName, "- name: Keep the failed runs' logs and the report")
+  assert.equal(uploadCondition, 'if: always()')
+  assert.match(
+    uploadAction ?? '',
+    /^uses: actions\/upload-artifact@[0-9a-f]{40} # v\d+\.\d+\.\d+$/,
+  )
+})

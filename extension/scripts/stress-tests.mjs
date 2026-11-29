@@ -20,7 +20,9 @@
 // A run that failed without naming a test (a crash) is counted under `(no test named)`, one ended at its time limit
 // under `(time limit)`, one in which no test matched --name under `(no test matches --name)`.
 //
-// It is a development tool: CI, `/gstack-ship` and the gate never run it, and its result is no suite verdict. SIGINT,
+// It is a development tool: no pull request's or main's CI job, `/gstack-ship` or the gate runs it, and its result is no
+// suite verdict. `.github/workflows/stress-ci.yml` runs it on GitHub's runner for a push to a `stress/**` branch or by
+// hand, with the plan that `stress-ci-plan.mjs` checks, so a test that fails only on CI is stress-run there. SIGINT,
 // SIGTERM or SIGHUP to it ends every running child's process tree and exits 130, 143 or 129. An error during the runs
 // (a failure log that cannot be written) ends every running child's process tree too, waits until every job that was
 // running has settled (a failure log already being written finishes; a run ending after the stop reports nothing), then
@@ -56,10 +58,10 @@ export const NO_TEST_NAMED = '(no test named)'
 export const TIME_LIMIT = '(time limit)'
 /** The name a run is counted under when no test of its file matched `--name`. */
 export const NO_NAME_MATCH = '(no test matches --name)'
-/** The most runs per file: jobs are made one at a time, so the bound only keeps a mistyped number from running for days. */
-const MAX_RUNS = 100_000
-/** The most runs alive at once, the bound `test-shard.mjs` puts on its lanes. */
-const MAX_CONCURRENCY = 1000
+/** The most runs per file: jobs are made one at a time, so the bound only keeps a mistyped number from running for days. `stress-ci-plan.mjs` refuses a CI plan beyond it. */
+export const MAX_RUNS = 100_000
+/** The most runs alive at once, the bound `test-shard.mjs` puts on its lanes. `stress-ci-plan.mjs` refuses a CI plan beyond it. */
+export const MAX_CONCURRENCY = 1000
 /** The longest `--timeout` (seconds): Node's timers hold at most 2^31 - 1 ms and use 1 ms for anything longer. */
 const MAX_TIMEOUT_SECONDS = 2_147_483
 /** The marker a command creates in its `--failures` folder to claim it. */
