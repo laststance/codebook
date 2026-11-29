@@ -889,7 +889,7 @@ export class OwnedNodeTestRun {
     const resumable = this.isOwnedBreakpointPauseAlone(pause, selected)
     // The hold keeps every test waiting, so the pause is outside the cited test and Bun has entered no test yet.
     this.stopsPausedOutsideTest.add(0)
-    this.record('node-test.stop-outside-test', {
+    this.recordStopOutsideTest({
       index: 0,
       testsEntered: 0,
       resumed: resumable,
@@ -1708,7 +1708,7 @@ export class OwnedNodeTestRun {
 
   /**
    * Tells whether the run's own breakpoint alone can have made a pause at the declared stop's place, so Codebook may resume it: a `breakpoint` pause that names only the owned breakpoint's id, or names none (a Bun module's pause, Cycle 0152 N0) while no breakpoint of the learner lay on the declared line when it arrived ({@link learnerHeldBreakpointAt}, which compares the paths in one form).
-   * Called by {@link stopInsideCitedTest} for a Bun pause outside the cited test; a pause it refuses stays the learner's (fail closed).
+   * Called by {@link stopInsideCitedTest} for a Bun pause outside the cited test, and by {@link classifyHoldPause} for a pause at the first stop's place before the hold's release; a pause it refuses stays the learner's (fail closed).
    * @param pause - The pause, with the learner's breakpoints as they stood when it arrived.
    * @param selected - The declared stop: its file and line.
    * @returns `true` when no breakpoint or step of the learner can have made the pause.
@@ -1758,7 +1758,7 @@ export class OwnedNodeTestRun {
   /**
    * Journals a Bun pause outside the cited test as `node-test.stop-outside-test`, once for each record it makes: the stop, the tests Bun had entered and whether Codebook resumed the pause.
    * Why it exists: a hook that runs the declared line in a loop pauses there again and again with the same record, and a record of each pause would spend the run's events (the service keeps a run's first 10,000) and push the learner's later events out of what the agent reads (Cycle 0156 /gstack-ship pass 2, red team).
-   * Called by {@link stopInsideCitedTest} for each Bun pause outside the cited test.
+   * Called by {@link stopInsideCitedTest} for each Bun pause outside the cited test, and by {@link classifyHoldPause} for a pause at the first stop's place before the hold's release.
    * @param outsidePause - The record: the stop's index, the tests Bun had entered and whether Codebook resumed the pause.
    * @example
    * this.recordStopOutsideTest({ index: 0, testsEntered: 0, resumed: true }) // journals it
