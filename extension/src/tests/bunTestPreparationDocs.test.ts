@@ -21,8 +21,8 @@ async function readmeBunTestSection(): Promise<string> {
   return readme.slice(start, end < 0 ? undefined : end)
 }
 
-// protects=F23 and F24 as the help states them: an agent reading codebook://help/node-test learns that adapter "bun-test" refuses only a require('vitest') and starts a test file that imports vitest, and that adapter "vitest-node" refuses bun:test in every form, a literal import() included; fails_when=the help still says that a bun-test file which imports vitest is refused (the agent then declares vitest-node for a test whose package runs bun test, or gives up the live run), or omits the import() form; no_claim=that the check behaves so (checkNodeTestFilesAdapter tests)
-test('the node-test help says bun-test refuses only require(vitest) and vitest-node refuses every load of bun:test', () => {
+// Value: protects=F23 and F24 as the help states them, with the exception for a file that loads both runners: an agent reading codebook://help/node-test learns that adapter "bun-test" refuses only a require('vitest') and starts a test file that imports vitest, that adapter "vitest-node" refuses bun:test in every form, a literal import() included, and that neither refuses a test file that also loads the declared runner's own module; fails_when=the help still says that a bun-test file which imports vitest is refused (the agent then declares vitest-node for a test whose package runs bun test, or gives up the live run), omits the import() form, or says nothing of a file that loads both runners (the agent then expects a refusal the check no longer gives); why_new=Cycle 0156 /gstack-ship pass 1 (FX6): the check no longer refuses a file that also loads the declared runner's module, so the help says so; seam=none; no_claim=that the check behaves so (checkNodeTestFilesAdapter tests)
+test('the node-test help says bun-test refuses only require(vitest), vitest-node every load of bun:test, and neither a file that also loads its own runner', () => {
   // Arrange
   const { refusals } = nodeTestBunHelp()
 
@@ -38,12 +38,12 @@ test('the node-test help says bun-test refuses only require(vitest) and vitest-n
 
   // Assert
   assert.deepEqual(adapterRefusals, [
-    "adapter bun-test, and the test file calls require('vitest'). A test file that imports vitest (an import declaration, or import('vitest')) is not refused: Bun's test runner runs it as bun:test",
-    "adapter vitest-node, and the test file imports bun:test (an import declaration, or a literal import('bun:test')) or calls require('bun:test')",
+    "adapter bun-test, and the test file calls require('vitest') and loads no bun:test. A test file that imports vitest (an import declaration, or import('vitest')) is not refused: Bun's test runner runs it as bun:test; nor is one that also loads bun:test, which picks its runner at run time (typeof Bun !== 'undefined' ? require('bun:test') : require('vitest'))",
+    "adapter vitest-node, and the test file imports bun:test (an import declaration, or a literal import('bun:test')) or calls require('bun:test'), and loads no vitest. A test file that also loads vitest is not refused: it picks its runner at run time, as an optional import('bun:test') in a Vitest test does",
   ])
 })
 
-// protects=F23 and F24 in the README a learner reads: the adapter refusal names require('vitest'), the forms of bun:test that count, and that a test importing vitest runs under bun-test; fails_when=the README still quotes the retired "imports vitest" refusal, or says nothing of import() and of a test that imports vitest; no_claim=the check itself (checkNodeTestFilesAdapter tests)
+// Value: protects=F23 and F24 in the README a learner reads, with what Cycle 0156's /gstack-ship pass 1 changed: the adapter refusal names require('vitest'), the forms of bun:test that count (a minified declaration included), that a type-only import-equals counts for neither, that a test importing vitest runs under bun-test, and that a file that also loads the declared runner's own module is refused under neither; fails_when=the README still quotes the retired "imports vitest" refusal, says nothing of import() and of a test that imports vitest, or leaves the learner expecting a refusal of a file that picks its runner at run time; why_new=Cycle 0156 /gstack-ship pass 1 (FX6): the check now reads minified declarations, skips a type-only import-equals and starts a file that loads both runners, so the README says so; seam=none; no_claim=the check itself (checkNodeTestFilesAdapter tests)
 test('the README’s Bun section says which loads of the other runner are refused and that an import of vitest runs on Bun', async () => {
   // Arrange
   const section = await readmeBunTestSection()
@@ -52,7 +52,10 @@ test('the README’s Bun section says which loads of the other runner are refuse
   const missing = [
     "(an import declaration, a literal `import('bun:test')` or `require('bun:test')`)",
     "`… calls require('vitest'), which Bun's test runner cannot load …`",
+    "An import declaration counts however it is spaced, a minified one (`import{test}from'bun:test'`) included.",
+    "Comments, strings, type-only imports (`import type X = require('…')` included) and import types count for neither.",
     "A test file that imports `vitest` (an import declaration, or `import('vitest')`) is not refused under `adapter: \"bun-test\"`: Bun's test runner runs it as `bun:test`.",
+    "A test file that also loads the declared runner's own module (`vitest` under `adapter: \"vitest-node\"`, `bun:test` under `adapter: \"bun-test\"`) is refused under neither: it picks its runner at run time, as `typeof Bun !== 'undefined' ? require('bun:test') : require('vitest')` does.",
   ].filter((phrase) => !section.includes(phrase))
 
   // Assert

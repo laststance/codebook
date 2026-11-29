@@ -2,11 +2,13 @@ import { BUN_TEST_API } from '../constants'
 import { StudyError } from '../errors'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
 
-import { listLiteralLoadCalls } from './listLiteralLoadCalls'
-import { sourceImportBindings } from './sourceImportBindings'
+import {
+  listLiteralLoadCalls,
+  type LiteralLoadCall,
+} from './listLiteralLoadCalls'
 
 /** How a test file loads a module at run time: by an import (a static declaration or re-export, or a literal `import('…')`), or by a literal `require('…')`. */
-type ModuleLoadForm = 'import' | 'require'
+type ModuleLoadForm = LiteralLoadCall['call']
 
 /**
  * The other test runner's module than the declared adapter runs, and the forms of loading it that the declared runner cannot run:
@@ -23,6 +25,10 @@ const OTHER_RUNNER_LOADS: Record<
   },
   'bun-test': { specifier: 'vitest', forms: new Set(['require']) },
 }
+
+/** The declared adapter's own test runner module: a file that also loads it at run time, in any form, picks its runner there (`typeof Bun !== 'undefined' ? require('bun:test') : require('vitest')`, or an optional `import('bun:test')` in a Vitest test), so its load of the other runner's module does not show that the declared runner cannot run it. */
+const DECLARED_RUNNER_MODULE: Record<NodeTestConfiguration['adapter'], string> =
+  { 'vitest-node': 'vitest', 'bun-test': 'bun:test' }
 
 /**
  * Words the refusal of a test file written for the other test runner than the declared adapter runs; the refusal and `codebook://help/node-test` share it.
@@ -43,10 +49,10 @@ export function testFileAdapterMismatchText(
 }
 
 /**
- * Refuses a test file that loads the other test runner's module than the declared adapter runs in a form the declared runner cannot run: `bun:test` in any form under `vitest-node`, `require('vitest')` under `bun-test` ({@link OTHER_RUNNER_LOADS}).
+ * Refuses a test file that loads the other test runner's module than the declared adapter runs in a form the declared runner cannot run, `bun:test` in any form under `vitest-node` or `require('vitest')` under `bun-test` ({@link OTHER_RUNNER_LOADS}), and does not load the declared runner's own module ({@link DECLARED_RUNNER_MODULE}).
  *
- * Why it exists: the adapter is declared, never detected (decision O2: `bun test` also runs `node:test` and globals-only files, so imports cannot choose it), but a file that loads the other runner that way cannot run under the declared one; refusing it names the fix before anything is launched. A file that imports `vitest` still runs on Bun's test runner, so it is never refused under `bun-test`.
- * Only what the file loads at run time counts: its static imports and re-exports ({@link sourceImportBindings}, type-only ones left out) and its literal `require('…')` and `import('…')` calls ({@link listLiteralLoadCalls}, import types left out); text in comments, template literals and strings does not.
+ * Why it exists: the adapter is declared, never detected (decision O2: `bun test` also runs `node:test` and globals-only files, so imports cannot choose it), but a file that loads only the other runner that way cannot run under the declared one; refusing it names the fix before anything is launched. A file that imports `vitest` still runs on Bun's test runner, so it is never refused under `bun-test`; a file that also loads the declared runner's module picks its runner at run time, so it is refused under neither adapter (each refusal names the other adapter, which would refuse it in turn).
+ * Only what the file loads at run time counts ({@link listLiteralLoadCalls}): its static imports and re-exports however they are spaced (`import{test}from'bun:test'` included) and its literal `require('…')` and `import('…')` calls, without type-only declarations, type-only import-equals declarations and import types; text in comments, template literals and strings does not.
  * Called by {@link checkNodeTestFiles} with the test file's verified bytes, before a run's history begins and again right before its launch.
  * @param configuration - The validated node-test configuration.
  * @param testText - The test file's text.
@@ -54,28 +60,24 @@ export function testFileAdapterMismatchText(
  * @example
  * assertTestFileFitsAdapter({ adapter: 'bun-test', testFile: 'src/a.test.ts', … }, "const { test } = require('vitest')") // throws INVALID_CONFIGURATION
  * assertTestFileFitsAdapter({ adapter: 'bun-test', testFile: 'src/a.test.ts', … }, "import { test } from 'vitest'")        // returns: Bun runs it as bun:test
+ * assertTestFileFitsAdapter({ adapter: 'vitest-node', testFile: 'src/a.test.ts', … }, "const runner = typeof Bun !== 'undefined' ? require('bun:test') : require('vitest')") // returns: it picks its runner at run time
  */
 export function assertTestFileFitsAdapter(
   configuration: Pick<NodeTestConfiguration, 'adapter' | 'testFile'>,
   testText: string,
 ): void {
   const otherRunner = OTHER_RUNNER_LOADS[configuration.adapter]
-  const loads: Array<{ form: ModuleLoadForm; specifier: string }> = [
-    ...sourceImportBindings(testText).declarations.map((declaration) => ({
-      form: 'import' as const,
-      specifier: declaration.specifier,
-    })),
-    ...listLiteralLoadCalls(testText).map((load) => ({
-      form: load.call,
-      specifier: load.specifier,
-    })),
-  ]
+  const declaredRunner = DECLARED_RUNNER_MODULE[configuration.adapter]
+  const loads = listLiteralLoadCalls(testText)
+  const loadsOtherRunner = loads.some(
+    (load) =>
+      load.specifier === otherRunner.specifier &&
+      otherRunner.forms.has(load.call),
+  )
+  // A file that also loads the declared runner's module chooses between the two at run time; only one that loads the other runner alone cannot run.
   if (
-    loads.some(
-      (load) =>
-        load.specifier === otherRunner.specifier &&
-        otherRunner.forms.has(load.form),
-    )
+    loadsOtherRunner &&
+    !loads.some((load) => load.specifier === declaredRunner)
   )
     throw new StudyError(
       'INVALID_CONFIGURATION',

@@ -36,12 +36,12 @@ export function nodeTestBunHelp() {
     refusals: [
       {
         code: 'INVALID_CONFIGURATION',
-        when: "adapter bun-test, and the test file calls require('vitest'). A test file that imports vitest (an import declaration, or import('vitest')) is not refused: Bun's test runner runs it as bun:test",
+        when: "adapter bun-test, and the test file calls require('vitest') and loads no bun:test. A test file that imports vitest (an import declaration, or import('vitest')) is not refused: Bun's test runner runs it as bun:test; nor is one that also loads bun:test, which picks its runner at run time (typeof Bun !== 'undefined' ? require('bun:test') : require('vitest'))",
         message: testFileAdapterMismatchText('bun-test', '<testFile>'),
       },
       {
         code: 'INVALID_CONFIGURATION',
-        when: "adapter vitest-node, and the test file imports bun:test (an import declaration, or a literal import('bun:test')) or calls require('bun:test')",
+        when: "adapter vitest-node, and the test file imports bun:test (an import declaration, or a literal import('bun:test')) or calls require('bun:test'), and loads no vitest. A test file that also loads vitest is not refused: it picks its runner at run time, as an optional import('bun:test') in a Vitest test does",
         message: testFileAdapterMismatchText('vitest-node', '<testFile>'),
       },
       {
