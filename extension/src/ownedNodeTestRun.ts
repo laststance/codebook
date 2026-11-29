@@ -47,6 +47,7 @@ import { bunTestAttachOptions } from './utils/bunTestAttachOptions'
 import { bunTestFolderChangedText } from './utils/bunTestFolderChangedText'
 import { canonicalFsPath } from './utils/canonicalFsPath'
 import { captureReplayDebugSnapshot } from './utils/captureReplayDebugSnapshot'
+import { causeRootsFor } from './utils/causeRootsFor'
 import {
   inspectNodeTestVariables,
   type NodeTestFact,
@@ -75,6 +76,7 @@ import { prepareNodeTestLaunch } from './utils/prepareNodeTestLaunch'
 import type { PreparedNodeTestLaunch } from './utils/prepareNodeTestLaunch'
 import { releaseVitestListings } from './utils/releaseVitestListings'
 import { repositoryPosixPath } from './utils/repositoryPosixPath'
+import type { CauseRoots } from './utils/sanitizeCause'
 import { selectCheckedNodeFrame } from './utils/selectCheckedNodeFrame'
 import { REAL_DEADLINE_TIMERS, startSlotDeadline } from './utils/slotDeadline'
 import {
@@ -150,7 +152,7 @@ function stopReachClause(stopNumber: number): string {
     : 'A declared stop is reached only when the test runs its line after the previous stop'
 }
 
-/** Owns a checked repository test process (Vitest on Node, or Bun's test runner for an `adapter: "bun-test"` plan) and ordered native source pauses until explicit release. Called by the Node profile runtime after citation checks. @example const run = new OwnedNodeTestRun(workspace, config, node, record, descriptor.sources, plan); await run.prepare(); while (run.hasNextStop()) await run.advance(); await run.complete(); await run.stop() */
+/** Owns a checked repository test process (Vitest on Node, or Bun's test runner for an `adapter: "bun-test"` plan) and ordered native source pauses until explicit release. Called by the Node profile runtime after citation checks. @example const run = new OwnedNodeTestRun(workspace, config, node, record, descriptor.sources, plan, service.causeRoots); await run.prepare(); while (run.hasNextStop()) await run.advance(); await run.complete(); await run.stop() */
 export class OwnedNodeTestRun {
   readonly id = randomUUID()
   private readonly abort = new AbortController()
@@ -197,6 +199,8 @@ export class OwnedNodeTestRun {
     private readonly citedSources: ConfiguredDescriptor['sources'],
     /** The execution plan of the run's pre-history check: for Vitest the Vitest root, the Vitest and the filter, for Bun the working folder, the test's path and the Bun, which {@link prepareOwned} compares again and launches with. */
     private readonly plan: NodeTestRunPlan,
+    /** The private roots the test's output must not carry, frozen for the run and handed to its launch: the service's set (its storage folders, the opened repository, the home folder), else, for a run without a service (the native trial), the opened repository and the home folder. */
+    private readonly privateRoots: CauseRoots = causeRootsFor([], workspace),
   ) {
     this.tracker = vscode.debug.registerDebugAdapterTrackerFactory('*', {
       createDebugAdapterTracker: (session) => {
@@ -363,7 +367,8 @@ export class OwnedNodeTestRun {
       terminal: this.outputTerminal.terminal.name,
     })
     this.owned = await launchNodeTest(
-      launch,
+      // The private roots are hidden in every chunk of the test's output before the terminal, the journal and the history see it.
+      { ...launch, privateRoots: this.privateRoots },
       this.node,
       this.record,
       (event) => {

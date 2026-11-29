@@ -809,6 +809,7 @@ export async function createEnvironment(
       record: (type: string, detail?: unknown) => unknown,
       citedSources: ConfiguredDescriptor['sources'],
       plan: NodeTestRunPlan | undefined,
+      privateRoots?: CauseRoots,
     ) {
       if (!plan)
         throw new StudyError(
@@ -825,6 +826,7 @@ export async function createEnvironment(
         record,
         citedSources,
         plan,
+        privateRoots,
       )
     },
     async createNodeServerRun(

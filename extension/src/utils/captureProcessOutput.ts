@@ -8,6 +8,8 @@ import {
 } from '../constants'
 import { NANOSECONDS_PER_MILLISECOND } from '../runtimeSupport/constants'
 
+import { createInspectorLineStage } from './createInspectorLineStage'
+import type { InspectorLineStage } from './createInspectorLineStage'
 import { createKnownValueMaskStage } from './createKnownValueMaskStage'
 import type { KnownValueMask } from './createKnownValueMaskStage'
 import { createOutputRedactor } from './createOutputRedactor'
@@ -46,6 +48,8 @@ export type ProcessOutputOptions = {
   knownValues?: KnownValueMask
   /** Sees each channel's decoded text exactly as the process wrote it, before roots are hidden or values masked; only for a caller that reads a fixed notice of the runtime itself (the API's debugger-disconnect line) and publishes none of it. */
   onRawText?: (channel: ProcessOutputEvent['channel'], text: string) => void
+  /** When set, standard error leaves the inspector's own lines out ({@link createInspectorLineStage}: the live debugger's `ws://` address, the help line, `Debugger attached.`) before roots are hidden and before anything is redacted, cut, delivered or kept, also where a chunk boundary splits one; the raw announcement keeps them for the attach. Absent, standard error is unchanged. */
+  dropInspectorLines?: boolean
 }
 
 /** Real-timer {@link RootHoldTimer}`.schedule`: unref'd so a pending release never keeps the process alive. */
@@ -56,6 +60,23 @@ const scheduleWithRealTimer: RootHoldTimer['schedule'] = (
   const timeout = setTimeout(callback, delayMs)
   timeout.unref()
   return (): void => clearTimeout(timeout)
+}
+
+/**
+ * Gives one channel its inspector line filter: standard error of a capture whose caller asks for it ({@link ProcessOutputOptions.dropInspectorLines}), where Node and Bun print those lines; standard output, and every channel of another caller, keeps its text as written.
+ * Called by {@link captureProcessOutput} once per channel.
+ * @param channel - The channel being captured.
+ * @param options - The capture's options.
+ * @returns A fresh {@link InspectorLineStage}, or `undefined` for a channel without one.
+ * @example inspectorLineStageFor('stdout', { …, dropInspectorLines: true }) // => undefined
+ */
+function inspectorLineStageFor(
+  channel: ProcessOutputEvent['channel'],
+  options: Pick<ProcessOutputOptions, 'dropInspectorLines'>,
+): InspectorLineStage | undefined {
+  return options.dropInspectorLines && channel === 'stderr'
+    ? createInspectorLineStage()
+    : undefined
 }
 
 /** The captured output of one owned process. */
@@ -76,7 +97,7 @@ export type ProcessOutputCapture = {
 
 /**
  * Captures an owned process's stdout and stderr: each channel is decoded as UTF-8 and redacted statefully ({@link createOutputRedactor}) before anything is cut, then kept as a bounded tail and handed over as stamped events of at most {@link PROCESS_OUTPUT_EVENT_LIMIT_CHARS} characters, in arrival order.
- * With `knownValues`, a mask stage between the root hiding and the redactor masks the run's secret values ({@link createKnownValueMaskStage}).
+ * With `knownValues`, a mask stage between the root hiding and the redactor masks the run's secret values ({@link createKnownValueMaskStage}); with `dropInspectorLines`, standard error leaves the inspector's own lines out before the root hiding ({@link createInspectorLineStage}).
  * The raw start of the output is kept apart, only to read the inspector's announcement.
  * Called by {@link watchOwnedProcess} for the test or server an owned launcher spawned.
  * @param child - The spawned process's output streams.
@@ -187,18 +208,24 @@ export function captureProcessOutput(
           },
         })
       : undefined
+    // For a caller that asks, the inspector's own lines leave standard error before any other stage sees its text.
+    const inspectorStage = inspectorLineStageFor(channel, options)
+    /** Passes text the inspector filter let through on to the root stage, the mask and the redactor. */
+    const acceptShown = (shown: string): void => {
+      // Roots are hidden over a held tail first, then known values are masked, so the secret redactor and the event split only ever see hidden, masked text.
+      const rootHidden = rootStage ? rootStage.write(shown) : shown
+      acceptRedacted(
+        channel,
+        redactor.write(maskStage ? maskStage.write(rootHidden) : rootHidden),
+      )
+    }
     const accept = (text: string): void => {
       if (text) options.onRawText?.(channel, text)
       if (text && Buffer.byteLength(announcement) < PROCESS_OUTPUT_LIMIT_BYTES)
         announcement = Buffer.from(announcement + text)
           .subarray(0, PROCESS_OUTPUT_LIMIT_BYTES)
           .toString('utf8')
-      // Roots are hidden over a held tail first, then known values are masked, so the secret redactor and the event split only ever see hidden, masked text.
-      const rootHidden = rootStage ? rootStage.write(text) : text
-      acceptRedacted(
-        channel,
-        redactor.write(maskStage ? maskStage.write(rootHidden) : rootHidden),
-      )
+      acceptShown(inspectorStage ? inspectorStage.write(text) : text)
     }
     if (maskStage)
       heldControls.push({
@@ -216,6 +243,8 @@ export function captureProcessOutput(
       if (channelEnded) return
       channelEnded = true
       accept(decoder.end())
+      // The unfinished last line the inspector filter held goes on like any text it let through (nothing when it is an inspector line), before the root stage's own end.
+      if (inspectorStage) acceptShown(inspectorStage.end())
       // What the root stage held back for a possible root is released, hidden, before the redactor's own end.
       const rootTail = rootStage ? rootStage.end() : ''
       // What the mask stage holds is published masked, or dropped under an infinite holdback, after the root stage's last text passed through it.

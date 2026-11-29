@@ -840,6 +840,8 @@ export interface StudyEnvironment {
     citedSources: ConfiguredDescriptor['sources'],
     /** The plan {@link StudyEnvironment.checkNodeTestFiles} returned; `undefined` only for an environment without that check, which then refuses. */
     plan: NodeTestRunPlan | undefined,
+    /** The service's private roots (storage, learning directory, workspace, home), hidden in the test's output before it is journaled or kept; absent → the run hides the workspace and home only. */
+    privateRoots?: CauseRoots,
   ): Promise<NodeTestRuntime>
   /**
    * Creates the node-server run of a parsed configuration ({@link NodeServerRuntime}); its {@link NodeServerRuntime.prepare} checks the launch inputs, spawns and attaches. Environments without it read node-server as not ready.

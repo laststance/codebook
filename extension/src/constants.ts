@@ -2045,6 +2045,8 @@ export const NODE_SERVER_PROCESS_QUERY_MAX_BYTES = 65_536
 export const PROCESS_OUTPUT_LIMIT_BYTES = 32_768
 /** The longest text of one stamped output event of an owned process. */
 export const PROCESS_OUTPUT_EVENT_LIMIT_CHARS = 4_096
+/** The most characters of an unfinished output line the inspector line filter holds while it may still become one of the inspector's own lines ({@link createInspectorLineStage}); the longest such line, an address with a 255-character host name, is far shorter, so a longer line is the test's own and is released. */
+export const INSPECTOR_LINE_HOLD_LIMIT_CHARS = 1_024
 /** The command id of the status item's Save learning replay and its Retry; registered by the extension, run by a click. */
 export const SAVE_LEARNING_REPLAY_COMMAND = 'codebook.saveLearningReplay'
 /** The command id of the status item's Open replay and Open retained history. */

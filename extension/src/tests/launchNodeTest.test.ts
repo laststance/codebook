@@ -11,6 +11,7 @@ import { Cdp } from '../runtimeSupport/cdp'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { bindOwnedNodeTestDebugSession } from '../utils/bindOwnedNodeTestDebugSession'
+import { causeRootsFor } from '../utils/causeRootsFor'
 import {
   launchNodeTest,
   type NodeTestOutputEvent,
@@ -681,3 +682,138 @@ test(
     }
   },
 )
+
+// Value: protects=a vitest-node test's output that prints the checkout path across two writes is published (each event) and kept (the result's output) with the path as <workspace>; fails_when=the launch drops its private roots, so the absolute checkout path reaches the history and the chat, or a root split over two chunks leaks its start; why_new=Codex structured P1: launchNodeTest never passed roots to its capture; seam=none; no_claim=that the run and the service hand the launch their roots (their own tests)
+test('a Vitest test that prints its checkout path across two writes publishes and keeps it as <workspace>', async () => {
+  // Arrange
+  const workspace = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-node-private-root-')),
+  )
+  const program = join(workspace, 'runner.cjs')
+  await writeFile(
+    program,
+    [
+      "const place = process.cwd() + '/src/theme.test.ts:3:5'",
+      "process.stderr.write('    at ' + place.slice(0, 8))",
+      "setTimeout(() => process.stderr.write(place.slice(8) + '\\n'), 100)",
+      '',
+    ].join('\n'),
+  )
+  const launch = {
+    vitestRoot: workspace,
+    execution: ROOT_MODE_EXECUTION,
+    program,
+    args: [
+      'run',
+      'src/theme.test.ts',
+      '--inspect-brk',
+      '--no-file-parallelism',
+    ],
+    privateRoots: causeRootsFor([], workspace),
+  }
+  const published: NodeTestOutputEvent[] = []
+  const owned = await launchNodeTest(
+    launch,
+    process.execPath,
+    () => undefined,
+    (event) => {
+      published.push(event)
+    },
+  )
+  try {
+    // Act
+    const result = await owned.result(AbortSignal.timeout(10_000))
+
+    // Assert
+    assert.equal(
+      published.map((event) => event.text).join(''),
+      '    at <workspace>/src/theme.test.ts:3:5\n',
+    )
+    assert.equal(result.output, '    at <workspace>/src/theme.test.ts:3:5\n')
+  } finally {
+    await owned.close()
+    await removeTestFolder(workspace)
+  }
+})
+
+// Value: protects=a vitest-node test's inspector lines (its ws:// address, the help line, `Debugger attached.`, the wait for the debugger's disconnect) reach no published event and no kept output, while the attach still reads the endpoint; fails_when=an inspector line, with the live debugger's address, is published or kept, or leaving them out also hides the announcement from the attach; why_new=outside voice High: a run's history held the address three times; seam=none; no_claim=Bun's wording (the bun-test launch's own test)
+test('a Vitest test’s inspector lines reach no output event and no kept output, while the attach still reads its endpoint', async () => {
+  // Arrange
+  const workspace = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-node-inspector-lines-')),
+  )
+  const program = join(workspace, 'runner.cjs')
+  await writeFile(
+    program,
+    [
+      "const inspector = require('node:inspector')",
+      "const port = Number(process.argv.find((value) => value.startsWith('--inspect-brk='))?.split('=')[1])",
+      "inspector.open(port, '127.0.0.1')",
+      'inspector.waitForDebugger()',
+      "process.stderr.write('expect(received).toBe(expected)\\n')",
+      "process.stdout.write('1 test failed\\n')",
+      '',
+    ].join('\n'),
+  )
+  const launch = {
+    vitestRoot: workspace,
+    execution: ROOT_MODE_EXECUTION,
+    program,
+    args: [
+      'run',
+      'src/theme.test.ts',
+      '--inspect-brk',
+      '--no-file-parallelism',
+    ],
+  }
+  const published: NodeTestOutputEvent[] = []
+  const owned = await launchNodeTest(
+    launch,
+    process.execPath,
+    () => undefined,
+    (event) => {
+      published.push(event)
+    },
+  )
+  let debuggerClient: Cdp | undefined
+  try {
+    // Act
+    const endpoint = await owned.inspectorEndpoint(AbortSignal.timeout(10_000))
+    debuggerClient = await Cdp.connect(endpoint, () => undefined)
+    await debuggerClient.request('Runtime.runIfWaitingForDebugger', undefined)
+    await waitUntil(
+      () => published.some((event) => event.text === '1 test failed\n'),
+      'the test output printed after the attach',
+      10_000,
+    )
+    // Node waits at its exit until the debugger disconnects.
+    debuggerClient.close()
+    const result = await owned.result(AbortSignal.timeout(10_000))
+
+    // Assert
+    assert.match(endpoint, /^ws:\/\/127\.0\.0\.1:\d+\/[a-f\d-]{36}$/)
+    assert.equal(
+      published
+        .filter((event) => event.channel === 'stderr')
+        .map((event) => event.text)
+        .join(''),
+      'expect(received).toBe(expected)\n',
+    )
+    assert.equal(
+      published
+        .filter((event) => event.channel === 'stdout')
+        .map((event) => event.text)
+        .join(''),
+      '1 test failed\n',
+    )
+    assert.deepEqual(result.output.split('\n').sort(), [
+      '',
+      '1 test failed',
+      'expect(received).toBe(expected)',
+    ])
+  } finally {
+    debuggerClient?.close()
+    await owned.close()
+    await removeTestFolder(workspace)
+  }
+})

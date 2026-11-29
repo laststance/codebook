@@ -3,6 +3,7 @@ import type { NodeServerHistoryEntry } from '../nodeServerHistorySchemas'
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
 
 import { countCodePoints } from './countCodePoints'
+import { isNodeInspectorLine } from './isNodeInspectorLine'
 import { isSurrogatePairAt } from './isSurrogatePairAt'
 import { nodeTestOutputLineCost } from './nodeTestOutputLineCost'
 import { stripTerminalControlsAcross } from './stripTerminalControls'
@@ -52,16 +53,6 @@ export type NodeTestOutputIndex = {
   after: NodeTestOutputAfterEntry[]
 }
 
-/** The Node inspector's own lines on standard error; the pane folds them into one muted line with their count instead of dropping them silently. */
-const INSPECTOR_LINES = [
-  /^Debugger listening on \S+$/,
-  // Node's help address changed (Node 24: https://nodejs.org/learn/getting-started/debugging), so any nodejs.org address counts.
-  /^For help, see: https:\/\/nodejs\.org\/\S+$/,
-  /^Debugger ending on \S+$/,
-  /^Debugger attached\.$/,
-  /^Waiting for the debugger to disconnect\.\.\.$/,
-]
-
 /**
  * Reads a test replay's output entries once into lines, so the Application pane can show the output up to any selected event without reading every entry again (S1-2); called by the Study workspace once per opened test replay.
  * A line-state machine joins the entries: a chunk of the same channel continues an unfinished line, a chunk of the other channel ends it first, and the Node inspector's own standard-error lines are counted instead of shown; the entries' terminal controls were removed before, across the entries of each channel ({@link stripOutputEntries}). Each line is kept as the offsets of its text in one shared body (F149).
@@ -90,11 +81,10 @@ export function indexNodeTestOutput(
   let pending: NodeTestOutputPendingLine | undefined,
     inspectorLines = 0
   const complete = (line: NodeTestOutputPendingLine): void => {
+    // The Node inspector's own standard-error lines, which a test history recorded before the launch left them out still holds, fold into one muted line with their count instead of being dropped silently.
     if (
       line.channel === 'stderr' &&
-      INSPECTOR_LINES.some((pattern) =>
-        pattern.test(body.slice(line.start, line.end)),
-      )
+      isNodeInspectorLine(body.slice(line.start, line.end))
     ) {
       inspectorLines++
       return

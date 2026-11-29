@@ -475,3 +475,76 @@ test('a run holding no secret gets the same output events with and without the m
     expected,
   )
 })
+
+// Value: protects=a capture that asks to drop inspector lines leaves them out of standard error's events and tail, a split announcement included, while its raw announcement keeps the address for the attach and standard output keeps such text; a capture that does not ask (a server's) still delivers them; fails_when=the address reaches an event or the tail, the attach loses its announcement, stdout text is dropped, or server output changes; why_new=dropInspectorLines is new (outside voice High); seam=none; no_claim=real processes (launchNodeTest tests)
+test('a capture that drops inspector lines leaves them out of standard error while its announcement keeps them, and a capture that does not ask keeps them', async () => {
+  // Arrange
+  const testChild = fakeChild()
+  const testEvents: ProcessOutputEvent[] = []
+  const testCapture = captureProcessOutput(testChild, {
+    startedAt: process.hrtime.bigint(),
+    onOutput: (event) => {
+      testEvents.push(event)
+    },
+    pendingLimitBytes: 1_048_576,
+    overflowMessage: 'unused',
+    failurePrefix: 'test capture failed',
+    dropInspectorLines: true,
+  })
+  const serverChild = fakeChild()
+  const serverEvents: ProcessOutputEvent[] = []
+  captureProcessOutput(serverChild, {
+    startedAt: process.hrtime.bigint(),
+    onOutput: (event) => {
+      serverEvents.push(event)
+    },
+    pendingLimitBytes: 1_048_576,
+    overflowMessage: 'unused',
+    failurePrefix: 'test capture failed',
+  })
+
+  // Act
+  for (const child of [testChild, serverChild]) {
+    child.stderr.write('Debugger listening on ws://127.0.0.1:52817/0f3c')
+    await flushStreams()
+    child.stderr.write('-9a1d\nexpect(received).toBe(expected)\n')
+    await flushStreams()
+    child.stdout.write('Debugger attached.\n')
+    await flushStreams()
+    child.stdout.end()
+    child.stderr.end()
+    await flushStreams()
+  }
+  await testCapture.settled()
+
+  // Assert
+  assert.deepEqual(
+    testEvents.map((event) => [event.channel, event.text]),
+    [
+      ['stderr', 'expect(received).toBe(expected)\n'],
+      ['stdout', 'Debugger attached.\n'],
+    ],
+  )
+  assert.equal(
+    testCapture.tail(),
+    'expect(received).toBe(expected)\nDebugger attached.\n',
+  )
+  assert.equal(
+    testCapture.announcement(),
+    'Debugger listening on ws://127.0.0.1:52817/0f3c-9a1d\nexpect(received).toBe(expected)\nDebugger attached.\n',
+  )
+  assert.equal(
+    serverEvents
+      .filter((event) => event.channel === 'stderr')
+      .map((event) => event.text)
+      .join(''),
+    'Debugger listening on ws://127.0.0.1:52817/0f3c-9a1d\nexpect(received).toBe(expected)\n',
+  )
+  assert.equal(
+    serverEvents
+      .filter((event) => event.channel === 'stdout')
+      .map((event) => event.text)
+      .join(''),
+    'Debugger attached.\n',
+  )
+})

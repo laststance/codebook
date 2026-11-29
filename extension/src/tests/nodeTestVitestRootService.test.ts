@@ -12,6 +12,7 @@ import { readResource } from '../resources'
 import type { NodeTestRuntime } from '../runtime'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { NodeTestExecutionPlan } from '../utils/planNodeTestExecution'
+import type { CauseRoots } from '../utils/sanitizeCause'
 
 import { createHarness } from './helpers'
 import { ROOT_MODE_EXECUTION_PLAN } from './utils/rootModeExecutionPlan'
@@ -223,6 +224,40 @@ test('a root-mode test run names "." as its Vitest root in the manifest', async 
     assert.equal(manifest.vitestRoot, '.')
     assert.equal(manifest.vitestRootReason, 'no-config')
     assert.equal(manifest.rootClaim, 'not-applicable')
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the service hands a node-test run the window's private roots (its storage folders, the opened repository, the home folder), which the run's launch hides in the test's output as a server run's does; fails_when=the run gets no roots, so a Codebook storage path the test prints reaches the chat and the history; why_new=Codex structured P1: the test launch had no roots; seam=none; no_claim=that the run hides them (ownedNodeTestRun and launchNodeTest tests; the run is a fake here)
+test('a node-test run is given the window’s private roots: its storage folders, the opened repository and the home folder', async () => {
+  // Arrange
+  const { harness, service, start } = await nodeTestService(
+    ROOT_MODE_EXECUTION_PLAN,
+  )
+  const createRun = service.environment.createNodeTestRun!
+  const givenRoots: (CauseRoots | undefined)[] = []
+  service.environment.createNodeTestRun = async (
+    configuration,
+    record,
+    citedSources,
+    plan,
+    privateRoots?: CauseRoots,
+  ) => {
+    givenRoots.push(privateRoots)
+    return createRun(configuration, record, citedSources, plan)
+  }
+  try {
+    // Act
+    const receipt = start('private-roots')
+    await service.record(receipt).preparation
+
+    // Assert
+    assert.deepEqual(givenRoots, [service.causeRoots])
+    assert.equal(
+      givenRoots[0]?.storage.includes(join(harness.directory, '.learning')),
+      true,
+    )
   } finally {
     await harness.close()
   }

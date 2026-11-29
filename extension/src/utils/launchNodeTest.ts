@@ -16,6 +16,7 @@ import { isProcessGroupGone } from './isProcessGroupGone'
 import type { PreparedBunTestLaunch } from './prepareBunTestLaunch'
 import type { PreparedNodeTestLaunch } from './prepareNodeTestLaunch'
 import { readNodeInspectorEndpoint } from './readNodeInspectorEndpoint'
+import type { CauseRoots } from './sanitizeCause'
 import { signalProcessGroup } from './signalProcessGroup'
 import { watchOwnedProcess } from './watchOwnedProcess'
 
@@ -40,8 +41,8 @@ async function availableInspectorPort(): Promise<number> {
   return address.port
 }
 
-/** What {@link launchNodeTest} starts: a sealed Vitest command ({@link prepareNodeTestLaunch}) or a sealed `bun test` command ({@link prepareBunTestLaunch}). */
-type OwnedTestLaunch =
+/** What {@link launchNodeTest} starts: a sealed Vitest command ({@link prepareNodeTestLaunch}) or a sealed `bun test` command ({@link prepareBunTestLaunch}), with the private roots its output must not carry. */
+type OwnedTestLaunch = (
   | Pick<
       PreparedNodeTestLaunch,
       'runner' | 'vitestRoot' | 'execution' | 'program' | 'args'
@@ -55,6 +56,10 @@ type OwnedTestLaunch =
       | 'args'
       | 'holdToken'
     >
+) & {
+  /** The window's private roots (its storage folders, the opened repository, the home folder); hidden statefully in the test's output, across chunk boundaries, before it is delivered, journaled or kept ({@link captureProcessOutput}). */
+  privateRoots?: CauseRoots
+}
 
 /** The process one owned test runs as: its program and arguments, its working folder and environment, the inspector port it must announce when the launch chose one, and the facts the start journal records. */
 type OwnedTestCommand = {
@@ -139,13 +144,14 @@ function bunTestCommand(
 }
 
 /**
- * Starts exactly the sealed test file in an owned process group, before native debugger attachment: a Vitest file in its Vitest root, or a `bun test` file in its working folder. Called by the Node test runtime after source verification.
- * @param launch - Checked program and argv, the folder it runs in and the plan's facts the start journals: a Vitest launch, or a Bun launch with its hold token.
+ * Starts exactly the sealed test file in an owned process group, before native debugger attachment: a Vitest file in its Vitest root, or a `bun test` file in its working folder. Called by the Node test runtime ({@link OwnedNodeTestRun}) after source verification.
+ * Its output, on both runners, reaches `onOutput`, `output()` and the result with the launch's private roots hidden and without the inspector's own lines (the live debugger's `ws://` address among them); the attach still reads the endpoint from the raw announcement.
+ * @param launch - Checked program and argv, the folder it runs in, the plan's facts the start journals and the private roots its output must not carry: a Vitest launch, or a Bun launch with its hold token.
  * @param node - External Node executable; a Bun launch runs the learner's Bun instead.
  * @param record - Bounded process event sink.
  * @param onOutput - Receives each stamped chunk at once, in arrival order; its promise settles when the chunk is durable.
  * @returns The owned process: its pid and group, its output, its inspector announcement, its result and its release.
- * @example const testRun = await launchNodeTest(launch, '/usr/bin/node', record); await testRun.inspectorEndpoint(signal)
+ * @example const testRun = await launchNodeTest({ ...launch, privateRoots }, '/usr/bin/node', record); await testRun.inspectorEndpoint(signal)
  */
 export async function launchNodeTest(
   launch: OwnedTestLaunch,
@@ -166,7 +172,7 @@ export async function launchNodeTest(
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let closing: Promise<void> | undefined
-  // Each channel is redacted before the 32 KiB tail and the 4,096-character event split, so a secret never reaches either.
+  // Each channel is redacted before the 32 KiB tail and the 4,096-character event split, so a secret never reaches either; the inspector's own lines are left out and the private roots hidden before that.
   const { exit, hasExited, failure, capture } = watchOwnedProcess(child, {
     startedAt: started,
     onOutput,
@@ -175,6 +181,9 @@ export async function launchNodeTest(
     overflowMessage:
       'Node test output capture failed: output outpaced its durable history beyond the history size limit.',
     failurePrefix: 'Node test output capture failed',
+    // The inspector's address names the live debugger's endpoint: the attach reads it from the raw announcement, and no event or kept output carries it.
+    dropInspectorLines: true,
+    ...(launch.privateRoots ? { privateRoots: launch.privateRoots } : {}),
   })
   record('node-test.started', {
     pid: child.pid,

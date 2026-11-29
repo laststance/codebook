@@ -5527,6 +5527,8 @@ export class StudyService {
           },
           record.nodePrepared.descriptor.sources,
           record.nodePrepared.execution,
+          // One snapshot of the private roots for this run, as for a server run: its launch hides them in the test's output before the events and the history hold it.
+          this.causeRoots,
         )
         if (this.stopping || record.stopping) return
         const firstStop = await record.nodeRun.prepare()

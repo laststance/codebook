@@ -34,7 +34,7 @@ const BUN_CASE_TIMEOUT_MS = 60_000
 /** How long a wait on the real Bun (its inspector announcement, the hold, its exit) may take. */
 const BUN_STEP_TIMEOUT_MS = 20_000
 
-/** The fixture test file: one test that forks a helper, starts a global `Worker`, and prints what it and the helper find of the hold token, and the Worker's reply. */
+/** The fixture test file: one test that forks a helper, starts a global `Worker`, and prints what it and the helper find of the hold token, whether its own process has an inspector open, and the Worker's reply. */
 const CHILDREN_TEST_TEXT = [
   "import { test } from 'bun:test'",
   "import { fork } from 'node:child_process'",
@@ -52,22 +52,33 @@ const CHILDREN_TEST_TEXT = [
   '  })',
   '  worker.terminate()',
   "  const testSees = process.env.CODEBOOK_BUN_TEST_HOLD ?? 'no hold token'",
-  '  console.log(`observed ${JSON.stringify({ testSees, helperSees, workerReply })}`)',
+  "  const testInspector = (await import('node:inspector')).url() ? 'open' : 'none'",
+  '  console.log(`observed ${JSON.stringify({ testSees, testInspector, helperSees, workerReply })}`)',
   '})',
   '',
 ].join('\n')
 
-/** The forked helper: answers the test's message with what it finds of the hold token, then exits. */
+/** The forked helper: answers the test's message with what it finds of the hold token and whether it has an inspector open, then exits. */
 const HELPER_TEXT = [
+  "import { url } from 'node:inspector'",
+  '',
   "process.on('message', () => {",
-  "  process.send?.(process.env.CODEBOOK_BUN_TEST_HOLD ?? 'no hold token')",
+  '  process.send?.({',
+  "    token: process.env.CODEBOOK_BUN_TEST_HOLD ?? 'no hold token',",
+  "    inspector: url() ? 'open' : 'none',",
+  '  })',
   '  process.exit(0)',
   '})',
   '',
 ].join('\n')
 
-/** The Worker: answers once, at start. */
-const WORKER_TEXT = "postMessage('worker-reply')\n"
+/** The Worker: answers once, at start, with whether it has an inspector open. */
+const WORKER_TEXT = [
+  "import { url } from 'node:inspector'",
+  '',
+  "postMessage({ reply: 'worker-reply', inspector: url() ? 'open' : 'none' })",
+  '',
+].join('\n')
 
 /**
  * Evaluates one of the hold's expressions in the test process, as the run does through the debugger's connection.
@@ -151,7 +162,7 @@ test(
   },
 )
 
-// protects=a bun:test test that starts a helper with `fork()` and a global `Worker` runs to its end once released from the hold: only the launched process opens an inspector, since no child and no Worker runs the bootstrap (none waits for a debugger nobody answers), and neither the test's code nor the forked helper finds the hold token in its environment; fails_when=a forked helper or a Worker runs the bootstrap (a second inspector is announced, or the test never ends), or the bootstrap leaves the token in `process.env`; no_claim=what a Worker's `process.env` or a `Bun.spawn` child without `env` holds (Bun hands them the environment it started with, which still names the token on Bun 1.4.5), and the run's own handshake (the run's tests cover it)
+// protects=a bun:test test that starts a helper with `fork()` and a global `Worker` runs to its end once released from the hold: only the launched process opens an inspector, since no child and no Worker runs the bootstrap (none waits for a debugger nobody answers), and neither the test's code nor the forked helper finds the hold token in its environment; fails_when=a forked helper or a Worker runs the bootstrap (it reports an open inspector, or the test never ends), or the bootstrap leaves the token in `process.env`; why_changed=FX2 of Cycle 0156 /gstack-ship pass 1: the launch leaves the inspector's announcements out of the output, so each process reports its own inspector instead of the output's count of announced endpoints; seam=none; no_claim=what a Worker's `process.env` or a `Bun.spawn` child without `env` holds (Bun hands them the environment it started with, which still names the token on Bun 1.4.5), and the run's own handshake (the run's tests cover it)
 test(
   'a bun:test test that forks a helper and starts a Worker passes once released, with one inspector and no hold token in its environment',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -242,15 +253,12 @@ test(
       { exitCode: 0, signal: null },
     )
     assert.equal(verdict, 'passed')
+    // The launch leaves the inspector's announcements out of the output, so each process reports whether it has an inspector open itself.
     assert.deepEqual(observed, {
       testSees: 'no hold token',
-      helperSees: 'no hold token',
-      workerReply: 'worker-reply',
+      testInspector: 'open',
+      helperSees: { token: 'no hold token', inspector: 'none' },
+      workerReply: { reply: 'worker-reply', inspector: 'none' },
     })
-    // Bun may repeat the one inspector's line itself, so count distinct endpoints, not lines.
-    assert.equal(
-      new Set(result.output.match(/Debugger listening on ws:\/\/\S+/g)).size,
-      1,
-    )
   },
 )
