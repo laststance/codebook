@@ -1,9 +1,11 @@
 import { readFile } from 'node:fs/promises'
 import { basename, isAbsolute, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 import * as vscode from 'vscode'
 
+import { BUN_INSPECTOR_BOOTSTRAP } from './bunInspectorBootstrapPath'
 import {
   NODE_REPLAY_DEBUG_CAPTURE_TIMEOUT_MS,
   NODE_REPLAY_DEBUG_MAX_DEPTH,
@@ -30,6 +32,7 @@ import {
   OwnedRepositoryBreakpoint,
 } from './ownedRepositoryBreakpoint'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
+import { NODE_REQUEST_CONTEXT_PRELOAD } from './runtimeSupport/nodeRequestContextPath'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
@@ -51,6 +54,16 @@ import { stopRunDebugSessions } from './utils/stopRunDebugSessions'
 import { untilAborted } from './utils/untilAborted'
 
 type StackBody = DebugProtocol.StackTraceResponse['body']
+
+/**
+ * The files js-debug skips in a run's attach: Node's own code, as js-debug's default does, and the compiled request-context wrappers Codebook preloads into the server (the Node preload's request wrappers and the Bun bootstrap's handler wrappers), so the learner's Call Stack view hides their frames and Step Out never lands in Codebook's code.
+ * Read by {@link VscodeNodeServerDebugger.attach}; setting `skipFiles` replaces js-debug's default, so Node's internals are named again.
+ */
+const SKIPPED_FILES = [
+  '<node_internals>/**',
+  fileURLToPath(NODE_REQUEST_CONTEXT_PRELOAD),
+  BUN_INSPECTOR_BOOTSTRAP,
+]
 
 /** One `stopped` event of the bound session, in arrival order. */
 type NativeStop = {
@@ -947,6 +960,8 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         autoAttachChildProcesses: false,
         continueOnAttach: false,
         sourceMaps: true,
+        // Codebook's preload and bootstrap frames sit between the learner's frames as Node's internals do: skipped alike.
+        skipFiles: SKIPPED_FILES,
         // Bun's inline source maps name each file from the folder Bun started in (`/src/index.ts`), which is the package root's real path.
         ...(this.runtime === 'bun'
           ? { sourceMapPathOverrides: { '/*': `${input.packageRoot}/*` } }

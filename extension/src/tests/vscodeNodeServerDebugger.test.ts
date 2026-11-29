@@ -64,7 +64,7 @@ const ATTACH = {
   processGroup: 4242,
 }
 
-// protects=the pwa-node attach carries the run's session name, no continue on attach, source maps and no save; fails_when=a node-test name, another request kind or a save of the learner's files; no_claim=a real pwa-node
+// Value: protects=the pwa-node attach carries the run's session name, no continue on attach, source maps, no save, and skipFiles naming Node's internals and the two compiled files Codebook preloads into a server (the request-context preload and the Bun bootstrap), so their wrapper frames stay out of the learner's Call Stack view and stepping; fails_when=a node-test name, another request kind, a save of the learner's files, or a skip list that drops Node's internals (js-debug's default is replaced) or names another file than the one the launch preloads; why_new=Cycle 0155 ship pass 1: the preload's req.emit and res.emit wrappers and the Bun bootstrap's handler wrappers showed in the Call Stack view and Step Out landed in them; seam=the editor harness's recorded startDebugging configuration, beside the compiled tree the launch's path helpers resolve in; no_claim=a real pwa-node, or js-debug's matching of the skip list (the native check covers it)
 test('attaching starts a pwa-node attach named after the run and binds the session by that name', async () => {
   // Arrange
   const editor = await editorHarness()
@@ -82,6 +82,11 @@ test('attaching starts a pwa-node attach named after the run and binds the sessi
     autoAttachChildProcesses: false,
     continueOnAttach: false,
     sourceMaps: true,
+    skipFiles: [
+      '<node_internals>/**',
+      join(__dirname, '..', 'runtimeSupport', 'nodeRequestContext.js'),
+      join(__dirname, '..', 'bunInspectorBootstrap.js'),
+    ],
     timeout: 45_000,
   })
   assert.deepEqual(plain(editor.started[0]?.options), {
