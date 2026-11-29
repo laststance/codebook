@@ -1478,7 +1478,7 @@ test('the split-files shards share the split files by recorded time, so the slow
   const shardMs = laneMsPerShard.map((laneMs) => Math.max(...laneMs))
   const averageShardMs =
     shardMs.reduce((sum, ms) => sum + ms, 0) / shardMs.length
-  // One file: the largest, a.test.js, plans 50,400 ms.
+  // gstack-timing-ok: the bound is the contract, and it compares planned times the planner computes from the fixture's timings, no measured time; one file is the largest, a.test.js, at 50,400 ms.
   assert.equal(Math.max(...shardMs) - averageShardMs <= 50_400, true)
 })
 
