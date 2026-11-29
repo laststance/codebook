@@ -1045,6 +1045,7 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         const otherTestFolder = join(otherCheckout, 'packages', 'app', 'test')
         await mkdir(otherTestFolder, { recursive: true })
         await writeFile(join(otherTestFolder, 'slug.test.ts'), SAVED_TEST_TEXT)
+        // not cleanup: the step replaces the package's test folder with a link to another checkout while the terminal opens.
         await rm(join(workingFolder, 'test'), { recursive: true })
         await symlink(otherTestFolder, join(workingFolder, 'test'))
       }
