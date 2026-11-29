@@ -340,7 +340,7 @@ test('a test file that loads both runners starts under either adapter, and a Vit
   )
 })
 
-// Value: protects=the exception for a file that loads both runners covers only a call that loads the other runner (import() or require(), which a condition can skip): a test file that declares an import of bun:test is refused under adapter "vitest-node" even beside an import or a require of vitest; fails_when=a static import of bun:test beside vitest passes the check, so Vitest starts a file whose import of bun:test Node resolves before any of its code runs and the run fails after its history began; why_new=Cycle 0156 /gstack-ship pass 2 (specialist, api-contract): the exception counted any load of bun:test as a run-time choice, a declaration included (the red team's finding then moved this test's bun-test case, a declaration of bun:test beside a guarded require of vitest, to a refusal: the next test); seam=none; no_claim=that either runner runs these files (no runner starts here), and a declaration behind a bundler's dead-code elimination, which the check does not read
+// Value: protects=the exception for a file that loads both runners covers only a call that loads the other runner (import() or require(), which a condition can skip): a test file that declares an import of bun:test is refused under adapter "vitest-node" even beside an import or a require of vitest; fails_when=a static import of bun:test beside vitest passes the check, so Vitest starts a file whose import of bun:test Node resolves before any of its code runs and the run fails after its history began; why_new=Cycle 0156 /gstack-ship pass 2 (specialist, api-contract): the exception counted any load of bun:test as a run-time choice, a declaration included (this test's bun-test case, a declaration of bun:test beside a guarded require of vitest, starts: the next test, since pass 3 refuses only a declaration of the other runner); seam=none; no_claim=that either runner runs these files (no runner starts here), and a declaration behind a bundler's dead-code elimination, which the check does not read
 test('a vitest-node start is refused for a test file that declares an import of bun:test beside vitest', async (t) => {
   // Arrange
   const declaredBesideImport = await repositoryWithTest(
@@ -389,52 +389,54 @@ test('a vitest-node start is refused for a test file that declares an import of 
   )
 })
 
-// Value: protects=a test file that declares its import of the declared runner's module and calls require() of the other runner's module is refused under either adapter: under "bun-test", import { test } from 'bun:test' with require('vitest') (Bun's test runner reaches that require, which it cannot load), and under "vitest-node", import { test } from 'vitest' with require('bun:test'); a declaration is no run-time choice of runner, so only a call of the declared runner's module (the guarded require pair of the earlier test) or an import() of the other runner beside it (the optional import('bun:test') there) still exempts the file; fails_when=a static import of the declared runner exempts an unconditional require of the other one, so the run starts and fails after its history began with "Cannot find package 'vitest'" on Bun or "Cannot find module 'bun:test'" on Node; why_new=Cycle 0156 /gstack-ship pass 2 (red team): the exception counted a declaration of the declared runner's module as a run-time choice; seam=none; no_claim=a require of the other runner behind a guard in such a file, which the check refuses all the same, since it reads no conditions (where the guard would choose the other runner, the declaration already failed)
-test('a start is refused for a test file that declares an import of the declared runner and requires the other one, under either adapter', async (t) => {
+// Value: protects=a test file that declares its import of the declared runner's module and calls the other runner's module only behind a condition starts under either adapter: under "vitest-node", import { expect, test } from 'vitest' with require('bun:test') inside if (typeof Bun !== 'undefined') (the outside voice's Vitest test, whose require Node never reaches), and under "bun-test", import { expect, test } from 'bun:test' with require('vitest') on the branch Bun skips; fails_when=either file is refused with INVALID_CONFIGURATION and a sentence that tells the agent to declare the other adapter, so a test its own runner runs never runs live; why_new=Cycle 0156 /gstack-ship pass 3 (outside voice): this test asserted pass 2's refusal (red team) of a require() of the other runner beside a declaration of the declared one, but the check reads no conditions, so it cannot tell a guarded call from one the runner reaches, and it now refuses only what is certain, a declaration of the other runner (the test before this one); seam=none; no_claim=a call of the other runner that does run beside a load of the declared one (the check starts it all the same, and the runner's own error then ends the run), and that either runner runs these files (no runner starts here)
+test('a test file that declares an import of the declared runner and calls the other runner behind a condition starts under either adapter', async (t) => {
   // Arrange
-  const bunDeclaredVitestRequired = await repositoryWithTest(
-    t,
-    'bun-test',
-    [
-      "import { test } from 'bun:test'",
-      "const { vi } = require('vitest')",
-      '',
-      "test('lowers the title', () => vi.fn())",
-      '',
-    ].join('\n'),
-  )
-  const vitestDeclaredBunRequired = await repositoryWithTest(
+  const vitestDeclaredBunGuarded = await repositoryWithTest(
     t,
     'vitest-node',
     [
       "import { expect, test } from 'vitest'",
-      "const bun = require('bun:test')",
       '',
-      "test('lowers the title', () => expect(bun).toBeDefined())",
+      "if (typeof Bun !== 'undefined') {",
+      "  require('bun:test').setDefaultTimeout(10_000)",
+      '}',
+      '',
+      "test('lowers the title', () => expect(1).toBe(1))",
+      '',
+    ].join('\n'),
+  )
+  const bunDeclaredVitestGuarded = await repositoryWithTest(
+    t,
+    'bun-test',
+    [
+      "import { expect, test } from 'bun:test'",
+      '',
+      "const vi = typeof Bun === 'undefined' ? require('vitest').vi : undefined",
+      '',
+      "test('lowers the title', () => expect(vi).toBeUndefined())",
       '',
     ].join('\n'),
   )
 
   // Act
-  const bunTestRefusal = await refusalOf(
-    bunDeclaredVitestRequired.root,
-    bunDeclaredVitestRequired.configuration,
+  const checkedForVitest = await checkNodeTestFiles(
+    vitestDeclaredBunGuarded.root,
+    vitestDeclaredBunGuarded.configuration,
   )
-  const vitestNodeRefusal = await refusalOf(
-    vitestDeclaredBunRequired.root,
-    vitestDeclaredBunRequired.configuration,
+  const checkedForBun = await checkNodeTestFiles(
+    bunDeclaredVitestGuarded.root,
+    bunDeclaredVitestGuarded.configuration,
   )
 
   // Assert
-  assert.equal(bunTestRefusal.code, 'INVALID_CONFIGURATION')
   assert.equal(
-    bunTestRefusal.message,
-    'node-test preparation refused: testFile test/slug.test.ts calls require(\'vitest\'), which Bun\'s test runner cannot load (it runs an import of vitest as bun:test, but not a require), but the configuration declares adapter "bun-test". Declare adapter "vitest-node" and start with a new key.',
+    checkedForVitest.testFile,
+    join(vitestDeclaredBunGuarded.root, 'test', 'slug.test.ts'),
   )
-  assert.equal(vitestNodeRefusal.code, 'INVALID_CONFIGURATION')
   assert.equal(
-    vitestNodeRefusal.message,
-    'node-test preparation refused: testFile test/slug.test.ts imports bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" (API 1.47 or later) and start with a new key.',
+    checkedForBun.testFile,
+    join(bunDeclaredVitestGuarded.root, 'test', 'slug.test.ts'),
   )
 })
 

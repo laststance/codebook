@@ -40,12 +40,12 @@ export function nodeTestBunHelp() {
     refusals: [
       {
         code: 'INVALID_CONFIGURATION',
-        when: "adapter bun-test, and the test file calls require('vitest'), unless it also loads bun:test by a require('bun:test') or import('bun:test') call, which picks its runner at run time (typeof Bun !== 'undefined' ? require('bun:test') : require('vitest')). An import declaration of bun:test makes no such choice: beside it, require('vitest') is refused, since Bun's test runner reaches it. A test file that imports vitest (an import declaration, or import('vitest')) is not refused: Bun's test runner runs it as bun:test",
+        when: "adapter bun-test, and the test file calls require('vitest') and loads no bun:test. A test file that also loads bun:test, by an import declaration or a require('bun:test') or import('bun:test') call, is not refused: the check cannot see whether a condition skips its require('vitest') (typeof Bun !== 'undefined' ? require('bun:test') : require('vitest')), and a require('vitest') that does run fails the run after it started. A test file that imports vitest (an import declaration, or import('vitest')) is not refused: Bun's test runner runs it as bun:test",
         message: testFileAdapterMismatchText('bun-test', '<testFile>'),
       },
       {
         code: 'INVALID_CONFIGURATION',
-        when: "adapter vitest-node, and the test file imports bun:test with an import declaration, or loads it with a literal import('bun:test') or require('bun:test') and loads no vitest. An import declaration of bun:test is refused even beside vitest, since it loads bun:test before any of the file's code runs. A test file that also loads vitest is not refused for an import('bun:test') call, whose failure it can catch (an optional import('bun:test') in a Vitest test), nor for require('bun:test') when it loads vitest by a call too, which picks its runner at run time (typeof Bun !== 'undefined' ? require('bun:test') : require('vitest')); beside an import declaration of vitest, require('bun:test') is refused",
+        when: "adapter vitest-node, and the test file imports bun:test with an import declaration, or loads it with a literal import('bun:test') or require('bun:test') and loads no vitest. An import declaration of bun:test is refused even beside vitest, since it loads bun:test before any of the file's code runs. A test file that also loads vitest, by an import declaration or a call, is not refused for an import('bun:test') or require('bun:test') call: the check cannot see whether a condition skips it (if (typeof Bun !== 'undefined') require('bun:test'), or an optional import('bun:test') whose failure the test catches), and a call of bun:test that does run fails the run after it started",
         message: testFileAdapterMismatchText('vitest-node', '<testFile>'),
       },
       {
