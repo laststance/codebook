@@ -13,7 +13,7 @@ export type NodeScriptEndCause =
   | { kind: 'limit'; limit: (typeof NODE_SCRIPT_END_LIMITS)[number] }
 
 /** What {@link describeNodeScriptEnd} reads of a finished run. */
-export type NodeScriptEndInput = {
+type NodeScriptEndInput = {
   /** A cause Codebook started; it outranks the signal that ending sent. */
   cause?: NodeScriptEndCause
   /** The process's own exit event; absent when it could not be read. */

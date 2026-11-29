@@ -17,8 +17,6 @@ import { sleepUntilAborted } from './sleepUntilAborted'
 import { WXT_BUILD_SCRIPT } from './wxtBuildScript'
 import type { WxtBuildInput, WxtBuildResult } from './wxtBuildTypes'
 
-export type { WxtBuildInput, WxtBuildResult } from './wxtBuildTypes'
-
 /** The folder WXT writes its Chrome development build to, inside the output folder. */
 const CHROME_DEVELOPMENT_BUILD_FOLDER = 'chrome-mv3-dev'
 

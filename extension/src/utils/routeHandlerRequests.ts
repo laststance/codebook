@@ -6,7 +6,7 @@ import {
 import { routeHandlerPathMatches } from './routeHandlerPathMatches'
 
 /** One kept request: what the correlation needs and never a header or body. */
-export type TrackedRouteHandlerRequest = {
+type TrackedRouteHandlerRequest = {
   id: string
   method: string
   pathname: string

@@ -18,10 +18,10 @@ import { formatClockTime } from './formatClockTime'
 import type { WikiRunKind, WikiUpdateHost } from './wikiUpdateRun'
 
 /** The key of one inline action of a row ({@link LLM_WIKI_ROW_ACTIONS}); the manifest shows the command of each key on the rows whose context value names it. */
-export type LlmWikiRowActionKey = keyof typeof LLM_WIKI_ROW_ACTIONS
+type LlmWikiRowActionKey = keyof typeof LLM_WIKI_ROW_ACTIONS
 
 /** The stable id of a row, kept across changes of its label so the editor keeps the selection (accessibility). */
-export type LlmWikiRowId =
+type LlmWikiRowId =
   | 'wiki'
   | 'run'
   | 'elsewhere'

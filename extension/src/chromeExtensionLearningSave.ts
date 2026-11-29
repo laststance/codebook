@@ -32,7 +32,7 @@ import { sleepUntilAborted } from './utils/sleepUntilAborted'
 import { waitWithin } from './utils/waitWithin'
 
 /** What the Save reads of a run whose history is a structured journal (an extension run's or a script run's). */
-export type StructuredRunSaveState = {
+type StructuredRunSaveState = {
   history?: ChromeExtensionHistoryRecorder | NodeScriptHistoryRecorder
   historyUnavailable?: string
 }

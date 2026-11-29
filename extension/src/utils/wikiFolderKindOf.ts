@@ -13,7 +13,7 @@ export type WikiFolderKind =
   | { kind: 'unreadable'; code: string }
 
 /** The file-system looks and the bound {@link wikiFolderKindOf} uses; a test replaces them. */
-export type WikiFolderLook = {
+type WikiFolderLook = {
   /** Follows links, as `fs.promises.stat`. */
   stat: (path: string) => Promise<{ isDirectory: () => boolean }>
   /** Does not follow links, as `fs.promises.lstat`. */

@@ -113,11 +113,11 @@ type SummaryMemo<Types extends HistoryTypes> = {
 }
 
 /** Why {@link NodeHistoryStore.removeHistory} moved nothing; each is worded by `STUDY_REMOVAL_EXTENSION_HISTORY_REFUSALS`, and `unsupported` is a profile whose histories cannot be removed yet (test and server). */
-export type HistoryRemovalRefusal =
+type HistoryRemovalRefusal =
   'unsupported' | 'unknown' | 'recording' | 'open' | 'saving' | 'renameFailed'
 
 /** What {@link NodeHistoryStore.removeHistory} did: the folder it renamed out of the listing (the caller moves it to the Trash), or why nothing changed. */
-export type HistoryRemoval =
+type HistoryRemoval =
   | { outcome: 'removed'; stagedDirectory: string }
   | { outcome: 'refused'; reason: HistoryRemovalRefusal }
 

@@ -22,7 +22,7 @@ import {
 import { stripTerminalControls } from './stripTerminalControls'
 
 /** What the Application pane shows of a server replay at one moment: the fixed request region, the fixed response region, then the output log. It is the test replay's Application view with its server fields, so one document draws both. Every field is text, rendered as text and never as markup. */
-export type NodeServerApplicationView = NodeTestApplicationView & {
+type NodeServerApplicationView = NodeTestApplicationView & {
   profile: 'node-server' | 'node-script'
 }
 

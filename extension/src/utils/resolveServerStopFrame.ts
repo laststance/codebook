@@ -1,7 +1,7 @@
 import type { NodeServerStopCapture } from '../nodeServerDebugger'
 
 /** The column and function name a server stop is written with. */
-export type ServerStopFrame = { column: number; frameName: string }
+type ServerStopFrame = { column: number; frameName: string }
 
 /**
  * Resolves the column and function name of a captured server stop, falling back to the snapshot's top frame when the debugger did not report them.

@@ -9,7 +9,7 @@ const installedManifestSchema = z.object({
 })
 
 /** What {@link readInstalledPackageManifest} found: the manifest's path and its version when it has one. */
-export type InstalledPackageManifest = {
+type InstalledPackageManifest = {
   /** The path of the `package.json` found. */
   manifestPath: string
   /** The `version` field, or `undefined` when the manifest has none. */

@@ -9,7 +9,7 @@ import type {
 import { stripTerminalControls } from './stripTerminalControls'
 
 /** Where a step of a test replay's learning material leads: the event its reference names, by sequence. */
-export type NodeLearningStepPosition = {
+type NodeLearningStepPosition = {
   stepId: string
   sequence: number
 }

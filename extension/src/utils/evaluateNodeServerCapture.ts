@@ -14,7 +14,7 @@ import { cutSealReasonPath } from './cutSealReasonPath'
 import { isPresentableServerStop } from './isPresentableServerStop'
 
 /** The codes of the reasons every node run profile shares for stops, snapshots, sources, values, appends, size, capture budget and output; a profile names its own so its history never shows another profile's codes. */
-export type NodeRunSharedReasonCodes = Readonly<
+type NodeRunSharedReasonCodes = Readonly<
   Record<
     | 'stopNotReached'
     | 'snapshotMissing'

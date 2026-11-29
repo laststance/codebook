@@ -19,7 +19,7 @@ export type PagesStackFrame = {
 }
 
 /** The frames of one part of a paused stack: the synchronous call frames, or the frames of one async level. */
-export type PagesStackFrameSource =
+type PagesStackFrameSource =
   | { origin: 'sync'; callFrames: readonly PagesSyncCallFrame[] }
   | { origin: 'async'; callFrames: readonly PagesAsyncCallFrame[] }
 

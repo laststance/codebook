@@ -13,7 +13,7 @@ import type {
 } from './nodeServerHistoryWriter'
 
 /** What {@link NodeServerHistoryRecorder.begin} needs from the service. */
-export type NodeServerHistoryBeginInput = NodeRunHistoryBeginInput<
+type NodeServerHistoryBeginInput = NodeRunHistoryBeginInput<
   NodeServerHistoryWriter,
   Omit<NodeServerHistorySinkInput, 'writer'>,
   NodeServerHistorySummary

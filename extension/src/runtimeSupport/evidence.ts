@@ -31,7 +31,7 @@ interface EventReceipt {
  */
 type JournaledFailureType = 'run.failed' | 'explanation.failed'
 
-export interface EvidenceLimits {
+interface EvidenceLimits {
   maxEvents: number
   retainedBytes: number
   queuedBytes: number

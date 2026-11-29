@@ -5,7 +5,7 @@ import { hasNextAppPageSource } from './hasNextAppPageSource'
 /**
  * What the source of a listed App page is: `found` with Next's default extensions, `otherExtension` when only a file with another extension has its stem (a custom `pageExtensions`), or `gone` (a stale listing).
  */
-export type NextAppPageSourceKind = 'found' | 'otherExtension' | 'gone'
+type NextAppPageSourceKind = 'found' | 'otherExtension' | 'gone'
 
 /**
  * Says what the source of a listed App page is, so the Pages run tells a stale App listing (no file with the page's stem) apart from a source with a custom `pageExtensions` extension, which is no stale listing.

@@ -2,7 +2,7 @@ import { repositoryPosixPath } from './repositoryPosixPath'
 import type { ResolvedNodeServerLaunch } from './resolveNodeServerLaunch'
 
 /** What one owned server launch is built from: the resolved folder, entry and loader, the workspace the journal names paths relative to, and the external Node a node or tsx launch runs (`launchNodeServer`'s request carries more). */
-export type NodeServerLaunchCommandInput = ResolvedNodeServerLaunch & {
+type NodeServerLaunchCommandInput = ResolvedNodeServerLaunch & {
   workspace: string
   node: { executable: string; version: string }
 }

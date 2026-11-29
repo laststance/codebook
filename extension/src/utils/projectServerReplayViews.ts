@@ -16,14 +16,14 @@ import {
 } from './projectServerSection'
 
 /** The Application view of the moment last shown and the key it was projected for, kept so the view is projected once per shown moment. */
-export type ServerApplicationMemo = {
+type ServerApplicationMemo = {
   key: string
   generation: number
   view: NodeTestApplicationView
 }
 
 /** What {@link projectServerReplayViews} needs of the workspace's state, passed in so the projection holds none. */
-export type ServerReplayViewsInput = {
+type ServerReplayViewsInput = {
   replay: ServerReplayPresentation
   /** The selected event in the replay's test-shaped history. */
   selected: NodeTestHistoryIndex['entries'][number] | undefined

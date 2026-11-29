@@ -32,7 +32,7 @@ export type ShownReplaySteps = {
 }
 
 /** One step's entry in the Study message: the learner's decision on its current content, plus what is happening to its save. */
-export type StepUnderstandingStepView = StepUnderstandingState & {
+type StepUnderstandingStepView = StepUnderstandingState & {
   stepId: string
   /** The hash of the step as this message shows it; the page sends it back with a press so the extension can refuse a press of a step that changed since. */
   stepHash: string

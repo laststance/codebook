@@ -15,7 +15,7 @@ export type WikiUpdateDescription = {
 }
 
 /** How {@link describeWikiUpdate} formats and bounds its text. */
-export type WikiUpdateWording = {
+type WikiUpdateWording = {
   /** Turns an ISO timestamp into the learner's local hour and minute. */
   formatTime: (isoTimestamp: string) => string
   /** How many conflict paths the sentence names before "and N more". */

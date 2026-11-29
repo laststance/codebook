@@ -34,9 +34,7 @@ export type NodeRunWriterStop = {
 }
 
 /** Queues one evidence entry (output, source, stop, output cut) behind the accepted ones; a node run's writer offers it, whatever its profile. */
-export type QueueEvidenceEntry = (
-  input: NodeRunEvidenceEntryInput,
-) => Promise<void>
+type QueueEvidenceEntry = (input: NodeRunEvidenceEntryInput) => Promise<void>
 
 /** Estimates the bytes of an entry's journal line before it is numbered; close enough to keep the bounds honest. */
 function estimateLineBytes(input: unknown): number {

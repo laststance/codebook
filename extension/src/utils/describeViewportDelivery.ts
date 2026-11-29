@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 /** One receipt forwarded through {@link BrowserViewport}'s record callback, such as `viewport.sent` or `viewport.frame-stage`. */
-export interface ViewportDeliveryReceipt {
+interface ViewportDeliveryReceipt {
   type: string
   detail?: unknown
 }

@@ -8,7 +8,7 @@ import {
 import { encodeViteLibraryVariant } from './utils/viteLibraryFailureIdentity'
 
 /** The `details.reason` values a nested Vite app's library stop is refused with (`library-place-ambiguous` is never raised under `vite-dev`, decision D14). */
-export type ViteLibraryRefusalReason = Exclude<
+type ViteLibraryRefusalReason = Exclude<
   LibraryRecoveryReason,
   'library-place-ambiguous'
 >

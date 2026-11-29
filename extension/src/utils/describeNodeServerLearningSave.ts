@@ -33,7 +33,7 @@ export type NodeServerSaveMessage =
     }
 
 /** The words of one message and the actions it offers; the question's Cancel is the modal dialog's own. */
-export type NodeServerSaveText = { text: string; actions?: readonly string[] }
+type NodeServerSaveText = { text: string; actions?: readonly string[] }
 
 /**
  * Words what a server run's Save says: the refusals before there is anything to save, the question that precedes stopping the run, and the one notice after the seal.

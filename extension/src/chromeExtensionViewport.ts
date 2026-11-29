@@ -24,7 +24,7 @@ export type ExtensionPaneViewport = Pick<
 >
 
 /** What {@link ChromeExtensionViewportView} needs besides the pane it drives. */
-export interface ChromeExtensionViewportOptions {
+interface ChromeExtensionViewportOptions {
   /** Called once when the view reaches its last content (the run ended or failed before a surface): the owner then keeps the pane after the lease is released (ER22). */
   onFinal?: () => void
   /** Called with the run's stop files (absolute paths) when the identity is set, so the lease moves only those paused files out of the Application group. */

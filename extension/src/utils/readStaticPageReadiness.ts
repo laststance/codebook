@@ -40,7 +40,7 @@ export type StaticPagePackageReadiness = StaticPageAppReadiness & {
 }
 
 /** What judging a page found wrong, with what a refusal needs to word it. */
-export type StaticPageProblem =
+type StaticPageProblem =
   | { gap: 'no-entry-page'; entry: string }
   | {
       gap: 'needs-bundler'

@@ -118,4 +118,3 @@ export const savedLearningSummarySchema = z.strictObject({
   explanationId: z.uuid(),
   createdAt: z.iso.datetime(),
 })
-export type SavedLearningSummary = z.infer<typeof savedLearningSummarySchema>

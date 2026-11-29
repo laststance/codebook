@@ -4,7 +4,7 @@ import { vitePortRefusal } from './utils/vitePortRefusal'
 import { viteHelpAnchor } from './viteRefusals'
 
 /** Where Vite's app port was read from: the dev script's `--port`, the Vite config, or Vite's own default. */
-export type ViteApiPortSource = 'dev-script' | 'config' | 'vite-default'
+type ViteApiPortSource = 'dev-script' | 'config' | 'vite-default'
 
 /** The sentence a refusal found after the API started carries: the API was started and stopped, and no input was sent. */
 const API_STARTED_AND_STOPPED =

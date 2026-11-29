@@ -82,7 +82,7 @@ export type SecretFrameGateSummary = {
 }
 
 /** What a consumer of the gate supplies: one way to evaluate an expression in the page. */
-export type SecretFrameGateOptions = {
+type SecretFrameGateOptions = {
   /**
    * Evaluates a JavaScript expression in the page and returns its JSON value.
    * @throws When the page cannot answer.

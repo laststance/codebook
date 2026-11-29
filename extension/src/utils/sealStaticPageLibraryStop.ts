@@ -13,7 +13,7 @@ import {
 import type { PackedLibraryFiles } from './servePackedLibraryFile'
 
 /** What the library seal needs besides the request: which library, which page, where the packed copy lies and what the page imports from the CDN. */
-export type StaticPageLibraryStopInput = Readonly<{
+type StaticPageLibraryStopInput = Readonly<{
   /** The library's package name, named in each refusal as `details.library`. */
   packageName: string
   /** The page's canonical repository-relative folder, named in each refusal as `details.packageRoot`. */

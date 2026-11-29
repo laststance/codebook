@@ -14,7 +14,7 @@ import {
 } from './resolveNodeTestVitestRoot'
 
 /** Why a node-test run uses its Vitest root, as the run manifest names it (`vitestRootReason`). */
-export type NodeTestVitestRootReason =
+type NodeTestVitestRootReason =
   'no-config' | 'root-config' | 'root-claim' | 'nearest-config'
 /** The plan's facts the node-test run manifest adds beside its configuration; every path is relative to the opened root, POSIX form. */
 export type NodeTestExecutionSummary = {

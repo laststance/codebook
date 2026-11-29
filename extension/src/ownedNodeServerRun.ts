@@ -209,7 +209,7 @@ export type NodeServerRunDependencies = NodeProcessRunDependencies & {
 }
 
 /** What {@link createOwnedNodeServerRun} is given. */
-export type NodeServerRunInput = {
+type NodeServerRunInput = {
   /** The opened repository's real root. */
   workspace: string
   configuration: NodeServerConfiguration

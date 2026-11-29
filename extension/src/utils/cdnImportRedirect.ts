@@ -10,7 +10,7 @@ import type {
 } from './servePackedLibraryFile'
 
 /** What {@link CdnImportRedirect} needs from the run. */
-export type CdnImportRedirectOptions = Readonly<{
+type CdnImportRedirectOptions = Readonly<{
   /** The run's page session, reached through js-debug's `requestCDPProxy`. */
   cdp: Pick<Cdp, 'request' | 'on' | 'subscribe'>
   /** The declared library's package name. */

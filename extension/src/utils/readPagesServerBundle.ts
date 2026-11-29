@@ -43,7 +43,7 @@ type DevelopmentDiscovery = Awaited<
 >['discovery']
 
 /** What {@link readPagesServerBundle} needs to seal one declared server stop of a Pages route. */
-export type PagesServerBundleRequest = {
+type PagesServerBundleRequest = {
   /** The opened repository's root; the Next package root of a root app. Read only through {@link PagesServerBundleRequest.nextPackage} when that is given. */
   workspace: string
   /** The Next app the run resolved: build files are read below its package root and the stop is matched by its package-relative path. Absent for a root app (the package is then {@link rootNextPackage} of `workspace`). */
@@ -58,7 +58,7 @@ export type PagesServerBundleRequest = {
 }
 
 /** What {@link readPagesServerBundle} found for a stop. */
-export type PagesServerBundleResult =
+type PagesServerBundleResult =
   | {
       kind: 'sealed'
       bundle: BundleSource

@@ -19,7 +19,7 @@ import type { ViteLibraryModules } from './viteLibraryModules'
 export class ViteLibraryFetchBound extends Error {}
 
 /** What {@link createViteLibraryModuleSource} needs. */
-export type ViteLibraryModuleSourceRequest = Readonly<{
+type ViteLibraryModuleSourceRequest = Readonly<{
   /** The origin the ready Vite server reported; everything is fetched from it only. */
   ownedOrigin: string
   /** The configuration's entry path (`/` when absent). */

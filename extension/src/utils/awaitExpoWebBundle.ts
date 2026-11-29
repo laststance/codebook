@@ -16,7 +16,7 @@ import {
 } from './readSingleServedBundle'
 
 /** What the readiness wait needs to know about the run besides the origin. */
-export type ExpoWebBundleWatch = {
+type ExpoWebBundleWatch = {
   /** Whether the Expo CLI process is still running. */
   isRunning: () => boolean
   /** How the process ended, for the exit refusal. */

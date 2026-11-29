@@ -488,7 +488,7 @@ export type OperationFailure = {
   entryLoad?: EntryLoadFailure
 }
 /** The fields `SERVER_STOP_NOT_REACHED` carries beyond the operation fields; `operationIndex` of the failure is 0 for the entry render. */
-export type ServerRenderFailure = {
+type ServerRenderFailure = {
   phase: 'entry-render' | 'after-operation'
   /** `<path>:<line>` of the stop that was not reached. */
   stop: string
@@ -520,7 +520,7 @@ export type PagesNotReachedFacts = {
   nextVersion?: string
 }
 /** The fields `ENTRY_LOAD_TIMEOUT` carries. */
-export type EntryLoadFailure = {
+type EntryLoadFailure = {
   entryRoute: string
   lastPausedStop: string
   elapsedMs: number

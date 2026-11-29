@@ -2,7 +2,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** The parts of a source map {@link builtEntryOfMap} reads. */
-export type BuiltEntryMap = {
+type BuiltEntryMap = {
   sources: readonly string[]
   sourcesContent: readonly (string | null | undefined)[]
 }

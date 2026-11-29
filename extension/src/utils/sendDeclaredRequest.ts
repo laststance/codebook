@@ -15,7 +15,7 @@ import { redactSecretText } from './redactSecretText'
 import { shapeResponseBody } from './shapeResponseBody'
 
 /** What {@link sendDeclaredRequest} sends and checks. */
-export type DeclaredRequestInput = {
+type DeclaredRequestInput = {
   /** The loopback address that accepted at readiness. */
   host: LoopbackHost
   port: number

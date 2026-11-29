@@ -1,7 +1,7 @@
 import { STATIC_PAGE_CDN_HOSTS } from '../constants'
 
 /** The file a CDN URL asks for inside a package: the version it named and the path below the package folder. */
-export type CdnPackageRequest = Readonly<{
+type CdnPackageRequest = Readonly<{
   /** The version or tag the URL named, as written. */
   version: string
   /** The path below the package folder, decoded, forward slashes, never empty. */

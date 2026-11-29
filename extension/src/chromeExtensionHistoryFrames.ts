@@ -23,8 +23,7 @@ import { removeTemporaryFrameBlobs } from './utils/removeTemporaryFrameBlobs'
 const FRAME_QUEUE_ABANDONED = new Error('The frame queue was abandoned.')
 
 /** What {@link ExtensionHistoryFrameWriter.offer} did with a frame: `ignored` is a second pin for one pause. */
-export type ExtensionFrameOffer =
-  'queued' | 'sampled-away' | 'dropped' | 'ignored'
+type ExtensionFrameOffer = 'queued' | 'sampled-away' | 'dropped' | 'ignored'
 
 /** The frame budget of one history; a test names a smaller one to reach it. */
 export type ExtensionFrameBudget = {

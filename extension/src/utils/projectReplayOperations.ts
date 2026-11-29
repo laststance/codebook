@@ -3,10 +3,10 @@ import type { RecordingContext } from '../recordingSchemas'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 
 /** How a replay draws one operation: filled number (done), number with a cross (failed), outlined question mark (not finished or not run). */
-export type ReplayOperationState = 'done' | 'failed' | 'pending'
+type ReplayOperationState = 'done' | 'failed' | 'pending'
 
 /** One mark of the replay's operation row, with the moment a seek to it selects. */
-export type ReplayOperationMark = {
+type ReplayOperationMark = {
   /** 1-based. */
   index: number
   /** How many operations the run declared. */

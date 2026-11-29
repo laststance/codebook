@@ -15,7 +15,7 @@ export type PressKeyEvent = {
 }
 
 /** The result of {@link parsePressKey}: the canonical spelling with its event, or the sentence that tells what is wrong and the allowed form. */
-export type PressKeyParse =
+type PressKeyParse =
   | {
       readonly ok: true
       readonly canonical: string

@@ -30,7 +30,7 @@ import { wikiOutputLabel } from './wikiOutputLabel'
 import { withHomeFolderShown } from './withHomeFolderShown'
 
 /** What the commands of the LLM Wiki view ask of the window. */
-export type LlmWikiCommandOptions = {
+type LlmWikiCommandOptions = {
   editor: Pick<typeof vscode, 'commands' | 'env' | 'Uri'>
   /** Registers a command of this window ({@link registerPlainCommand}). */
   register: (

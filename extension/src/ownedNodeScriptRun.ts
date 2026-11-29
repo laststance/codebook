@@ -67,7 +67,7 @@ export type NodeScriptRunQuestion = {
 }
 
 /** What a run with `library` asks to have built and packed. */
-export type NodeScriptLibraryRequest = {
+type NodeScriptLibraryRequest = {
   configuration: NodeScriptConfiguration
   /** The Example's package folder, as a real path inside the repository. */
   examplePackageRoot: string
@@ -104,7 +104,7 @@ export type NodeScriptRunDependencies = NodeProcessRunDependencies & {
 }
 
 /** What {@link createOwnedNodeScriptRun} is given. */
-export type NodeScriptRunInput = {
+type NodeScriptRunInput = {
   /** The opened repository's real root. */
   workspace: string
   configuration: NodeScriptConfiguration

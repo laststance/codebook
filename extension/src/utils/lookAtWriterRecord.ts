@@ -20,7 +20,7 @@ import { systemErrorCode } from './systemErrorCode'
  * - `unreadable`: a regular file within the bound stands and cannot be read now, is no JSON, or is JSON that names no process (no owner record), or the folder of records or the file could not be looked at (other than with `ENOENT` or `ENOTDIR`), or a real folder of records stands whose real path cannot be read (`EACCES`, `EPERM`, `EIO`, a network share; Cycle 0048 task 130)
  * - `none`: no record by design: a missing record or folder, a link, a file or a pipe at the place of the folder, a folder or a pipe at the record's place, a larger file, and an owner record that names no recording or another one
  */
-export type WriterRecordLook =
+type WriterRecordLook =
   | { kind: 'record'; owner: RecordedOwner }
   | { kind: 'unreadable' }
   | { kind: 'none' }

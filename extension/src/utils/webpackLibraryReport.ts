@@ -10,7 +10,7 @@ import {
 import { isInsideFolder } from './isInsideFolder'
 
 /** One emitted `.js` asset of a compilation line: its name, the SHA-256 of its bytes and the real paths of the modules of its chunks that may be copies of the library. */
-export type WebpackLibraryReportAsset = {
+type WebpackLibraryReportAsset = {
   name: string
   sha256: string
   resources: string[]
@@ -59,7 +59,7 @@ type WebpackLibraryReportLine =
   | WebpackLibraryTruncatedLine
 
 /** A matched asset together with the public path it is served under. */
-export type WebpackLibraryReportMatch = WebpackLibraryReportAsset & {
+type WebpackLibraryReportMatch = WebpackLibraryReportAsset & {
   publicPath: string
   /** The compiler that emitted the asset, when its line names one. */
   compiler?: string
@@ -77,7 +77,7 @@ export type WebpackLibraryReportUnreadableCause =
   | 'report-unreadable'
 
 /** The verdict {@link WebpackLibraryReportReader.match} gives for one script. */
-export type WebpackLibraryScriptMatch =
+type WebpackLibraryScriptMatch =
   | { kind: 'matched'; asset: WebpackLibraryReportMatch }
   | { kind: 'unmatched-owned' }
   | { kind: 'not-owned' }

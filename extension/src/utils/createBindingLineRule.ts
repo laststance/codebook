@@ -1,7 +1,7 @@
 import type { MappedPositionsScan } from './sourceMapMappedPositions'
 
 /** A declared stop's rule for the line the debugger binds its breakpoint on, decided once from the sealed map. */
-export interface BindingLineRule {
+interface BindingLineRule {
   /** Tells whether a line the debugger chose is this stop's place. */
   accepts(line: number): boolean
   /** Names the condition that refuses a line, for the failure an agent reads; `undefined` for an accepted line. */

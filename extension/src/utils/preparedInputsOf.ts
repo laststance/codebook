@@ -1,5 +1,5 @@
 /** One prepared text of a version 1 or 2 configuration: the control's selector and the text written into it. */
-export type PreparedInput = { selector: string; text: string }
+type PreparedInput = { selector: string; text: string }
 
 /**
  * Reads a configuration's prepared texts, which only version 1 and 2 repository-browser configurations carry; a version 3 configuration has none by construction (its secrets come from the learner, DX-3).

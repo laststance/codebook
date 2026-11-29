@@ -8,7 +8,7 @@ import {
 } from './resolveNextPackage'
 
 /** The react-scripts app a run uses: the neutral folder record and path mappers every package-aware reader shares. */
-export type ResolvedReactScriptsPackage = ResolvedPackage
+type ResolvedReactScriptsPackage = ResolvedPackage
 
 /**
  * Resolves the react-scripts app a run uses from its declared `packageRoot`.

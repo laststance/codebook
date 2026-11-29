@@ -9,7 +9,7 @@ export type Ipv6LoopbackForwarder = {
 }
 
 /** Test seam of {@link startIpv6LoopbackForwarder}; production passes none. */
-export type Ipv6LoopbackForwarderOptions = {
+type Ipv6LoopbackForwarderOptions = {
   /** The IPv6 address to listen on; `::1` unless a test needs an address the host lacks. */
   bindHost?: string
   /** Replaces {@link createServer} so a test can make the listen fail with an error code the host will not raise on demand (EACCES). */

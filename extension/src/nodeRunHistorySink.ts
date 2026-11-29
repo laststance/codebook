@@ -19,7 +19,7 @@ import { resolveServerStopFrame } from './utils/resolveServerStopFrame'
 import type { CauseRoots } from './utils/sanitizeCause'
 
 /** What a history sink needs of a node run's writer, whatever its profile: output, stops, the capture budget and the failure mark. */
-export interface NodeRunHistoryWriterPort {
+interface NodeRunHistoryWriterPort {
   /** Whether output is dropped for good (cut, failed or closed). */
   readonly outputCut: boolean
   appendOutput(event: {

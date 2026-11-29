@@ -7,7 +7,7 @@ import type { debugStopOf } from './utils/debugStopOf'
 type DebugStop = NonNullable<ReturnType<typeof debugStopOf>>
 
 /** The editor the reader runs in, whose handling of an `invalidated` event {@link StoredDebugStops.stopHandledAgainOf} follows. */
-export type DebugStopsEditor = 'VS Code' | 'Cursor'
+type DebugStopsEditor = 'VS Code' | 'Cursor'
 
 const resumeRequestSchema = z.object({
   type: z.literal('request'),

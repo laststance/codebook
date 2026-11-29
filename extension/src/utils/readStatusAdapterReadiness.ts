@@ -191,7 +191,7 @@ async function readPlacement(
 }
 
 /** The options of {@link readStatusAdapterReadiness}; the discovery's clock, deadline and entry reader are injectable. */
-export type StatusReadinessOptions = {
+type StatusReadinessOptions = {
   /** The discovery's clock, deadline, limits, owned lock and entry reader; `now` and `timeoutMs` also bound the placement read, which shares the discovery's one deadline. */
   discovery?: DiscoverPackagesOptions
 }

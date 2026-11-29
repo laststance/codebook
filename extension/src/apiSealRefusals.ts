@@ -6,7 +6,7 @@ import { viteHelpAnchor } from './viteRefusals'
 export type ApiSealCode = 'EXPO_WEB_SEAL_FAILED' | 'VITE_SEAL_FAILED'
 
 /** The `details.reason` values of an API seal refusal. */
-export type ApiSealReason = 'source-drift' | 'source-unverifiable'
+type ApiSealReason = 'source-drift' | 'source-unverifiable'
 
 /** The fields an API seal refusal carries and an API seal failure text restores: the reason, the participant, the stop file and the side effects. */
 export type ApiSealFailureDetails = {

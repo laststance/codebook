@@ -25,7 +25,7 @@ import { valueShapeSummaryOf } from './valueShapeSummaryOf'
 export type PagesDataFunctionName = NextPagesDataFunctionCall['dataFunction']
 
 /** Why a hit pauses without proof that it is the entry page's data function (the journal's `reason`). */
-export type PagesUnconfirmedReason =
+type PagesUnconfirmedReason =
   /** The event carried no async chain and its synchronous frames hold no data-function call. */
   | { reason: 'no-async-chain' }
   /** No frame of Next's page renderer is in reach, or the renderer's text holds none of the known patterns: recognition itself failed. */

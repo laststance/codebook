@@ -6,7 +6,7 @@ import {
 } from './queryListenerTool'
 
 /** What {@link readProcessCwd} reads with; each is the real one unless a test names its own. */
-export type ProcessCwdInputs = ListenerToolQueryInputs & {
+type ProcessCwdInputs = ListenerToolQueryInputs & {
   /** The system; `process.platform` unless a test names another. */
   platform?: NodeJS.Platform
   /** Reads a symbolic link (Linux `/proc/<pid>/cwd`); `fs.readlink` unless a test names its own. */

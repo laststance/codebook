@@ -13,7 +13,7 @@ export type UnfollowedLoadForm =
 export type ScriptLoadMode = 'module' | 'classic'
 
 /** The references of one script file and the load forms it uses that are not followed. */
-export interface ImportReferences {
+interface ImportReferences {
   references: readonly string[]
   unfollowed: readonly UnfollowedLoadForm[]
 }

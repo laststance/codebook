@@ -22,7 +22,7 @@ import { repositoryPosixPath } from './repositoryPosixPath'
 /** What `codebook_status`'s readiness search found, as `profiles['node-test'].vitestSearch` names it. */
 export type NodeTestVitestSearch = 'usable' | 'none' | 'unusable' | 'incomplete'
 /** The readiness search's answer: `usable`, or the state and the sentence `missing` holds in its place. */
-export type RepositoryVitestSearch =
+type RepositoryVitestSearch =
   | { vitestSearch: 'usable' }
   | { vitestSearch: Exclude<NodeTestVitestSearch, 'usable'>; missing: string }
 

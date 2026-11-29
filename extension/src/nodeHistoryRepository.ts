@@ -27,7 +27,7 @@ type NodeHistoryProfile =
   'node-test' | 'node-server' | 'chrome-extension' | 'node-script'
 
 /** The store a study id resolved to, with the profile that tells which. */
-export type ResolvedNodeHistory =
+type ResolvedNodeHistory =
   | { profile: 'node-test'; store: NodeTestHistoryStore }
   | { profile: 'node-server'; store: NodeHistoryStore<NodeServerHistoryTypes> }
   | {

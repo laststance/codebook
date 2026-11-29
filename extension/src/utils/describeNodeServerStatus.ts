@@ -4,7 +4,7 @@ import { cutCauseForDisplay } from './cutCauseForDisplay'
 import { stripTerminalControls } from './stripTerminalControls'
 
 /** What {@link describeNodeServerStatus} reads of a server run's state ({@link StudyService.state}). */
-export type NodeServerStatusInput = {
+type NodeServerStatusInput = {
   state: string
   error?: { code: string } | undefined
   nodeServer?:

@@ -16,7 +16,7 @@ export type LogicalExtensionStop = {
 }
 
 /** How one logical stop stands in the sessions of its context. */
-export type ExtensionBindingState = 'bound' | 'pending' | 'refused'
+type ExtensionBindingState = 'bound' | 'pending' | 'refused'
 
 /** What a hit of a physical breakpoint means for the session's context. */
 export type ExtensionHitVerdict =

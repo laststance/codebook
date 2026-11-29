@@ -11,7 +11,7 @@ import type { NodeScriptHistorySummary } from './nodeScriptHistoryTypes'
 import type { NodeScriptHistoryWriter } from './nodeScriptHistoryWriter'
 
 /** What {@link NodeScriptHistoryRecorder.begin} needs from the service. */
-export type NodeScriptHistoryBeginInput = NodeRunHistoryBeginInput<
+type NodeScriptHistoryBeginInput = NodeRunHistoryBeginInput<
   NodeScriptHistoryWriter,
   Omit<NodeScriptHistorySinkInput, 'writer'>,
   NodeScriptHistorySummary

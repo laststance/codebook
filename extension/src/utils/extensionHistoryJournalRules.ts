@@ -4,7 +4,7 @@ import type {
 } from '../chromeExtensionHistorySchemas'
 
 /** One pause as the rules track it: its declared stop, whether it is still open, and whether it has its capture and its pin. */
-export type ExtensionJournalPause = {
+type ExtensionJournalPause = {
   stopIndex: number
   /** The context, target URL and worker generation the pause opened with: what a capture's citation must match. */
   context: string

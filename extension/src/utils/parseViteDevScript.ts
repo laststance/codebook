@@ -15,7 +15,7 @@ export type ViteDevScript = {
 }
 
 /** The outcome of reading a script: what it asks, or every refused element. */
-export type ViteDevScriptReading =
+type ViteDevScriptReading =
   | { accepted: true; script: ViteDevScript }
   | { accepted: false; refused: string[] }
 

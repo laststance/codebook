@@ -20,7 +20,7 @@ const LEXICAL_SERVER_STOP_RECOVERY_ROUTER_UNKNOWN =
   "Tell the learner that _document is not supported in this version. Declare a stop in the entry route's own code instead. Never pick an unrelated stop to make a run succeed. Recovery: fix the configuration, then one new start. Nothing was started: no development server, no browser, no declared input and no click, so details.sideEffects is none. See codebook://help/repository-browser#NEXT_SERVER_ONLY_STOP."
 
 /** Why Codebook refused a declared `participant: "server"` stop of a Pages run; each variant names the stop as `<path>:<line>`. */
-export type PagesServerStopRefusal =
+type PagesServerStopRefusal =
   | {
       /** Refused before the development server started: the file is `_document`, where no server stop is valid in either router. */
       kind: 'lexical'

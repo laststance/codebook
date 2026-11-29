@@ -13,10 +13,10 @@ import { readChunkSourceMap, type UnlistedMapKind } from './readChunkSourceMap'
 import { resolveMapSource } from './resolveMapSource'
 
 /** The two places a stop can run in; the same names as a stop's `context`. */
-export type MappedSourceContext = 'page' | 'service-worker'
+type MappedSourceContext = 'page' | 'service-worker'
 
 /** One project source a loaded chunk's map lists. */
-export interface MappedSource {
+interface MappedSource {
   /** The chunk that names the map, relative to the load root with forward slashes. */
   chunk: string
   /** The map file relative to the load root, or the chunk itself for an embedded `data:` map. */
@@ -26,7 +26,7 @@ export interface MappedSource {
 }
 
 /** A map (or chunk) that listed no sources, and why. */
-export interface UnlistedMap {
+interface UnlistedMap {
   /** The chunk, relative to the load root. */
   chunk: string
   /** The map file relative to the load root, or the chunk itself for an embedded map; the chunk's own name when no map was named. */

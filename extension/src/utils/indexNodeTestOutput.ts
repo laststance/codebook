@@ -23,7 +23,7 @@ export type NodeTestOutputLine = {
  * A line the output left unfinished at one entry, as the span of the index's `body` it holds so far: `body.slice(start, end)`; `codePoints` counts the code points of that span.
  * The later entries that continue the line extend the same span, and the index keeps no copy of its text.
  */
-export type NodeTestOutputPendingLine = {
+type NodeTestOutputPendingLine = {
   channel: NodeTestOutputLine['channel']
   start: number
   end: number
@@ -31,7 +31,7 @@ export type NodeTestOutputPendingLine = {
 }
 
 /** What one output entry leaves behind once it is read: the complete lines so far, the line it left unfinished and the Node inspector lines so far. */
-export type NodeTestOutputAfterEntry = {
+type NodeTestOutputAfterEntry = {
   lineCount: number
   pending?: NodeTestOutputPendingLine
   inspectorLines: number

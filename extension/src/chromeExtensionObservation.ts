@@ -27,7 +27,7 @@ import type { CauseRoots } from './utils/sanitizeCause'
 const OBSERVATION_LIMIT_CAUSE = 'larger than the read limit'
 
 /** What one reader needs: the browser connection, the extension and the declared observation. */
-export type ExtensionObservationReaderInput = {
+type ExtensionObservationReaderInput = {
   cdp: FlatCdpConnection
   extensionId: string
   observe: ExtensionObservation
@@ -254,7 +254,7 @@ function readIdentity(read: ExtensionObservedRawRead): string | undefined {
 }
 
 /** What the observation loop needs besides the reader. */
-export type ExtensionObservationLoopInput = {
+type ExtensionObservationLoopInput = {
   read(): Promise<ExtensionObservedRawRead>
   pauseState: ExtensionPauseState
   /** Aborts the waits: a stop, the deadline or a debug-session end was accepted. */

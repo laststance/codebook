@@ -43,7 +43,7 @@ const SIGN_IN_FRESH_PROFILE_NOTE =
  *
  * Why it exists: the Expo and Vite sections differ in a few facts and share the rest, so each adapter hands the shared builder a data row instead of a copy of the section (a copy drifts and trips Fallow's clone check). Built by {@link expoWebHelp} and {@link viteHelp}; read by {@link apiServerHelp}.
  */
-export type ApiServerHelpInput<Configuration extends object> = {
+type ApiServerHelpInput<Configuration extends object> = {
   /** The dev server the API runs beside, as the help names it (`Metro` or `Vite`). */
   devServer: string
   /** The sentence subject of the study note (`An expo-web-dev run`). */

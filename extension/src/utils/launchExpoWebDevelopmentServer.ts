@@ -37,7 +37,7 @@ const PORT_CONFLICT_LINE =
   /Port \d+ is (?:being used|busy|running)|EADDRINUSE|address already in use|Use port \d+ instead/i
 
 /** What the owned Expo start learned, besides the process. */
-export type ExpoWebLaunch = {
+type ExpoWebLaunch = {
   app: DevelopmentApp
   port: number
   /** Masks values the start learned (secret-named and `EXPO_PUBLIC_*` env values) and secret shapes in text the run keeps. */

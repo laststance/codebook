@@ -64,7 +64,7 @@ export interface ExtensionSource {
 }
 
 /** What {@link prepareExtensionSource} is given. */
-export type PrepareExtensionSourceInput = {
+type PrepareExtensionSourceInput = {
   repositoryRoot: string
   configuration: ChromeExtensionConfiguration
   /** The run's private folder; the `wxt-build` adapter builds into `wxt-build/` inside it. Required for `wxt-build`, unused otherwise. */

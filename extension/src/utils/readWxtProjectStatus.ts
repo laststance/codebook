@@ -4,7 +4,7 @@ import {
 } from './discoverWxtProjects'
 
 /** What `codebook_status` reports about WXT under the `chrome-extension` profile: the projects and, only when one is listed, the external Node the build needs. */
-export interface WxtProjectStatus {
+interface WxtProjectStatus {
   wxtProjects: WxtProjectReport[]
   wxtNode?: { nodeVersion: string | null; nodeReady: boolean }
 }

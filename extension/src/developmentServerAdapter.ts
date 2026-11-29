@@ -150,7 +150,7 @@ export type DevelopmentBundleRequest = {
 }
 
 /** What the Vite library seal needs besides the stop: the detected library and the generation's module source. */
-export type ViteLibraryStopSealInput = {
+type ViteLibraryStopSealInput = {
   library: LibraryPackage
   /** Set for a stop in the checked-out library of a run that built and packed it: the library's `realFolder` is then the packed copy, and a refusal names the packed build. */
   packed?: ViteLibraryPackedFacts
@@ -195,7 +195,7 @@ export type DevelopmentBundle = {
 }
 
 /** The js-debug launch fields that depend on how the development server serves its modules. */
-export type BrowserDebugFields = {
+type BrowserDebugFields = {
   webRoot: string
   sourceMaps: true
   sourceMapPathOverrides?: Record<string, string>

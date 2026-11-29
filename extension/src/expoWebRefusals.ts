@@ -332,7 +332,7 @@ export function expoWebExitedRefusal(exit: ExpoWebExit): StudyError {
 }
 
 /** Where a busy-port refusal was found: the check before the start, or the Expo CLI's own exit. */
-export type ExpoWebPortSource = 'pre-start-check' | 'expo-exit'
+type ExpoWebPortSource = 'pre-start-check' | 'expo-exit'
 
 /**
  * Builds the `EXPO_WEB_PORT_UNAVAILABLE` refusal of a declared port that is already in use.
@@ -586,7 +586,7 @@ export function expoWebUnmappedLineRefusal(
 }
 
 /** The reading limits `details.limit` of a `map-limit` refusal names; the value of each comes from the limits profile that applied. */
-export type ExpoWebMapLimit =
+type ExpoWebMapLimit =
   | 'map-bytes'
   | 'mapped-position-segments'
   | 'mapped-generated-lines'

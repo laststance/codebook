@@ -13,7 +13,7 @@ export type CodebookDiagnostic = {
 }
 
 /** The builds and the host every entry names, so a reader of the channel knows which extension and editor it came from. */
-export type CodebookDiagnosticContext = {
+type CodebookDiagnosticContext = {
   extensionVersion: string
   apiVersion: string
   hostName: string

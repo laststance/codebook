@@ -2,7 +2,7 @@ import { isPagesServerScriptUrl } from './isPagesServerScriptUrl'
 import { isRscScriptUrl } from './isRscScriptUrl'
 
 /** The label a pause carries in the run resource and the saved study. */
-export type ServerPauseExecution = 'server-render' | 'server-action'
+type ServerPauseExecution = 'server-render' | 'server-action'
 
 /**
  * Names the kind of a server pause by the webpack layer of the script it paused in: an `(rsc)` instance and a Pages page's `(pages-dir-node)` module are server renders, every other server layer (`(action-browser)`, `(middleware)`) a server action.

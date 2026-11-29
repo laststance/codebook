@@ -11,7 +11,7 @@ import {
 } from './acceptsLoopbackConnection'
 
 /** What {@link waitForServerReadiness} waits with. */
-export type ServerReadinessInput = {
+type ServerReadinessInput = {
   /** The declared port the server's own code listens on. */
   port: number
   /** Says whether the run's readiness budget has time left; the run computes it and suspends it during learner pauses. */

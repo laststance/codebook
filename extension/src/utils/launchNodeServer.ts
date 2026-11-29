@@ -35,7 +35,7 @@ import { signalProcessGroup } from './signalProcessGroup'
 import { watchOwnedProcess } from './watchOwnedProcess'
 
 /** What a node-server launch runs: the checked real paths ({@link ResolvedNodeServerLaunch}), the opened repository they lie in, and the external Node. */
-export type NodeServerLaunchRequest = ResolvedNodeServerLaunch & {
+type NodeServerLaunchRequest = ResolvedNodeServerLaunch & {
   /** The opened repository's real root; the journal names paths relative to it. */
   workspace: string
   /** The external Node executable and its version. */

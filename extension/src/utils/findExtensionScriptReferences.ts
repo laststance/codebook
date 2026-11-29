@@ -1,11 +1,11 @@
 /** One `<script>` element of an extension page. */
-export type ExtensionPageScript =
+type ExtensionPageScript =
   | { kind: 'src'; src: string }
   | { kind: 'inline'; code: string }
   | { kind: 'importmap' }
 
 /** The scripts of an extension page and its `<base href>`. */
-export interface ExtensionPageScripts {
+interface ExtensionPageScripts {
   baseHref?: string
   scripts: readonly ExtensionPageScript[]
 }

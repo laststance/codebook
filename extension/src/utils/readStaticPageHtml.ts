@@ -4,7 +4,7 @@ import type * as Parse5 from 'parse5' with { 'resolution-mode': 'import' }
 const { parse }: typeof Parse5 = require('parse5')
 
 /** One inline `<script>` of a page, with where its text starts in the file. */
-export type StaticPageInlineScript = Readonly<{
+type StaticPageInlineScript = Readonly<{
   /** The script's text as a browser executes it (line breaks normalized). */
   text: string
   /** The zero-based line of the file where the text starts. */
@@ -18,7 +18,7 @@ export type StaticPageInlineScript = Readonly<{
 }>
 
 /** What a page names, in document order. */
-export type StaticPageHtml = Readonly<{
+type StaticPageHtml = Readonly<{
   /** The `href` of the first `<base>` that has one, as written; relative references resolve against it. `undefined` for a page without one. */
   baseHref: string | undefined
   inlineScripts: readonly StaticPageInlineScript[]

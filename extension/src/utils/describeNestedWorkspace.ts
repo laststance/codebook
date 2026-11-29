@@ -5,7 +5,7 @@ import { StudyError } from '../errors'
 import { sanitizeDeclaredPath } from './resolveNextPackage'
 
 /** What a workspace opened below the Git root looks like, in names only (no absolute path). */
-export type NestedWorkspace = {
+type NestedWorkspace = {
   /** The Git root's folder name; `the Git root folder` when the root has no name (a filesystem root). */
   gitRootName: string
   /** The opened folder's repository-relative POSIX path, the exact `packageRoot` to declare; `undefined` when the opened folder does not lie below the Git root by path (a link). */

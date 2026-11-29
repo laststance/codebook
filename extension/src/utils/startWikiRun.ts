@@ -11,7 +11,7 @@ import type { WikiUpdateOutput } from './wikiUpdateRun'
 export type WikiRunInTheWay = { reason: string; override?: () => void }
 
 /** What a claim of the run's marker answers ({@link claimWikiUpdateMarker}): the marker is this run's, with its release and its turn into a reservation, or another window holds it. */
-export type WikiRunMarkerClaim<Holder> =
+type WikiRunMarkerClaim<Holder> =
   | {
       release: () => Promise<boolean>
       reserve: (
@@ -72,7 +72,7 @@ export type WikiGenerateStartDependencies<Holder> = {
 }
 
 /** What a generation that may go ahead begins with; its marker is claimed. */
-export type WikiGenerateStart = {
+type WikiGenerateStart = {
   /** The publication identity at the start, `undefined` where no receipt stands; only another one at the end is the generation's publication. */
   publicationAtStart: string | undefined
   /** The run's own marker: its release, its turn into a reservation and the reservation the claim took over, where it did. */

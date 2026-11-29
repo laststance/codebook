@@ -7,7 +7,7 @@ import { readNextDevPreparation } from './readNextDevPreparation'
 import type { ResolvedNextPackage } from './resolveNextPackage'
 
 /** What {@link describeNextLaunchFailure} needs about the run whose Next did not start or did not compile the page. */
-export type NextLaunchFailureFacts = {
+type NextLaunchFailureFacts = {
   /** The run's Next app: its `package.json` holds the `dev` script, and the Bun/Yarn lockfile search climbs from its package root up to the Git root. */
   nextPackage: ResolvedNextPackage
   /** The `next` package version, when readable. */

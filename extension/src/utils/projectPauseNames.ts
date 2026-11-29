@@ -28,7 +28,7 @@ type ConfiguredStopPlace = {
 }
 
 /** One observation of a saved study with the name of its pause. */
-export type NamedPause<T> = {
+type NamedPause<T> = {
   observation: T
   /** `undefined` for a browser pause, which keeps its own name. */
   name: PauseNameParts | undefined

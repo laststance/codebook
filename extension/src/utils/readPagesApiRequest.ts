@@ -6,7 +6,7 @@ import { API_ROUTE_MAX_REQUEST_URL_CHARS } from '../constants'
 const REQUEST_CLASS_NAME = 'IncomingMessage'
 
 /** The request a Pages API route handler is answering, as the paused frame's `req` holds it. */
-export type PagesApiRequest = { method: string; url: string }
+type PagesApiRequest = { method: string; url: string }
 
 /**
  * Reads the request a Pages API route handler is answering from the handler frame's local scope, without evaluating anything.

@@ -1,7 +1,7 @@
 import type { HoldAwareTimeout } from './createHoldAwareTimeout'
 
 /** How Codebook's readiness request for the entry ended when no HTTP status came back: it timed out, the run stopped it, or the connection broke. */
-export type ReadinessRequestOutcome = 'timeout' | 'aborted' | 'connection-lost'
+type ReadinessRequestOutcome = 'timeout' | 'aborted' | 'connection-lost'
 
 /** The record of Codebook's own readiness request for the entry, as the run resource shows it: open from the send, closed with the HTTP status or a status-free outcome. */
 export type ReadinessEntryRequest =

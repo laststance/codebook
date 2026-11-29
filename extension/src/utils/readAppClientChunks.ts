@@ -16,7 +16,7 @@ const clientManifestSchema = z.object({
 })
 
 /** Reads one bounded build file below the Next package root. */
-export type BuildTextReader = (path: string, limit: number) => Promise<string>
+type BuildTextReader = (path: string, limit: number) => Promise<string>
 
 /**
  * Reads the client chunks an App Router entry route's client reference manifest lists, without evaluating the manifest.

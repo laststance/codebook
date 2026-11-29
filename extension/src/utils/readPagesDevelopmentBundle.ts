@@ -45,7 +45,7 @@ type DevelopmentDiscovery = Awaited<
 >['discovery']
 
 /** What {@link readPagesDevelopmentBundle} needs to seal one declared browser stop of a Pages route. */
-export type PagesDevelopmentBundleRequest = {
+type PagesDevelopmentBundleRequest = {
   /** The opened repository's root; the Next package root of a root app. Read only through {@link PagesDevelopmentBundleRequest.nextPackage} when that is given. */
   workspace: string
   /** The Next app the run resolved: build files are read below its package root and the stop is matched by its package-relative path. Absent for a root app (the package is then the root app of `workspace`, as {@link spendOnAcceptedPagesSource} resolves it). */
@@ -62,7 +62,7 @@ export type PagesDevelopmentBundleRequest = {
 }
 
 /** What {@link readPagesDevelopmentBundle} found for a stop. */
-export type PagesDevelopmentBundleResult =
+type PagesDevelopmentBundleResult =
   | { kind: 'sealed'; bundle: BundleSource; discovery: DevelopmentDiscovery }
   | {
       kind: 'not-in-initial-chunks'

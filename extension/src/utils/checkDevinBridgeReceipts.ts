@@ -26,7 +26,7 @@ export interface DevinBridgeBinding {
 }
 
 /** Why the setup counts as removed: any {@link ReceiptRemovedReason} of a receipt (or of the descriptor itself), `no-mark` for a descriptor that names no installation, or `another-installation` for an MCP receipt whose installation id differs from the descriptor's mark. */
-export type DevinBridgeRemovedReason =
+type DevinBridgeRemovedReason =
   ReceiptRemovedReason | 'no-mark' | 'another-installation'
 
 /**

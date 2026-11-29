@@ -41,7 +41,7 @@ import {
 const REACT_SCRIPTS_INLINED_NAME = /^REACT_APP_/i
 
 /** What the owned react-scripts start learned, besides the process. */
-export type ReactScriptsLaunch = {
+type ReactScriptsLaunch = {
   app: DevelopmentApp
   port: number
   /** Masks values the start learned (secret-named env values) and secret shapes in text the run keeps. */

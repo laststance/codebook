@@ -1,7 +1,7 @@
 import { CHROME_BASIC_PASSWORD_STORE_ARGUMENT } from '../../constants'
 
 /** What {@link ownedChromeArguments} needs to name one Codebook-spawned Chrome. */
-export type OwnedChromeArgumentOptions = {
+type OwnedChromeArgumentOptions = {
   /** The user-data-dir the browser opens; never the learner's own profile. */
   profile: string
   /** `port` opens a random debugging port (the extension run); `pipe` talks over file descriptors 3 and 4 and exposes no port. */

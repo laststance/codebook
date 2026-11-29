@@ -18,7 +18,7 @@ export type ViteLibraryModuleSource = Readonly<{
 }>
 
 /** The stop a library module must carry: its real file, the checked-out text and the lines that may bind. */
-export type ViteLibraryStopFile = Readonly<{
+type ViteLibraryStopFile = Readonly<{
   /** The stop file's real (symlink-free) absolute path. */
   realPath: string
   /** The checked-out file's text. */

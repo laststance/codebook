@@ -15,7 +15,7 @@ export const STATIC_PAGE_REFUSAL_CODES = [
 ] as const satisfies readonly ErrorCode[]
 
 /** One code of {@link STATIC_PAGE_REFUSAL_CODES}. */
-export type StaticPageRefusalCode = (typeof STATIC_PAGE_REFUSAL_CODES)[number]
+type StaticPageRefusalCode = (typeof STATIC_PAGE_REFUSAL_CODES)[number]
 
 /**
  * The help anchor of a refusal code: `codebook://help/repository-browser#<CODE>`.
@@ -330,7 +330,7 @@ export function staticPageSourceChangedRefusal(path: string): StudyError {
 }
 
 /** The reasons of {@link staticPageLibrarySealRefusal}. */
-export type StaticPageLibrarySealReason =
+type StaticPageLibrarySealReason =
   'library-build-stale' | 'library-not-in-build' | 'library-build-unmapped'
 
 /** What the page and the packed build did, per library seal reason: the sentence of the refusal and the recovery before the shared side-effects sentence. */

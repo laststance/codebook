@@ -23,9 +23,7 @@ export type ConnectLoopback = (options: {
 }) => Socket
 
 /** Tries to bind the address Codebook uses and returns the failure, if any; `undefined` when the port can be bound. */
-export type BindProbe = (
-  port: number,
-) => Promise<NodeJS.ErrnoException | undefined>
+type BindProbe = (port: number) => Promise<NodeJS.ErrnoException | undefined>
 
 /** What one look at a port found. */
 type PortState = 'free' | 'in-use' | 'not-permitted'

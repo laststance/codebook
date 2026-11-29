@@ -10,7 +10,7 @@ import {
 export type RouteHandlerKind = 'app-route' | 'pages-api' | 'node-api'
 
 /** What differs between {@link RouteHandlerKind}s; everything else (arming, holding, sealing, identity) is one machinery (E-0, Cycle 0088). */
-export interface RouteHandlerProfile {
+interface RouteHandlerProfile {
   /** The webpack layer of the route file's script address (`webpack-internal:///(<layer>)/./<file>`); `node` for a plain module the Node API loads from disk. */
   layer: 'rsc' | 'api-node' | 'node'
   /** The Next frame that calls the handler; none for an API server stop, which is not found by a framework frame. */
@@ -28,7 +28,7 @@ export interface RouteHandlerProfile {
 }
 
 /** The profile of a kind whose script is a webpack module (not `node-api`), narrowed so its Next caller and field are present. */
-export type WebpackRouteHandlerProfile = RouteHandlerProfile & {
+type WebpackRouteHandlerProfile = RouteHandlerProfile & {
   layer: 'rsc' | 'api-node'
   caller: RouteHandlerCaller
   field: 'routeHandler' | 'apiRoute'

@@ -14,7 +14,7 @@ const PRINT_SYSTEM_CERTIFICATES_PROGRAM =
 const certificateListSchema = z.array(z.string())
 
 /** What {@link readSystemCertificates} needs to run the learner's own Node. */
-export type SystemCertificatesInput = {
+type SystemCertificatesInput = {
   /** The run's resolved Node executable. */
   nodeExecutable: string
   /** The environment of `buildDevelopmentServerEnvironment()`. */
@@ -24,7 +24,7 @@ export type SystemCertificatesInput = {
 }
 
 /** What {@link readSystemCertificates} answers: the PEM certificates of the operating system's store, or that the store could not be read. */
-export type SystemCertificatesResult =
+type SystemCertificatesResult =
   { ok: true; certificates: string[] } | { ok: false }
 
 /**

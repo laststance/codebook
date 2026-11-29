@@ -16,7 +16,7 @@ import { readErrorBodyHead } from './readErrorBodyHead'
 import { servedMapSchema } from './readViteServedModule'
 
 /** One parsed source map of the bundle. */
-export type SingleServedMap = z.infer<typeof servedMapSchema>
+type SingleServedMap = z.infer<typeof servedMapSchema>
 
 /** The bundle a dev server served for one compile, with its parsed map. */
 export type SingleServedBundle = {

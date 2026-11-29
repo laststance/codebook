@@ -8,7 +8,7 @@ type ObservedWikiStop = Partial<
 >
 
 /** How a run's end is recorded when the Wiki could not be read for it: the end itself, and the state the run would have ended in by what it observed, which decides whether its chat is still waited for. */
-export type UnreadWikiUpdateEnd = {
+type UnreadWikiUpdateEnd = {
   end: WikiUpdateEnd
   stoppedAs: WikiUpdateEnd['state']
 }

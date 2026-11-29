@@ -20,8 +20,6 @@ import {
 import { readJsonInside } from './resolveNextPackage'
 import { resolveReadinessFolders } from './resolveReadinessFolders'
 
-export type { ReactScriptsStartScriptReadiness }
-
 /** One reason a react-scripts app cannot start; the value `codebook_status` lists in `missing`. */
 type ReactScriptsGap =
   | 'react-scripts-installed'

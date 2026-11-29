@@ -113,7 +113,7 @@ export type ChromeExtensionRunDependencies = {
 }
 
 /** Everything {@link createOwnedChromeExtensionRun} is given. */
-export type OwnedChromeExtensionRunInput = ChromeExtensionRunInput & {
+type OwnedChromeExtensionRunInput = ChromeExtensionRunInput & {
   /** The opened repository's canonical folder. */
   workspace: string
   dependencies: ChromeExtensionRunDependencies

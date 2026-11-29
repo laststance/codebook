@@ -1,7 +1,7 @@
 import type { NodeServerEndInput } from '../nodeServerHistoryWriter'
 
 /** What {@link describeNodeServerEnd} reads of a run that ended. */
-export type NodeServerEndFacts = {
+type NodeServerEndFacts = {
   /** The run's own failure code (`SERVER_EXITED`, `PAUSE_HOLD_EXPIRED`, `RUNTIME_FAILED`, `PORT_IN_USE`, …), if the run ended with one. */
   failureCode?: string
   /** The exit the launcher journaled when the server's process ended, if it did. */

@@ -60,7 +60,7 @@ import { waitForServerReadiness } from './utils/waitForServerReadiness'
 import { withoutInspectorBanner } from './utils/withoutInspectorBanner'
 
 /** The declaration fields an owned API server needs: where it runs, what it runs, how it is loaded (Node only: the `apiServer` declaration never accepts `bun`) and the port its own code listens on. */
-export type OwnedApiServerDeclaration = Pick<
+type OwnedApiServerDeclaration = Pick<
   NodeServerConfiguration,
   'packageRoot' | 'entry' | 'port'
 > & { loader?: 'tsx' | 'node' }
@@ -109,7 +109,7 @@ export type OwnedApiServerExit = NodeServerExit & {
 }
 
 /** What {@link OwnedApiServer.verifyInspector} proves: the inspected JavaScript thread is the launched process's main thread, in its folder and group. */
-export type OwnedApiServerIdentity = {
+type OwnedApiServerIdentity = {
   pid: number
   processGroup: number
   /** The API's real package root. */
@@ -119,7 +119,7 @@ export type OwnedApiServerIdentity = {
 }
 
 /** The loopback endpoint the API accepts on, with its listener verified as the launched process's. */
-export type OwnedApiServerListener = { host: '127.0.0.1' | '::1'; port: number }
+type OwnedApiServerListener = { host: '127.0.0.1' | '::1'; port: number }
 
 /**
  * Builds the live mask of the launcher: every member reads the learner's secrets at call time, so a value typed after the launch is masked from then on.

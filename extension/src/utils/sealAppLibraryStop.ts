@@ -42,10 +42,10 @@ import {
 import { wordPagesSealFailure } from './wordPagesSealFailure'
 
 /** The webpack layer an App Router library stop is sealed from: the browser's client chunks, or the `(rsc)` modules of the entry route's server compile. */
-export type AppLibraryLayer = 'app-pages-browser' | 'rsc'
+type AppLibraryLayer = 'app-pages-browser' | 'rsc'
 
 /** What {@link sealAppLibraryStop} needs. */
-export type AppLibraryStopSealRequest = {
+type AppLibraryStopSealRequest = {
   /** Which layer's module the stop is sealed from. */
   layer: AppLibraryLayer
   /** The nested App Router app the run resolved; the build is read below its package root. */

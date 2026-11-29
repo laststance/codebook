@@ -18,7 +18,7 @@ export type ExtensionContinueArguments = {
 }
 
 /** Where the capture of a pause stands; a learner pause is never captured. */
-export type ExtensionPauseStatus =
+type ExtensionPauseStatus =
   'capturing' | 'captured' | 'capture-failed' | 'not-captured'
 
 /** One open pause as the run resource lists it (ER16). */

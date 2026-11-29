@@ -89,13 +89,13 @@ import { stopOrphanBrowser } from './utils/stopOrphanBrowser'
 const DEVTOOLS_ACTIVE_PORT_FILE = 'DevToolsActivePort'
 
 /** The editor state the store keeps the last sign-in paths in. */
-export type SavedSessionMemento = {
+type SavedSessionMemento = {
   get<Value>(key: string): Value | undefined
   update(key: string, value: unknown): PromiseLike<void>
 }
 
 /** What the store is built with; everything but `globalStorage` and `windowSession` is replaced by tests. */
-export type SavedSessionStoreOptions = {
+type SavedSessionStoreOptions = {
   /** The editor's `globalStorageUri` path of this host. */
   globalStorage: string
   /** An id of this editor window (`vscode.env.sessionId`). */

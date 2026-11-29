@@ -6,7 +6,7 @@ import { thrownMessage } from './thrownMessage'
 import type { WikiRunKind } from './wikiUpdateRun'
 
 /** What the extension records when the start of a VS Code update already ended the run: a failure sentence of Codebook's own (marked `mayBeReplacedLater` when the chat may still hold the request and so can still publish), a cancel, or nothing more than "the run stopped" (the end then says what is on disk). */
-export type WikiChatStartEnd =
+type WikiChatStartEnd =
   | {
       failure: string
       isFailureCodebookSentence: true

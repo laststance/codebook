@@ -2,7 +2,7 @@ import { describeMinutes } from './describeMinutes'
 import type { WikiUpdateHost } from './wikiUpdateRun'
 
 /** The confirmation every generation shows before anything starts (Cycle 0055, D2): its title and its detail. */
-export type WikiGenerateConfirmation = { title: string; detail: string }
+type WikiGenerateConfirmation = { title: string; detail: string }
 
 /**
  * Words the confirmation of a first LLM Wiki generation: the project, the resolved folder it is written to, where the request goes, what the learner does while it runs and how long Codebook waits.

@@ -42,7 +42,7 @@ export type HtmlAttribute = {
 }
 
 /** A start tag a browser reads: its name in ASCII lower case and its attributes in the order written. */
-export type HtmlStartTag = { name: string; attributes: HtmlAttribute[] }
+type HtmlStartTag = { name: string; attributes: HtmlAttribute[] }
 
 /**
  * How a browser reads a page where browsers part: by the select rules the HTML standard took in 2025, as Chrome 151 does (`current`: a select keeps the insertion mode it came in, holds any markup and ends the scope of what lies below it), or by the rules before them, which a browser without that change keeps (`before-2025`: in a select the parser ignores every start tag but a few, a style, an iframe, an xmp, a title, a plaintext, an svg and a div among them); and with scripting enabled, so that a noscript holds text, or disabled, so that it holds markup (a browser with JavaScript off, and a document of `DOMParser`).
@@ -59,7 +59,7 @@ const CHROME_READING: HtmlReading = {
 }
 
 /** A page as one reading reads it: its start tags in source order; where the end tag of its body starts, when the parser took one as the body's end (`undefined` for a page without, for a frameset, and for a body no `<body>` tag opened, on which the pinned parser records no place); and whether a start tag put in right before that end, or at the page's end, would take the rules of svg or MathML content, as it does where such an element other than an integration point is the current node, so that a script tag there would be an svg or MathML element, which loads nothing. */
-export type HtmlPageReading = {
+type HtmlPageReading = {
   startTags: HtmlStartTag[]
   bodyEndTagStart: number | undefined
   bodyEndInForeignContent: boolean

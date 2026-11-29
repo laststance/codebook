@@ -11,7 +11,7 @@ export type ReactScriptsStartScriptReadiness =
   | { form: 'absent' }
 
 /** What {@link parseReactScriptsStartScript} reads: the readiness form and, for an accepted script, its leading assignments. */
-export type ReactScriptsStartScriptReading = {
+type ReactScriptsStartScriptReading = {
   readiness: ReactScriptsStartScriptReadiness
   /** Leading `NAME=value` assignments of an accepted script; passed to the launcher as an environment object and never through a shell. */
   assignments: Record<string, string>

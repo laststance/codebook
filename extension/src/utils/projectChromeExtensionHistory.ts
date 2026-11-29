@@ -3,7 +3,7 @@ import type { ExtensionHistorySummary } from '../chromeExtensionHistoryTypes'
 import { EXTENSION_HISTORY_EMPTY_MESSAGE } from '../constants'
 
 /** What {@link projectChromeExtensionHistory} reads of an extension run's history. */
-export type ChromeExtensionHistoryProjectionInput = {
+type ChromeExtensionHistoryProjectionInput = {
   recorder: ChromeExtensionHistoryRecorder | undefined
   /** Why no history started, when none did. */
   unavailable: string | undefined
@@ -12,7 +12,7 @@ export type ChromeExtensionHistoryProjectionInput = {
 }
 
 /** The problem an extension run's history has, never a failure of the live run: a stable code, what is kept and what to do. */
-export type ChromeExtensionHistoryIssue = {
+type ChromeExtensionHistoryIssue = {
   code: 'HISTORY_UNAVAILABLE' | 'HISTORY_APPEND_FAILED' | 'HISTORY_SEAL_FAILED'
   message: string
   preserved: string
@@ -20,7 +20,7 @@ export type ChromeExtensionHistoryIssue = {
 }
 
 /** The `chromeExtension` fields an extension run's history adds to the run resource. `captureMissing` exists only once the history was sealed and read. */
-export type ChromeExtensionHistoryProjection = {
+type ChromeExtensionHistoryProjection = {
   history: 'recording' | 'unavailable' | 'failed' | 'sealed'
   historyUri?: string
   historyIssue?: ChromeExtensionHistoryIssue

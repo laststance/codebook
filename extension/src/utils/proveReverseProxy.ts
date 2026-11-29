@@ -31,7 +31,7 @@ export type ReverseProxyProofInput = {
 }
 
 /** The refusal reasons a proof request itself can end in. */
-export type ReverseProxyProofFailureReason = Extract<
+type ReverseProxyProofFailureReason = Extract<
   ReverseProxyRefusalReason,
   | 'proof-unreachable'
   | 'proof-wrong-server'
@@ -45,7 +45,7 @@ export type ReverseProxyProofFailureReason = Extract<
 >
 
 /** What {@link proveReverseProxy} answers. */
-export type ReverseProxyProofResult =
+type ReverseProxyProofResult =
   | {
       ok: true
       /** The `x-codebook-proof-pid` the answering process reported; the gate binds it to the process group Codebook started. */

@@ -70,7 +70,7 @@ export interface PlaybackPresentationTiming {
   presentMs: number
 }
 /** The next moment's frame, handed to {@link PlaybackDependencies.invalidate} when it is already read, so the pane shows it at once and never blanks. */
-export interface PlaybackFramePreview {
+interface PlaybackFramePreview {
   image: Buffer
   positionMs: number
 }

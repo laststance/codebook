@@ -67,7 +67,7 @@ export const LIBRARY_ANCHOR_FILE_NAME = 'codebook-anchor.js'
 const OBSERVATION_FILE_NAME = 'library-observation.jsonl'
 
 /** The folders and roots of one library run, all real paths except where noted. */
-export type LibraryPackageRoots = {
+type LibraryPackageRoots = {
   /** The Git repository root. */
   repositoryRoot: string
   /** The Example's package folder (`packageRoot` of the configuration), inside the repository. */

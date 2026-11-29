@@ -7,7 +7,7 @@ import {
 } from './parseReactScriptsStartScript'
 
 /** The web script state of an Expo app, in the shape of the react-scripts start script. */
-export type ExpoWebScriptReadiness = ReactScriptsStartScriptReadiness
+type ExpoWebScriptReadiness = ReactScriptsStartScriptReadiness
 
 /** What {@link parseExpoWebScript} reads: the readiness form and, for an accepted script, its assignments and declared port. */
 export type ExpoWebScriptReading = {

@@ -31,19 +31,18 @@ type ServerSaveService = Pick<
 >
 
 /** What the Save of a server run needs from the editor and the extension, so it is tested without the Study workspace. */
-export type NodeServerLearningSaveHost =
-  ProfileLearningSaveHost<ServerSaveService> & {
-    /** The server history store whose summary Save reads when the seal's own was unreadable. */
-    store: () =>
-      Pick<NodeHistoryStore<NodeServerHistoryTypes>, 'summarize'> | undefined
-    /** The material revision the store holds for a server history, from the summary projection the library lists; `undefined` while the history is not listed. */
-    materialRevision: (studyId: string) => number | undefined
-    /** How long Save waits for that summary read; {@link NODE_SERVER_HISTORY_SEAL_BOUND_MS} unless a test names its own. */
-    summaryReadBoundMs?: number
-  }
+type NodeServerLearningSaveHost = ProfileLearningSaveHost<ServerSaveService> & {
+  /** The server history store whose summary Save reads when the seal's own was unreadable. */
+  store: () =>
+    Pick<NodeHistoryStore<NodeServerHistoryTypes>, 'summarize'> | undefined
+  /** The material revision the store holds for a server history, from the summary projection the library lists; `undefined` while the history is not listed. */
+  materialRevision: (studyId: string) => number | undefined
+  /** How long Save waits for that summary read; {@link NODE_SERVER_HISTORY_SEAL_BOUND_MS} unless a test names its own. */
+  summaryReadBoundMs?: number
+}
 
 /** What the status item shows for a server run, and what a click does. */
-export type NodeServerLearningSaveItem = ProfileLearningSaveItem
+type NodeServerLearningSaveItem = ProfileLearningSaveItem
 
 /** What one read of the sealed summary answered: the summary (`undefined` when the store holds no such history), what the read threw, or that no store is attached to read. */
 type SummaryRead =

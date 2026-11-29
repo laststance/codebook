@@ -21,10 +21,10 @@ export function boundedPackageManagerText(text: string): string {
 }
 
 /** The package managers the library route can build with. */
-export type RepositoryPackageManagerName = 'pnpm' | 'npm'
+type RepositoryPackageManagerName = 'pnpm' | 'npm'
 
 /** The reasons {@link resolveRepositoryPackageManager} gives for a repository it cannot build with. */
-export type PackageManagerRefusalReason =
+type PackageManagerRefusalReason =
   | 'package-manager-unsupported'
   | 'package-manager-unknown'
   | 'package-manager-missing'
@@ -47,7 +47,7 @@ export type RepositoryPackageManagerResult =
     }
 
 /** What {@link resolveRepositoryPackageManager} looks with; each is the real one unless a test names its own. */
-export type PackageManagerLookupInputs = {
+type PackageManagerLookupInputs = {
   /** The text of the `PATH` the build will run with (the external Node's folder first). */
   pathText: string
   /** The system whose program names apply. */

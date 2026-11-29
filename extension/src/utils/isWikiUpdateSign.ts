@@ -10,7 +10,7 @@ const PUBLISHER_SCRIPT_NAME = 'publish-wiki.mjs'
 type Command = { words: string[]; operator: string }
 
 /** Something the editor reported while an update waited for the chat's first answer: a `file` document that was opened, by its path, or a command that started in a terminal, by its command line. */
-export type WikiUpdateSignCandidate =
+type WikiUpdateSignCandidate =
   { kind: 'document'; path: string } | { kind: 'command'; commandLine: string }
 
 /** The places an update's own steps name: the Wiki's output folder and the folder of the bundled Codebook skill. */

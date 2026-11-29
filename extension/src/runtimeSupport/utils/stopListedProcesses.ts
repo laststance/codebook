@@ -114,7 +114,7 @@ async function stillRunningAfter(
 }
 
 /** Which of the stopped processes lead a process group of their own, so one signal reaches their helpers too. */
-export type StopOptions = {
+type StopOptions = {
   /** Processes spawned `detached` (their id is their group id); on POSIX each gets its signal as `process.kill(-pid, …)` first, then as `process.kill(pid, …)` when no such group exists at the first SIGTERM. Once the SIGTERM reached the group, only the group is looked at and signalled: a gone group means the browser ended, and its id may name an unrelated process by then. */
   groupLeaders?: readonly number[]
 }

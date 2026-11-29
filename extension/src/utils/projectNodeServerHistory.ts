@@ -4,7 +4,7 @@ import type { NodeServerHistoryRecorder } from '../nodeServerHistoryRecorder'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
 
 /** What {@link projectNodeServerHistory} reads of a server or script run's history. */
-export type NodeServerHistoryProjectionInput = {
+type NodeServerHistoryProjectionInput = {
   studyId: string
   recorder: NodeServerHistoryRecorder | NodeScriptHistoryRecorder | undefined
   /** Why no history started, when none did. */
@@ -14,7 +14,7 @@ export type NodeServerHistoryProjectionInput = {
 }
 
 /** The problem a server run's history has, never a failure of the live run: a stable code, what is kept and what to do. */
-export type NodeServerHistoryIssue = {
+type NodeServerHistoryIssue = {
   code: 'HISTORY_UNAVAILABLE' | 'HISTORY_APPEND_FAILED' | 'HISTORY_SEAL_FAILED'
   message: string
   preserved: string
@@ -22,7 +22,7 @@ export type NodeServerHistoryIssue = {
 }
 
 /** The `nodeServer` fields a server run's history adds to the run resource. The verdicts exist only once the history was sealed and read. */
-export type NodeServerHistoryProjection = {
+type NodeServerHistoryProjection = {
   history: 'recording' | 'unavailable' | 'failed' | 'sealed'
   historyUri?: string
   historyIssue?: NodeServerHistoryIssue

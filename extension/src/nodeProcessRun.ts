@@ -91,7 +91,7 @@ export type NodeProcessRunDependencies = {
 }
 
 /** The lifecycle of a run: it lives, its stop was admitted, its stop completed. */
-export type NodeProcessLifecycle = 'live' | 'stopping' | 'stopped'
+type NodeProcessLifecycle = 'live' | 'stopping' | 'stopped'
 
 /** What the owner of a run hooks into the core: the parts of the run that are not about the process itself. */
 export type NodeProcessRunHooks = {
@@ -137,7 +137,7 @@ export type NodeProcessRunOptions = {
 }
 
 /** What a run's owner fixes when it creates the core. */
-export type NodeProcessRunInput = {
+type NodeProcessRunInput = {
   /** The opened repository's real root. */
   workspace: string
   /** The service's run id: named in the debug session and the orphan record. */
@@ -202,7 +202,7 @@ export type NodeProcessSnapshot = {
 }
 
 /** Which declared stops a run reached before its capture budget was spent, and whether it was spent. */
-export type NodeProcessCaptureAccounting = {
+type NodeProcessCaptureAccounting = {
   /** Zero-based indices of the declared stops captured, in hit order. */
   stopsReached: number[]
   /** True once a hit beyond the capture limit retired the owned breakpoints. */
@@ -210,7 +210,7 @@ export type NodeProcessCaptureAccounting = {
 }
 
 /** What a group id turned out to be when a signal after the leader's own exit was withheld ({@link NodeProcessRun.unsignalledGroup}). */
-export type UnsignalledGroupVerdict = Exclude<LaunchedGroupVerdict, 'launched'>
+type UnsignalledGroupVerdict = Exclude<LaunchedGroupVerdict, 'launched'>
 
 /** A stop's release that detaches the debugger before it signals (no kill-first), while its close is under way: whether it is a retry, and whether a late pause already asked to end the group. */
 type DetachRelease = { isRetry: boolean; killed: boolean }

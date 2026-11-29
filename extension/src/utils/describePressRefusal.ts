@@ -14,7 +14,7 @@ export type PressElementIdentity = {
 }
 
 /** What {@link describePressRefusal} words a refusal from. */
-export type PressRefusalInput = {
+type PressRefusalInput = {
   /** The 1-based number of the operation among the run's operations. */
   index: number
   title: string

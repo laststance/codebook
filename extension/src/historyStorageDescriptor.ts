@@ -41,7 +41,7 @@ export type HistorySummaryBase = {
 }
 
 /** The fields every saved learning material has, whatever its profile. */
-export type HistoryMaterialBase = {
+type HistoryMaterialBase = {
   studyId: string
   revision: number
   updatedAt: string

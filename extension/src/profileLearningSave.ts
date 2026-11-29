@@ -31,7 +31,7 @@ export type ProfileLearningSaveHost<Service extends ProfileSaveService> = Pick<
 }
 
 /** Where one run's Save stands, keyed by its study id. */
-export type ProfileSaveState =
+type ProfileSaveState =
   | { stage: 'saving' }
   | { stage: 'saved'; materialRevision: number }
   | { stage: 'partial'; materialRevision: number }

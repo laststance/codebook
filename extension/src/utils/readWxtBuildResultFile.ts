@@ -18,7 +18,7 @@ const resultSchema = z.discriminatedUnion('ok', [
 ])
 
 /** What the build script wrote to its result file. */
-export type WxtBuildResultFile = z.infer<typeof resultSchema>
+type WxtBuildResultFile = z.infer<typeof resultSchema>
 
 /**
  * Reads the JSON result file the WXT build script writes.

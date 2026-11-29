@@ -17,7 +17,7 @@ import { redactSecretText } from './redactSecretText'
 import { maskShapedLiterals, type ShapedLiteralsCarry } from './secretShapes'
 
 /** One channel's streaming redactor: feed chunks to `write`, call `end` once at the stream's end. */
-export type OutputRedactor = {
+type OutputRedactor = {
   /** Returns the redacted text that is safe to release now. */
   write(text: string): string
   /** Releases whatever is still held, a possible secret masked. */

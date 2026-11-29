@@ -24,7 +24,7 @@ export type PortListenerReading =
   | { kind: 'unknown'; reason: string }
 
 /** What {@link readPortListeners} reads with; each is the real one unless a test names its own. */
-export type PortListenerInputs = {
+type PortListenerInputs = {
   /** Names the listener tool; {@link listenerToolPath} unless a test names its own. */
   findTool?: () => Promise<ListenerTool | undefined>
   /** Runs the bounded query; {@link runBoundedQuery} unless a test names its own. */

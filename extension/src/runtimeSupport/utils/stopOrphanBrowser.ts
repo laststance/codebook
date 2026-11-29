@@ -8,7 +8,7 @@ import { stopListedProcesses, type ProcessStopper } from './stopListedProcesses'
 import { stopperGuardedByStart } from './stopperGuardedByStart'
 
 /** The running stop's listing and signals: the abandoned-profile sweep's, or the saved-session store's. */
-export type OrphanSweep = {
+type OrphanSweep = {
   stopper: ProcessStopper
   /** Lists the processes again, with their parents. */
   listAgain: () => Promise<ListedProcess[]>

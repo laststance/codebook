@@ -281,7 +281,7 @@ export function reactScriptsLibraryRedirectNotAppliedRefusal(
 }
 
 /** What a react-scripts process left behind when it ended on its own. */
-export type ReactScriptsExit = {
+type ReactScriptsExit = {
   exitCode: number | null
   signal: string | null
 }
@@ -312,7 +312,7 @@ export function reactScriptsExitedRefusal(exit: ReactScriptsExit): StudyError {
 }
 
 /** Where a busy-port refusal was found: the check before the start, or react-scripts' own exit. */
-export type ReactScriptsPortSource = 'pre-start-check' | 'react-scripts-exit'
+type ReactScriptsPortSource = 'pre-start-check' | 'react-scripts-exit'
 
 /**
  * Builds the `REACT_SCRIPTS_PORT_UNAVAILABLE` refusal of a port that is already in use.
@@ -503,7 +503,7 @@ export function reactScriptsAmbiguousSourceRefusal(file: string): StudyError {
 }
 
 /** The reasons of {@link reactScriptsServedScriptRefusal}. */
-export type ReactScriptsServedScriptReason =
+type ReactScriptsServedScriptReason =
   'script-off-origin' | 'too-many-scripts' | 'script-too-large'
 
 /**
@@ -608,7 +608,7 @@ const REACT_SCRIPTS_MAP_LIMITS = {
 } as const
 
 /** One limit of {@link REACT_SCRIPTS_MAP_LIMITS}. */
-export type ReactScriptsMapLimit = keyof typeof REACT_SCRIPTS_MAP_LIMITS
+type ReactScriptsMapLimit = keyof typeof REACT_SCRIPTS_MAP_LIMITS
 
 /**
  * Builds the `REACT_SCRIPTS_SEAL_FAILED` refusal of a served source map that exceeds a reading limit.
@@ -689,15 +689,14 @@ export function reactScriptsEnvFileRefusal(
 }
 
 /** The library-stop reasons the react-scripts seal raises before the browser opens, in the order the checks run. */
-export type ReactScriptsLibrarySealReason =
+type ReactScriptsLibrarySealReason =
   'library-build-stale' | 'library-not-in-build' | 'library-build-unmapped'
 
 /** Why the served map cannot tie a library stop to the checked-out file: it names the file without its text, or with other text. */
-export type ReactScriptsLibraryUnmappedCause =
-  'no-sources-content' | 'content-differs'
+type ReactScriptsLibraryUnmappedCause = 'no-sources-content' | 'content-differs'
 
 /** What a react-scripts library refusal names: the Example, the library and the repository-relative stop file. */
-export type ReactScriptsLibraryStopIdentity = Readonly<{
+type ReactScriptsLibraryStopIdentity = Readonly<{
   /** The Example's canonical repository-relative package root. */
   packageRoot: string
   /** The library's package name. */

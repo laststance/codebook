@@ -27,7 +27,7 @@ function firstForbiddenPathCharacterOf(value: string): string | undefined {
 }
 
 /** One refusal of `apiServer.proxyPaths`. */
-export interface ProxyPathIssue {
+interface ProxyPathIssue {
   /** The entry index, or `undefined` for a refusal about the whole list (its size). */
   readonly index: number | undefined
   /** The sentence, naming the entry as `apiServer.proxyPaths[i]` with its value. */
