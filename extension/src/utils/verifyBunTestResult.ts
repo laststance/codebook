@@ -79,6 +79,8 @@ const CLOSING_TAG = /<\/([A-Za-z][\w.:-]*)\s*>/y
 /** Bun's own line for a title pattern that matched no test, at the start of a line once color codes are removed (Bun 1.4.5: `error: regex "^invoice totals adds a late fee$" matched 0 tests. Searched 1 file (skipping 2 tests) [16.00ms]`). */
 const BUN_NO_MATCH_LINE =
   /^error: regex ".*" matched 0 tests\. Searched \d+ files? \(skipping \d+ tests?\)/m
+/** Bun's own line for an error thrown outside any test, at the start of a line once color codes are removed (Bun 1.4.5: `# Unhandled error between tests`). A describe callback that throws or rejects while Bun collects the tests prints it, and Bun then runs none of that describe block's tests; a file whose top-level code throws, or a preload that throws, prints it too, but Bun then writes no report (Bun 1.4.4 and 1.4.5). */
+const BUN_ERROR_BETWEEN_TESTS_LINE = /^# Unhandled error between tests$/m
 /** The color codes Bun writes around its words when it is told to print in color (`FORCE_COLOR`). */
 const COLOR_CODES = /\u001b\[[\d;]*m/g
 /** Refuses bytes that are not UTF-8, the encoding Bun writes its report in. */
@@ -99,7 +101,7 @@ const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
  * @param input.output - The run's captured stdout and stderr; Bun's own line for a pattern that matched no test is read from it.
  * @param input.limitBytes - Largest report read.
  * @returns The cited test's result: `failed` when its test case holds a `<failure>` or an `<error>` (an `afterEach` hook that throws fails the test it follows), otherwise `passed`.
- * @throws When the output holds Bun's line for a pattern that matched no test (also when Bun printed it beside a report), or the report is missing, larger than the limit or unreadable, names another file, shows a failed `beforeAll` or `afterAll` hook ({@link BUN_HOOK_CASE_NAME}), or shows zero, several or a different executed test.
+ * @throws When the output holds Bun's line for a pattern that matched no test (also when Bun printed it beside a report), or the report is missing, larger than the limit or unreadable, names another file, shows a failed `beforeAll` or `afterAll` hook ({@link BUN_HOOK_CASE_NAME}), or shows zero (with Bun's line for an error between tests, a describe callback that threw: {@link BUN_ERROR_BETWEEN_TESTS_LINE}), several or a different executed test.
  * @example
  * ```ts
  * await verifyBunTestResult({ reportFile: '/tmp/codebook-bun-report-x/bun-report.xml', workingFolder: '/repo/packages/billing', testFile: '/repo/packages/billing/test/invoice.test.ts', citedFile: 'packages/billing/test/invoice.test.ts', testTitles: ['invoice totals', 'adds tax to the subtotal'], output: ' 1 pass\n 1 filtered out\n 0 fail\n' }) // => 'passed'
@@ -124,9 +126,9 @@ export async function verifyBunTestResult(input: {
     limitBytes = BUN_TEST_REPORT_LIMIT_BYTES,
   } = input
   const noMatch = `The title pattern matched no test in ${citedFile}.`
+  const plainOutput = output.replace(COLOR_CODES, '')
   // Bun's own line is read before the report: Bun may end a run whose pattern matched nothing without writing one.
-  if (BUN_NO_MATCH_LINE.test(output.replace(COLOR_CODES, '')))
-    throw new Error(noMatch)
+  if (BUN_NO_MATCH_LINE.test(plainOutput)) throw new Error(noMatch)
   const size = await stat(reportFile).then(
     (entry) => entry.size,
     () => undefined,
@@ -150,7 +152,13 @@ export async function verifyBunTestResult(input: {
       `A beforeAll or afterAll hook failed or timed out while Bun ran ${citedFile}, so Bun reported an unnamed failure for it; Codebook cannot confirm the cited test's result.`,
     )
   const [ran, ...others] = report.executed
-  if (!ran) throw new Error(noMatch)
+  // The output is read only when no case ran: a test may print anything, so its text never changes the result of a test that ran.
+  if (!ran)
+    throw new Error(
+      BUN_ERROR_BETWEEN_TESTS_LINE.test(plainOutput)
+        ? `Bun reported an error between tests while it loaded ${citedFile} (a describe callback threw), so the cited test did not run.`
+        : noMatch,
+    )
   if (others.length > 0)
     throw new Error(
       `The title pattern matched ${report.executed.length} tests in ${citedFile}: ${listTitlePaths(report.executed)}; Codebook requires exactly the cited test.`,

@@ -494,6 +494,230 @@ error: regex "^invoice totals adds a late fee$" matched 0 tests. Searched 1 file
   }
 })
 
+// protects=a describe callback that threw while Bun collected the tests, whose tests Bun then left out of the report, fails the run with the between-tests sentence, also when Bun printed in color and when the describe block was nested; fails_when=such a run reads as a title pattern that matched no test, which sends the learner to the titles; no_claim=a throw at the file's top level or in a preload, after which Bun writes no report (that run keeps the no-report sentence)
+test('a describe callback that threw while Bun collected the tests fails the run as an error between tests', async () => {
+  // Arrange
+  const describeThrew =
+    await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="0" failures="0" skipped="1" time="0.019968">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="0" failures="0" skipped="1" time="0.002442" hostname="host.invalid">
+    <testsuite name="receipts" file="test/invoice.test.ts" line="9" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+      <testcase name="prints the paid total" classname="receipts" time="0" file="test/invoice.test.ts" line="10" assertions="0">
+        <skipped />
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  const nestedDescribeThrew =
+    await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="0" failures="0" skipped="1" time="0.017703">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="0" failures="0" skipped="1" time="0.000717" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="1" assertions="0" failures="0" skipped="1" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0" file="test/invoice.test.ts" line="4" assertions="0">
+        <skipped />
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act / Assert
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: describeThrew.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['invoice totals', 'adds tax to the subtotal'],
+        output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+1 | import { describe, expect, test } from 'bun:test'
+2 |
+3 | describe('invoice totals', () => {
+4 |   const rates = JSON.parse('{ "tax": ')
+                         ^
+SyntaxError: JSON Parse error: Unexpected EOF
+      at <anonymous> (/repo/packages/billing/test/invoice.test.ts:4:22)
+-------------------------------
+
+
+ 0 pass
+ 1 filtered out
+ 0 fail
+ 1 error
+Ran 0 tests across 1 file. [19.00ms]
+`,
+      }),
+      {
+        message:
+          'Bun reported an error between tests while it loaded packages/billing/test/invoice.test.ts (a describe callback threw), so the cited test did not run.',
+      },
+    )
+    // The same run with FORCE_COLOR=1, whose color codes Bun writes inside the line.
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: describeThrew.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['invoice totals', 'adds tax to the subtotal'],
+        output:
+          "\u001b[0m\u001b[1mbun test \u001b[0m\u001b[2mv1.4.5 (a7733435c)\u001b[0m\n\u001b[0m\ntest/invoice.test.ts:\n\u001b[0m\n\u001b[1m\u001b[2m#\u001b[0m \u001b[31m\u001b[1mUnhandled error\u001b[0m\u001b[2m between tests\u001b[0m\n\u001b[2m-------------------------------\u001b[0m\n\u001b[0m\u001b[1m1 |\u001b[0m \u001b[0m\u001b[35mimport\u001b[0m { describe, expect, test } \u001b[0m\u001b[35mfrom\u001b[0m \u001b[0m\u001b[32m'bun:test'\u001b[0m\n\u001b[0m\u001b[1m2 |\u001b[0m\n\u001b[0m\u001b[1m3 |\u001b[0m describe(\u001b[0m\u001b[32m'invoice totals'\u001b[0m, () => {\n\u001b[0m\u001b[1m4 |\u001b[0m   \u001b[0m\u001b[35mconst\u001b[0m rates = JSON\u001b[0m\u001b[3m\u001b[1m.parse\u001b[0m(\u001b[0m\u001b[32m'{ \"tax\": '\u001b[0m)\n                         \u001b[31m\u001b[1m^\u001b[0m\n\u001b[0m\u001b[31mSyntaxError\u001b[0m\u001b[2m:\u001b[0m \u001b[1mJSON Parse error: Unexpected EOF\u001b[0m\n\u001b[0m      \u001b[2mat \u001b[0m\u001b[0m\u001b[2m<anonymous>\u001b[0m\u001b[2m (\u001b[0m\u001b[0m\u001b[36m\u001b[2m/repo/packages/billing/\u001b[0m\u001b[36mtest/invoice.test.ts\u001b[0m\u001b[2m:\u001b[0m\u001b[33m4\u001b[0m\u001b[2m:\u001b[33m22\u001b[0m\u001b[2m)\u001b[0m\n\u001b[0m\u001b[2m-------------------------------\u001b[0m\n\n\n 0 pass\u001b[0m\n \u001b[0m\u001b[2m1 filtered out\u001b[0m\n\u001b[0m\u001b[2m 0 fail\u001b[0m\n \u001b[0m\u001b[31m1 error\u001b[0m\nRan 0 tests across 1 file. \u001b[0m\u001b[2m[\u001b[1m17.00ms\u001b[0m\u001b[2m]\u001b[0m\n",
+      }),
+      {
+        message:
+          'Bun reported an error between tests while it loaded packages/billing/test/invoice.test.ts (a describe callback threw), so the cited test did not run.',
+      },
+    )
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: nestedDescribeThrew.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: [
+          'invoice totals',
+          'with a discount',
+          'subtracts the discount before tax',
+        ],
+        output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+3 | describe('invoice totals', () => {
+4 |   test('adds tax to the subtotal', () => {
+5 |     expect(100 + 10).toBe(110)
+6 |   })
+7 |   describe('with a discount', () => {
+8 |     const discounts = JSON.parse('{ "rate": ')
+                               ^
+SyntaxError: JSON Parse error: Unexpected EOF
+      at <anonymous> (/repo/packages/billing/test/invoice.test.ts:8:28)
+-------------------------------
+
+
+ 0 pass
+ 1 filtered out
+ 0 fail
+ 1 error
+Ran 0 tests across 1 file. [17.00ms]
+`,
+      }),
+      {
+        message:
+          'Bun reported an error between tests while it loaded packages/billing/test/invoice.test.ts (a describe callback threw), so the cited test did not run.',
+      },
+    )
+  } finally {
+    await removeTestFolder(describeThrew.directory)
+    await removeTestFolder(nestedDescribeThrew.directory)
+  }
+})
+
+// protects=a real zero-match run, whose report lists every test as skipped and whose output holds Bun's zero-match line but no error between tests, keeps the zero-match sentence; fails_when=the between-tests sentence replaces it although Bun printed no such error; no_claim=the report alone without Bun's zero-match line, which the test.todo test covers
+test('a title pattern that matched nothing keeps the zero-match sentence when Bun printed no error between tests', async () => {
+  // Arrange
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="0" failures="0" skipped="2" time="0.017056">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="2" assertions="0" failures="0" skipped="2" time="0.0007" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="2" assertions="0" failures="0" skipped="2" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0" file="test/invoice.test.ts" line="4" assertions="0">
+        <skipped />
+      </testcase>
+      <testcase name="rounds cents to two places" classname="invoice totals" time="0" file="test/invoice.test.ts" line="7" assertions="0">
+        <skipped />
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act / Assert
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: report.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['invoice totals', 'adds a late fee'],
+        output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+
+error: regex "^invoice totals adds a late fee$" matched 0 tests. Searched 1 file (skipping 2 tests) [17.00ms]
+`,
+      }),
+      {
+        message:
+          'The title pattern matched no test in packages/billing/test/invoice.test.ts.',
+      },
+    )
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=a run whose cited test executed and passed reads passed although its output holds Bun's between-tests line for another describe block, as the line is read only when no case ran; fails_when=a line in the output refuses or changes a test that ran, which any test can print; no_claim=the run's exit code 1, which the caller judges
+test('a cited test that passed still reads passed when Bun printed an error between tests for another describe block', async () => {
+  // Arrange
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.017912">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.001011" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0.000287" file="test/invoice.test.ts" line="4" assertions="1" />
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act
+    const result = await verifyBunTestResult({
+      reportFile: report.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: ['invoice totals', 'adds tax to the subtotal'],
+      output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+4 |   test('adds tax to the subtotal', () => {
+5 |     expect(100 + 10).toBe(110)
+6 |   })
+7 | })
+8 | describe('receipts', () => {
+9 |   const template = JSON.parse('{ "footer": ')
+                            ^
+SyntaxError: JSON Parse error: Unexpected EOF
+      at <anonymous> (/repo/packages/billing/test/invoice.test.ts:9:25)
+-------------------------------
+
+(pass) invoice totals > adds tax to the subtotal [0.29ms]
+
+ 1 pass
+ 0 fail
+ 1 error
+ 1 expect() calls
+Ran 1 test across 1 file. [17.00ms]
+`,
+    })
+
+    // Assert
+    assert.equal(result, 'passed')
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
 // protects=a title pattern that matched two tests whose titles join alike fails the run and lists both title paths; fails_when=the first matched test is taken as the cited one, so a capture of either test could be claimed; no_claim=which of the two tests reached a declared stop
 test('a title pattern that matched two tests whose titles join alike fails the run and names both', async () => {
   // Arrange
