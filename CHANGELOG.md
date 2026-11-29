@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.150.0] - 2026-11-29 (development candidate)
+
+Cycle 0154 ([Issue #386](https://github.com/laststance/codebook/issues/386)), a development-flow cycle: the test suite and the delivery gate run faster. Its load tests and reviews found defects in the check that keeps a typed password out of recorded frames, and this version fixes them. **Frames that could show a typed password are withheld in more cases, and a form that keeps a hidden twin of its password input no longer fails the run.**
+
+### Fixed
+
+- **A password that the page shows in a text control inside an open shadow root or a same-origin frame is seen before the paint that shows it.** Before every paint Codebook reads the password control and every other text control of the page, also inside open shadow roots and frames of the same origin, however the page made them.
+- **The first images that show the value are withheld also when the check that finds it comes late.** For a text control the withheld time starts at Codebook's previous check, and for text or an attribute at its last full check that found the page safe, so a busy page or an image that arrives late no longer lets them through.
+- **Text that holds the value off the screen is read before every paint,** so text that a style change brings on screen is seen at the paint that shows it. A full check also runs when Codebook first meets a shadow root, a frame's document or a value of the password control.
+- **The text of an open shadow root is read as a document's is:** its own text with no element around it counts as a copy of the value, a value split across neighbouring nodes on one line is found, runs of white space count as the page draws them (as one space, unless a style keeps them), a space that begins one of the root's own texts is read both as shown and as not shown, because the line before it decides, and text that is not on screen no longer fails the run.
+- **A text control that the page keeps off the screen may hold the value,** also in its `value` attribute (the hidden twin of a show-password toggle): the run goes on instead of failing with `SECRET_BECAME_VISIBLE`, and the control is read again before every paint.
+- **A check of the page that ends with an error of the page fails the run with `SECRET_BECAME_VISIBLE`,** because Codebook cannot vouch for that time.
+- **Canvas text is checked in every document a same-origin frame shows, also one the frame loads later.**
+
 ## [0.2.149.0] - 2026-11-28 (development candidate)
 
 Cycle 0153 ([Issue #383](https://github.com/laststance/codebook/issues/383)), a bug-fix cycle. **A server run tells the request's stops from your own pauses more reliably, and never sends its request while you hold a pause.**

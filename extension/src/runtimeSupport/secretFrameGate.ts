@@ -1,6 +1,7 @@
 /**
  * Stated limits of the in-page observer (what it cannot verify, so a green gate does not claim it):
- * - Canvas text is checked only through `fillText` and `strokeText` (2D and offscreen contexts, in every same-origin realm reached by the observer); WebGL, `drawImage` of pre-rendered images and a draw made in a frame before the observer first reaches it are not checked.
+ * - Canvas text is checked only through `fillText` and `strokeText` (2D and offscreen contexts, in every same-origin realm reached by the observer); WebGL, `drawImage` of pre-rendered images, a draw made in a frame before the observer first reaches it and a draw in a realm that keeps those methods from being replaced (a frozen prototype) are not checked.
+ * - A value that a script shows, in a text control or by a style change, and removes again within a single paint is not seen: the controls and, while text holds the value off the screen, the rendered text are read once before each paint.
  * - Attributes are checked (CSS `attr()` content, `title` tooltips), but CSS `content` with a literal string in a stylesheet the page builds is not.
  * - Closed shadow roots have no readable content. A frame from another origin has none either: while one is drawn after a secret was sent, images are withheld as `drop-cross-origin-frame` (a gap, never a failure); one that navigates to another origin is noticed at the next check, and its start is dated to the last full check that saw none.
  *
@@ -102,7 +103,7 @@ export type SecretFrameGateOptions = {
 /**
  * Runs inside the page: watches one password control and keeps a record of the times it was not safe to draw.
  * Injected as source text by {@link SecretFrameGate.arm}; it must stay self-contained.
- * The page is unsafe while the armed element is connected but no longer a `password` control (whatever its selector matches now: the selector only serves to notice a replacement), while any other non-password control holds its last value (a replacement that shows it), while that value appears in the page's rendered text or in element attributes more often than when the value arrived, and after any canvas text call that holds it (text the page already showed, such as a "Forgot password?" label, is no copy). A control removed from the page, as a sign-in form that unmounts after its submit, or replaced by another password control shows nothing and stays safe.
+ * The page is unsafe while the armed element is connected but no longer a `password` control (whatever its selector matches now: the selector only serves to notice a replacement), while any other non-password control that is drawn on screen holds its last value (a replacement that shows it; a hidden twin of the control shows nothing), while that value appears in the page's rendered text or in element attributes more often than when the value arrived, and after any canvas text call that holds it (text the page already showed, such as a "Forgot password?" label, is no copy). A check that an error of the page ends early vouches for nothing: the time since the last full check that saw the page safe is unsafe (`observer-unanswered`). A control removed from the page, as a sign-in form that unmounts after its submit, or replaced by another password control shows nothing and stays safe.
  * @param selector - The control's selector, or `null` in a document that replaced the one the learner typed in: there is no password control to watch, the value was never page text there (its baseline is zero), and only copies in rendered text and in plain controls are checked.
  * @param globalName - The page global the record is kept under.
  * @param copyMinChars - The shortest value checked for a copy into visible text.
@@ -111,6 +112,8 @@ export type SecretFrameGateOptions = {
  * @param intervalsMax - How many intervals of each kind a report holds ({@link SECRET_FRAME_OBSERVER_INTERVALS_MAX}); the cross-origin record merges its oldest instead of dropping them.
  * @returns `{ ok: true }` once watching, or the reason the control is not a password control now.
  */
+// Coverage: this function never runs in Node. Its source text is sent to the page and runs there, so Node's coverage reads every line as missed. Its tests run it in a real headless Chrome (secretFrameGate.test.ts), and each protection has a test that fails when it is switched off in the compiled text.
+/* c8 ignore start */
 function installSecretFrameObserver(
   selector: string | null,
   globalName: string,
@@ -140,7 +143,16 @@ function installSecretFrameObserver(
     open: number | null
     unsafe: [number, number][]
     reason?: SecretFrameFailureReason
-  } = { open: null, unsafe: [] }
+    /** When a full check last saw the page safe; the observer's start before any. */
+    clearSinceMs: number
+    /** When a check of either kind last saw nothing unsafe among what the check before each paint reads; the observer's start before any. */
+    paintClearSinceMs: number
+  } = {
+    open: null,
+    unsafe: [],
+    clearSinceMs: Date.now(),
+    paintClearSinceMs: Date.now(),
+  }
   // The last non-empty value the control held: a page that clears the control after copying it must not end the checks.
   let lastValue = ''
   // How often each value already appeared in the rendered text when it arrived: page text, not a copy.
@@ -150,8 +162,12 @@ function installSecretFrameObserver(
   const observedRoots = new WeakSet<object>()
   // Set once any canvas of any reachable realm was asked to draw a watched value: pixels already drawn cannot be read back, so the page stays unsafe for the rest of the run.
   let drewValueOnCanvas = false
-  // The realms this observer already registered with, so a realm is visited once per observer.
-  const wrappedRealms = new WeakSet<object>()
+  // The documents whose realm this observer already registered with, so a realm is visited once per observer. A frame that loads another document has a new realm behind the same window object, so the document is the key.
+  const wrappedDocuments = new WeakSet<object>()
+  // Set while a full check is owed: a walk of the roots met one no check has read yet (a shadow root attached since, a document a frame loaded), or the armed control holds a value no check has read yet. The next check reads the text as well, because the root may show text, and the page may hold the value, with no mutation this observer was told of. It stays set until a full check has come to its end.
+  let fullCheckOwed = false
+  // Whether some root held a watched value in text that was not rendered at the last full check. Such text comes on screen with no mutation (a style rule that goes, a pseudo-class, an animation), so while it is there every check before a paint is a full one.
+  let unrenderedCopyHeld = false
   // Shared by every observer of a realm: a drawing method is wrapped once, and each observer joins the wrapper's listeners (a second arm or a re-arm wraps nothing again).
   const listenersKey = Symbol.for('codebook.secretFrameCanvasListeners')
   // A canvas drawing method once wrapped: it carries the listeners of every observer of its realm.
@@ -173,6 +189,7 @@ function installSecretFrameObserver(
   const observeRoot = (root: ParentNode): void => {
     if (observedRoots.has(root)) return
     observedRoots.add(root)
+    fullCheckOwed = true
     new MutationObserver(() => check()).observe(root, {
       attributes: true,
       childList: true,
@@ -190,43 +207,199 @@ function installSecretFrameObserver(
       return null
     }
   }
-  // The roots one element opens: its open shadow root, and the document of a same-origin embedded frame.
-  const rootsInside = (element: Element): ParentNode[] => {
-    const inner: ParentNode[] = element.shadowRoot ? [element.shadowRoot] : []
-    const embedded = element.matches(embeddedDocumentSelector)
-      ? embeddedDocument(element)
-      : null
-    if (embedded) inner.push(embedded)
+  // The roots one root opens: the open shadow roots of its elements, and the documents its same-origin embedded frames show now.
+  const rootsInside = (root: ParentNode): ParentNode[] => {
+    const inner: ParentNode[] = []
+    // No selector matches a shadow host, so every element is asked. This walk runs before every paint: about 0.25 ms on a page of 2,000 elements, 1.2 ms at 10,000 and 7 ms at 50,000 on the development Mac (Cycle 0154).
+    const elements = root.querySelectorAll('*')
+    for (let index = 0; index < elements.length; index += 1) {
+      const shadowRoot = elements[index]?.shadowRoot
+      if (shadowRoot) inner.push(shadowRoot)
+    }
+    for (const element of Array.from(
+      root.querySelectorAll(embeddedDocumentSelector),
+    )) {
+      const embedded = embeddedDocument(element)
+      if (embedded) inner.push(embedded)
+    }
     return inner
   }
+  // Walks the page as it is now, so a root no longer in it is never read and a new one is met at once, however the page made it (a kept reference to `attachShadow`, a frame's own navigation).
   const visibleRoots = (): ParentNode[] => {
     const roots: ParentNode[] = []
     const visit = (root: ParentNode): void => {
       roots.push(root)
-      // A frame document has its own canvas prototypes: wrap them as soon as the frame is reachable.
-      if ((root as Node).nodeType === 9)
-        wrapCanvasRealm((root as Document).defaultView)
+      // A frame document has its own prototypes: wrap them as soon as the frame is reachable.
+      if ((root as Node).nodeType === 9) wrapRealmOf(root as Document)
       // Mutations in a shadow root or a frame document are not seen by the observer on the page's document.
       observeRoot(root)
-      for (const element of Array.from(root.querySelectorAll('*')))
-        for (const inner of rootsInside(element)) visit(inner)
+      for (const inner of rootsInside(root)) visit(inner)
     }
     visit(document)
     return roots
   }
   const countIn = (text: string, value: string): number =>
     text.split(value).length - 1
-  // `innerText` is the rendered text (script, style and hidden elements are left out); a shadow root has none of its own, so its children's are read.
-  const occurrencesInRoot = (root: ParentNode, value: string): number => {
-    if ((root as Node).nodeType === 9)
-      return countIn((root as Document).body?.innerText ?? '', value)
-    return Array.from(root.children).reduce(
-      (total, child) =>
-        total + countIn((child as HTMLElement).innerText ?? '', value),
-      0,
+  // Whether a text node has a box: one under `display: none` has none.
+  const textHasBox = (text: Text): boolean => {
+    const range = text.ownerDocument.createRange()
+    range.selectNodeContents(text)
+    return range.getClientRects().length > 0
+  }
+  // The rendered text of one element child of a shadow root, as it joins its neighbours'. A child with no box shows nothing (its own `innerText` would answer its whole text content); `display: contents` gives a child's children their boxes. A child laid out in the line is joined as it is; a block starts and ends a line, and a `br` breaks one.
+  const renderedTextOfChild = (child: Element, view: Window): string => {
+    const display = view.getComputedStyle(child).display
+    // A `br` breaks the line unless a style takes it out of the layout.
+    if (child.tagName === 'BR') return display === 'none' ? '' : '\n'
+    if (display !== 'contents' && child.getClientRects().length === 0) return ''
+    const rendered = (child as HTMLElement).innerText ?? ''
+    return display.startsWith('inline') || display === 'contents'
+      ? rendered
+      : `\n${rendered}\n`
+  }
+  // Whether a `white-space` value shows runs of white space as they are written.
+  const keepsWhiteSpaceRuns = (whiteSpace: string): boolean =>
+    ['pre', 'pre-wrap', 'break-spaces'].includes(whiteSpace)
+  // A text node's text as its element's `white-space` shows it, which is what `innerText` answers for an element: a run of white space is one space, unless the value keeps runs (`pre`, `pre-wrap`, `break-spaces`); `pre-line` keeps the line breaks.
+  const shownText = (data: string, whiteSpace: string): string => {
+    if (keepsWhiteSpaceRuns(whiteSpace)) return data
+    return data.replace(
+      whiteSpace === 'pre-line' ? /[ \t\f]+/g : /[ \t\n\r\f]+/g,
+      ' ',
     )
   }
-  // Attributes are drawn by CSS `attr()` generated content and by `title` tooltips. Left out: hidden inputs (never drawn), the armed control's own `value` attribute and the `value` attribute of any password input (React syncs a controlled input's attribute, and a password input never draws it).
+  // One own text of a shadow root as the host shows it, or nothing while it has no box or the host's `visibility` hides it.
+  const shownOwnText = (own: Text, hostStyle: CSSStyleDeclaration): string =>
+    hostStyle.visibility === 'visible' && textHasBox(own)
+      ? shownText(own.data, hostStyle.whiteSpace)
+      : ''
+  // The rendered text of a shadow root, which has no `innerText` of its own, as the pieces between its cuts. Its children's text is taken in order, so a value split across neighbouring nodes is found as in a document; a text node that is the root's own counts while it has a box and the host's `visibility` does not hide it, with its white space as the host shows it.
+  // A cut is a space that begins an own text where the host collapses runs. Whether that space shows depends on how the browser lays out the line before it, which cannot be told from here (measured in Chrome with a document's `innerText`: nothing after `alpha ` in a neighbouring text or element, a space after hidden text, after a kept or non-breaking space and after an element with a box of its own). The text is cut there and read both ways ({@link occurrencesInRoot}).
+  const renderedSegmentsOfShadowRoot = (root: ShadowRoot): string[] => {
+    const view = root.ownerDocument.defaultView
+    if (view === null) return ['']
+    const hostStyle = view.getComputedStyle(root.host)
+    const hostCollapsesRuns = !keepsWhiteSpaceRuns(hostStyle.whiteSpace)
+    const segments = ['']
+    for (const child of Array.from(root.childNodes)) {
+      if (child.nodeType === 1) {
+        segments[segments.length - 1] += renderedTextOfChild(
+          child as Element,
+          view,
+        )
+        continue
+      }
+      if (child.nodeType !== 3) continue
+      const shown = shownOwnText(child as Text, hostStyle)
+      if (hostCollapsesRuns && shown.startsWith(' '))
+        segments.push(shown.slice(1))
+      else segments[segments.length - 1] += shown
+    }
+    return segments
+  }
+  // A text as its characters that are no spaces, with how many spaces stand before each of them at least and at most (one more entry counts those after the last): a written space stands there for certain, a cut, written as U+0000, may be one more. (Page text that holds U+0000 itself reads as one more cut, which can only find more.)
+  const spacingOf = (
+    text: string,
+  ): { characters: string[]; least: number[]; most: number[] } => {
+    const characters: string[] = []
+    const least: number[] = []
+    const most: number[] = []
+    // The spaces met since the last character: written ones stand for certain, each cut may be one more.
+    let written = 0
+    let possible = 0
+    for (const character of text) {
+      if (character === ' ') {
+        written += 1
+        possible += 1
+      } else if (character === '\u0000') possible += 1
+      else {
+        characters.push(character)
+        least.push(written)
+        most.push(possible)
+        written = 0
+        possible = 0
+      }
+    }
+    // The spaces after the last character.
+    least.push(written)
+    most.push(possible)
+    return { characters, least, most }
+  }
+  const countAt = (counts: number[], index: number): number =>
+    counts[index] ?? 0
+  // Whether a value may be drawn in a text from one of its characters on: the value's characters follow each other, with as many spaces between two of them as the text can have there, and at least as many as the value has at its two ends.
+  const isDrawnFrom = (
+    page: ReturnType<typeof spacingOf>,
+    wanted: ReturnType<typeof spacingOf>,
+    start: number,
+  ): boolean => {
+    const length = wanted.characters.length
+    if (
+      countAt(wanted.least, 0) > countAt(page.most, start) ||
+      countAt(wanted.least, length) > countAt(page.most, start + length)
+    )
+      return false
+    for (let offset = 0; offset < length; offset += 1) {
+      if (page.characters[start + offset] !== wanted.characters[offset])
+        return false
+      // The spaces before the value's first character were asked above.
+      if (offset === 0) continue
+      const spaces = countAt(wanted.least, offset)
+      if (
+        spaces < countAt(page.least, start + offset) ||
+        spaces > countAt(page.most, start + offset)
+      )
+        return false
+    }
+    return true
+  }
+  // How often a value may be drawn in a shadow root's text whose cuts are written as U+0000, with each cut read on its own as a space or as nothing. One walk over the text and, from each place a match can begin, one over the value: no pattern that could try the cuts in every combination.
+  const countAcrossCuts = (text: string, value: string): number => {
+    const page = spacingOf(text)
+    const wanted = spacingOf(value)
+    const length = wanted.characters.length
+    // A value of spaces only has no character to look for.
+    if (length === 0) return 0
+    let count = 0
+    for (let start = 0; start + length <= page.characters.length; start += 1) {
+      if (!isDrawnFrom(page, wanted, start)) continue
+      count += 1
+      // The next match begins after this one, as in a count of a plain text.
+      start += length - 1
+    }
+    return count
+  }
+  // How often a root draws a value. A document's `innerText` is its rendered text (script, style and hidden elements are left out). A shadow root's text is read both ways at each of its cuts: `least` counts what is drawn however the browser laid out each line, `most` what is drawn in some reading (every cut a space, every cut nothing, or each cut on its own).
+  const occurrencesInRoot = (
+    root: ParentNode,
+    value: string,
+  ): { least: number; most: number } => {
+    if ((root as Node).nodeType === 9) {
+      const drawn = countIn((root as Document).body?.innerText ?? '', value)
+      return { least: drawn, most: drawn }
+    }
+    const segments = renderedSegmentsOfShadowRoot(root as ShadowRoot)
+    const least = segments.reduce(
+      (total, segment) => total + countIn(segment, value),
+      0,
+    )
+    // Text without a cut has one reading.
+    if (segments.length === 1) return { least, most: least }
+    return {
+      least,
+      most: Math.max(
+        countIn(segments.join(' '), value),
+        countIn(segments.join(''), value),
+        countAcrossCuts(segments.join('\u0000'), value),
+      ),
+    }
+  }
+  // The text a root holds, rendered or not: a document's body, or everything inside a shadow root.
+  const heldTextOf = (root: ParentNode): string =>
+    ((root as Node).nodeType === 9
+      ? (root as Document).body?.textContent
+      : (root as Node).textContent) ?? ''
+  // Attributes are drawn by CSS `attr()` generated content and by `title` tooltips. Left out: hidden inputs (never drawn), the armed control's own `value` attribute, the `value` attribute of any password input (React syncs a controlled input's attribute, and a password input never draws it) and the `value` attribute of an input that is not drawn on screen (the hidden twin of a show-password toggle; once it is drawn, the check of the controls reads what it shows).
   const isHiddenInput = (element: Element): boolean =>
     element.tagName === 'INPUT' &&
     (element as HTMLInputElement).type === 'hidden'
@@ -236,16 +409,21 @@ function installSecretFrameObserver(
   ): boolean =>
     attributeName === 'value' &&
     element.tagName === 'INPUT' &&
-    (element === node || (element as HTMLInputElement).type === 'password')
+    (element === node ||
+      (element as HTMLInputElement).type === 'password' ||
+      !isDrawn(element))
   const attributeOccurrencesInElement = (
     element: Element,
     value: string,
   ): number => {
     if (isHiddenInput(element)) return 0
     let total = 0
-    for (const attribute of Array.from(element.attributes))
-      if (!isUndrawnValueAttribute(element, attribute.name))
-        total += countIn(attribute.value, value)
+    for (const attribute of Array.from(element.attributes)) {
+      // Only an attribute that holds the value is asked whether it is drawn.
+      const held = countIn(attribute.value, value)
+      if (held > 0 && !isUndrawnValueAttribute(element, attribute.name))
+        total += held
+    }
     return total
   }
   const attributeOccurrencesInRoot = (
@@ -256,27 +434,41 @@ function installSecretFrameObserver(
       (total, element) => total + attributeOccurrencesInElement(element, value),
       0,
     )
-  const occurrencesOf = (value: string): number =>
-    visibleRoots().reduce(
-      (total, root) =>
-        total +
-        occurrencesInRoot(root, value) +
-        attributeOccurrencesInRoot(root, value),
-      0,
-    )
+  // One read of every root for one value: how often it is drawn (rendered text and attributes) at least and at most ({@link occurrencesInRoot}), and whether a root holds it in text that is not rendered now.
+  const readTextFor = (
+    value: string,
+  ): { least: number; most: number; heldUnrendered: boolean } => {
+    let least = 0
+    let most = 0
+    let heldUnrendered = false
+    for (const root of visibleRoots()) {
+      const rendered = occurrencesInRoot(root, value)
+      const held = heldTextOf(root)
+      // Text off the screen is matched as it is written and as it would show with its runs of white space collapsed: which of the two a later style gives it is not known yet.
+      if (
+        Math.max(
+          countIn(held, value),
+          countIn(shownText(held, 'normal'), value),
+        ) > rendered.least
+      )
+        heldUnrendered = true
+      const inAttributes = attributeOccurrencesInRoot(root, value)
+      least += rendered.least + inAttributes
+      most += rendered.most + inAttributes
+    }
+    return { least, most, heldUnrendered }
+  }
   // The value the learner will type is counted before anything is typed; in a replacing document the value was never page text, so any occurrence is a copy.
   const recordTypedBaseline = (): void => {
     if (typedValue === undefined) return
-    baselines.set(typedValue, selector === null ? 0 : occurrencesOf(typedValue))
-  }
-  const copiedToText = (value: string): boolean => {
-    const occurrences = occurrencesOf(value)
-    const baseline = baselines.get(value)
-    if (baseline === undefined) {
-      baselines.set(value, occurrences)
-      return false
+    if (selector === null) {
+      baselines.set(typedValue, 0)
+      return
     }
-    return occurrences > baseline
+    const read = readTextFor(typedValue)
+    // Only what the page certainly draws is page text; what it may draw counts as a copy at the next full check.
+    baselines.set(typedValue, read.least)
+    unrenderedCopyHeld = read.heldUnrendered
   }
   // A control other than the armed one shows the value when it holds it whole (a longer value that contains a long secret counts, a short one must match exactly).
   const holdsValue = (held: string, value: string): boolean =>
@@ -340,9 +532,10 @@ function installSecretFrameObserver(
       // A realm that refuses the wrap (frozen prototype) is a stated limit of this gate.
     }
   }
-  const wrapCanvasRealm = (realm: Window | null): void => {
-    if (realm === null || wrappedRealms.has(realm)) return
-    wrappedRealms.add(realm)
+  const wrapRealmOf = (shown: Document): void => {
+    const realm = shown.defaultView
+    if (realm === null || wrappedDocuments.has(shown)) return
+    wrappedDocuments.add(shown)
     wrapCanvasPrototypes(realm)
   }
   // A plain control draws its value as text: a textarea, or an input that is neither a password nor hidden.
@@ -350,17 +543,28 @@ function installSecretFrameObserver(
     element.tagName === 'TEXTAREA' ||
     (element.tagName === 'INPUT' &&
       !['password', 'hidden'].includes((element as HTMLInputElement).type))
-  const plainControlHolds = (value: string, roots: ParentNode[]): boolean =>
+  // Whether a plain control of these roots other than the armed one holds one of the values and is drawn on screen; each root's controls are read once. A control the page keeps off the screen (the hidden twin of a show-password toggle) shows nothing; it is read again before every paint.
+  const plainControlHoldsAny = (
+    values: string[],
+    roots: ParentNode[],
+  ): boolean =>
+    values.length > 0 &&
     roots.some((root) =>
       Array.from(root.querySelectorAll('input, textarea')).some(
         (element) =>
           element !== node &&
           drawsValue(element) &&
-          holdsValue((element as HTMLInputElement).value, value),
+          values.some((value) =>
+            holdsValue((element as HTMLInputElement).value, value),
+          ) &&
+          isDrawn(element),
       ),
     )
   const rememberValue = (control: HTMLInputElement): void => {
-    if (control.value !== '') lastValue = control.value
+    if (control.value === '' || control.value === lastValue) return
+    lastValue = control.value
+    // The value has no baseline yet, and the page may already hold it in text that is off the screen: the check that first reads it reads the text as well.
+    fullCheckOwed = true
   }
   // The armed element itself, whatever the selector matches now: the selector only serves to notice a replacement.
   const armedControlReason = (): SecretFrameFailureReason | undefined => {
@@ -370,34 +574,42 @@ function installSecretFrameObserver(
     rememberValue(node)
     return undefined
   }
+  // A full check's read of the text: every watched value is read once. It tells whether one is drawn more often than when it arrived, and keeps whether one is held in text that is not rendered.
   const textCopyReason = (
     watched: string[],
-  ): SecretFrameFailureReason | undefined =>
-    watched.some((value) => value.length >= copyMinChars && copiedToText(value))
-      ? 'value-copied-to-text'
-      : undefined
-  const watchedValueReason = (
-    watched: string[],
-    withText: boolean,
   ): SecretFrameFailureReason | undefined => {
-    // The per-paint check reads the page's own controls only; a full check also reads shadow roots and frames.
-    const roots = withText ? visibleRoots() : [document]
-    if (watched.some((value) => plainControlHolds(value, roots)))
-      return 'control-replaced'
-    return withText ? textCopyReason(watched) : undefined
+    let copied = false
+    let heldUnrendered = false
+    // The typed value and the control's last value are mostly the same one.
+    for (const value of new Set(watched)) {
+      if (value.length < copyMinChars) continue
+      const read = readTextFor(value)
+      if (read.heldUnrendered) heldUnrendered = true
+      // A value read for the first time: what the page certainly draws of it now is page text, not a copy. Where a space may or may not show, the reading that draws the value more often decides.
+      if (!baselines.has(value)) baselines.set(value, read.least)
+      if (read.most > (baselines.get(value) ?? 0)) copied = true
+    }
+    unrenderedCopyHeld = heldUnrendered
+    return copied ? 'value-copied-to-text' : undefined
   }
-  const unsafeReason = (
-    withText: boolean,
-  ): SecretFrameFailureReason | undefined => {
+  // What the check before each paint reads: the armed control, a value once drawn on a canvas, and the plain controls of every root the page has now. Only a full check reads rendered text and attributes as well ({@link textCopyReason}).
+  const paintReason = (): SecretFrameFailureReason | undefined => {
     const own = armedControlReason()
     if (own !== undefined) return own
     if (drewValueOnCanvas) return 'value-copied-to-text'
-    return watchedValueReason(watchedValues(), withText)
+    return plainControlHoldsAny(watchedValues(), visibleRoots())
+      ? 'control-replaced'
+      : undefined
   }
-  // An unsafe time opens once; the first reason the page became unsafe is kept.
-  const openUnsafe = (reason: SecretFrameFailureReason, now: number): void => {
-    if (state.open !== null) return
-    state.open = now
+  // An unsafe time starts when what is unsafe now was last seen safe; one already open only reaches further back. The first reason the page became unsafe is kept.
+  const openUnsafe = (
+    reason: SecretFrameFailureReason,
+    lastSeenSafeMs: number,
+  ): void => {
+    state.open =
+      state.open === null
+        ? lastSeenSafeMs
+        : Math.min(state.open, lastSeenSafeMs)
     state.reason ??= reason
   }
   const closeUnsafe = (now: number): void => {
@@ -477,26 +689,61 @@ function installSecretFrameObserver(
       crossOrigin.clearSinceMs = now
     }
   }
-  // `full` reads the rendered text as well; a check that skips it can open an unsafe time but never ends one.
-  const check = (full = true): void => {
-    const reason = unsafeReason(full)
+  // Reads the page and records what it shows. A full read takes the rendered text as well; a read that skips it can open an unsafe time but never ends one.
+  const readPage = (): void => {
+    // The armed control is read first: it may hold a value no check has read yet. The walk of the roots tells whether one is new.
+    const seenBeforePaints = paintReason()
+    const full = fullCheckOwed || unrenderedCopyHeld
+    const seenByFullCheckOnly = full
+      ? textCopyReason(watchedValues())
+      : undefined
     const now = Date.now()
-    if (reason !== undefined) openUnsafe(reason, now)
-    else if (full) closeUnsafe(now)
+    // What the check before each paint reads was last seen safe at the last check of either kind, so its unsafe time starts there: a paint that showed it since is inside, also when a page callback ran after this observer's or the page was too busy to run the next check within the margin.
+    if (seenBeforePaints !== undefined)
+      openUnsafe(seenBeforePaints, state.paintClearSinceMs)
+    else state.paintClearSinceMs = now
+    // What only a full check reads may have been drawn at any time since the last full check that saw the page safe, with no mutation this observer was told of: the unsafe time reaches back to that check, as a cross-origin interval's does, also when another reason opened it later or is found beside it.
+    if (seenByFullCheckOnly !== undefined)
+      openUnsafe(seenByFullCheckOnly, state.clearSinceMs)
+    if (
+      full &&
+      seenBeforePaints === undefined &&
+      seenByFullCheckOnly === undefined
+    ) {
+      closeUnsafe(now)
+      state.clearSinceMs = now
+    }
     checkCrossOrigin(full)
+    // Every root and every value the page has now was read.
+    if (full) fullCheckOwed = false
   }
-  // A value set by script raises no mutation: the controls are read before every paint as well.
+  // One check of the page. `requestedFull` asks for a full read; a check before a paint is a full one only while one is owed or text holds a watched value off the screen.
+  // An error of the page that ends a read early leaves that moment unread. Nothing then vouches for the time since the last full check that saw the page safe, so that time is unsafe, as when a verification gets no answer.
+  const check = (requestedFull = true): void => {
+    if (requestedFull) fullCheckOwed = true
+    // A read that fails in its last part has already moved the time of the last safe full check: what counts is the last one that came to its end.
+    const lastCompletedClearMs = state.clearSinceMs
+    try {
+      readPage()
+    } catch (error) {
+      openUnsafe('observer-unanswered', lastCompletedClearMs)
+      throw error
+    }
+  }
+  // A value set by script raises no mutation: the controls of every root are read before every paint as well. The next paint's check is asked for first, so the checks go on after one that an error of the page ended.
   const watchPaints = (): void => {
-    check(false)
     requestAnimationFrame(watchPaints)
+    check(false)
   }
   recordTypedBaseline()
-  wrapCanvasRealm(window)
+  wrapRealmOf(document)
   // Without a value known beforehand, the baseline is taken when the value first arrives with an input event.
   node?.addEventListener('input', () => check())
   // A mutation callback runs before the next paint, so any painted unsafe state is recorded.
   observeRoot(document)
   checkCrossOrigin(true)
+  // The typed value's text was read for its baseline, and the first check reads the armed control's own value: no full check is owed yet.
+  fullCheckOwed = false
   requestAnimationFrame(watchPaints)
   // A replacing document may already show the value: the unsafe time then starts now, not at the first query.
   if (selector === null) check()
@@ -518,6 +765,7 @@ function installSecretFrameObserver(
   })
   return { ok: true, origin: performance.timeOrigin }
 }
+/* c8 ignore stop */
 
 /**
  * The page expression that installs one {@link installSecretFrameObserver} with the gate's constants.

@@ -40,16 +40,16 @@ import { removeTestFolder } from './utils/removeTestFolder'
 const TEST_TIMEOUT_MS = 60_000
 /** How long a started worker may take to be listed; the coverage run of the whole suite once needed more than a second. */
 const WORKER_LISTED_WAIT_MS = 15_000
-/** How long a test waits for Chrome to activate the fixture's worker version before it times a start: a start of a registration without an activated version does nothing, and on a loaded CI runner activation came late (Cycle 0103 CI1). */
-const WORKER_ACTIVATED_WAIT_MS = 20_000
+/** How long a test waits for Chrome to activate the fixture's worker version before it times a start: a start of a registration without an activated version does nothing, and on a loaded CI runner activation came late (Cycle 0103 CI1). Under the coverage run of CI, Chrome listed no version at all within 20 s in three cycles (0148, 0151, 0154), so the wait is 60 s: it is a wait for Chrome to be ready, not a bound the tests assert. */
+const WORKER_ACTIVATED_WAIT_MS = 60_000
 /** How often the activation wait reads the version states again. */
 const WORKER_ACTIVATED_POLL_MS = 250
 /** The longest one read of the version states waits for Chrome's report after the ServiceWorker domain is on again; the read ends earlier as soon as the extension's versions arrived. */
 const WORKER_STATES_REPORT_MAX_MS = 2_000
 /**
- * Timeout of the two start tests. Budget: launch up to 20 s + activation wait 20 s (WORKER_ACTIVATED_WAIT_MS) + one state read 2 s (WORKER_STATES_REPORT_MAX_MS) + start wait 15 s (WORKER_LISTED_WAIT_MS) + failure diagnostics 2 s + stopWorkers 10 s = 69 s, so a late activation ends in the diagnostic message and not in the generic timeout.
+ * Timeout of the two start tests. Budget: launch up to 20 s + activation wait 60 s (WORKER_ACTIVATED_WAIT_MS) + one state read 2 s (WORKER_STATES_REPORT_MAX_MS) + start wait 15 s (WORKER_LISTED_WAIT_MS) + failure diagnostics 2 s + stopWorkers 10 s = 109 s, so a late activation ends in the diagnostic message and not in the generic timeout.
  */
-const START_TEST_TIMEOUT_MS = 90_000
+const START_TEST_TIMEOUT_MS = 130_000
 const FIXTURE = join(__dirname, '../../src/tests/fixtures/chrome-extension')
 const BROKEN_FIXTURE = join(FIXTURE, 'broken-worker')
 
