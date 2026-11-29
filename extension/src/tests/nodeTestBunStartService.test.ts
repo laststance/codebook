@@ -149,3 +149,33 @@ test('a bun-test run’s manifest names Bun’s release and the working folder, 
     await harness.close()
   }
 })
+
+// protects=F13 through the service: a bun-test start asks the environment for its own adapter's start prerequisites, so on a machine without the external Node it reaches its run instead of being refused for a Node the run never uses; fails_when=the service asks the start prerequisites without the adapter (the environment then answers for vitest-node and refuses with PREREQUISITE_MISSING naming codebook.nodeExecutable); no_claim=the environment's own answer per adapter (environmentBunTestStart tests)
+test('a bun-test start on a machine without the external Node asks for its own adapter’s prerequisites and reaches its run', async () => {
+  // Arrange
+  const { harness, service, received, start } = await bunTestService()
+  const askedAdapters: unknown[] = []
+  service.environment.nodeTestStartPrerequisites = async (adapter) => {
+    askedAdapters.push(adapter)
+    return adapter === 'bun-test'
+      ? { ready: true, missing: [] }
+      : {
+          ready: false,
+          missing: [
+            'codebook.nodeExecutable: configure an executable external Node.js >=24.',
+          ],
+        }
+  }
+  try {
+    // Act
+    const record = service.record(start('bun-test-without-node'))
+    await record.preparation
+
+    // Assert
+    assert.deepEqual(askedAdapters, ['bun-test'])
+    assert.equal(received.starts, 1)
+    assert.equal(service.state(record).error, undefined)
+  } finally {
+    await harness.close()
+  }
+})

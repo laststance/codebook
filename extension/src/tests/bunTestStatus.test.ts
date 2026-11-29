@@ -16,7 +16,7 @@ const NO_VITEST =
 
 /** What codebook_status says beside bunTest about the runner `ready` answers for. */
 const READINESS_NOTE =
-  'ready and missing answer for adapter "vitest-node" (vitestSearch names what the search for a usable Vitest found). A start with adapter "bun-test" (API 1.47) needs bunTest.ready instead of that Vitest; bunTest.missing names what Bun lacks, and every missing entry other than the Vitest search\'s applies to it too.'
+  'ready and missing answer for adapter "vitest-node" (vitestSearch names what the search for a usable Vitest found). A start with adapter "bun-test" (API 1.47) needs bunTest.ready instead of that Vitest, and no external Node; bunTest.missing names what Bun lacks, and every missing entry other than the Vitest search\'s and the external Node\'s (codebook.nodeExecutable) applies to it too.'
 
 /** A Bun reader that answers as a Bun 1.4.5 on the PATH does. */
 const bunOnPath: RunBunProgram = async (program) => {

@@ -788,9 +788,12 @@ export interface StudyEnvironment {
     >
   }>
   /**
-   * The prerequisites a node-test start waits on: the editor's own, the bundled debugger and the external Node, never the repository-wide Vitest search, since the start checks the cited test's own Vitest before its history begins. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}.
+   * The prerequisites a node-test start waits on, by the configuration's adapter: the editor's own and the bundled debugger, and for `vitest-node` also the external Node, never the repository-wide Vitest search, since the start checks the cited test's own Vitest (or a `bun-test` start the learner's Bun) before its history begins. A `bun-test` run runs on Bun alone and never needs the external Node. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}.
+   * @param adapter - The adapter the start's configuration declares.
    */
-  nodeTestStartPrerequisites?(): Promise<{ ready: boolean; missing: string[] }>
+  nodeTestStartPrerequisites?(
+    adapter: NodeTestConfiguration['adapter'],
+  ): Promise<{ ready: boolean; missing: string[] }>
   /**
    * Whether a node-test run with `adapter: "bun-test"` finds a usable Bun here, as `codebook_status` reports it under `profiles['node-test'].prerequisites.bunTest` ({@link createBunTestReadinessCheck}); called by {@link StudyService.status} only, beside {@link StudyEnvironment.prerequisites}, and never by a start. It answers within its own wait even when Bun hangs, and never rejects. Environments without it report no `bunTest`.
    */
@@ -821,7 +824,7 @@ export interface StudyEnvironment {
    * @param citedSources - The article's text of every source the selected node cites; an open editor document with other text refuses the start.
    * @param control - The start's cancellation, its preparation deadline and who hears of an unreleased root listing ({@link NodeTestPreparationControl}).
    * @returns The execution plan the run launches with.
-   * @throws The typed refusal of a path that is not a file, a changed source or a changed test file, a test file written for the other test runner, a cited source open in the editor with other text, every refusal of the plan's Vitest rules, and a missing, unreadable or older Bun of a `bun-test` run (`PREREQUISITE_MISSING`).
+   * @throws The typed refusal of a path that is not a file, a changed source or a changed test file, a test file written for the other test runner, a cited source open in the editor with other text, every refusal of the plan's Vitest rules, a missing, unreadable or older Bun of a `bun-test` run (`PREREQUISITE_MISSING`), and a `bun-test` start that was stopped or passed its preparation deadline before or while Bun was looked up (`RUNTIME_FAILED`).
    */
   checkNodeTestFiles?(
     configuration: NodeTestConfiguration,

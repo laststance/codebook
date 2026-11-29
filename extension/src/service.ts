@@ -5214,11 +5214,13 @@ export class StudyService {
         )
         this.environment.assertWorkspace?.()
       }
-      // A node-test start waits on its own prerequisites, never on the repository-wide Vitest search: the pre-history check resolves the cited test's own Vitest.
+      // A node-test start waits on its own adapter's prerequisites, never on the repository-wide Vitest search: the pre-history check resolves the cited test's own Vitest, or a bun-test start's Bun, which needs no external Node.
       const selectedPrerequisites =
         record.profile === NODE_TEST_PROFILE &&
         this.environment.nodeTestStartPrerequisites
-          ? await this.environment.nodeTestStartPrerequisites()
+          ? await this.environment.nodeTestStartPrerequisites(
+              record.nodePrepared?.configuration.adapter ?? 'vitest-node',
+            )
           : await this.environment.prerequisites().then(
               async (prerequisites) =>
                 // A nested Next app is judged by its own package, never by the root's readiness.

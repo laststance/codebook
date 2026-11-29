@@ -401,7 +401,7 @@ test('a Vitest search that cannot read the repository is reported without the re
   )
 })
 
-// Value: protects=a node-test start's own prerequisites in the real environment: ready on the editor and the external Node alone, without waiting on or running the repository-wide Vitest search; fails_when=the start's prerequisites call the Vitest search again, so a repository whose search is slow or fails (or holds no root Vitest) delays or refuses a start whose test has its own package Vitest; why_new=the service tests replace nodeTestStartPrerequisites with fakes, so the real environment's version had no test; seam=the real environment over a repository without any Vitest, with a Vitest search that fails if it is called; no_claim=a missing external Node (the service test names that refusal)
+// Value: protects=a vitest-node start's own prerequisites in the real environment: ready on the editor and the external Node alone, without waiting on or running the repository-wide Vitest search (a bun-test start needs no Node: environmentBunTestStart tests); fails_when=the start's prerequisites call the Vitest search again, so a repository whose search is slow or fails (or holds no root Vitest) delays or refuses a start whose test has its own package Vitest; why_new=the service tests replace nodeTestStartPrerequisites with fakes, so the real environment's version had no test; seam=the real environment over a repository without any Vitest, with a Vitest search that fails if it is called; no_claim=a missing external Node (the service test names that refusal)
 test('a node-test start is ready on the editor and Node alone, without running the Vitest search', async (context) => {
   // Arrange
   let searches = 0
@@ -413,7 +413,8 @@ test('a node-test start is ready on the editor and Node alone, without running t
   })
 
   // Act
-  const prerequisites = await environment.nodeTestStartPrerequisites?.()
+  const prerequisites =
+    await environment.nodeTestStartPrerequisites?.('vitest-node')
 
   // Assert
   assert.deepEqual(
