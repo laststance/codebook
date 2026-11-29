@@ -375,6 +375,56 @@ function bunReloadSource(
 }
 
 /**
+ * A Bun server shaped as {@link bunServerSource} whose options also carry a `static` getter that throws: Bun never reads `static` while `routes` is present (Bun 1.4.5), so without Codebook the server starts.
+ * @param port - The port it listens on.
+ * @param mode - `sign-in-timer`: a timer the sign-in handler starts reaches the line once the declared request is out.
+ * @returns The server's TypeScript source.
+ */
+function bunThrowingStaticSource(port: number, mode: string): string {
+  return [
+    `const port: number = ${port}`,
+    `const mode: string = '${mode}'`,
+    'let declaredArrived = false',
+    'let otherWorkPassed: () => void = () => undefined',
+    'const otherWorkFinished = new Promise<void>((resolve) => { otherWorkPassed = resolve })',
+    'function explain(origin: string): string {',
+    '  debugger',
+    '  return `${origin} explained`',
+    '}',
+    'function onceDeclaredIsOut(work: () => void): void {',
+    '  const poll = setInterval(() => {',
+    '    if (!declaredArrived) return',
+    '    clearInterval(poll)',
+    '    work()',
+    '    otherWorkPassed()',
+    '  }, 5)',
+    '}',
+    'Bun.serve({',
+    '  port,',
+    "  hostname: '127.0.0.1',",
+    '  routes: {',
+    "    '/sign-in': {",
+    '      POST: async (request: Request) => {',
+    '        await request.text()',
+    "        if (mode === 'sign-in-timer') onceDeclaredIsOut(() => explain('sign-in timer'))",
+    "        return new Response('{}')",
+    '      },',
+    '    },',
+    '  },',
+    '  get static(): never {',
+    "    throw new Error('static is not read beside routes')",
+    '  },',
+    '  async fetch() {',
+    '    declaredArrived = true',
+    '    await otherWorkFinished',
+    "    return new Response(explain('declared request'))",
+    '  },',
+    '})',
+    '',
+  ].join('\n')
+}
+
+/**
  * Starts the Bun server with Codebook's compiled bootstrap, attaches a raw inspector connection that reads, at every `debugger` stop, the product's request-context expression and the stop's `origin` on the paused top frame, then lets the stop run on, also when a read failed; the server ends after the test.
  * @param t - The test.
  * @param mode - The server's mode ({@link bunServerSource}).
@@ -765,6 +815,46 @@ test(
           { origin: 'sign-in timer', verdict: 'sign-in' },
           { origin: 'declared request', verdict: 'declared' },
         ],
+        failures: [],
+      },
+    )
+  },
+)
+
+// Value: protects=on a real Bun 1.4.5, Codebook's own reads of the server options never stop a server Bun alone would start: a static getter that throws, which Bun never reads while routes is present, leaves the server starting and answering under the bootstrap; fails_when=a throw from the bootstrap's own read or copy of the options escapes Bun.serve, so the learner's server never starts; why_new=Cycle 0155 /gstack-ship pass 1: the bootstrap now reads static and every own property of a route, more than Bun reads; seam=a real Bun with the compiled bootstrap, the product's sender, a raw inspector connection; no_claim=the stops' verdicts (the bootstrap then hands Bun the server's own options, so the request window decides)
+test(
+  'on Bun a server whose static getter throws beside its routes still starts and answers under the bootstrap',
+  { timeout: BUN_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { stops, failures, send } = await bunContextServer(
+      t,
+      'sign-in-timer',
+      bunThrowingStaticSource,
+    )
+    // Act
+    const signInAnswer = await send('sign-in', {
+      method: 'POST',
+      path: '/sign-in',
+      contentType: 'application/json',
+      body: '{}',
+    })
+    const declaredAnswer = await send('declared', {
+      method: 'GET',
+      path: '/profile',
+    })
+    // Assert: a failed read shows its message beside the stops it left unread.
+    assert.deepEqual(
+      {
+        signInAnswer,
+        declaredAnswer,
+        origins: stops.map((stop) => stop.origin),
+        failures,
+      },
+      {
+        signInAnswer: '{}',
+        declaredAnswer: 'declared request explained',
+        origins: ['sign-in timer', 'declared request'],
         failures: [],
       },
     )
