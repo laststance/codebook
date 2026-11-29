@@ -1811,24 +1811,45 @@ test('every workflow step that restores extension/node_modules uses the key that
   ])
 })
 
-// Value: protects=the errors a split file raises after its last test, which the Test shards hide (their parts end with `--test-force-exit`); fails_when=the Test workflow no longer runs the split files whole after a push to main, or runs them before the shards have passed, or runs them with a name pattern or the forced exit; why_new=Cycle 0048 task 26 (test guide, 2026-10-02: no CI job ran the split files without --test-force-exit); seam=none; no_claim=that pull requests run it (it costs about four minutes of two processors)
-test('the Test workflow runs the split files whole, with Node’s default exit, after a push to main whose shards passed', async () => {
+// Value: protects=the errors a split file raises after its last test, which the Test shards hide (their parts end with `--test-force-exit`): after a push to main whose shards passed, four split-files jobs each run their share of the split files whole within the 15-minute limit, and a failed share cancels no other; fails_when=the Test workflow no longer runs the split files whole after a push to main, runs them before the shards have passed, runs them with a name pattern or the forced exit, runs every split file in one job again (22 minutes at the committed timings of Cycle 0155, cancelled at the limit), drops a shard of the matrix, names a shard total the matrix does not hold, or lets a failed shard cancel the others; why_new=Cycle 0048 task 26 (test guide, 2026-10-02: no CI job ran the split files without --test-force-exit); Cycle 0155 task 3 (every push to main since 2026-11-23 ended with this job cancelled at its limit); seam=the text of .github/workflows/test.yml; no_claim=that each share plans within the limit (the planner's tests and the shares' `--list` show that), that GitHub runs the matrix, or that pull requests run it
+test('the Test workflow runs the split files whole in four shards, with Node’s default exit, after a push to main whose shards passed', async () => {
   // Arrange
   const workflow = await repositoryText('.github/workflows/test.yml')
 
   // Act
   const job = /^ {2}split-files:\n((?: {4}.*\n| *\n)+)/m.exec(workflow)?.[1]
+  // The comment lines explain the keys and are no setting.
+  const settings = job
+    ?.split('\n')
+    .filter((line) => !line.trim().startsWith('#'))
+    .join('\n')
 
   // Assert
-  assert.equal(job?.includes('    needs: test\n'), true)
-  assert.equal(job?.includes("    if: github.event_name == 'push'\n"), true)
+  assert.equal(settings?.includes('    needs: test\n'), true)
   assert.equal(
-    job?.includes(
-      '        run: node scripts/test-shard.mjs --whole-split-files --lanes 2\n',
+    settings?.includes("    if: github.event_name == 'push'\n"),
+    true,
+  )
+  assert.equal(settings?.includes('    timeout-minutes: 15\n'), true)
+  assert.equal(
+    settings?.includes(
+      [
+        '    strategy:',
+        '      fail-fast: false',
+        '      matrix:',
+        '        shard: [1, 2, 3, 4]',
+        '',
+      ].join('\n'),
     ),
     true,
   )
-  assert.equal(job?.includes('--test-force-exit'), false)
+  assert.equal(
+    settings?.includes(
+      '        run: node scripts/test-shard.mjs --whole-split-files --shard ${{ matrix.shard }}/4 --lanes 2\n',
+    ),
+    true,
+  )
+  assert.equal(settings?.includes('--test-force-exit'), false)
 })
 
 // Value: protects=the split-files job of every push to main: a later push must not cancel the run of an earlier commit, because a cancelled run never runs that commit's split files whole (the shards hide an error a split file raises after its last test); a pull request still cancels its own older run; fails_when=the Test workflow's concurrency group is the ref for a push too with `cancel-in-progress: true`, so the second push to main cancels the first run, `split-files` included; why_new=Cycle 0048 task 143 (native adversarial: `cancel-in-progress: true` cancelled the run of the earlier push); seam=the text of .github/workflows/test.yml, with package.yml's group as the model; no_claim=what GitHub does with the group (the semantics of `concurrency` are GitHub's)
