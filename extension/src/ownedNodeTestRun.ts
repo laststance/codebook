@@ -109,7 +109,7 @@ type NativePause = {
   reason: string
   afterClientResume: boolean
   hitBreakpointIds?: number[]
-  /** A Bun run: the learner's enabled source breakpoints (none of the run's own) as the editor listed them when the pause arrived, so a pause that names no hit id is not taken for the declared stop where one of them could have made it, also after the learner removed it while the stack was read. */
+  /** A Bun run: the learner's enabled source breakpoints that can pause (none of the run's own, no logpoint) on a declared stop's line, as the editor listed them when the pause arrived, so a pause that names no hit id is not taken for the declared stop where one of them could have made it, also after the learner removed it while the stack was read. */
   learnerBreakpoints?: LearnerBreakpointPlace[]
 }
 
@@ -352,19 +352,24 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Reads the learner's enabled source breakpoints that are not the run's own and can pause, at the moment a Bun pause arrives, as the Bun server route does: a logpoint (a breakpoint with a log message) logs its message instead of pausing, so no pause is ever its.
-   * Why it exists: the pause is judged after its stack was read, and the learner may remove the breakpoint that made it meanwhile. Called by {@link onStopped} for a Bun run.
-   * @returns The place of each enabled source breakpoint of the learner that can pause.
-   * @example this.learnerBreakpointsNow() // => [{ file: '/repo/packages/app/src/slug.ts', line: 3 }], without the learner's logpoint on line 4
+   * Reads the learner's enabled source breakpoints that are not the run's own and can pause, on a line a stop is declared at, at the moment a Bun pause arrives, as the Bun server route does: a logpoint (a breakpoint with a log message) logs its message instead of pausing, so no pause is ever its, and a pause is judged by its place only on a declared stop's line ({@link learnerHeldBreakpointAt}), so no other breakpoint is kept.
+   * Why it exists: the pause is judged after its stack was read, and the learner may remove the breakpoint that made it meanwhile; a hook that pauses at a declared stop again and again keeps a copy of those few breakpoints with each pause, not of every breakpoint the learner set. Called by {@link onStopped} for a Bun run.
+   * @returns The place of each enabled source breakpoint of the learner that can pause on a declared stop's line.
+   * @example this.learnerBreakpointsNow() // => [{ file: '/repo/packages/app/src/slug.ts', line: 3 }] for a stop declared on line 3, without the learner's logpoint there or their breakpoint on line 9
    */
   private learnerBreakpointsNow(): LearnerBreakpointPlace[] {
     const ownedId = this.breakpoint?.breakpoint.id
+    // Only a breakpoint on a declared stop's line can be compared with a pause's place (p3/outside-voice#9).
+    const declaredLines = new Set(
+      this.launch?.stops.map((stop) => stop.source.line),
+    )
     // A logpoint never pauses, so it cannot have made a pause that names no hit id (p3/adversarial-native#5).
     return vscode.debug.breakpoints.flatMap((candidate) =>
       candidate instanceof vscode.SourceBreakpoint &&
       candidate.enabled &&
       !candidate.logMessage &&
-      candidate.id !== ownedId
+      candidate.id !== ownedId &&
+      declaredLines.has(candidate.location.range.start.line + 1)
         ? [
             {
               file: resolve(candidate.location.uri.fsPath),
