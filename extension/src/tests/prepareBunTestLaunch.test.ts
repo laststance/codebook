@@ -20,7 +20,10 @@ import {
   planBunTestExecution,
   type BunTestExecutionPlan,
 } from '../utils/planBunTestExecution'
-import { prepareBunTestLaunch } from '../utils/prepareBunTestLaunch'
+import {
+  prepareBunTestLaunch,
+  verifyBunTestWorkingFolder,
+} from '../utils/prepareBunTestLaunch'
 import { requireBunTestRuntime } from '../utils/requireBunTestRuntime'
 import type { ResolvedBunRuntime } from '../utils/resolveBunRuntime'
 
@@ -324,6 +327,86 @@ test('a bun-test launch whose working folder’s bunfig.toml was edited after th
         "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (the bunfig.toml of packages/app now has other content); start the test again.",
     },
   )
+})
+
+// Value: protects=the run's look right before it starts Bun covers the second Bun lookup too: a working folder's bunfig.toml the learner saves with another test preload while the launch looks the learner's Bun up again, after the launch's own bunfig.toml check passed, is refused by the check the run makes on the sealed launch right before Bun starts, as a changed plan naming that bunfig.toml; fails_when=the sealed launch carries the bunfig.toml as the launch's first look read it, and nothing reads the file again after the lookup, so Bun starts with the edited preload; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice, Codex P2): the launch compared the bunfig.toml only before the Bun lookup, and the run compared nothing after it; seam=none; no_claim=a bunfig.toml saved once Bun started (Bun has read it then), or a file it preloads (only its own bytes are compared)
+test('a bunfig.toml saved with another preload while the launch looks Bun up again is refused by the check right before Bun starts', async (t) => {
+  // Arrange
+  const { root, configuration } = await packageTest(t, [
+    'slug',
+    'lowers the title',
+  ])
+  const bunfig = join(root, 'packages', 'app', 'bunfig.toml')
+  await writeFile(bunfig, '[test]\npreload = ["./test/setup.ts"]\n')
+  const planWithBunfig = await planBunTestExecution({
+    root,
+    testFile: join(root, configuration.testFile),
+    resolveBun: async () => LEARNER_BUN,
+  })
+  const bunLookupWhileTheBunfigIsSaved =
+    async (): Promise<ResolvedBunRuntime> => {
+      await writeFile(bunfig, '[test]\npreload = ["./test/other-setup.ts"]\n')
+      return LEARNER_BUN
+    }
+  const launch = await prepareBunTestLaunch(
+    root,
+    configuration,
+    planWithBunfig,
+    bunLookupWhileTheBunfigIsSaved,
+  )
+  t.after(() => removeTestFolder(launch.report.directory))
+
+  // Act
+  const outcome = await verifyBunTestWorkingFolder(launch).then(
+    () => 'passed',
+    (error: unknown) => error,
+  )
+
+  // Assert
+  assert.deepEqual(
+    outcome instanceof StudyError
+      ? { code: outcome.code, message: outcome.message }
+      : outcome,
+    {
+      code: 'INVALID_CONFIGURATION',
+      message:
+        "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (the bunfig.toml of packages/app now has other content); start the test again.",
+    },
+  )
+})
+
+// Value: protects=a package whose bunfig.toml stays as planned still runs on Bun: the launch the sealing returns for a working folder that kept its bunfig.toml passes the check the run makes right before it starts Bun; fails_when=the sealed launch does not carry the plan's content identity of the bunfig.toml, so that check refuses every package that holds one as a bunfig.toml that "now has other content"; why_new=Cycle 0156 /gstack-ship pass 2: the check right before Bun starts is new, and the run's tests seal their launch by hand, so only this test hands it a launch the real sealing made; seam=none; no_claim=what the bunfig.toml's own options do in Bun
+test('a bun-test launch whose working folder kept its bunfig.toml passes the check right before Bun starts', async (t) => {
+  // Arrange
+  const { root, configuration } = await packageTest(t, [
+    'slug',
+    'lowers the title',
+  ])
+  await writeFile(
+    join(root, 'packages', 'app', 'bunfig.toml'),
+    '[test]\npreload = ["./test/setup.ts"]\n',
+  )
+  const planWithBunfig = await planBunTestExecution({
+    root,
+    testFile: join(root, configuration.testFile),
+    resolveBun: async () => LEARNER_BUN,
+  })
+  const launch = await prepareBunTestLaunch(
+    root,
+    configuration,
+    planWithBunfig,
+    async () => LEARNER_BUN,
+  )
+  t.after(() => removeTestFolder(launch.report.directory))
+
+  // Act
+  const outcome = await verifyBunTestWorkingFolder(launch).then(
+    () => 'passed',
+    (error: unknown) => error,
+  )
+
+  // Assert
+  assert.equal(outcome, 'passed')
 })
 
 // Value: protects=the test file Bun starts is the one whose testHash the run's history names: a test saved with other content while the launch looks the learner's Bun up again, after the launch's first check of the test file, refuses the launch as a changed plan naming the test file and both hashes, before anything runs; fails_when=the launch's last look at the test file comes before the Bun lookup, so Bun starts bytes that no longer match the testHash and the run can seal complete under the old hash; why_new=Cycle 0156 /gstack-ship pass 1 (outside voice High, Codex P1): every changed-plan test changes the repository before the launch begins, none while it runs, and no check of the test file followed the Bun lookup; seam=none; no_claim=a test saved once the launch's checks ended (the hold's check refuses it: ownedNodeTestRunBun tests), or a module the test file imports

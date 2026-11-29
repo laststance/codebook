@@ -75,6 +75,7 @@ import type {
 import {
   prepareBunTestLaunch,
   verifyBunTestFile,
+  verifyBunTestWorkingFolder,
   type PreparedBunTestLaunch,
 } from './utils/prepareBunTestLaunch'
 import { prepareNodeTestLaunch } from './utils/prepareNodeTestLaunch'
@@ -354,9 +355,9 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Checks, launches and attaches the cited test up to its first declared stop; the work behind {@link prepare}, which releases everything when this rejects.
+   * Checks, launches and attaches the cited test up to its first declared stop; the work behind {@link prepare}, which releases everything when this rejects. A Bun test's working folder and its `bunfig.toml` are compared with the plan once more right before Bun starts ({@link verifyBunTestWorkingFolder}), after the second Bun lookup and the output terminal's wait.
    * @returns The first declared stop, captured at its native pause.
-   * @throws A `SOURCE_CHANGED` {@link StudyError} before the test runner is asked anything while the editor holds other text for a cited source than the article cites; otherwise the failure of the check, the launch, the attach or the wait that failed.
+   * @throws A `SOURCE_CHANGED` {@link StudyError} before the test runner is asked anything while the editor holds other text for a cited source than the article cites; a changed plan's `INVALID_CONFIGURATION` {@link StudyError} before Bun starts when a Bun test's working folder or its `bunfig.toml` changed since the plan; otherwise the failure of the check, the launch, the attach or the wait that failed.
    * @example
    * ```ts
    * this.preparation = this.prepareOwned() // => the stop at theme.ts:1:14 with its variables and facts
@@ -385,6 +386,8 @@ export class OwnedNodeTestRun {
     this.record('node-test.output-surface-ready', {
       terminal: this.outputTerminal.terminal.name,
     })
+    // Bun reads its working folder's bunfig.toml (its test preload and options) only when it starts, so the folder and that file are compared once more now: one saved while Bun was looked up again or the terminal opened would set the test up otherwise than planned.
+    if (launch.runner === 'bun-test') await verifyBunTestWorkingFolder(launch)
     this.owned = await launchNodeTest(
       // The private roots are hidden in every chunk of the test's output before the terminal, the journal and the history see it.
       { ...launch, privateRoots: this.privateRoots },

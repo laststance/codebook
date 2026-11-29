@@ -39,7 +39,7 @@ async function bunfigIdentityAt(path: string): Promise<string> {
  * Finds the folder a cited test's own package runs `bun test` in: walking from the test file's folder up to the opened root, both included, the first folder that holds a `package.json` file; the opened root when none does. Nothing above the opened root is consulted.
  *
  * Why it exists: `bun test` reads `bunfig.toml` (its preloads, its test options) and resolves the package's own dependencies from the folder it starts in, so the test runs where its package's `bun test` script would run it.
- * Called by `planBunTestExecution` before the run's history begins, and by `prepareBunTestLaunch` to check right before the launch that the walk still stops there and that folder's `bunfig.toml` is still absent, or present with the same bytes.
+ * Called by {@link planBunTestExecution} before the run's history begins, and by {@link verifyBunTestWorkingFolder} to check that the walk still stops there and that folder's `bunfig.toml` is still absent, or present with the same bytes: among the launch's checks ({@link prepareBunTestLaunch}) and once more right before the run starts Bun.
  * @param root - The opened repository's real root.
  * @param testFile - The cited test's real path inside the root, as `checkNodeTestFiles` returns it.
  * @returns The working folder, whether it holds a `bunfig.toml` file and, when it does, that file's content identity ({@link bunfigIdentityAt}).

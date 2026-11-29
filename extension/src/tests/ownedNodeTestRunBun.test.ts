@@ -123,6 +123,10 @@ type BunRunSteps = {
   firstIdentityReadFails?: boolean
   /** The learner saves the test file with this text while the run waits for its output terminal: after the launch's checks, before Bun starts and loads it. */
   testFileSavedWhileTheTerminalOpens?: string
+  /** The working folder holds a `bunfig.toml` with this text when the run is planned, so the sealed launch names it: `workingFolderHasBunfig` and the SHA-256 of its bytes. */
+  bunfigWhenPlanned?: string
+  /** The learner saves this file of the working folder (`path` from there) with `text` while the run waits for its output terminal: after the launch's checks and its second Bun lookup, right before Bun starts and reads the working folder's `bunfig.toml`. */
+  savedInWorkingFolderWhileTheTerminalOpens?: { path: string; text: string }
   /** The learner's own breakpoint pauses the test when the run arms the first stop, after the hold was reached ({@link ARMING_PAUSE}), and the learner continues it this long after; a release sent meanwhile lets the test run on to the first stop only once it is continued. */
   learnerPausesWhileArming?: { continuesAfterMs: number }
   /** The continuation from the first stop lets the test process exit with this code before it reaches the second stop ({@link SECOND_STOP}): its session ends with it. */
@@ -176,6 +180,13 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   const testFile = join(workingFolder, 'test', 'slug.test.ts')
   await mkdir(join(workingFolder, 'src'), { recursive: true })
   await mkdir(join(workingFolder, 'test'))
+  // The working folder is the package folder the plan found: the nearest folder above the test that holds a package.json.
+  await writeFile(
+    join(workingFolder, 'package.json'),
+    '{ "name": "app", "private": true }\n',
+  )
+  if (steps.bunfigWhenPlanned !== undefined)
+    await writeFile(join(workingFolder, 'bunfig.toml'), steps.bunfigWhenPlanned)
   await writeFile(sourceFile, LIBRARY_TEXT)
   await writeFile(testFile, TEST_TEXT)
   /** The folder the test process answers that it runs in when the binding reads its identity: the one a step names (created, so its real path can be read), else the working folder it was started in. */
@@ -195,9 +206,13 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     execution: {
       runner: 'bun-test' as const,
       workingFolder: 'packages/app',
-      workingFolderHasBunfig: false,
+      workingFolderHasBunfig: steps.bunfigWhenPlanned !== undefined,
       bunVersion: '1.4.5',
     },
+    bunfigIdentity:
+      steps.bunfigWhenPlanned === undefined
+        ? undefined
+        : sha256(steps.bunfigWhenPlanned),
     testFile,
     testTitles,
     stops: [
@@ -720,10 +735,13 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   }
   class OutputTerminal {
     readonly terminal = { name: 'Codebook · Test output' }
-    /** The run waits for its terminal after the launch's checks and before Bun starts: the learner saves the test file meanwhile when a step says so. */
+    /** The run waits for its terminal after the launch's checks and before Bun starts: the learner saves the test file, or a file of the working folder, meanwhile when a step says so. */
     async ready(): Promise<void> {
       if (steps.testFileSavedWhileTheTerminalOpens !== undefined)
         await writeFile(testFile, steps.testFileSavedWhileTheTerminalOpens)
+      const saved = steps.savedInWorkingFolderWhileTheTerminalOpens
+      if (saved !== undefined)
+        await writeFile(join(workingFolder, saved.path), saved.text)
     }
     write(): void {}
     reveal(): void {}
@@ -921,6 +939,7 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     runner: 'bun-test',
     workingFolder,
     testPath: './test/slug.test.ts',
+    bunfigIdentity: launch.bunfigIdentity,
     bun: { executable: '/Users/learner/.bun/bin/bun', version: '1.4.5' },
     summary: launch.execution,
   }
@@ -2040,6 +2059,65 @@ test('a test file saved with other content after the launch’s checks refuses t
   )
   assert.equal(harness.calls.includes('release'), false)
   assert.equal(harness.calls.includes('close'), true)
+})
+
+// Value: protects=the bunfig.toml Bun reads when it starts is the one the plan saw: a working folder's bunfig.toml the learner saves with another test preload after the launch's checks (here while the output terminal opens, after the second Bun lookup) refuses the run as a changed plan naming that bunfig.toml before Bun starts, so no test runs under a setup the plan did not approve; fails_when=the last look at the bunfig.toml comes before the second Bun lookup and the output terminal's wait, so Bun starts with the edited preload while the run keeps the planned bunfig.toml's facts; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice, Codex P2): the bunfig.toml tests change it before the launch's checks, and after them only the test file was compared again; seam=none; no_claim=a bunfig.toml saved once Bun started (Bun has read it by then), or a file the bunfig.toml preloads (only its own bytes are compared)
+test('a bunfig.toml saved with another preload while a Bun run’s output terminal opens refuses the run as a changed plan before Bun starts', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    bunfigWhenPlanned: '[test]\npreload = ["./test/setup.ts"]\n',
+    savedInWorkingFolderWhileTheTerminalOpens: {
+      path: 'bunfig.toml',
+      text: '[test]\npreload = ["./test/other-setup.ts"]\n',
+    },
+  })
+
+  // Act
+  const failure = await rejectionOf(harness.run.prepare())
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.deepEqual(
+    { code: failure.code, message: failure.message },
+    {
+      code: 'INVALID_CONFIGURATION',
+      message:
+        "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (the bunfig.toml of packages/app now has other content); start the test again.",
+    },
+  )
+  // Bun never started: no test process to close, no debugger to attach, no stop to arm.
+  assert.deepEqual(harness.calls, [])
+  assert.equal(harness.attachConfigurations.length, 0)
+})
+
+// Value: protects=the folder Bun starts in is the package folder the plan found: a package.json the learner adds beside the test file after the launch's checks (here while the output terminal opens, after the second Bun lookup) refuses the run as a changed plan naming the new nearest package.json before Bun starts; fails_when=the last walk to the nearest package.json comes before the second Bun lookup and the output terminal's wait, so Bun starts in the planned folder although the test's package now begins closer to it; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice, Codex P2): the moved-package.json test changes the repository before the launch's checks, never after them; seam=none; no_claim=a package.json added once Bun started (Bun reads its folder at its start)
+test('a package.json added beside a Bun test while its output terminal opens refuses the run as a changed plan before Bun starts', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    savedInWorkingFolderWhileTheTerminalOpens: {
+      path: 'test/package.json',
+      text: '{ "name": "app-tests", "private": true }\n',
+    },
+  })
+
+  // Act
+  const failure = await rejectionOf(harness.run.prepare())
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.deepEqual(
+    { code: failure.code, message: failure.message },
+    {
+      code: 'INVALID_CONFIGURATION',
+      message:
+        "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (the nearest package.json is now in packages/app/test, not packages/app); start the test again.",
+    },
+  )
+  // Bun never started: no test process to close, no debugger to attach, no stop to arm.
+  assert.deepEqual(harness.calls, [])
+  assert.equal(harness.attachConfigurations.length, 0)
 })
 
 // Value: protects=a learner's own pause that begins once a Bun test reached its hold, while the run arms the first stop (a timer the loaded file set hits the learner's breakpoint, for example), held longer than the stop's budget, is reported once as node-test.learner-paused with its place, Codebook resumes nothing, and the test is released to its first stop and captured there once the learner continued; fails_when=the pause arrives before the pauses the stop's wait looks at, so nothing reports it, its hold counts as running time and the run ends with "Timed out waiting for checked Node source stop" while the learner's pause still holds the test; why_new=Cycle 0156 /gstack-ship pass 1 (red team): the load-pause tests pause the test before the hold is reached, none after it and before the release; seam=none; no_claim=whether a real Bun runs a loaded file's timers while its tests are held, or what a pause by the Pause button reports as its reason
