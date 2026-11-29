@@ -50,6 +50,7 @@ import {
   type CdpTargetInfo,
 } from './utils/cdpFieldReaders'
 import { createPhaseReporter } from './utils/createPhaseReporter'
+import { describeWorkerInstallTimeout } from './utils/describeWorkerInstallTimeout'
 import { maskLaunchDetail } from './utils/maskLaunchDetail'
 import { ownedBrowserBookmarks } from './utils/ownedBrowserBookmarks'
 import { writeOwnedBrowserMarker } from './utils/ownedBrowserMarker'
@@ -489,24 +490,33 @@ function hasWorkerInstallSettled(
   )
 }
 
+/** How {@link waitForWorkerInstall} ended: the install settled, the extension declares no worker to wait for, the connection to Chrome ended, or the bound passed before the install settled. */
+type WorkerInstallWaitEnd =
+  'settled' | 'no-worker' | 'connection-ended' | 'timed-out'
+
 /**
  * Waits until the install of the extension's freshly loaded service worker has settled ({@link hasWorkerInstallSettled}), before the launch's first stop of the worker.
  * Why: Chrome installs the worker a moment after `Extensions.loadUnpacked` answers, and a `ServiceWorker.stopAllWorkers` that lands while the version is `installing` fails the install for good: the version turns `redundant`, Chrome never tries again, and the run has no worker to start (Cycle 0155 task 2). The stop after the wait still comes before the seed (ER19).
- * Called by {@link enableWorkerDomainAndAwaitInstall}. An extension without a declared worker does not wait; when `boundMs` passes first, the wait ends without an error and the launch stops the worker as before. A connection that ends meanwhile (a crashed Chrome) ends the wait at once, also in the middle of a pause, so the launch's next command fails as `BROWSER_LOST` as fast as it did before the wait existed.
+ * Called by {@link enableWorkerDomainAndAwaitInstall}. An extension without a declared worker does not wait. When `boundMs` passes before the install settled, the wait ends as timed out and the caller ends the launch, since a stop then could land on an install still under way. A connection that ends meanwhile (a crashed Chrome) ends the wait at once, also in the middle of a pause, so the launch's next command fails as `BROWSER_LOST` as fast as it did before the wait existed.
  * @param session - The launch's connection, sleep, abort signal and whether the extension declares a worker.
  * @param statuses - The statuses by version id ({@link watchWorkerVersions}).
  * @param boundMs - The longest wait.
+ * @returns
+ * - `'settled'`: every reported version is `activated` or `redundant`
+ * - `'no-worker'`: the extension declares no worker, so nothing was awaited
+ * - `'connection-ended'`: the connection to Chrome ended first
+ * - `'timed-out'`: `boundMs` passed while Chrome had reported no version, or one that had not settled
  * @throws {@link StudyError} `RUNTIME_FAILED` when the launch's signal says a stop was accepted (CR14).
  * @example
- * await waitForWorkerInstall(session, watch.statuses, EXTENSION_WORKER_INSTALL_BOUND_MS) // resolves once the version is activated or redundant, at once when the connection ends, else after 10 s
+ * await waitForWorkerInstall(session, watch.statuses, EXTENSION_WORKER_INSTALL_BOUND_MS) // => 'settled' once the version is activated or redundant, 'connection-ended' at once when the connection ends, else 'timed-out' after 10 s
  */
 async function waitForWorkerInstall(
   session: Session,
   statuses: ReadonlyMap<string, string>,
   boundMs: number,
-): Promise<void> {
+): Promise<WorkerInstallWaitEnd> {
   // A popup-only extension has no worker to install, and Chrome reports no version of one.
-  if (!session.hasWorker) return
+  if (!session.hasWorker) return 'no-worker'
   let stopWatchingClose: () => void = () => undefined
   // Settles when the connection ends, and at once when it has already ended: the connection tells a late listener at once.
   const connectionEnded = new Promise<'connection-ended'>((resolve) => {
@@ -514,10 +524,12 @@ async function waitForWorkerInstall(
   })
   const budget = new PollBudget(boundMs)
   try {
-    // Look at the reported statuses, pause; the last look comes after the last pause, and a spent bound ends the wait without an error.
+    // Look at the reported statuses, pause; the last look comes after the last pause.
     for (;;) {
       assertNotStopped(session.signal)
-      if (hasWorkerInstallSettled(statuses) || budget.isSpent()) return
+      if (hasWorkerInstallSettled(statuses)) return 'settled'
+      // A spent bound is no settled install: a stop now could still land on the install.
+      if (budget.isSpent()) return 'timed-out'
       const pauseEnd = await Promise.race([
         budget
           .pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
@@ -525,7 +537,7 @@ async function waitForWorkerInstall(
         connectionEnded,
       ])
       // A crashed Chrome is not waited for: the next command meets the closed connection and fails the launch as BROWSER_LOST.
-      if (pauseEnd === 'connection-ended') return
+      if (pauseEnd === 'connection-ended') return 'connection-ended'
     }
   } finally {
     stopWatchingClose()
@@ -533,12 +545,12 @@ async function waitForWorkerInstall(
 }
 
 /**
- * Enables the ServiceWorker domain on the control session and waits until the freshly installed extension's worker has settled ({@link waitForWorkerInstall}), so the launch's first stop does not land while Chrome installs the worker, unless the wait's bound passes first.
+ * Enables the ServiceWorker domain on the control session and waits until the freshly installed extension's worker has settled ({@link waitForWorkerInstall}), so the launch's first stop does not land while Chrome installs the worker; a wait whose bound passes first ends the launch instead of that stop.
  * Called by {@link launchOwnedExtensionBrowser} right after the install. The watch ({@link watchWorkerVersions}) is attached before the domain is enabled: Chrome reports the versions it already knows once it enables the domain, before or after its answer, and a watch attached first sees either order. The watch ends with the wait.
  * @param session - The launch's connection, ids, sleep and abort signal.
- * @throws {@link StudyError} `CHROME_COMMAND_UNAVAILABLE` when Chrome lacks `ServiceWorker.enable`; `RUNTIME_FAILED` when a stop was accepted during the wait.
+ * @throws {@link StudyError} `CHROME_COMMAND_UNAVAILABLE` when Chrome lacks `ServiceWorker.enable`; `RUNTIME_FAILED` when a stop was accepted during the wait, or when the wait's bound passed before the install settled, naming the last status Chrome reported for each version ({@link describeWorkerInstallTimeout}).
  * @example
- * await enableWorkerDomainAndAwaitInstall(session) // resolves once the worker's version is activated or redundant, at once when the connection ends, else after 10 s
+ * await enableWorkerDomainAndAwaitInstall(session) // resolves once the worker's version is activated or redundant, at once when the connection ends; rejects with RUNTIME_FAILED after 10 s
  */
 async function enableWorkerDomainAndAwaitInstall(
   session: Session,
@@ -552,11 +564,20 @@ async function enableWorkerDomainAndAwaitInstall(
       {},
       session.controlSessionId,
     )
-    await waitForWorkerInstall(
+    const waitEnd = await waitForWorkerInstall(
       session,
       watch.statuses,
       EXTENSION_WORKER_INSTALL_BOUND_MS,
     )
+    // An install that did not settle in time is never stopped: that stop would fail it for good, so the launch ends before any stop or seed.
+    if (waitEnd === 'timed-out')
+      throw new StudyError(
+        'RUNTIME_FAILED',
+        describeWorkerInstallTimeout(
+          watch.statuses,
+          EXTENSION_WORKER_INSTALL_BOUND_MS,
+        ),
+      )
   } finally {
     watch.stopWatching()
   }
@@ -1188,7 +1209,7 @@ export async function launchOwnedExtensionBrowser(
     assertNotStopped(options.signal)
     reportPhase('installing')
     await installExtension(cdp, chromeVersion, options.run, profile)
-    // A stop that lands while Chrome installs the worker fails the install for good, so the first stop waits for it (Cycle 0155 task 2).
+    // A stop that lands while Chrome installs the worker fails the install for good, so the first stop waits for it, and a wait that runs out ends the launch before any stop (Cycle 0155 task 2).
     await enableWorkerDomainAndAwaitInstall(session)
     // ER19 order: stop the worker, seed, read back.
     assertNotStopped(options.signal)

@@ -930,29 +930,77 @@ for (const { order, label } of ENABLE_REPORT_ORDERS) {
     await browser.close()
   })
 
-  // Value: protects=the install wait's bound (fail-safe): a version that never settles holds the first stop for 10 s at most, then the launch stops the worker as before and raises no error; fails_when=the wait has no bound or ends early, or a spent bound fails the launch; no_claim=the real 10 s (the fake sleeps on a virtual clock), or what that late stop does to a real install
-  test(`a worker version that never settles holds the first stop for the 10 s bound, then the launch stops the worker and goes on without an error (${label})`, async (context) => {
+  // Value: protects=the install wait's bound: a version that never settles ends the launch at the 10 s bound with RUNTIME_FAILED naming its last reported status, before any worker stop or seed, and the browser is ended and its profile removed as for the launch's other failures; fails_when=the launch stops the worker at the bound (Chrome then fails the install still under way for good and the run has no worker), the wait has no bound or ends early, the failure does not name the status, or the browser or the profile stays; why_new=Codex in both ship pass 1 passes: a spent bound returned as a settled install, so the launch sent ServiceWorker.stopAllWorkers onto an installing version; seam=fakeOwnedChrome's virtual clock and version reports; no_claim=the real 10 s (the fake sleeps on a virtual clock), or how often a real install outlasts it
+  test(`a worker version that never settles ends the launch at the 10 s bound with RUNTIME_FAILED naming its last status, before any worker stop or seed, and closes the browser (${label})`, async (context) => {
+    // Arrange
+    const root = await profileRoot(context)
+    const clock = virtualClock()
+    const chrome = fakeOwnedChrome(
+      healthy({
+        clock,
+        enableReportOrder: order,
+        workerVersionReports: [{ afterMs: 0, status: 'installing' }],
+      }),
+    )
+    const launchedAt = clock.now()
+    // Act
+    const error = await failureOf(launchOptions(root), chrome)
+    // Assert
+    assert.equal(error.code, 'RUNTIME_FAILED')
+    assert.equal(
+      error.message,
+      'The extension’s service worker did not finish installing within 10 s: Chrome last reported version 0 as installing.',
+    )
+    // Nothing is sent after the enable: no worker stop and no seed.
+    assert.deepEqual(
+      chrome.commands.map(({ method }) => method),
+      [
+        'Browser.getVersion',
+        'Target.getTargets',
+        'Target.attachToTarget',
+        'Extensions.loadUnpacked',
+        'ServiceWorker.enable',
+      ],
+    )
+    // The wait's whole 10 s bound passed, and nothing more.
+    assert.equal(clock.now() - launchedAt, 10_000)
+    assert.equal(chrome.signals.includes('SIGTERM'), true)
+    assert.equal(chrome.closed(), true)
+    assert.deepEqual(await readdir(root), [])
+  })
+
+  // Value: protects=the install wait's bound when Chrome reports no version of a declared worker at all: the launch ends at the bound with RUNTIME_FAILED saying so, before any worker stop or seed, and removes the profile; fails_when=no report counts as a settled install at the bound, so the stop goes out while an install Chrome has not reported yet may begin; why_new=a spent bound now ends the launch (Codex, ship pass 1), and this is that failure's sentence without a version; seam=fakeOwnedChrome's virtual clock and an empty list of version reports; no_claim=that a real Chrome ever leaves a declared worker unreported for 10 s
+  test(`a declared worker that Chrome reports no version of within the 10 s bound ends the launch with RUNTIME_FAILED saying so, before any worker stop or seed (${label})`, async (context) => {
     // Arrange
     const root = await profileRoot(context)
     const chrome = fakeOwnedChrome(
       healthy({
         clock: virtualClock(),
         enableReportOrder: order,
-        workerVersionReports: [{ afterMs: 0, status: 'installing' }],
+        workerVersionReports: [],
       }),
     )
     // Act
-    const browser = await launchOwnedExtensionBrowser(
-      launchOptions(root),
-      chrome.dependencies,
-    )
+    const error = await failureOf(launchOptions(root), chrome)
     // Assert
-    assert.deepEqual(chrome.workerStops[0], {
-      afterEnableMs: 10_000,
-      versionStatuses: { '0': 'installing' },
-    })
-    assert.equal(browser.surfaceTargetId, 'popup-1')
-    await browser.close()
+    assert.equal(error.code, 'RUNTIME_FAILED')
+    assert.equal(
+      error.message,
+      'The extension’s service worker did not finish installing within 10 s: Chrome reported no version of it.',
+    )
+    // Nothing is sent after the enable: no worker stop and no seed.
+    assert.deepEqual(
+      chrome.commands.map(({ method }) => method),
+      [
+        'Browser.getVersion',
+        'Target.getTargets',
+        'Target.attachToTarget',
+        'Extensions.loadUnpacked',
+        'ServiceWorker.enable',
+      ],
+    )
+    assert.equal(chrome.closed(), true)
+    assert.deepEqual(await readdir(root), [])
   })
 
   // Value: protects=CR14 during the install wait: a stop accepted at the install wait's first pause, which the test pins to the wait (after ServiceWorker.enable, in phase installing), ends the launch at the wait's next look; fails_when=the wait looks at the signal only after its 10 s bound, so a stopped start is held 10 s, or a worker stop is still sent; no_claim=the stop's own handling
