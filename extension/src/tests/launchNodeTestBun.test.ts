@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -128,7 +128,7 @@ async function startBunTest(
   t.after(async () => {
     inspector?.close()
     await owned.close().catch(() => undefined)
-    await rm(launch.report.directory, { recursive: true, force: true })
+    await removeTestFolder(launch.report.directory)
   })
   const endpoint = await owned.inspectorEndpoint(
     AbortSignal.timeout(BUN_STEP_TIMEOUT_MS),

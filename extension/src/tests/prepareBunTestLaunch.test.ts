@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -75,7 +75,7 @@ test('a bun-test launch runs the escaped, anchored title pattern on the ./ path 
 
   // Act
   const launch = await prepareBunTestLaunch(root, configuration, plan)
-  t.after(() => rm(launch.report.directory, { recursive: true, force: true }))
+  t.after(() => removeTestFolder(launch.report.directory))
 
   // Assert
   assert.equal(launch.program, '/Users/learner/.bun/bin/bun')
