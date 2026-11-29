@@ -105,3 +105,36 @@ test('an accepted answer that comes after the next pause ends no pause, and an a
   assert.equal(paused.has('session-1'), true)
   assert.equal(paused.runningClockMs('session-1'), 0)
 })
+
+// Value: protects=extension/src/utils/pausedSessions.ts:94:pending-continue-counted-resumed: a pause is still under way for remainsPaused while a Continue of it waits for the adapter's answer and after the adapter refused it, and ends at an accepted answer or a continued event, while has answers false from the request on, so a caller that must not send a second Continue still learns of the request; fails_when=remainsPaused answers false from the request on (the wait before a Bun test's release then lets the test run on while the adapter can still refuse the Continue), stays true after an accepted answer or a continued event, or has no longer answers false while the request waits; why_new=Cycle 0156 /gstack-ship pass 2 (Codex structured review): PausedSessions had only has, which takes a Continue's request for the end of the pause; seam=none; no_claim=which requests and answers the run passes in (ownedNodeTestRunBun tests)
+test('a pause stays under way while its Continue waits for the adapter’s answer and after a refusal, and ends at an accepted answer or a continued event', () => {
+  // Arrange
+  const paused = new PausedSessions(() => 0)
+  paused.pause('session-1')
+
+  // Act
+  paused.requestResume('session-1', 7)
+  const whileUnanswered = {
+    remainsPaused: paused.remainsPaused('session-1'),
+    has: paused.has('session-1'),
+  }
+  paused.settleResume('session-1', 7, false)
+  const afterRefusal = paused.remainsPaused('session-1')
+  paused.requestResume('session-1', 8)
+  paused.settleResume('session-1', 8, true)
+  const afterAcceptance = paused.remainsPaused('session-1')
+  paused.pause('session-1')
+  paused.resume('session-1')
+  const afterContinuedEvent = paused.remainsPaused('session-1')
+
+  // Assert
+  assert.deepEqual(
+    { whileUnanswered, afterRefusal, afterAcceptance, afterContinuedEvent },
+    {
+      whileUnanswered: { remainsPaused: true, has: false },
+      afterRefusal: true,
+      afterAcceptance: false,
+      afterContinuedEvent: false,
+    },
+  )
+})

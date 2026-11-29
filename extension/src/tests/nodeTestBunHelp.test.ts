@@ -152,7 +152,7 @@ test('the node-test help’s bunTest results quote every refusal of Bun’s repo
   ])
 })
 
-// protects=F21: the help tells an unverified Bun stop (the debugger never verifies its line while it is armed, or no longer does right before the test is resumed to it, so it is refused before the test runs on) apart from a verified stop the test never reaches (it ends the run at the test's exit), where the RUNTIME_FAILED refusal is listed; fails_when=the refusal's condition reads as if every load-time stop ended at the test's exit, or says nothing of a later stop armed during the previous pause or checked again before the resume; no_claim=the refusal's sentence itself (the refusals test pins it) and which lines Bun's debugger verifies
+// Value: protects=F21: the help tells an unverified Bun stop (the debugger never verifies its line while it is armed, or no longer does right before the test is released to the first stop or resumed to a later one, so it is refused before the test runs on) apart from a verified stop the test never reaches (it ends the run at the test's exit), where the RUNTIME_FAILED refusal is listed; fails_when=the refusal's condition reads as if every load-time stop ended at the test's exit, says nothing of a later stop armed during the previous pause or checked again before the resume, or leaves out the first stop's check right before the hold's release; why_new=Cycle 0156 /gstack-ship pass 2 (Codex structured review): the first stop is now checked again right before the release, so the condition names that moment too; seam=none; no_claim=the refusal's sentence itself (the refusals test pins it) and which lines Bun's debugger verifies
 test('the node-test help’s bunTest refusal of an unbound stop tells an unverified stop from an unreached one', async () => {
   // Arrange / Act
   const section = await servedBunTestHelp()
@@ -163,6 +163,6 @@ test('the node-test help’s bunTest refusal of an unbound stop tells an unverif
   // Assert
   assert.equal(
     unbound?.when,
-    'the debugger never verifies a declared stop on its line while the stop is armed, once the test file has loaded for the first stop or during the previous pause for a later one (code the test loads later, or the line that holds the debugger’s own module-entry breakpoint), or no longer verifies a later stop right before the test is resumed to it: such an unverified stop is refused before the test runs on, unlike a verified stop the test never reaches, which ends the run at the test’s exit (results); for example the first stop at src/slug.ts:3',
+    'the debugger never verifies a declared stop on its line while the stop is armed, once the test file has loaded for the first stop or during the previous pause for a later one (code the test loads later, or the line that holds the debugger’s own module-entry breakpoint), or no longer verifies the first stop right before the test is released to it, or a later stop right before the test is resumed to it: such an unverified stop is refused before the test runs on, unlike a verified stop the test never reaches, which ends the run at the test’s exit (results); for example the first stop at src/slug.ts:3',
   )
 })

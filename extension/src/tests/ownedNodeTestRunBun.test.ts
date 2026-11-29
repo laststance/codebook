@@ -131,8 +131,12 @@ type BunRunSteps = {
   bunfigWhenPlanned?: string
   /** The learner saves this file of the working folder (`path` from there) with `text` while the run waits for its output terminal: after the launch's checks and its second Bun lookup, right before Bun starts and reads the working folder's `bunfig.toml`. */
   savedInWorkingFolderWhileTheTerminalOpens?: { path: string; text: string }
-  /** The learner's own breakpoint pauses the test when the run arms the first stop, after the hold was reached ({@link ARMING_PAUSE}), and the learner continues it this long after; a release sent meanwhile lets the test run on to the first stop only once it is continued. */
-  learnerPausesWhileArming?: { continuesAfterMs: number }
+  /** The learner's own breakpoint pauses the test when the run arms the first stop, after the hold was reached ({@link ARMING_PAUSE}), and the learner continues it `continuesAfterMs` after; without it the test continues for the learner ({@link bunRunHarness}'s `learnerContinues`). A release sent meanwhile lets the test run on to the first stop only once it is continued. */
+  learnerPausesWhileArming?: { continuesAfterMs?: number }
+  /** A timer the test file set while it loaded runs the first declared stop's line once the debugger verified its breakpoint, while the hold still keeps the tests waiting: the run's own breakpoint pauses the test there, outside the cited test, naming its id, and the learner's beside it with `namesLearnerBreakpoint` (a breakpoint of the learner lies at the stop's place too); a continuation lets the timer's callback end, and the test waits in the hold again. */
+  firstStopRunsWhileHeld?: { namesLearnerBreakpoint?: boolean }
+  /** The binding reads the test process's identity through the product's ownership check and finds it in its working folder, but once the test reached the hold the process answers that it runs in this folder, written from the repository's root, which the harness creates: its file awaited an initialization that let the debugger bind, then called process.chdir() before it finished loading. */
+  changesFolderAfterBind?: string
   /** The continuation from the first stop lets the test process exit with this code before it reaches the second stop ({@link SECOND_STOP}): its session ends with it. */
   exitsBeforeSecondStop?: number
   /** Each read of Bun's report waits until the test lets it end ({@link bunRunHarness}'s `finishReportRead`), and reads the report on disk then: a report folder removed meanwhile reads as no report, as Bun's reader answers a missing report file. */
@@ -171,7 +175,7 @@ function processGroupOfThisProcess(): number {
  * The fake test process holds in the bootstrap's `beforeAll` until the run evaluates the release expression through the bound session's CDP connection; then it pauses at the first declared stop (or exits, as a step names), and each continuation runs it to the next declared stop or to its end.
  * @param t - The test; its end removes the folders.
  * @param steps - What the run's test does ({@link BunRunSteps}).
- * @returns The run, what the fakes observed, and the learner's Continue, which the adapter accepts or, for `learnerContinueRefused`, refuses.
+ * @returns The run, what the fakes observed, the learner's Continue, which the adapter accepts, refuses (`learnerContinueRefused`) or leaves unanswered until the test lets it refuse it (`learnerContinueAwaitingAnswer`), and the debugger's withdrawal of the latest owned breakpoint's binding (`debuggerWithdrawsBinding`).
  */
 async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   const directory = await realpath(
@@ -204,6 +208,12 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       ? workingFolder
       : resolve(directory, steps.answersWorkingFolder)
   await mkdir(answeredFolder, { recursive: true })
+  /** The folder the test process answers that it runs in once it reached the hold: the one a step names (created, so its real path can be read), else the folder it answered the binding with. */
+  const folderAtHold =
+    steps.changesFolderAfterBind === undefined
+      ? answeredFolder
+      : resolve(directory, steps.changesFolderAfterBind)
+  await mkdir(folderAtHold, { recursive: true })
   const testTitles = ['slug', 'joins lowercase words']
   const source = { ...STOP, column: steps.declaredColumn ?? STOP.column }
   // Where the test pauses for each declared stop: the debugger binds and pauses at column 3 of the stop's line.
@@ -273,6 +283,10 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   /** Whether the learner's pause while the first stop is armed has not begun, holds the test, or ended, and whether the run released the hold while it held the test. */
   let armingPause: 'none' | 'held' | 'ended' = 'none',
     releasedDuringArmingPause = false
+  /** Whether the run's own breakpoint has not paused the test while the hold keeps the tests waiting ({@link BunRunSteps.firstStopRunsWhileHeld}), holds it there, or let the timer's callback end. */
+  let heldStopPause: 'none' | 'held' | 'ended' = 'none'
+  /** Each folder the run's reads of the test process's working folder were answered with, in order. */
+  const folderReads: string[] = []
   /** A held read of Bun's report ({@link BunRunSteps.holdsReportRead}): begun once the run asks for the report, ended once the test lets it. */
   const reportReadBegun = defer<void>()
   const reportReadMayEnd = defer<void>()
@@ -377,6 +391,12 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     async customRequest(command: string): Promise<unknown> {
       if (command === 'continue') {
         calls.push('continue')
+        // Codebook continues the pause its own breakpoint made while the tests were held: the editor hands that request to the adapter through the run's tracker, as it hands every request, and the adapter accepts it; the timer's callback ends, and the test waits in the hold again.
+        if (heldStopPause === 'held') {
+          heldStopPause = 'ended'
+          answerContinue(sendContinueRequest(), true)
+          return {}
+        }
         // A continuation of a pause outside the cited test runs the test on from its hook.
         if (outsidePause !== undefined) {
           queueMicrotask(runOnFromOutsidePause)
@@ -479,6 +499,49 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   const learnerContinueRefused = (): void => {
     sendLearnerContinue(false)
   }
+  /**
+   * The editor hands a `continue` to the adapter through the run's tracker, as it hands every request, the learner's and Codebook's own alike; the adapter answers it later ({@link answerContinue}).
+   * @returns The request's sequence number, which the answer names.
+   */
+  const sendContinueRequest = (): number => {
+    const seq = learnerRequestSeq++
+    tracker?.onWillReceiveMessage?.({
+      type: 'request',
+      seq,
+      command: 'continue',
+      arguments: { threadId: 1 },
+    })
+    return seq
+  }
+  /**
+   * The adapter answers a `continue` the editor handed it ({@link sendContinueRequest}): an accepted one lets the test run on, a refused one leaves it paused.
+   * @param seq - The request's sequence number.
+   * @param accepted - Whether the adapter accepts it.
+   */
+  const answerContinue = (seq: number, accepted: boolean): void => {
+    tracker?.onDidSendMessage?.({
+      type: 'response',
+      seq: seq + 1_000,
+      request_seq: seq,
+      command: 'continue',
+      success: accepted,
+      ...(accepted
+        ? { body: { allThreadsContinued: false } }
+        : { message: 'Unable to resume' }),
+    })
+  }
+  /**
+   * The learner presses Continue at their own pause and the adapter has not answered yet: the editor sent the request, and the test stays paused where it is until the adapter answers.
+   * @returns Lets the adapter refuse that Continue, as js-debug answers "Unable to resume" when the inspector does not resume.
+   */
+  const learnerContinueAwaitingAnswer = (): (() => void) => {
+    const seq = sendContinueRequest()
+    return (): void => answerContinue(seq, false)
+  }
+  /** js-debug calls the latest owned breakpoint unverified, as its news does when it withdraws a binding. */
+  const debuggerWithdrawsBinding = (): void => {
+    latestBreakpoint?.takeNews('withdrawn')
+  }
   /** The learner continues their own pause in the native debugger: the editor sends `continue`, the adapter accepts it, and the test runs on, to the hold after a pause while its file loads, back to the hold or, once released, to the first stop after a pause while that stop is armed, to the first stop after a pause on that stop's line. */
   const learnerContinues = (): void => {
     sendLearnerContinue(true)
@@ -493,19 +556,35 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       if (releasedDuringArmingPause) pauseAtStop(0)
       return
     }
+    // A pause at the first stop's place while the tests are held: the timer's callback ends, and the test waits in the hold again.
+    if (heldStopPause === 'held') {
+      heldStopPause = 'ended'
+      return
+    }
     if (outsidePause !== undefined) {
       runOnFromOutsidePause()
       return
     }
     pauseAtStop(0)
   }
-  /** The learner's own breakpoint pauses the test once it reached the hold, while the run arms the first stop; the learner continues it after a while. */
-  const pauseWhileArming = (continuesAfterMs: number): void => {
+  /** The learner's own breakpoint pauses the test once it reached the hold, while the run arms the first stop; the learner continues it after a while, unless the test does it for them. */
+  const pauseWhileArming = (continuesAfterMs: number | undefined): void => {
     armingPause = 'held'
     pauseAt({ ...ARMING_PAUSE, path: join(workingFolder, 'src', 'lower.ts') }, [
       LEARNER_BREAKPOINT_ID,
     ])
-    setTimeout(learnerContinues, continuesAfterMs)
+    if (continuesAfterMs !== undefined)
+      setTimeout(learnerContinues, continuesAfterMs)
+  }
+  /** A timer the test file set runs the first declared stop's line while the hold keeps the tests waiting ({@link BunRunSteps.firstStopRunsWhileHeld}): the run's own breakpoint pauses the test there, outside the cited test, beside the learner's when a step says so. */
+  const pauseAtStopWhileHeld = (): void => {
+    heldStopPause = 'held'
+    pauseAt(
+      stopFrame(0),
+      steps.firstStopRunsWhileHeld?.namesLearnerBreakpoint
+        ? [OWNED_BREAKPOINT_ID, LEARNER_BREAKPOINT_ID]
+        : [OWNED_BREAKPOINT_ID],
+    )
   }
   /** Whether the learner continued the pause outside the cited test while the run read its window ({@link BunRunSteps.learnerContinuesOutsidePauseWhileWindowIsRead}). */
   let learnerContinuedOutsidePause = false
@@ -592,7 +671,7 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     if (!calls.includes('hold-reached')) calls.push('hold-reached')
     return true
   }
-  /** Answers one `Runtime.evaluate` over the CDP connection: the read of the cited test's window as the test bootstrap keeps it; for the hold, a pause the learner makes while the file loads begins at the run's first read of the hold and may hold that read's answer back. */
+  /** Answers one `Runtime.evaluate` over the CDP connection: the read of the cited test's window as the test bootstrap keeps it, and the read of the working folder with {@link folderAtHold}; for the hold, a pause the learner makes while the file loads begins at the run's first read of the hold and may hold that read's answer back. */
   const answerEvaluate = async (expression: string): Promise<unknown> => {
     // The run's read of the cited test's window, at a pause.
     if (expression.includes('.testWindow')) {
@@ -611,6 +690,11 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       windowReads.push(value)
       return { result: { type: 'object', value } }
     }
+    // The run's read of the test process's working folder, once it reached the hold.
+    if (expression.includes('process.cwd()')) {
+      folderReads.push(folderAtHold)
+      return { result: { type: 'string', value: folderAtHold } }
+    }
     const isRelease = expression.includes('.release()')
     // A test process whose reads of the hold get no answer while it runs.
     if (steps.holdReadsUnanswered && !isRelease) return new Promise(() => {})
@@ -623,10 +707,11 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     }
     return { result: { type: 'boolean', value } }
   }
-  /** Whether the binding reads the test process's identity through the product's ownership check, as a step asks ({@link BunRunSteps.answersWorkingFolder}, {@link BunRunSteps.firstIdentityReadFails}). */
+  /** Whether the binding reads the test process's identity through the product's ownership check, as a step asks ({@link BunRunSteps.answersWorkingFolder}, {@link BunRunSteps.firstIdentityReadFails}, {@link BunRunSteps.changesFolderAfterBind}). */
   const readsIdentity =
     steps.answersWorkingFolder !== undefined ||
-    steps.firstIdentityReadFails === true
+    steps.firstIdentityReadFails === true ||
+    steps.changesFolderAfterBind !== undefined
   /** Answers one read of the test process's identity (its `process.pid` and `process.cwd()`) as the wire message's fields: the first read fails when a step says so, every other names this test process and {@link answeredFolder}. */
   const answerIdentity = (): object => {
     if (steps.firstIdentityReadFails && identityReads.length === 0) {
@@ -655,8 +740,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
           }),
         )
       }
-      // The identity read asks for the process's working folder; every other evaluation is the hold's.
-      if (request.params.expression.includes('process.cwd()'))
+      // The identity read asks for the process's id beside its working folder; every other evaluation (the hold, the folder once the hold is reached, the window) is answered as the test process evaluates it.
+      if (request.params.expression.includes('process.pid'))
         reply(answerIdentity())
       else
         void answerEvaluate(request.params.expression).then((result) =>
@@ -754,6 +839,9 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         this.boundAt = steps.bindsAtLineOnly
           ? { line }
           : { line, column: STOP.column }
+        // A timer the test file set runs the first stop's line once it verified, while the hold keeps the tests waiting.
+        if (armIndex === 0 && steps.firstStopRunsWhileHeld)
+          pauseAtStopWhileHeld()
         // js-debug refreshes the paused stack once the second stop verified.
         if (armIndex === 1 && steps.newsWhileRefreshedPauseIsRead)
           refreshPause()
@@ -1037,6 +1125,9 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     launch,
     learnerContinues,
     learnerContinueRefused,
+    learnerContinueAwaitingAnswer,
+    debuggerWithdrawsBinding,
+    folderReads,
     /** Settles once a held read of Bun's report began ({@link BunRunSteps.holdsReportRead}). */
     reportReadBegun: reportReadBegun.promise,
     /** Lets a held read of Bun's report end. */
@@ -2783,4 +2874,195 @@ test('a read of a Bun test’s window that gets no answer ends at its bound, and
       },
     ],
   )
+})
+
+// Value: protects=p2/outside-voice#7: a pause the run's own first-stop breakpoint alone makes once the debugger verified it, while the hold still keeps the tests waiting (a timer the loaded test file set runs the stop's line), is not taken for the learner's: Codebook resumes it, journals node-test.stop-outside-test with no test entered, reports no learner pause, then releases the hold and captures the stop where the cited test reaches it; fails_when=the wait before the release takes every pause for the learner's, so it reports this one as node-test.learner-paused and waits for a Continue nobody has a reason to press, and the run never reaches its first stop although the learner set no breakpoint; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice): the arming-pause test pauses the test at a learner's breakpoint in another file, and no harness pause hit the run's own breakpoint before the release; seam=none; no_claim=whether a real Bun runs a loaded file's timers while its tests are held, or which hit ids js-debug names for such a pause
+test('a pause the run’s own first stop makes while a Bun test’s tests are held is resumed as outside the cited test, and the test still reaches that stop', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    firstStopRunsWhileHeld: {},
+  })
+  const preparation = harness.run.prepare()
+  // Observed at once, so a run that waits for good fails at its assertions below, not as an unhandled rejection.
+  preparation.catch(() => undefined)
+
+  // Act
+  const stop = await within(preparation, 5_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(typeof stop === 'object', 'the run reached its first stop')
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+  assert.deepEqual(eventsOf(harness.events, 'node-test.stop-outside-test'), [
+    {
+      type: 'node-test.stop-outside-test',
+      detail: { index: 0, testsEntered: 0, resumed: true },
+    },
+  ])
+  assert.deepEqual(eventsOf(harness.events, 'node-test.learner-paused'), [])
+  assert.deepEqual(
+    harness.calls.filter((call) => call !== 'hold-asked'),
+    [
+      'hold-reached',
+      'arm',
+      'bound',
+      'continue',
+      'release',
+      'stop-debugging',
+      'stop-debugging',
+      'close',
+    ],
+  )
+})
+
+// Value: protects=p2/outside-voice#7's limit: a pause at the first stop's place before a Bun test's release that the learner's own breakpoint made beside the run's stays the learner's, as such a pause in a beforeAll hook does: Codebook resumes nothing, journals node-test.stop-outside-test as not resumed and node-test.learner-paused with its place, and once the learner continued, the hold is released and the stop captured; fails_when=Codebook resumes a pause the learner's breakpoint holds (the learner loses it), or journals no node-test.stop-outside-test for a pause at a declared stop outside the cited test, which the README says the run's events show; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice): no harness pause at the stop's place came before the release; seam=none; no_claim=how js-debug names the hit ids of two breakpoints at one place
+test('a pause at a Bun test’s first stop before its release that the learner’s breakpoint made too stays the learner’s', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    firstStopRunsWhileHeld: { namesLearnerBreakpoint: true },
+  })
+  const preparation = harness.run.prepare()
+  // Observed at once, so a run that ends while the learner holds the test fails at its await below, not as an unhandled rejection.
+  preparation.catch(() => undefined)
+  await waitUntil(
+    () =>
+      harness.events.some((event) => event.type === 'node-test.learner-paused'),
+    'the learner pause the run reports',
+    5_000,
+  )
+
+  // Act
+  harness.learnerContinues()
+  const stop = await within(preparation, 5_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(typeof stop === 'object', 'the run reached its first stop')
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+  assert.deepEqual(eventsOf(harness.events, 'node-test.stop-outside-test'), [
+    {
+      type: 'node-test.stop-outside-test',
+      detail: { index: 0, testsEntered: 0, resumed: false },
+    },
+  ])
+  assert.deepEqual(eventsOf(harness.events, 'node-test.learner-paused'), [
+    {
+      type: 'node-test.learner-paused',
+      detail: {
+        index: 0,
+        path: 'packages/app/src/slug.ts',
+        line: 3,
+        column: 3,
+        reason: 'breakpoint',
+      },
+    },
+  ])
+  assert.equal(harness.calls.includes('continue'), false)
+})
+
+// Value: protects=extension/src/ownedNodeTestRun.ts:693:first-stop-unverified-at-release: a Bun test's first stop whose verified binding the debugger withdraws while a learner's pause holds the test before the release is refused with the unbound-stop sentence once the learner continued, and the hold is never released, as a later stop is not resumed to on a withdrawn binding; fails_when=the run checks the first stop's binding only while it arms it, so after the learner's pause it releases the hold on a stop the debugger no longer verifies, and the test can run past it without the promised pause; why_new=Cycle 0156 /gstack-ship pass 2 (Codex structured review): the withdrawn-binding test covers a later stop's continuation, and no harness news came while the first stop waited for its release; seam=none; no_claim=why js-debug withdraws a binding
+test('a Bun test’s first stop whose binding the debugger withdraws while a learner’s pause holds the test is refused as unbound, and the hold is never released', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    learnerPausesWhileArming: {},
+  })
+  const preparation = rejectionOf(harness.run.prepare())
+  await waitUntil(
+    () =>
+      harness.events.some((event) => event.type === 'node-test.learner-paused'),
+    'the learner pause the run reports',
+    5_000,
+  )
+
+  // Act
+  harness.debuggerWithdrawsBinding()
+  harness.learnerContinues()
+  const failure = await within(preparation, 5_000)
+
+  // Assert
+  assert.equal(
+    messageOf(failure),
+    "Declared stop 1 at packages/app/src/slug.ts:3 did not bind on Bun: the debugger verified no breakpoint on that line once the test file had loaded, so the test was not run on. On Bun the first line a module can pause at (in a module that only declares functions, the first statement of its first function) holds the debugger's own module-entry breakpoint, and code that is not loaded yet (a module the test loads later) cannot be armed. Declare the stop on another line of the same function, or in code the test file loads, then start the test again with a new key.",
+  )
+  assert.equal(harness.calls.includes('release'), false)
+  assert.equal(harness.calls.includes('close'), true)
+})
+
+// Value: protects=extension/src/utils/pausedSessions.ts:94:pending-continue-counted-resumed: a learner's Continue at their own pause before a Bun test's release that the adapter has not answered yet keeps the hold, the adapter's refusal of it leaves the pause holding the test, and only the learner's next Continue, which the adapter accepts, lets the run release the hold, so the test still reaches its first stop; fails_when=the wait before the release takes the Continue's request for the end of the pause, releases the hold while the adapter can still refuse it, and from then on counts the pause that still holds the test as the first stop's running time, ending the run with "Timed out waiting for checked Node source stop"; why_new=Cycle 0156 /gstack-ship pass 2 (Codex structured review): the harness answered every Continue of the learner at once, so no test left one unanswered before the release; seam=none; no_claim=how long js-debug takes to answer a Continue, or when it refuses one
+test('a learner’s Continue the adapter has not answered keeps a Bun test’s hold, and after its refusal the test is released only at the next accepted Continue', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    // The budget bounds the attach too, so it leaves the attach room on a loaded machine.
+    budgetMs: 1_000,
+    learnerPausesWhileArming: {},
+  })
+  const preparation = harness.run.prepare().then(
+    (stop) => ({ stop, failure: undefined }),
+    (error: unknown) => ({ stop: undefined, failure: messageOf(error) }),
+  )
+  await waitUntil(
+    () =>
+      harness.events.some((event) => event.type === 'node-test.learner-paused'),
+    'the learner pause the run reports',
+    5_000,
+  )
+
+  // Act
+  const refuseContinue = harness.learnerContinueAwaitingAnswer()
+  // The run looks at the pause several times while the adapter has not answered.
+  await delay(LOOKS_AT_A_HELD_PAUSE_MS)
+  const releasedWhileUnanswered = harness.calls.includes('release')
+  refuseContinue()
+  await delay(HOLDS_A_REFUSED_PAUSE_MS)
+  harness.learnerContinues()
+  const outcome = await within(preparation, 5_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(releasedWhileUnanswered, false)
+  assert.ok(typeof outcome === 'object', 'the run settled')
+  assert.equal(outcome.failure, undefined)
+  assert.deepEqual(
+    {
+      index: outcome.stop?.index,
+      line: outcome.stop?.frame.line,
+      column: outcome.stop?.frame.column,
+    },
+    { index: 0, line: 3, column: 3 },
+  )
+})
+
+// Value: protects=extension/src/ownedNodeTestRun.ts:656:chdir-after-bind: a Bun test whose process the binding confirmed in its working folder, and that then changed its folder before its file finished loading (an awaited initialization let the debugger bind first, then process.chdir() ran), is refused once it reached the hold with the sentence that names the cause and the folder, before any stop is armed or the hold released; fails_when=the folder is checked only when the debugger binds, so the test runs in another folder than the run's manifest names, with other relative paths; why_new=Cycle 0156 /gstack-ship pass 2 (Codex structured review): the folder tests change the folder before the binding's first read, and nothing read the folder again; seam=none; no_claim=how often a real test file changes its folder after the debugger bound (a race only a native run shows)
+test('a Bun test whose process changed its working folder after the debugger bound is refused at its hold, naming that folder, before any stop is armed', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    changesFolderAfterBind: 'packages/app/test/fixtures',
+  })
+
+  // Act
+  const failure = await within(rejectionOf(harness.run.prepare()), 5_000)
+
+  // Assert
+  assert.equal(
+    messageOf(failure),
+    "The Bun test's process changed its working folder while the test file loaded (process.chdir() in the test file, in a module it imports or in a bunfig.toml preload): it runs in packages/app/test/fixtures instead of its working folder packages/app, so Codebook cannot confirm that the debugger belongs to this run and did not run the test. Cite a test that keeps its working folder while its file loads, and start it with a new key.",
+  )
+  assert.deepEqual(harness.identityReads, [harness.workingFolder])
+  assert.deepEqual(harness.folderReads, [
+    join(harness.directory, 'packages', 'app', 'test', 'fixtures'),
+  ])
+  assert.equal(harness.calls.includes('arm'), false)
+  assert.equal(harness.calls.includes('release'), false)
+  assert.equal(harness.calls.includes('close'), true)
 })

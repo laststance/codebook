@@ -2,7 +2,7 @@
  * The debug sessions of a run that are paused now, with the time each spent paused, so a wait can count only the time its test could run.
  *
  * Why it exists: a learner's own breakpoint can hold a Bun test while its file loads, and a wait that samples the pause state at each look counts as running time a pause that began and ended between two looks, or while the wait awaited an answer. The pause and resume transitions themselves say when running time stops and starts, and only the adapter's answer says whether a resume or step took place: one it refuses leaves the test paused.
- * Called by {@link OwnedNodeTestRun}: its debug adapter tracker reports each pause ({@link PausedSessions.pause}), each resume or step request ({@link PausedSessions.requestResume}) with the adapter's answer to it ({@link PausedSessions.settleResume}), and each `continued` event or session end ({@link PausedSessions.resume}); its wait for a Bun test's hold reads {@link PausedSessions.has} and {@link PausedSessions.runningClockMs}, and its continuation checks read {@link PausedSessions.has}.
+ * Called by {@link OwnedNodeTestRun}: its debug adapter tracker reports each pause ({@link PausedSessions.pause}), each resume or step request ({@link PausedSessions.requestResume}) with the adapter's answer to it ({@link PausedSessions.settleResume}), and each `continued` event or session end ({@link PausedSessions.resume}); its wait for a Bun test's hold reads {@link PausedSessions.has} and {@link PausedSessions.runningClockMs}, its wait before the hold's release reads {@link PausedSessions.remainsPaused}, and its continuation checks read {@link PausedSessions.has}.
  * @example
  * const paused = new PausedSessions()
  * paused.pause('session-1') // a `stopped` event
@@ -83,7 +83,7 @@ export class PausedSessions {
   }
 
   /**
-   * Tells whether a session is paused now and was not asked to run on.
+   * Tells whether a session is paused now and was not asked to run on, for a caller that must not send a resume or step of its own once one was asked for (a second Continue); {@link remainsPaused} tells whether the pause has ended.
    * @param sessionId - The debug session.
    * @returns `true` between its pause and the next resume or step request (again once the adapter refused that request), `continued` event or end.
    * @example paused.has('session-1') // => true after a `stopped` event and before the next resume or step request
@@ -93,6 +93,22 @@ export class PausedSessions {
       this.pausedSinceMs.has(sessionId) &&
       !this.unansweredResumes.has(sessionId)
     )
+  }
+
+  /**
+   * Tells whether a session's pause has not ended yet, also while a resume or step of it waits for the adapter's answer: only an accepted answer ({@link settleResume}), a `continued` event or the session's end ({@link resume}) ends it, and a refused request leaves it as it was.
+   *
+   * Why it exists: a wait that lets a test run on only once a pause ended must not take a Continue the adapter has not answered for a resume, since the adapter can still refuse it and leave the test paused where it was; {@link has} answers `false` from the request on instead.
+   * Called by {@link OwnedNodeTestRun}'s wait before a Bun test's hold is released.
+   * @param sessionId - The debug session.
+   * @returns `true` from its pause to an accepted resume or step, a `continued` event or its end, whatever request still waits for an answer.
+   * @example
+   * paused.pause('session-1')
+   * paused.requestResume('session-1', 7) // the learner's Continue, not answered yet
+   * paused.remainsPaused('session-1') // => true, while paused.has('session-1') => false
+   */
+  remainsPaused(sessionId: string): boolean {
+    return this.pausedSinceMs.has(sessionId)
   }
 
   /**

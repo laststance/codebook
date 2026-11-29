@@ -83,7 +83,7 @@ export function nodeTestBunHelp() {
       },
       {
         code: 'RUNTIME_FAILED',
-        when: 'the debugger never verifies a declared stop on its line while the stop is armed, once the test file has loaded for the first stop or during the previous pause for a later one (code the test loads later, or the line that holds the debugger’s own module-entry breakpoint), or no longer verifies a later stop right before the test is resumed to it: such an unverified stop is refused before the test runs on, unlike a verified stop the test never reaches, which ends the run at the test’s exit (results); for example the first stop at src/slug.ts:3',
+        when: 'the debugger never verifies a declared stop on its line while the stop is armed, once the test file has loaded for the first stop or during the previous pause for a later one (code the test loads later, or the line that holds the debugger’s own module-entry breakpoint), or no longer verifies the first stop right before the test is released to it, or a later stop right before the test is resumed to it: such an unverified stop is refused before the test runs on, unlike a verified stop the test never reaches, which ends the run at the test’s exit (results); for example the first stop at src/slug.ts:3',
         message: unboundBunStopText(
           { declaredStopIndex: 0, path: 'src/slug.ts', line: 3 },
           'test',
@@ -91,7 +91,7 @@ export function nodeTestBunHelp() {
       },
       {
         code: 'RUNTIME_FAILED',
-        when: 'the test process, in the run’s process group, runs in another folder than its working folder when the debugger is bound: Bun loads the test file while the debugger attaches, so a process.chdir() in the test file, in a module it imports or in a bunfig.toml preload moves it first; the run ends at once, before the test runs, instead of at the end of the attach’s wait. <folder> is the folder’s repository-relative path, or reads a folder outside the repository',
+        when: 'the test process, in the run’s process group, runs in another folder than its working folder when the debugger is bound: Bun loads the test file while the debugger attaches, so a process.chdir() in the test file, in a module it imports or in a bunfig.toml preload moves it first; the run ends at once, before the test runs, instead of at the end of the attach’s wait. The folder is read once more when the test file has loaded, before the first stop is armed, so a process.chdir() that runs after the debugger was bound (behind an awaited initialization, for example) is refused the same way. <folder> is the folder’s repository-relative path, or reads a folder outside the repository',
         message: bunTestFolderChangedText('<folder>', '<workingFolder>'),
       },
     ],
