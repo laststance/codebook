@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import fsPromises, { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { before, test, type TestContext } from 'node:test'
 
 import { NODE_TEST_HISTORY_DIRECTORY } from '../constants'
 import { StudyError } from '../errors'
+import * as journalWriterModule from '../nodeHistoryJournalWriter'
 import {
   nodeTestHistorySealSchema,
   type NodeTestLearningMaterialContent,
 } from '../nodeTestHistorySchemas'
 import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { describeNodeLearningSave } from '../utils/describeNodeLearningSave'
 import { withStorageLock } from '../utils/withStorageLock'
 
@@ -258,7 +260,7 @@ test('learning saved while a Bun run recorded that cites its stop is no longer r
   assert.equal(read, 'INVALID_REFERENCE')
 })
 
-// Value: protects=F3 for a save queued across the seal: a codebook_explain_node_history save the store checked while the Bun run recorded, then held behind another writer of the learning storage until the refused report's seal attributed the stops to no test, is refused with INVALID_REFERENCE naming the stop and the report, and the stored material keeps revision 1; fails_when=the queued save is written after the seal because its citation was checked only before the lock (the check under the lock ran only for a refused citation), so the store holds revision 2 whose step cites a stop no test owns; why_new=/gstack-ship pass 1 (outside voice, Codex structured review): the other tests save either before the seal or after it, never one that waits across it; seam=none (the store's read is only observed, so the seal lands after the save's first check); no_claim=a seal that lands between the check under the lock and the write (that save is a pause-time save, whose resource read nodeTestBunReportRefusal tests), and the service's wording of the refusal
+// Value: protects=F3 for a save queued across the seal: a codebook_explain_node_history save the store checked while the Bun run recorded, then held behind another writer of the learning storage until the refused report's seal attributed the stops to no test, is refused with INVALID_REFERENCE naming the stop and the report, and the stored material keeps revision 1; fails_when=the queued save is written after the seal because its citation was checked only before the lock (the check under the lock ran only for a refused citation), so the store holds revision 2 whose step cites a stop no test owns; why_new=/gstack-ship pass 1 (outside voice, Codex structured review): the other tests save either before the seal or after it, never one that waits across it; seam=none (the store's read is only observed, so the seal lands after the save's first check); no_claim=a seal that lands between the check under the lock and the write (the next two tests: /gstack-ship pass 2 found that such a save was written after the seal, not a pause-time save), and the service's wording of the refusal
 test('a save checked while a Bun run records and held behind another write until the refused seal lands is refused, and the stored revision stays', async (context) => {
   // Arrange
   const directory = await learningDirectory(context)
@@ -330,6 +332,213 @@ test('a save checked while a Bun run records and held behind another write until
   releaseOtherWrite()
   await otherWrite
   const refusal = await queuedSave
+  const stored = await store.readLearningMaterial(header.studyId).then(
+    (material) => ({
+      revision: material?.revision,
+      reference: material?.content.steps[0]?.reference,
+    }),
+    (error: unknown) => codeAndMessage(error),
+  )
+
+  // Assert
+  assert.deepEqual(refusal, {
+    code: 'INVALID_REFERENCE',
+    message:
+      'codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/redirect.ts:2 of a run whose test report could not confirm that exactly the cited test ran (The title pattern matched 2 tests in test/core/redirect.test.ts: ["Redirect","handles redirect with explicit status"], ["Redirect handles","redirect with explicit status"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.',
+  })
+  assert.deepEqual(stored, {
+    revision: 1,
+    reference: { type: 'output', sequence: 1, channel: 'stdout' },
+  })
+})
+
+// Value: protects=F3 at the last step of a save: a codebook_explain_node_history save whose last citation read, made under the storage lock while the Bun run still recorded, answered before the refused report's seal landed, and whose material was not yet written when that seal stood, is refused with INVALID_REFERENCE naming the stop and the report, and the replay keeps reading the stored revision 1; fails_when=the material is written after the seal without a check against it (the seal is published outside any turn the save holds), so the store answers revision 2 and replaces the valid revision with one whose step cites a stop no test owns, which the replay refuses to display; why_new=/gstack-ship pass 2 (outside voice, Codex structured review): the test above lands the seal while the save waits for the storage lock, before its last citation read, never between that read and the write; seam=none (the store's read is wrapped only to hold the last read's answer until the seal stands); no_claim=a seal that another window's writer publishes in that gap (the publication turn the save and the seal share is this window's), and the service's wording of the refusal
+test('a save whose last citation read answered right before the refused Bun seal landed is refused, and the replay keeps the stored revision', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const header = bunTestHistoryHeader(WORKSPACE_KEY)
+  const writer = await store.start(header)
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 100,
+    channel: 'stdout',
+    text: 'bun test v1.4.5\n',
+  })
+  await writer.appendStop({
+    index: 0,
+    runId: 'bun-test-run',
+    sessionId: 'bun-test-session',
+    threadId: 1,
+    elapsedMs: 200,
+    worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
+    source: header.configuration.source,
+    frame: { id: 1, name: 'redirect', line: 2, column: 3 },
+    variables: [],
+    facts: [
+      { path: 'url', mode: 'value', display: "'/hello'", type: 'string' },
+    ],
+    debuggerSnapshot: {
+      version: 1,
+      frames: [],
+      variables: [],
+      limitations: [],
+    },
+  })
+  await store.saveLearningMaterial(
+    header.studyId,
+    0,
+    materialCiting({ type: 'output', sequence: 1, channel: 'stdout' }),
+  )
+  let releaseLastRead!: () => void
+  const sealStands = new Promise<void>((resolve) => {
+    releaseLastRead = resolve
+  })
+  let isLastReadAnswerHeld = false
+  let readCount = 0
+  const realRead = store.read.bind(store)
+  context.mock.method(store, 'read', async (studyId: string) => {
+    readCount += 1
+    const readNumber = readCount
+    const history = await realRead(studyId)
+    // The save reads the history before the storage lock, then once more under it as its last citation read before the write: that answer waits until the seal stands.
+    if (readNumber === 2) {
+      isLastReadAnswerHeld = true
+      await sealStands
+    }
+    return history
+  })
+
+  // Act
+  const save = store
+    .saveLearningMaterial(
+      header.studyId,
+      1,
+      materialCiting({
+        type: 'stop',
+        sequence: 2,
+        sourceHash: header.configuration.source.hash,
+      }),
+    )
+    .then(
+      (material) => ({ savedRevision: material.revision }),
+      (error: unknown) => codeAndMessage(error),
+    )
+  await waitUntil(
+    () => isLastReadAnswerHeld,
+    'the save’s last citation read before its write',
+  )
+  writer.markStopsUnattributed(TWO_TESTS_MATCHED)
+  await writer.finish('partial', TWO_TESTS_MATCHED)
+  releaseLastRead()
+  const refusal = await save
+  const stored = await store.readLearningMaterial(header.studyId).then(
+    (material) => ({
+      revision: material?.revision,
+      reference: material?.content.steps[0]?.reference,
+    }),
+    (error: unknown) => codeAndMessage(error),
+  )
+
+  // Assert
+  assert.deepEqual(refusal, {
+    code: 'INVALID_REFERENCE',
+    message:
+      'codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/redirect.ts:2 of a run whose test report could not confirm that exactly the cited test ran (The title pattern matched 2 tests in test/core/redirect.test.ts: ["Redirect","handles redirect with explicit status"], ["Redirect handles","redirect with explicit status"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.',
+  })
+  assert.deepEqual(stored, {
+    revision: 1,
+    reference: { type: 'output', sequence: 1, channel: 'stdout' },
+  })
+})
+
+// Value: protects=the turn a history's seal and its learning material's publication share (F3): a codebook_explain_node_history save that reaches its write while the refused report's seal is being renamed into place waits until that seal stands, is then checked against it and refused with INVALID_REFERENCE naming the stop and the report, and the replay keeps reading the stored revision 1; fails_when=the seal is published outside the history's publication turn, the material's write runs outside it, or the turn writes without checking a seal that landed before it, so the save answers revision 2 under a seal that withdraws its stop (or, with no turn taken, the wait for it times out); why_new=/gstack-ship pass 2 (outside voice, Codex structured review): the test above lets the seal stand before the save's write starts, so it passes without the shared turn; seam=none (the rename of sealed.json is held and the store's call of the turn is only observed); no_claim=a seal that another window's writer publishes (the turn is this window's), and the service's wording of the refusal
+test('a save that reaches its write while the refused Bun seal is being published waits for the seal, is refused, and the replay keeps the stored revision', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const header = bunTestHistoryHeader(WORKSPACE_KEY)
+  const writer = await store.start(header)
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 100,
+    channel: 'stdout',
+    text: 'bun test v1.4.5\n',
+  })
+  await writer.appendStop({
+    index: 0,
+    runId: 'bun-test-run',
+    sessionId: 'bun-test-session',
+    threadId: 1,
+    elapsedMs: 200,
+    worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
+    source: header.configuration.source,
+    frame: { id: 1, name: 'redirect', line: 2, column: 3 },
+    variables: [],
+    facts: [
+      { path: 'url', mode: 'value', display: "'/hello'", type: 'string' },
+    ],
+    debuggerSnapshot: {
+      version: 1,
+      frames: [],
+      variables: [],
+      limitations: [],
+    },
+  })
+  await store.saveLearningMaterial(
+    header.studyId,
+    0,
+    materialCiting({ type: 'output', sequence: 1, channel: 'stdout' }),
+  )
+  let releaseSealRename!: () => void
+  const sealMayStand = new Promise<void>((resolve) => {
+    releaseSealRename = resolve
+  })
+  let isSealRenameHeld = false
+  const realRename = fsPromises.rename.bind(fsPromises)
+  context.mock.method(
+    fsPromises,
+    'rename',
+    async (from: string, to: string) => {
+      // Only the seal's rename into place waits; the material's and every other rename keep their real speed.
+      if (String(to).endsWith('sealed.json')) {
+        isSealRenameHeld = true
+        await sealMayStand
+      }
+      return realRename(from, to)
+    },
+  )
+  writer.markStopsUnattributed(TWO_TESTS_MATCHED)
+  const sealing = writer.finish('partial', TWO_TESTS_MATCHED)
+  await waitUntil(() => isSealRenameHeld, 'the seal’s rename into place')
+  // Observed from here on, the turn's calls are the save's.
+  const publicationTurns = context.mock.method(
+    journalWriterModule,
+    'withHistoryPublicationTurn',
+  )
+
+  // Act
+  const save = store
+    .saveLearningMaterial(
+      header.studyId,
+      1,
+      materialCiting({
+        type: 'stop',
+        sequence: 2,
+        sourceHash: header.configuration.source.hash,
+      }),
+    )
+    .then(
+      (material) => ({ savedRevision: material.revision }),
+      (error: unknown) => codeAndMessage(error),
+    )
+  await waitUntil(
+    () => publicationTurns.mock.callCount() === 1,
+    'the save’s publication turn',
+  )
+  releaseSealRename()
+  await sealing
+  const refusal = await save
   const stored = await store.readLearningMaterial(header.studyId).then(
     (material) => ({
       revision: material?.revision,

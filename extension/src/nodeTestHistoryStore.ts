@@ -41,6 +41,7 @@ import {
   HISTORY_HEADER_FILE,
   HISTORY_JOURNAL_FILE,
   HISTORY_SEAL_FILE,
+  withHistoryPublicationTurn,
 } from './nodeHistoryJournalWriter'
 import {
   nodeTestHistoryLearningDecisionSchema,
@@ -1309,7 +1310,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
 
   /**
    * Checks the stored revision and writes the next one; the body of {@link saveLearningMaterial}, run under the storage lock once this window's earlier saves of the history ended.
-   * A history that still recorded at the check before the lock is read and checked again right before the write: a save can wait for the lock while the run goes on, and the seal of a Bun test run whose report refused the cited test withdraws the stops a step could cite until then (F3).
+   * A history that still recorded at the check before the lock is read and checked again under it: a save can wait for the lock while the run goes on, and the seal of a Bun test run whose report refused the cited test withdraws the stops a step could cite until then (F3). The write then takes the history's publication turn, which this window's seal takes too ({@link publishLearningMaterial}).
    * @param studyId - The history the material explains.
    * @param expectedRevision - The revision the agent read, 0 before the first save.
    * @param content - The content the agent offered.
@@ -1324,8 +1325,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     content: Types['MaterialContent'],
     preparing: ReturnType<typeof this.prepareLearningMaterial>,
   ): Promise<Types['Material']> {
-    const codec = this.descriptor.learningMaterial
-    let prepared = await preparing
+    const prepared = await preparing
     // Under the lock the stored file is read for its revision; the stored material's own citations are not this save's concern.
     const current = await this.readLearningMaterialFile(studyId)
     const currentRevision = current?.revision ?? 0
@@ -1335,13 +1335,44 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
         currentRevision,
       )
     // A sealed history's journal and seal no longer change, so its check before the lock stands. One that still recorded is checked again against what it holds now: the entries a refused citation names may have arrived since, or a seal that attributes the stops to no test, which a step may no longer cite (F3).
-    if (prepared.status === 'recording')
+    const checked =
+      prepared.status === 'recording'
+        ? await this.prepareLearningMaterial(studyId, content)
+        : prepared
+    return withHistoryPublicationTurn(this.path(studyId), () =>
+      this.publishLearningMaterial(studyId, currentRevision, content, checked),
+    )
+  }
+
+  /**
+   * Publishes the next revision of a history's learning material, in the history's publication turn ({@link withHistoryPublicationTurn}), the one its writer publishes its seal in, so no seal of this window lands between the material's last citation check and its rename (F3); run by {@link writeLearningMaterial} once the revision check passed.
+   * A seal is the one change that can withdraw an event a step cites (a Bun test run's stops attributed to no test), and the history's entries only grow: a history that still recorded at the last check is read again only when a seal now stands, so the turn, which holds the seal back, is held for the full read only then.
+   * @param studyId - The history the material explains.
+   * @param currentRevision - The stored revision, which the new one follows.
+   * @param content - The content the agent offered.
+   * @param checked - The latest check of the citations ({@link prepareLearningMaterial}).
+   * @returns The material as written, at `currentRevision` plus one.
+   * @throws The refusal (`INVALID_REFERENCE`) of the latest check of the citations, also of one made in this turn against a seal that landed after the check under the lock; what the write throws. Nothing is written in either case.
+   * @example await withHistoryPublicationTurn(this.path(studyId), () => this.publishLearningMaterial(studyId, 1, content, checked)) // => { revision: 2, … }
+   */
+  private async publishLearningMaterial(
+    studyId: string,
+    currentRevision: number,
+    content: Types['MaterialContent'],
+    checked: Awaited<ReturnType<typeof this.prepareLearningMaterial>>,
+  ): Promise<Types['Material']> {
+    let prepared = checked
+    // A seal that landed after the check under the lock is checked against before the write; no later seal of this window lands before the rename.
+    if (
+      prepared.status === 'recording' &&
+      existsSync(join(this.path(studyId), HISTORY_SEAL_FILE))
+    )
       prepared = await this.prepareLearningMaterial(studyId, content)
     if (prepared.refusal || !prepared.content)
       throw (
         prepared.refusal ?? new Error('The learning material was not parsed.')
       )
-    const material = codec.buildMaterial({
+    const material = this.descriptor.learningMaterial.buildMaterial({
       studyId,
       revision: currentRevision + 1,
       updatedAt: new Date().toISOString(),

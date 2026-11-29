@@ -16,6 +16,37 @@ export const HISTORY_HEADER_FILE = 'header.json'
 export const HISTORY_JOURNAL_FILE = 'events.jsonl'
 export const HISTORY_SEAL_FILE = 'sealed.json'
 
+/** The last publication queued for each history folder of this process, settled whatever its outcome ({@link withHistoryPublicationTurn}); a folder leaves the map once its last queued publication settled. */
+const publicationTurns = new Map<string, Promise<void>>()
+
+/**
+ * Runs one publication into a history's folder once the publications of the same folder queued before it in this process have settled: the seal (or the removal of a history that holds nothing to replay) and a learning material with the citation check it was last checked by take turns, so a seal never lands between a material's check and its rename (F3).
+ * Called by {@link HistoryJournalWriter.finish} for the seal and by {@link NodeHistoryStore.saveLearningMaterial} for the material. The turn orders this window's writer and store only; another window's writer publishes its seal outside it.
+ * @param historyDirectory - The history's folder, named by the same path by the store and by the writer the store made for it.
+ * @param publish - The publication; it starts once the earlier ones of the folder settled, also when they failed.
+ * @returns What `publish` returned.
+ * @throws What `publish` threw; a failed publication does not hold back the next one.
+ * @example await withHistoryPublicationTurn(historyDirectory, () => atomicPrivateWrite(sealPath, seal, limitBytes))
+ */
+export function withHistoryPublicationTurn<Value>(
+  historyDirectory: string,
+  publish: () => Promise<Value>,
+): Promise<Value> {
+  const earlier = publicationTurns.get(historyDirectory) ?? Promise.resolve()
+  const publication = earlier.then(publish)
+  const settled = publication.then(
+    () => undefined,
+    () => undefined,
+  )
+  publicationTurns.set(historyDirectory, settled)
+  // The folder's entry goes once no later publication queued behind this one, so the map holds only folders with a publication in flight.
+  void settled.then(() => {
+    if (publicationTurns.get(historyDirectory) === settled)
+      publicationTurns.delete(historyDirectory)
+  })
+  return publication
+}
+
 /**
  * Serializes fsynced journal appends so every kind of evidence keeps one verified timeline, for any history profile: the profile's rules decide what an entry may follow, the writer decides durability. The first failed entry ends that timeline; the verified prefix can still be sealed as partial.
  * Built by a profile's storage descriptor ({@link HistoryStorageDescriptor.createWriter}) and returned by {@link NodeTestHistoryStore.start}; its subclasses add the entry methods of their profile.
@@ -87,7 +118,7 @@ export class HistoryJournalWriter<Types extends HistoryTypes> {
 
   /**
    * Fsyncs and seals the journal; after a failed entry only the verified prefix can be sealed, as partial; called by {@link StudyService.stopRecord}.
-   * The profile's rules decide whether `complete` is honest; a repeated or concurrent call joins the first one, so Save, Stop and a self-exit at once give one seal.
+   * The profile's rules decide whether `complete` is honest; a repeated or concurrent call joins the first one, so Save, Stop and a self-exit at once give one seal. The seal is published in the history's publication turn ({@link withHistoryPublicationTurn}), after a learning material of this window whose publication is in flight, so it never lands between that material's last citation check and its write.
    * @param status - `complete` for evidence the caller verified as whole, else `partial`.
    * @param reason - Why a partial history ended.
    * @returns The SHA-256 of the sealed journal, the run's `recording.contextHash`; `undefined` when the writer was abandoned before the call (nothing is sealed, nothing throws).
@@ -116,64 +147,10 @@ export class HistoryJournalWriter<Types extends HistoryTypes> {
           'Node history journal has bytes its writer never confirmed; it remains an interrupted prefix.',
         )
       }
-      // A history that holds nothing to replay: its folder is removed when it seals, so it is listed nowhere and takes no place of the saved study limit (D6, F85). A folder that cannot be removed is sealed as any other.
-      if (
-        this.rules.holdsNothingToReplay(this.entries) &&
-        // Learning material or understanding marks saved before the first entry keep the folder, sealed as any other (F274).
-        !(await holdsLearnerFiles(this.directory)) &&
-        (await rm(this.directory, { recursive: true, force: true }).then(
-          () => true,
-          () => false,
-        ))
-      ) {
-        this.sealedHash = sha256(journal)
-        this.removedAsEmpty = true
-        this.closed = true
-        this.reportClosed()
-        return this.sealedHash
-      }
-      const seal = this.rules.buildSeal({
-        studyId: this.header.studyId,
-        status,
-        reason: reason === undefined ? undefined : cutHistoryReason(reason),
-        journal,
-        entryCount: this.entries,
-        endedAt: new Date().toISOString(),
-        ...(this.failure ? { appendFailure: this.failure } : {}),
-        limitReached: this.limitReached,
-      })
-      await atomicPrivateWrite(
-        join(this.directory, HISTORY_SEAL_FILE),
-        seal,
-        this.rules.sealLimitBytes,
-        // A seal that finishes after the writer was abandoned (a timeout) never publishes: the folder was reported interrupted.
-        () => {
-          if (this.abandoned)
-            throw new Error(
-              'Node history seal was abandoned before it was published.',
-            )
-        },
-        // The hash is recorded, and the writer closed, in the tick the rename resolved: the temporary file's cleanup still awaited after it must hide a published seal neither from the recorder's deadline nor from this window's listing, which would read it as recording.
-        () => {
-          this.sealedHash = seal.journalHash
-          this.closed = true
-          this.reportClosed()
-        },
+      // What the seal publishes, or the folder it removes, waits for a learning material of this window whose publication is in flight, and holds the next one back (F3).
+      return withHistoryPublicationTurn(this.directory, () =>
+        this.publishSeal(status, reason, journal),
       )
-      // An abandon that landed during the publish itself: the folder was reported interrupted, so the file just published goes again.
-      if (this.abandoned) {
-        this.sealedHash = undefined
-        await rm(join(this.directory, HISTORY_SEAL_FILE), { force: true })
-        throw new Error(
-          'Node history seal was abandoned before it was published.',
-        )
-      }
-      this.sealedHash = seal.journalHash
-      this.closed = true
-      // The seal is published first: another window never finds neither the seal nor the record. The removal is awaited by nobody, so a stalled file system cannot hold back a seal that already stands; a record that stays is ignored once the seal exists.
-      void this.removeWriterRecord()
-      this.reportClosed()
-      return seal.journalHash
     })().catch((error: unknown) => {
       // An abandoned writer stays closed; any other failed seal may be tried again.
       if (!this.abandoned) {
@@ -184,6 +161,80 @@ export class HistoryJournalWriter<Types extends HistoryTypes> {
     })
     this.finishOperation = operation
     return operation
+  }
+
+  /**
+   * Removes a history that holds nothing to replay, or publishes the seal of its verified journal; the part of {@link finish} that runs in the history's publication turn ({@link withHistoryPublicationTurn}), once the accepted entries are written and the journal holds no byte they did not confirm.
+   * @param status - `complete` or `partial`, as {@link finish} takes it.
+   * @param reason - Why a partial history ended.
+   * @param journal - The journal's bytes, as the entries confirmed them.
+   * @returns The SHA-256 of the sealed journal, also for a history removed as empty.
+   * @throws When the seal cannot be written, or the writer was abandoned while it was in flight (a `sealed.json` already published is removed again).
+   * @example await withHistoryPublicationTurn(this.directory, () => this.publishSeal('partial', 'Cancelled by the learner.', journal)) // => 'a3f…'
+   */
+  private async publishSeal(
+    status: 'complete' | 'partial',
+    reason: string | undefined,
+    journal: Buffer,
+  ): Promise<string> {
+    // A history that holds nothing to replay: its folder is removed when it seals, so it is listed nowhere and takes no place of the saved study limit (D6, F85). A folder that cannot be removed is sealed as any other.
+    if (
+      this.rules.holdsNothingToReplay(this.entries) &&
+      // Learning material or understanding marks saved before the first entry keep the folder, sealed as any other (F274).
+      !(await holdsLearnerFiles(this.directory)) &&
+      (await rm(this.directory, { recursive: true, force: true }).then(
+        () => true,
+        () => false,
+      ))
+    ) {
+      this.sealedHash = sha256(journal)
+      this.removedAsEmpty = true
+      this.closed = true
+      this.reportClosed()
+      return this.sealedHash
+    }
+    const seal = this.rules.buildSeal({
+      studyId: this.header.studyId,
+      status,
+      reason: reason === undefined ? undefined : cutHistoryReason(reason),
+      journal,
+      entryCount: this.entries,
+      endedAt: new Date().toISOString(),
+      ...(this.failure ? { appendFailure: this.failure } : {}),
+      limitReached: this.limitReached,
+    })
+    await atomicPrivateWrite(
+      join(this.directory, HISTORY_SEAL_FILE),
+      seal,
+      this.rules.sealLimitBytes,
+      // A seal that finishes after the writer was abandoned (a timeout) never publishes: the folder was reported interrupted.
+      () => {
+        if (this.abandoned)
+          throw new Error(
+            'Node history seal was abandoned before it was published.',
+          )
+      },
+      // The hash is recorded, and the writer closed, in the tick the rename resolved: the temporary file's cleanup still awaited after it must hide a published seal neither from the recorder's deadline nor from this window's listing, which would read it as recording.
+      () => {
+        this.sealedHash = seal.journalHash
+        this.closed = true
+        this.reportClosed()
+      },
+    )
+    // An abandon that landed during the publish itself: the folder was reported interrupted, so the file just published goes again.
+    if (this.abandoned) {
+      this.sealedHash = undefined
+      await rm(join(this.directory, HISTORY_SEAL_FILE), { force: true })
+      throw new Error(
+        'Node history seal was abandoned before it was published.',
+      )
+    }
+    this.sealedHash = seal.journalHash
+    this.closed = true
+    // The seal is published first: another window never finds neither the seal nor the record. The removal is awaited by nobody, so a stalled file system cannot hold back a seal that already stands; a record that stays is ignored once the seal exists.
+    void this.removeWriterRecord()
+    this.reportClosed()
+    return seal.journalHash
   }
 
   /** The hash of the seal this writer published, `undefined` until `sealed.json` stands; read by the recorder's seal bound so a published seal is never abandoned. */
