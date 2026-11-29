@@ -80,6 +80,37 @@ const WORKER_TEXT = [
   '',
 ].join('\n')
 
+/** The fixture test file beside a `bunfig.toml` test preload: its `beforeEach`, its `afterEach` and its one test each print the cited test's window, through the printer the preload installs. */
+const PRELOADED_ORDER_TEST_TEXT = [
+  "import { afterEach, beforeEach, test } from 'bun:test'",
+  '',
+  "const printWindow = (place: string): void => Reflect.get(globalThis, 'printWindow')(place)",
+  "beforeEach(() => printWindow('file beforeEach'))",
+  "afterEach(() => printWindow('file afterEach'))",
+  "test('prints the window', () => printWindow('test body'))",
+  '',
+].join('\n')
+
+/**
+ * The text of a learner's `bunfig.toml` test preload that prints the cited test's window as the test bootstrap keeps it, in its own global `beforeEach` and `afterEach`, and installs that printer for the test file.
+ * @param holdName - The global the run's hold lives under ({@link bunTestHoldGlobalName}).
+ * @returns The preload's text.
+ */
+function windowPrintingPreloadText(holdName: string): string {
+  return [
+    "import { afterEach, beforeEach } from 'bun:test'",
+    '',
+    `const holdName = ${JSON.stringify(holdName)}`,
+    'function printWindow(place: string): void {',
+    '  console.log(`window at ${place}: ${JSON.stringify(Reflect.get(globalThis, holdName)?.testWindow ?? null)}`)',
+    '}',
+    "Reflect.set(globalThis, 'printWindow', printWindow)",
+    "beforeEach(() => printWindow('preload beforeEach'))",
+    "afterEach(() => printWindow('preload afterEach'))",
+    '',
+  ].join('\n')
+}
+
 /** The fixture test file: one test that fails in its first attempt and passes in its second, which its `retry` option runs; an `afterAll` hook of the file runs after both. */
 const RETRIED_TEST_TEXT = [
   "import { afterAll, expect, test } from 'bun:test'",
@@ -376,5 +407,103 @@ test(
     assert.equal(verdict, 'passed')
     assert.match(result.output, /file afterAll after 2 attempts/)
     assert.equal(written, '2')
+  },
+)
+
+// Value: protects=p3/red-team#2's rule as a real `bun test` runs it: a working folder's bunfig.toml test preload loads before the test bootstrap, so its own global beforeEach runs before the bootstrap opens the cited test's window and its afterEach inside it, while the test file's beforeEach, the test body and the file's afterEach run inside, which the help, the README and the early-exit sentence state; fails_when=Bun runs the hooks in another order, so the places those texts name as outside the cited test are no longer the outside places; why_new=no test ran the bootstrap beside a bunfig.toml test preload (a guard of Bun's order, green on the reviewed head, not a red test: the texts' tests are the red ones); seam=none; no_claim=a declared stop in such a hook (the run's harness tests resume a pause outside the window), and Bun releases other than 1.4.5
+test(
+  'a bunfig.toml test preload’s beforeEach runs before the cited test’s window opens and its afterEach inside it',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-bun-test-preloaded-')),
+    )
+    t.after(() => removeTestFolder(root))
+    await mkdir(join(root, 'test'))
+    await writeFile(
+      join(root, 'package.json'),
+      '{ "name": "bun-preloaded-fixture", "private": true }\n',
+    )
+    await writeFile(
+      join(root, 'bunfig.toml'),
+      '[test]\npreload = ["./learner-preload.ts"]\n',
+    )
+    await writeFile(
+      join(root, 'test', 'order.test.ts'),
+      PRELOADED_ORDER_TEST_TEXT,
+    )
+    const configuration: NodeTestConfiguration = {
+      version: 1,
+      adapter: 'bun-test',
+      book: { bookId: 'order', revision: 1, nodeId: 'order', anchorIndex: 0 },
+      testFile: 'test/order.test.ts',
+      testHash: sha256(PRELOADED_ORDER_TEST_TEXT),
+      testTitles: ['prints the window'],
+      source: {
+        path: 'test/order.test.ts',
+        hash: sha256(PRELOADED_ORDER_TEST_TEXT),
+        line: 6,
+        column: 33,
+      },
+      inspections: [{ path: 'printWindow', mode: 'value', required: true }],
+    }
+    const plan = await planBunTestExecution({
+      root,
+      testFile: join(root, configuration.testFile),
+    })
+    const launch = await prepareBunTestLaunch(root, configuration, plan)
+    // The preload prints the run's own window, so it names the hold's global, made of the launch's token.
+    await writeFile(
+      join(root, 'learner-preload.ts'),
+      windowPrintingPreloadText(bunTestHoldGlobalName(launch.holdToken)),
+    )
+    const owned = await launchNodeTest(
+      launch,
+      process.execPath,
+      () => undefined,
+    )
+    let inspector: Cdp | undefined
+    t.after(async () => {
+      inspector?.close()
+      await owned.close().catch(() => undefined)
+      await removeTestFolder(launch.report.directory)
+    })
+
+    // Act
+    const endpoint = await owned.inspectorEndpoint(
+      AbortSignal.timeout(BUN_STEP_TIMEOUT_MS),
+    )
+    const connected = await Cdp.connect(endpoint, () => undefined)
+    inspector = connected
+    await connected.request('Runtime.runIfWaitingForDebugger', undefined)
+    await waitUntil(
+      async () =>
+        (await evaluate(
+          connected,
+          bunTestHoldReachedExpression(launch.holdToken),
+        )) === true,
+      'the Bun test hold',
+      BUN_STEP_TIMEOUT_MS,
+    )
+    await evaluate(connected, bunTestHoldReleaseExpression(launch.holdToken))
+    const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
+    const printed = result.output
+      .split('\n')
+      .filter((line) => line.startsWith('window at '))
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal },
+      { exitCode: 0, signal: null },
+      result.output,
+    )
+    assert.deepEqual(printed, [
+      'window at preload beforeEach: {"insideTest":false,"testsEntered":0}',
+      'window at file beforeEach: {"insideTest":true,"testsEntered":1}',
+      'window at test body: {"insideTest":true,"testsEntered":1}',
+      'window at file afterEach: {"insideTest":true,"testsEntered":1}',
+      'window at preload afterEach: {"insideTest":true,"testsEntered":1}',
+    ])
   },
 )

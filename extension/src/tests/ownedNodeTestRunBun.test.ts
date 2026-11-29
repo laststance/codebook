@@ -2520,7 +2520,7 @@ test('a Bun test whose declared stop runs only in an afterAll hook is resumed th
   assert.ok(failure instanceof StudyError)
   assert.equal(
     failure.message,
-    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from its beforeEach hooks to its afterEach hooks; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
   )
   assert.equal(failure.recoveryOverride, NODE_TEST_BUN_FAILED_RECOVERY)
   assert.deepEqual(eventsOf(harness.events, 'node-test.stop-outside-test'), [
@@ -2681,7 +2681,7 @@ test('a pause outside the cited test that the learner’s breakpoint made too st
   ])
   assert.equal(
     messageOf(failure),
-    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from its beforeEach hooks to its afterEach hooks; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
   )
 })
 
@@ -2732,7 +2732,7 @@ test('Codebook does not resume a Bun pause outside the cited test that the learn
   ])
   assert.equal(
     messageOf(failure),
-    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from its beforeEach hooks to its afterEach hooks; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
   )
 })
 
@@ -2783,7 +2783,7 @@ test('Codebook sends no Continue for a Bun pause outside the cited test while th
   ])
   assert.equal(
     messageOf(failure),
-    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from its beforeEach hooks to its afterEach hooks; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
   )
 })
 
@@ -2836,7 +2836,7 @@ test('an id-less Bun pause outside the cited test while the learner’s breakpoi
   assert.deepEqual(eventsOf(harness.events, 'node-test.source-stopped'), [])
   assert.equal(
     messageOf(failure),
-    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from its beforeEach hooks to its afterEach hooks; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
   )
 })
 
@@ -2896,7 +2896,7 @@ test(
     assert.deepEqual(eventsOf(harness.events, 'node-test.source-stopped'), [])
     assert.equal(
       messageOf(failure),
-      "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from its beforeEach hooks to its afterEach hooks; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+      "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
     )
   },
 )
@@ -2957,7 +2957,7 @@ test(
     assert.deepEqual(eventsOf(harness.events, 'node-test.source-stopped'), [])
     assert.equal(
       messageOf(failure),
-      "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from its beforeEach hooks to its afterEach hooks; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+      "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
     )
   },
 )
@@ -3282,7 +3282,7 @@ test('a hook pause after Bun entered a second test is resumed as outside the cit
   assert.deepEqual(eventsOf(harness.events, 'node-test.source-stopped'), [])
   assert.equal(
     messageOf(failure),
-    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from its beforeEach hooks to its afterEach hooks; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
   )
 })
 
