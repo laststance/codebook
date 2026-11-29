@@ -148,6 +148,8 @@ type BunRunSteps = {
   firstStopRunsWhileHeld?: { namesLearnerBreakpoint?: boolean }
   /** The pause at the first declared stop's place while the hold keeps the tests waiting ({@link BunRunSteps.firstStopRunsWhileHeld}) is no breakpoint's: the learner's step lands there in the timer's callback, and the adapter names this reason and no hit id; the learner continues it. */
   heldPauseReason?: 'step'
+  /** How many times the timer runs the first declared stop's line while the hold keeps the tests waiting ({@link BunRunSteps.firstStopRunsWhileHeld}), as a loop in its callback does: each continuation of its pause lets it run the line again at once, and the last one lets the callback end; 1 unless named. */
+  heldPauses?: number
   /** The adapter answers the run's first read of a paused stack with an error while the test stays paused, as a passing adapter failure does; every later read is answered. */
   firstStackReadFails?: boolean
   /** The binding reads the test process's identity through the product's ownership check and finds it in its working folder, but once the test reached the hold the process answers that it runs in this folder, written from the repository's root, which the harness creates: its file awaited an initialization that let the debugger bind, then called process.chdir() before it finished loading. */
@@ -183,6 +185,8 @@ type BunRunSteps = {
   attemptsOfStops?: number[]
   /** How many tests Bun had entered when the test process ended, as the test bootstrap's `afterAll` writes it into the file the run's release named: more than at the last stop when the cited test's `retry` or `repeats` option ran it again after that stop; `unwritten` when the bootstrap wrote no count; without it, as many as the test's window last showed. */
   testsEnteredAtEnd?: number | 'unwritten'
+  /** Once the hook's pauses at the stop's place outside the cited test are done ({@link BunRunSteps.outsidePauses}), the hook calls `lower`, where the learner's own breakpoint holds the test ({@link HOOK_PAUSE}); the learner continues it, and the test runs on from the hook as {@link BunRunSteps.pausesOutsideTest} says. */
+  learnerPausesAfterOutsidePauses?: boolean
 }
 
 /**
@@ -320,6 +324,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     releasedDuringArmingPause = false
   /** Whether the run's own breakpoint has not paused the test while the hold keeps the tests waiting ({@link BunRunSteps.firstStopRunsWhileHeld}), holds it there, or let the timer's callback end. */
   let heldStopPause: 'none' | 'held' | 'ended' = 'none'
+  /** How many more times the timer runs the first stop's line after its current pause while the tests are held ({@link BunRunSteps.heldPauses}). */
+  let heldPausesLeft = (steps.heldPauses ?? 1) - 1
   /** Each folder the run's reads of the test process's working folder were answered with, in order. */
   const folderReads: string[] = []
   /** A held read of Bun's report ({@link BunRunSteps.holdsReportRead}): begun once the run asks for the report, ended once the test lets it. */
@@ -414,6 +420,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   }
   /** How many more times the hook pauses at the stop's place after its current pause outside the cited test ({@link BunRunSteps.outsidePauses}). */
   let outsidePausesLeft = (steps.outsidePauses ?? 1) - 1
+  /** Whether the hook reached the learner's own breakpoint after its pauses at the stop's place ({@link BunRunSteps.learnerPausesAfterOutsidePauses}). */
+  let learnerPausedAfterOutsidePauses = false
   /** The test runs on from its pause outside the cited test: a hook that runs the stop's line in a loop to its next pause there ({@link BunRunSteps.outsidePauses}); else from the `beforeAll` hook into the test body, which pauses at the first stop, or from the `afterAll` hook to its end, where the process exits with code 0 and its session ends. */
   const runOnFromOutsidePause = (): void => {
     const hook = outsidePause
@@ -431,6 +439,19 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         body: { threadId: 1 },
       })
       setTimeout(() => pauseOutsideTest(hook), steps.outsidePauseAgainAfterMs)
+      return
+    }
+    // Its pauses at the stop's place done, the hook reaches the learner's own breakpoint once, when a step says so; a Continue there runs the hook on.
+    if (
+      hook !== undefined &&
+      steps.learnerPausesAfterOutsidePauses &&
+      !learnerPausedAfterOutsidePauses
+    ) {
+      learnerPausedAfterOutsidePauses = true
+      outsidePause = hook
+      pauseAt({ ...HOOK_PAUSE, path: join(workingFolder, 'src', 'lower.ts') }, [
+        LEARNER_BREAKPOINT_ID,
+      ])
       return
     }
     if (hook === 'beforeAll') {
@@ -471,6 +492,11 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         if (heldStopPause === 'held') {
           heldStopPause = 'ended'
           answerContinue(sendContinueRequest(), true)
+          // A loop in the timer's callback runs the stop's line again at once, when a step says so.
+          if (heldPausesLeft > 0) {
+            heldPausesLeft--
+            queueMicrotask(pauseAtStopWhileHeld)
+          }
           return {}
         }
         // A continuation of a pause outside the cited test runs the test on from its hook.
@@ -1301,6 +1327,17 @@ function eventsOf(
   type: string,
 ): Array<{ type: string; detail: unknown }> {
   return events.filter((event) => event.type === type)
+}
+
+/**
+ * Gives the run's journal entries the way the service keeps a run's events: its first {@link constants.MAX_EVENTS}, every later one dropped (with no truncation marker once that many are kept).
+ * @param events - The run's journal ({@link bunRunHarness}'s `events`).
+ * @returns The entries the service keeps, in order.
+ */
+function eventsTheServiceKeeps(
+  events: Array<{ type: string; detail: unknown }>,
+): Array<{ type: string; detail: unknown }> {
+  return events.slice(0, constants.MAX_EVENTS)
 }
 
 /**
@@ -2752,6 +2789,65 @@ test('the wait between Codebook’s Continue of a Bun pause outside the cited te
   ])
 })
 
+// Value: protects=p3/red-team#1: a beforeAll hook that runs the declared line 6,000 times before the cited test (each of its pauses one that Codebook resumes outside the cited test) and then reaches the learner's own breakpoint leaves that learner pause among the events the service keeps (a run's first 10,000): a pause Codebook resumes as a repeat of the journaled node-test.stop-outside-test record keeps no node-test.dap-stopped or node-test.frame-checked of its own, so node-test.learner-paused still shows where the learner's breakpoint holds the test, and the stop is captured where the cited test reaches it once the learner continued; fails_when=every repeated hook pause still journals its node-test.dap-stopped and node-test.frame-checked, so after about 5,000 hits the service's cap drops every later event, the learner pause included, and no truncation marker tells the agent that a learner pause holds the run; why_new=the 1,000-hit test counted the run's raw records, not the events the service keeps; seam=none (the service's count cap applied to the run's records); no_claim=the service's byte budget for events (4 MiB), and how long a real Bun takes per hook pause
+test('a beforeAll hook that pauses at a Bun stop 6,000 times outside the cited test still leaves the learner’s later pause among the events the service keeps', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    pausesOutsideTest: 'beforeAll',
+    outsidePauses: 6_000,
+    learnerPausesAfterOutsidePauses: true,
+  })
+  const preparation = harness.run.prepare()
+  // Observed at once, so a run that ends while the learner holds the test fails at its await below, not as an unhandled rejection.
+  preparation.catch(() => undefined)
+  // Generous: the run examines and resumes each of the hook's 6,000 pauses in turn.
+  await waitUntil(
+    () =>
+      harness.events.some((event) => event.type === 'node-test.learner-paused'),
+    'the learner pause the run reports',
+    30_000,
+  )
+
+  // Act
+  harness.learnerContinues()
+  const stop = await within(preparation, 5_000)
+  await harness.run.stop()
+
+  // Assert
+  const keptEvents = eventsTheServiceKeeps(harness.events)
+  assert.deepEqual(eventsOf(keptEvents, 'node-test.learner-paused'), [
+    {
+      type: 'node-test.learner-paused',
+      detail: {
+        index: 0,
+        path: 'packages/app/src/lower.ts',
+        line: 2,
+        column: 3,
+        reason: 'breakpoint',
+      },
+    },
+  ])
+  assert.deepEqual(eventsOf(keptEvents, 'node-test.stop-outside-test'), [
+    {
+      type: 'node-test.stop-outside-test',
+      detail: { index: 0, testsEntered: 0, resumed: true },
+    },
+  ])
+  // The hook's first pause, the learner's pause and the stop's pause keep their arrival and frame check; the hook's 5,999 repeats keep none.
+  assert.equal(eventsOf(keptEvents, 'node-test.dap-stopped').length, 3)
+  assert.equal(eventsOf(keptEvents, 'node-test.frame-checked').length, 3)
+  assert.equal(
+    harness.calls.filter((call) => call === 'continue').length,
+    6_000,
+  )
+  assert.ok(typeof stop === 'object', 'the run captured its first stop')
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+})
+
 // Value: protects=a pause outside the cited test at the stop's place that the learner's own breakpoint made beside the run's stays the learner's: Codebook does not resume it, journals it as node-test.learner-paused with its place (and node-test.stop-outside-test, not resumed), captures nothing there, and once the learner continues and the test ends, the run names the outside reason; fails_when=Codebook resumes a pause the learner's breakpoint holds (the learner loses that pause), or captures it as the cited test's stop; why_new=no Codebook continuation of a pause before its stop existed, so none could resume the learner's; seam=none; no_claim=how js-debug names the hit ids of two breakpoints at one place
 test('a pause outside the cited test that the learner’s breakpoint made too stays the learner’s and is not captured', async (t) => {
   // Arrange
@@ -3786,6 +3882,39 @@ test('a pause the run’s own first stop makes while a Bun test’s tests are he
       'stop-debugging',
       'close',
     ],
+  )
+})
+
+// Value: protects=p3/red-team#1 before the release: a timer that runs a Bun test's first stop 20 times while its tests are held (a loop in its callback) journals the arrival of its first pause only: Codebook resumes each pause as outside the cited test, a pause it resumes as a repeat of the journaled node-test.stop-outside-test record keeps no node-test.dap-stopped of its own, and the stop is captured once the hold is released; fails_when=each repeated pause before the release journals its own node-test.dap-stopped, so a timer that runs the line in a loop spends the events the service keeps (a run's first 10,000) and pushes the learner's later events out; why_new=the harness's timer ran the stop's line once; seam=none; no_claim=whether a real Bun runs a loaded file's timers while its tests are held
+test('a timer that runs a Bun test’s first stop 20 times while its tests are held journals only its first pause’s arrival, and the stop is captured after the release', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    firstStopRunsWhileHeld: {},
+    heldPauses: 20,
+  })
+  const preparation = harness.run.prepare()
+  // Observed at once, so a run that waits for good fails at its assertions below, not as an unhandled rejection.
+  preparation.catch(() => undefined)
+
+  // Act
+  const stop = await within(preparation, 5_000)
+  await harness.run.stop()
+
+  // Assert
+  // The timer's first pause and the stop's pause keep their arrival; the timer's 19 repeats keep none.
+  assert.equal(eventsOf(harness.events, 'node-test.dap-stopped').length, 2)
+  assert.deepEqual(eventsOf(harness.events, 'node-test.stop-outside-test'), [
+    {
+      type: 'node-test.stop-outside-test',
+      detail: { index: 0, testsEntered: 0, resumed: true },
+    },
+  ])
+  assert.equal(harness.calls.filter((call) => call === 'continue').length, 20)
+  assert.ok(typeof stop === 'object', 'the run reached its first stop')
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
   )
 })
 

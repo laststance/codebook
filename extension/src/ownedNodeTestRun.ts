@@ -243,12 +243,36 @@ export class OwnedNodeTestRun {
   private readonly unreleasedListings: RetryVitestListingRelease[] = []
   /** The `node-test.stop-outside-test` records the run journaled already, each by its stop, its tests entered and its resume ({@link recordStopOutsideTest}). */
   private readonly journaledOutsidePauses = new Set<string>()
+  /**
+   * While a Bun wait looks at each new pause ({@link looksAtEachPause}), the records of the latest pause, which wait until it is told apart: its `node-test.dap-stopped` and, once its stack was read, its `node-test.frame-checked`.
+   * Why it exists: a hook that runs the declared line in a loop pauses there again and again, and a pause Codebook resumes as a repeat of a journaled `node-test.stop-outside-test` record keeps neither ({@link forgetPauseRecords}), so the loop does not spend the events the service keeps (a run's first 10,000) and push the learner's later events out (p3/red-team#1); any other pause's records are journaled before the run's next record ({@link journalPauseRecords}).
+   */
+  private pendingPauseRecords?: {
+    pause: NativePause
+    records: Array<{ type: string; detail: unknown }>
+  }
+  /** Whether a Bun wait looks at each new pause now, so that its records wait until it is told apart ({@link pendingPauseRecords}): {@link captureStop}'s wait for a stop, and the wait before the hold's release from Codebook's first Continue of a pause there ({@link examineHoldPause}). */
+  private looksAtEachPause = false
+
+  /**
+   * Journals one event of the run, after the records of a pause that waited until it was told apart ({@link journalPauseRecords}), so the run's events keep the order they happened in.
+   * Every event of the run goes through it, the launch's output events included.
+   * @param type - The event's type.
+   * @param detail - The event's detail.
+   * @returns What the journal answers for it (the service's history write for an output event).
+   * @example this.record('node-test.bun-hold-reached', { elapsedMs: 120 })
+   */
+  private readonly record = (type: string, detail?: unknown): unknown => {
+    this.journalPauseRecords()
+    return this.journal(type, detail)
+  }
 
   constructor(
     private readonly workspace: string,
     private readonly configuration: NodeTestConfiguration,
     private readonly node: string,
-    private readonly record: (type: string, detail?: unknown) => unknown,
+    /** Journals one event of the run for the service; the run calls it through {@link record}. */
+    private readonly journal: (type: string, detail?: unknown) => unknown,
     /** The article's text of every source the selected node cites; {@link prepareOwned} refuses the run, and {@link prepareFirstBunStop}, {@link advance} and {@link captureStop} end it at a Bun test's release, at a continuation or at a stop, while the editor holds other text for one of them. A trial without an article gives none. */
     private readonly citedSources: ConfiguredDescriptor['sources'],
     /** The execution plan of the run's pre-history check: for Vitest the Vitest root, the Vitest and the filter, for Bun the working folder, the test's path and the Bun, which {@link prepareOwned} compares again and launches with. */
@@ -319,8 +343,8 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Keeps one `stopped` event of an owned session as a pause of the run, in arrival order, and marks the session paused; the tracker of every owned session calls it.
-   * A Bun pause also keeps the learner's breakpoints as they stood when it arrived ({@link learnerBreakpointsNow}), because such a pause may name no hit id and is then judged by its place.
+   * Keeps one `stopped` event of an owned session as a pause of the run, in arrival order, marks the session paused and journals the pause as `node-test.dap-stopped`; the tracker of every owned session calls it.
+   * A Bun pause also keeps the learner's breakpoints as they stood when it arrived ({@link learnerBreakpointsNow}), because such a pause may name no hit id and is then judged by its place. While a Bun wait looks at each new pause ({@link looksAtEachPause}), its `node-test.dap-stopped` waits until the pause is told apart ({@link pendingPauseRecords}), after the records of the pause before it.
    * @param session - The owned session that stopped.
    * @param body - The event's body; a stop that names no thread is no pause the run can read, and is not kept.
    * @example this.onStopped(session, { reason: 'breakpoint', threadId: 1, hitBreakpointIds: [7] })
@@ -334,7 +358,7 @@ export class OwnedNodeTestRun {
     const hitBreakpointIds = Array.isArray(body.hitBreakpointIds)
       ? body.hitBreakpointIds.filter((id) => Number.isInteger(id))
       : undefined
-    this.stops.push({
+    const pause: NativePause = {
       sessionId: session.id,
       threadId: body.threadId!,
       reason: body.reason,
@@ -343,12 +367,63 @@ export class OwnedNodeTestRun {
       ...(this.runsOnBun
         ? { learnerBreakpoints: this.learnerBreakpointsNow() }
         : {}),
-    })
-    this.record('node-test.dap-stopped', {
-      sessionId: session.id,
-      threadId: body.threadId,
-      reason: body.reason,
-    })
+    }
+    this.stops.push(pause)
+    const arrival = {
+      type: 'node-test.dap-stopped',
+      detail: {
+        sessionId: session.id,
+        threadId: body.threadId,
+        reason: body.reason,
+      },
+    }
+    // While a Bun wait looks at each new pause, its arrival waits until it is told apart, after the earlier pause's records (p3/red-team#1).
+    if (this.looksAtEachPause) {
+      this.journalPauseRecords()
+      this.pendingPauseRecords = { pause, records: [arrival] }
+    } else this.record(arrival.type, arrival.detail)
+  }
+
+  /**
+   * Journals the records a pause kept while it waited to be told apart ({@link pendingPauseRecords}), in the order they happened.
+   * Called by {@link record} before every other event of the run, by {@link onStopped} when a later pause arrives, and by {@link captureStop} when its wait ends.
+   * @example this.journalPauseRecords() // journals the node-test.dap-stopped and node-test.frame-checked of the learner's pause the wait looked at last
+   */
+  private journalPauseRecords(): void {
+    const pending = this.pendingPauseRecords
+    if (!pending) return
+    this.pendingPauseRecords = undefined
+    for (const { type, detail } of pending.records) this.journal(type, detail)
+  }
+
+  /**
+   * Journals one record of a look at a pause: kept with the pause's other records while they wait until it is told apart ({@link pendingPauseRecords}), else journaled now.
+   * Called by {@link examinePause} for `node-test.frame-checked`.
+   * @param pause - The pause looked at.
+   * @param type - The record's type.
+   * @param detail - The record's detail.
+   * @example this.recordOfPause(pause, 'node-test.frame-checked', { index: 0, exact: true, … })
+   */
+  private recordOfPause(
+    pause: NativePause,
+    type: string,
+    detail: unknown,
+  ): void {
+    const pending = this.pendingPauseRecords
+    // A pause whose records wait keeps this one with them, in order.
+    if (pending?.pause === pause) pending.records.push({ type, detail })
+    else this.record(type, detail)
+  }
+
+  /**
+   * Drops the records a pause kept while it waited to be told apart, for a pause Codebook resumes as a repeat of an already journaled `node-test.stop-outside-test` record (the same stop, tests entered and resume): a hook that runs the declared line in a loop then spends no events of its own beyond its first pause's (p3/red-team#1).
+   * Called by {@link stopInsideCitedTest} and {@link classifyHoldPause} for such a pause.
+   * @param pause - The pause Codebook resumes.
+   * @example this.forgetPauseRecords(pause) // the hook's 2nd pause at slug.ts:3:3 journals no node-test.dap-stopped or node-test.frame-checked
+   */
+  private forgetPauseRecords(pause: NativePause): void {
+    if (this.pendingPauseRecords?.pause === pause)
+      this.pendingPauseRecords = undefined
   }
 
   /**
@@ -900,6 +975,8 @@ export class OwnedNodeTestRun {
       return
     // Once: the adapter's answer, or its `continued` event, ends the pause.
     examined.set(latest, false)
+    // From now until the stop's capture each new pause is looked at in turn, so its records wait until it is told apart (p3/red-team#1).
+    this.looksAtEachPause = true
     await awaitResponse(
       this.bound!.session.customRequest('continue', {
         threadId: latest.threadId,
@@ -938,13 +1015,15 @@ export class OwnedNodeTestRun {
     const resumable = this.isOwnedBreakpointPauseAlone(pause, selected)
     // The hold keeps every test waiting, so the pause is outside the cited test and Bun has entered no test yet.
     this.stopsPausedOutsideTest.add(0)
-    this.recordStopOutsideTest({
+    const journaled = this.recordStopOutsideTest({
       index: 0,
       testsEntered: 0,
       resumed: resumable,
     })
     // A pause a breakpoint or step of the learner made too stays theirs to continue.
     if (!resumable) this.recordLearnerPause(0, pause, checkedFrame.frame)
+    // One Codebook resumes as a repeat of a journaled record keeps no record of its own (p3/red-team#1).
+    else if (!journaled) this.forgetPauseRecords(pause)
     return resumable
   }
 
@@ -1405,7 +1484,7 @@ export class OwnedNodeTestRun {
    * A pause Codebook did not make, such as the learner's own breakpoint, is never resumed here. It is reported once as `node-test.learner-paused`,
    * and the time the test spends held there, also while a Continue of it waits for the adapter's answer ({@link PausedSessions.remainsPaused}: the adapter can still refuse it), does not count against the stop budget. Called by {@link prepareOwned} and {@link advance}.
    * A Bun pause at the stop's place counts only inside the cited test ({@link stopInsideCitedTest}); one outside it is not captured, and the stop is awaited on.
-   * Each time a new pause holds the test it is examined at once ({@link examinePause}), without waiting for the next poll, and a look at a pause that is not the stop counts against no budget, nor does the wait until the next look: a hook that runs the declared line in a loop neither waits a poll interval at each of its pauses nor spends the stop's budget (Cycle 0156 /gstack-ship pass 2, red team).
+   * Each time a new pause holds the test it is examined at once ({@link examinePause}), without waiting for the next poll, and a look at a pause that is not the stop counts against no budget, nor does the wait until the next look: a hook that runs the declared line in a loop neither waits a poll interval at each of its pauses nor spends the stop's budget (Cycle 0156 /gstack-ship pass 2, red team). On Bun a pause's records wait until it is told apart ({@link pendingPauseRecords}), so a pause Codebook resumes as a repeat of a journaled outside-test record spends none of the run's events either (p3/red-team#1).
    * A required fact the debugger cannot read fails nothing: the stop is accepted with the facts that could be read and names the missing one among its debugger limitations, and the service refuses the continuation that reached it (Cycle 0052 task 5).
    *
    * @param index - Declared stop to capture.
@@ -1429,6 +1508,8 @@ export class OwnedNodeTestRun {
     let runningMs = 0,
       lastPollMs = performance.now(),
       held = false
+    // A Bun wait looks at each new pause in turn, so a pause's records wait until it is told apart (p3/red-team#1).
+    this.looksAtEachPause = this.runsOnBun
     const target = await waitUntil(
       async () => {
         const nowMs = performance.now()
@@ -1468,7 +1549,11 @@ export class OwnedNodeTestRun {
       'checked Node source stop',
       Number.POSITIVE_INFINITY,
       this.abort.signal,
-    )
+    ).finally(() => {
+      this.looksAtEachPause = false
+      // The records of the stop's pause, or of one that held the test as the wait ended, are journaled now.
+      this.journalPauseRecords()
+    })
     // The declared stop is reached: a failure while it is captured is no early exit of the test.
     this.reachedStopIndex = index
     // Capturing gets its own budget once the stop is reached, however long the learner held the test before it.
@@ -1601,7 +1686,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Examines a pause of the owned session at its first look, the only look that captures: reads its stack, checks its top frame against the declared stop at the column the debugger bound it at ({@link checkFrameAtBoundColumn}) and journals `node-test.frame-checked`. A pause at the stop's place is the stop unless it is a Bun pause outside the cited test ({@link stopInsideCitedTest}); any other pause is the learner's, journaled once as `node-test.learner-paused` and never resumed here.
+   * Examines a pause of the owned session at its first look, the only look that captures: reads its stack, checks its top frame against the declared stop at the column the debugger bound it at ({@link checkFrameAtBoundColumn}) and journals `node-test.frame-checked` (on Bun with the pause's other records, once it is told apart: {@link recordOfPause}). A pause at the stop's place is the stop unless it is a Bun pause outside the cited test ({@link stopInsideCitedTest}); any other pause is the learner's, journaled once as `node-test.learner-paused` and never resumed here.
    * Called by {@link captureStop} each time a new pause holds the test while it waits for a declared stop.
    * @param index - The declared stop being awaited.
    * @param selected - The declared stop.
@@ -1631,7 +1716,8 @@ export class OwnedNodeTestRun {
       selected,
       pause,
     )
-    this.record('node-test.frame-checked', {
+    // Kept with the pause's arrival while its records wait until it is told apart.
+    this.recordOfPause(pause, 'node-test.frame-checked', {
       index,
       requestedLine: selected.source.line,
       requestedColumn: selected.source.column,
@@ -1706,7 +1792,7 @@ export class OwnedNodeTestRun {
     const resumed =
       isCurrent &&
       this.isOwnedBreakpointPauseAlone(candidate.stop, launch.stops[index]!)
-    this.recordStopOutsideTest({
+    const journaled = this.recordStopOutsideTest({
       index,
       testsEntered: testWindow.testsEntered,
       resumed,
@@ -1718,6 +1804,8 @@ export class OwnedNodeTestRun {
       this.recordLearnerPause(index, candidate.stop, candidate.frame)
       return undefined
     }
+    // A pause Codebook resumes as a repeat of a journaled record keeps no record of its own (p3/red-team#1).
+    if (!journaled) this.forgetPauseRecords(candidate.stop)
     await awaitResponse(
       this.bound!.session.customRequest('continue', {
         threadId: candidate.stop.threadId,
@@ -1879,20 +1967,22 @@ export class OwnedNodeTestRun {
    * Why it exists: a hook that runs the declared line in a loop pauses there again and again with the same record, and a record of each pause would spend the run's events (the service keeps a run's first 10,000) and push the learner's later events out of what the agent reads (Cycle 0156 /gstack-ship pass 2, red team).
    * Called by {@link stopInsideCitedTest} for each Bun pause outside the cited test, and by {@link classifyHoldPause} for a pause at the first stop's place before the hold's release.
    * @param outsidePause - The record: the stop's index, the tests Bun had entered and whether Codebook resumed the pause.
+   * @returns `true` when it journaled the record now; `false` for a repeat of a record journaled already, whose pause the caller lets keep no records of its own when Codebook resumes it ({@link forgetPauseRecords}).
    * @example
-   * this.recordStopOutsideTest({ index: 0, testsEntered: 0, resumed: true }) // journals it
-   * this.recordStopOutsideTest({ index: 0, testsEntered: 0, resumed: true }) // journals nothing: the hook paused there again
+   * this.recordStopOutsideTest({ index: 0, testsEntered: 0, resumed: true }) // => true: journals it
+   * this.recordStopOutsideTest({ index: 0, testsEntered: 0, resumed: true }) // => false: journals nothing, the hook paused there again
    */
   private recordStopOutsideTest(outsidePause: {
     index: number
     testsEntered: BunTestWindow['testsEntered']
     resumed: boolean
-  }): void {
+  }): boolean {
     const key = `${outsidePause.index}:${outsidePause.testsEntered}:${outsidePause.resumed}`
     // A record the run journaled already says the same.
-    if (this.journaledOutsidePauses.has(key)) return
+    if (this.journaledOutsidePauses.has(key)) return false
     this.journaledOutsidePauses.add(key)
     this.record('node-test.stop-outside-test', outsidePause)
+    return true
   }
 
   /**
