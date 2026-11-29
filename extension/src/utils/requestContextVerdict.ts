@@ -2,6 +2,7 @@ import type {
   NodeServerDebuggerPause,
   NodeServerRequestContext,
 } from '../nodeServerDebugger'
+import { requestValueOf } from '../runtimeSupport/requestContextHolder'
 
 import { codebookRequestHeaderValue } from './codebookRequestHeaderValue'
 
@@ -18,10 +19,11 @@ export type RequestContextVerdict = 'declared' | 'sign-in' | 'outside'
  * @returns
  * - `'declared'` when the stopped work runs in the declared request's context and the stop did not arrive during the sign-in
  * - `'sign-in'` when it runs in the sign-in request's context
- * - `'outside'` when it runs in the declared request's context while the sign-in was out (held, so nothing is captured before the sign-in's response gave the masker the session cookie), or in no request while the process has met a request of this run
- * - `undefined` when the answer cannot decide (no answer, no context in the process, or no request of this run met yet: the server's requests bypass the preload, or the declared request's headers are not read yet), so the request window decides as before
+ * - `'outside'` when it runs in another run's request (a value of the shape Codebook sends that names another run), in the declared request's context while the sign-in was out (held, so nothing is captured before the sign-in's response gave the masker the session cookie), or in no request while the process has met a request of this run
+ * - `undefined` when the answer cannot decide (no answer, no context in the process, a context of no shape Codebook sends, or work in no request while no request of this run was met yet: the server's requests bypass the preload, or the declared request's headers are not read yet), so the request window decides as before
  * @example
  * requestContextVerdict({ kind: 'read', context: 'run-1/sign-in', seen: ['run-1/sign-in', 'run-1/declared'] }, 'run-1') // => 'sign-in'
+ * requestContextVerdict({ kind: 'read', context: 'run-0/declared', seen: ['run-0/declared'] }, 'run-1') // => 'outside'
  * requestContextVerdict({ kind: 'read', context: 'run-1/declared', seen: ['run-1/sign-in', 'run-1/declared'] }, 'run-1', { inSignInAtStop: true }) // => 'outside'
  * requestContextVerdict({ kind: 'read', context: null, seen: ['run-1/declared'] }, 'run-1') // => 'outside'
  * requestContextVerdict({ kind: 'read', context: null, seen: [] }, 'run-1') // => undefined
@@ -38,7 +40,10 @@ export function requestContextVerdict(
   if (answer.context === declared)
     return arrival.inSignInAtStop ? 'outside' : 'declared'
   if (answer.context === signIn) return 'sign-in'
-  // Work outside every request of the run counts as outside only once the process has met one: otherwise its requests may not pass the preload at all.
+  // Another value of the shape Codebook sends names another run's request, whose work is none of this run's; text of no such shape is no answer Codebook can read.
+  if (answer.context !== null)
+    return requestValueOf(answer.context) === undefined ? undefined : 'outside'
+  // Work in no request counts as outside only once the process has met a request of the run: otherwise its requests may not pass the preload at all.
   return answer.seen.some((value) => value === declared || value === signIn)
     ? 'outside'
     : undefined

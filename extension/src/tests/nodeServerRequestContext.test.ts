@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import type { NodeServerHistorySink } from '../nodeServerHistorySink'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { requestContextVerdict } from '../utils/requestContextVerdict'
 
 import {
   readyHarness,
@@ -218,6 +219,61 @@ test('a declared stop that arrives while the sign-in is out is held outside the 
   assert.deepEqual(view.stopsHitDuringSignIn, [])
   assert.deepEqual(harness.debug.resumed, [])
   assert.deepEqual(stopsWritten, [])
+})
+
+// Value: protects=a declared stop whose work runs in a request of another Codebook run (a value of the shape Codebook sends, with another run id) is held and reported as outside the request while the declared request is out, never captured; fails_when=a context of another run decides nothing while the process met no request of this run, so the request window ties that run's work to the declared request by timing and captures it; why_new=Cycle 0155 ship pass 1 (Codex): the verdict left another run's context to the request window; seam=the run harness's fake debugger reporting another run's context on the paused frame; no_claim=how another run's request reaches this server
+test('a declared stop whose work runs in another run request context while the declared request is out is held as outside the request', async () => {
+  // Arrange
+  const harness = await readyHarness()
+  await sendRequest(harness)
+  // Act
+  harness.debug.pause({
+    ...DECLARED_STOP,
+    inRequestWindowAtStop: true,
+    inSignInAtStop: false,
+    requestContext: {
+      kind: 'read',
+      context: 'run-0/declared',
+      seen: ['run-0/declared'],
+    },
+  })
+  // Either the run holds the stop outside the request or it pauses at it as the request's.
+  const view = await until(
+    harness,
+    (current) => current.state === 'unattributed' || current.state === 'paused',
+  )
+  // Assert
+  assert.equal(view.state, 'unattributed')
+  assert.equal(view.heldPause?.kind, 'unattributed')
+  assert.deepEqual(view.captures, [])
+  assert.deepEqual(harness.debug.resumed, [])
+})
+
+// Value: protects=the verdict falls back to the requests the process met only for work that runs in no request: such work is outside once a request of this run was met, and left to the request window while only another run's request was, and a context of no shape Codebook sends decides nothing even after this run's request was met; fails_when=the fallback over the met requests decides a context that is present, so text no Codebook request carries is held as outside the request, or another run's request alone makes work in no request outside; why_new=Cycle 0155 ship pass 1 (Codex): the fallback applied to every context that was not this run's own; seam=the verdict over hand-written answers; no_claim=which server keeps a foreign value under the holder's name
+test('the request context verdict judges by the requests the process met only for work that runs in no request', () => {
+  // Arrange
+  const runId = 'run-1'
+  // Act
+  const verdicts = {
+    noRequestAfterThisRun: requestContextVerdict(
+      { kind: 'read', context: null, seen: ['run-1/declared'] },
+      runId,
+    ),
+    noRequestAfterAnotherRunOnly: requestContextVerdict(
+      { kind: 'read', context: null, seen: ['run-0/declared'] },
+      runId,
+    ),
+    textOfNoCodebookShape: requestContextVerdict(
+      { kind: 'read', context: 'job:nightly', seen: ['run-1/declared'] },
+      runId,
+    ),
+  }
+  // Assert
+  assert.deepEqual(verdicts, {
+    noRequestAfterThisRun: 'outside',
+    noRequestAfterAnotherRunOnly: undefined,
+    textOfNoCodebookShape: undefined,
+  })
 })
 
 // Value: protects=a server whose requests never reached the preload (another HTTP stack, or a stop before the declared request's headers were read) keeps today's timing: the stop inside the window is captured with attribution timing; fails_when=a context of null alone holds the request's own stops as outside the request, so a server the preload cannot see loses every capture; why_new=Issue 388 task 1, the testing plan's classify case "null with nothing seen" (the seen rule of O1); seam=the run harness's fake debugger; no_claim=which servers bypass the preload
