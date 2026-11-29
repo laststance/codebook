@@ -55,6 +55,8 @@ const SECOND_STOP = { ...STOP, line: 4 }
 const MOVED_PLACE = { line: 6, column: 3 }
 /** Where the learner's own breakpoint holds the test while its file loads: the body of `lower`, in `src/lower.ts` of the working folder, which the library imports. */
 const LOAD_PAUSE = { name: 'lower', line: 2, column: 3 }
+/** Where the learner's own breakpoint holds the test once it reached the hold, while the run arms the first stop: the body of `lower` again, called by a timer the test file set while it loaded. */
+const ARMING_PAUSE = { name: 'lower', line: 2, column: 3 }
 /** How long a test lets the run look at a pause that still holds the test, so that a second report of one pause would show. */
 const LOOKS_AT_A_HELD_PAUSE_MS = 300
 
@@ -110,6 +112,8 @@ type BunRunSteps = {
   firstIdentityReadFails?: boolean
   /** The learner saves the test file with this text while the run waits for its output terminal: after the launch's checks, before Bun starts and loads it. */
   testFileSavedWhileTheTerminalOpens?: string
+  /** The learner's own breakpoint pauses the test when the run arms the first stop, after the hold was reached ({@link ARMING_PAUSE}), and the learner continues it this long after; a release sent meanwhile lets the test run on to the first stop only once it is continued. */
+  learnerPausesWhileArming?: { continuesAfterMs: number }
 }
 
 /**
@@ -217,6 +221,9 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   /** Whether the learner's pause while the test loads has not begun, holds the test, or ended; it ends when the learner continues. */
   let loadPause: 'none' | 'held' | 'ended' = 'none'
   const loadPauseEnded = defer<void>()
+  /** Whether the learner's pause while the first stop is armed has not begun, holds the test, or ended, and whether the run released the hold while it held the test. */
+  let armingPause: 'none' | 'held' | 'ended' = 'none',
+    releasedDuringArmingPause = false
   /** The test pauses at a place: its stack shows it, and the adapter announces the pause with the hit ids it names. */
   const pauseAt = (
     frame: typeof pausedFrame,
@@ -327,7 +334,7 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       throw new Error(`Unexpected request ${command}`)
     },
   }
-  /** The learner continues their own pause in the native debugger: the editor sends `continue`, and the test runs on, to the hold after a pause while its file loads, to the first stop after a pause on that stop's line. */
+  /** The learner continues their own pause in the native debugger: the editor sends `continue`, and the test runs on, to the hold after a pause while its file loads, back to the hold or, once released, to the first stop after a pause while that stop is armed, to the first stop after a pause on that stop's line. */
   const learnerContinues = (): void => {
     tracker?.onWillReceiveMessage?.({
       type: 'request',
@@ -340,7 +347,21 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       loadPauseEnded.resolve()
       return
     }
+    if (armingPause === 'held') {
+      armingPause = 'ended'
+      // A release the run sent while the pause held the test lets it run on now.
+      if (releasedDuringArmingPause) pauseAtStop(0)
+      return
+    }
     pauseAtStop(0)
+  }
+  /** The learner's own breakpoint pauses the test once it reached the hold, while the run arms the first stop; the learner continues it after a while. */
+  const pauseWhileArming = (continuesAfterMs: number): void => {
+    armingPause = 'held'
+    pauseAt({ ...ARMING_PAUSE, path: join(workingFolder, 'src', 'lower.ts') }, [
+      LEARNER_BREAKPOINT_ID,
+    ])
+    setTimeout(learnerContinues, continuesAfterMs)
   }
   /** The learner's own breakpoint pauses the test while its file loads; the learner continues it after a while, unless the test does it for them. */
   const pauseWhileLoading = (): void => {
@@ -352,8 +373,12 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     if (continuesAfterMs !== undefined)
       setTimeout(learnerContinues, continuesAfterMs)
   }
-  /** The test runs on after the release: it pauses at the first declared stop (first at the learner's breakpoint on its line, when a step says so), or its process exits. */
+  /** The test runs on after the release: it pauses at the first declared stop (first at the learner's breakpoint on its line, when a step says so), or its process exits; a learner's pause that still holds it lets it run on only once continued. */
   const runAfterRelease = (): void => {
+    if (armingPause === 'held') {
+      releasedDuringArmingPause = true
+      return
+    }
     if (steps.exitsAfterRelease !== undefined) {
       exitCode = steps.exitsAfterRelease
       terminate?.(session as unknown as vscode.DebugSession)
@@ -499,6 +524,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         )
       if (armIndex === 0 && steps.typedWhileArming !== undefined)
         typeIntoCitedSource(steps.typedWhileArming)
+      if (armIndex === 0 && steps.learnerPausesWhileArming !== undefined)
+        pauseWhileArming(steps.learnerPausesWhileArming.continuesAfterMs)
       // The debugger verifies the breakpoint once the loaded script is mapped, unless it never does.
       if (
         steps.bindsAfterMs === undefined ||
@@ -1526,4 +1553,40 @@ test('a test file saved with other content after the launch’s checks refuses t
   )
   assert.equal(harness.calls.includes('release'), false)
   assert.equal(harness.calls.includes('close'), true)
+})
+
+// Value: protects=a learner's own pause that begins once a Bun test reached its hold, while the run arms the first stop (a timer the loaded file set hits the learner's breakpoint, for example), held longer than the stop's budget, is reported once as node-test.learner-paused with its place, Codebook resumes nothing, and the test is released to its first stop and captured there once the learner continued; fails_when=the pause arrives before the pauses the stop's wait looks at, so nothing reports it, its hold counts as running time and the run ends with "Timed out waiting for checked Node source stop" while the learner's pause still holds the test; why_new=Cycle 0156 /gstack-ship pass 1 (red team): the load-pause tests pause the test before the hold is reached, none after it and before the release; seam=none; no_claim=whether a real Bun runs a loaded file's timers while its tests are held, or what a pause by the Pause button reports as its reason
+test('a learner’s pause that begins while a Bun test’s first stop is armed is reported once, does not count against the stop’s budget, and the test still reaches its first stop', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    budgetMs: 500,
+    learnerPausesWhileArming: { continuesAfterMs: 1_200 },
+  })
+
+  // Act
+  const stop = await harness.run.prepare()
+  await harness.run.stop()
+
+  // Assert
+  assert.deepEqual(
+    harness.events.filter((event) => event.type === 'node-test.learner-paused'),
+    [
+      {
+        type: 'node-test.learner-paused',
+        detail: {
+          index: 0,
+          path: 'packages/app/src/lower.ts',
+          line: 2,
+          column: 3,
+          reason: 'breakpoint',
+        },
+      },
+    ],
+  )
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+  assert.equal(harness.calls.includes('continue'), false)
 })
