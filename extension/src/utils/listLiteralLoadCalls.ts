@@ -1,8 +1,8 @@
 import { blankCommentsAndTemplates } from './blankCommentsAndTemplates'
 
-/** One place where a module's source loads another module at run time with a literal specifier: `import` for an import or re-export declaration and for a dynamic `import('…')`, `require` for a `require('…')` call. */
+/** One place where a module's source loads another module at run time with a literal specifier, and how: `declaration` for a static import or re-export declaration, which the module's loader resolves before any of the module's code runs; `import` for a dynamic `import('…')` call and `require` for a `require('…')` call, which load their module only when the code reaches them, so a condition around them can skip the load. */
 export type LiteralLoadCall = {
-  call: 'require' | 'import'
+  call: 'declaration' | 'import' | 'require'
   specifier: string
 }
 
@@ -136,12 +136,13 @@ function callLoad({
  * Why it exists: a test file can load its test runner by a declaration, a `require` or a dynamic `import()`, written however a formatter or a minifier spaced it; node-test refuses a test file written for the other test runner by all of them.
  * A declaration counts wherever a statement starts (a line's start, or after `;`, `{` or `}`), however it is spaced (`import{test}from'bun:test'`), with empty braces (`import {} from 'bun:test'`, which JavaScript and Bun load) included, unless the compiler erases it: `import type …`, `export type …`, braces of `type …` specifiers only. Its names and aliases read as JavaScript identifiers ({@link IDENTIFIER}), in any script: `import { test as 試験 } from 'vitest'` loads `vitest`.
  * Only code counts: a declaration or call written in a comment, a template literal or a quoted string loads nothing ({@link blankCommentsAndTemplates} blanks the first two and every quoted string continued onto another line, and the scan consumes each other string whole). Neither does a TypeScript import type, which the compiler erases: `typeof import('…')`, `import('…')` followed by a member other than the promise's `then`, `catch` and `finally`, and a type-only import-equals declaration (`import type X = require('…')`). A member call such as `module.require(…)`, a call of a longer name that ends in `require` (`読みrequire(…)`), a computed specifier (a variable, a template), a name written with a Unicode escape sequence and regular-expression literals are not read.
+ * Each load names its kind ({@link LiteralLoadCall}): a declaration apart from an `import('…')` call, since only a call can be skipped at run time.
  * Called by {@link assertTestFileFitsAdapter}.
  * @param sourceText - A module's source.
  * @returns The loads in source order, each with its kind and its specifier.
  * @example
  * listLiteralLoadCalls("import{test}from'bun:test'\nconst { vi } = require('vitest')\nconst m = await import('vitest')\ntype Mock = import('vitest').Mock\nimport type Vitest = require('vitest')\n// require('jest')")
- * // => [{ call: 'import', specifier: 'bun:test' }, { call: 'require', specifier: 'vitest' }, { call: 'import', specifier: 'vitest' }]
+ * // => [{ call: 'declaration', specifier: 'bun:test' }, { call: 'require', specifier: 'vitest' }, { call: 'import', specifier: 'vitest' }]
  */
 export function listLiteralLoadCalls(sourceText: string): LiteralLoadCall[] {
   const code = blankCommentsAndTemplates(sourceText)
@@ -154,7 +155,7 @@ export function listLiteralLoadCalls(sourceText: string): LiteralLoadCall[] {
       return declarationLoadsModule(
         groups.importClause ?? groups.reexportClause,
       )
-        ? [{ call: 'import', specifier: declared }]
+        ? [{ call: 'declaration', specifier: declared }]
         : []
     },
   )

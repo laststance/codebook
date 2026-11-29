@@ -74,7 +74,7 @@ test('the load-call scanner lists no require of a type-only import-equals declar
   ])
 })
 
-// Value: protects=the scanner behind the adapter check lists every static declaration that loads a module, in every spacing the language allows and wherever a statement starts (minified code included), and leaves out each declaration the compiler erases; fails_when=a declaration with no space after import or export, before from or around its quote, one after a semicolon on the same line, or one whose clause is broken across lines, is missed (a minified Bun test declared as Vitest starts and fails after its history began), a type-only declaration (import type, export type, braces of type specifiers only) is listed and refuses a test that loads nothing from the other runner, or a default import named type reads as type-only; why_new=Cycle 0156 /gstack-ship pass 1 (Codex structured review): declarations were read by a reader that needs a space after import and a declaration at a line's start; seam=none; no_claim=regular-expression literals and JSX text, which the scanner does not parse
+// Value: protects=the scanner behind the adapter check lists every static declaration that loads a module, in every spacing the language allows and wherever a statement starts (minified code included), each as a declaration apart from an import() call (Cycle 0156 /gstack-ship pass 2, api-contract specialist: the adapter check refuses a declaration of bun:test even beside vitest), and leaves out each declaration the compiler erases; fails_when=a declaration is listed as an import() call (a static import of bun:test beside vitest then starts under vitest-node and fails after its history began),a declaration with no space after import or export, before from or around its quote, one after a semicolon on the same line, or one whose clause is broken across lines, is missed (a minified Bun test declared as Vitest starts and fails after its history began), a type-only declaration (import type, export type, braces of type specifiers only) is listed and refuses a test that loads nothing from the other runner, or a default import named type reads as type-only; why_new=Cycle 0156 /gstack-ship pass 1 (Codex structured review): declarations were read by a reader that needs a space after import and a declaration at a line's start; seam=none; no_claim=regular-expression literals and JSX text, which the scanner does not parse
 test('the load-call scanner lists static declarations however they are spaced, and no type-only one', () => {
   // Arrange
   const source = [
@@ -103,20 +103,20 @@ test('the load-call scanner lists static declarations however they are spaced, a
 
   // Assert
   assert.deepEqual(calls, [
-    { call: 'import', specifier: 'bun:test' },
-    { call: 'import', specifier: 'bun:test' },
-    { call: 'import', specifier: './default' },
-    { call: 'import', specifier: './effects' },
-    { call: 'import', specifier: './all' },
-    { call: 'import', specifier: './named' },
-    { call: 'import', specifier: './space' },
-    { call: 'import', specifier: './multiline' },
-    { call: 'import', specifier: './broken' },
-    { call: 'import', specifier: './default-named-type' },
+    { call: 'declaration', specifier: 'bun:test' },
+    { call: 'declaration', specifier: 'bun:test' },
+    { call: 'declaration', specifier: './default' },
+    { call: 'declaration', specifier: './effects' },
+    { call: 'declaration', specifier: './all' },
+    { call: 'declaration', specifier: './named' },
+    { call: 'declaration', specifier: './space' },
+    { call: 'declaration', specifier: './multiline' },
+    { call: 'declaration', specifier: './broken' },
+    { call: 'declaration', specifier: './default-named-type' },
   ])
 })
 
-// Value: protects=the scanner behind the adapter check reads every name a declaration or a call holds as a JavaScript identifier (letters of any script, $, _, the zero-width non-joiner and joiner): a declaration whose names or aliases are written that way is listed as a load (import { test as 試験 } from 'vitest' lists vitest beside an optional import('bun:test'), import { test as テスト } from 'bun:test' lists bun:test), while a type-only default import, a type-only import-equals and an import type with such a name still load nothing, and a call of a function whose name ends in require is no require; fails_when=a declaration with a name outside ASCII is missed (a Vitest test that imports test as 試験 and optionally bun:test is refused under adapter "vitest-node" before Vitest starts, or a Bun test that imports test as テスト passes preparation there and fails later under Node), or a type-only form or a longer name with one is listed as a load; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice, Codex structured review): every name pattern of the scanner read only ASCII word characters and $, and no test wrote a name outside ASCII; seam=none; no_claim=a name written with a Unicode escape sequence (\u0074est), which the scanner does not read as a name
+// Value: protects=the scanner behind the adapter check reads every name a declaration or a call holds as a JavaScript identifier (letters of any script, $, _, the zero-width non-joiner and joiner): a declaration whose names or aliases are written that way is listed as a declaration (import { test as 試験 } from 'vitest' lists vitest beside an optional import('bun:test') call, import { test as テスト } from 'bun:test' lists bun:test), while a type-only default import, a type-only import-equals and an import type with such a name still load nothing, and a call of a function whose name ends in require is no require; fails_when=a declaration with a name outside ASCII is missed (a Vitest test that imports test as 試験 and optionally bun:test is refused under adapter "vitest-node" before Vitest starts, or a Bun test that imports test as テスト passes preparation there and fails later under Node), or a type-only form or a longer name with one is listed as a load; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice, Codex structured review): every name pattern of the scanner read only ASCII word characters and $, and no test wrote a name outside ASCII; seam=none; no_claim=a name written with a Unicode escape sequence (\u0074est), which the scanner does not read as a name
 test('the load-call scanner reads names in any script as identifiers: a declaration with them loads its module, and a type-only one does not', () => {
   // Arrange
   const source = [
@@ -142,19 +142,19 @@ test('the load-call scanner reads names in any script as identifiers: a declarat
 
   // Assert
   assert.deepEqual(calls, [
-    { call: 'import', specifier: 'vitest' },
+    { call: 'declaration', specifier: 'vitest' },
     { call: 'import', specifier: 'bun:test' },
-    { call: 'import', specifier: 'bun:test' },
-    { call: 'import', specifier: './named' },
-    { call: 'import', specifier: './quoted' },
-    { call: 'import', specifier: './dollar-underscore' },
-    { call: 'import', specifier: './joiner' },
-    { call: 'import', specifier: './reexported' },
-    { call: 'import', specifier: './renamed' },
+    { call: 'declaration', specifier: 'bun:test' },
+    { call: 'declaration', specifier: './named' },
+    { call: 'declaration', specifier: './quoted' },
+    { call: 'declaration', specifier: './dollar-underscore' },
+    { call: 'declaration', specifier: './joiner' },
+    { call: 'declaration', specifier: './reexported' },
+    { call: 'declaration', specifier: './renamed' },
   ])
 })
 
-// Value: protects=an empty named import or re-export (import {} from 'bun:test', export {} from '…'), which JavaScript loads and Bun 1.4.5 compiles to import 'bun:test', is listed as a load however it is spaced, while import type {}, export type {} and braces of type specifiers only (a trailing comma included) still load nothing; fails_when=an empty import of bun:test is missed (a .test.mjs Bun test declared as vitest-node passes preparation and fails later under Node with ERR_UNSUPPORTED_ESM_URL_SCHEME), or braces of type specifiers only are listed and refuse a test that loads nothing from the other runner; why_new=Cycle 0156 /gstack-ship pass 2 (Codex structured review): pass 1 read braces that hold no specifier as erased, as TypeScript's compiler does, although JavaScript and Bun load the module; seam=none; no_claim=that the runner of a .ts file loads the module: tsc and esbuild without verbatimModuleSyntax drop an empty import, which the scanner still lists
+// Value: protects=an empty named import or re-export (import {} from 'bun:test', export {} from '…'), which JavaScript loads and Bun 1.4.5 compiles to import 'bun:test', is listed as a declaration however it is spaced, while import type {}, export type {} and braces of type specifiers only (a trailing comma included) still load nothing; fails_when=an empty import of bun:test is missed (a .test.mjs Bun test declared as vitest-node passes preparation and fails later under Node with ERR_UNSUPPORTED_ESM_URL_SCHEME), or braces of type specifiers only are listed and refuse a test that loads nothing from the other runner; why_new=Cycle 0156 /gstack-ship pass 2 (Codex structured review): pass 1 read braces that hold no specifier as erased, as TypeScript's compiler does, although JavaScript and Bun load the module; seam=none; no_claim=that the runner of a .ts file loads the module: tsc and esbuild without verbatimModuleSyntax drop an empty import, which the scanner still lists
 test('the load-call scanner lists an empty named import or re-export as a load, and still no braces of type specifiers only', () => {
   // Arrange
   const source = [
@@ -176,11 +176,11 @@ test('the load-call scanner lists an empty named import or re-export as a load, 
 
   // Assert
   assert.deepEqual(calls, [
-    { call: 'import', specifier: 'bun:test' },
-    { call: 'import', specifier: './compact-empty' },
-    { call: 'import', specifier: './multiline-empty' },
-    { call: 'import', specifier: './commented-empty' },
-    { call: 'import', specifier: './reexported-empty' },
-    { call: 'import', specifier: './trailing-comma' },
+    { call: 'declaration', specifier: 'bun:test' },
+    { call: 'declaration', specifier: './compact-empty' },
+    { call: 'declaration', specifier: './multiline-empty' },
+    { call: 'declaration', specifier: './commented-empty' },
+    { call: 'declaration', specifier: './reexported-empty' },
+    { call: 'declaration', specifier: './trailing-comma' },
   ])
 })

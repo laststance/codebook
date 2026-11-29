@@ -340,6 +340,74 @@ test('a test file that loads both runners starts under either adapter, and a Vit
   )
 })
 
+// Value: protects=the exception for a file that loads both runners covers only a call that loads the other runner (import() or require(), which a condition can skip): a test file that declares an import of bun:test is refused under adapter "vitest-node" even beside an import or a require of vitest, while a Bun test that declares its import of bun:test and requires vitest only behind a guard still starts under "bun-test"; fails_when=a static import of bun:test beside vitest passes the check, so Vitest starts a file whose import of bun:test Node resolves before any of its code runs and the run fails after its history began, or a declaration of the declared runner's own module stops exempting the other runner's call; why_new=Cycle 0156 /gstack-ship pass 2 (specialist, api-contract): the exception counted any load of bun:test as a run-time choice, a declaration included; seam=none; no_claim=that either runner runs these files (no runner starts here), and a declaration behind a bundler's dead-code elimination, which the check does not read
+test('a vitest-node start is refused for a test file that declares an import of bun:test beside vitest, and a guarded require of vitest still starts under bun-test', async (t) => {
+  // Arrange
+  const declaredBesideImport = await repositoryWithTest(
+    t,
+    'vitest-node',
+    [
+      "import { test } from 'bun:test'",
+      "import { vi } from 'vitest'",
+      '',
+      "test('lowers the title', () => vi.fn())",
+      '',
+    ].join('\n'),
+  )
+  const declaredBesideRequire = await repositoryWithTest(
+    t,
+    'vitest-node',
+    [
+      "import 'bun:test'",
+      "const { expect, test } = require('vitest')",
+      '',
+      "test('lowers the title', () => expect(1).toBe(1))",
+      '',
+    ].join('\n'),
+  )
+  const guardedForBun = await repositoryWithTest(
+    t,
+    'bun-test',
+    [
+      "import { expect, test } from 'bun:test'",
+      "const vitest = typeof Bun === 'undefined' ? require('vitest') : undefined",
+      '',
+      "test('lowers the title', () => expect(vitest).toBeUndefined())",
+      '',
+    ].join('\n'),
+  )
+
+  // Act
+  const importRefusal = await refusalOf(
+    declaredBesideImport.root,
+    declaredBesideImport.configuration,
+  )
+  const requireRefusal = await refusalOf(
+    declaredBesideRequire.root,
+    declaredBesideRequire.configuration,
+  )
+  const checkedForBun = await checkNodeTestFiles(
+    guardedForBun.root,
+    guardedForBun.configuration,
+  )
+
+  // Assert
+  assert.equal(importRefusal.code, 'INVALID_CONFIGURATION')
+  assert.equal(
+    importRefusal.message,
+    'node-test preparation refused: testFile test/slug.test.ts imports bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" (API 1.47 or later) and start with a new key.',
+  )
+  assert.equal(requireRefusal.code, 'INVALID_CONFIGURATION')
+  assert.equal(
+    requireRefusal.message,
+    'node-test preparation refused: testFile test/slug.test.ts imports bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" (API 1.47 or later) and start with a new key.',
+  )
+  assert.equal(
+    checkedForBun.testFile,
+    join(guardedForBun.root, 'test', 'slug.test.ts'),
+  )
+})
+
 // Value: protects=the exception for a file that loads both runners holds only for a run-time load of the declared runner's module: a file that loads only bun:test is still refused under adapter "vitest-node", and one that only requires vitest is still refused under "bun-test", also when it names the declared runner's types with a type-only import (erased, so it loads nothing); fails_when=a type-only import of vitest (or bun:test) counts as loading the declared runner, so a test that cannot run under it starts and fails after its history began; why_new=Cycle 0156 /gstack-ship pass 1 (api-contract specialist, native adversarial review): pins the edge of the new exception for a file that loads both runners; seam=none; no_claim=a load of the declared runner by a computed specifier, which the check does not read
 test('a test file whose only mention of the declared runner is a type-only import is still refused for loading the other runner', async (t) => {
   // Arrange
