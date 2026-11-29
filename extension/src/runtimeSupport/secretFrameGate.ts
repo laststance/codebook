@@ -297,16 +297,78 @@ function installSecretFrameObserver(
     }
     return segments
   }
-  // A pattern that finds a value in a shadow root's text whose cuts are written as U+0000, with each cut read on its own as a space or as nothing: a space of the value may be a cut, and cuts may stand between any two of its characters. (Page text that holds U+0000 itself reads as one more cut, which can only find more.)
-  const patternAcrossCuts = (value: string): RegExp =>
-    new RegExp(
-      Array.from(value, (character) =>
-        character === ' '
-          ? '(?: |\\u0000)'
-          : character.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-      ).join('\\u0000*'),
-      'g',
+  // A text as its characters that are no spaces, with how many spaces stand before each of them at least and at most (one more entry counts those after the last): a written space stands there for certain, a cut, written as U+0000, may be one more. (Page text that holds U+0000 itself reads as one more cut, which can only find more.)
+  const spacingOf = (
+    text: string,
+  ): { characters: string[]; least: number[]; most: number[] } => {
+    const characters: string[] = []
+    const least: number[] = []
+    const most: number[] = []
+    // The spaces met since the last character: written ones stand for certain, each cut may be one more.
+    let written = 0
+    let possible = 0
+    for (const character of text) {
+      if (character === ' ') {
+        written += 1
+        possible += 1
+      } else if (character === '\u0000') possible += 1
+      else {
+        characters.push(character)
+        least.push(written)
+        most.push(possible)
+        written = 0
+        possible = 0
+      }
+    }
+    // The spaces after the last character.
+    least.push(written)
+    most.push(possible)
+    return { characters, least, most }
+  }
+  const countAt = (counts: number[], index: number): number =>
+    counts[index] ?? 0
+  // Whether a value may be drawn in a text from one of its characters on: the value's characters follow each other, with as many spaces between two of them as the text can have there, and at least as many as the value has at its two ends.
+  const isDrawnFrom = (
+    page: ReturnType<typeof spacingOf>,
+    wanted: ReturnType<typeof spacingOf>,
+    start: number,
+  ): boolean => {
+    const length = wanted.characters.length
+    if (
+      countAt(wanted.least, 0) > countAt(page.most, start) ||
+      countAt(wanted.least, length) > countAt(page.most, start + length)
     )
+      return false
+    for (let offset = 0; offset < length; offset += 1) {
+      if (page.characters[start + offset] !== wanted.characters[offset])
+        return false
+      // The spaces before the value's first character were asked above.
+      if (offset === 0) continue
+      const spaces = countAt(wanted.least, offset)
+      if (
+        spaces < countAt(page.least, start + offset) ||
+        spaces > countAt(page.most, start + offset)
+      )
+        return false
+    }
+    return true
+  }
+  // How often a value may be drawn in a shadow root's text whose cuts are written as U+0000, with each cut read on its own as a space or as nothing. One walk over the text and, from each place a match can begin, one over the value: no pattern that could try the cuts in every combination.
+  const countAcrossCuts = (text: string, value: string): number => {
+    const page = spacingOf(text)
+    const wanted = spacingOf(value)
+    const length = wanted.characters.length
+    // A value of spaces only has no character to look for.
+    if (length === 0) return 0
+    let count = 0
+    for (let start = 0; start + length <= page.characters.length; start += 1) {
+      if (!isDrawnFrom(page, wanted, start)) continue
+      count += 1
+      // The next match begins after this one, as in a count of a plain text.
+      start += length - 1
+    }
+    return count
+  }
   // How often a root draws a value. A document's `innerText` is its rendered text (script, style and hidden elements are left out). A shadow root's text is read both ways at each of its cuts: `least` counts what is drawn however the browser laid out each line, `most` what is drawn in some reading (every cut a space, every cut nothing, or each cut on its own).
   const occurrencesInRoot = (
     root: ParentNode,
@@ -321,14 +383,14 @@ function installSecretFrameObserver(
       (total, segment) => total + countIn(segment, value),
       0,
     )
-    // Text without a cut has one reading; an empty value is drawn nowhere.
-    if (segments.length === 1 || value === '') return { least, most: least }
+    // Text without a cut has one reading.
+    if (segments.length === 1) return { least, most: least }
     return {
       least,
       most: Math.max(
         countIn(segments.join(' '), value),
         countIn(segments.join(''), value),
-        segments.join('\u0000').match(patternAcrossCuts(value))?.length ?? 0,
+        countAcrossCuts(segments.join('\u0000'), value),
       ),
     }
   }

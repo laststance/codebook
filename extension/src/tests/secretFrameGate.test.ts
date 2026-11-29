@@ -1462,6 +1462,79 @@ test('a secret with two spaces is found when the page draws the space that begin
   assert.deepEqual([verdict, failures], ['drop', ['value-copied-to-text']])
 })
 
+// Value: protects=the read of a shadow root's text across its cuts answers in time whatever the text holds: a value with many spaces against text that holds a long run of cut marks, and not the value, is read as no copy; fails_when=the cuts are tried in every combination (a pattern that backtracks took 295 ms for 12 spaces and 28 marks, and four times as long for each two more), so such text keeps the page's own thread busy and the check never answers; why_new=the other tests of cuts hold one or two of them; seam=none; no_claim=how long the read takes on a slower machine (the test only needs an answer before its time limit)
+test(
+  'a secret with many spaces is read as no copy in time when a shadow root holds a long run of cut marks without the secret',
+  { timeout: 20_000 },
+  async (context) => {
+    // Arrange
+    const page = await launchRealHeadlessPage(context)
+    if (!page) return
+    await page.load('<input id="pw" type="password"><div id="host"></div>')
+    const failures: SecretFrameFailureReason[] = []
+    const gate = new SecretFrameGate({
+      evaluate: (expression) => page.evaluate(expression),
+      onFailure: (reason) => void failures.push(reason),
+    })
+    await gate.arm('#pw', `x${' '.repeat(16)}z`)
+    // Act: forty cut marks between "x" and "y", and a second text that begins with a space, so the root has a cut of its own.
+    await page.evaluate(
+      "(document.getElementById('host').attachShadow({ mode: 'open' }).append('x' + '\\u0000'.repeat(40) + 'y', ' tail'), 1)",
+    )
+    await paints(page)
+    await settle(page)
+    const verdict = await gate.admitFrame(Date.now() - 20)
+    // Assert
+    assert.deepEqual([verdict, failures], ['pass', []])
+  },
+)
+
+// Value: protects=the words of a value with more spaces between them than any reading of the cuts allows are no copy: a secret with one space is not found in a shadow root that shows its two words three kept spaces apart, although the root has a cut elsewhere; fails_when=the read across cuts looks only for the value's characters in order, so any spacing counts and the run fails on text that does not show the value; why_new=the other tests of cuts hold text in which a reading shows the value; seam=none; no_claim=text whose reading does show the value (the other tests)
+test('the words of a secret that a shadow root shows three kept spaces apart are no copy of a secret with one space, also when the root has a cut elsewhere', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha beta')
+  // Act: the element keeps its three spaces (white-space: pre); the own text after it begins with a space, which is the root's cut.
+  await page.evaluate(
+    "(() => { const root = document.getElementById('host').attachShadow({ mode: 'open' }); const kept = document.createElement('span'); kept.style.whiteSpace = 'pre'; kept.textContent = 'you typed alpha   beta'; root.append(kept, ' tail'); return 1 })()",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['pass', []])
+})
+
+// Value: protects=a value that ends with a space is drawn only where a space can follow its last character: a secret typed with a space at its end is not found in a shadow root that shows its words followed at once by a full stop, although the root has a cut elsewhere; fails_when=the read across cuts leaves out the spaces at the value's two ends, so the words alone count and the run fails on text that does not show the value; why_new=the other tests of cuts use values that begin and end with a character; seam=none; no_claim=a value that begins with a space (the same check, at its other end)
+test('the words of a secret typed with a space at its end are no copy where a full stop follows them at once, also when the root has a cut elsewhere', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load('<input id="pw" type="password"><div id="host"></div>')
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  await gate.arm('#pw', 'alpha beta ')
+  // Act: the element shows the two words and a full stop right after them; the own text after it begins with a space, which is the root's cut.
+  await page.evaluate(
+    "(() => { const root = document.getElementById('host').attachShadow({ mode: 'open' }); const sentence = document.createElement('span'); sentence.textContent = 'you typed alpha beta.'; root.append(sentence, ' tail'); return 1 })()",
+  )
+  await paints(page)
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.deepEqual([verdict, failures], ['pass', []])
+})
+
 // Value: protects=two blocks of a shadow root that are drawn on two lines are two texts: a value whose halves end one block and start the next is no copy, as in a document; fails_when=the children of a shadow root are joined with nothing between them, so text on two lines that happens to form the value ends the run; why_new=the split tests above use children that share a line; seam=none; no_claim=a value that the page draws on one line
 test('text that ends one block or one line of an open shadow root and starts the next is no copy of the secret: frames keep passing', async (context) => {
   // Arrange
