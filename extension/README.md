@@ -223,7 +223,7 @@ A `bun-test` start needs no external Node: the Node that `codebook.nodeExecutabl
 
 Limits:
 
-- No pause in code that runs while the test file loads (module top level, `describe` callbacks, `bunfig.toml` preloads): Codebook arms a stop only once the file has loaded, so such a stop is never reached and the run ends at the test's exit with `Owned Node test exited with code <n> before declared stop <N>.` and why on Bun. A stop in a module the test loads later does not bind and is refused.
+- No pause in code that runs while the test file loads (module top level, `describe` callbacks, `bunfig.toml` preloads): Codebook arms a stop only once the file has loaded, so such a stop either never verifies and is refused while it is armed, before the test runs on, with `Declared stop <N> at <path>:<line> did not bind on Bun: …`, or verifies and is never reached, and the run ends at the test's exit with `Owned Node test exited with code <n> before declared stop <N>.` and why on Bun. A stop in a module the test loads later never verifies and is refused the same way.
 - A Bun pause can name no breakpoint, and Codebook then judges it by its place: when the debugger verified a stop on its line without naming a column, a pause on that line away from the declared column stays yours while a breakpoint of yours lies on the line, and Codebook waits for you to continue it.
 - Only the declared inspections are saved: Bun shows a paused function's own variables as `Closure (<function>)` scopes, like an enclosing function's and the module's, so the replay keeps no automatic copy of a stop's scopes.
 - Codebook raises only Bun's default test timeout: a test's own shorter `timeout` still fails that test while it is paused at a stop.
