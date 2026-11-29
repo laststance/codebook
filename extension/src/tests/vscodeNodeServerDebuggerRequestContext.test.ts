@@ -11,6 +11,7 @@ import type {
   NodeServerDebuggerPause,
 } from '../nodeServerDebugger'
 import { codebookStopLedger } from '../runtimeSupport/codebookStopLedger'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { defer } from './utils/defer'
 import {
@@ -255,5 +256,47 @@ test('a declared hit whose request context read is never answered is reported by
     /Timed out waiting for the stop's request context/,
   )
   t.mock.timers.reset()
+  await debug.release()
+})
+
+// Value: protects=a declared hit whose thread runs on while its request context is read is never reported, and the thread's next stop is; fails_when=the hit is reported once its read answers although its thread ran on meanwhile, so the run holds or captures a pause that is gone and mixes two pauses' facts; why_new=the context read is a new wait between the stack read and the report (Issue 388); the ran-on tests of vscodeNodeServerDebugger.test.ts hold the stack read; seam=the editor harness's adapter holding the first evaluate until the thread ran on and stopped again; no_claim=js-debug's real order of a Continue and an evaluate answer
+test('a declared hit whose thread runs on while its request context is read is not reported, and the next stop of the thread is', async () => {
+  // Arrange
+  codebookStopLedger.reset()
+  const declaredAnswer = {
+    result: `'{"context":"run-9/declared","seen":["run-9/declared"]}'`,
+    variablesReference: 0,
+  }
+  const firstRead = defer<typeof declaredAnswer>()
+  let contextReads = 0
+  const editor = await editorHarness({
+    // The first stop's read waits for the test; the next stop's read answers at once.
+    evaluateAnswer: () => {
+      contextReads += 1
+      return contextReads === 1 ? firstRead.promise : declaredAnswer
+    },
+  })
+  const { debug, heard } = await releasedDebugger(editor)
+  debug.setRequestWindow(true)
+  editor.adapter.stop('breakpoint', [OWNED_IDS[0]!], {
+    file: STOP_FILE,
+    line: 14,
+  })
+  await waitUntil(
+    () => contextReads === 1,
+    'the request context read of the first stop',
+  )
+  // Act
+  editor.adapter.learnerContinues()
+  editor.adapter.stop('breakpoint', [OWNED_IDS[0]!], {
+    file: STOP_FILE,
+    line: 14,
+  })
+  firstRead.resolve(declaredAnswer)
+  const reported = await heard.nextPause()
+  // Assert
+  // Tokens count the adapter's stops: 1 the entry, 2 the stop that ran on while its context was read, 3 the current one.
+  assert.equal(reported.token, 3)
+  assert.equal(contextReads, 2)
   await debug.release()
 })

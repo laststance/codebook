@@ -84,12 +84,105 @@ function bunServerSource(port: number, mode: string): string {
 }
 
 /**
+ * A Bun server that is the entry's default export, as a Hono app on Bun is: Bun serves it itself, and its `fetch` answers both the sign-in and the declared request; the declared line is the `debugger` statement in `explain`, as in {@link bunServerSource}.
+ * @param port - The port it listens on.
+ * @param mode - `sign-in-timer`: a timer the sign-in starts reaches the line once the declared request is out.
+ * @returns The server's TypeScript source.
+ */
+function bunDefaultExportSource(port: number, mode: string): string {
+  return [
+    `const port: number = ${port}`,
+    `const mode: string = '${mode}'`,
+    'let declaredArrived = false',
+    'let otherWorkPassed: () => void = () => undefined',
+    'const otherWorkFinished = new Promise<void>((resolve) => { otherWorkPassed = resolve })',
+    'function explain(origin: string): string {',
+    '  debugger',
+    '  return `${origin} explained`',
+    '}',
+    'function onceDeclaredIsOut(work: () => void): void {',
+    '  const poll = setInterval(() => {',
+    '    if (!declaredArrived) return',
+    '    clearInterval(poll)',
+    '    work()',
+    '    otherWorkPassed()',
+    '  }, 5)',
+    '}',
+    'export default {',
+    '  port,',
+    "  hostname: '127.0.0.1',",
+    '  async fetch(request: Request): Promise<Response> {',
+    "    if (new URL(request.url).pathname === '/sign-in') {",
+    '      await request.text()',
+    "      if (mode === 'sign-in-timer') onceDeclaredIsOut(() => explain('sign-in timer'))",
+    "      return new Response('{}')",
+    '    }',
+    '    declaredArrived = true',
+    '    await otherWorkFinished',
+    "    return new Response(explain('declared request'))",
+    '  },',
+    '}',
+    '',
+  ].join('\n')
+}
+
+/**
+ * A Bun server whose sign-in route is a plain function, the form Bun's documentation shows first (`'/sign-in': (request) => …`), where {@link bunServerSource} declares a per-method object; `fetch` answers the declared request.
+ * @param port - The port it listens on.
+ * @param mode - `sign-in-timer`: a timer the sign-in handler starts reaches the line once the declared request is out.
+ * @returns The server's TypeScript source.
+ */
+function bunPlainFunctionRouteSource(port: number, mode: string): string {
+  return [
+    `const port: number = ${port}`,
+    `const mode: string = '${mode}'`,
+    'let declaredArrived = false',
+    'let otherWorkPassed: () => void = () => undefined',
+    'const otherWorkFinished = new Promise<void>((resolve) => { otherWorkPassed = resolve })',
+    'function explain(origin: string): string {',
+    '  debugger',
+    '  return `${origin} explained`',
+    '}',
+    'function onceDeclaredIsOut(work: () => void): void {',
+    '  const poll = setInterval(() => {',
+    '    if (!declaredArrived) return',
+    '    clearInterval(poll)',
+    '    work()',
+    '    otherWorkPassed()',
+    '  }, 5)',
+    '}',
+    'Bun.serve({',
+    '  port,',
+    "  hostname: '127.0.0.1',",
+    '  routes: {',
+    "    '/sign-in': async (request: Request) => {",
+    '      await request.text()',
+    "      if (mode === 'sign-in-timer') onceDeclaredIsOut(() => explain('sign-in timer'))",
+    "      return new Response('{}')",
+    '    },',
+    '  },',
+    '  async fetch() {',
+    '    declaredArrived = true',
+    '    await otherWorkFinished',
+    "    return new Response(explain('declared request'))",
+    '  },',
+    '})',
+    '',
+  ].join('\n')
+}
+
+/**
  * Starts the Bun server with Codebook's compiled bootstrap, attaches a raw inspector connection that reads, at every `debugger` stop, the product's request-context expression and the stop's `origin` on the paused top frame, then lets the stop run on, also when a read failed; the server ends after the test.
  * @param t - The test.
  * @param mode - The server's mode ({@link bunServerSource}).
+ * @param serverSource - Writes the server's source for its port and mode; {@link bunServerSource} unless a test names another shape of Bun server.
  * @returns The stops read so far, what failed while a stop was read or resumed (each as `<step>: <message>`), and a sender of one request with its role.
  */
-async function bunContextServer(t: TestContext, mode: string) {
+async function bunContextServer(
+  t: TestContext,
+  mode: string,
+  serverSource: (port: number, mode: string) => string = bunServerSource,
+) {
   const workspace = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-bun-request-context-')),
   )
@@ -102,7 +195,7 @@ async function bunContextServer(t: TestContext, mode: string) {
     await removeTestFolder(workspace)
   })
   const port = await freeLoopbackPort()
-  await writeFile(join(workspace, 'server.ts'), bunServerSource(port, mode))
+  await writeFile(join(workspace, 'server.ts'), serverSource(port, mode))
   const launch = await resolveNodeServerLaunch(workspace, {
     packageRoot: '.',
     entry: 'server.ts',
@@ -229,6 +322,74 @@ test(
       {
         stops: [
           { origin: 'boot interval', verdict: 'outside' },
+          { origin: 'declared request', verdict: 'declared' },
+        ],
+        failures: [],
+      },
+    )
+  },
+)
+
+// Value: protects=on a real Bun 1.4.5, a server that is the entry's default export with fetch (a Hono app on Bun), which Bun serves itself, keeps each request's context in fetch; fails_when=Bun serves the default export past the bootstrap's Bun.serve, so such a server falls back to timing while the help and README name the default export as covered; why_new=the help and README name a default export with fetch among the Bun.serve paths; the Bun tests above call Bun.serve themselves; seam=a real Bun with the compiled bootstrap, the product's sender, expression, answer reader and verdict, a raw inspector connection; no_claim=js-debug's DAP evaluate on Bun and the run's own classification of a Bun stop
+test(
+  'on Bun a server that is the default export keeps each request context in its fetch',
+  { timeout: BUN_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { stops, failures, send } = await bunContextServer(
+      t,
+      'sign-in-timer',
+      bunDefaultExportSource,
+    )
+    await send('sign-in', {
+      method: 'POST',
+      path: '/sign-in',
+      contentType: 'application/json',
+      body: '{}',
+    })
+    // Act
+    const answer = await send('declared', { method: 'GET', path: '/profile' })
+    // Assert: a failed read shows its message beside the stops it left unread.
+    assert.equal(answer, 'declared request explained')
+    assert.deepEqual(
+      { stops, failures },
+      {
+        stops: [
+          { origin: 'sign-in timer', verdict: 'sign-in' },
+          { origin: 'declared request', verdict: 'declared' },
+        ],
+        failures: [],
+      },
+    )
+  },
+)
+
+// Value: protects=on a real Bun 1.4.5, a routes entry that is a plain function (the form Bun's documentation shows first) runs in the context of the Codebook request it serves; fails_when=the bootstrap wraps only per-method route objects and fetch, so a plain-function route runs without context and its sign-in timer falls back to timing; why_new=the Bun tests above declare their route as a per-method object, the other branch of the routes wrapper; seam=a real Bun with the compiled bootstrap, the product's sender, expression, answer reader and verdict, a raw inspector connection; no_claim=js-debug's DAP evaluate on Bun and the run's own classification of a Bun stop
+test(
+  'on Bun a routes entry that is a plain function runs in the context of the request it serves',
+  { timeout: BUN_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { stops, failures, send } = await bunContextServer(
+      t,
+      'sign-in-timer',
+      bunPlainFunctionRouteSource,
+    )
+    await send('sign-in', {
+      method: 'POST',
+      path: '/sign-in',
+      contentType: 'application/json',
+      body: '{}',
+    })
+    // Act
+    const answer = await send('declared', { method: 'GET', path: '/profile' })
+    // Assert: a failed read shows its message beside the stops it left unread.
+    assert.equal(answer, 'declared request explained')
+    assert.deepEqual(
+      { stops, failures },
+      {
+        stops: [
+          { origin: 'sign-in timer', verdict: 'sign-in' },
           { origin: 'declared request', verdict: 'declared' },
         ],
         failures: [],

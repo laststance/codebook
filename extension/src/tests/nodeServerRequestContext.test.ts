@@ -134,6 +134,35 @@ test('a declared stop whose work runs in no request of the run while the declare
   assert.deepEqual(harness.debug.resumed, [])
 })
 
+// Value: protects=a declared stop that work no request of the run started (a boot job) reaches while the sign-in is out is held as outside the request, never resumed; fails_when=the sign-in phase decides before the request context, so background work is resumed and listed in stopsHitDuringSignIn as the sign-in's, against the help; why_new=the context also decides inside the sign-in's window (Issue 388), and the test above covers the outside verdict only while the declared request is out; seam=the run harness's fake debugger and sender for a run with sign-in; no_claim=a real boot job's context (the real-process test covers it, without sign-in)
+test('a declared stop whose work runs in no request of the run while the sign-in is out is held as outside the request, not resumed as a sign-in stop', async () => {
+  // Arrange
+  const harness = await readyHarness({ signIn: SIGN_IN })
+  await harness.run.sendRequest('key-1', { secret: LEARNER_TYPED_WORDS })
+  // The sign-in is written and unanswered: its window is the one open.
+  await harness.sender.exchanges[0]?.written.promise
+  // Act
+  harness.debug.pause({
+    ...DECLARED_STOP,
+    inRequestWindowAtStop: true,
+    inSignInAtStop: true,
+    requestContext: { kind: 'read', context: null, seen: ['run-1/sign-in'] },
+  })
+  // Either the run holds the stop outside the request or it resumes it as the sign-in's.
+  const view = await until(
+    harness,
+    (current) =>
+      current.state === 'unattributed' ||
+      (current.stopsHitDuringSignIn?.length ?? 0) > 0,
+  )
+  // Assert
+  assert.equal(view.state, 'unattributed')
+  assert.equal(view.heldPause?.kind, 'unattributed')
+  assert.deepEqual(view.stopsHitDuringSignIn, [])
+  assert.deepEqual(view.captures, [])
+  assert.deepEqual(harness.debug.resumed, [])
+})
+
 // Value: protects=a server whose requests never reached the preload (another HTTP stack, or a stop before the declared request's headers were read) keeps today's timing: the stop inside the window is captured with attribution timing; fails_when=a context of null alone holds the request's own stops as outside the request, so a server the preload cannot see loses every capture; why_new=Issue 388 task 1, the testing plan's classify case "null with nothing seen" (the seen rule of O1); seam=the run harness's fake debugger; no_claim=which servers bypass the preload
 test('a declared stop of a process that met no request of the run is captured by the request window with attribution timing', async () => {
   // Arrange
