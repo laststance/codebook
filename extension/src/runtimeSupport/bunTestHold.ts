@@ -1,12 +1,11 @@
 // Shared by the Bun test bootstrap (`../bunTestBootstrap.ts`), which runs inside the learner's `bun test`, and the node-test run that launches it and releases its hold through the debugger. It imports nothing.
 
-/** The environment variable an `adapter: "bun-test"` launch names its hold token in; the bootstrap reads it once and removes it, so neither the test nor a process it starts sees it. */
+/** The environment variable an `adapter: "bun-test"` launch names its hold token in. The bootstrap reads it once and removes it from `process.env`, so the test's code and a child started through `node:child_process` no longer see it; `Bun.spawn` or `Bun.spawnSync` without `env`, and a global `Worker`, still do, since Bun hands them the environment it started with (Bun 1.4.5). */
 export const BUN_TEST_HOLD_TOKEN_VARIABLE = 'CODEBOOK_BUN_TEST_HOLD'
 
-/** What the bootstrap keeps one run's hold as: whether the test reached it, whether the debugger released it, and the release the debugger calls. */
+/** What the bootstrap keeps one run's hold as: whether the test reached it, and the release the debugger calls. */
 export type BunTestHold = {
   reached: boolean
-  released: boolean
   release: () => void
 }
 

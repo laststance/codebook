@@ -1,0 +1,256 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { BUN_TEST_BOOTSTRAP } from '../bunTestBootstrapPath'
+import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
+import {
+  BUN_TEST_HOLD_TOKEN_VARIABLE,
+  bunTestHoldGlobalName,
+  bunTestHoldReachedExpression,
+  bunTestHoldReleaseExpression,
+} from '../runtimeSupport/bunTestHold'
+import { Cdp } from '../runtimeSupport/cdp'
+import { sha256 } from '../runtimeSupport/utils/sha256'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { buildNodeTestEnvironment } from '../utils/buildNodeTestEnvironment'
+import { launchNodeTest } from '../utils/launchNodeTest'
+import { planBunTestExecution } from '../utils/planBunTestExecution'
+import { prepareBunTestLaunch } from '../utils/prepareBunTestLaunch'
+import { readNodeInspectorEndpoint } from '../utils/readNodeInspectorEndpoint'
+import { requireBunTestRuntime } from '../utils/requireBunTestRuntime'
+import { verifyBunTestResult } from '../utils/verifyBunTestResult'
+
+import { endProcessesAfter } from './utils/endProcessesAfter'
+import { removeTestFolder } from './utils/removeTestFolder'
+
+/** How long one real Bun case may take before the test fails, a slow runner's cold Bun start included. */
+const BUN_CASE_TIMEOUT_MS = 60_000
+
+/** How long a wait on the real Bun (its inspector announcement, the hold, its exit) may take. */
+const BUN_STEP_TIMEOUT_MS = 20_000
+
+/** The fixture test file: one test that forks a helper, starts a global `Worker`, and prints what it and the helper find of the hold token, and the Worker's reply. */
+const CHILDREN_TEST_TEXT = [
+  "import { test } from 'bun:test'",
+  "import { fork } from 'node:child_process'",
+  "import { join } from 'node:path'",
+  '',
+  "test('starts a helper process and a worker', async () => {",
+  "  const helper = fork(join(import.meta.dir, 'helper.ts'))",
+  '  const helperSees = await new Promise((resolve) => {',
+  "    helper.once('message', resolve)",
+  "    helper.send('go')",
+  '  })',
+  "  const worker = new Worker(join(import.meta.dir, 'worker.ts'))",
+  '  const workerReply = await new Promise((resolve) => {',
+  '    worker.onmessage = (event) => resolve(event.data)',
+  '  })',
+  '  worker.terminate()',
+  "  const testSees = process.env.CODEBOOK_BUN_TEST_HOLD ?? 'no hold token'",
+  '  console.log(`observed ${JSON.stringify({ testSees, helperSees, workerReply })}`)',
+  '})',
+  '',
+].join('\n')
+
+/** The forked helper: answers the test's message with what it finds of the hold token, then exits. */
+const HELPER_TEXT = [
+  "process.on('message', () => {",
+  "  process.send?.(process.env.CODEBOOK_BUN_TEST_HOLD ?? 'no hold token')",
+  '  process.exit(0)',
+  '})',
+  '',
+].join('\n')
+
+/** The Worker: answers once, at start. */
+const WORKER_TEXT = "postMessage('worker-reply')\n"
+
+/**
+ * Evaluates one of the hold's expressions in the test process, as the run does through the debugger's connection.
+ * @param inspector - The connection.
+ * @param expression - The hold expression.
+ * @returns The value it evaluated to.
+ */
+async function evaluate(inspector: Cdp, expression: string): Promise<unknown> {
+  const answer = await inspector.request('Runtime.evaluate', {
+    expression,
+    returnByValue: true,
+  })
+  return answer.result.value
+}
+
+// protects=the test bootstrap leaves a Bun program that is no `bun test` run to run on: there Bun offers `bun:test` but refuses its hooks with a throw ("Cannot use beforeAll() outside of the test runner.", Bun 1.4.5 and 1.4.4), so the bootstrap holds nothing and installs no hold, and the program runs to its end once the debugger released the inspector's wait; fails_when=the refusal escapes the preload (Bun then ends the process with exit 1 before the program runs), or the bootstrap installs a hold that no test will reach; no_claim=that a Codebook launch preloads the test bootstrap outside `bun test` (the launch always runs `bun test`), and the hold of a real `bun test` (the launch's real-Bun tests release it)
+test(
+  'a Bun program run outside bun test with the test bootstrap preloaded runs to its end once released, and nothing is held',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-bun-run-bootstrap-')),
+    )
+    t.after(() => removeTestFolder(root))
+    const token = randomUUID().replaceAll('-', '')
+    await writeFile(
+      join(root, 'package.json'),
+      '{ "name": "bun-run-fixture", "private": true }\n',
+    )
+    await writeFile(
+      join(root, 'program.ts'),
+      `process.stdout.write(\`program ran; hold installed: \${Object.hasOwn(globalThis, ${JSON.stringify(bunTestHoldGlobalName(token))})}\\n\`)\n`,
+    )
+    const bun = await requireBunTestRuntime()
+    let inspector: Cdp | undefined
+    t.after(() => inspector?.close())
+    const program = spawn(
+      bun.executable,
+      ['run', '--no-install', '--preload', BUN_TEST_BOOTSTRAP, './program.ts'],
+      {
+        cwd: root,
+        detached: true,
+        env: {
+          ...buildNodeTestEnvironment(),
+          [BUN_TEST_HOLD_TOKEN_VARIABLE]: token,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    )
+    const pids = program.pid === undefined ? [] : [program.pid]
+    endProcessesAfter(t, () => pids, { group: true, held: () => pids })
+    let stdout = '',
+      stderr = ''
+    program.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()))
+    program.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()))
+    let exit: { exitCode: number | null; signal: string | null } | undefined
+    program.once('close', (exitCode, signal) => (exit = { exitCode, signal }))
+
+    // Act
+    const endpoint = await waitUntil(
+      () => readNodeInspectorEndpoint(stderr),
+      'the inspector announcement',
+      BUN_STEP_TIMEOUT_MS,
+    )
+    inspector = await Cdp.connect(endpoint, () => undefined)
+    await inspector.request('Runtime.runIfWaitingForDebugger', undefined)
+    const ended = await waitUntil(
+      () => exit,
+      'the program exit',
+      BUN_STEP_TIMEOUT_MS,
+    )
+
+    // Assert
+    assert.deepEqual(
+      ended,
+      { exitCode: 0, signal: null },
+      `Bun's stderr: ${stderr}`,
+    )
+    assert.equal(stdout, 'program ran; hold installed: false\n')
+  },
+)
+
+// protects=a bun:test test that starts a helper with `fork()` and a global `Worker` runs to its end once released from the hold: only the launched process opens an inspector, since no child and no Worker runs the bootstrap (none waits for a debugger nobody answers), and neither the test's code nor the forked helper finds the hold token in its environment; fails_when=a forked helper or a Worker runs the bootstrap (a second inspector is announced, or the test never ends), or the bootstrap leaves the token in `process.env`; no_claim=what a Worker's `process.env` or a `Bun.spawn` child without `env` holds (Bun hands them the environment it started with, which still names the token on Bun 1.4.5), and the run's own handshake (the run's tests cover it)
+test(
+  'a bun:test test that forks a helper and starts a Worker passes once released, with one inspector and no hold token in its environment',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-bun-test-children-')),
+    )
+    t.after(() => removeTestFolder(root))
+    await mkdir(join(root, 'test'))
+    await writeFile(
+      join(root, 'package.json'),
+      '{ "name": "bun-children-fixture", "private": true }\n',
+    )
+    await writeFile(join(root, 'test', 'children.test.ts'), CHILDREN_TEST_TEXT)
+    await writeFile(join(root, 'test', 'helper.ts'), HELPER_TEXT)
+    await writeFile(join(root, 'test', 'worker.ts'), WORKER_TEXT)
+    const configuration: NodeTestConfiguration = {
+      version: 1,
+      adapter: 'bun-test',
+      book: {
+        bookId: 'children',
+        revision: 1,
+        nodeId: 'children',
+        anchorIndex: 0,
+      },
+      testFile: 'test/children.test.ts',
+      testHash: sha256(CHILDREN_TEST_TEXT),
+      testTitles: ['starts a helper process and a worker'],
+      source: {
+        path: 'test/children.test.ts',
+        hash: sha256(CHILDREN_TEST_TEXT),
+        line: 6,
+        column: 1,
+      },
+      inspections: [{ path: 'helper', mode: 'value', required: true }],
+    }
+    const plan = await planBunTestExecution({
+      root,
+      testFile: join(root, configuration.testFile),
+    })
+    const launch = await prepareBunTestLaunch(root, configuration, plan)
+    const owned = await launchNodeTest(
+      launch,
+      process.execPath,
+      () => undefined,
+    )
+    let inspector: Cdp | undefined
+    t.after(async () => {
+      inspector?.close()
+      await owned.close().catch(() => undefined)
+      await removeTestFolder(launch.report.directory)
+    })
+
+    // Act
+    const endpoint = await owned.inspectorEndpoint(
+      AbortSignal.timeout(BUN_STEP_TIMEOUT_MS),
+    )
+    const connected = await Cdp.connect(endpoint, () => undefined)
+    inspector = connected
+    await connected.request('Runtime.runIfWaitingForDebugger', undefined)
+    await waitUntil(
+      async () =>
+        (await evaluate(
+          connected,
+          bunTestHoldReachedExpression(launch.holdToken),
+        )) === true,
+      'the Bun test hold',
+      BUN_STEP_TIMEOUT_MS,
+    )
+    await evaluate(connected, bunTestHoldReleaseExpression(launch.holdToken))
+    const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
+    const verdict = await verifyBunTestResult({
+      reportFile: launch.report.file,
+      workingFolder: launch.workingFolder,
+      testFile: launch.testFile,
+      citedFile: configuration.testFile,
+      testTitles: launch.testTitles,
+      output: result.output,
+    })
+    const observed: unknown = JSON.parse(
+      /^observed (.+)$/m.exec(result.output)?.[1] ?? 'null',
+    )
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal },
+      { exitCode: 0, signal: null },
+    )
+    assert.equal(verdict, 'passed')
+    assert.deepEqual(observed, {
+      testSees: 'no hold token',
+      helperSees: 'no hold token',
+      workerReply: 'worker-reply',
+    })
+    // Bun may repeat the one inspector's line itself, so count distinct endpoints, not lines.
+    assert.equal(
+      new Set(result.output.match(/Debugger listening on ws:\/\/\S+/g)).size,
+      1,
+    )
+  },
+)
