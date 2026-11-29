@@ -259,7 +259,7 @@ async function runDirectoriesIn(temporary) {
   )
 }
 
-test('the measured gate keeps the budget retaken on revision c5dc8067 at the 20/15/30 limits', async () => {
+test('the measured gate keeps the budget retaken on revision 1869be71 at the 20/15/30 limits', async () => {
   // Arrange
   const reference = JSON.parse(
     await readFile(join(extension, 'fallow-health-reference.json'), 'utf8'),
@@ -280,7 +280,7 @@ test('the measured gate keeps the budget retaken on revision c5dc8067 at the 20/
   // Assert: a baseline taken again from later source, or looser limits, fail here.
   assert.deepEqual(pinned, {
     mode: 'measured-istanbul',
-    sourceRevision: 'c5dc806705bd1eaf50580ee01b141155eb74002c',
+    sourceRevision: '1869be71da4f429726195d0c8c701818f65543c6',
     baseline: {
       file: 'fallow-health-measured-baseline.json',
       sha256:
