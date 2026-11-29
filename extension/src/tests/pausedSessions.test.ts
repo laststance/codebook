@@ -46,3 +46,62 @@ test('a repeated pause report keeps the time its pause began, and pauses count o
   assert.equal(paused.has('session-1'), false)
   assert.equal(paused.runningClockMs('session-2'), 1_000)
 })
+
+// Value: protects=a resume or step request counts the session as asked to run on at once, while its running clock stands still until the adapter answers: a refused answer leaves the session paused as if it had not been asked, and an accepted one ends the pause then; fails_when=the request alone ends the pause, so the clock counts the time a learner's pause still holds the test after a refused Continue, or a refused answer leaves the session counted as asked to run on; why_new=Cycle 0156 /gstack-ship pass 1 (outside voice): the tracker ended a pause at the request and never heard the adapter's answer; seam=none; no_claim=which requests and answers the run passes in (ownedNodeTestRunBun tests)
+test('a resume the adapter refuses leaves the session paused with its clock still, and an accepted one ends the pause', () => {
+  // Arrange
+  let nowMs = 1_000
+  const paused = new PausedSessions(() => nowMs)
+  const startedMs = paused.runningClockMs('session-1')
+  nowMs = 1_100
+  paused.pause('session-1')
+
+  // Act
+  nowMs = 1_200
+  paused.requestResume('session-1', 7)
+  const pausedWhileAsked = paused.has('session-1')
+  nowMs = 1_250
+  paused.settleResume('session-1', 7, false)
+  const pausedAfterRefusal = paused.has('session-1')
+  nowMs = 3_100
+  paused.requestResume('session-1', 8)
+  nowMs = 3_150
+  paused.settleResume('session-1', 8, true)
+  nowMs = 3_400
+
+  // Assert
+  assert.deepEqual(
+    {
+      pausedWhileAsked,
+      pausedAfterRefusal,
+      pausedAfterAcceptance: paused.has('session-1'),
+    },
+    {
+      pausedWhileAsked: false,
+      pausedAfterRefusal: true,
+      pausedAfterAcceptance: false,
+    },
+  )
+  assert.equal(paused.runningClockMs('session-1') - startedMs, 350)
+})
+
+// Value: protects=an accepted answer that comes after the next pause arrived ends no pause, and an answer to a request that was no resume or step leaves the pause alone; fails_when=the late answer ends the newer pause (the run then takes a paused test for a running one and counts its pause as running time), or any successful answer, a stack read's among them, ends a pause; why_new=Cycle 0156 /gstack-ship pass 1 (outside voice): a pause now ends at the adapter's answer, which an adapter may send after the stop the resume led to; seam=none; no_claim=the order in which js-debug sends a Continue's answer and the next stop
+test('an accepted answer that comes after the next pause ends no pause, and an answer to another request changes nothing', () => {
+  // Arrange
+  let nowMs = 0
+  const paused = new PausedSessions(() => nowMs)
+  paused.pause('session-1')
+  paused.requestResume('session-1', 7)
+
+  // Act
+  nowMs = 100
+  paused.pause('session-1')
+  nowMs = 150
+  paused.settleResume('session-1', 7, true)
+  paused.settleResume('session-1', 9, true)
+  nowMs = 1_000
+
+  // Assert
+  assert.equal(paused.has('session-1'), true)
+  assert.equal(paused.runningClockMs('session-1'), 0)
+})

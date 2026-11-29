@@ -45,6 +45,7 @@ import { bindOwnedNodeTestDebugSession } from './utils/bindOwnedNodeTestDebugSes
 import { boundElsewhereRefusalText } from './utils/boundElsewhereRefusalText'
 import { bunTestAttachOptions } from './utils/bunTestAttachOptions'
 import { bunTestFolderChangedText } from './utils/bunTestFolderChangedText'
+import { canonicalFsPath } from './utils/canonicalFsPath'
 import { captureReplayDebugSnapshot } from './utils/captureReplayDebugSnapshot'
 import {
   inspectNodeTestVariables,
@@ -86,7 +87,7 @@ import { verifyBunTestResult } from './utils/verifyBunTestResult'
 import { NodeTestInspectorFolderError } from './utils/verifyNodeTestInspectorOwnership'
 import { verifyVitestTestResult } from './utils/verifyVitestTestResult'
 
-/** The place of one source breakpoint the learner set: the resolved file path and the one-based line. */
+/** The place of one source breakpoint the learner set: its file as the editor names it, resolved (compared with the declared source in one path form, {@link canonicalFsPath}), and the one-based line. */
 type LearnerBreakpointPlace = { file: string; line: number }
 
 /** One DAP `stopped` event observed on an owned session, in arrival order; `hitBreakpointIds` names the breakpoints the adapter says caused it. */
@@ -155,7 +156,7 @@ export class OwnedNodeTestRun {
   private readonly abort = new AbortController()
   private readonly active = new Map<string, vscode.DebugSession>()
   private readonly stops: NativePause[] = []
-  /** The owned sessions paused now, with the time each spent paused; a Bun test's wait for its hold counts only the time between them. */
+  /** The owned sessions paused now, with the time each spent paused; a pause ends at a `continued` event or once the adapter accepts a resume or step, and a Bun test's wait for its hold counts only the time between pauses. */
   private readonly pausedSessions = new PausedSessions()
   /** Sessions whose client sent a resume or step request after their latest `stopped` event. */
   private readonly clientResumes = new Set<string>()
@@ -212,18 +213,23 @@ export class OwnedNodeTestRun {
             if (message.type !== 'request') return
             const request = message as DebugProtocol.Request
             this.breakpoint?.onRequest(session, request)
-            // Adapters need not send `continued` after a client resume or step, so the request itself revokes the captured pause.
+            // Adapters need not send `continued` after a client resume or step, so the request itself revokes the captured pause; whether the test runs on is the adapter's answer to it.
             if (RESUME_COMMANDS.has(request.command)) {
-              this.pausedSessions.resume(session.id)
+              this.pausedSessions.requestResume(session.id, request.seq)
               this.clientResumes.add(session.id)
             }
           },
           onDidSendMessage: (message): void => {
-            if (message.type === 'response')
-              this.breakpoint?.onResponse(
-                session,
-                message as DebugProtocol.Response,
+            if (message.type === 'response') {
+              const response = message as DebugProtocol.Response
+              this.breakpoint?.onResponse(session, response)
+              // A resume or step the adapter refused leaves the test paused, so the time a learner's pause still holds it is never counted as running time.
+              this.pausedSessions.settleResume(
+                session.id,
+                response.request_seq,
+                response.success === true,
               )
+            }
             // The adapter's later news about the owned breakpoint (a pending one it verifies) is read before the editor drops its column.
             this.forwardBreakpointNews(session, message)
             if (
@@ -1065,12 +1071,15 @@ export class OwnedNodeTestRun {
 
   /**
    * Tells whether a paused column of the declared line is where the debugger bound the owned breakpoint, for a pause that names no hit id: its bound column when the adapter named one; when it named none, any column of the line, unless a breakpoint of the learner lay on that line when the pause arrived, which could have made it. Such a pause is not told apart and stays the learner's (fail closed), as the Bun server route judges an id-less pause.
+   * The learner's breakpoint and the declared source are compared as one form of their paths ({@link canonicalFsPath}: the real path, without letter case on macOS and Windows), because the editor names a breakpoint's file as the learner opened the folder (through a symbolic link, `/tmp` for `/private/tmp`, or in other letter case) while the declared source is the real file the run resolved.
    * @param file - The declared source, in which the pause is.
    * @param observedColumn - The paused frame's column.
    * @param line - The declared line, on which the pause is.
    * @param pause - The pause, with the learner's breakpoints as they stood when it arrived.
    * @returns `true` when the owned breakpoint is bound on that line at that column, or at no named column while no breakpoint of the learner lay on the line.
-   * @example this.isAtBoundPlace('/repo/src/slug.ts', 3, 3, pause) // => true for a breakpoint bound at 3:3
+   * @example
+   * this.isAtBoundPlace('/repo/src/slug.ts', 3, 3, pause) // => true for a breakpoint bound at 3:3
+   * this.isAtBoundPlace('/private/tmp/repo/src/slug.ts', 7, 3, pause) // => false for a binding that named no column while the learner's breakpoint on /tmp/repo/src/slug.ts:3 was enabled
    */
   private isAtBoundPlace(
     file: string,
@@ -1082,8 +1091,11 @@ export class OwnedNodeTestRun {
     if (bound?.line !== line) return false
     // A named column is the owned breakpoint's own place.
     if (bound.column !== undefined) return bound.column === observedColumn
+    const declaredFile = canonicalFsPath(file)
+    // Only a breakpoint on the declared line is resolved: the line is compared first.
     return !(pause.learnerBreakpoints ?? []).some(
-      (place) => place.file === resolve(file) && place.line === line,
+      (place) =>
+        place.line === line && canonicalFsPath(place.file) === declaredFile,
     )
   }
 
