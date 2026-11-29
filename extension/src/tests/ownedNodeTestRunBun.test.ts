@@ -674,7 +674,7 @@ test('an exit 0 whose Bun report shows the cited test failed fails the run, nami
   )
 })
 
-// protects=a Bun test whose report reads passed while Bun exits non-zero (a timer error fired in a beforeAll: Bun prints "1 error" and exits 1) is recorded as the failed run it is, with its exit code, exactly as a Vitest run with a passing report and a non-zero exit is: the result keeps the exit, which decides testResult and the learner's verdict; fails_when=the run takes the report's pass for the result (a clean pass with a failing exit), throws the result away, or names no exit code; no_claim=Bun's own exit for a hook's timer error (verifyBunTestResult's tests pin the report it writes)
+// protects=a Bun test whose report reads passed while Bun exits non-zero (a timer error fired in a beforeAll, or another describe block that threw while Bun loaded the file: Bun prints "1 error" and exits 1) is recorded as the failed run it is, with its exit code, exactly as a Vitest run with a passing report and a non-zero exit is: the result keeps the exit, which decides testResult and the learner's verdict; fails_when=the run takes the report's pass for the result (a clean pass with a failing exit), throws the result away, or names no exit code; no_claim=Bun's own exit for a hook's timer error (verifyBunTestResult's tests pin the report it writes)
 test('a Bun test whose report reads passed while Bun exits 1 is recorded as failed with exit code 1', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {

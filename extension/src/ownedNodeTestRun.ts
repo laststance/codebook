@@ -673,6 +673,27 @@ export class OwnedNodeTestRun {
     }
   }
 
+  /**
+   * Reads which export each name a stopped module imports stands for, for {@link inspectNodeTestVariables}; called by {@link captureStop} with the stopped source's first read.
+   * @param sourceBytes - The stopped source's bytes.
+   * @returns The module's import bindings ({@link sourceImportBindings}) for a Vitest stop; none for a Bun stop, where an imported name is a plain closure variable and no module variable binds it.
+   * @example this.sourceImportsOf(bytes).declarations.length // => 0 on Bun
+   */
+  private sourceImportsOf(sourceBytes: Buffer): SourceImports {
+    return this.runsOnBun
+      ? NO_SOURCE_IMPORTS
+      : sourceImportBindings(sourceBytes.toString('utf8'))
+  }
+
+  /**
+   * Says what a stop's replay snapshot copies of its scopes, for {@link captureReplayDebugSnapshot}; called by {@link captureStop}.
+   * @returns `{ savesNoScopeValues: true }` for a Bun stop, whose paused function's own variables Bun reports as `Closure (<fn>)` scopes like an enclosing function's and the module's, so the declared inspections are what the replay keeps; nothing for a Vitest stop.
+   * @example this.scopeCaptureOf() // => { savesNoScopeValues: true } on Bun
+   */
+  private scopeCaptureOf(): { savesNoScopeValues?: true } {
+    return this.runsOnBun ? { savesNoScopeValues: true } : {}
+  }
+
   /** Whether the run's test runs on Bun's test runner (an `adapter: "bun-test"` plan). @example this.runsOnBun // => true */
   private get runsOnBun(): boolean {
     return this.plan.runner === 'bun-test'
@@ -1066,11 +1087,9 @@ export class OwnedNodeTestRun {
       throw new Error(
         'Native debugger supplied no variable scope at the source stop.',
       )
-    // The stopped module's imports tell which export each imported name reads (Cycle 0052 task 70); these bytes are verified with the second read after the capture (task 97). Bun binds an imported name as a plain closure variable, so a Bun stop reads no import binding.
+    // The stopped module's imports tell which export each imported name reads (Cycle 0052 task 70); these bytes are verified with the second read after the capture (task 97).
     const capturedSourceBytes = await readFile(selected.file)
-    const sourceImports = this.runsOnBun
-      ? NO_SOURCE_IMPORTS
-      : sourceImportBindings(capturedSourceBytes.toString('utf8'))
+    const sourceImports = this.sourceImportsOf(capturedSourceBytes)
     const result = await inspectNodeTestVariables(
       bound.session,
       scopes.scopes,
@@ -1126,8 +1145,7 @@ export class OwnedNodeTestRun {
       assertCurrent,
       signal,
       workspaceRoot: this.workspace,
-      // Bun reports a paused function's own variables as `Closure (<fn>)` scopes, like an enclosing function's and the module's: a Bun stop saves no automatic copy of its scopes, and the declared inspections are what the replay keeps.
-      ...(this.runsOnBun ? { savesNoScopeValues: true as const } : {}),
+      ...this.scopeCaptureOf(),
       limits: {
         timeoutMs: NODE_REPLAY_DEBUG_CAPTURE_TIMEOUT_MS,
         maxFrames: NODE_REPLAY_DEBUG_MAX_FRAMES,
