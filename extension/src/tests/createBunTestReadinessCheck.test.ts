@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { StudyError } from '../errors'
 import { createBunTestReadinessCheck } from '../utils/createBunTestReadinessCheck'
+import { requireBunTestRuntime } from '../utils/requireBunTestRuntime'
 import type { RunBunProgram } from '../utils/resolveBunRuntime'
 
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -88,7 +90,7 @@ test('no Bun on the PATH or in ~/.bun/bin makes the bun-test readiness name Bun,
   assert.deepEqual(programs.asked, ['bun', '/Users/learner/.bun/bin/bun'])
 })
 
-// protects=a learner whose Bun is older than the minimum is told which release was found and how to update it; fails_when=Bun 1.4.3 reads ready, or missing and version leave out the release found; no_claim=how real old Bun releases behave
+// protects=a learner whose Bun is older than the minimum is told which release was found and how to update it; fails_when=Bun 1.4.3 reads ready, or missing and version leave out the release found or the release to update to; no_claim=how real old Bun releases behave
 test('a Bun older than 1.4.4 makes the bun-test readiness not ready, naming the release found', async () => {
   // Arrange
   const programs = scriptedPrograms({
@@ -105,10 +107,45 @@ test('a Bun older than 1.4.4 makes the bun-test readiness not ready, naming the 
   assert.deepEqual(readiness, {
     ready: false,
     missing: [
-      `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (the first bun on the editor's PATH, then ~/.bun/bin/bun) is 1.4.3. Ask the learner to update Bun (\`bun upgrade\`), then call codebook_status again.`,
+      `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (the first bun on the editor's PATH, then ~/.bun/bin/bun) is 1.4.3. Ask the learner to update Bun to 1.4.4 or later (\`bun upgrade\`), then call codebook_status again.`,
     ],
     version: '1.4.3',
   })
+})
+
+// protects=a learner whose Bun is too old gets one fix from codebook_status and from the bun-test start it then refuses: both name the release found and the release to update to, in the start's own words; fails_when=status words the start's clauses its own way (it asked to "update Bun (`bun upgrade`)" without the release to reach), so the agent relays two different fixes; no_claim=the other findings' sentences (this file and requireBunTestRuntime's tests pin them) or the start's code
+test('codebook_status names a too-old Bun with the words of the bun-test start it refuses', async () => {
+  // Arrange
+  const programs = scriptedPrograms({
+    bun: async () => identity('1.4.3', '/usr/local/bin/bun'),
+  })
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: programs.runProgram,
+  })
+
+  // Act
+  const readiness = await checkBunTest('/usr/local/bin', '/Users/learner')
+  const refusal = await requireBunTestRuntime(
+    programs.runProgram,
+    '/Users/learner',
+  ).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+
+  // Assert
+  assert.deepEqual(readiness.missing, [
+    `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (the first bun on the editor's PATH, then ~/.bun/bin/bun) is 1.4.3. Ask the learner to update Bun to 1.4.4 or later (\`bun upgrade\`), then call codebook_status again.`,
+  ])
+  assert.ok(refusal instanceof StudyError)
+  assert.deepEqual(
+    { message: refusal.message, recovery: refusal.recoveryOverride },
+    {
+      message: `node-test's adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (the first bun on the editor's PATH, then ~/.bun/bin/bun) is 1.4.3, so nothing was launched.`,
+      recovery:
+        'Update Bun to 1.4.4 or later (`bun upgrade`), then start the test again with a new key.',
+    },
+  )
 })
 
 // protects=a status call while the learner's Bun hangs: it answers within its wait and names Bun as not answering instead of holding the chat; fails_when=the check waits for a Bun that never answers, or the answer reads ready or names no Bun; no_claim=the real probe's own 5 s deadline and process-tree kill (resolveBunRuntime's runBunProgram tests)

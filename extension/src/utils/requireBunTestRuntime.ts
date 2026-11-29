@@ -15,57 +15,98 @@ import {
 /** What the lookup found when it found no Bun the bun-test adapter can use. */
 type UnusableBunFinding = Exclude<BunRuntimeFinding, { state: 'usable' }>
 
+/** What the learner does about a Bun the bun-test adapter cannot use, in order, each a clause that starts in lower case; there is always at least one. */
+type LearnerSteps = [string, ...string[]]
+
+/** What a refused `adapter: "bun-test"` start and `codebook_status` (`bunTest.missing`) both say of a Bun the adapter cannot use: one builder ({@link bunTestFindingWordsOf}) gives both their words, and each only frames them for its reader. */
+type BunTestFindingWords = {
+  /** The sentence's opening, up to what was found: the adapter, the minimum release, where Codebook looked and what it found. */
+  opening: string
+  /** What the learner does next ({@link LearnerSteps}). */
+  learnerSteps: LearnerSteps
+}
+
 /** What a start does after the learner fixed Bun: a refused start records nothing, so the test is started again. */
 const START_AGAIN = 'then start the test again with a new key.'
 
+/** The last step of a Bun that exists but does not answer as Bun does. */
+const REINSTALL_IF_NOT = `reinstall Bun ${BUN_MINIMUM_VERSION} or later if it does not`
+
 /**
- * Words what the Bun lookup found as the refusal of an `adapter: "bun-test"` start, in the words `codebook_status` names it with (`bunTest.missing`), and what the learner does next.
+ * Words what the Bun lookup found as the refusal of an `adapter: "bun-test"` start, in the words `codebook_status` names it with (`bunTest.missing`, from the same {@link bunTestFindingWordsOf}), and what the learner does next.
  * @param finding - The Bun that cannot be used, or none ({@link findBunRuntime}).
- * @returns The sentence, which names Bun, the minimum release, where Codebook looked and what it found, and the recovery.
+ * @returns The sentence, which names Bun, the minimum release, where Codebook looked and what it found, and the recovery: the learner's steps as one sentence, then a new start.
  * @example
- * bunTestRefusalOf({ state: 'too-old', version: '1.4.3' }).message
- * // => 'node-test\'s adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (the first bun on the editor\'s PATH, then ~/.bun/bin/bun) is 1.4.3, so nothing was launched.'
+ * bunTestRefusalOf({ state: 'too-old', version: '1.4.3' })
+ * // => { message: 'node-test\'s adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (the first bun on the editor\'s PATH, then ~/.bun/bin/bun) is 1.4.3, so nothing was launched.', recovery: 'Update Bun to 1.4.4 or later (`bun upgrade`), then start the test again with a new key.' }
  */
 export function bunTestRefusalOf(finding: UnusableBunFinding): {
   message: string
   recovery: string
 } {
-  const [found, recovery] = foundAndRecoveryOf(finding)
+  const { opening, learnerSteps } = bunTestFindingWordsOf(finding)
+  const steps = learnerSteps.join(', ')
   return {
-    message: `node-test's adapter "bun-test" needs Bun ${BUN_MINIMUM_VERSION} or later, and ${found}, so nothing was launched.`,
-    recovery,
+    message: `${opening}, so nothing was launched.`,
+    recovery: `${steps.charAt(0).toUpperCase()}${steps.slice(1)}, ${START_AGAIN}`,
   }
 }
 
 /**
- * Says what the lookup found and how the learner fixes it, per finding; called by {@link bunTestRefusalOf}.
+ * Gives what a refused bun-test start and `codebook_status` both say of a Bun the adapter cannot use, so the two cannot drift apart; called by {@link bunTestRefusalOf} and by the status check {@link createBunTestReadinessCheck}, which only frame these words for their reader.
  * @param finding - The Bun that cannot be used, or none.
- * @returns What was found, as the clause after "and", and the recovery sentence.
- * @example foundAndRecoveryOf({ state: 'none' })[0] // => 'no bun was found (the first bun on the editor\'s PATH, then ~/.bun/bin/bun)'
+ * @returns The sentence's opening, up to what was found, and the learner's steps ({@link BunTestFindingWords}).
+ * @example
+ * bunTestFindingWordsOf({ state: 'too-old', version: '1.4.3' })
+ * // => { opening: 'node-test\'s adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (the first bun on the editor\'s PATH, then ~/.bun/bin/bun) is 1.4.3', learnerSteps: ['update Bun to 1.4.4 or later (`bun upgrade`)'] }
  */
-function foundAndRecoveryOf(finding: UnusableBunFinding): [string, string] {
+export function bunTestFindingWordsOf(
+  finding: UnusableBunFinding,
+): BunTestFindingWords {
+  const [found, learnerSteps] = foundAndLearnerStepsOf(finding)
+  return {
+    opening: `node-test's adapter "bun-test" needs Bun ${BUN_MINIMUM_VERSION} or later, and ${found}`,
+    learnerSteps,
+  }
+}
+
+/**
+ * Says what the lookup found and what the learner does about it, per finding; called by {@link bunTestFindingWordsOf}.
+ * @param finding - The Bun that cannot be used, or none.
+ * @returns What was found, as the clause after "and", and the learner's steps.
+ * @example foundAndLearnerStepsOf({ state: 'none' })[0] // => 'no bun was found (the first bun on the editor\'s PATH, then ~/.bun/bin/bun)'
+ */
+function foundAndLearnerStepsOf(
+  finding: UnusableBunFinding,
+): [string, LearnerSteps] {
   switch (finding.state) {
     case 'none':
       return [
         `no bun was found (${BUN_LOOKUP_DESCRIPTION})`,
-        `Install Bun ${BUN_MINIMUM_VERSION} or later (https://bun.sh) so that \`bun\` is on the editor's PATH or in ~/.bun/bin, reload the editor window, ${START_AGAIN}`,
+        [
+          `install Bun ${BUN_MINIMUM_VERSION} or later (https://bun.sh) so that \`bun\` is on the editor's PATH or in ~/.bun/bin`,
+          'reload the editor window',
+        ],
       ]
     case 'too-old':
       return [
         `the Bun found (${BUN_LOOKUP_DESCRIPTION}) is ${finding.version}`,
-        `Update Bun to ${BUN_MINIMUM_VERSION} or later (\`bun upgrade\`), ${START_AGAIN}`,
+        [`update Bun to ${BUN_MINIMUM_VERSION} or later (\`bun upgrade\`)`],
       ]
     case 'not-answering':
       return [
         `the Bun found (${BUN_LOOKUP_DESCRIPTION}) ${finding.failure}`,
-        `Check that \`bun --version\` works in a terminal, reinstall Bun ${BUN_MINIMUM_VERSION} or later if it does not, ${START_AGAIN}`,
+        ['check that `bun --version` works in a terminal', REINSTALL_IF_NOT],
       ]
     // A release that is no SemVer number is not quoted: it is whatever the program printed.
     case 'unreadable-identity':
     case 'not-a-release':
       return [
         `the release of the Bun found (${BUN_LOOKUP_DESCRIPTION}) could not be read`,
-        `Check that \`bun --version\` prints a release in a terminal, reinstall Bun ${BUN_MINIMUM_VERSION} or later if it does not, ${START_AGAIN}`,
+        [
+          'check that `bun --version` prints a release in a terminal',
+          REINSTALL_IF_NOT,
+        ],
       ]
   }
 }

@@ -1,8 +1,8 @@
-import { BUN_MINIMUM_VERSION, BUN_TEST_STATUS_WAIT_MS } from '../constants'
+import { BUN_TEST_STATUS_WAIT_MS } from '../constants'
 
 import { readFileStamp } from './readFileStamp'
+import { bunTestFindingWordsOf } from './requireBunTestRuntime'
 import {
-  BUN_LOOKUP_DESCRIPTION,
   findBunRuntime,
   type BunRuntimeFinding,
   type ResolvedBunRuntime,
@@ -40,68 +40,45 @@ type RememberedBun = {
 /** One running lookup and the question (PATH and home) it answers. */
 type RunningLookup = { question: string; finding: Promise<BunRuntimeFinding> }
 
-/** The words every sentence of a Bun the bun-test adapter cannot use begins with. */
-const NEEDS_BUN = `node-test's adapter "bun-test" needs Bun ${BUN_MINIMUM_VERSION} or later`
-
 /**
- * Words what the Bun lookup found as the bun-test readiness; called by the check {@link createBunTestReadinessCheck} makes, once its lookup answered.
+ * Words what the Bun lookup found as the bun-test readiness, in the words of the start it would refuse ({@link bunTestFindingWordsOf}); called by the check {@link createBunTestReadinessCheck} makes, once its lookup answered or its remembered Bun is given again.
  * @param finding - What {@link findBunRuntime} found.
  * @returns
  * - ready with its release for a usable Bun
- * - otherwise not ready, with one sentence that names Bun, what was found (no Bun, the older release, a Bun that did not answer, an unreadable release) and what the learner does next; an older Bun also keeps its release in `version`
+ * - otherwise not ready, with one sentence: the start's own opening (Bun, the minimum release, where Codebook looked and what it found: no Bun, the older release, a Bun that did not answer, an unreadable release), then the learner's steps for the agent to ask for and a new status call; an older Bun also keeps its release in `version`
  * @example
  * bunTestReadinessOf({ state: 'usable', executable: '/opt/homebrew/bin/bun', version: '1.4.5' }) // => { ready: true, missing: [], version: '1.4.5' }
- * bunTestReadinessOf({ state: 'too-old', version: '1.4.3' }).version                            // => '1.4.3'
+ * bunTestReadinessOf({ state: 'too-old', version: '1.4.3' }).missing[0] // => 'node-test\'s adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (…) is 1.4.3. Ask the learner to update Bun to 1.4.4 or later (`bun upgrade`), then call codebook_status again.'
  */
 function bunTestReadinessOf(finding: BunRuntimeFinding): BunTestReadiness {
-  switch (finding.state) {
-    case 'usable':
-      return { ready: true, missing: [], version: finding.version }
-    case 'too-old':
-      return {
-        ready: false,
-        missing: [
-          `${NEEDS_BUN}, and the Bun found (${BUN_LOOKUP_DESCRIPTION}) is ${finding.version}. Ask the learner to update Bun (\`bun upgrade\`), then call codebook_status again.`,
-        ],
-        version: finding.version,
-      }
-    case 'none':
-      return {
-        ready: false,
-        missing: [
-          `${NEEDS_BUN}, and no bun was found (${BUN_LOOKUP_DESCRIPTION}). Ask the learner to install Bun ${BUN_MINIMUM_VERSION} or later (https://bun.sh) so that \`bun\` is on the editor's PATH or in ~/.bun/bin and to reload the editor window, then call codebook_status again.`,
-        ],
-      }
-    case 'not-answering':
-      return {
-        ready: false,
-        missing: [
-          `${NEEDS_BUN}, and the Bun found (${BUN_LOOKUP_DESCRIPTION}) ${finding.failure}. Ask the learner to check that \`bun --version\` works in a terminal and to reinstall Bun ${BUN_MINIMUM_VERSION} or later if it does not, then call codebook_status again.`,
-        ],
-      }
-    // A release that is no SemVer number is not quoted: it is whatever the program printed.
-    case 'unreadable-identity':
-    case 'not-a-release':
-      return {
-        ready: false,
-        missing: [
-          `${NEEDS_BUN}, and the release of the Bun found (${BUN_LOOKUP_DESCRIPTION}) could not be read. Ask the learner to check that \`bun --version\` prints a release in a terminal and to reinstall Bun ${BUN_MINIMUM_VERSION} or later if it does not, then call codebook_status again.`,
-        ],
-      }
+  if (finding.state === 'usable')
+    return { ready: true, missing: [], version: finding.version }
+  const { opening, learnerSteps } = bunTestFindingWordsOf(finding)
+  return {
+    ready: false,
+    missing: [
+      `${opening}. Ask the learner to ${learnerSteps.join(' and to ')}, then call codebook_status again.`,
+    ],
+    // An older Bun keeps its release, which status names beside the sentence.
+    ...(finding.state === 'too-old' ? { version: finding.version } : {}),
   }
 }
 
 /**
  * Words the readiness of a lookup still running when one call's wait ended; called by the check {@link createBunTestReadinessCheck} makes.
  * @param waitMs - How long the call waited.
- * @returns Not ready, with the sentence that names Bun as not answering in time and asks for another status call (the lookup goes on and its answer serves that call).
+ * @returns Not ready, with the start's own opening for a Bun that did not answer in time ({@link bunTestFindingWordsOf}) and the request for another status call (the lookup goes on and its answer serves that call).
  * @example notAnsweredInTime(2_000).missing[0] // => 'node-test\'s adapter "bun-test" needs Bun 1.4.4 or later, and the Bun found (…) did not answer `bun -e` within 2 seconds. …'
  */
 function notAnsweredInTime(waitMs: number): BunTestReadiness {
+  const { opening } = bunTestFindingWordsOf({
+    state: 'not-answering',
+    failure: `did not answer \`bun -e\` within ${secondsText(waitMs)}`,
+  })
   return {
     ready: false,
     missing: [
-      `${NEEDS_BUN}, and the Bun found (${BUN_LOOKUP_DESCRIPTION}) did not answer \`bun -e\` within ${secondsText(waitMs)}. Call codebook_status again; if Bun still does not answer, ask the learner to check that \`bun --version\` works in a terminal.`,
+      `${opening}. Call codebook_status again; if Bun still does not answer, ask the learner to check that \`bun --version\` works in a terminal.`,
     ],
   }
 }
