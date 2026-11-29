@@ -14,6 +14,14 @@ name: Stress
 # health shard (the shared prepare action, then Bun) and the Test shards' build; `coverage: true` collects V8 coverage in
 # every run, as the measured-health shards do. Each job uploads the logs of its failed runs and its report as the artifact
 # `stress-<job>-attempt-<attempt>`, and adds the report to its summary.
+#
+# merge-pr.mjs counts every workflow run of a pull request's head commit, whatever event started it, so a stress run on
+# that commit would fail or hold the pull request's merge. Dispatch this workflow only from main or a stress branch, and
+# push to `stress/**` only a commit that is no pull request's head: the experiment's own commit, with stress-ci.json, on
+# top of the commit under test.
+#
+# The artifacts expire after 7 days (`retention-days`). The driver downloads each artifact it cites as evidence into
+# `artifacts/<cycle>/`, with its SHA-256, before then.
 on:
   push:
     branches: ['stress/**']
