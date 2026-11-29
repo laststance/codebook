@@ -548,3 +548,94 @@ test('a capture that drops inspector lines leaves them out of standard error whi
     'Debugger attached.\n',
   )
 })
+
+// Value: protects=a capture that drops inspector lines leaves an announcement (and its help line) that arrives after standard error's unfinished `loading…` out of its events (what the output terminal shows and the history saves) and its kept tail, keeps `loading…` and the text after it, and its raw announcement still holds the address; fails_when=the live debugger's address reaches an event or the tail once unfinished text was released, or the test's own text is lost; why_new=pass 2 outside voice High: this chunk order passed the address through the production capture; seam=none; no_claim=real processes (the run's test)
+test('a capture that drops inspector lines leaves an announcement after unfinished standard error out of its events and tail, and keeps that text', async () => {
+  // Arrange
+  const child = fakeChild()
+  const events: ProcessOutputEvent[] = []
+  const capture = captureProcessOutput(child, {
+    startedAt: process.hrtime.bigint(),
+    onOutput: (event) => {
+      events.push(event)
+    },
+    pendingLimitBytes: 1_048_576,
+    overflowMessage: 'unused',
+    failurePrefix: 'test capture failed',
+    dropInspectorLines: true,
+  })
+
+  // Act
+  child.stderr.write('loading…')
+  await flushStreams()
+  child.stderr.write(
+    'Debugger listening on ws://127.0.0.1:52817/0f3c-9a1d\nFor help, see: https://nodejs.org/learn/getting-started/debugging\n',
+  )
+  await flushStreams()
+  child.stderr.write(' done\n')
+  await flushStreams()
+  child.stdout.end()
+  child.stderr.end()
+  await flushStreams()
+  await capture.settled()
+
+  // Assert
+  assert.deepEqual(
+    events.map((event) => [event.channel, event.text]),
+    [
+      ['stderr', 'loading…'],
+      ['stderr', ' done\n'],
+    ],
+  )
+  assert.equal(capture.tail(), 'loading… done\n')
+  assert.equal(
+    capture.announcement(),
+    'loading…Debugger listening on ws://127.0.0.1:52817/0f3c-9a1d\nFor help, see: https://nodejs.org/learn/getting-started/debugging\n done\n',
+  )
+})
+
+// Value: protects=a capture that drops inspector lines keeps a test's own `For help, see:` line naming another nodejs.org page in its events and its kept tail, while Node's own help line after the announcement is still left out; fails_when=the diagnostic is dropped from the output terminal, the history and the result tail; why_new=pass 2 outside voice Medium: the help rule accepted any nodejs.org address; seam=none; no_claim=help wordings of Node releases after 26.13.1
+test('a capture that drops inspector lines keeps a For help line naming another nodejs.org page in its events and tail', async () => {
+  // Arrange
+  const child = fakeChild()
+  const events: ProcessOutputEvent[] = []
+  const capture = captureProcessOutput(child, {
+    startedAt: process.hrtime.bigint(),
+    onOutput: (event) => {
+      events.push(event)
+    },
+    pendingLimitBytes: 1_048_576,
+    overflowMessage: 'unused',
+    failurePrefix: 'test capture failed',
+    dropInspectorLines: true,
+  })
+
+  // Act
+  child.stderr.write(
+    'Debugger listening on ws://127.0.0.1:52817/0f3c-9a1d\nFor help, see: https://nodejs.org/learn/getting-started/debugging\n',
+  )
+  await flushStreams()
+  child.stderr.write(
+    'Error: ENOENT: no such file or directory\nFor help, see: https://nodejs.org/api/fs.html\n',
+  )
+  await flushStreams()
+  child.stdout.end()
+  child.stderr.end()
+  await flushStreams()
+  await capture.settled()
+
+  // Assert
+  assert.deepEqual(
+    events.map((event) => [event.channel, event.text]),
+    [
+      [
+        'stderr',
+        'Error: ENOENT: no such file or directory\nFor help, see: https://nodejs.org/api/fs.html\n',
+      ],
+    ],
+  )
+  assert.equal(
+    capture.tail(),
+    'Error: ENOENT: no such file or directory\nFor help, see: https://nodejs.org/api/fs.html\n',
+  )
+})

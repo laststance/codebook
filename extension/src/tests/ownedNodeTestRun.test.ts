@@ -3508,6 +3508,45 @@ test('a learner’s breakpoint pausing at the column the owned breakpoint is bou
   }
 })
 
+// Value: protects=a test run's saved history output (its node-test.output records, which the service appends to the history) leaves out the announcement and help line a real Node inspector prints on the standard error the test shares with it while the test's own line `loading…` is unfinished, and keeps the test's text; fails_when=that worker's live `ws://` address reaches the history after the unfinished `loading…`, or the test's own text is lost; why_new=pass 2 outside voice High: a test runner and its worker share standard error, and the filter passed the rest of a line released in part through verbatim; seam=none; no_claim=the debugger's attach (stand-in editor; the program exits before any attach) and the retained tail (the capture's test)
+test('a test run saves a worker’s inspector announcement that follows the test’s unfinished line without its address, keeping the test’s text', async () => {
+  // Arrange
+  const harness = await nodeRunHarness({
+    testProgram: [
+      "const { spawn } = require('node:child_process')",
+      "process.stderr.write('loading…', () => {",
+      "  const worker = spawn(process.execPath, ['--inspect=127.0.0.1:0', '-e', '0'], { stdio: ['ignore', 'ignore', 'inherit'] })",
+      "  worker.on('exit', () => process.stderr.write(' done\\n'))",
+      '})',
+      '',
+    ].join('\n'),
+  })
+  try {
+    // Act
+    await assert.rejects(
+      harness.run.prepare(),
+      /Owned Node test exited with code 0 before declared stop 1\./,
+    )
+
+    // Assert
+    assert.equal(
+      harness.events
+        .flatMap(({ type, detail }) =>
+          type === 'node-test.output' &&
+          typeof detail === 'object' &&
+          detail !== null &&
+          'text' in detail
+            ? [detail.text]
+            : [],
+        )
+        .join(''),
+      'loading… done\n',
+    )
+  } finally {
+    await harness.cleanup()
+  }
+})
+
 // Value: protects=a test run given no private roots (the native trial's run) publishes its test's output with the opened checkout as <workspace>, also where two writes split the path; fails_when=the run launches its test without private roots, so the absolute checkout path reaches the run's events, the chat and the history; why_new=Codex structured P1: the run handed its launch no roots; seam=none; no_claim=the service's own roots (nodeTestVitestRootService) and the debugger's attach (stand-in editor; the program exits before any attach)
 test('a test run publishes a checkout path its test prints across two writes as <workspace>', async () => {
   // Arrange

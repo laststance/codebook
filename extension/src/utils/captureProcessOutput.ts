@@ -48,7 +48,7 @@ export type ProcessOutputOptions = {
   knownValues?: KnownValueMask
   /** Sees each channel's decoded text exactly as the process wrote it, before roots are hidden or values masked; only for a caller that reads a fixed notice of the runtime itself (the API's debugger-disconnect line) and publishes none of it. */
   onRawText?: (channel: ProcessOutputEvent['channel'], text: string) => void
-  /** When set, standard error leaves the inspector's own lines out ({@link createInspectorLineStage}: the live debugger's `ws://` address, the help line, `Debugger attached.`) before roots are hidden and before anything is redacted, cut, delivered or kept, also where a chunk boundary splits one; the raw announcement keeps them for the attach. Absent, standard error is unchanged. */
+  /** When set, standard error leaves the inspector's own lines out ({@link createInspectorLineStage}: the live debugger's `ws://` address, the help line, `Debugger attached.`) before roots are hidden and before anything is redacted, cut, delivered or kept, also where a chunk boundary splits one and where one begins after text another writer left on its line without a line feed, which stays; the raw announcement keeps them for the attach. Absent, standard error is unchanged. */
   dropInspectorLines?: boolean
 }
 
@@ -243,7 +243,7 @@ export function captureProcessOutput(
       if (channelEnded) return
       channelEnded = true
       accept(decoder.end())
-      // The unfinished last line the inspector filter held goes on like any text it let through (nothing when it is an inspector line), before the root stage's own end.
+      // The end of the unfinished last line the inspector filter held goes on like any text it let through (without the whole inspector line it may be), before the root stage's own end.
       if (inspectorStage) acceptShown(inspectorStage.end())
       // What the root stage held back for a possible root is released, hidden, before the redactor's own end.
       const rootTail = rootStage ? rootStage.end() : ''
