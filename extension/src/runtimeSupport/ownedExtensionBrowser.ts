@@ -22,6 +22,7 @@ import {
   EXTENSION_POPUP_WORKER_SETTLE_MS,
   EXTENSION_STOP_COMMAND_TIMEOUT_MS,
   EXTENSION_STOP_WORKERS_BOUND_MS,
+  EXTENSION_WORKER_INSTALL_BOUND_MS,
   EXTENSION_WORKER_START_RESEND_MS,
   EXTENSION_WORKER_QUIET_MS,
   MANAGED_PROFILE_OWNER_FILE,
@@ -45,6 +46,7 @@ import { browserProcessOf } from './utils/browserProcessOf'
 import {
   readCdpString,
   readCdpTargets,
+  readCdpWorkerVersions,
   type CdpTargetInfo,
 } from './utils/cdpFieldReaders'
 import { createPhaseReporter } from './utils/createPhaseReporter'
@@ -428,6 +430,115 @@ type Session = {
   hasWorker: boolean
   dependencies: OwnedBrowserDependencies
   signal: AbortSignal | undefined
+}
+
+/** The latest status Chrome reported for each version of the extension's service worker, by version id, and the end of the watch that keeps it current. */
+type WorkerVersionWatch = {
+  statuses: ReadonlyMap<string, string>
+  stopWatching: () => void
+}
+
+/**
+ * Keeps the latest status Chrome reports for each version of the extension's service worker, from this call on.
+ * Why: Chrome tells a version's status only to a listener that is there when it sends the report, and it reports the versions it already knows while the ServiceWorker domain is being enabled. {@link enableWorkerDomainAndAwaitInstall} therefore starts the watch before it enables the domain, so a version that settled before {@link waitForWorkerInstall} began still counts.
+ * @param session - The launch's connection and the extension's id; only versions whose script lies under `chrome-extension://<extensionId>/` are kept.
+ * @returns The statuses by version id, updated by each report, and the function that removes the listener.
+ * @example
+ * const watch = watchWorkerVersions(session)
+ * // … Chrome reports the version installing, then activated …
+ * watch.statuses // => Map { '0' => 'activated' }
+ * watch.stopWatching()
+ */
+function watchWorkerVersions(session: Session): WorkerVersionWatch {
+  const statuses = new Map<string, string>()
+  const scriptPrefix = `chrome-extension://${session.extensionId}/`
+  const stopWatching = session.cdp.on(
+    'ServiceWorker.workerVersionUpdated',
+    (params) => {
+      // Only the extension's own worker counts; a version of another origin is skipped.
+      for (const version of readCdpWorkerVersions(params))
+        if (version.scriptURL.startsWith(scriptPrefix))
+          statuses.set(version.versionId, version.status)
+    },
+  )
+  return { statuses, stopWatching }
+}
+
+/**
+ * Says whether the install of the extension's service worker has settled: Chrome reported at least one version of it, and every reported version is `activated`, or `redundant` (a worker that cannot install, such as one with a syntax error).
+ * Called by {@link waitForWorkerInstall} at each look.
+ * @param statuses - The statuses by version id ({@link watchWorkerVersions}).
+ * @returns `false` while no version was reported, or while one is still `new`, `installing`, `installed` or `activating`.
+ * @example
+ * hasWorkerInstallSettled(new Map([['0', 'installing']])) // => false
+ * hasWorkerInstallSettled(new Map([['0', 'redundant']])) // => true
+ */
+function hasWorkerInstallSettled(
+  statuses: ReadonlyMap<string, string>,
+): boolean {
+  return (
+    statuses.size > 0 &&
+    [...statuses.values()].every(
+      (status) => status === 'activated' || status === 'redundant',
+    )
+  )
+}
+
+/**
+ * Waits until the install of the extension's freshly loaded service worker has settled ({@link hasWorkerInstallSettled}), before the launch's first stop of the worker.
+ * Why: Chrome installs the worker a moment after `Extensions.loadUnpacked` answers, and a `ServiceWorker.stopAllWorkers` that lands while the version is `installing` fails the install for good: the version turns `redundant`, Chrome never tries again, and the run has no worker to start (Cycle 0155 task 2). The stop after the wait still comes before the seed (ER19).
+ * Called by {@link enableWorkerDomainAndAwaitInstall}. An extension without a declared worker does not wait; when `boundMs` passes first, the wait ends without an error and the launch stops the worker as before.
+ * @param session - The launch's sleep, abort signal and whether the extension declares a worker.
+ * @param statuses - The statuses by version id ({@link watchWorkerVersions}).
+ * @param boundMs - The longest wait.
+ * @throws {@link StudyError} `RUNTIME_FAILED` when the launch's signal says a stop was accepted (CR14).
+ * @example
+ * await waitForWorkerInstall(session, watch.statuses, EXTENSION_WORKER_INSTALL_BOUND_MS) // resolves once the version is activated or redundant, else after 10 s
+ */
+async function waitForWorkerInstall(
+  session: Session,
+  statuses: ReadonlyMap<string, string>,
+  boundMs: number,
+): Promise<void> {
+  // A popup-only extension has no worker to install, and Chrome reports no version of one.
+  if (!session.hasWorker) return
+  const budget = new PollBudget(boundMs)
+  // Look at the reported statuses, pause; the last look comes after the last pause, and a spent bound ends the wait without an error.
+  for (;;) {
+    assertNotStopped(session.signal)
+    if (hasWorkerInstallSettled(statuses) || budget.isSpent()) return
+    await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
+  }
+}
+
+/**
+ * Enables the ServiceWorker domain on the control session and waits until the freshly installed extension's worker has settled ({@link waitForWorkerInstall}), so the launch's first stop does not land while Chrome installs the worker, unless the wait's bound passes first.
+ * Called by {@link launchOwnedExtensionBrowser} right after the install. The watch ({@link watchWorkerVersions}) starts before the domain is enabled, because Chrome reports the versions it already knows while it enables the domain; the watch ends with the wait.
+ * @param session - The launch's connection, ids, sleep and abort signal.
+ * @throws {@link StudyError} `CHROME_COMMAND_UNAVAILABLE` when Chrome lacks `ServiceWorker.enable`; `RUNTIME_FAILED` when a stop was accepted during the wait.
+ * @example
+ * await enableWorkerDomainAndAwaitInstall(session) // resolves once the worker's version is activated or redundant, else after 10 s
+ */
+async function enableWorkerDomainAndAwaitInstall(
+  session: Session,
+): Promise<void> {
+  const watch = watchWorkerVersions(session)
+  try {
+    await extensionCommand(
+      session.cdp,
+      session.chromeVersion,
+      'ServiceWorker.enable',
+      {},
+      session.controlSessionId,
+    )
+    await waitForWorkerInstall(
+      session,
+      watch.statuses,
+      EXTENSION_WORKER_INSTALL_BOUND_MS,
+    )
+  } finally {
+    watch.stopWatching()
+  }
 }
 
 /**
@@ -1056,13 +1167,8 @@ export async function launchOwnedExtensionBrowser(
     assertNotStopped(options.signal)
     reportPhase('installing')
     await installExtension(cdp, chromeVersion, options.run, profile)
-    await extensionCommand(
-      cdp,
-      chromeVersion,
-      'ServiceWorker.enable',
-      {},
-      controlSessionId,
-    )
+    // A stop that lands while Chrome installs the worker fails the install for good, so the first stop waits for it (Cycle 0155 task 2).
+    await enableWorkerDomainAndAwaitInstall(session)
     // ER19 order: stop the worker, seed, read back.
     assertNotStopped(options.signal)
     await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)

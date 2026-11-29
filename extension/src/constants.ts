@@ -3506,6 +3506,12 @@ export const EXTENSION_HOST_PAGE_CLOSE_BOUND_MS = 3_000
 export const OWNED_BROWSER_MARKER_FILE = 'codebook-owned-browser'
 /** The owned launch treats the extension's workers as stopped after none has been listed for this long; Chrome starts a new extension's worker shortly after `loadUnpacked` answers. */
 export const EXTENSION_WORKER_QUIET_MS = 500
+/**
+ * How long the owned launch waits, before its first stop of the extension's service worker, for the freshly installed worker's version to settle: `activated`, or `redundant` for a worker that cannot install.
+ * Why: a `ServiceWorker.stopAllWorkers` that lands while the version is `installing` fails the install for good (the version turns `redundant` and Chrome never tries again), so the run has no worker to start (Cycle 0155 task 2: 7 of 400 runs on GitHub's ubuntu-24.04 runner).
+ * Why 10 s: the install took about 100–200 ms on that runner, and under load a new extension's worker has taken more than 3 s to start ({@link EXTENSION_STOP_WORKERS_BOUND_MS}), so the bound leaves wide margin. The wait ends as soon as the version settles; when the bound passes first, the launch stops the worker as it did before the wait existed.
+ */
+export const EXTENSION_WORKER_INSTALL_BOUND_MS = 10_000
 /** A command inside an owned-launch poll loop is never sent with less time than this: the last look comes after the last pause, when the loop's bound is spent, and still needs time for a local Chrome to answer it (B6). */
 export const EXTENSION_POLL_COMMAND_MIN_TIMEOUT_MS = 1_000
 /** One `ServiceWorker.stopAllWorkers` that is not answered in this time is sent again by the stop loop of the owned launch. */

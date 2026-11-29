@@ -55,6 +55,19 @@ export type FakeOwnedChromeBehaviour = {
   neverAnswers?: (command: RecordedCommand) => boolean
   /** A virtual clock: the dependencies' `now` reads it and every `sleep` and every unanswered command advances it, so a bounded wait runs in no real time. */
   clock?: { now(): number; advance(ms: number): void }
+  /**
+   * The statuses the fake reports for the extension's worker version as `ServiceWorker.workerVersionUpdated` on the session that enabled the ServiceWorker domain, each once the virtual clock has run `afterMs` past `ServiceWorker.enable`.
+   * The fake looks for due reports while it answers the enable (before its answer, as Chrome reports the versions it already knows) and each time the clock advances, so a report after 0 ms needs `clock`. Unset, the version is reported `activated` during the enable, as a worker Chrome installed at once; an empty list reports no version.
+   */
+  workerVersionReports?: { afterMs: number; status: string }[]
+}
+
+/** One `ServiceWorker.stopAllWorkers` as the fake saw it arrive. */
+export type FakeWorkerStop = {
+  /** How long after `ServiceWorker.enable` it arrived on the virtual clock: 0 without a clock, `NaN` before the enable. */
+  afterEnableMs: number
+  /** The worker version status the fake had reported last, `none` while it had reported none. */
+  versionStatus: string
 }
 
 /** The fake browser as a test sees it. */
@@ -73,6 +86,26 @@ export type FakeOwnedChrome = {
   dropConnection: () => void
   /** Ends the browser process without a signal from the launch, as a crash does. */
   crashProcess: () => void
+  /** Every `ServiceWorker.stopAllWorkers` that arrived, in order, with the time since the enable and the worker version status reported by then. */
+  workerStops: FakeWorkerStop[]
+}
+
+/**
+ * Builds a virtual clock for {@link FakeOwnedChromeBehaviour.clock}: the fake's sleeps and unanswered commands advance it, so a bounded wait of seconds takes no real time.
+ * @returns The clock, reading 1000 ms at first.
+ * @example
+ * const clock = virtualClock()
+ * clock.advance(500)
+ * clock.now() // => 1500
+ */
+export function virtualClock(): NonNullable<FakeOwnedChromeBehaviour['clock']> {
+  let nowMs = 1_000
+  return {
+    now: (): number => nowMs,
+    advance: (ms: number): void => {
+      nowMs += ms
+    },
+  }
 }
 
 /** Copies a JSON value with the keys of every object in sorted order, as Chrome returns storage. */
@@ -93,7 +126,7 @@ function sortedKeys(value: unknown): Record<string, unknown> {
 }
 
 /**
- * Builds a stand-in for Chrome's process and its browser-level CDP endpoint, enough for the owned launch: targets, flat sessions, extension install, workers, storage and the popup.
+ * Builds a stand-in for Chrome's process and its browser-level CDP endpoint, enough for the owned launch: targets, flat sessions, extension install, workers and the reports of their version, storage and the popup.
  * @param behaviour - What differs from a healthy Chrome.
  * @returns The dependencies to hand the launch and what the fake saw.
  * @example
@@ -121,6 +154,60 @@ export function fakeOwnedChrome(
   const closedTargets = new Set<string>()
   // Pages made by `Target.createTarget`: the looks left before a closed one leaves the list (Infinity while open).
   const createdPages = new Map<string, { url: string; looksLeft: number }>()
+  const eventListeners = new Map<
+    string,
+    Set<(params: Record<string, unknown>, sessionId?: string) => void>
+  >()
+  // The worker version reports still to come, oldest first, and the status reported last.
+  const versionReportsLeft = [
+    ...(behaviour.workerVersionReports ?? [
+      { afterMs: 0, status: 'activated' },
+    ]),
+  ]
+  let reportedVersionStatus = 'none'
+  // Set by the first `ServiceWorker.enable`: the session the reports go to and the clock reading they count from.
+  let serviceWorkerDomain:
+    { sessionId: string | undefined; enabledAt: number } | undefined
+  const workerStops: FakeWorkerStop[] = []
+
+  /** How long the ServiceWorker domain has been enabled on the virtual clock: 0 without a clock, `NaN` before the enable. */
+  const msSinceEnable = (): number =>
+    serviceWorkerDomain === undefined
+      ? Number.NaN
+      : (behaviour.clock?.now() ?? 0) - serviceWorkerDomain.enabledAt
+
+  /** Sends each worker version report whose time has come since the enable, oldest first, as Chrome reports a version's change on the session that enabled the domain. */
+  const reportDueVersionStatuses = (): void => {
+    if (serviceWorkerDomain === undefined) return
+    let next = versionReportsLeft[0]
+    // Every due report goes out once and in order; a later one waits for the clock.
+    while (next !== undefined && next.afterMs <= msSinceEnable()) {
+      versionReportsLeft.shift()
+      reportedVersionStatus = next.status
+      const report = {
+        versions: [
+          {
+            versionId: '0',
+            registrationId: '0',
+            scriptURL: `chrome-extension://${behaviour.loadedId}/worker.js`,
+            status: next.status,
+            runningStatus: next.status === 'redundant' ? 'stopped' : 'running',
+          },
+        ],
+      }
+      for (const listener of [
+        ...(eventListeners.get('ServiceWorker.workerVersionUpdated') ?? []),
+      ])
+        listener(report, serviceWorkerDomain.sessionId)
+      next = versionReportsLeft[0]
+    }
+  }
+
+  /** Lets time pass on the virtual clock, when there is one, and sends the worker version reports that came due. */
+  const passTime = (ms: number): void => {
+    behaviour.clock?.advance(ms)
+    reportDueVersionStatuses()
+  }
 
   const answer = (command: RecordedCommand): Record<string, unknown> => {
     const { method, params, sessionId } = command
@@ -162,7 +249,19 @@ export function fakeOwnedChrome(
           )
         installed = true
         return { id: behaviour.loadedId }
+      case 'ServiceWorker.enable':
+        // Chrome reports the versions it already knows while it enables the domain, before its answer.
+        serviceWorkerDomain ??= {
+          sessionId,
+          enabledAt: behaviour.clock?.now() ?? 0,
+        }
+        reportDueVersionStatuses()
+        return {}
       case 'ServiceWorker.stopAllWorkers':
+        workerStops.push({
+          afterEnableMs: msSinceEnable(),
+          versionStatus: reportedVersionStatus,
+        })
         if (stopTimeoutsLeft > 0) {
           stopTimeoutsLeft -= 1
           throw new FlatCdpCommandError(method, undefined, 'timed out')
@@ -271,7 +370,7 @@ export function fakeOwnedChrome(
       commands.push(command)
       behaviour.onCommand?.(command)
       if (behaviour.neverAnswers?.(command)) {
-        behaviour.clock?.advance(timeoutMs ?? 10_000)
+        passTime(timeoutMs ?? 10_000)
         throw new FlatCdpCommandError(method, undefined, 'timed out')
       }
       // A command whose timeout is shorter than the fake's answer time is lost, as the connection's own timer would drop it.
@@ -283,7 +382,12 @@ export function fakeOwnedChrome(
         throw new FlatCdpCommandError(method, undefined, 'timed out')
       return answer(command)
     },
-    on: () => () => undefined,
+    on: (method, listener) => {
+      const listeners = eventListeners.get(method) ?? new Set()
+      listeners.add(listener)
+      eventListeners.set(method, listeners)
+      return () => listeners.delete(listener)
+    },
     onClose: (listener) => {
       closeListeners.add(listener)
       return () => closeListeners.delete(listener)
@@ -308,6 +412,7 @@ export function fakeOwnedChrome(
     closed: () => connectionClosed,
     dropConnection: endConnection,
     crashProcess: endProcess,
+    workerStops,
     dependencies: {
       readExecutableVersion: async (executable) => {
         versionReads.push(executable)
@@ -332,7 +437,7 @@ export function fakeOwnedChrome(
       },
       connect: async () => connection,
       ...(behaviour.clock !== undefined && { now: behaviour.clock.now }),
-      sleep: async (ms) => behaviour.clock?.advance(ms),
+      sleep: async (ms): Promise<void> => passTime(ms),
       stopper: {
         platform: 'linux',
         signal: (pid, signal): void => {

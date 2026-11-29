@@ -13,6 +13,7 @@ import {
 
 import {
   fakeOwnedChrome,
+  virtualClock,
   type FakeOwnedChromeBehaviour,
   type RecordedCommand,
 } from './utils/fakeOwnedChrome'
@@ -20,17 +21,6 @@ import { removeTestFolder } from './utils/removeTestFolder'
 
 const EXTENSION_ID = 'kgdakicbeoenmomkdpkiobphgcknpomd'
 const WAKE_BOUND_MS = 5_000
-
-/** A virtual clock: the fake's sleeps and unanswered commands advance it, so a 5 s wait takes no real time. */
-function virtualClock() {
-  let nowMs = 1_000
-  return {
-    now: (): number => nowMs,
-    advance: (ms: number): void => {
-      nowMs += ms
-    },
-  }
-}
 
 /** Makes a profile root of the test's own and removes it afterwards. */
 async function profileRoot(context: TestContext): Promise<string> {

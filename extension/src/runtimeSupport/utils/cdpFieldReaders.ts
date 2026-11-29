@@ -47,3 +47,37 @@ export function readCdpTargets(
   }
   return targets
 }
+
+/** One version of a `ServiceWorker.workerVersionUpdated` event, reduced to what the owned launch reads; `status` is Chrome's (`new`, `installing`, `installed`, `activating`, `activated` or `redundant`). */
+type CdpWorkerVersion = {
+  versionId: string
+  scriptURL: string
+  status: string
+}
+
+/**
+ * Reads the versions of a `ServiceWorker.workerVersionUpdated` event.
+ * Called by the owned launch's watch of the extension's service worker while Chrome installs it.
+ * @param params - The event's `params` object.
+ * @returns Every version that has a version id, a script URL and a status; a partial or malformed entry is skipped.
+ * @example
+ * readCdpWorkerVersions({ versions: [{ versionId: '0', registrationId: '0', scriptURL: 'chrome-extension://abc/worker.js', status: 'installing', runningStatus: 'running' }] }) // => [{ versionId: '0', scriptURL: 'chrome-extension://abc/worker.js', status: 'installing' }]
+ */
+export function readCdpWorkerVersions(
+  params: Record<string, unknown>,
+): CdpWorkerVersion[] {
+  const reported = params.versions
+  if (!Array.isArray(reported)) return []
+  const versions: CdpWorkerVersion[] = []
+  for (const entry of reported) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const { versionId, scriptURL, status } = entry
+    if (
+      typeof versionId === 'string' &&
+      typeof scriptURL === 'string' &&
+      typeof status === 'string'
+    )
+      versions.push({ versionId, scriptURL, status })
+  }
+  return versions
+}

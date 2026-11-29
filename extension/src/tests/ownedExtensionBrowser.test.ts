@@ -19,11 +19,13 @@ import {
   launchOwnedExtensionBrowser,
   type OwnedBrowserLaunchOptions,
 } from '../runtimeSupport/ownedExtensionBrowser'
+import { readCdpWorkerVersions } from '../runtimeSupport/utils/cdpFieldReaders'
 import { ownedBrowserBookmarks } from '../runtimeSupport/utils/ownedBrowserBookmarks'
 import { readDevToolsActivePort } from '../runtimeSupport/utils/readDevToolsActivePort'
 
 import {
   fakeOwnedChrome,
+  virtualClock,
   type FakeOwnedChromeBehaviour,
 } from './utils/fakeOwnedChrome'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -550,6 +552,40 @@ test('the debugging endpoint is read only from a complete file of Chrome’s two
   assert.equal(readDevToolsActivePort(''), undefined)
 })
 
+// Value: protects=the install wait reads only well-formed worker version reports: an entry without a version id, a script URL or a status, and a report without a list, are skipped; fails_when=a partial entry is read as a version (its missing status would hold the install wait for its whole bound) or the reader throws; no_claim=the shapes Chrome sends (real-Chrome test)
+test('a worker version report is read only from entries with a version id, a script URL and a status', () => {
+  // Arrange
+  const report = {
+    versions: [
+      {
+        versionId: '0',
+        registrationId: '0',
+        scriptURL: `chrome-extension://${EXTENSION_ID}/worker.js`,
+        status: 'installing',
+        runningStatus: 'running',
+      },
+      {
+        versionId: '1',
+        scriptURL: `chrome-extension://${EXTENSION_ID}/worker.js`,
+      },
+      null,
+      'activated',
+    ],
+  }
+  // Act
+  const versions = readCdpWorkerVersions(report)
+  const withoutList = readCdpWorkerVersions({ versions: 'activated' })
+  // Assert
+  assert.deepEqual(versions, [
+    {
+      versionId: '0',
+      scriptURL: `chrome-extension://${EXTENSION_ID}/worker.js`,
+      status: 'installing',
+    },
+  ])
+  assert.deepEqual(withoutList, [])
+})
+
 // Value: protects=ER19 and B3 (Chrome answers object keys sorted); fails_when=the read-back compares JSON text, so a seed whose keys are not sorted fails SEED_NOT_APPLIED on a healthy Chrome; no_claim=values Chrome changes
 test('launch accepts a nested seed whose keys Chrome answers in sorted order', async (context) => {
   // Arrange
@@ -666,6 +702,219 @@ test('a worker that never stops still fails naming the still-listed worker when 
     error.causeDetail,
     `still listed: chrome-extension://${EXTENSION_ID}/worker.js`,
   )
+})
+
+// Value: protects=Cycle 0155 task 2: the launch's first worker stop waits until Chrome has installed the freshly loaded extension's service worker, and the launch then sends the same commands as before; fails_when=ServiceWorker.stopAllWorkers is sent while the worker's version is installing, which makes Chrome fail the install for good, so the run has no worker to start (7 of 400 CI runs); no_claim=real Chrome's install timing or its failed install (chromeExtensionRealChrome.test.ts on the CI runner)
+test("the launch's first worker stop waits until Chrome reports the installing worker activated, and the launch then goes on as before", async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  // Chrome reports the version installing while the ServiceWorker domain is enabled, and activated 300 ms later.
+  const chrome = fakeOwnedChrome(
+    healthy({
+      clock: virtualClock(),
+      workerVersionReports: [
+        { afterMs: 0, status: 'installing' },
+        { afterMs: 300, status: 'activated' },
+      ],
+    }),
+  )
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root),
+    chrome.dependencies,
+  )
+  // Assert
+  assert.deepEqual(
+    chrome.workerStops.map(({ versionStatus }) => versionStatus),
+    ['activated', 'activated'],
+  )
+  assert.equal(chrome.workerStops[0]?.afterEnableMs, 300)
+  const methods = chrome.commands
+    .map(({ method }) => method)
+    .filter((method) => method !== 'Target.getTargets')
+  assert.deepEqual(methods, [
+    'Browser.getVersion',
+    'Target.attachToTarget',
+    'Extensions.loadUnpacked',
+    'ServiceWorker.enable',
+    'ServiceWorker.stopAllWorkers',
+    'Target.createTarget',
+    'Target.attachToTarget',
+    'Extensions.setStorageItems',
+    'Extensions.getStorageItems',
+    'Target.closeTarget',
+    'ServiceWorker.startWorker',
+    'Extensions.triggerAction',
+    'ServiceWorker.stopAllWorkers',
+  ])
+  await browser.close()
+})
+
+// Value: protects=the version watch starts before the ServiceWorker domain is enabled: a worker that installed before the wait began, which Chrome reports activated while it enables the domain, is stopped at once; fails_when=the listener is added after the enable, so the report the enable brings is missed and every launch waits the whole 10 s bound; no_claim=that Chrome sends that report before its answer to the enable (real-Chrome test)
+test('a worker Chrome reports activated while the ServiceWorker domain is enabled is stopped at once, without a wait', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(
+    healthy({
+      clock: virtualClock(),
+      workerVersionReports: [{ afterMs: 0, status: 'activated' }],
+    }),
+  )
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root),
+    chrome.dependencies,
+  )
+  // Assert
+  assert.deepEqual(chrome.workerStops[0], {
+    afterEnableMs: 0,
+    versionStatus: 'activated',
+  })
+  await browser.close()
+})
+
+// Value: protects=the wait while Chrome has reported no version of the worker yet: the extension's registration can come after the ServiceWorker domain is enabled; fails_when=no report counts as a settled install, so the first stop goes out before the install even began; no_claim=real Chrome's order of the registration and the enable
+test('a worker version Chrome first reports after the ServiceWorker domain is enabled still holds the first stop until it is activated', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(
+    healthy({
+      clock: virtualClock(),
+      workerVersionReports: [
+        { afterMs: 200, status: 'new' },
+        { afterMs: 300, status: 'installing' },
+        { afterMs: 600, status: 'activated' },
+      ],
+    }),
+  )
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root),
+    chrome.dependencies,
+  )
+  // Assert
+  assert.deepEqual(chrome.workerStops[0], {
+    afterEnableMs: 600,
+    versionStatus: 'activated',
+  })
+  await browser.close()
+})
+
+// Value: protects=a worker that cannot install (a syntax error, as in the broken-worker fixture) ends the install wait as soon as Chrome reports its version redundant, and the launch stops the workers and goes on; fails_when=the wait accepts only activated, so such an extension waits the whole 10 s bound, or a redundant version fails the launch; no_claim=Chrome's own reports of a broken worker (real-Chrome test of the broken-worker fixture)
+test('a worker version that ends redundant, as one that cannot install, ends the wait at once and the launch goes on', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(
+    healthy({
+      clock: virtualClock(),
+      workerVersionReports: [
+        { afterMs: 0, status: 'new' },
+        { afterMs: 100, status: 'redundant' },
+      ],
+    }),
+  )
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root),
+    chrome.dependencies,
+  )
+  // Assert
+  assert.deepEqual(chrome.workerStops[0], {
+    afterEnableMs: 100,
+    versionStatus: 'redundant',
+  })
+  assert.equal(browser.surfaceTargetId, 'popup-1')
+  await browser.close()
+})
+
+// Value: protects=a popup-only extension (no background.service_worker) is never held by the install wait; fails_when=the wait runs for an extension without a worker, whose version Chrome never reports, so its launch waits the whole 10 s bound; no_claim=real Chrome's reports for a popup-only extension
+test('an extension without a service worker is stopped right after the ServiceWorker domain is enabled, with no wait for an install', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  // No version is ever reported, as for an extension without a worker: a launch that waited would wait its whole bound.
+  const chrome = fakeOwnedChrome(
+    healthy({ clock: virtualClock(), workerVersionReports: [] }),
+  )
+  const options = launchOptions(root)
+  delete options.run.workerPath
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    options,
+    chrome.dependencies,
+  )
+  // Assert
+  assert.deepEqual(chrome.workerStops[0], {
+    afterEnableMs: 0,
+    versionStatus: 'none',
+  })
+  assert.equal(browser.surfaceTargetId, 'popup-1')
+  await browser.close()
+})
+
+// Value: protects=the install wait's bound (fail-safe): a version that never settles holds the first stop for 10 s at most, then the launch stops the worker as before and raises no error; fails_when=the wait has no bound or ends early, or a spent bound fails the launch; no_claim=the real 10 s (the fake sleeps on a virtual clock), or what that late stop does to a real install
+test('a worker version that never settles holds the first stop for the 10 s bound, then the launch stops the worker and goes on without an error', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(
+    healthy({
+      clock: virtualClock(),
+      workerVersionReports: [{ afterMs: 0, status: 'installing' }],
+    }),
+  )
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root),
+    chrome.dependencies,
+  )
+  // Assert
+  assert.deepEqual(chrome.workerStops[0], {
+    afterEnableMs: 10_000,
+    versionStatus: 'installing',
+  })
+  assert.equal(browser.surfaceTargetId, 'popup-1')
+  await browser.close()
+})
+
+// Value: protects=CR14 during the install wait: a stop accepted while the launch waits for the worker's install ends the launch at the wait's next look; fails_when=the wait looks at the signal only after its 10 s bound, so a stopped start is held 10 s, or a worker stop is still sent; no_claim=the stop's own handling
+test('a stop accepted while the launch waits for the worker install ends the launch at the next look, before any worker stop', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const clock = virtualClock()
+  const stop = new AbortController()
+  const chrome = fakeOwnedChrome(
+    healthy({
+      clock,
+      workerVersionReports: [{ afterMs: 0, status: 'installing' }],
+    }),
+  )
+  // Nothing before the install wait pauses in the fake, so the first pause is the wait's: the stop is accepted there.
+  const dependencies = {
+    ...chrome.dependencies,
+    sleep: async (ms: number): Promise<void> => {
+      stop.abort()
+      await chrome.dependencies.sleep(ms)
+    },
+  }
+  const launchedAt = clock.now()
+  // Act
+  const error = await launchOwnedExtensionBrowser(
+    launchOptions(root, {}, stop.signal),
+    dependencies,
+  ).then(
+    () => undefined,
+    (thrown: unknown) => thrown,
+  )
+  // Assert
+  assert.ok(error instanceof StudyError)
+  assert.equal(error.code, 'RUNTIME_FAILED')
+  assert.equal(
+    error.message,
+    'The start was stopped before the extension browser was ready.',
+  )
+  assert.deepEqual(chrome.workerStops, [])
+  // One 100 ms pause of the wait passed, not its 10 s bound.
+  assert.equal(clock.now() - launchedAt, 100)
+  assert.deepEqual(await readdir(root), [])
 })
 
 for (const phase of [
