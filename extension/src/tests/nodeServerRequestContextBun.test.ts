@@ -11,6 +11,7 @@ import { Cdp } from '../runtimeSupport/cdp'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { CodebookRequestRole } from '../utils/codebookRequestHeaderValue'
 import { launchNodeServer } from '../utils/launchNodeServer'
+import { readListeningPortsOfProcess } from '../utils/readListeningPortsOfProcess'
 import { requestContextAnswerOf } from '../utils/requestContextAnswerOf'
 import {
   requestContextVerdict,
@@ -19,8 +20,6 @@ import {
 import { resolveNodeServerLaunch } from '../utils/resolveNodeServerLaunch'
 import { sendDeclaredRequest } from '../utils/sendDeclaredRequest'
 
-import { freeLoopbackPort } from './utils/freeLoopbackPort'
-import { accepts } from './utils/realNodeServerDependencies'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 /** The run id the requests carry and the verdicts are judged against. */
@@ -37,13 +36,13 @@ type ObservedStop = {
 
 /**
  * The Bun server of these tests: a `routes` handler signs in, `fetch` answers the declared request, and the declared line is a `debugger` statement in `explain`, which every origin reaches with its own name.
- * @param port - The port it listens on.
+ * Every server of these tests listens on port 0: Bun's own bind takes a port the system picks, which no other process holds, and {@link bunContextServer} reads it from the launched process.
  * @param mode - `sign-in-timer`: a timer the sign-in handler starts reaches the line once the declared request is out; `boot-interval`: an interval started at boot does.
  * @returns The server's TypeScript source.
  */
-function bunServerSource(port: number, mode: string): string {
+function bunServerSource(mode: string): string {
   return [
-    `const port: number = ${port}`,
+    'const port: number = 0',
     `const mode: string = '${mode}'`,
     'let declaredArrived = false',
     'let otherWorkPassed: () => void = () => undefined',
@@ -85,13 +84,12 @@ function bunServerSource(port: number, mode: string): string {
 
 /**
  * A Bun server that is the entry's default export, as a Hono app on Bun is: Bun serves it itself, and its `fetch` answers both the sign-in and the declared request; the declared line is the `debugger` statement in `explain`, as in {@link bunServerSource}.
- * @param port - The port it listens on.
  * @param mode - `sign-in-timer`: a timer the sign-in starts reaches the line once the declared request is out.
  * @returns The server's TypeScript source.
  */
-function bunDefaultExportSource(port: number, mode: string): string {
+function bunDefaultExportSource(mode: string): string {
   return [
-    `const port: number = ${port}`,
+    'const port: number = 0',
     `const mode: string = '${mode}'`,
     'let declaredArrived = false',
     'let otherWorkPassed: () => void = () => undefined',
@@ -128,13 +126,12 @@ function bunDefaultExportSource(port: number, mode: string): string {
 
 /**
  * A Bun server whose sign-in route is a plain function, the form Bun's documentation shows first (`'/sign-in': (request) => …`), where {@link bunServerSource} declares a per-method object; `fetch` answers the declared request.
- * @param port - The port it listens on.
  * @param mode - `sign-in-timer`: a timer the sign-in handler starts reaches the line once the declared request is out.
  * @returns The server's TypeScript source.
  */
-function bunPlainFunctionRouteSource(port: number, mode: string): string {
+function bunPlainFunctionRouteSource(mode: string): string {
   return [
-    `const port: number = ${port}`,
+    'const port: number = 0',
     `const mode: string = '${mode}'`,
     'let declaredArrived = false',
     'let otherWorkPassed: () => void = () => undefined',
@@ -173,13 +170,12 @@ function bunPlainFunctionRouteSource(port: number, mode: string): string {
 
 /**
  * A Bun server whose options are an instance of a configuration class that keeps its port in a private field behind a getter (`get port() { return this.#port }`); its `routes` sign the learner in and its `fetch` answers the declared request, as in {@link bunServerSource}.
- * @param port - The port it listens on.
  * @param mode - `sign-in-timer`: a timer the sign-in handler starts reaches the line once the declared request is out.
  * @returns The server's TypeScript source.
  */
-function bunOptionsClassSource(port: number, mode: string): string {
+function bunOptionsClassSource(mode: string): string {
   return [
-    `const port: number = ${port}`,
+    'const port: number = 0',
     `const mode: string = '${mode}'`,
     'let declaredArrived = false',
     'let otherWorkPassed: () => void = () => undefined',
@@ -227,13 +223,12 @@ function bunOptionsClassSource(port: number, mode: string): string {
 
 /**
  * A Bun server whose sign-in route is a per-method object with its `POST` defined by `Object.defineProperty`, so not enumerable, which Bun serves all the same (Bun 1.4.5); `fetch` answers the declared request.
- * @param port - The port it listens on.
  * @param mode - `sign-in-timer`: a timer the sign-in handler starts reaches the line once the declared request is out.
  * @returns The server's TypeScript source.
  */
-function bunHiddenMethodRouteSource(port: number, mode: string): string {
+function bunHiddenMethodRouteSource(mode: string): string {
   return [
-    `const port: number = ${port}`,
+    'const port: number = 0',
     `const mode: string = '${mode}'`,
     'let declaredArrived = false',
     'let otherWorkPassed: () => void = () => undefined',
@@ -274,13 +269,12 @@ function bunHiddenMethodRouteSource(port: number, mode: string): string {
 
 /**
  * A Bun server that declares its sign-in route in `static`, the route table Bun also serves when `routes` is absent (Bun 1.4.5), where {@link bunServerSource} uses `routes`; `fetch` answers the declared request.
- * @param port - The port it listens on.
  * @param mode - `sign-in-timer`: a timer the sign-in handler starts reaches the line once the declared request is out.
  * @returns The server's TypeScript source.
  */
-function bunStaticRouteSource(port: number, mode: string): string {
+function bunStaticRouteSource(mode: string): string {
   return [
-    `const port: number = ${port}`,
+    'const port: number = 0',
     `const mode: string = '${mode}'`,
     'let declaredArrived = false',
     'let otherWorkPassed: () => void = () => undefined',
@@ -320,19 +314,14 @@ function bunStaticRouteSource(port: number, mode: string): string {
 }
 
 /**
- * A Bun server that starts with a placeholder `fetch`, then hands its sign-in route and the declared request's `fetch` to `server.reload`, in the route table it names.
- * @param port - The port it listens on.
+ * A Bun server that starts with a placeholder `fetch`, then hands its sign-in route and the declared request's `fetch` to `server.reload`, in the route table it names; the reload keeps the port the start bound.
  * @param mode - `sign-in-timer`: a timer the sign-in handler starts reaches the line once the declared request is out.
  * @param table - The reload's route table for the sign-in route: `routes`, or `static`, which Bun's reload takes too (Bun 1.4.5).
  * @returns The server's TypeScript source.
  */
-function bunReloadSource(
-  port: number,
-  mode: string,
-  table: 'routes' | 'static',
-): string {
+function bunReloadSource(mode: string, table: 'routes' | 'static'): string {
   return [
-    `const port: number = ${port}`,
+    'const port: number = 0',
     `const mode: string = '${mode}'`,
     'let declaredArrived = false',
     'let otherWorkPassed: () => void = () => undefined',
@@ -376,13 +365,12 @@ function bunReloadSource(
 
 /**
  * A Bun server shaped as {@link bunServerSource} whose options also carry a `static` getter that throws: Bun never reads `static` while `routes` is present (Bun 1.4.5), so without Codebook the server starts.
- * @param port - The port it listens on.
  * @param mode - `sign-in-timer`: a timer the sign-in handler starts reaches the line once the declared request is out.
  * @returns The server's TypeScript source.
  */
-function bunThrowingStaticSource(port: number, mode: string): string {
+function bunThrowingStaticSource(mode: string): string {
   return [
-    `const port: number = ${port}`,
+    'const port: number = 0',
     `const mode: string = '${mode}'`,
     'let declaredArrived = false',
     'let otherWorkPassed: () => void = () => undefined',
@@ -424,22 +412,60 @@ function bunThrowingStaticSource(port: number, mode: string): string {
   ].join('\n')
 }
 
+/** A Bun server these tests launched. */
+type LaunchedBunServer = Awaited<ReturnType<typeof launchNodeServer>>
+
+/**
+ * Reads the port the launched Bun server listens on: the one port of the process's own listeners beside its inspector's.
+ * Why: a port probed free and written into the source could be taken by another test's listener before Bun's bind; Bun then exited with EADDRINUSE while the other listener answered the test's requests (Cycle 0155 CI, an empty declared answer in 72 ms). A port read from the launched process is held by it, so no other process answers there. Called by {@link bunContextServer} until it answers.
+ * @param server - The launched server, which binds port 0.
+ * @param inspectorPort - The port of the server's inspector, which the process listens on too.
+ * @returns
+ * - the server's port once the process listens on one beside its inspector's
+ * - `undefined` while it listens on its inspector's port only, or the listener tool gave no answer
+ * @throws When the server ended before it listened (naming its output, e.g. Bun's "Failed to start server"), or the process listens on more than one port beside its inspector's.
+ * @example await listeningServerPort(server, 49470) // => 49468
+ */
+async function listeningServerPort(
+  server: LaunchedBunServer,
+  inspectorPort: number,
+): Promise<number | undefined> {
+  const exit = server.exited()
+  // A server that ended before it listened fails the wait at once with its own words, instead of at the wait's deadline.
+  if (exit)
+    throw new Error(
+      `The Bun server ended (${exit.exitCode ?? exit.signal}) before it listened: ${server.output()}`,
+    )
+  if (server.pid === undefined)
+    throw new Error('The Bun server started without a process id.')
+  const ports = (await readListeningPortsOfProcess(server.pid)).filter(
+    (port) => port !== inspectorPort,
+  )
+  // Bun.serve binds one port; a second one leaves no single server to send to.
+  if (ports.length > 1)
+    throw new Error(
+      `The Bun server listens on ${ports.join(', ')} beside its inspector's port ${inspectorPort}, not on one port.`,
+    )
+  return ports[0]
+}
+
 /**
  * Starts the Bun server with Codebook's compiled bootstrap, attaches a raw inspector connection that reads, at every `debugger` stop, the product's request-context expression and the stop's `origin` on the paused top frame, then lets the stop run on, also when a read failed; the server ends after the test.
+ * The server binds port 0 and every request goes to the port the launched process itself listens on ({@link listeningServerPort}), so no other process can answer one.
  * @param t - The test.
  * @param mode - The server's mode ({@link bunServerSource}).
- * @param serverSource - Writes the server's source for its port and mode; {@link bunServerSource} unless a test names another shape of Bun server.
+ * @param serverSource - Writes the server's source for its mode; {@link bunServerSource} unless a test names another shape of Bun server.
  * @returns The stops read so far, what failed while a stop was read or resumed (each as `<step>: <message>`), and a sender of one request with its role.
  */
 async function bunContextServer(
   t: TestContext,
   mode: string,
-  serverSource: (port: number, mode: string) => string = bunServerSource,
+  serverSource: (mode: string) => string = bunServerSource,
 ) {
   const workspace = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-bun-request-context-')),
   )
-  let server: Awaited<ReturnType<typeof launchNodeServer>> | undefined
+  let server: LaunchedBunServer | undefined
   let inspector: Cdp | undefined
   // A failed test still ends the server and its inspector connection, before its folder is removed.
   t.after(async () => {
@@ -447,14 +473,13 @@ async function bunContextServer(
     await server?.close().catch(() => undefined)
     await removeTestFolder(workspace)
   })
-  const port = await freeLoopbackPort()
-  await writeFile(join(workspace, 'server.ts'), serverSource(port, mode))
+  await writeFile(join(workspace, 'server.ts'), serverSource(mode))
   const launch = await resolveNodeServerLaunch(workspace, {
     packageRoot: '.',
     entry: 'server.ts',
     loader: 'bun',
   })
-  server = await launchNodeServer(
+  const launched = await launchNodeServer(
     {
       ...launch,
       workspace,
@@ -462,7 +487,8 @@ async function bunContextServer(
     },
     () => undefined,
   )
-  const endpoint = await server.inspectorEndpoint(AbortSignal.timeout(20_000))
+  server = launched
+  const endpoint = await launched.inspectorEndpoint(AbortSignal.timeout(20_000))
   const connected = await Cdp.connect(endpoint, () => undefined)
   inspector = connected
   const stops: ObservedStop[] = []
@@ -509,7 +535,12 @@ async function bunContextServer(
   })
   await connected.request('Debugger.enable', {})
   await connected.request('Runtime.runIfWaitingForDebugger', undefined)
-  await waitUntil(() => accepts(port), 'the Bun server listening', 20_000)
+  const inspectorPort = Number(new URL(endpoint).port)
+  const port = await waitUntil(
+    () => listeningServerPort(launched, inspectorPort),
+    'the Bun server listening',
+    20_000,
+  )
   /** Sends one request of the run with its role and reads its answer. */
   const send = async (
     requestRole: CodebookRequestRole,
@@ -762,7 +793,7 @@ test(
     const { stops, failures, send } = await bunContextServer(
       t,
       'sign-in-timer',
-      (port, mode) => bunReloadSource(port, mode, 'routes'),
+      (mode) => bunReloadSource(mode, 'routes'),
     )
     await send('sign-in', {
       method: 'POST',
@@ -796,7 +827,7 @@ test(
     const { stops, failures, send } = await bunContextServer(
       t,
       'sign-in-timer',
-      (port, mode) => bunReloadSource(port, mode, 'static'),
+      (mode) => bunReloadSource(mode, 'static'),
     )
     await send('sign-in', {
       method: 'POST',
