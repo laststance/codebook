@@ -1649,7 +1649,7 @@ export class OwnedNodeTestRun {
    * Decides whether a pause at the declared stop's place is the cited test's observation, for {@link captureStop}: every Vitest pause there is; a Bun pause is only inside the cited test's window, which the test bootstrap keeps from Bun's `beforeEach` to its `afterEach` ({@link bunTestWindowExpression}).
    *
    * Why it exists: on Bun a `beforeAll` or `afterAll` hook of the test file, or of a describe, can run the declared line while Bun's report still shows that the cited test passed; captured there, the hook's values would be replayed as the test's (Cycle 0156 /gstack-ship pass 1, outside voice).
-   * A Bun pause outside the window is not captured and is journaled as `node-test.stop-outside-test`: Codebook resumes it when its own breakpoint alone can have made it ({@link isOwnedBreakpointPauseAlone}), and leaves one that a breakpoint or step of the learner made too to the learner, as `node-test.learner-paused`; {@link bunEarlyExitText} names it when the test then ends before the stop. A window that cannot be read ({@link readBunTestWindow}) keeps the pause as the stop, but the run then attributes its stops to no test for good ({@link refusedUnconfirmedWindow}, /gstack-ship pass 2): Bun's report shows which test ran, never where a pause came from. A window read after Bun entered a second test withdraws them until Bun's report is read ({@link refusedAfterSecondTest}), whether the pause is inside the window or not.
+   * A Bun pause outside the window is not captured and is journaled as `node-test.stop-outside-test`: Codebook resumes it when its own breakpoint alone can have made it ({@link isOwnedBreakpointPauseAlone}), and leaves one that a breakpoint or step of the learner made too to the learner, as `node-test.learner-paused`; {@link bunEarlyExitText} names it when the test then ends before the stop. A window that cannot be read ({@link readBunTestWindow}) keeps the pause as the stop, but the run then attributes its stops to no test for good ({@link refusedUnconfirmedWindow}, /gstack-ship pass 2): Bun's report shows which test ran, never where a pause came from. A window read after Bun entered a second test withdraws them until Bun's report is read ({@link refusedAfterSecondTest}), whether the pause is inside the window or not. Either withdrawal is journaled for the history as soon as it stands ({@link withdrawAtPause}), also when no stop is captured after it (/gstack-ship pass 3).
    * Codebook resumes only a pause that is still current right before its Continue ({@link isCurrentPause}): the learner can continue it while its stack and window are read, and reach a pause of their own on its thread, which a Continue with that thread would resume. A pause that is no longer current is left as it is (`resumed: false`), and the next look examines the pause that replaced it.
    * Called by {@link captureStop} at the first look at each pause whose frame matched the stop, the only look that captures, so a pause it refuses is never captured later.
    * @param index - The declared stop being awaited.
@@ -1668,19 +1668,7 @@ export class OwnedNodeTestRun {
     // Vitest runs only the cited test once it listed it, so a pause at the stop's place is the test's.
     if (launch?.runner !== 'bun-test') return candidate
     const testWindow = await this.readBunTestWindow(index, launch.holdToken)
-    // A pause after Bun entered a second test can be no stop the run attributes to the cited test before Bun's report tells which tests ran (p1/outside-voice#3).
-    if (testWindow !== undefined && testWindow.testsEntered > 1)
-      this.refusedAfterSecondTest ??= severalBunTestsEnteredText(
-        testWindow.testsEntered,
-        this.configuration.testFile,
-        index + 1,
-      )
-    // A pause whose window could not be read may be a hook's, which no report shows: it is still captured, but no stop of the run is attributed to the cited test, whatever the report says.
-    if (testWindow === undefined)
-      this.refusedUnconfirmedWindow ??= unconfirmedBunTestWindowText(
-        this.configuration.testFile,
-        index + 1,
-      )
+    this.withdrawAtPause(index, testWindow)
     if (testWindow === undefined) return candidate
     // The stop keeps the attempt of the cited test it paused in.
     if (testWindow.insideTest)
@@ -1711,6 +1699,64 @@ export class OwnedNodeTestRun {
       this.abort.signal,
     )
     return undefined
+  }
+
+  /**
+   * Withdraws a Bun run's stops' attribution at a pause at a declared stop's place, before Bun's report could: once Bun had entered a second test (until the report decides, {@link refusedAfterSecondTest}, p1/outside-voice#3), or when the pause's test window could not be read (for good, {@link refusedUnconfirmedWindow}); each withdrawal is journaled for the history the first time it stands ({@link journalStopsUnattributed}), whether or not a stop is captured after it (Cycle 0156 /gstack-ship pass 3).
+   * Called by {@link stopInsideCitedTest} for each Bun pause at a declared stop's place, right after its window was read, inside or outside the cited test.
+   * @param index - The declared stop being awaited.
+   * @param testWindow - The window as read ({@link readBunTestWindow}); `undefined` when it could not be read.
+   * @example this.withdrawAtPause(1, { insideTest: false, testsEntered: 2 }) // refusedAfterSecondTest holds the sentence, journaled once
+   */
+  private withdrawAtPause(
+    index: number,
+    testWindow: BunTestWindow | undefined,
+  ): void {
+    // A pause after Bun entered a second test can be no stop the run attributes to the cited test before Bun's report tells which tests ran.
+    if (
+      testWindow !== undefined &&
+      testWindow.testsEntered > 1 &&
+      this.refusedAfterSecondTest === undefined
+    ) {
+      this.refusedAfterSecondTest = severalBunTestsEnteredText(
+        testWindow.testsEntered,
+        this.configuration.testFile,
+        index + 1,
+      )
+      this.journalStopsUnattributed(
+        this.refusedAfterSecondTest,
+        this.owned?.elapsedMs() ?? 0,
+      )
+    }
+    // A pause whose window could not be read may be a hook's, which no report shows: it is still captured, but no stop of the run is attributed to the cited test, whatever the report says.
+    if (
+      testWindow === undefined &&
+      this.refusedUnconfirmedWindow === undefined
+    ) {
+      this.refusedUnconfirmedWindow = unconfirmedBunTestWindowText(
+        this.configuration.testFile,
+        index + 1,
+      )
+      this.journalStopsUnattributed(
+        this.refusedUnconfirmedWindow,
+        this.owned?.elapsedMs() ?? 0,
+      )
+    }
+  }
+
+  /**
+   * Hands a Bun run's withdrawal of its stops' attribution to the history's journal at once, as `node-test.stops-unattributed` with the sentence and the time: the service writes it as a storage-only entry ({@link NodeTestHistoryWriter.appendStopsUnattributed}), so a save or a read before the seal, and a journal recovered after the window closed, refuse every stop of the run, also those captured before it (Cycle 0156 /gstack-ship pass 3).
+   * Called by {@link withdrawAtPause} and by {@link verifyResult}, the first time each withdrawal stands; a Vitest run journals nothing, since an older Codebook reads its header 2 journal strictly.
+   * @param reason - The run's sentence.
+   * @param elapsedMs - When the run saw it, on the test process's clock, taken in the step that hands it over, so no entry the journal received before is later; for a report read at the test's end, the result's own time, which the result entry that follows it carries too.
+   * @example this.journalStopsUnattributed(this.refusedAfterSecondTest, this.owned?.elapsedMs() ?? 0)
+   */
+  private journalStopsUnattributed(reason: string, elapsedMs: number): void {
+    if (!this.runsOnBun) return
+    // The write settles on its own: one the history refuses ends its timeline, which its seal then reads as partial.
+    void Promise.resolve(
+      this.record('node-test.stops-unattributed', { reason, elapsedMs }),
+    ).catch(() => undefined)
   }
 
   /**
@@ -1934,7 +1980,11 @@ export class OwnedNodeTestRun {
     // The attach timeout bounds only the retirement above; the remaining tests may run until cancellation or the run deadline.
     const result = await owned.result(this.abort.signal)
     const elapsedMs = owned.elapsedMs()
-    const report = await this.verifyResult(launch, result.output).then(
+    const report = await this.verifyResult(
+      launch,
+      result.output,
+      elapsedMs,
+    ).then(
       (status) => ({ status, failure: undefined }),
       (error: unknown) => ({
         status: undefined,
@@ -1978,14 +2028,17 @@ export class OwnedNodeTestRun {
    * Why it exists: a stop and an exit code cannot show which test ran: module loading can reach the stop while the runner skips the cited test, and a Bun title pattern can match two tests. Called by {@link completeOwned}, and by {@link explainEarlyExit} for a Bun test that ended before a declared stop.
    * @param launch - The sealed command, whose report location, folders and cited test are read.
    * @param output - The run's captured output, which Bun's reader reads beside its report.
+   * @param resultElapsedMs - The time of the test's exit, for a read at the test's end ({@link completeOwned}): a Bun run's refusal is journaled at it, since the result entry that follows carries it; without it, at the time the read ends.
    * @returns `passed` or `failed`, as the report says, also for a Bun run whose stops paused in an earlier attempt than the report shows, which keeps its stops attributed to no test as {@link reportRefusal} instead.
-   * @throws The report's problem: missing, too large, or showing no test or more than one; the first such problem is also kept as {@link reportRefusal}, unless the run was stopped by then (a stopped run keeps its stops citable, F3).
-   * @example await this.verifyResult(launch, 'Ran 1 test across 1 file.') // => 'passed'
+   * @throws The report's problem: missing, too large, or showing no test or more than one; the first such problem is also kept as {@link reportRefusal}, unless the run was stopped by then (a stopped run keeps its stops citable, F3). Whatever refusal the read leaves kept, thrown or kept beside a status, a Bun run journals for the history at once ({@link journalStopsUnattributed}).
+   * @example await this.verifyResult(launch, 'Ran 1 test across 1 file.', 3120) // => 'passed'
    */
   private async verifyResult(
     launch: PreparedOwnedTestLaunch,
     output: string,
+    resultElapsedMs?: number,
   ): Promise<'passed' | 'failed'> {
+    const refusalBefore = this.refusedByReport
     try {
       if (launch.runner === 'bun-test') {
         const status = await verifyBunTestResult({
@@ -2013,6 +2066,16 @@ export class OwnedNodeTestRun {
       if (!this.abort.signal.aborted)
         this.refusedByReport ??= thrownMessage(error)
       throw error
+    } finally {
+      // Whatever refusal this read left, thrown or kept beside a status, is journaled at once, so a history interrupted before its seal keeps it too.
+      if (
+        this.refusedByReport !== undefined &&
+        this.refusedByReport !== refusalBefore
+      )
+        this.journalStopsUnattributed(
+          this.refusedByReport,
+          resultElapsedMs ?? this.owned?.elapsedMs() ?? 0,
+        )
     }
   }
 

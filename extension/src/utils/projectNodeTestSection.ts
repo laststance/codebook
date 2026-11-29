@@ -316,8 +316,8 @@ function stepActionLabels(
   return Object.fromEntries(
     (learning?.positions ?? []).flatMap((position) => {
       const event = events.get(position.sequence)
-      // A step whose event this history lacks gets no action.
-      if (!event) return []
+      // A step whose event this history lacks gets no action, nor one at a storage-only entry, which no step can cite.
+      if (!event || event.type === 'stops-unattributed') return []
       const label = describeNodeTestReplay({
         kind: 'step-action',
         event:

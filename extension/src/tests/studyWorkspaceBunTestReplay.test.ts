@@ -8,7 +8,10 @@ import { ReplayDebugAdapter } from '../replayDebugAdapter'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { workspaceHarness } from './studyWorkspaceHarness'
-import { saveBunTestHistory } from './utils/bunTestHistoryFixture'
+import {
+  saveBunTestHistory,
+  saveBunTestHistoryWithJournaledRefusal,
+} from './utils/bunTestHistoryFixture'
 import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
 import { realProcessStart } from './utils/realProcessStart'
 import { shownApplicationView } from './utils/shownTestOutput'
@@ -167,6 +170,42 @@ test('a saved Bun test replay opened in the reader names Bun test beside its tes
       view?.name,
       'Recorded test output · Bun test · test/core/redirect.test.ts › Redirect › handles redirect with explicit status · 0.20 s',
     )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=/gstack-ship pass 3: the test replay of a Bun history whose run journaled its report's refusal in a storage-only stops-unattributed entry shows the run's moments only: the reader's event list and event count leave that entry out and keep each moment's sequence, so no row words it as a second result and Play never stops on it; fails_when=the reader shows every journal entry as a moment of the run (replayOpening keeps the entry), so the event list grows a result row with no output and Play waits on a moment that shows nothing; why_new=the entry is new in pass 3; seam=none; no_claim=the event list's pixels (Reader DOM, native) and the agent's events list (nodeTestHistoryUnattributedStops tests)
+test('a saved Bun test replay whose run journaled its report’s refusal shows its output, its stop and its result only', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const readerStore = harness.service.nodeHistoryStore!
+    const header = await saveBunTestHistoryWithJournaledRefusal(
+      new NodeTestHistoryStore(
+        readerStore.learningDirectory,
+        readerStore.workspaceKey,
+      ),
+      'The title pattern matched 2 tests in test/core/redirect.test.ts: ["Redirect","handles redirect with explicit status"], ["Redirect handles","redirect with explicit status"]; Codebook requires exactly the cited test.',
+    )
+
+    // Act
+    await openReplayAtItsStop(harness, header.studyId)
+    const message = harness.postedMessages().at(-1)
+
+    // Assert
+    assert.deepEqual(
+      message?.nodeHistory?.entries.map((entry) => [
+        entry.sequence,
+        entry.type,
+      ]),
+      [
+        [1, 'output'],
+        [2, 'stop'],
+        [4, 'result'],
+      ],
+    )
+    assert.equal(message?.nodeHistoryEventCount, 3)
   } finally {
     await harness.close()
   }

@@ -130,3 +130,47 @@ test('a history whose stops carry no journaled withdrawal keeps its citable even
     ],
   )
 })
+
+// Value: protects=/gstack-ship pass 3: the withdrawal a Bun run journaled apart from its stops (a stops-unattributed entry, which the store reads from the history's entries and hands over) reaches every stop of a history without a seal, also when no stop carries one, while an output and the result keep their form; fails_when=only a stop's own journaled withdrawal is spread, so a run that withdrew its stops at a pause it resumed, or at its report, keeps its earlier stops citable before the seal; why_new=the journal entry is new in pass 3; seam=none; no_claim=how the store reads the entries' withdrawal (nodeTestHistoryUnattributedStops tests)
+test('a withdrawal the history’s entries hold apart from its stops attributes every stop to no test with that sentence', () => {
+  // Arrange
+  const events = new Map<number, CitableEvent>([
+    [1, { type: 'output', channel: 'stdout' }],
+    [
+      2,
+      {
+        type: 'stop',
+        sourceHash: 'c'.repeat(64),
+        path: 'src/slug.ts',
+        line: 3,
+      },
+    ],
+    [4, { type: 'result' }],
+  ])
+
+  // Act
+  const spread = spreadStopWithdrawal(
+    events,
+    'The title pattern matched 2 tests in test/slug.test.ts: ["slug a","b"], ["slug","a b"]; Codebook requires exactly the cited test.',
+  )
+
+  // Assert
+  assert.deepEqual(
+    [...spread],
+    [
+      [1, { type: 'output', channel: 'stdout' }],
+      [
+        2,
+        {
+          type: 'stop',
+          sourceHash: 'c'.repeat(64),
+          path: 'src/slug.ts',
+          line: 3,
+          unattributed:
+            'The title pattern matched 2 tests in test/slug.test.ts: ["slug a","b"], ["slug","a b"]; Codebook requires exactly the cited test.',
+        },
+      ],
+      [4, { type: 'result' }],
+    ],
+  )
+})

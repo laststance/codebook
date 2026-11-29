@@ -182,6 +182,35 @@ export async function saveFailedBunTestHistoryAtExitZero(
 }
 
 /**
+ * Saves a Bun test run whose run journaled its report's refusal as soon as it read the report (Cycle 0156 /gstack-ship pass 3), as the run's window seals it: Bun's first output line (sequence 1), the stop (sequence 2), the storage-only `stops-unattributed` entry with the report's sentence (sequence 3) and the failing result of the two tests the title pattern ran (sequence 4, exit code 1), sealed partial with the stops attributed to no test. No Bun process runs.
+ * @param store - The store of the window that ran the test.
+ * @param refusal - The report's sentence.
+ * @returns The history's header input.
+ * @example const header = await saveBunTestHistoryWithJournaledRefusal(store, 'The title pattern matched 2 tests in …')
+ */
+export async function saveBunTestHistoryWithJournaledRefusal(
+  store: NodeTestHistoryStore,
+  refusal: string,
+) {
+  const { header, writer } = await startBunTestHistoryAtItsStop(store)
+  await writer.appendStopsUnattributed(refusal, 400)
+  await writer.appendResult(
+    {
+      exitCode: 1,
+      signal: null,
+      output: '1 pass\n1 fail\nRan 2 tests across 1 file.\n',
+    },
+    400,
+  )
+  writer.markStopsUnattributed(refusal)
+  await writer.finish(
+    'partial',
+    `Test failed · exit code 1, and Bun's test report could not confirm the cited test: ${refusal}`,
+  )
+  return header
+}
+
+/**
  * Saves a Bun test run whose report could not confirm the cited test, as the run's window seals it (F3): Bun's first output line (sequence 1), the stop (sequence 2) and the failing result of the two tests the title pattern ran (sequence 3, exit code 1), sealed partial with the run's error as its reason and the stops attributed to no test with the report's sentence. No Bun process runs.
  * @param store - The store of the window that ran the test.
  * @param refusal - The report's sentence.

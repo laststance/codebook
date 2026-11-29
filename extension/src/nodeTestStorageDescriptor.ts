@@ -24,6 +24,7 @@ import type {
 import { NodeTestHistoryWriter } from './nodeTestHistoryWriter'
 import { assertNodeLearningCitations } from './utils/assertNodeLearningCitations'
 import { describeNodeTestResult } from './utils/describeNodeTestResult'
+import { journaledStopWithdrawal } from './utils/journaledStopWithdrawal'
 import {
   listMissingNodeExplanations,
   type NodeLearningExplanationPart,
@@ -66,7 +67,7 @@ function emptyNodeTestSummary(
 
 /**
  * Counts the stops a test history's learning material explains, for a summary's `explainedStopCount`: the stops the history asks to explain less those still missing a step; called by the descriptor's `summarize` and `applyMaterial`.
- * A stop the seal attributes to no test is never asked for (no step may cite it, F3), so it never counts as explained, whatever a step saved before the seal cites.
+ * A stop the seal attributes to no test, or before the seal the journal's withdrawal ({@link journaledStopWithdrawal}), is never asked for (no step may cite it, F3), so it never counts as explained, whatever a step saved before cites.
  * @param needs - The stops and the result the history asks the material to explain.
  * @param missing - The explanations the material still lacks.
  * @returns How many of the asked stops have a step.
@@ -142,6 +143,8 @@ export const nodeTestStorageDescriptor: HistoryStorageDescriptor<NodeTestHistory
     parseSeal: (value) => nodeTestHistorySealSchema.parse(value),
     parseIndex: (value) => nodeTestHistoryIndexSchema.parse(value),
     scanRules: NODE_TEST_SCAN_RULES,
+    // A Bun run's journaled withdrawal reaches the citations of a history without a seal by the summary's own rule.
+    unsealedStopWithdrawal: journaledStopWithdrawal,
     createWriter: (directory, header, onClosed) =>
       new NodeTestHistoryWriter(directory, header, onClosed),
     verifySeal: ({ seal, header, entries, progress, hasIncompleteLine }) => {

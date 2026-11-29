@@ -147,16 +147,19 @@ function acceptJournalEntry(
  * @param entry - A journal entry.
  * @param _progress - What the entries up to this one established; a test entry needs none of it.
  * @param seal - The history's seal once it is sealed; a seal that attributes the stops to no test marks each stop so, and no step may cite it (F3).
- * @returns The citable form of the entry; a stop entry that carries the run's withdrawal of its stops' attribution keeps it as `journaledWithdrawal`, which the store applies to every stop while the history has no seal.
+ * @returns The citable form of the entry; a stop entry that carries the run's withdrawal of its stops' attribution keeps it as `journaledWithdrawal`, which the store applies to every stop while the history has no seal; `undefined` for the storage-only `stops-unattributed` entry, which no step cites (the store reads it from the entries, {@link journaledStopWithdrawal}).
  * @example citableEventOf(outputEntry, progress) // => { type: 'output', channel: 'stdout' }
  * citableEventOf(stopEntry, progress, sealOfRefusedBunRun) // => { type: 'stop', …, unattributed: 'The title pattern matched 2 tests in …' }
  * citableEventOf(withdrawnStopEntry, progress) // => { type: 'stop', …, journaledWithdrawal: 'Bun had entered 2 tests of …' }
+ * citableEventOf(stopsUnattributedEntry, progress) // => undefined
  */
 function citableEventOf(
   entry: NodeTestHistoryEntry,
   _progress: JournalProgress,
   seal?: NodeTestHistorySeal,
-): CitableEvent {
+): CitableEvent | undefined {
+  // The run's withdrawal of its stops is no moment of the run a step could cite.
+  if (entry.type === 'stops-unattributed') return undefined
   if (entry.type === 'stop')
     return {
       type: 'stop',

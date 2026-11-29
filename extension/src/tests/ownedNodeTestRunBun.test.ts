@@ -161,6 +161,8 @@ type BunRunSteps = {
   windowReadUnanswered?: boolean
   /** Replaces the bound of one read of the cited test's window (2 s), so that bound is reached quickly. */
   windowReadBoundMs?: number
+  /** Each read of the test process's elapsed time answers this many milliseconds more than the one before, from 10 ms, as a real clock moves on while the run waits; without it every read answers 10 ms. */
+  clockAdvancesMs?: number
   /** How many times the hook that pauses at the first declared stop's place outside the cited test ({@link BunRunSteps.pausesOutsideTest}) runs that line, as a loop in it does (one that seeds fixtures through the cited function): each continuation runs the hook on to its next pause there, and the last one runs the test on as {@link BunRunSteps.pausesOutsideTest} says; 1 unless named. */
   outsidePauses?: number
   /** A continuation of the hook's pause lets the hook pause at the stop's place again ({@link BunRunSteps.outsidePauses}) only this long later, after the adapter announced that the test runs on (`continued`), as a real debugger reports the next pause; without it the hook pauses there again at once, and the run is not told that the test ran on. */
@@ -265,6 +267,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   const calls: string[] = []
   /** The run's journal, each detail copied into this realm. */
   const events: Array<{ type: string; detail: unknown }> = []
+  /** How many times the run read the test process's elapsed time ({@link BunRunSteps.clockAdvancesMs}). */
+  let elapsedReads = 0
   /** The id of each session the run asked the editor to stop, one entry for each request. */
   const stoppedSessionIds: string[] = []
   const attachConfigurations: vscode.DebugConfiguration[] = []
@@ -1067,7 +1071,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
           return {
             processGroup: 4343,
             inspectorEndpoint: async () => 'ws://127.0.0.1:51182/owned',
-            elapsedMs: () => 10,
+            // A step that moves the clock answers each read later than the one before.
+            elapsedMs: () => 10 + (steps.clockAdvancesMs ?? 0) * elapsedReads++,
             output: () => 'Ran 1 test across 1 file.',
             async result() {
               // The bootstrap's afterAll wrote its count before the process ended.
@@ -3250,7 +3255,7 @@ test('a Bun run whose count of the tests Bun entered cannot be read keeps its st
   )
 })
 
-// Value: protects=/gstack-ship pass 2 specialist-batched#4 (state-machines, untested cell): a pause at a declared stop outside the cited test's window after Bun had entered a second test (an afterAll hook of the file reached the line once both matched tests ran) is settled as its outside kind, resumed by Codebook and journaled as node-test.stop-outside-test with testsEntered 2, and the second test's withdrawal holds from that pause until Bun's report is read: while the early exit's report read is under way reportRefusal gives the second-test sentence, and the report that confirms the cited test then clears it, so the run ends with the outside-test reason; fails_when=a pause outside the window after a second test withdraws nothing (only a pause inside it would), is captured or held as the learner's, or its withdrawal outlives the confirming report; why_new=the tests counted 2 or more tests entered only beside insideTest true (a guard of a cell the reviewed head already settled so, not a red test); seam=none (the report read is held, as the run's other early-exit test holds it); no_claim=a second test's own pause inside its window (the tests above), and a journal entry for this withdrawal (an outside pause is captured as no stop, so only the run's memory and its seal hold it)
+// Value: protects=/gstack-ship pass 2 specialist-batched#4 (state-machines, untested cell): a pause at a declared stop outside the cited test's window after Bun had entered a second test (an afterAll hook of the file reached the line once both matched tests ran) is settled as its outside kind, resumed by Codebook and journaled as node-test.stop-outside-test with testsEntered 2, and the second test's withdrawal holds from that pause until Bun's report is read: while the early exit's report read is under way reportRefusal gives the second-test sentence, and the report that confirms the cited test then clears it, so the run ends with the outside-test reason; fails_when=a pause outside the window after a second test withdraws nothing (only a pause inside it would), is captured or held as the learner's, or its withdrawal outlives the confirming report; why_new=the tests counted 2 or more tests entered only beside insideTest true (a guard of a cell the reviewed head already settled so, not a red test); seam=none (the report read is held, as the run's other early-exit test holds it); no_claim=a second test's own pause inside its window (the tests above), and the journal entry for this withdrawal (the next test: /gstack-ship pass 3 found that an outside pause, captured as no stop, left it to the run's memory and its seal alone)
 test('a hook pause after Bun entered a second test is resumed as outside the cited test, and the run’s withdrawal holds until Bun’s report is read', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
@@ -3284,6 +3289,143 @@ test('a hook pause after Bun entered a second test is resumed as outside the cit
     messageOf(failure),
     "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
   )
+})
+
+// Value: protects=/gstack-ship pass 3 outside-withdrawal-lost-on-recovery at its source: a Bun pause at a declared stop outside the cited test's window after Bun had entered a second test (an afterAll hook reached the line twice once both matched tests ran) journals the run's withdrawal for the history at once, as one node-test.stops-unattributed event with the run's sentence and the run's time, though Codebook resumes those pauses and captures no stop after them, and Bun's report then confirms the cited test; fails_when=only a stop captured after the withdrawal carries it into the journal, so a stop captured before such a pause stays citable until the seal, and for good when the window closes first; why_new=pass 2 journaled the withdrawal only with the stops captured after it, and its test of this pause (above) claimed no journal entry; seam=none; no_claim=the service writing the event into the history's journal and the store reading it (nodeTestBunReportRefusal, nodeTestHistoryUnattributedStops tests)
+test('a hook pause after Bun entered a second test journals the run’s withdrawal for the history at once, though no stop is captured after it', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    pausesOutsideTest: 'afterAll',
+    outsidePauses: 2,
+    windowAnswer: { insideTest: false, testsEntered: 2 },
+  })
+
+  // Act
+  await rejectionOf(harness.run.prepare())
+
+  // Assert
+  assert.deepEqual(eventsOf(harness.events, 'node-test.stops-unattributed'), [
+    {
+      type: 'node-test.stops-unattributed',
+      detail: {
+        reason:
+          "Bun had entered 2 tests of packages/app/test/slug.test.ts when declared stop 1 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.",
+        elapsedMs: 10,
+      },
+    },
+  ])
+  assert.deepEqual(eventsOf(harness.events, 'node-test.source-stopped'), [])
+})
+
+// Value: protects=/gstack-ship pass 3 at its source for the other run-time withdrawal: a pause at a Bun test's declared stop whose test window the bootstrap does not answer journals the run's withdrawal for the history as node-test.stops-unattributed, with the unread window's sentence and the run's time, as soon as the run sees it, before the stop it captures at that pause; fails_when=only the captured stop carries the withdrawal into the journal, so a capture that fails after that pause (a cited source changed, the session ended) leaves the run's earlier stops citable in its journal; why_new=pass 2 journaled the withdrawal only with the stops captured after it; seam=none; no_claim=the service and the store (nodeTestBunReportRefusal, nodeTestHistoryUnattributedStops tests)
+test('a pause whose Bun test window is not answered journals the run’s withdrawal for the history before its stop is captured', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    windowAnswer: null,
+  })
+
+  // Act
+  await within(harness.run.prepare(), 5_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.deepEqual(eventsOf(harness.events, 'node-test.stops-unattributed'), [
+    {
+      type: 'node-test.stops-unattributed',
+      detail: {
+        reason:
+          "Codebook could not read whether the cited test of packages/app/test/slug.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test.",
+        elapsedMs: 10,
+      },
+    },
+  ])
+  assert.deepEqual(
+    harness.events
+      .map((event) => event.type)
+      .filter(
+        (type) =>
+          type === 'node-test.stops-unattributed' ||
+          type === 'node-test.source-stopped',
+      ),
+    ['node-test.stops-unattributed', 'node-test.source-stopped'],
+  )
+})
+
+// Value: protects=/gstack-ship pass 3 report-refusal-only-in-memory at its source: a Bun run whose report, read at the test's end, refuses the cited test (two tests matched its pattern) journals the report's sentence for the history as node-test.stops-unattributed when the read ends, stamped with the time of the test's exit, the time its result carries, and before its node-test.result event, so a journal interrupted before the seal still refuses the stop the run captured; fails_when=the report's refusal lives only in the run's memory until the seal (a failed cleanup or a closed window then leaves a recoverable journal whose stop reads as the cited test's), or is stamped after the result's time, so the history's journal refuses the result the service writes after it as time moving backward; why_new=the report's refusal reached the history only with the seal; seam=none (the test process's clock moves on at each read); no_claim=the service writing the event and the store reading it (nodeTestBunReportRefusal, nodeTestHistoryUnattributedStops tests)
+test('a Bun run whose report refuses the cited test at its end journals the report’s sentence for the history before its result, at the result’s time', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    exitCodeAtEnd: 1,
+    clockAdvancesMs: 5,
+    reportProblem: new Error(
+      'The title pattern matched 2 tests in packages/app/test/slug.test.ts: ["slug","joins lowercase words"], ["slug joins","lowercase words"]; Codebook requires exactly the cited test.',
+    ),
+  })
+  await harness.run.prepare()
+
+  // Act
+  await harness.run.complete()
+  await harness.run.stop()
+
+  // Assert
+  const resultTimes = eventsOf(harness.events, 'node-test.result').map(
+    (event) => Reflect.get(Object(event.detail), 'elapsedMs'),
+  )
+  assert.deepEqual(
+    eventsOf(harness.events, 'node-test.stops-unattributed').map((event) => ({
+      reason: Reflect.get(Object(event.detail), 'reason'),
+      elapsedMs: Reflect.get(Object(event.detail), 'elapsedMs'),
+    })),
+    [
+      {
+        reason:
+          'The title pattern matched 2 tests in packages/app/test/slug.test.ts: ["slug","joins lowercase words"], ["slug joins","lowercase words"]; Codebook requires exactly the cited test.',
+        elapsedMs: resultTimes[0],
+      },
+    ],
+  )
+  assert.deepEqual(
+    harness.events
+      .map((event) => event.type)
+      .filter(
+        (type) =>
+          type === 'node-test.stops-unattributed' ||
+          type === 'node-test.result',
+      ),
+    ['node-test.stops-unattributed', 'node-test.result'],
+  )
+})
+
+// Value: protects=/gstack-ship pass 3 report-refusal-only-in-memory after an early exit: a Bun run whose test exits after its first stop, before its second, under a refusing report journals the report's sentence for the history as node-test.stops-unattributed when the read ends, so the first stop is no citable observation in a journal interrupted before the seal; fails_when=only the final continuation's report read journals its refusal, so the stop of a run that ended early under the same report stays citable once its window closed before the seal; why_new=the report's refusal reached the history only with the seal; seam=none; no_claim=the early-exit sentence itself (the zero-match test above)
+test('a Bun run that exits before its second stop under a refusing report journals the report’s sentence for the history', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    declaresSecondStop: true,
+    exitsBeforeSecondStop: 1,
+    reportProblem: new Error(
+      'Bun ran a different test instead of the cited test: ["slug joins","lowercase words"].',
+    ),
+  })
+  await within(harness.run.prepare(), 5_000)
+
+  // Act
+  await rejectionOf(harness.run.advance())
+
+  // Assert
+  assert.deepEqual(eventsOf(harness.events, 'node-test.stops-unattributed'), [
+    {
+      type: 'node-test.stops-unattributed',
+      detail: {
+        reason:
+          'Bun ran a different test instead of the cited test: ["slug joins","lowercase words"].',
+        elapsedMs: 10,
+      },
+    },
+  ])
 })
 
 // Value: protects=a read of a Bun test's window that the paused test never answers ends at its own bound, and the pause is then captured as the stop with node-test.test-window-unconfirmed naming the timeout, its window unconfirmed: the run attributes its stops to no test (/gstack-ship pass 2 outside voice: a timed-out read can no longer turn a hook's pause into the cited test's observation); fails_when=the read waits for its answer without a bound, so a Bun that does not answer while paused holds the stop for good, the timeout drops the stop, or the timed-out read leaves the stop citable as the cited test's; why_new=this pass 1 test expected the unanswered read to leave the stop citable, the defect the outside voice found, so it now expects the withdrawal; seam=none; no_claim=the bound's production length (BUN_TEST_WINDOW_READ_TIMEOUT_MS, 2 s)

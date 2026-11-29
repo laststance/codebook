@@ -170,6 +170,10 @@ export type HistoryStorageDescriptor<Types extends HistoryTypes> = {
   parseSeal(value: unknown): Types['Seal']
   parseIndex(value: HistoryIndexOf<Types>): HistoryIndexOf<Types>
   scanRules: HistoryScanRules<Types>
+  /** Gives the sentence with which a history without a seal withdrew its stops' attribution, from its entries in journal order, so {@link NodeHistoryStore.citableEventsOf} refuses every stop the summary asks no step for; only the test profile has it (a Bun test run's journaled withdrawal). */
+  unsealedStopWithdrawal?(
+    entries: readonly Types['Entry'][],
+  ): string | undefined
   /** Removes the leftovers of a writer that is gone (a temporary frame blob); called when the store reads a history that has no seal and no live writer. Never rejects. */
   discardInterruptedLeftovers?(directory: string): Promise<void>
   /** Makes the writer of a reserved history; `describeCause` words a failure without private paths. */

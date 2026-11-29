@@ -760,8 +760,11 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
             ? { reason: cutHistoryReason(scan.brokenReason) }
             : {}),
         },
-        // A recording has no seal, so a stop's journaled withdrawal reaches every stop, as in the full read; the scan keeps its own events unchanged.
-        citable: spreadStopWithdrawal(scan.citable),
+        // A recording has no seal, so the journal's withdrawal reaches every stop, as in the full read; the scan keeps its own events unchanged.
+        citable: spreadStopWithdrawal(
+          scan.citable,
+          this.descriptor.unsealedStopWithdrawal?.(scan.kept),
+        ),
         scan,
       }
     }
@@ -1505,9 +1508,9 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /**
-   * Lists the events of a verified history a learning step may cite, by sequence; a profile that offers none for an entry (server histories, until their material arrives) leaves it out.
-   * A history without a seal (still recording, or interrupted when its window ended) attributes every stop to no test once one of its stops carries the run's journaled withdrawal ({@link spreadStopWithdrawal}); once sealed, the seal decides alone.
-   * @param history - The verified history; its seal, once sealed, can withdraw events from citation (a Bun test history's stops attributed to no test), and before it a stop entry can.
+   * Lists the events of a verified history a learning step may cite, by sequence; a profile that offers none for an entry (server histories, until their material arrives, and a test history's storage-only `stops-unattributed` entry) leaves it out.
+   * A history without a seal (still recording, or interrupted when its window ended) attributes every stop to no test once its journal withdrew them (a Bun run's `stops-unattributed` entry, or a stop that carries the withdrawal: {@link HistoryStorageDescriptor.unsealedStopWithdrawal}, the rule its summary reads too), via {@link spreadStopWithdrawal}; once sealed, the seal decides alone.
+   * @param history - The verified history; its seal, once sealed, can withdraw events from citation (a Bun test history's stops attributed to no test), and before it a journal entry can.
    * @returns The citable events by sequence.
    * @example store.citableEventsOf(history).get(2) // => { type: 'stop', sourceHash: '…', path: 'src/scheduler.ts', line: 3 }
    */
@@ -1515,8 +1518,13 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     history: Pick<HistoryIndexOf<Types>, 'header' | 'entries' | 'seal'>,
   ): Map<number, CitableEvent> {
     const events = this.journalEventsOf(history)
-    // Until the seal, the run's withdrawal journaled with one stop reaches every stop of it (F3).
-    return history.seal ? events : spreadStopWithdrawal(events)
+    // Until the seal, the run's journaled withdrawal reaches every stop of it (F3).
+    return history.seal
+      ? events
+      : spreadStopWithdrawal(
+          events,
+          this.descriptor.unsealedStopWithdrawal?.(history.entries),
+        )
   }
 
   /**

@@ -4,10 +4,10 @@ import { test } from 'node:test'
 import type { NodeTestHistoryEntry } from '../nodeTestHistorySchemas'
 import { nodeHistoryStepTarget } from '../utils/nodeHistoryStepTarget'
 
-/** A test replay's events of one type at their sequence; the moving helper reads only `type` and `sequence`. */
+/** A test replay's events of one type at their sequence (a replay holds no storage-only `stops-unattributed` entry); the moving helper reads only `type` and `sequence`. */
 const event = (
   sequence: number,
-  type: NodeTestHistoryEntry['type'],
+  type: Exclude<NodeTestHistoryEntry['type'], 'stops-unattributed'>,
 ): NodeTestHistoryEntry =>
   type === 'output'
     ? {

@@ -15,6 +15,8 @@ import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { describeNodeLearningSave } from '../utils/describeNodeLearningSave'
+import { readTestEventsPage } from '../utils/readTestHistoryEvents'
+import { testReplayHistoryOf } from '../utils/testReplayHistoryOf'
 import { withStorageLock } from '../utils/withStorageLock'
 
 import {
@@ -644,6 +646,303 @@ test('a Bun history interrupted after its run journaled its stop as attributed t
     message:
       "codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/redirect.ts:2 of a run whose test report could not confirm that exactly the cited test ran (Bun had entered 2 tests of test/core/redirect.test.ts when declared stop 1 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.",
   })
+})
+
+// Value: protects=/gstack-ship pass 3 interrupted-history-asks-withdrawn-stop (outside voice #6, specialist-batched#4): a Bun history whose stop journaled the run's withdrawal and whose window ended before the seal asks no explanation step for that stop and names the stop attribution with the run's sentence, beside its other capture gaps, as its citation rule refuses that stop; fails_when=the summary reads the withdrawal only from a seal, so the interrupted replay asks the chat for a stop step its own save refuses as INVALID_REFERENCE, and names no stop-attribution gap; why_new=pass 2 applied the journaled withdrawal to the citations only; seam=none (the writer's abandon stands in for the window's end, as the test above does); no_claim=a history still recording (the next test)
+test('an interrupted Bun history whose stop journaled the run’s withdrawal asks no step for it and names the stop attribution', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const header = bunTestHistoryHeader(WORKSPACE_KEY)
+  const writer = await new NodeTestHistoryStore(directory, WORKSPACE_KEY).start(
+    header,
+  )
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 100,
+    channel: 'stdout',
+    text: 'bun test v1.4.5\n',
+  })
+  await writer.appendStop(
+    stopWithdrawnAfterSecondTest(header.configuration.source),
+  )
+  await writer.abandon()
+
+  // Act
+  const summary = await new NodeTestHistoryStore(
+    directory,
+    WORKSPACE_KEY,
+  ).summarize(header.studyId)
+
+  // Assert
+  assert.deepEqual(
+    {
+      status: summary?.status,
+      stopCount: summary?.stopCount,
+      explainedStopCount: summary?.explainedStopCount,
+      learningMissing: summary?.learningMissing,
+      captureMissing: summary?.captureMissing,
+    },
+    {
+      status: 'interrupted',
+      stopCount: 1,
+      explainedStopCount: 0,
+      learningMissing: [{ kind: 'summary' }],
+      captureMissing: [
+        { kind: 'stop-attribution', reason: SECOND_TEST_ENTERED },
+        { kind: 'stop-state', stop: 1 },
+        { kind: 'execution' },
+      ],
+    },
+  )
+})
+
+// Value: protects=/gstack-ship pass 3 interrupted-history-asks-withdrawn-stop for a history still recording (specialist-batched#4): the summary of a Bun history this window still records, whose stop journaled the run's withdrawal, asks no explanation step for that stop and names the stop attribution with the run's sentence, so the history resource asks the chat for nothing its save refuses while the run goes on; fails_when=the recording's summary reads the withdrawal only from a seal, so it asks for the stop step until the seal lands; why_new=pass 2 applied the journaled withdrawal to the recording's citations only; seam=none; no_claim=an interrupted history (the test above)
+test('a Bun history still recording whose stop journaled the run’s withdrawal asks no step for it and names the stop attribution', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const header = bunTestHistoryHeader(WORKSPACE_KEY)
+  const writer = await store.start(header)
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 100,
+    channel: 'stdout',
+    text: 'bun test v1.4.5\n',
+  })
+  await writer.appendStop(
+    stopWithdrawnAfterSecondTest(header.configuration.source),
+  )
+
+  // Act
+  const summary = await store.summarize(header.studyId)
+
+  // Assert
+  assert.deepEqual(
+    {
+      status: summary?.status,
+      learningMissing: summary?.learningMissing,
+      captureMissing: summary?.captureMissing,
+    },
+    {
+      status: 'recording',
+      learningMissing: [{ kind: 'summary' }],
+      captureMissing: [
+        { kind: 'stop-attribution', reason: SECOND_TEST_ENTERED },
+        { kind: 'stop-state', stop: 1 },
+      ],
+    },
+  )
+})
+
+// Value: protects=/gstack-ship pass 3 outside-withdrawal-lost-on-recovery and report-refusal-only-in-memory on the read side: a Bun history whose run journaled its withdrawal in a stops-unattributed entry after a stop that carries none (here the refusal of Bun's report, read at the test's end), and whose window ended before the seal, refuses a step that cites that earlier stop as INVALID_REFERENCE naming the sentence, asks no step for it and names the stop attribution beside the missing execution; fails_when=the store reads a withdrawal only from a stop that carries it, so the recovered history keeps the stop citable and asks for it; why_new=the entry is new in pass 3; seam=none (the writer's abandon stands in for the window's end); no_claim=when the owned run journals the entry (ownedNodeTestRunBun tests)
+test('an interrupted Bun history whose run journaled its withdrawal after a stop refuses that stop and asks no step for it', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const header = bunTestHistoryHeader(WORKSPACE_KEY)
+  const writer = await new NodeTestHistoryStore(directory, WORKSPACE_KEY).start(
+    header,
+  )
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 100,
+    channel: 'stdout',
+    text: 'bun test v1.4.5\n',
+  })
+  await writer.appendStop({
+    ...stopWithdrawnAfterSecondTest(header.configuration.source),
+    unattributed: undefined,
+  })
+  await writer.appendStopsUnattributed(TWO_TESTS_MATCHED, 300)
+  await writer.abandon()
+
+  // Act
+  const restartedWindow = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const refusal = await restartedWindow
+    .saveLearningMaterial(
+      header.studyId,
+      0,
+      materialCiting({
+        type: 'stop',
+        sequence: 2,
+        sourceHash: header.configuration.source.hash,
+      }),
+    )
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+  const summary = await restartedWindow.summarize(header.studyId)
+
+  // Assert
+  assert.deepEqual(codeAndMessage(refusal), {
+    code: 'INVALID_REFERENCE',
+    message:
+      'codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/redirect.ts:2 of a run whose test report could not confirm that exactly the cited test ran (The title pattern matched 2 tests in test/core/redirect.test.ts: ["Redirect","handles redirect with explicit status"], ["Redirect handles","redirect with explicit status"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.',
+  })
+  assert.deepEqual(
+    {
+      status: summary?.status,
+      stopCount: summary?.stopCount,
+      learningMissing: summary?.learningMissing,
+      captureMissing: summary?.captureMissing,
+    },
+    {
+      status: 'interrupted',
+      stopCount: 1,
+      learningMissing: [{ kind: 'summary' }],
+      captureMissing: [
+        { kind: 'stop-attribution', reason: TWO_TESTS_MATCHED },
+        { kind: 'stop-state', stop: 1 },
+        { kind: 'execution' },
+      ],
+    },
+  )
+})
+
+// Value: protects=the replay surfaces stay as they were for the storage-only entry: the test replay of a Bun history whose journal holds a stops-unattributed entry shows its output, its stop and its result, never that entry, and the agent's events list leaves it out, as a server history's storage-only entries are, so no learner moment, Play step or cited event is a withdrawal; fails_when=the entry reaches the replay, where the Study pane would word it as a second result row and Play would stop on it, or the events list offers a sequence no step may cite; why_new=the entry is new in pass 3; seam=none; no_claim=the Study pane's drawing (the host strips the entry before the pane sees it: replayOpening)
+test('the test replay and the events list of a Bun history leave out its journaled withdrawal of the stops', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const header = bunTestHistoryHeader(WORKSPACE_KEY)
+  const writer = await store.start(header)
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 100,
+    channel: 'stdout',
+    text: 'bun test v1.4.5\n',
+  })
+  await writer.appendStop({
+    ...stopWithdrawnAfterSecondTest(header.configuration.source),
+    unattributed: undefined,
+  })
+  await writer.appendStopsUnattributed(TWO_TESTS_MATCHED, 300)
+  await writer.appendResult(
+    {
+      exitCode: 1,
+      signal: null,
+      output: '1 pass\n1 fail\nRan 2 tests across 1 file.\n',
+    },
+    300,
+  )
+  writer.markStopsUnattributed(TWO_TESTS_MATCHED)
+  await writer.finish('partial', TWO_TESTS_MATCHED)
+  const history = await store.read(header.studyId)
+
+  // Act
+  const replay = testReplayHistoryOf(history)
+  const events = readTestEventsPage(
+    `codebook://node-history/${header.studyId}`,
+    history.entries,
+    undefined,
+  )
+
+  // Assert
+  assert.deepEqual(
+    history.entries.map((entry) => [entry.sequence, entry.type]),
+    [
+      [1, 'output'],
+      [2, 'stop'],
+      [3, 'stops-unattributed'],
+      [4, 'result'],
+    ],
+  )
+  assert.deepEqual(
+    replay.entries.map((entry) => [entry.sequence, entry.type]),
+    [
+      [1, 'output'],
+      [2, 'stop'],
+      [4, 'result'],
+    ],
+  )
+  assert.ok('text' in events, 'the events list answers text')
+  const listed: unknown[] = JSON.parse(JSON.parse(events.text).content)
+  assert.deepEqual(
+    listed.map((event) => [
+      Reflect.get(Object(event), 'sequence'),
+      Reflect.get(Object(event), 'type'),
+    ]),
+    [
+      [1, 'output'],
+      [2, 'stop'],
+      [4, 'result'],
+    ],
+  )
+})
+
+// Value: protects=the README's rule that a confirming report ends a second test's withdrawal, for the journal's own entry: a Bun history whose run journaled a second test's withdrawal in a stops-unattributed entry and then sealed complete (its report confirmed exactly the cited test, run again through its retry option) reads its stop as citable, since the seal decides alone; fails_when=the journal's entry outlives a seal that carries no mark, so a retried test's complete replay can never be explained by its stop; why_new=the entry is new in pass 3; seam=none; no_claim=that the owned run clears the in-memory withdrawal at a confirming report (ownedNodeTestRunBun tests)
+test('a Bun history sealed complete after its run journaled a second test’s withdrawal entry keeps its stop citable', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const header = bunTestHistoryHeader(WORKSPACE_KEY)
+  const writer = await store.start(header)
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 100,
+    channel: 'stdout',
+    text: 'bun test v1.4.5\n',
+  })
+  await writer.appendStopsUnattributed(SECOND_TEST_ENTERED, 150)
+  await writer.appendStop(
+    stopWithdrawnAfterSecondTest(header.configuration.source),
+  )
+  await writer.appendResult(
+    {
+      exitCode: 0,
+      signal: null,
+      output: '1 pass\n0 fail\nRan 1 test across 1 file.\n',
+    },
+    400,
+  )
+  await writer.finish('complete')
+
+  // Act
+  const saved = await store.saveLearningMaterial(
+    header.studyId,
+    0,
+    materialCiting({
+      type: 'stop',
+      sequence: 3,
+      sourceHash: header.configuration.source.hash,
+    }),
+  )
+  const summary = await store.summarize(header.studyId)
+
+  // Assert
+  assert.equal(saved.revision, 1)
+  assert.deepEqual(summary?.captureMissing, [{ kind: 'stop-state', stop: 1 }])
+})
+
+// Value: protects=Codebook 0.2.151 and older still read every Vitest journal: only a Bun test history (header 3, which they skip) takes a stops-unattributed entry, and a refused one leaves the Vitest timeline whole; fails_when=a Vitest journal gains the entry, which an older Codebook's strict entry schema refuses, so the whole history becomes unreadable there; why_new=the entry is new in pass 3; seam=none; no_claim=that the owned run journals nothing for a Vitest run (its guard: journalStopsUnattributed)
+test('a Vitest history refuses a journaled withdrawal of its stops and keeps accepting its evidence', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const writer = await new NodeTestHistoryStore(directory, WORKSPACE_KEY).start(
+    nodeTestHistoryHeader(WORKSPACE_KEY),
+  )
+
+  // Act
+  const refusal = await writer
+    .appendStopsUnattributed(TWO_TESTS_MATCHED, 10)
+    .then(
+      () => 'journaled',
+      (error: unknown) => (error instanceof Error ? error.message : error),
+    )
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 20,
+    channel: 'stdout',
+    text: 'RUN v5\n',
+  })
+
+  // Assert
+  assert.equal(
+    refusal,
+    'Only a Bun test history (header 3) attributes its stops to no test.',
+  )
+  assert.equal(writer.appendFailure, undefined)
+  assert.equal(writer.entryCount, 1)
 })
 
 // Value: protects=the README's rule that a second test's withdrawal ends when Bun's report confirms the cited test: a Bun history whose run journaled its stop as attributed to no test after Bun entered a second test, and then sealed complete (the report confirmed exactly the cited test, run again through its retry option), reads its stop as citable once sealed, since the seal then decides: a step that cites it saves, and the learning-material read names no withdrawn citation; fails_when=the journal's withdrawal outlives a seal that carries none, so a retried test's complete replay can never be explained by its stop, or the material read refuses the step it just saved; why_new=a guard of the rule the journaled withdrawal relies on (green before it, since pass 1 journaled none), not a red test; seam=none; no_claim=that the owned run clears the withdrawal at a confirming report (ownedNodeTestRunBun tests)

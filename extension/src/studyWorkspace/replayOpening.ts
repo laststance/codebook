@@ -80,6 +80,7 @@ import { sanitizeCause } from '../utils/sanitizeCause'
 import { sanitizedStack } from '../utils/sanitizedStack'
 import { selectStudy } from '../utils/selectStudy'
 import { showPlainNotice } from '../utils/showPlainNotice'
+import { testReplayHistoryOf } from '../utils/testReplayHistoryOf'
 import { untilAborted } from '../utils/untilAborted'
 import { withoutErrorName } from '../utils/withoutErrorName'
 
@@ -983,7 +984,8 @@ export class ReplayOpening {
         revision,
       )
     const store = this.host.nodeHistoryStore!
-    const history = await store.read(studyId)
+    // The replay shows the run's moments only, never a storage-only entry of its journal.
+    const history = testReplayHistoryOf(await store.read(studyId))
     if (this.historyOpenSuperseded(request, revision)) return undefined
     const sidecars = await this.readOpeningSidecars(
       store,

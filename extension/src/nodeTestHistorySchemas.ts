@@ -125,6 +125,12 @@ export const nodeTestHistoryEntrySchema = z.discriminatedUnion('type', [
     // Only a Bun test history (header 3) holds it: Bun's report showed the cited test failed although Bun exited with code 0, so the result reads failed beside that exit code.
     reportStatus: z.literal('failed').optional(),
   }),
+  // Only a Bun test history (header 3) holds it, a storage-only entry that no learning step cites and no test replay shows: here the run withdrew its stops' attribution to the cited test (a test window it could not read, a second test Bun entered, or Bun's report that refused the cited test), journaled as soon as the run saw it, so no stop of the history is citable while it has no seal; once sealed, the seal's unattributedStops decides.
+  z.strictObject({
+    type: z.literal('stops-unattributed'),
+    ...base,
+    reason: z.string().min(1).max(1_024),
+  }),
 ])
 
 export const nodeTestHistorySealSchema = z.strictObject({

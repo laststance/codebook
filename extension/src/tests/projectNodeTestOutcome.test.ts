@@ -96,8 +96,19 @@ const ROWS: {
   },
   {
     name: 'completed with exit 0, no signal, no error; not yet stopped',
-    holds: (input) => input.history === 'recording' && ranAndPassed(input),
+    holds: (input) =>
+      input.history === 'recording' &&
+      ranAndPassed(input) &&
+      !input.stopsUnattributed,
     outcome: expected('demonstrated', 'recording', 'pending', false),
+  },
+  {
+    name: 'the same, while the run attributes its stops to no test',
+    holds: (input) =>
+      input.history === 'recording' &&
+      ranAndPassed(input) &&
+      input.stopsUnattributed,
+    outcome: expected('partial', 'recording', 'pending', false),
   },
   {
     name: 'the same, stopped and sealed',
@@ -121,8 +132,18 @@ const ROWS: {
     holds: (input) =>
       input.history === 'partial' &&
       input.entryCount > 0 &&
-      ranAndPassed(input),
+      ranAndPassed(input) &&
+      !input.stopsUnattributed,
     outcome: expected('demonstrated', 'partial', 'partial', true),
+  },
+  {
+    name: 'a passing run whose history sealed partial with its stops attributed to no test',
+    holds: (input) =>
+      input.history === 'partial' &&
+      input.entryCount > 0 &&
+      ranAndPassed(input) &&
+      input.stopsUnattributed,
+    outcome: expected('partial', 'partial', 'partial', true),
   },
   {
     name: 'an error, a non-zero exit or a signal; not yet stopped',
@@ -147,8 +168,19 @@ const ROWS: {
   },
   {
     name: 'the seal failed after a passed test',
-    holds: (input) => input.history === 'failed' && ranAndPassed(input),
+    holds: (input) =>
+      input.history === 'failed' &&
+      ranAndPassed(input) &&
+      !input.stopsUnattributed,
     outcome: expected('demonstrated', 'failed', 'partial', false),
+  },
+  {
+    name: 'the seal failed after a passed test whose stops are attributed to no test',
+    holds: (input) =>
+      input.history === 'failed' &&
+      ranAndPassed(input) &&
+      input.stopsUnattributed,
+    outcome: expected('partial', 'failed', 'partial', false),
   },
   {
     name: 'the seal failed after a stop before the result',
@@ -165,7 +197,7 @@ const ROWS: {
   },
 ]
 
-/** Every combination of the outcome function's inputs: 5 history states × 2 entry counts × 2 completion facts × 5 results × 2 error facts × 2 stop facts. */
+/** Every combination of the outcome function's inputs: 5 history states × 2 entry counts × 2 completion facts × 5 results × 2 error facts × 2 stop facts × 2 attribution facts. */
 function everyCombination(): NodeTestOutcomeInput[] {
   const combinations: NodeTestOutcomeInput[] = []
   for (const history of HISTORIES)
@@ -174,18 +206,20 @@ function everyCombination(): NodeTestOutcomeInput[] {
         for (const result of RESULTS)
           for (const hasError of [false, true])
             for (const stopped of [false, true])
-              combinations.push({
-                history,
-                entryCount,
-                completed,
-                result,
-                hasError,
-                stopped,
-              })
+              for (const stopsUnattributed of [false, true])
+                combinations.push({
+                  history,
+                  entryCount,
+                  completed,
+                  result,
+                  hasError,
+                  stopped,
+                  stopsUnattributed,
+                })
   return combinations
 }
 
-// Value: protects=every row of Design 1's outcome table for a test run, and that each input combination lands on exactly one row, including a result with neither an exit code nor a signal, which says nothing about the test; fails_when=a row reads other outcomes than the table, two rows overlap, a combination falls between rows, or a result without an exit code and a signal reads as a failure; why_new=the run's outcomes were a three-way branch that stopped at partial (the service's three-way outcome branch); seam=none; no_claim=how the service derives the facts from its record (service tests)
+// Value: protects=every row of Design 1's outcome table for a test run, and that each input combination lands on exactly one row, including a result with neither an exit code nor a signal, which says nothing about the test, and a passing Bun run whose stops are attributed to no test (partial in finalOutcome, /gstack-ship pass 3); fails_when=a row reads other outcomes than the table, two rows overlap, a combination falls between rows, or a result without an exit code and a signal reads as a failure; why_new=the run's outcomes were a three-way branch that stopped at partial (the service's three-way outcome branch), and pass 3 added the attribution fact, so the table counts 800 combinations; seam=none; no_claim=how the service derives the facts from its record (service tests)
 test('every combination of a test run’s facts lands on exactly one row of the outcome table, with that row’s outcomes', () => {
   // Arrange
   const combinations = everyCombination()
@@ -203,7 +237,27 @@ test('every combination of a test run’s facts lands on exactly one row of the 
     )
     assert.deepEqual(outcome, matching[0]!.outcome, matching[0]!.name)
   }
-  assert.equal(combinations.length, 400)
+  assert.equal(combinations.length, 800)
+})
+
+// Value: protects=/gstack-ship pass 3 demonstrated-despite-withdrawal over the whole input space: no combination in which a run attributes its stops to no test reads demonstrated in finalOutcome, apart from a history sealed complete, which never withdraws them (its writer refuses that seal); fails_when=the outcome reads only the completion, the exit and the run's error, so a passing test whose stops no test owns reads demonstrated before its seal, after a partial seal or after a failed one; why_new=the attribution fact is new in pass 3; seam=none; no_claim=how the service reads the fact from its run (nodeTestBunReportRefusal tests)
+test('a run whose stops are attributed to no test never reads demonstrated in finalOutcome unless its history sealed complete', () => {
+  // Arrange
+  const withdrawn = everyCombination().filter(
+    (input) => input.stopsUnattributed,
+  )
+
+  // Act
+  const demonstrated = withdrawn.filter(
+    (input) => projectNodeTestOutcome(input).finalOutcome === 'demonstrated',
+  )
+
+  // Assert
+  assert.equal(withdrawn.length, 400)
+  assert.deepEqual(
+    [...new Set(demonstrated.map((input) => input.history))],
+    ['complete'],
+  )
 })
 
 // Value: protects=that saved learning of a test run is claimed only for a passing test whose history sealed complete; fails_when=any other combination reads demonstrated in studyOutcome or recordedStudyOutcome; why_new=AC2's guard over the whole input space; seam=none; no_claim=the run resource's other fields

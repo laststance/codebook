@@ -4203,6 +4203,7 @@ export class StudyService {
             result: record.nodeResult,
             hasError: Boolean(record.error),
             stopped: record.stopped,
+            stopsUnattributed: this.nodeStopsUnattributed(record),
           })
         : undefined
     const participantView = (name: 'server' | 'browser') => {
@@ -5347,6 +5348,9 @@ export class StudyService {
               detail && typeof detail === 'object'
                 ? (detail as Record<string, unknown>)
                 : {}
+            // A Bun run's withdrawal of its stops goes into the history's journal at once, as a storage-only entry the run's events do not list (/gstack-ship pass 3).
+            if (type === 'node-test.stops-unattributed')
+              return this.journalNodeStopsUnattributed(record, input)
             let historyWrite: Promise<void> | undefined
             if (type === 'node-test.output' && record.nodeHistoryWriter) {
               const output: NodeTestOutputEvent = {
@@ -6138,6 +6142,42 @@ export class StudyService {
       writer.stopsUnattributed &&
       material?.content.steps.some((step) => step.reference?.type === 'stop')
     return citesUnattributedStop ? undefined : material
+  }
+
+  /**
+   * Writes a Bun test run's withdrawal of its stops' attribution into its history's journal as soon as the run saw it (a test window it could not read, a second test Bun entered, or Bun's report that refused the cited test), sanitized as the seal's mark is ({@link StudyService.markUnattributedStops}), so a save or a read before the seal, and a history interrupted before it, refuse every stop of the run (Cycle 0156 /gstack-ship pass 3).
+   * Called by the journal callback a test run's runtime gets, for its `node-test.stops-unattributed` event ({@link OwnedNodeTestRun}).
+   * @param record - The test run.
+   * @param detail - The event's detail: the run's sentence and the time it saw it.
+   * @returns The journal write, which settles once the entry is durable; `undefined` for a run without a history, or a detail without a sentence, which journals nothing.
+   * @example await this.journalNodeStopsUnattributed(record, { reason: 'Bun had entered 2 tests of src/theme.test.ts when declared stop 2 paused (…)', elapsedMs: 812 })
+   */
+  private journalNodeStopsUnattributed(
+    record: StudyRecord,
+    detail: Record<string, unknown>,
+  ): Promise<void> | undefined {
+    const writer = record.nodeHistoryWriter
+    // An empty sentence is no entry the journal accepts, and a refused entry would end its timeline.
+    if (!writer || typeof detail.reason !== 'string' || detail.reason === '')
+      return undefined
+    return writer.appendStopsUnattributed(
+      this.sanitizedCause(detail.reason),
+      Number(detail.elapsedMs),
+    )
+  }
+
+  /**
+   * Says whether a Bun test run attributes its stops to no test now: its report refused the cited test, or the run withdrew them at run time and no report ended that ({@link NodeTestRuntime.reportRefusal}), the sentence its seal marks the stops with ({@link StudyService.markUnattributedStops}).
+   * Read by {@link StudyService.state} for {@link projectNodeTestOutcome}, so a passing test whose stops no test owns never reads demonstrated (Cycle 0156 /gstack-ship pass 3).
+   * @param record - The test run.
+   * @returns `true` for such a Bun run; `false` for any other, also every Vitest run, whose report's refusals fail the run.
+   * @example this.nodeStopsUnattributed(record) // => true for a passing Bun run whose stop paused with its test window unread
+   */
+  private nodeStopsUnattributed(record: StudyRecord): boolean {
+    return (
+      record.nodePrepared?.configuration.adapter === 'bun-test' &&
+      record.nodeRun?.reportRefusal !== undefined
+    )
   }
 
   /**
