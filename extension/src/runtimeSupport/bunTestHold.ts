@@ -3,16 +3,16 @@
 /** The environment variable an `adapter: "bun-test"` launch names its hold token in. The bootstrap reads it once and removes it from `process.env`, so the test's code and a child started through `node:child_process` no longer see it; `Bun.spawn` or `Bun.spawnSync` without `env`, and a global `Worker`, still do, since Bun hands them the environment it started with (Bun 1.4.5). */
 export const BUN_TEST_HOLD_TOKEN_VARIABLE = 'CODEBOOK_BUN_TEST_HOLD'
 
-/** What the bootstrap keeps of the cited test's window: whether a test runs now (from the preload's `beforeEach` to its `afterEach`), and how many tests Bun entered so far. */
+/** What the bootstrap keeps of the cited test's window: whether a test runs now (from the preload's `beforeEach` to its `afterEach`), and how many tests Bun entered so far, a count its `afterAll` also writes into the file the run's release named once the tests ended. */
 export type BunTestWindow = {
   insideTest: boolean
   testsEntered: number
 }
 
-/** What the bootstrap keeps one run's hold as: whether the test reached it, the release the debugger calls, and the cited test's window, absent when Bun refused the hooks that keep it. */
+/** What the bootstrap keeps one run's hold as: whether the test reached it, the release the debugger calls (with the file the bootstrap writes how many tests Bun entered into once the tests ended), and the cited test's window, absent when Bun refused the hooks that keep it. */
 export type BunTestHold = {
   reached: boolean
-  release: () => void
+  release: (entriesFile?: string) => void
   testWindow?: BunTestWindow
 }
 
@@ -41,14 +41,19 @@ export function bunTestHoldReachedExpression(token: string): string {
 }
 
 /**
- * The expression a run evaluates in the test process to release its Bun test's hold, once the first declared stop is armed.
- * Called by the node-test run after the first stop verified.
+ * The expression a run evaluates in the test process to release its Bun test's hold, once the first declared stop is armed; it names the file the bootstrap writes how many tests Bun entered into once the tests ended, which tells the run whether Bun ran the cited test again after a stop (its `retry` or `repeats` option), since Bun's report shows only the last attempt.
+ * Called by the node-test run after the first stop verified, and by the real-Bun tests.
  * @param token - The run's hold token.
+ * @param entriesFile - The file for that count, in the run's private report folder; without it the bootstrap writes no count.
  * @returns An expression that releases the hold and evaluates to `true`, or to `false` when the process holds no such hold.
- * @example bunTestHoldReleaseExpression('0f3c…') // => '(() => { const hold = globalThis["__codebookBunTestHold_0f3c…"]; … })()'
+ * @example bunTestHoldReleaseExpression('0f3c…', '/tmp/codebook-bun-test-report-x/tests-entered') // => '(() => { const hold = globalThis["__codebookBunTestHold_0f3c…"]; … hold.release("/tmp/codebook-bun-test-report-x/tests-entered"); return true })()'
  */
-export function bunTestHoldReleaseExpression(token: string): string {
-  return `(() => { const hold = globalThis[${JSON.stringify(bunTestHoldGlobalName(token))}]; if (hold === undefined) return false; hold.release(); return true })()`
+export function bunTestHoldReleaseExpression(
+  token: string,
+  entriesFile?: string,
+): string {
+  const namedFile = entriesFile === undefined ? '' : JSON.stringify(entriesFile)
+  return `(() => { const hold = globalThis[${JSON.stringify(bunTestHoldGlobalName(token))}]; if (hold === undefined) return false; hold.release(${namedFile}); return true })()`
 }
 
 /**

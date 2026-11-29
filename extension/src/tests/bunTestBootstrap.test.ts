@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -77,6 +77,24 @@ const WORKER_TEXT = [
   "import { url } from 'node:inspector'",
   '',
   "postMessage({ reply: 'worker-reply', inspector: url() ? 'open' : 'none' })",
+  '',
+].join('\n')
+
+/** The fixture test file: one test that fails in its first attempt and passes in its second, which its `retry` option runs; an `afterAll` hook of the file runs after both. */
+const RETRIED_TEST_TEXT = [
+  "import { afterAll, expect, test } from 'bun:test'",
+  '',
+  'let attempts = 0',
+  'afterAll(() => console.log(`file afterAll after ${attempts} attempts`))',
+  '',
+  'test(',
+  "  'passes in its second attempt',",
+  '  () => {',
+  '    attempts += 1',
+  '    expect(attempts).toBe(2)',
+  '  },',
+  '  { retry: 1 },',
+  ')',
   '',
 ].join('\n')
 
@@ -260,5 +278,103 @@ test(
       helperSees: { token: 'no hold token', inspector: 'none' },
       workerReply: { reply: 'worker-reply', inspector: 'none' },
     })
+  },
+)
+
+// Value: protects=p3/adversarial-native#1 at its source: under a real `bun test` the test bootstrap counts every attempt of the cited test that its `retry` option runs, and its afterAll, which Bun runs after the test file's own afterAll, writes that count into the file the run's release named, while Bun's report shows one passing test case; fails_when=the bootstrap writes no count (the run then cannot tell a retried test's stops from its last attempt's), writes it before the last attempt or the file's afterAll ran, or counts the attempts as one; why_new=the bootstrap kept the count only for reads at pauses; seam=none; no_claim=what the run does with the count (the run's harness tests), and `repeats` (the Cycle 0156 probe: each repetition enters the test once more, Bun 1.4.5)
+test(
+  'a bun:test test that its retry option runs again leaves its attempt count in the file the release named once its hooks ended',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-bun-test-retried-')),
+    )
+    t.after(() => removeTestFolder(root))
+    await mkdir(join(root, 'test'))
+    await writeFile(
+      join(root, 'package.json'),
+      '{ "name": "bun-retried-fixture", "private": true }\n',
+    )
+    await writeFile(join(root, 'test', 'retried.test.ts'), RETRIED_TEST_TEXT)
+    const configuration: NodeTestConfiguration = {
+      version: 1,
+      adapter: 'bun-test',
+      book: {
+        bookId: 'retried',
+        revision: 1,
+        nodeId: 'retried',
+        anchorIndex: 0,
+      },
+      testFile: 'test/retried.test.ts',
+      testHash: sha256(RETRIED_TEST_TEXT),
+      testTitles: ['passes in its second attempt'],
+      source: {
+        path: 'test/retried.test.ts',
+        hash: sha256(RETRIED_TEST_TEXT),
+        line: 9,
+        column: 5,
+      },
+      inspections: [{ path: 'attempts', mode: 'value', required: true }],
+    }
+    const plan = await planBunTestExecution({
+      root,
+      testFile: join(root, configuration.testFile),
+    })
+    const launch = await prepareBunTestLaunch(root, configuration, plan)
+    const entriesFile = join(launch.report.directory, 'tests-entered')
+    const owned = await launchNodeTest(
+      launch,
+      process.execPath,
+      () => undefined,
+    )
+    let inspector: Cdp | undefined
+    t.after(async () => {
+      inspector?.close()
+      await owned.close().catch(() => undefined)
+      await removeTestFolder(launch.report.directory)
+    })
+
+    // Act
+    const endpoint = await owned.inspectorEndpoint(
+      AbortSignal.timeout(BUN_STEP_TIMEOUT_MS),
+    )
+    const connected = await Cdp.connect(endpoint, () => undefined)
+    inspector = connected
+    await connected.request('Runtime.runIfWaitingForDebugger', undefined)
+    await waitUntil(
+      async () =>
+        (await evaluate(
+          connected,
+          bunTestHoldReachedExpression(launch.holdToken),
+        )) === true,
+      'the Bun test hold',
+      BUN_STEP_TIMEOUT_MS,
+    )
+    await evaluate(
+      connected,
+      bunTestHoldReleaseExpression(launch.holdToken, entriesFile),
+    )
+    const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
+    const verdict = await verifyBunTestResult({
+      reportFile: launch.report.file,
+      workingFolder: launch.workingFolder,
+      testFile: launch.testFile,
+      citedFile: configuration.testFile,
+      testTitles: launch.testTitles,
+      output: result.output,
+    })
+    const written = await readFile(entriesFile, 'utf8').catch(
+      () => 'no count written',
+    )
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal },
+      { exitCode: 0, signal: null },
+    )
+    assert.equal(verdict, 'passed')
+    assert.match(result.output, /file afterAll after 2 attempts/)
+    assert.equal(written, '2')
   },
 )

@@ -165,6 +165,10 @@ type BunRunSteps = {
   outsidePauses?: number
   /** A continuation of the hook's pause lets the hook pause at the stop's place again ({@link BunRunSteps.outsidePauses}) only this long later, after the adapter announced that the test runs on (`continued`), as a real debugger reports the next pause; without it the hook pauses there again at once, and the run is not told that the test ran on. */
   outsidePauseAgainAfterMs?: number
+  /** Which attempt of the cited test each declared stop pauses in, as the test bootstrap's window counts the tests Bun entered: a test that failed after its first stop and that its `retry` option ran again pauses at the second stop in its second attempt; 1 for each stop unless named. */
+  attemptsOfStops?: number[]
+  /** How many tests Bun had entered when the test process ended, as the test bootstrap's `afterAll` writes it into the file the run's release named: more than at the last stop when the cited test's `retry` or `repeats` option ran it again after that stop; `unwritten` when the bootstrap wrote no count; without it, as many as the test's window last showed. */
+  testsEnteredAtEnd?: number | 'unwritten'
 }
 
 /**
@@ -311,6 +315,27 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   let testWindow = { insideTest: false, testsEntered: 0 }
   /** Each value the run's reads of the cited test's window were answered with, in order. */
   const windowReads: unknown[] = []
+  /** The file the run's release named for the count of the tests Bun entered, as the test bootstrap keeps it from its release on; none before the release, or when the release named none. */
+  let entriesFileNamedAtRelease: string | undefined
+  /** Whether the fake bootstrap's `afterAll` ran: it runs once, when the test process ended. */
+  let testsEnteredWritten = false
+  /** The fake bootstrap's `afterAll`, once the test process ended: it writes how many tests Bun had entered ({@link BunRunSteps.testsEnteredAtEnd}) into the file the release named, as the test bootstrap does, and writes nothing when no release named one. */
+  const writeTestsEnteredAtEnd = async (): Promise<void> => {
+    if (testsEnteredWritten || entriesFileNamedAtRelease === undefined) return
+    testsEnteredWritten = true
+    if (steps.testsEnteredAtEnd === 'unwritten') return
+    const answered: unknown =
+      typeof steps.windowAnswer === 'object' && steps.windowAnswer !== null
+        ? Reflect.get(steps.windowAnswer, 'testsEntered')
+        : undefined
+    const testsEntered =
+      steps.testsEnteredAtEnd ??
+      (typeof answered === 'number' ? answered : testWindow.testsEntered)
+    // A release removes the report folder, and the bootstrap's write then fails as the real one does: the run reads no count.
+    await writeFile(entriesFileNamedAtRelease, String(testsEntered)).catch(
+      () => undefined,
+    )
+  }
   /** The test pauses at a place: its stack shows it, and the adapter announces the pause with its reason (a breakpoint's unless named) and the hit ids it names. */
   const pauseAt = (
     frame: typeof pausedFrame,
@@ -338,7 +363,10 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   /** The test pauses at a declared stop in its body, at the owned breakpoint, which names its id unless js-debug drops it. */
   const pauseAtStop = (index: number): void => {
     pausedAtStop = index
-    testWindow = { insideTest: true, testsEntered: 1 }
+    testWindow = {
+      insideTest: true,
+      testsEntered: steps.attemptsOfStops?.[index] ?? 1,
+    }
     pauseAt(
       stopFrame(index),
       steps.pauseWithoutIds ? undefined : [OWNED_BREAKPOINT_ID],
@@ -681,8 +709,12 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   }
   /** Answers one `Runtime.evaluate` of the run as the test bootstrap's hold does. */
   const evaluateInTest = (expression: string): unknown => {
-    if (expression.includes('.release()')) {
+    if (expression.includes('.release(')) {
       calls.push('release')
+      // The bootstrap keeps the file the release names, where its afterAll writes the count of the tests Bun entered.
+      const named = /\.release\(("(?:[^"\\]|\\.)*")\)/.exec(expression)?.[1]
+      entriesFileNamedAtRelease =
+        named === undefined ? undefined : String(JSON.parse(named))
       queueMicrotask(runAfterRelease)
       return true
     }
@@ -725,7 +757,7 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       folderReads.push(folderAtHold)
       return { result: { type: 'string', value: folderAtHold } }
     }
-    const isRelease = expression.includes('.release()')
+    const isRelease = expression.includes('.release(')
     // A test process whose reads of the hold get no answer while it runs.
     if (steps.holdReadsUnanswered && !isRelease) return new Promise(() => {})
     const value = evaluateInTest(expression)
@@ -1038,10 +1070,14 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
             elapsedMs: () => 10,
             output: () => 'Ran 1 test across 1 file.',
             async result() {
+              // The bootstrap's afterAll wrote its count before the process ended.
+              await writeTestsEnteredAtEnd()
               return { exitCode, signal: null, output: ' 1 pass\n' }
             },
             async waitForExit() {
-              return exitCode === null ? undefined : { exitCode, signal: null }
+              if (exitCode === null) return undefined
+              await writeTestsEnteredAtEnd()
+              return { exitCode, signal: null }
             },
             async close(): Promise<void> {
               calls.push('close')
@@ -3141,6 +3177,77 @@ test('a Bun run that entered its cited test twice keeps its stops once Bun’s r
     "Bun had entered 2 tests of packages/app/test/slug.test.ts when declared stop 1 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.",
   )
   assert.equal(harness.run.reportRefusal, undefined)
+})
+
+// Value: protects=p3/adversarial-native#1: a Bun test that its retry option ran again after its only stop paused (the test failed after the stop, by its own short timeout too, and the second attempt passed) keeps its stops attributed to no test once Bun's report confirms the cited test passed, so its history cannot seal complete with the first attempt's values beside the last attempt's pass; fails_when=the run accepts the confirming report alone, so the replay shows attempt 1's values followed by "Test passed · exit code 0" from attempt 2; why_new=the run read the test window only at pauses and never learned how many times Bun ran the cited test; seam=none; no_claim=the seal's status and reason (the service seals a passing Bun run's reportRefusal as partial, as for an unread window: nodeTestBunReportRefusal tests), and that the real bootstrap writes the count (bunTestBootstrap tests)
+test('a Bun test that its retry ran again after its stop keeps its stops attributed to no test once Bun’s report confirms it passed', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    reportStatus: 'passed',
+    testsEnteredAtEnd: 2,
+  })
+  await harness.run.prepare()
+
+  // Act
+  const result = await harness.run.complete()
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(describeNodeTestResult(result), 'Test passed · exit code 0')
+  assert.equal(
+    harness.run.reportRefusal,
+    "Bun ran the cited test of packages/app/test/slug.test.ts 2 times (its retry or repeats option ran it again), and declared stop 1 paused in attempt 1, while Bun's report shows only the last attempt's result, so no stop of the run can be attributed to the cited test; Codebook requires every stop to pause in the attempt whose result Bun's report shows.",
+  )
+})
+
+// Value: protects=p3/adversarial-native#1 with several stops: a Bun test whose first stop paused in its first attempt and whose second stop paused in the attempt its retry option ran next keeps the second test's withdrawal past Bun's confirming report, now as a withdrawal the report cannot clear, so stops from two attempts are never joined into one execution; fails_when=the confirming report clears the withdrawal of the stop paused after Bun entered the test a second time, so the history seals complete with stop 1 from attempt 1 and stop 2 from attempt 2; why_new=the confirming report cleared every second-test withdrawal; seam=none; no_claim=how a real Bun retries (the probe: one test case, its last attempt's result, Bun 1.4.5)
+test('a Bun test whose two stops paused in different attempts keeps its stops attributed to no test once Bun’s report confirms it passed', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    declaresSecondStop: true,
+    attemptsOfStops: [1, 2],
+    reportStatus: 'passed',
+  })
+  await harness.run.prepare()
+  await harness.run.advance()
+  const refusalAtSecondStop = harness.run.reportRefusal
+
+  // Act
+  await harness.run.complete()
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(
+    refusalAtSecondStop,
+    "Bun had entered 2 tests of packages/app/test/slug.test.ts when declared stop 2 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.",
+  )
+  assert.equal(
+    harness.run.reportRefusal,
+    "Bun ran the cited test of packages/app/test/slug.test.ts 2 times (its retry or repeats option ran it again), and declared stop 1 paused in attempt 1, while Bun's report shows only the last attempt's result, so no stop of the run can be attributed to the cited test; Codebook requires every stop to pause in the attempt whose result Bun's report shows.",
+  )
+})
+
+// Value: protects=p3/adversarial-native#1 fail-closed: a Bun run whose test bootstrap left no count of the tests Bun entered (its write failed, or Bun ended before its afterAll) keeps its stops attributed to no test once Bun's report confirms the cited test passed, since only that count tells whether Bun ran the test again after a stop; fails_when=a missing count is taken for a single attempt, so a retried test's stops seal complete; why_new=the run never read such a count before; seam=none; no_claim=when a real bootstrap fails to write it (its write is a synchronous write into the run's private folder)
+test('a Bun run whose count of the tests Bun entered cannot be read keeps its stops attributed to no test once Bun’s report confirms it passed', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    reportStatus: 'passed',
+    testsEnteredAtEnd: 'unwritten',
+  })
+  await harness.run.prepare()
+
+  // Act
+  await harness.run.complete()
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(
+    harness.run.reportRefusal,
+    "Codebook could not read how many times Bun ran the cited test of packages/app/test/slug.test.ts (its retry or repeats option can run it again after a declared stop paused, and Bun's report shows only the last attempt's result), so no stop of the run can be attributed to the cited test; Codebook requires every stop to pause in the attempt whose result Bun's report shows.",
+  )
 })
 
 // Value: protects=/gstack-ship pass 2 specialist-batched#4 (state-machines, untested cell): a pause at a declared stop outside the cited test's window after Bun had entered a second test (an afterAll hook of the file reached the line once both matched tests ran) is settled as its outside kind, resumed by Codebook and journaled as node-test.stop-outside-test with testsEntered 2, and the second test's withdrawal holds from that pause until Bun's report is read: while the early exit's report read is under way reportRefusal gives the second-test sentence, and the report that confirms the cited test then clears it, so the run ends with the outside-test reason; fails_when=a pause outside the window after a second test withdraws nothing (only a pause inside it would), is captured or held as the learner's, or its withdrawal outlives the confirming report; why_new=the tests counted 2 or more tests entered only beside insideTest true (a guard of a cell the reviewed head already settled so, not a red test); seam=none (the report read is held, as the run's other early-exit test holds it); no_claim=a second test's own pause inside its window (the tests above), and a journal entry for this withdrawal (an outside pause is captured as no stop, so only the run's memory and its seal hold it)
