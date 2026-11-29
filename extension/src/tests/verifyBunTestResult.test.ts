@@ -1858,6 +1858,93 @@ test('a report whose test cases show a skip or a failure that its suites do not 
   }
 })
 
+// Value: protects=a report whose test case holds both a <failure> (or JUnit's <error>) and a <skipped>, in either order, fails the run as unreadable, whether that test case is a sibling of the passing cited test or the cited test's own; fails_when=the reader counts such a test case among its suites' failures and among their skipped, so every count agrees, and leaves it out of the executed tests, so the cited test reads passed beside a test case that failed, or the run reads as a title pattern that matched no test; why_new=the count tests above give a test case an element its suites' counts lack or count one it lacks, never both outcomes in one test case, which every count then agrees with; seam=none; no_claim=a test case with two <failure> elements or a <failure> beside an <error>, which still reads as one failed test case, or Bun versions other than 1.4.4 and 1.4.5, none of whose 20 probe runs (filtered out, skip, todo with and without --todo, failing, retried, timed out, rerun each, bail, only, failing beforeEach and afterEach) wrote a test case with both
+test('a report whose test case holds both a failure and a skipped element fails the run as unreadable, never as the cited test passing beside it', async () => {
+  // Arrange
+  // The report of the sibling test that the title pattern filtered out, changed as the variant's name says, its root and suites counting the changed test case among the failures as well.
+  const filteredSibling = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="1" failures="0" skipped="1" time="0.016396">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="2" assertions="1" failures="0" skipped="1" time="0.000551" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="2" assertions="1" failures="0" skipped="1" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0.000012" file="test/invoice.test.ts" line="4" assertions="1" />
+      <testcase name="rounds cents to two places" classname="invoice totals" time="0" file="test/invoice.test.ts" line="7" assertions="0">
+        <skipped />
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`
+  const variants: {
+    name: string
+    report: string
+    output: string
+  }[] = [
+    {
+      name: 'the filtered-out sibling holds a failure before its skipped element',
+      report: filteredSibling
+        .replaceAll('failures="0"', 'failures="1"')
+        .replace(
+          '        <skipped />\n',
+          '        <failure type="AssertionError" message="expect(received).toBe(expected)" />\n        <skipped />\n',
+        ),
+      output: ' 1 pass\n 1 filtered out\n 0 fail\n',
+    },
+    {
+      name: "the filtered-out sibling holds JUnit's error after its skipped element",
+      report: filteredSibling
+        .replaceAll('failures="0"', 'failures="1"')
+        .replace(
+          '        <skipped />\n',
+          '        <skipped />\n        <error type="TypeError" message="Cannot read properties of undefined" />\n',
+        ),
+      output: ' 1 pass\n 1 filtered out\n 0 fail\n',
+    },
+    {
+      name: 'the cited test case holds a failure beside a skipped element',
+      report: filteredSibling
+        .replaceAll('failures="0"', 'failures="1"')
+        .replaceAll('skipped="1"', 'skipped="2"')
+        .replace(
+          'line="4" assertions="1" />',
+          'line="4" assertions="1">\n        <failure type="AssertionError" message="expect(received).toBe(expected)" />\n        <skipped />\n      </testcase>',
+        ),
+      output: ' 0 pass\n 1 filtered out\n 1 fail\n',
+    },
+  ]
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-bun-report-test-'))
+  try {
+    // Act
+    const outcomes: string[] = []
+    for (const [index, variant] of variants.entries()) {
+      const reportFile = join(directory, `bun-report-${index}.xml`)
+      await writeFile(reportFile, variant.report)
+      outcomes.push(
+        await verifyBunTestResult({
+          reportFile,
+          workingFolder,
+          testFile,
+          citedFile,
+          testTitles: ['invoice totals', 'adds tax to the subtotal'],
+          output: variant.output,
+        }).then(
+          (result) => `${variant.name}: confirmed ${result}`,
+          (error: unknown) =>
+            `${variant.name}: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      )
+    }
+
+    // Assert
+    assert.deepEqual(outcomes, [
+      'the filtered-out sibling holds a failure before its skipped element: Bun wrote an unreadable test report.',
+      "the filtered-out sibling holds JUnit's error after its skipped element: Bun wrote an unreadable test report.",
+      'the cited test case holds a failure beside a skipped element: Bun wrote an unreadable test report.',
+    ])
+  } finally {
+    await removeTestFolder(directory)
+  }
+})
+
 // Value: protects=a report whose root or file suite names no failures or no skipped count fails the run as unreadable, as one that names no tests count does, since Bun writes all three on the root and on every suite; fails_when=a missing failures or skipped count is read as nothing to compare, so a report that dropped a count with the element it counted confirms the cited test; why_new=the reader compared no failures or skipped count before, and no report the tests wrote lacked one (nor a tests count, the control here); seam=none; no_claim=a count written as something other than decimal digits, which the same check refuses
 test('a report whose root or a suite names no failures or skipped count fails the run as unreadable, as one without a tests count does', async () => {
   // Arrange

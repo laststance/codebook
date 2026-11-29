@@ -358,7 +358,7 @@ function listTitlePaths(tests: readonly ExecutedBunTest[]): string {
  * Reads the files and executed tests of Bun's JUnit report, in one pass over its tags with a stack of the open elements and no recursion; called by {@link verifyBunTestResult} once the report's bytes are read.
  * @param text - The report's text.
  * @returns Every file the report names and the tests it executed, with their title paths.
- * @throws When the text is not such a report: an element Bun does not write there ({@link JUNIT_CHILDREN}), text outside the elements that hold a reporter's payload ({@link JUNIT_TEXT_ELEMENTS}), a tag that does not end or closes out of order, a describe block or test case without a name, a file suite without a file, a suite or root whose `tests`, `failures` or `skipped` count is missing or is not the number of its test cases, of those that failed or of those skipped ({@link JUNIT_COUNTS}), a test that ran inside describe blocks nested deeper than {@link NODE_TEST_TITLE_PATH_LIMIT}, or a root element that does not close.
+ * @throws When the text is not such a report: an element Bun does not write there ({@link JUNIT_CHILDREN}), text outside the elements that hold a reporter's payload ({@link JUNIT_TEXT_ELEMENTS}), a tag that does not end or closes out of order, a describe block or test case without a name, a file suite without a file, a test case that holds both a `<failure>` (or `<error>`) and a `<skipped>` ({@link endTestCase}), a suite or root whose `tests`, `failures` or `skipped` count is missing or is not the number of its test cases, of those that failed or of those skipped ({@link JUNIT_COUNTS}), a test that ran inside describe blocks nested deeper than {@link NODE_TEST_TITLE_PATH_LIMIT}, or a root element that does not close.
  * @example
  * readBunTestReport('<testsuites tests="1" failures="0" skipped="0"><testsuite name="a.test.ts" file="a.test.ts" tests="1" failures="0" skipped="0"><testcase name="adds" /></testsuite></testsuites>') // => { files: Set { 'a.test.ts' }, executed: [{ titles: ['adds'], failed: false, isHookFailure: false }] }
  */
@@ -710,17 +710,21 @@ function endDescribe(reading: JunitReading): void {
 }
 
 /**
- * Ends a test case: counts it as failed or skipped for the open suites' counts ({@link endSuiteCount}), keeps one without `<skipped>` as executed and marks one that stands for a failed hook ({@link BUN_HOOK_CASE_NAME}); called by {@link closeJunitElement}.
+ * Ends a test case: refuses one that holds both a `<failure>` (or `<error>`) and a `<skipped>`, counts it as failed or skipped for the open suites' counts ({@link endSuiteCount}), keeps one without `<skipped>` as executed and marks one that stands for a failed hook ({@link BUN_HOOK_CASE_NAME}); called by {@link closeJunitElement}.
  * @param reading - The reading so far; changed in place.
  * @returns When the test case is ended.
- * @throws When the test ran inside describe blocks nested deeper than {@link NODE_TEST_TITLE_PATH_LIMIT}, whose titles were not kept, so it can be no test whose title path the run could confirm.
+ * @throws When the test case holds both a `<failure>` (or `<error>`) and a `<skipped>`, which Bun 1.4.4 and 1.4.5 never write in one test case, so its suites' counts cannot show which of the two it was; or when the test ran inside describe blocks nested deeper than {@link NODE_TEST_TITLE_PATH_LIMIT}, whose titles were not kept, so it can be no test whose title path the run could confirm.
  * @example
  * endTestCase(reading) // reading.executed gains the test case unless it held <skipped>; reading.casesRead.skipped grows by one if it did
+ * endTestCase(reading) // throws for a test case that held <failure> and <skipped>
  */
 function endTestCase(reading: JunitReading): void {
   const { testcase } = reading
   reading.testcase = undefined
   if (!testcase) return
+  // Refused before it is counted: counted among both its suites' failures and their skipped, every count would agree while it left the executed tests, so the cited test would stand alone beside a test case that failed.
+  if (testcase.failed && testcase.skipped)
+    throw new Error('A test case holds both a failure and a skipped element.')
   // Bun's failures and skipped count the test cases that hold a <failure> (or an <error>) and a <skipped>, filtered-out tests included.
   if (testcase.failed) reading.casesRead.failures += 1
   if (testcase.skipped) {
