@@ -88,9 +88,13 @@ export type NodeServerStopCapture = {
 
 /** What the run listens to. */
 export type NodeServerDebuggerHandlers = {
+  /**
+   * A stop of the bound session arrived and the debugger began to read it (its stack, then for a declared hit inside the request window its request context) before it reports it with {@link onPause}: the server is paused from here, so the run's running-time limits stop counting. A stop that runs on, is replaced by a newer stop of its thread or loses its session before it is reported ends with {@link onResume}. A debugger that reports its stops without reading them first omits it.
+   */
+  onArrival?(token: number): void
   /** A pause after the entry pause: a hit of an armed stop or any other pause. */
   onPause(pause: NodeServerDebuggerPause): void
-  /** The paused thread ran on, by Codebook's resume or by the learner's own Continue or step. */
+  /** The paused thread ran on, by Codebook's resume or by the learner's own Continue or step; also a stop announced by {@link onArrival} that ended before it was reported. */
   onResume(token: number): void
   /** The debug session ended while the run was live. */
   onEnd(reason: string): void

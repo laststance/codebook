@@ -439,7 +439,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   ): void {
     const earlierToken = threads.get(threadId)
     if (earlierToken === undefined) return
-    this.unreportedStops.delete(earlierToken)
+    this.dropUnreportedStop(earlierToken)
     this.wakeResumeAnswerWaiters()
     // A Bun run hands its earlier stops to the run at the release; one that was replaced is none of them.
     if (this.runtime === 'bun') {
@@ -454,6 +454,17 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       this.livePauses.delete(earlierToken)
     )
       this.handlers?.onResume(earlierToken)
+  }
+
+  /**
+   * Takes a stop the run has not been told about out of the classification queue, because its thread ran on, a newer stop of the thread replaced it or its session ended, and tells the run so with `onResume`.
+   * Why it exists: the run held its running-time limits from the stop's arrival (`onArrival`); a stop that is never reported must give that time back, or the request's budget would stop counting for good.
+   * Called by {@link supersedeEarlierStop}, {@link resumeThreads} and {@link onSessionTerminated}.
+   * @param token - The stop's token; a stop that is not queued (reported already, or never the bound session's) changes nothing.
+   * @example this.dropUnreportedStop(4) // stop 4 is never reported, and the run hears onResume(4)
+   */
+  private dropUnreportedStop(token: number): void {
+    if (this.unreportedStops.delete(token)) this.handlers?.onResume(token)
   }
 
   /**
@@ -758,7 +769,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   }
 
   /**
-   * Records that paused threads ran on (Codebook's resume, the learner's Continue or a step, the adapter's own continue) and reports each reported pause among them to the run.
+   * Records that paused threads ran on (Codebook's resume, the learner's Continue or a step, the adapter's own continue) and tells the run of each of its stops among them, reported or still being read.
    * @param sessionId - The session whose threads ran on.
    * @param threadId - The one thread that ran on; `undefined` for every thread of the session.
    * @param newestStopToken - The newest stop the resume applies to: a reply to a Continue or step request resumes only the stops that existed when the request was sent, so a stop that arrived before the reply stays a pause; omitted, every stop of the threads ran on.
@@ -782,7 +793,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       for (let index = this.sessionStops.length - 1; index >= 0; index -= 1)
         if (ranOn(this.sessionStops[index]!)) this.sessionStops.splice(index, 1)
     for (const [token, stop] of this.unreportedStops)
-      if (ranOn(stop)) this.unreportedStops.delete(token)
+      if (ranOn(stop)) this.dropUnreportedStop(token)
     for (const [token, { stop }] of this.livePauses)
       if (ranOn(stop)) {
         this.livePauses.delete(token)
@@ -892,7 +903,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     this.adapterTerminatedSessions.delete(session.id)
     // An ended session holds no target, so none of its stops can be paused any more.
     for (const [token, stop] of this.unreportedStops)
-      if (stop.sessionId === session.id) this.unreportedStops.delete(token)
+      if (stop.sessionId === session.id) this.dropUnreportedStop(token)
     this.wakeResumeAnswerWaiters()
     codebookStopLedger.forget(session.id)
     this.pendingResumes.forgetSession(session.id)
@@ -1188,8 +1199,11 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
 
   /** Reads one stop's stack and reports it to the run, in arrival order; a stop of the bound session counts as unreported until then. */
   private enqueueClassification(stop: NativeStop): void {
-    if (stop.sessionId === this.bound?.session.id)
+    if (stop.sessionId === this.bound?.session.id) {
       this.unreportedStops.set(stop.token, stop)
+      // The server stands paused while the stop is read: the run's running-time limits stop counting until it hears the stop reported or ended.
+      this.handlers?.onArrival?.(stop.token)
+    }
     this.classification = this.classification
       .then(() => this.classifyAndReport(stop))
       .catch((error: unknown) => {

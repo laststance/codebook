@@ -342,6 +342,8 @@ export class NodeProcessRun {
   private reservedGeneration?: number
   private readonly heldPauses = new Map<number, NodeServerHeldPause>()
   private readonly nativeHolds = new Map<number, () => void>()
+  /** The native stops the debugger announced as arrived ({@link onDebuggerArrival}) that the run has not heard reported or ended yet; the running-time limits stay held for each. */
+  private readonly arrivingStops = new Set<number>()
   private readonly ownResumes = new Set<number>()
   private readonly ownedHits = new Map<number, number>()
   /** The captures of declared hits that are being read, so the history can wait for the ones that arrived before the request's end ({@link whenArrivedStopsAreRecorded}). */
@@ -842,6 +844,7 @@ export class NodeProcessRun {
     )
     this.record('node-server.attached', { pid })
     debug.subscribe({
+      onArrival: (token) => this.onDebuggerArrival(token),
       onPause: (pause) => this.onDebuggerPause(pause),
       onResume: (token) => this.onDebuggerResume(token),
       onEnd: (reason) => void this.onDebuggerEnd(reason),
@@ -978,6 +981,24 @@ export class NodeProcessRun {
     return true
   }
 
+  /**
+   * A native stop arrived and the debugger began to read it (the debugger's `onArrival`): the running-time limits stop counting until the run hears the stop classified ({@link onDebuggerPause}) or ended before that ({@link onDebuggerResume}).
+   * Why it exists: the hold of a pause begins only once its classification reaches the run ({@link beginHold}), and the server is paused from the arrival on while the debugger reads the stop's stack and request context (up to {@link NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS} for the context alone); counted, that time failed a request near its budget with `REQUEST_TIMEOUT` while the server stood at the right line.
+   * @param token - The native stop.
+   * @example this.onDebuggerArrival(3) // the request's running time stops counting until stop 3 is reported, runs on or is replaced
+   */
+  private onDebuggerArrival(token: number): void {
+    if (this.currentLifecycle !== 'live' || this.arrivingStops.has(token))
+      return
+    this.arrivingStops.add(token)
+    this.hooks.holdLimits()
+  }
+
+  /** Ends the hold a stop's arrival began ({@link onDebuggerArrival}); a stop without one changes nothing. */
+  private endArrivalHold(token: number): void {
+    if (this.arrivingStops.delete(token)) this.hooks.releaseLimits()
+  }
+
   /** A pause lasted past the hold bound: the run ends and, per D14, the paused code is killed, never resumed. */
   private expireHold(): void {
     this.holdExpired = true
@@ -1041,7 +1062,7 @@ export class NodeProcessRun {
     })
   }
 
-  /** A native pause after the entry pause (the debugger's `onPause`). */
+  /** A native pause after the entry pause (the debugger's `onPause`); the hold its arrival began ends once it is classified, after its own hold, if it has one, began. */
   private onDebuggerPause(pause: NodeServerDebuggerPause): void {
     // D14 v3 for a pause that arrives after the stop was admitted: whatever it is (a declared stop, the learner's, inside the request or not), the detach would resume it, so the group is killed first.
     if (this.currentLifecycle === 'stopping') {
@@ -1049,26 +1070,31 @@ export class NodeProcessRun {
       // A detach already under way would resume this pause: the group is ended now.
       this.killDuringDetach()
     }
-    if (this.currentLifecycle !== 'live') return
-    this.dropPauseReplacedBy(pause)
-    this.generation += 1
-    const classification = this.classify(pause)
-    if (classification.kind === 'start-hit') {
-      this.continueStartHit(pause)
-      return
+    try {
+      if (this.currentLifecycle !== 'live') return
+      this.dropPauseReplacedBy(pause)
+      this.generation += 1
+      const classification = this.classify(pause)
+      if (classification.kind === 'start-hit') {
+        this.continueStartHit(pause)
+        return
+      }
+      if (classification.kind === 'sign-in-hit') {
+        this.continueSignInHit(pause)
+        return
+      }
+      this.beginHold(pause.token)
+      if (pause.declaredStopIndex !== undefined)
+        this.ownedHits.set(pause.token, pause.declaredStopIndex)
+      if (classification.kind === 'request-hit')
+        this.trackCapture(
+          this.captureHit(pause, this.generation, classification.attribution),
+        )
+      else this.holdPause(classification.kind, pause)
+    } finally {
+      // Released last, so no moment of the paused server counts between the arrival's hold and the pause's own.
+      this.endArrivalHold(pause.token)
     }
-    if (classification.kind === 'sign-in-hit') {
-      this.continueSignInHit(pause)
-      return
-    }
-    this.beginHold(pause.token)
-    if (pause.declaredStopIndex !== undefined)
-      this.ownedHits.set(pause.token, pause.declaredStopIndex)
-    if (classification.kind === 'request-hit')
-      this.trackCapture(
-        this.captureHit(pause, this.generation, classification.attribution),
-      )
-    else this.holdPause(classification.kind, pause)
   }
 
   /**
@@ -1346,6 +1372,8 @@ export class NodeProcessRun {
 
   /** The paused thread ran on (the debugger's `onResume`): Codebook's own resume is its own business, a learner's Continue is journaled and the state returns to what it was. */
   private onDebuggerResume(token: number): void {
+    // A stop that ran on, or was replaced, before it was reported gives back the running time its arrival held.
+    this.endArrivalHold(token)
     // Codebook's own resume under way: continue() settles the pause when the adapter answers, or restores it when the adapter fails.
     if (
       this.reservedGeneration !== undefined &&

@@ -327,3 +327,57 @@ test('a declared hit whose thread runs on while its request context is read is n
   assert.equal(contextReads, 2)
   await debug.release()
 })
+
+// Value: protects=the run hears a declared hit's arrival before the debugger reads its request context, and a hit whose thread stops again before the reply to the learner's Continue ends with onResume before the newer stop arrives, so the run holds its running-time budget exactly while a stop of the server is being read; fails_when=the debugger announces no arrival (the request's budget runs on while the server is paused for the read) or drops the replaced stop without telling the run (the budget its arrival held never counts again); why_new=Cycle 0155 ship pass 1 (Codex): the request's budget kept running during the context read; seam=the editor harness's adapter holding the first evaluate, a learner Continue whose reply comes after the thread stopped again; no_claim=the run's own hold (ownedNodeServerRunEditor.test.ts covers it)
+test('a declared hit is announced before its request context is read, and a hit replaced during the read ends before the next one arrives', async () => {
+  // Arrange
+  codebookStopLedger.reset()
+  const declaredAnswer = {
+    result: `'{"context":"run-9/declared","seen":["run-9/declared"]}'`,
+    variablesReference: 0,
+  }
+  const firstRead = defer<typeof declaredAnswer>()
+  let contextReads = 0
+  const editor = await editorHarness({
+    // The first stop's read waits for the test; the next stop's read answers at once.
+    evaluateAnswer: () => {
+      contextReads += 1
+      return contextReads === 1 ? firstRead.promise : declaredAnswer
+    },
+  })
+  const { debug } = await releasedDebugger(editor)
+  const heard: string[] = []
+  debug.subscribe({
+    onArrival: (token) => heard.push(`arrival:${token}`),
+    onPause: (pause) => heard.push(`pause:${pause.token}`),
+    onResume: (token) => heard.push(`resume:${token}`),
+    onEnd: () => undefined,
+  })
+  debug.setRequestWindow(true)
+  editor.adapter.stop('breakpoint', [OWNED_IDS[0]!], {
+    file: STOP_FILE,
+    line: 14,
+  })
+  await waitUntil(
+    () => contextReads === 1,
+    'the request context read of the first stop',
+  )
+  const heardDuringTheRead = [...heard]
+  // Act
+  const answerContinue = editor.adapter.learnerSendsContinue()
+  editor.adapter.stop('breakpoint', [OWNED_IDS[0]!], {
+    file: STOP_FILE,
+    line: 14,
+  })
+  answerContinue()
+  firstRead.resolve(declaredAnswer)
+  await waitUntil(
+    () => heard.includes('pause:3'),
+    'the report of the stop that replaced the first',
+  )
+  // Assert
+  // Tokens count the adapter's stops: 1 the entry, 2 the stop replaced while its context was read, 3 the current one.
+  assert.deepEqual(heardDuringTheRead, ['arrival:2'])
+  assert.deepEqual(heard, ['arrival:2', 'resume:2', 'arrival:3', 'pause:3'])
+  await debug.release()
+})
