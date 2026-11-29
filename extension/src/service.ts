@@ -26,6 +26,7 @@ import {
   ACTIVE_TIMEOUT_MS,
   API_VERSION,
   BUN_TEST_API,
+  BUN_TEST_WINDOW_REASON_LIMIT_CHARS,
   CHROME_EXTENSION_FAILED_STATE_CODES,
   CHROME_EXTENSION_PROFILE,
   CHROME_EXTENSION_EXPLAIN_REDIRECT,
@@ -197,6 +198,7 @@ import {
   describeSignInRequiredDetails,
   type SignInRunFacts,
 } from './utils/describeSignInRequiredDetails'
+import { boundedText, integerField } from './utils/eventFieldReaders'
 import {
   explanationPlace,
   type ExplanationPlace,
@@ -5506,7 +5508,30 @@ export class StudyService {
                                                             )
                                                           : 'paused',
                                                     }
-                                                  : { omitted: true }
+                                                  : // A Bun pause at a declared stop outside the cited test: which stop, how many tests Bun had entered, and whether Codebook resumed it or left it to the learner.
+                                                    type ===
+                                                      'node-test.stop-outside-test'
+                                                    ? {
+                                                        index: input.index,
+                                                        testsEntered:
+                                                          integerField(
+                                                            input.testsEntered,
+                                                          ),
+                                                        resumed:
+                                                          input.resumed ===
+                                                          true,
+                                                      }
+                                                    : // A Bun pause whose test window could not be read counts as before; the agent reads why.
+                                                      type ===
+                                                        'node-test.test-window-unconfirmed'
+                                                      ? {
+                                                          index: input.index,
+                                                          reason: boundedText(
+                                                            input.reason,
+                                                            BUN_TEST_WINDOW_REASON_LIMIT_CHARS,
+                                                          ),
+                                                        }
+                                                      : { omitted: true }
             const serialized = JSON.stringify(safe)
             const byteLength = Buffer.byteLength(serialized)
             if (

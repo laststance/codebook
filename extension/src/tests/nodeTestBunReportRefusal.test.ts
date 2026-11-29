@@ -58,6 +58,11 @@ type RefusalRunSteps = {
   prepareFails?: () => Error
   /** The sentence the run keeps from its first stop on, before any report, as the owned run does at a pause read after Bun entered a second test. */
   refusalAtFirstStop?: string
+  /** The events the run journals while its first stop is awaited, before it answers that stop, as {@link OwnedNodeTestRun} journals a Bun pause outside the cited test or a test window it could not read. */
+  eventsBeforeFirstStop?: ReadonlyArray<{
+    type: string
+    detail: Record<string, unknown>
+  }>
 }
 
 /**
@@ -142,6 +147,8 @@ async function refusalRunHarness(steps: RefusalRunSteps) {
         throw steps.prepareFails()
       }
       refusal = steps.refusalAtFirstStop
+      for (const event of steps.eventsBeforeFirstStop ?? [])
+        await journal?.(event.type, event.detail)
       return stops[cursor]!
     },
     hasNextStop() {
@@ -762,6 +769,66 @@ test('a Bun run whose report shows the cited test failed while Bun exited 0 name
         .filter((event) => event.type === 'node-test.result')
         .map((event) => event.detail),
       [{ exitCode: 0, signal: null, reportStatus: 'failed' }],
+    )
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// Value: protects=an agent reading a Bun run's events list (the run resource's eventsUri) learns which declared stop paused outside the cited test, how many tests Bun had entered then and whether Codebook resumed that pause or left it to the learner, and why a pause's test window could not be read, as the run journals node-test.stop-outside-test and node-test.test-window-unconfirmed; fails_when=either event reaches the events list as { omitted: true }, so the agent sees that such a pause happened but not which stop, whether it waits for the learner's Continue, or why the window was unconfirmed; why_new=Cycle 0156 /gstack-ship pass 2 (specialist api-contract): the run's harness tests read only the run's raw record, and no service test read these two events through the service's event list; seam=none; no_claim=when the run journals them (ownedNodeTestRunBun tests) and what the real test bootstrap answers (the real-Bun tests)
+test('a Bun run’s events list names the stop, the tests entered and the resume of a pause outside the cited test, and why a test window was unconfirmed', async () => {
+  // Arrange
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    eventsBeforeFirstStop: [
+      {
+        type: 'node-test.stop-outside-test',
+        detail: { index: 0, testsEntered: 0, resumed: true },
+      },
+      {
+        type: 'node-test.test-window-unconfirmed',
+        detail: {
+          index: 0,
+          reason: "Timed out waiting for the cited test's window",
+        },
+      },
+    ],
+  })
+  try {
+    // Act
+    const { record } = await run.start()
+    const resource = await readResource(
+      run.service,
+      run.service.state(record).eventsUri,
+    )
+    if (!('text' in resource))
+      throw new Error('The events list answered no text.')
+    const events: Array<{ type: string; detail?: unknown }> = JSON.parse(
+      resource.text,
+    ).events
+
+    // Assert
+    assert.deepEqual(
+      events
+        .filter(
+          (event) =>
+            event.type === 'node-test.stop-outside-test' ||
+            event.type === 'node-test.test-window-unconfirmed',
+        )
+        .map((event) => ({ type: event.type, detail: event.detail })),
+      [
+        {
+          type: 'node-test.stop-outside-test',
+          detail: { index: 0, testsEntered: 0, resumed: true },
+        },
+        {
+          type: 'node-test.test-window-unconfirmed',
+          detail: {
+            index: 0,
+            reason: "Timed out waiting for the cited test's window",
+          },
+        },
+      ],
     )
   } finally {
     await run.harness.close()
