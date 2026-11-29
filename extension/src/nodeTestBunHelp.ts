@@ -2,6 +2,7 @@ import {
   BUN_MINIMUM_VERSION,
   BUN_TEST_API,
   BUN_TEST_LOAD_TIME_STOP_TEXT,
+  BUN_TEST_REPORT_LIMIT_BYTES,
   BUN_VERSION_READ_TIMEOUT_MS,
   MILLISECONDS_PER_SECOND,
   REPOSITORY_RUN_TIMEOUT_MS,
@@ -10,12 +11,13 @@ import { testFileAdapterMismatchText } from './utils/assertTestFileFitsAdapter'
 import { bunTestRefusalOf } from './utils/requireBunTestRuntime'
 import { BUN_LOOKUP_DESCRIPTION } from './utils/resolveBunRuntime'
 import { unboundBunStopText } from './utils/unboundBunStopText'
+import { BUN_REPORT_REFUSAL } from './utils/verifyBunTestResult'
 
 /**
  * The `bunTest` section of `codebook://help/node-test`: when an agent declares `adapter: "bun-test"`, where and how Codebook runs the test, the title pattern, the refusals and failures with their exact sentences, and the limits.
  *
  * Why it exists: the rest of the node-test help is worded for Vitest (`vitest-node`), and a Bun test differs in its working folder, its title pattern (no listing, so a pattern that matches two tests is rejected after the run), its late arming and what a pause can save.
- * Called by `readResource` for `codebook://help/node-test`; every sentence that a refusal or a failure of the run prints comes from the same builder the run uses, so the help and the run cannot drift apart.
+ * Called by {@link readResource} for `codebook://help/node-test`; the refusal sentences it lists, the start's (`refusals`) and those of Bun's report (`results`: {@link BUN_REPORT_REFUSAL}, at the reader's limit {@link BUN_TEST_REPORT_LIMIT_BYTES}), come from the same builders the run uses, so the help and the run cannot word them apart.
  * @returns The section, as JSON-serializable text.
  * @example nodeTestBunHelp().declare // => 'Declare adapter "bun-test" (API 1.47 or later) when the test file imports bun:test …'
  */
@@ -73,7 +75,7 @@ export function nodeTestBunHelp() {
       },
     ],
     results: [
-      'The result is read from Bun\'s JUnit report, which must show exactly the cited test executed in the cited file; a test that ran and failed reads failed, never passed. An exit code 0 whose report cannot confirm the cited test still fails the run, and a report that shows the cited test passed while Bun exits with another code (a timer error in a beforeAll hook, or another describe block that threw, for example) reads failed with that exit code, as for Vitest. The report\'s refusals: "Bun wrote no test report, so Codebook cannot confirm that the cited test ran." (Bun ended before it wrote one, for example when the test file failed to load), "The title pattern matched no test in <testFile>.", "Bun reported an error between tests while it loaded <testFile> (a describe callback threw), so the cited test did not run.", "The title pattern matched <N> tests in <testFile>: <their title paths>; Codebook requires exactly the cited test.", "Bun ran a different test instead of the cited test: <its title path>.", "Bun reported another test file, <file>, beside the cited one.", "A beforeAll or afterAll hook failed or timed out while Bun ran <testFile>, so Bun reported an unnamed failure for it; Codebook cannot confirm the cited test\'s result.", "Bun wrote an unreadable test report." and "Bun\'s test report is larger than 1 MiB.".',
+      `The result is read from Bun's JUnit report, which must show exactly the cited test executed in the cited file; a test that ran and failed reads failed, never passed. An exit code 0 whose report cannot confirm the cited test still fails the run, and a report that shows the cited test passed while Bun exits with another code (a timer error in a beforeAll hook, or another describe block that threw, for example) reads failed with that exit code, as for Vitest. The report's refusals: "${BUN_REPORT_REFUSAL.noReport}" (Bun ended before it wrote one, for example when the test file failed to load), "${BUN_REPORT_REFUSAL.noMatch('<testFile>')}", "${BUN_REPORT_REFUSAL.errorBetweenTests('<testFile>')}", "${BUN_REPORT_REFUSAL.severalTests('<N>', '<testFile>', '<their title paths>')}", "${BUN_REPORT_REFUSAL.differentTest('<its title path>')}", "${BUN_REPORT_REFUSAL.otherFile('<file>')}", "${BUN_REPORT_REFUSAL.hookFailed('<testFile>')}", "${BUN_REPORT_REFUSAL.unreadable}" and "${BUN_REPORT_REFUSAL.tooLarge(BUN_TEST_REPORT_LIMIT_BYTES)}".`,
       `A stop the test never reached ends the run as for Vitest, at the test's exit: "Owned Node test exited with code <n> before declared stop <N>. …", followed by the report's sentence when the report shows that the cited test did not run alone, otherwise by: ${BUN_TEST_LOAD_TIME_STOP_TEXT}`,
     ],
     limits: [

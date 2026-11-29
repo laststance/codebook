@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { nodeTestBunHelp } from '../nodeTestBunHelp'
 import { verifyBunTestResult } from '../utils/verifyBunTestResult'
 
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -290,15 +291,16 @@ Ran 1 test across 1 file. [15.00ms]
   }
 })
 
-// protects=titles that Bun writes with &quot; &amp; &apos; &lt; &gt; and non-ASCII text, or that a report writes as numeric references (&#34; &#x26;), compare equal to the cited titles; fails_when=a written reference stays in a title, or a title is decoded twice, and the cited test reads as a different one; no_claim=control characters in titles, which Bun drops and the configuration refuses
+// protects=titles that Bun writes with &quot; &amp; &apos; &lt; &gt; and non-ASCII text, or that a report writes as numeric references (&#34; &#x26;), compare equal to the cited titles, also a title holding the typed text &lt;, which Bun writes as &amp;lt; (&#38;lt; in numbers); fails_when=a written reference stays in a title, or a title is decoded twice (the typed &lt; turns into <), and the cited test reads as a different one; no_claim=control characters in titles, which Bun drops and the configuration refuses
 test('titles written with XML references and non-ASCII text are compared as the test names them', async () => {
   // Arrange
+  // The test's title holds the text &lt; as typed, which a second decoding would turn into <.
   const namedReferences =
     await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
-<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.017377">
-  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000679" hostname="host.invalid">
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.003192">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.001029" hostname="host.invalid">
     <testsuite name="parses &quot;quoted&quot; &amp; &apos;apostrophe&apos; fields" file="test/invoice.test.ts" line="3" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
-      <testcase name="keeps &lt;tags&gt; &amp; entities — 請求書 ✓" classname="parses &quot;quoted&quot; &amp; &apos;apostrophe&apos; fields" time="0.000026" file="test/invoice.test.ts" line="4" assertions="1" />
+      <testcase name="keeps &lt;tags&gt;, a typed &amp;lt; &amp; entities — 請求書 ✓" classname="parses &quot;quoted&quot; &amp; &apos;apostrophe&apos; fields" time="0.000014" file="test/invoice.test.ts" line="4" assertions="1" />
     </testsuite>
   </testsuite>
 </testsuites>
@@ -306,10 +308,10 @@ test('titles written with XML references and non-ASCII text are compared as the 
   // The same report with its references written as numbers, which XML allows and Bun writes for line ends.
   const numericReferences =
     await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
-<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.017377">
-  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000679" hostname="host.invalid">
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.003192">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.001029" hostname="host.invalid">
     <testsuite name="parses &#34;quoted&#x22; &#38; &#39;apostrophe&#x27; fields" file="test/invoice.test.ts" line="3" tests="1" assertions="1" failures="0" skipped="0" time="0" hostname="host.invalid">
-      <testcase name="keeps &#60;tags&#x3E; &#x26; entities &#8212; &#x8ACB;求書 ✓" classname="parses &quot;quoted&quot; &amp; &apos;apostrophe&apos; fields" time="0.000026" file="test/invoice.test.ts" line="4" assertions="1" />
+      <testcase name="keeps &#60;tags&#x3E;, a typed &#38;lt; &#x26; entities &#8212; &#x8ACB;求書 ✓" classname="parses &quot;quoted&quot; &amp; &apos;apostrophe&apos; fields" time="0.000014" file="test/invoice.test.ts" line="4" assertions="1" />
     </testsuite>
   </testsuite>
 </testsuites>
@@ -317,16 +319,16 @@ test('titles written with XML references and non-ASCII text are compared as the 
   const output = `bun test v1.4.5 (a7733435c)
 
 test/invoice.test.ts:
-(pass) parses "quoted" & 'apostrophe' fields > keeps <tags> & entities — 請求書 ✓ [0.03ms]
+(pass) parses "quoted" & 'apostrophe' fields > keeps <tags>, a typed &lt; & entities — 請求書 ✓ [0.01ms]
 
  1 pass
  0 fail
  1 expect() calls
-Ran 1 test across 1 file. [17.00ms]
+Ran 1 test across 1 file. [3.00ms]
 `
   const testTitles = [
     `parses "quoted" & 'apostrophe' fields`,
-    'keeps <tags> & entities — 請求書 ✓',
+    'keeps <tags>, a typed &lt; & entities — 請求書 ✓',
   ]
   try {
     // Act
@@ -708,6 +710,51 @@ SyntaxError: JSON Parse error: Unexpected EOF
  1 error
  1 expect() calls
 Ran 1 test across 1 file. [17.00ms]
+`,
+    })
+
+    // Assert
+    assert.equal(result, 'passed')
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=a cited test that ran and passed reads passed although it printed a line of the shape of Bun's zero-match line, since Bun's report shows it executed and that line is read only for a run Bun left without a report; fails_when=a line the test itself prints refuses the run as a pattern that matched no test, which any test of a tool that relays Bun's output can print; no_claim=the run's exit code 0, which the caller judges
+test("a cited test that passed still reads passed when it printed a line like Bun's zero-match line", async () => {
+  // Arrange
+  // The run's cited test printed console.log('error: regex "^x$" matched 0 tests. Searched 1 file (skipping 2 tests)') before its assertion, so its sibling sits on line 8.
+  const report = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="1" failures="0" skipped="1" time="0.004311">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="2" assertions="1" failures="0" skipped="1" time="0.00085" hostname="host.invalid">
+    <testsuite name="invoice totals" file="test/invoice.test.ts" line="3" tests="2" assertions="1" failures="0" skipped="1" time="0" hostname="host.invalid">
+      <testcase name="adds tax to the subtotal" classname="invoice totals" time="0.000043" file="test/invoice.test.ts" line="4" assertions="1" />
+      <testcase name="rounds cents to two places" classname="invoice totals" time="0" file="test/invoice.test.ts" line="8" assertions="0">
+        <skipped />
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act
+    const result = await verifyBunTestResult({
+      reportFile: report.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: ['invoice totals', 'adds tax to the subtotal'],
+      output: `bun test v1.4.5 (a7733435c)
+
+test/invoice.test.ts:
+error: regex "^x$" matched 0 tests. Searched 1 file (skipping 2 tests)
+(pass) invoice totals > adds tax to the subtotal [0.04ms]
+
+ 1 pass
+ 1 filtered out
+ 0 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [4.00ms]
 `,
     })
 
@@ -1525,5 +1572,141 @@ test('a refusal for tests that share a long describe title lists their title pat
     )
   } finally {
     await removeTestFolder(report.directory)
+  }
+})
+
+// protects=every sentence Bun's report gives a run is worded as codebook://help/node-test quotes it, once the help's placeholders name what the run names (the cited file, the count, the title paths, the other file), so an agent meets the refusal the help taught it; fails_when=a refusal the run throws is worded otherwise than the help quotes it, or the help quotes a refusal the run no longer throws; no_claim=when each refusal applies (the tests above) or that the README quotes the help (bunTestDocs)
+test("every refusal of Bun's report reads as the node-test help quotes it", async () => {
+  // Arrange
+  const [reportResults = ''] = nodeTestBunHelp().results
+  // What each of the help's placeholders stands for in the runs below.
+  const placeholderValues = new Map([
+    ['<testFile>', citedFile],
+    ['<N>', '2'],
+    [
+      '<their title paths>',
+      '["formats an empty invoice"], ["formats an empty invoice"]',
+    ],
+    ['<its title path>', '["formats an empty invoice"]'],
+    ['<file>', 'test/receipt.test.ts'],
+  ])
+  const quotedRefusals = [...reportResults.matchAll(/"([^"]+)"/g)].map(
+    ([, sentence = '']) =>
+      sentence.replace(
+        /<testFile>|<N>|<their title paths>|<its title path>|<file>/g,
+        (placeholder) => placeholderValues.get(placeholder) ?? placeholder,
+      ),
+  )
+  // Each run's report is the top-level test's report with its test case changed as the run's name says; the runs come in the order the help quotes their refusals.
+  const testCase =
+    '<testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1" />'
+  const topLevelTest = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
+    ${testCase}
+  </testsuite>
+</testsuites>
+`
+  const skippedTestCase =
+    '<testcase name="formats an empty invoice" classname="" time="0" file="test/invoice.test.ts" line="3" assertions="0">\n      <skipped />\n    </testcase>'
+  const runs: {
+    name: string
+    report: string | undefined
+    testTitles: string[]
+    output: string
+  }[] = [
+    {
+      name: 'no report',
+      report: undefined,
+      testTitles: ['formats an empty invoice'],
+      output: ' 0 pass\n 1 fail\n 1 error\n',
+    },
+    {
+      name: 'the test case skipped',
+      report: topLevelTest.replace(testCase, skippedTestCase),
+      testTitles: ['formats an empty invoice'],
+      output: ' 0 pass\n 1 skip\n 0 fail\n',
+    },
+    {
+      name: 'the test case skipped after Bun printed an error between tests',
+      report: topLevelTest.replace(testCase, skippedTestCase),
+      testTitles: ['formats an empty invoice'],
+      output:
+        '\n# Unhandled error between tests\n-------------------------------\n\n 0 pass\n 1 filtered out\n 0 fail\n 1 error\n',
+    },
+    {
+      name: 'a second test case of the same title on line 7',
+      report: topLevelTest.replace(
+        testCase,
+        `${testCase}\n    <testcase name="formats an empty invoice" classname="" time="0.000021" file="test/invoice.test.ts" line="7" assertions="1" />`,
+      ),
+      testTitles: ['formats an empty invoice'],
+      output: ' 2 pass\n 0 fail\n',
+    },
+    {
+      name: 'another test cited',
+      report: topLevelTest,
+      testTitles: ['formats a draft invoice'],
+      output: ' 1 pass\n 0 fail\n',
+    },
+    {
+      name: 'the file named test/receipt.test.ts',
+      report: topLevelTest.replaceAll(
+        'test/invoice.test.ts',
+        'test/receipt.test.ts',
+      ),
+      testTitles: ['formats an empty invoice'],
+      output: ' 1 pass\n 0 fail\n',
+    },
+    {
+      name: "a failed preload hook's unnamed test case in place of the test",
+      report: topLevelTest.replace(
+        testCase,
+        '<testcase name="(unnamed)" classname="" time="0.000101" file="test/invoice.test.ts" assertions="0">\n      <failure type="Error" message="the hold was never released">Error: the hold was never released&#10;      at hold.ts:4:48&#10;</failure>\n    </testcase>',
+      ),
+      testTitles: ['formats an empty invoice'],
+      output: ' 0 pass\n 1 fail\n',
+    },
+    {
+      name: 'cut after its test case',
+      report: topLevelTest.slice(0, topLevelTest.indexOf('  </testsuite>')),
+      testTitles: ['formats an empty invoice'],
+      output: ' 1 pass\n 0 fail\n',
+    },
+    {
+      name: 'padded with spaces to one byte over 1 MiB',
+      report: `${topLevelTest}${' '.repeat(1_048_577 - Buffer.byteLength(topLevelTest))}`,
+      testTitles: ['formats an empty invoice'],
+      output: ' 1 pass\n 0 fail\n',
+    },
+  ]
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-bun-report-test-'))
+  try {
+    // Act
+    const refusals: string[] = []
+    for (const [index, run] of runs.entries()) {
+      const reportFile = join(directory, `bun-report-${index}.xml`)
+      if (run.report !== undefined) await writeFile(reportFile, run.report)
+      refusals.push(
+        await verifyBunTestResult({
+          reportFile,
+          workingFolder,
+          testFile,
+          citedFile,
+          testTitles: run.testTitles,
+          output: run.output,
+        }).then(
+          () => `${run.name}: confirmed`,
+          (error: unknown) =>
+            error instanceof Error ? error.message : String(error),
+        ),
+      )
+    }
+
+    // Assert
+    assert.equal(quotedRefusals.length, 9)
+    assert.deepEqual(refusals, quotedRefusals)
+  } finally {
+    await removeTestFolder(directory)
   }
 })
