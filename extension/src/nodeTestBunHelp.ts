@@ -1,10 +1,12 @@
 import {
   BUN_MINIMUM_VERSION,
   BUN_TEST_API,
+  BUN_TEST_BUNFIG_HASH_LIMIT_BYTES,
   BUN_TEST_LOAD_TIME_STOP_TEXT,
   BUN_TEST_OUTSIDE_TEST_STOP_TEXT,
   BUN_TEST_REPORT_LIMIT_BYTES,
   BUN_VERSION_READ_TIMEOUT_MS,
+  BYTES_PER_MIB,
   MILLISECONDS_PER_SECOND,
   REPOSITORY_RUN_TIMEOUT_MS,
 } from './constants'
@@ -79,7 +81,7 @@ export function nodeTestBunHelp() {
       },
       {
         code: 'INVALID_CONFIGURATION',
-        when: "the plan the start checked no longer holds at the launch: the working folder changed, a bunfig.toml appeared in it, its bunfig.toml is gone or holds other bytes (Codebook compares the SHA-256 of the bunfig.toml itself, not of a file it preloads), the test file's path now leads to another file (a link moved), or the Bun found is another release or executable (Bun was updated, for example); nothing runs. The working folder and its bunfig.toml are compared once more right before Bun starts, after Codebook looked for Bun again and opened the test output, so a bunfig.toml saved or a package.json added nearer the test in the meantime is refused the same way. The test file's path and SHA-256 are compared again after Codebook looked for Bun again, and once more when Bun has loaded the file, before its first test is released: a test file saved with other content or moved in between is refused the same way (by the second check its top level has run, none of its tests)",
+        when: `the plan the start checked no longer holds at the launch: the working folder changed, a bunfig.toml appeared in it, its bunfig.toml is gone or holds other bytes (Codebook compares the SHA-256 of the bunfig.toml itself, not of a file it preloads; one larger than ${BUN_TEST_BUNFIG_HASH_LIMIT_BYTES / BYTES_PER_MIB} MiB is compared by its size, modification time and file id, and never read), the test file's path now leads to another file (a link moved), or the Bun found is another release or executable (Bun was updated, for example); nothing runs. The working folder and its bunfig.toml are compared once more right before Bun starts, after Codebook looked for Bun again and opened the test output, so a bunfig.toml saved or a package.json added nearer the test in the meantime is refused the same way. The test file's path and SHA-256 are compared again after Codebook looked for Bun again, and once more when Bun has loaded the file, before its first test is released: a test file saved with other content or moved in between is refused the same way (by the second check its top level has run, none of its tests)`,
         message: nodeTestPlanChangedText('<testFile>', '<what changed>'),
       },
       {

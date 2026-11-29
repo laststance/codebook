@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { planBunTestExecution } from '../utils/planBunTestExecution'
 
 import { removeTestFolder } from './utils/removeTestFolder'
+import { within } from './utils/within'
 
 /** The Bun a learner's lookup would find, as the plan's tests give it. */
 const LEARNER_BUN = {
@@ -93,4 +94,67 @@ test('a test with no package.json up to the repository root runs at the root, wi
     },
     { workingFolder: '.', workingFolderHasBunfig: false },
   )
+})
+
+// Value: protects=p3/outside-voice#3: a start whose working folder holds a bunfig.toml far larger than any real one (a sparse file of 32 GiB) is planned at once, its bunfig.toml identified by its size, modification time and file id without a byte of it read, so neither the start nor a Stop that waits for it is held by the read; fails_when=the plan hashes the whole bunfig.toml whatever its size, so the start, and its Stop, wait as long as reading 32 GiB takes while the run's slot stays taken; why_new=Cycle 0156 /gstack-ship pass 3 (outside voice): the plan's tests wrote bunfig.toml files of a few bytes, and the bound of a Vitest root config had no Bun counterpart; seam=none; no_claim=a file system that stops answering a look at the file (only its read is bounded), or the identity of a bunfig.toml within the bound (the nested-package test above)
+test('a working folder whose bunfig.toml is a sparse file of 32 GiB is planned at once, its bunfig.toml identified by size, time and file id', async (t) => {
+  // Arrange
+  const root = await repositoryWith(t, {
+    'packages/app/package.json': '{ "name": "app", "private": true }\n',
+    'packages/app/bunfig.toml': '',
+    'packages/app/test/slug.test.ts': "import { test } from 'bun:test'\n",
+  })
+  // Sparse: the file system writes none of its 32 GiB.
+  await truncate(join(root, 'packages/app/bunfig.toml'), 34_359_738_368)
+
+  // Act
+  const plan = await within(
+    planBunTestExecution({
+      root,
+      testFile: join(root, 'packages/app/test/slug.test.ts'),
+      resolveBun: async () => LEARNER_BUN,
+    }),
+    2_000,
+  )
+
+  // Assert
+  assert.ok(typeof plan === 'object', 'the plan was made within 2 s')
+  assert.match(
+    plan.bunfigIdentity ?? '',
+    /^34359738368 bytes, modified \d+(\.\d+)?, file \d+$/,
+  )
+  assert.equal(plan.summary.workingFolderHasBunfig, true)
+})
+
+// Value: protects=p3/outside-voice#3: a start stopped while its plan reads the working folder's bunfig.toml ends with the Stop at once: the plan rejects with the Stop's reason and looks for no Bun, so the Stop waits neither for the read nor for a Bun lookup after it; fails_when=the plan ignores the start's cancellation, reads the bunfig.toml to its end and then asks Bun before the start can end; why_new=Cycle 0156 /gstack-ship pass 3 (outside voice): the plan took no cancellation, and no plan test stopped a start; seam=none; no_claim=a read the file system holds past the Stop (the wait for it ends; the read of at most 1 MiB ends on its own), or the refusal the start then ends with (environmentBunTestStart tests)
+test('a plan stopped while it reads the working folder’s bunfig.toml ends with the stop and looks for no Bun', async (t) => {
+  // Arrange
+  const root = await repositoryWith(t, {
+    'packages/app/package.json': '{ "name": "app", "private": true }\n',
+    'packages/app/bunfig.toml': '[test]\n',
+    'packages/app/test/slug.test.ts': "import { test } from 'bun:test'\n",
+  })
+  const stopping = new AbortController()
+  const lookups: string[] = []
+  const input = {
+    root,
+    testFile: join(root, 'packages/app/test/slug.test.ts'),
+    resolveBun: async () => {
+      lookups.push('bun')
+      return LEARNER_BUN
+    },
+    signal: stopping.signal,
+  }
+
+  // Act
+  const planning = planBunTestExecution(input)
+  stopping.abort(new Error('The learner stopped the start.'))
+  const outcome = await planning.then(
+    () => 'planned',
+    (error: unknown) => (error instanceof Error ? error.message : error),
+  )
+
+  // Assert
+  assert.equal(outcome, 'The learner stopped the start.')
+  assert.deepEqual(lookups, [])
 })

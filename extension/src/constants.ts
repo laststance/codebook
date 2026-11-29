@@ -2109,6 +2109,8 @@ export const BUN_TEST_READY_REUSE_MS = 10_000
 export const NODE_TEST_READINESS_NOTE = `ready and missing answer for adapter "vitest-node" (vitestSearch names what the search for a usable Vitest found). A start with adapter "bun-test" (API ${BUN_TEST_API}) needs bunTest.ready instead of that Vitest, and no external Node; bunTest.missing names what Bun lacks, and every missing entry other than the Vitest search's and the external Node's (codebook.nodeExecutable) applies to it too.`
 /** The largest root config whose bytes a root claim's basis hashes; a larger one is identified by its size, modification time and file id instead, so a huge or sparse file named like a config cannot hold a start ({@link readRootClaimBasis}). */
 export const NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES = 1_048_576
+/** The largest working-folder `bunfig.toml` whose bytes an `adapter: "bun-test"` run hashes for its plan and its launch's checks; a larger one is identified by its size, modification time and file id instead, never read, so a huge or sparse file named `bunfig.toml` holds neither a start nor its Stop, as a root config cannot ({@link NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES}, {@link findBunTestWorkingFolder}). */
+export const BUN_TEST_BUNFIG_HASH_LIMIT_BYTES = 1_048_576
 /** How many listed test files node-test resolves to their real paths at once, so a listing of thousands of files is compared with the cited test quickly ({@link partitionListedTestFiles}). */
 export const NODE_TEST_LISTED_FILE_REALPATH_CONCURRENCY = 64
 /** How many levels below the repository root `codebook_status` looks for a Vitest: a package such as `packages/query-core` lies two levels below it ({@link searchRepositoryVitest}). */

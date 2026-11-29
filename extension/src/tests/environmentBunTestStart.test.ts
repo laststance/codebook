@@ -18,6 +18,7 @@ import type { RunBunProgram } from '../utils/resolveBunRuntime'
 import { createHarness } from './helpers'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { within } from './utils/within'
 
 const LIBRARY_TEXT =
   'export function slugify(title: string): string {\n  return title.toLowerCase()\n}\n'
@@ -49,7 +50,10 @@ async function bunTestEnvironment(
   options: {
     nodeAvailable: boolean
     debuggerEnabled: boolean
-    planBunTestExecution?: () => Promise<BunTestExecutionPlan>
+    /** Replaces the plan; it receives the cancellation the start's check hands the plan's read of the working folder's `bunfig.toml`, when the check hands one. */
+    planBunTestExecution?: (input: {
+      signal?: AbortSignal
+    }) => Promise<BunTestExecutionPlan>
     platform?: NodeJS.Platform
     bunProgram?: RunBunProgram
   },
@@ -347,6 +351,52 @@ test('a bun-test start whose deadline passes or that is stopped while Bun is loo
     ],
   )
   assert.deepEqual(lookups, ['passing', 'stopped'])
+})
+
+// Value: protects=p3/outside-voice#3 at the start: a bun-test start stopped while its plan reads the working folder's bunfig.toml ends at once, before its history, with the refusal of a start stopped before Codebook launched Bun and its test-run recovery, so neither the Stop nor the next start waits for the read; fails_when=the start's check hands the plan no cancellation, so the plan's read of the bunfig.toml, and the Stop that waits for the start, last as long as the file takes to read, or a read the Stop ended surfaces as a bare abort instead of the stopped start's refusal; why_new=Cycle 0156 /gstack-ship pass 3 (outside voice): the stop test above replaces a plan that never waits, so no plan was stopped while it read; seam=none; no_claim=how the real plan's read ends (planBunTestExecution tests), or the service's own stop check after the plan
+test('a bun-test start stopped while its plan reads the working folder’s bunfig.toml ends at once before its history with the stop refusal', async (context) => {
+  // Arrange
+  const stopping = new AbortController()
+  const { environment, configuration } = await bunTestEnvironment(context, {
+    nodeAvailable: true,
+    debuggerEnabled: true,
+    // The plan reads the working folder's bunfig.toml until the cancellation it was handed ends the read, and rejects with its reason, as the real read does.
+    planBunTestExecution: async (input) => {
+      const reading = new Promise((resolve) =>
+        input.signal?.addEventListener('abort', resolve, { once: true }),
+      )
+      // The learner stops the start while the read runs.
+      stopping.abort()
+      await reading
+      throw input.signal?.reason
+    },
+  })
+
+  // Act
+  const refusal = await within(
+    environment
+      .checkNodeTestFiles?.(configuration, [], {
+        signal: stopping.signal,
+        deadlineAt: DEADLINE_AT,
+        now: () => DEADLINE_AT - 1_000,
+      })
+      .then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      ) ?? Promise.resolve(undefined),
+    2_000,
+  )
+
+  // Assert
+  assert.deepEqual(contractOf(refusal), {
+    code: 'RUNTIME_FAILED',
+    message:
+      'The node-test run ended before its first stop: its preparation ended while Codebook looked for Bun.',
+    cause:
+      "node-test's start of test/slug.test.ts was stopped before Codebook launched Bun.",
+    recovery:
+      "Codebook ended the run before it launched Bun's test runner; no test ran, no stop was recorded and no learning was saved. If Bun answers slowly, check that `bun --version` answers quickly in a terminal. Then start a new run deliberately with a new key; never retry automatically.",
+  })
 })
 
 // Value: protects=a learner in a native Windows window, where a Bun test's attach needs /bin/ps and its cleanup a POSIX process group, is refused a bun-test start as a missing prerequisite and reads bunTest not ready with why, before any Bun is asked, while a macOS or Linux window (a WSL window's host reports linux) starts and reads its Bun as before and a vitest-node start on Windows is unchanged; fails_when=native Windows reads no missing prerequisite or a ready Bun, so the start launches a detached Bun whose attach cannot finish and which may be left running; why_new=neither the start prerequisites nor the status check looked at the system (outside voice finding 6); seam=none; no_claim=a real Windows host (the system is the environment's own process.platform here), and the service's order of its checks (the next test)

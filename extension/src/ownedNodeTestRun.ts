@@ -396,8 +396,9 @@ export class OwnedNodeTestRun {
     this.record('node-test.output-surface-ready', {
       terminal: this.outputTerminal.terminal.name,
     })
-    // Bun reads its working folder's bunfig.toml (its test preload and options) only when it starts, so the folder and that file are compared once more now: one saved while Bun was looked up again or the terminal opened would set the test up otherwise than planned.
-    if (launch.runner === 'bun-test') await verifyBunTestWorkingFolder(launch)
+    // Bun reads its working folder's bunfig.toml (its test preload and options) only when it starts, so the folder and that file are compared once more now: one saved while Bun was looked up again or the terminal opened would set the test up otherwise than planned. A Stop or a closed output ends that file's read at once.
+    if (launch.runner === 'bun-test')
+      await verifyBunTestWorkingFolder(launch, signal)
     this.owned = await launchNodeTest(
       // The private roots are hidden in every chunk of the test's output before the terminal, the journal and the history see it.
       { ...launch, privateRoots: this.privateRoots },

@@ -35,7 +35,7 @@ export type PreparedBunTestLaunch = {
   workingFolder: string
   /** The plan's facts, journaled when the test starts. */
   execution: BunTestExecutionSummary
-  /** The content identity of the working folder's `bunfig.toml` as the plan read it (the SHA-256 of its bytes, or `unreadable`); absent when the folder holds none. The run compares it once more right before it starts Bun ({@link verifyBunTestWorkingFolder}); like the plan's, it reaches neither the journal nor the manifest. */
+  /** The content identity of the working folder's `bunfig.toml` as the plan read it (the SHA-256 of its bytes, its size, modification time and file id for one larger than {@link BUN_TEST_BUNFIG_HASH_LIMIT_BYTES}, or `unreadable`); absent when the folder holds none. The run compares it once more right before it starts Bun ({@link verifyBunTestWorkingFolder}); like the plan's, it reaches neither the journal nor the manifest. */
   bunfigIdentity?: string
   testFile: string
   testTitles: string[]
@@ -53,11 +53,12 @@ export type PreparedBunTestLaunch = {
  * Compares the folder a `bun test` launch starts Bun in, and that folder's `bunfig.toml`, with the plan: the walk from the test file still stops in the same working folder, which still holds a `bunfig.toml` exactly when it did, with the same bytes (their SHA-256; a file it preloads is not compared).
  *
  * Why it exists: Bun reads the working folder's `bunfig.toml` (its test preload and options) once, when it starts, so the last look at it has to come right before; one saved after the launch's first look, while Bun is looked up again or the output terminal opens, would otherwise set the test up differently than the plan the run keeps.
- * Called by {@link verifyBunTestPlan} among the launch's checks, before Bun is looked up again, and by the owned Node test run ({@link OwnedNodeTestRun}) once more right before it starts Bun, after that lookup and the output terminal's wait.
+ * Called by {@link verifyBunTestPlan} among the launch's checks, before Bun is looked up again, and by the owned Node test run ({@link OwnedNodeTestRun}) once more right before it starts Bun, after that lookup and the output terminal's wait, with the run's cancellation and attach budget.
  * @param launch - The repository's real root, the planned working folder (real, and repository-relative in `execution` beside `workingFolderHasBunfig`), the content identity of its `bunfig.toml` the plan read, and the real test file the walk starts from.
- * @throws An `INVALID_CONFIGURATION` {@link StudyError} with the changed-plan sentence ({@link nodeTestPlanChangedText}) naming the test file and what changed: the nearest `package.json` now in another folder, or a `bunfig.toml` that appeared, is gone or has other content.
+ * @param signal - Ends the read of the working folder's `bunfig.toml` when it fires ({@link findBunTestWorkingFolder}); none by default.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} with the changed-plan sentence ({@link nodeTestPlanChangedText}) naming the test file and what changed: the nearest `package.json` now in another folder, or a `bunfig.toml` that appeared, is gone or has other content; the signal's reason when it fired while the `bunfig.toml` was read.
  * @example
- * await verifyBunTestWorkingFolder(launch) // resolves while the working folder and its bunfig.toml are as planned
+ * await verifyBunTestWorkingFolder(launch, signal) // resolves while the working folder and its bunfig.toml are as planned
  * // a bunfig.toml saved with another preload since rejects: "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (the bunfig.toml of packages/app now has other content); start the test again."
  */
 export async function verifyBunTestWorkingFolder(
@@ -65,8 +66,13 @@ export async function verifyBunTestWorkingFolder(
     PreparedBunTestLaunch,
     'workspace' | 'workingFolder' | 'execution' | 'bunfigIdentity' | 'testFile'
   >,
+  signal?: AbortSignal,
 ): Promise<void> {
-  const now = await findBunTestWorkingFolder(launch.workspace, launch.testFile)
+  const now = await findBunTestWorkingFolder(
+    launch.workspace,
+    launch.testFile,
+    signal,
+  )
   const planned = launch.execution.workingFolder
   const changed = (what: string) =>
     new StudyError(
