@@ -72,25 +72,27 @@ const FAILURES_MARKER = 'stress-run.txt'
  *
  * @param output - The run's output (spec reporter).
  * @param file - The test file as given to the run; Node prints it relative to the working folder.
- * @returns `true` when the runner's own summary counts one test and a passed top-level entry is named after the file. Lines that the test file itself printed do not change the answer, whatever they look like; a file whose one matching test is named exactly like the file's path still reads as no match.
+ * @returns `true` when the runner's own summary counts one test and the last result before that summary is a passed entry named after the file, with its duration. Lines that the test file printed while it loaded or ran do not change the answer, whatever they look like; a file whose one matching test is named exactly like the file's path still reads as no match.
  *
  * @example
  * ```js
  * matchedNoTest('✔ a.test.js (30ms)\nℹ tests 1\n', 'a.test.js') // => true
  * matchedNoTest('✔ saves the study (1ms)\nℹ tests 1\n', 'a.test.js') // => false
  * matchedNoTest('✔ fixture ready\n✔ a.test.js (30ms)\nℹ tests 1\n', 'a.test.js') // => true
+ * matchedNoTest('✔ a.test.js\n✔ saves the study (1ms)\nℹ tests 1\n', 'a.test.js') // => false
  * ```
  */
 export function matchedNoTest(output, file) {
   const lines = output.split('\n')
   // The runner's count comes from its summary, which it prints after everything the test file printed.
-  if (lines.findLast((line) => /^ℹ tests \d+$/.test(line)) !== 'ℹ tests 1')
-    return false
-  // The one counted test is the file itself when a passed top-level entry carries its path.
-  return lines.some((line) => {
-    const match = /^✔ (.+?)(?: \(\d[\d.]*ms\))?$/.exec(line)
-    return match !== null && resolve(match[1]) === resolve(file)
-  })
+  const summaryAt = lines.findLastIndex((line) => /^ℹ tests \d+$/.test(line))
+  if (summaryAt === -1 || lines[summaryAt] !== 'ℹ tests 1') return false
+  // The one counted test is the last result before the summary: with every test filtered out, it is the file itself, which the runner names by its path with a duration.
+  const lastResult = lines
+    .slice(0, summaryAt)
+    .findLast((line) => /^[✔✖﹣▶] /.test(line))
+  const match = /^✔ (.+) \(\d[\d.]*ms\)$/.exec(lastResult ?? '')
+  return match !== null && resolve(match[1]) === resolve(file)
 }
 
 /**

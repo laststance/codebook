@@ -498,6 +498,34 @@ test('saves the study', () => {})
   })
 })
 
+// Value: protects=a --name pattern that matches a test is a clean run also when the test file prints its own path like a passed entry; fails_when=the printed line is taken for the runner's entry of the file, so a run in which the matching test passed is reported as one in which no test matched; why_new=the other printing file prints a line that names no file; seam=none (a real child process); no_claim=a file that prints such a line with a duration after its last test ended
+test('the stress command exits 0 when --name matches a test of a file that prints its own path like a passed test', async (context) => {
+  // Arrange
+  const directory = await createTestFolder(context, {
+    'prints.test.mjs': `import { test } from 'node:test'
+console.log('✔ prints.test.mjs')
+test('saves the study', () => {})
+`,
+  })
+
+  // Act
+  const result = runStress(directory, [
+    '--runs',
+    '1',
+    '--name',
+    'saves the study',
+    'prints.test.mjs',
+  ])
+
+  // Assert
+  assert.deepEqual(result, {
+    code: 0,
+    stdout:
+      'prints.test.mjs: 1 runs, 0 failed\nSTRESS: files=1 runs=1 failed_runs=0\n',
+    stderr: '',
+  })
+})
+
 // Value: protects=two commands started at once on one empty --failures folder never write into it both: one claims it and runs, the other is refused with exit 2; fails_when=both pass the emptiness check and overwrite each other's logs; why_new=the existing refusal test starts its calls one after another; seam=none; no_claim=which of the two commands wins the folder
 test('the stress command refuses a failures folder that another stress run has claimed', async (context) => {
   // Arrange
