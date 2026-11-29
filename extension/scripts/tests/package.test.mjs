@@ -21,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ZipFile } from 'yazl'
 
 import { buildPackage } from '../utils/buildPackage.mjs'
+import { loadBuiltExtension } from '../utils/loadBuiltExtension.mjs'
 import { COMPILED_DIRECTORIES } from '../utils/packageConstants.mjs'
 import { readVsixEntries } from '../utils/readVsixEntries.mjs'
 import { runPackageCommand } from '../utils/runPackageCommand.mjs'
@@ -90,13 +91,15 @@ function replaceFile(entries, path, content) {
   )
 }
 
-// Value: protects=the packaged VSIX loading outside the checkout with no bundled application, its patch identity and dependency notices; fails_when=the package carries an application fixture, loses its patch identity or its notices, or needs the checkout to load; why_new=the package contract grew with each release; seam=a real package build; no_claim=an installed editor's behavior
+// Value: protects=the packaged VSIX loading outside the checkout (its extension bundle and Wiki page worker in this process, its node request-context preload in a fresh Node, its Bun bootstrap parsed) with no bundled application, its patch identity and dependency notices; fails_when=the package carries an application fixture, loses its patch identity or its notices, needs the checkout to load, or its build no longer loads the preload or parses the bootstrap it ships; why_new=the package contract grew with each release; Cycle 0155 review round (nothing loaded the shipped preload and bootstrap bundles); seam=a real package build; no_claim=an installed editor's behavior, or the bootstrap under Bun
 test('a real VSIX loads outside the checkout and excludes bundled applications and preserves patch identity and dependency notices', async () => {
   // Arrange / Act
   const checked = await verifyPackageContent(original)
   // Assert
   assert.equal(receipt.isolatedModuleLoad, true)
   assert.equal(receipt.isolatedWikiPageWorker, true)
+  assert.equal(receipt.isolatedNodeRequestContextPreload, true)
+  assert.equal(receipt.bunInspectorBootstrapParses, true)
   assert.equal(checked.extension.version, '0.2.150')
   assert.equal(checked.extension.apiVersion, '1.46')
   assert.equal(checked.entries, 37)
@@ -235,6 +238,86 @@ test('the packaged Devin bridge exits 1 with the recovery line when no Codebook 
   assert.equal(
     result.stderr.trim(),
     `Codebook is not running for ${workspace} in this Devin Desktop window. Open Codebook here, run Codebook: Set Up AI Chat, then reload the window.`,
+  )
+})
+
+// Value: protects=every node or tsx server run of the installed VSIX, which imports dist/nodeRequestContext.js into the learner's Node before the server's entry (`node --import`): a preload bundle that throws at load fails the package build, naming the preload and its error, instead of shipping and breaking each such run where only native QA would see it; fails_when=the isolated load no longer imports the shipped preload in a Node process of its own, or accepts a preload whose process exits non-zero or writes to stderr; why_new=Cycle 0155 review round (the VSIX ships an esbuild bundle of the preload, not the compiler's output the tests import, and nothing loaded it); seam=loadBuiltExtension on the real VSIX's entries with the preload's bytes replaced; no_claim=a learner's server run, or the preload on a Node other than the build's
+test('a VSIX whose node request-context preload throws at load fails the isolated load, naming the preload and its error', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.set(
+    'extension/dist/nodeRequestContext.js',
+    Buffer.from('throw new Error("preload broke at load");\n'),
+  )
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged node request-context preload did not load cleanly in a fresh Node outside the checkout, or left no request-context holder.',
+  )
+  assert.equal(failure?.actual.code, 1)
+  assert.equal(failure?.actual.stdout, '')
+  assert.match(failure?.actual.stderr ?? '', /^Error: preload broke at load$/m)
+})
+
+// Value: protects=the request context of every node or tsx server run of the installed VSIX: the shipped preload must leave `globalThis[Symbol.for('codebook.request')]` defined in the process it loads into, the holder a declared stop's evaluate reads; fails_when=the isolated load accepts a preload that loads cleanly but installs no holder, so a run's declared stops could no longer tell which request's handling started the stopped work; why_new=Cycle 0155 review round; seam=loadBuiltExtension on the real VSIX's entries with an empty preload; no_claim=what the holder records for a request (nodeRequestContextPreload.test.ts covers it on the compiler's output)
+test('a VSIX whose node request-context preload loads but installs no request-context holder fails the isolated load', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.set(
+    'extension/dist/nodeRequestContext.js',
+    Buffer.from('"use strict";\n'),
+  )
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged node request-context preload did not load cleanly in a fresh Node outside the checkout, or left no request-context holder.',
+  )
+  assert.deepEqual(failure?.actual, {
+    code: 0,
+    stdout: 'undefined',
+    stderr: '',
+  })
+})
+
+// Value: protects=every `loader: "bun"` server run of the installed VSIX, which preloads dist/bunInspectorBootstrap.js into the learner's Bun (`bun --preload`): a bootstrap bundle that does not parse fails the package build, naming the bootstrap, instead of shipping; fails_when=the isolated load no longer parses the shipped bootstrap, or accepts one whose parse exits non-zero; why_new=Cycle 0155 review round (the package job installs no Bun, so the bootstrap is parsed with `node --check`, not loaded); seam=loadBuiltExtension on the real VSIX's entries with the bootstrap's bytes replaced; no_claim=that the bootstrap loads in Bun or opens its inspector (native QA's `loader: "bun"` runs show that)
+test('a VSIX whose Bun inspector bootstrap does not parse fails the isolated load, naming the bootstrap', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.set(
+    'extension/dist/bunInspectorBootstrap.js',
+    Buffer.from('const = 1\n'),
+  )
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged Bun inspector bootstrap does not parse.',
+  )
+  assert.equal(failure?.actual.code, 1)
+  assert.equal(failure?.actual.stdout, '')
+  assert.match(
+    failure?.actual.stderr ?? '',
+    /^SyntaxError: Unexpected token '='$/m,
   )
 })
 

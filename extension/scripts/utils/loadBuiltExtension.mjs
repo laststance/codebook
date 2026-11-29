@@ -1,13 +1,63 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { Module, createRequire, isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 /** How long the packaged Wiki page worker may take for its small check page: the reader's own deadline, as a slow runner may start the worker slowly. */
 const PACKAGED_PAGE_WORKER_DEADLINE_MS = 10_000
 
-/** Loads only this build's byte-verified artifact outside the checkout with native imports allowed, the extension's bundle and the Wiki page worker, which it runs on one page; never used by the standalone checker. @example await loadBuiltExtension(verifiedEntries) */
+/** How long the Node process that loads the packaged request-context preload, or parses the Bun bootstrap, may run: it only starts and reads one file, so this leaves a slow runner the room the page worker gets. */
+const PACKAGED_PROCESS_DEADLINE_MS = 10_000
+
+/** What the preload's own process evaluates once the preload has loaded: the type of the request-context holder the preload installs (`globalThis[Symbol.for('codebook.request')]`, `src/runtimeSupport/requestContextHolder.ts`), `object` once it is there. */
+const REQUEST_CONTEXT_HOLDER_PROBE =
+  "process.stdout.write(typeof globalThis[Symbol.for('codebook.request')])"
+
+/**
+ * Runs one Node process on a file of the extracted package, in that folder and with an empty environment, and says how it ended.
+ * Why it exists: the request-context preload and the Bun bootstrap run in a learner's server process (`node --import`, `bun --preload`), never in the package build's, so each is checked in a fresh process; the empty environment keeps a caller's `NODE_OPTIONS` from adding output.
+ * Called by {@link loadBuiltExtension}.
+ * @param nodeArguments - Node's arguments: `--import` with the preload's file URL and `-e` with {@link REQUEST_CONTEXT_HOLDER_PROBE}, or `--check` with the bootstrap's path.
+ * @param directory - The extracted package outside the checkout, the process's working directory.
+ * @returns How the process ended, with everything it printed:
+ * - `code: 0` after a clean exit;
+ * - `code` the exit code after a failed one, or the signal's name (`SIGKILL`) when the deadline ended it.
+ * @example
+ * await runPackagedNode(['--check', '/tmp/load/dist/bunInspectorBootstrap.js'], '/tmp/load') // => { code: 0, stdout: '', stderr: '' }
+ */
+function runPackagedNode(nodeArguments, directory) {
+  return new Promise((resolve) =>
+    execFile(
+      process.execPath,
+      nodeArguments,
+      {
+        cwd: directory,
+        env: {},
+        timeout: PACKAGED_PROCESS_DEADLINE_MS,
+        killSignal: 'SIGKILL',
+      },
+      (error, stdout, stderr) =>
+        resolve({
+          code: error ? (error.code ?? error.signal) : 0,
+          stdout,
+          stderr,
+        }),
+    ),
+  )
+}
+
+/**
+ * Loads this build's byte-verified VSIX entries outside the checkout, as a learner's server and an installed editor would: the node request-context preload in a fresh Node, the Bun inspector bootstrap's syntax, then the extension's bundle and the Wiki page worker, which it runs on one page.
+ * Why it exists: the VSIX ships esbuild bundles that no test imports (the tests import the compiler's output), so a bundle that throws at load would otherwise reach only native QA. Called by {@link buildPackage} once the archive's content is verified; never by the standalone checker, which runs no code of the archive it checks.
+ * @param entries - The VSIX entries by archive path (`extension/dist/extension.js`, …), as {@link readVsixEntries} returns them.
+ * @returns The receipt's isolated-load fields, each `true`.
+ * @throws The first check that fails: an `AssertionError` naming the file (for the preload and the bootstrap its diff shows what their process printed), or the error the extension's bundle threw while it loaded.
+ * @example
+ * await loadBuiltExtension(verifiedEntries) // => { isolatedModuleLoad: true, isolatedWikiPageWorker: true, isolatedNodeRequestContextPreload: true, bunInspectorBootstrapParses: true }
+ */
 export async function loadBuiltExtension(entries) {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-installed-load-')),
     nativeRequire = createRequire(import.meta.url)
@@ -18,6 +68,32 @@ export async function loadBuiltExtension(entries) {
       await mkdir(dirname(destination), { recursive: true })
       await writeFile(destination, content)
     }
+    // A node or tsx server run imports the shipped preload into the learner's Node before the server's entry (`node --import`): it must load in a fresh Node, print nothing and leave the request-context holder defined.
+    const preload = await runPackagedNode(
+      [
+        '--import',
+        pathToFileURL(join(directory, 'dist/nodeRequestContext.js')).href,
+        '-e',
+        REQUEST_CONTEXT_HOLDER_PROBE,
+      ],
+      directory,
+    )
+    // The assertion's diff below its sentence shows what the process printed.
+    assert.deepEqual(
+      preload,
+      { code: 0, stdout: 'object', stderr: '' },
+      'The packaged node request-context preload did not load cleanly in a fresh Node outside the checkout, or left no request-context holder.',
+    )
+    // A `loader: "bun"` server run preloads the shipped bootstrap into the learner's Bun (`bun --preload`); the package job (package.yml) installs no Bun, so the bundle is only parsed here.
+    const bootstrap = await runPackagedNode(
+      ['--check', join(directory, 'dist/bunInspectorBootstrap.js')],
+      directory,
+    )
+    assert.deepEqual(
+      bootstrap,
+      { code: 0, stdout: '', stderr: '' },
+      'The packaged Bun inspector bootstrap does not parse.',
+    )
     /** Compiles one bundled file of the extracted package with a require that finds only the editor and Node's own modules. */
     const loadIsolated = async (file) => {
       const filename = join(directory, file),
@@ -57,7 +133,12 @@ export async function loadBuiltExtension(entries) {
       },
       'The packaged Wiki page worker did not prepare a page outside the checkout.',
     )
-    return { isolatedModuleLoad: true, isolatedWikiPageWorker: true }
+    return {
+      isolatedModuleLoad: true,
+      isolatedWikiPageWorker: true,
+      isolatedNodeRequestContextPreload: true,
+      bunInspectorBootstrapParses: true,
+    }
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
