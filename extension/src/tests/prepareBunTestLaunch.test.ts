@@ -192,6 +192,103 @@ test('a bun-test launch whose nearest package.json moved after the plan is refus
   )
 })
 
+// Value: protects=the run manifest's workingFolderHasBunfig stays true of the launch: a bunfig.toml that appears in the working folder after the plan (its preloads would run before the test), or one the plan saw that is gone, refuses the launch as a changed plan naming which, before anything runs; fails_when=the bunfig.toml comparison is dropped or inverted, so Bun loads a bunfig.toml the manifest says the folder lacks (or runs without one it names), or the refusal names the other change; why_new=Cycle 0156 /gstack-ship Step 7 coverage audit: the changed-plan tests cover a moved package.json, a moved link and a changed Bun, but neither bunfig.toml branch of verifyBunTestPlan; seam=none; no_claim=a bunfig.toml changed after the launch (Bun reads it at its start), or what its preloads do
+test('a bun-test launch whose working folder gained or lost its bunfig.toml after the plan is refused as a changed plan', async (t) => {
+  // Arrange
+  const gained = await packageTest(t, ['slug', 'lowers the title'])
+  await writeFile(
+    join(gained.root, 'packages', 'app', 'bunfig.toml'),
+    '[test]\npreload = ["./test/setup.ts"]\n',
+  )
+  const lost = await packageTest(t, ['slug', 'lowers the title'])
+  const lostBunfig = join(lost.root, 'packages', 'app', 'bunfig.toml')
+  await writeFile(lostBunfig, '[test]\npreload = ["./test/setup.ts"]\n')
+  const planWithBunfig = await planBunTestExecution({
+    root: lost.root,
+    testFile: join(lost.root, lost.configuration.testFile),
+    resolveBun: async () => LEARNER_BUN,
+  })
+  await rm(lostBunfig)
+
+  // Act
+  const appeared = await launchRefusalOf(
+    gained.root,
+    gained.configuration,
+    gained.plan,
+    async () => LEARNER_BUN,
+  )
+  const gone = await launchRefusalOf(
+    lost.root,
+    lost.configuration,
+    planWithBunfig,
+    async () => LEARNER_BUN,
+  )
+
+  // Assert
+  assert.equal(planWithBunfig.summary.workingFolderHasBunfig, true)
+  assert.deepEqual(
+    [appeared, gone].map((refusal) =>
+      refusal instanceof StudyError
+        ? { code: refusal.code, message: refusal.message }
+        : refusal,
+    ),
+    [
+      {
+        code: 'INVALID_CONFIGURATION',
+        message:
+          "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (a bunfig.toml appeared in packages/app); start the test again.",
+      },
+      {
+        code: 'INVALID_CONFIGURATION',
+        message:
+          "node-test's plan for packages/app/test/slug.test.ts changed while the run was preparing (the bunfig.toml of packages/app is gone); start the test again.",
+      },
+    ],
+  )
+})
+
+// Value: protects=a bunfig.toml that stays in the working folder from plan to launch is no change: the launch is prepared as planned, in the package folder with the same sealed command; fails_when=the bunfig.toml comparison refuses every working folder that holds one (an inverted or always-true check), so no package with a bunfig.toml could run its tests; why_new=Cycle 0156 /gstack-ship Step 7 rating: the changed-plan tests cover a bunfig.toml that appeared or is gone, but none keeps one in place, so such a check passed the suite; seam=none; no_claim=what the bunfig.toml's own options do in Bun
+test('a bun-test launch whose working folder kept its bunfig.toml since the plan is prepared as planned', async (t) => {
+  // Arrange
+  const { root, configuration } = await packageTest(t, [
+    'slug',
+    'lowers the title',
+  ])
+  await writeFile(
+    join(root, 'packages', 'app', 'bunfig.toml'),
+    '[test]\npreload = ["./test/setup.ts"]\n',
+  )
+  const planWithBunfig = await planBunTestExecution({
+    root,
+    testFile: join(root, configuration.testFile),
+    resolveBun: async () => LEARNER_BUN,
+  })
+
+  // Act
+  const launch = await prepareBunTestLaunch(
+    root,
+    configuration,
+    planWithBunfig,
+    async () => LEARNER_BUN,
+  )
+  t.after(() => removeTestFolder(launch.report.directory))
+
+  // Assert
+  assert.equal(planWithBunfig.summary.workingFolderHasBunfig, true)
+  assert.equal(launch.workingFolder, join(root, 'packages', 'app'))
+  assert.deepEqual(launch.args, [
+    'test',
+    '--no-install',
+    '--preload',
+    BUN_TEST_BOOTSTRAP,
+    '--timeout=600000',
+    '--reporter=junit',
+    `--reporter-outfile=${launch.report.file}`,
+    '--test-name-pattern=^slug lowers the title$',
+    './test/slug.test.ts',
+  ])
+})
+
 // protects=F27: the file Bun runs is the file the launch's checks verified: a cited test path that is a link, pointed at another file of the same text after the plan, is refused as a changed plan instead of running the planned ./ path while the checks and the history name the new file; fails_when=the launch seals the planned ./test/slug-v1.test.ts after checking slug-v2.test.ts, so Bun runs a file no check verified right before the launch; no_claim=a link changed after the launch (Bun reads the file at its start)
 test('a bun-test launch whose test file link points at another file since the plan is refused as a changed plan', async (t) => {
   // Arrange

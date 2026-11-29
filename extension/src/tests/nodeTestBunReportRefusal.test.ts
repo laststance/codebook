@@ -22,6 +22,9 @@ import { createHarness } from './helpers'
 const BUN_TWO_TESTS =
   'The title pattern matched 2 tests in src/theme.test.ts: ["theme","switches to dark"], ["theme switches","to dark"]; Codebook requires exactly the cited test.'
 
+/** Bun's report of a run whose title pattern ran no test of the cited file. */
+const BUN_NO_MATCH = 'The title pattern matched no test in src/theme.test.ts.'
+
 /** Vitest's report of a run whose name pattern ran two tests. */
 const VITEST_TWO_TESTS =
   'Vitest ran 2 tests (["theme","switches to dark"], ["theme switches","to dark"]); Codebook requires exactly the cited test.'
@@ -39,6 +42,8 @@ type RefusalRunSteps = {
   complete?: () => ReturnType<NodeTestRuntime['complete']>
   /** Makes the advance to the next stop fail, as a test that exited before it does. */
   advanceFails?: () => Error
+  /** Makes the preparation fail before the first stop, as a test that exited before it does; nothing reaches a stop. */
+  prepareFails?: () => Error
 }
 
 /**
@@ -115,6 +120,11 @@ async function refusalRunHarness(steps: RefusalRunSteps) {
       return refusal
     },
     async prepare() {
+      // A test that exited before its first stop has its report read, as the owned run's early-exit explanation does.
+      if (steps.prepareFails) {
+        refusal = steps.refusal
+        throw steps.prepareFails()
+      }
       return stops[cursor]!
     },
     hasNextStop() {
@@ -370,6 +380,50 @@ test('a Bun run that exits before its second stop under a refusing report seals 
       reason: BUN_TWO_TESTS,
     })
     assert.deepEqual(state.nodeTest?.learningMissing, [{ kind: 'summary' }])
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// Value: protects=F3's mark needs a stop: a Bun run whose title pattern matched no test exits before its first stop under that refusing report, and its history still seals partial and reopens verified, with no stop attributed to no test and only the missing execution named, in the run resource and in the store alike; fails_when=the seal attributes stops to no test although the run recorded none (the writer's rule for a history without a stop is dropped), so the store reads the run's replay as damaged and Saved studies list it unavailable; why_new=Cycle 0156 /gstack-ship Step 7 coverage audit: every refused run of this file reached a stop, and the history tests edit a stop-less seal by hand, leaving the writer's omission of the mark open; seam=none; no_claim=the early-exit sentence itself (ownedNodeTestRunBun tests) and a real Bun run (the owned run is a fake that keeps the report's refusal as OwnedNodeTestRun does)
+test('a Bun run whose title pattern matched no test ends before its first stop and its replay still reopens, with no stop attributed to no test', async () => {
+  // Arrange
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    refusal: BUN_NO_MATCH,
+    prepareFails: () =>
+      new StudyError(
+        'RUNTIME_FAILED',
+        `Owned Node test exited with code 1 before declared stop 1. ${BUN_NO_MATCH} Its output is in the Codebook test output; see codebook://help/node-test.`,
+      ),
+  })
+  try {
+    // Act
+    const { record, studyId } = await run.start()
+    await waitUntil(() => record.stopped, 'the refused run released')
+    const state = run.service.state(record)
+    const summary = await run.service.nodeHistoryStore!.summarize(studyId)
+
+    // Assert
+    assert.deepEqual(
+      {
+        historyStatus: state.nodeTest?.historyStatus,
+        captureMissing: state.nodeTest?.captureMissing,
+      },
+      { historyStatus: 'partial', captureMissing: [{ kind: 'execution' }] },
+    )
+    assert.deepEqual(
+      {
+        verification: summary?.verification,
+        stopCount: summary?.stopCount,
+        captureMissing: summary?.captureMissing,
+      },
+      {
+        verification: 'verified',
+        stopCount: 0,
+        captureMissing: [{ kind: 'execution' }],
+      },
+    )
   } finally {
     await run.harness.close()
   }
