@@ -155,6 +155,44 @@ test('a declared stop whose work runs in no request of the run while the declare
   assert.deepEqual(harness.debug.resumed, [])
 })
 
+// Value: protects=a stop held as outside the request while the declared request is still out (its work runs in no request of the run) leaves the request able to capture its own stop: once the learner continues the held stop, the next declared stop that runs in the declared request's context is captured with attribution request, the run reads paused, and no held pause remains; fails_when=the hold outlives the learner's Continue (a held pause stays behind), so the run keeps reading unattributed at the request's own stop, or that stop is held, refused or tied by timing; why_new=Cycle 0155 ship pass 1: an outside verdict now starts an unattributed hold while the declared request is out, a state no earlier code reached, and the tests above only check that the hold starts; seam=the run harness's fake debugger reporting both context answers and the learner's Continue of the held stop; no_claim=a real server's order of the two stops
+test('a stop held outside the request while the declared request is out leaves the request own stop to be captured once the learner continues it', async () => {
+  // Arrange
+  const harness = await readyHarness()
+  await sendRequest(harness)
+  const heldToken = harness.debug.pause({
+    ...DECLARED_STOP,
+    inRequestWindowAtStop: true,
+    inSignInAtStop: false,
+    requestContext: { kind: 'read', context: null, seen: ['run-1/declared'] },
+  })
+  await until(harness, (current) => current.state === 'unattributed')
+  // Act
+  harness.debug.nativeContinue(heldToken)
+  harness.debug.pause({
+    ...DECLARED_STOP,
+    inRequestWindowAtStop: true,
+    inSignInAtStop: false,
+    requestContext: {
+      kind: 'read',
+      context: 'run-1/declared',
+      seen: ['run-1/declared'],
+    },
+  })
+  // Either the run pauses at the request's own stop or a held pause is still in the way.
+  const view = await until(
+    harness,
+    (current) => current.state === 'paused' || current.heldPause !== undefined,
+  )
+  // Assert
+  assert.equal(view.state, 'paused')
+  assert.equal(view.heldPause, undefined)
+  assert.equal(view.captures.length, 1)
+  assert.equal(view.captures[0]?.attribution, 'request')
+  assert.deepEqual(view.stopsReached, [0])
+  assert.deepEqual(harness.debug.resumed, [])
+})
+
 // Value: protects=a declared stop that work no request of the run started (a boot job) reaches while the sign-in is out is held as outside the request, never resumed; fails_when=the sign-in phase decides before the request context, so background work is resumed and listed in stopsHitDuringSignIn as the sign-in's, against the help; why_new=the context also decides inside the sign-in's window (Issue 388), and the test above covers the outside verdict only while the declared request is out; seam=the run harness's fake debugger and sender for a run with sign-in; no_claim=a real boot job's context (the real-process test covers it, without sign-in)
 test('a declared stop whose work runs in no request of the run while the sign-in is out is held as outside the request, not resumed as a sign-in stop', async () => {
   // Arrange
