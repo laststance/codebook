@@ -40,6 +40,7 @@ import { nextHelp, REPOSITORY_BROWSER_START_HERE } from './nextHelp'
 import type { NodeHistorySummary } from './nodeHistorySummary'
 import { nodeScriptHelp } from './nodeScriptHelp'
 import { nodeServerHelp } from './nodeServerHelp'
+import { nodeTestBunHelp } from './nodeTestBunHelp'
 import { nodeTestConfigSchema } from './nodeTestConfigSchemas'
 import { operationsHelp } from './operationsHelp'
 import { reactScriptsHelp } from './reactScriptsHelp'
@@ -370,6 +371,8 @@ export async function readResource(
         output: 'Bounded by the owned Node process adapter.',
         vitest: `node-test runs a test the way its package's own vitest command would: in its Vitest root, the nearest folder above the test that holds a Vitest or Vite config (the repository root when none does), with that config and the Vitest ${NODE_TEST_MINIMUM_VITEST_MAJOR} or later Node resolves from there (the package's own or one hoisted to an ancestor inside the repository), unless the repository root's config already selects the test exactly once, which keeps the run at the root as before. The run manifest names it as vitestRoot with vitestRootReason, rootClaim, vitestConfigFiles and skippedConfigFiles. The run uses Codebook's fixed environment (CI=true, NODE_ENV=test), not the variables or options of the package's test script. The test runs in whatever environment that config sets (jsdom or happy-dom included) in Vitest's Node mode (browser mode is not supported): Codebook passes no --environment, so the environment changes only through that config or the test file's own // @vitest-environment comment. Verified on macOS: jsdom with Vitest 5 in VS Code Copilot Chat and Cursor Agent, jsdom with Vitest 4 and happy-dom with Vitest 5 in VS Code Copilot Chat; other combinations are not verified.`,
       },
+      // A test of Bun's test runner (adapter "bun-test", API 1.47) runs, pauses and reports otherwise than the Vitest test the rest of this help describes.
+      bunTest: nodeTestBunHelp(),
     })
   if (uri === 'codebook://help/repository')
     return json({

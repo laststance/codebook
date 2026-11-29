@@ -85,7 +85,7 @@ import type {
   PagesAttributionSummary,
   PagesResumedHitCount,
 } from './utils/pagesHitLedger'
-import type { NodeTestExecutionPlan } from './utils/planNodeTestExecution'
+import type { NodeTestRunPlan } from './utils/planNodeTestExecution'
 import type { ApiProcessState } from './utils/readApiProcessState'
 import type { ReadinessEntryRequest } from './utils/readinessEntryRecord'
 import type { RepositoryAdapterReadiness } from './utils/readRepositoryAdapterReadiness'
@@ -817,24 +817,24 @@ export interface StudyEnvironment {
     control?: RuntimeControl,
   ): Promise<StudyRuntime>
   /**
-   * Checks the files a node-test configuration names against the opened repository and the editor's open documents of the cited sources ({@link checkNodeTestFiles}), then plans the run ({@link planNodeTestExecution}): its Vitest root, the root claim, its Vitest and its filter, before the run's history begins; a refusal ends the run with its typed error and records nothing.
+   * Checks the files a node-test configuration names against the opened repository and the editor's open documents of the cited sources ({@link checkNodeTestFiles}), then plans the run before its history begins: for `vitest-node` its Vitest root, the root claim, its Vitest and its filter ({@link planNodeTestExecution}), for `bun-test` its working folder and the learner's Bun ({@link planBunTestExecution}); a refusal ends the run with its typed error and records nothing.
    * @param citedSources - The article's text of every source the selected node cites; an open editor document with other text refuses the start.
    * @param control - The start's cancellation, its preparation deadline and who hears of an unreleased root listing ({@link NodeTestPreparationControl}).
    * @returns The execution plan the run launches with.
-   * @throws The typed refusal of a path that is not a file, a changed source or a changed test file, a cited source open in the editor with other text, and every refusal of the plan's Vitest rules.
+   * @throws The typed refusal of a path that is not a file, a changed source or a changed test file, a test file written for the other test runner, a cited source open in the editor with other text, every refusal of the plan's Vitest rules, and a missing, unreadable or older Bun of a `bun-test` run (`PREREQUISITE_MISSING`).
    */
   checkNodeTestFiles?(
     configuration: NodeTestConfiguration,
     citedSources: ConfiguredDescriptor['sources'],
     control: NodeTestPreparationControl,
-  ): Promise<NodeTestExecutionPlan>
+  ): Promise<NodeTestRunPlan>
   createNodeTestRun?(
     configuration: NodeTestConfiguration,
     record: (type: string, detail?: unknown) => unknown,
     /** The article's text of every source the selected node cites: the run refuses its start, and ends at a continuation or at a stop, while the editor holds other text for one of them. */
     citedSources: ConfiguredDescriptor['sources'],
     /** The plan {@link StudyEnvironment.checkNodeTestFiles} returned; `undefined` only for an environment without that check, which then refuses. */
-    plan: NodeTestExecutionPlan | undefined,
+    plan: NodeTestRunPlan | undefined,
   ): Promise<NodeTestRuntime>
   /**
    * Creates the node-server run of a parsed configuration ({@link NodeServerRuntime}); its {@link NodeServerRuntime.prepare} checks the launch inputs, spawns and attaches. Environments without it read node-server as not ready.

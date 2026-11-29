@@ -38,6 +38,8 @@ type PreparedNodeTestStop = CheckedNodeTestStop
 /** A private folder owned by one run; `file` is where Vitest writes the JSON report that proves which test ran. */
 type NodeTestReportLocation = { directory: string; file: string }
 export type PreparedNodeTestLaunch = {
+  /** The runner the launch is for: Vitest, whether named or not; an `adapter: "bun-test"` run launches a `PreparedBunTestLaunch` instead. */
+  runner?: 'vitest-node'
   /** The opened repository's real root: source checks, citations, the debugger's attach, history and replay stay bound to it. */
   workspace: string
   /** The canonical Vitest root the listing and the launch run in: the cited test's nearest config folder, or {@link PreparedNodeTestLaunch.workspace} in root mode. */

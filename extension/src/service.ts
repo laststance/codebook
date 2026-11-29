@@ -234,7 +234,7 @@ import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { numberSourceLines } from './utils/numberSourceLines'
 import { parseChromeExtensionConfiguration } from './utils/parseChromeExtensionConfiguration'
 import { pauseLabelOf } from './utils/pauseLabelOf'
-import type { NodeTestExecutionPlan } from './utils/planNodeTestExecution'
+import type { NodeTestRunPlan } from './utils/planNodeTestExecution'
 import { pointRootStartToPackages } from './utils/pointRootStartToPackages'
 import { prepareNodeScriptStudy } from './utils/prepareNodeScriptStudy'
 import { prepareNodeServerStudy } from './utils/prepareNodeServerStudy'
@@ -459,7 +459,7 @@ export type StudyRecord = StudyRecordState &
       configurationHash: string
       descriptor: ConfiguredDescriptor
       /** The plan of the pre-history check ({@link StudyEnvironment.checkNodeTestFiles}), kept outside `configuration` so `configurationHash` stays the agent's; the manifest names its facts. */
-      execution?: NodeTestExecutionPlan
+      execution?: NodeTestRunPlan
     }
     nodeServer?: NodeServerRecordState
     nodeScript?: NodeScriptRecordState

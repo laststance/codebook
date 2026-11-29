@@ -4,6 +4,7 @@ import { StudyError } from '../errors'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
+import { assertTestFileFitsAdapter } from './assertTestFileFitsAdapter'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
 
 /** One declared stop with the real file it cites. */
@@ -44,12 +45,12 @@ async function ownedFile(
 }
 
 /**
- * Checks, before a test run's history exists, every file a node-test configuration names: each path is a regular file inside the opened repository, each declared stop's source still has the hash the article cites, and the test file still has its declared hash; called by the study environment for {@link StudyService}'s preparation, so a refusal ends the run with its typed `error`, creates no history and frees the run's slot, and by {@link prepareNodeTestLaunch}, which checks again right before Vitest is asked anything.
+ * Checks, before a test run's history exists, every file a node-test configuration names: each path is a regular file inside the opened repository, each declared stop's source still has the hash the article cites, and the test file still has its declared hash and loads no module of the other test runner than the declared adapter; called by the study environment for {@link StudyService}'s preparation, so a refusal ends the run with its typed `error`, creates no history and frees the run's slot, and by {@link prepareNodeTestLaunch}, which checks again right before Vitest is asked anything.
  * Each refusal names the field, the path and both hashes and ends with its fix (the Error contract of plan version 7).
  * @param workspace - The opened repository's root.
  * @param configuration - The validated node-test configuration of a new run.
  * @returns The repository's real root, the real test file and every declared stop with its real file, in declaration order.
- * @throws An `INVALID_CONFIGURATION` {@link StudyError} for a path that is not a file and for a changed test file; a `SOURCE_CHANGED` one for a declared stop whose source changed.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} for a path that is not a file, for a changed test file and for a test file written for the other test runner than the declared adapter ({@link assertTestFileFitsAdapter}); a `SOURCE_CHANGED` one for a declared stop whose source changed.
  * @example
  * await checkNodeTestFiles('/repo', configuration)
  * // => { root: '/repo', testFile: '/repo/app/lib/data.test.ts', stops: [{ file: '/repo/app/lib/data.ts', source, inspections }] }
@@ -85,30 +86,34 @@ export async function checkNodeTestFiles(
     source: stop.source,
     inspections: stop.inspections,
   }))
-  // One concurrent read per distinct file: a file cited twice (two stops in one file, or a stop in the test file) is read and hashed once.
-  const hashes = new Map<string, Promise<string>>()
-  for (const file of [...stops.map((stop) => stop.file), testFile])
-    if (!hashes.has(file))
-      hashes.set(
-        file,
-        readFile(file).then((content) => sha256(content)),
-      )
+  // One concurrent read per distinct file: a file cited twice (two stops in one file, or a stop in the test file) is read once.
+  const reads = new Map(
+    [...new Set([...stops.map((stop) => stop.file), testFile])].map((file) => [
+      file,
+      readFile(file),
+    ]),
+  )
   // A refusal on an earlier stop leaves later reads unawaited; their failures must not surface as unhandled rejections.
-  for (const pending of hashes.values()) pending.catch(() => undefined)
+  for (const pending of reads.values()) pending.catch(() => undefined)
+  const contentOf = (file: string): Promise<Buffer> =>
+    reads.get(file) ?? readFile(file)
   // Each stop's source first: a changed source is fixed in the article, a changed test in the start alone.
   for (const [index, stop] of stops.entries()) {
-    const current = await hashes.get(stop.file)
+    const current = sha256(await contentOf(stop.file))
     if (current !== stop.source.hash)
       throw new StudyError(
         'SOURCE_CHANGED',
         `node-test preparation refused: declared stop ${index + 1} cites ${stop.source.path} with SHA-256 ${stop.source.hash}, but the file now has ${current}. Read it with codebook_source, publish the article with the current source, then start with a new key.`,
       )
   }
-  const testHash = await hashes.get(testFile)
+  const testBytes = await contentOf(testFile)
+  const testHash = sha256(testBytes)
   if (testHash !== configuration.testHash)
     throw new StudyError(
       'INVALID_CONFIGURATION',
       `node-test preparation refused: testHash ${configuration.testHash} does not match ${configuration.testFile}, which now has SHA-256 ${testHash}. Read the test file with codebook_source and start with its current hash and a new key.`,
     )
+  // The test file's verified bytes tell whether it was written for the other test runner than the declared adapter runs.
+  assertTestFileFitsAdapter(configuration, testBytes.toString('utf8'))
   return { root, testFile, stops }
 }

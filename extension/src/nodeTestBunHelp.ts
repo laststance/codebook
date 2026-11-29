@@ -1,0 +1,86 @@
+import {
+  BUN_MINIMUM_VERSION,
+  BUN_TEST_API,
+  BUN_TEST_LOAD_TIME_STOP_TEXT,
+  BUN_VERSION_READ_TIMEOUT_MS,
+  MILLISECONDS_PER_SECOND,
+  REPOSITORY_RUN_TIMEOUT_MS,
+} from './constants'
+import { testFileAdapterMismatchText } from './utils/assertTestFileFitsAdapter'
+import { bunTestRefusalOf } from './utils/requireBunTestRuntime'
+import { BUN_LOOKUP_DESCRIPTION } from './utils/resolveBunRuntime'
+import { unboundBunStopText } from './utils/unboundBunStopText'
+
+/**
+ * The `bunTest` section of `codebook://help/node-test`: when an agent declares `adapter: "bun-test"`, where and how Codebook runs the test, the title pattern, the refusals and failures with their exact sentences, and the limits.
+ *
+ * Why it exists: the rest of the node-test help is worded for Vitest (`vitest-node`), and a Bun test differs in its working folder, its title pattern (no listing, so a pattern that matches two tests is rejected after the run), its late arming and what a pause can save.
+ * Called by `readResource` for `codebook://help/node-test`; every sentence that a refusal or a failure of the run prints comes from the same builder the run uses, so the help and the run cannot drift apart.
+ * @returns The section, as JSON-serializable text.
+ * @example nodeTestBunHelp().declare // => 'Declare adapter "bun-test" (API 1.47 or later) when the test file imports bun:test …'
+ */
+export function nodeTestBunHelp() {
+  return {
+    declare: `Declare adapter "bun-test" (API ${BUN_TEST_API} or later) when the test file imports bun:test or the package's test script runs bun test; a Vitest test keeps adapter "vitest-node". The adapter is declared, never detected: bun test also runs node:test and globals-only files, so a file's imports cannot choose it.`,
+    workingFolder:
+      "The test runs in its working folder: the nearest folder at or above the test file, inside the repository, that holds a package.json (the repository root when none does). That is where the package's own bun test runs and reads bunfig.toml. The run manifest names runner bun-test, workingFolder (repository-relative, . at the root), workingFolderHasBunfig, bunExecutable and bunVersion.",
+    prerequisite: `Bun ${BUN_MINIMUM_VERSION} or later, found as ${BUN_LOOKUP_DESCRIPTION}; the start checks it before the run's history begins.`,
+    command: `Codebook runs bun test --no-install --preload <its test bootstrap> --timeout=${REPOSITORY_RUN_TIMEOUT_MS} --reporter=junit --reporter-outfile=<a private report> --test-name-pattern=<the title pattern> ./<the test file from the working folder>, with Codebook's fixed environment (CI=true, NODE_ENV=test), in a process group of its own. The bootstrap opens the native debugger's endpoint and holds the tests in a beforeAll until Codebook armed the first declared stop; each later stop is armed during the previous pause.`,
+    titlePattern:
+      'testTitles are the titles as bun test names them: every enclosing describe title, outermost first, then the test title. Codebook joins them with one space, escapes every regular-expression character and anchors the pattern at both ends (^…$), because bun test matches --test-name-pattern against the titles joined by one space. Two tests whose titles join to the same text (they differ only in how they nest) both match one pattern: Bun has no listing, so both run, and the run is rejected after the fact from Bun\'s report ("The title pattern matched <N> tests in <testFile>: <their title paths>; Codebook requires exactly the cited test."), with none of its captures claimable.',
+    refusals: [
+      {
+        code: 'INVALID_CONFIGURATION',
+        when: 'adapter bun-test, and the test file imports or requires vitest',
+        message: testFileAdapterMismatchText('bun-test', '<testFile>'),
+      },
+      {
+        code: 'INVALID_CONFIGURATION',
+        when: 'adapter vitest-node, and the test file imports or requires bun:test',
+        message: testFileAdapterMismatchText('vitest-node', '<testFile>'),
+      },
+      {
+        code: 'PREREQUISITE_MISSING',
+        when: 'no Bun is found',
+        message: bunTestRefusalOf({ state: 'none' }).message,
+      },
+      {
+        code: 'PREREQUISITE_MISSING',
+        when: `the Bun found is older than ${BUN_MINIMUM_VERSION}`,
+        message: bunTestRefusalOf({ state: 'too-old', version: '<version>' })
+          .message,
+      },
+      {
+        code: 'PREREQUISITE_MISSING',
+        when: 'the Bun found does not answer bun -e',
+        message: bunTestRefusalOf({
+          state: 'not-answering',
+          failure: `<how it failed, for example: did not answer \`bun -e\` within ${BUN_VERSION_READ_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s>`,
+        }).message,
+      },
+      {
+        code: 'PREREQUISITE_MISSING',
+        when: 'the release of the Bun found cannot be read',
+        message: bunTestRefusalOf({ state: 'unreadable-identity' }).message,
+      },
+      {
+        code: 'RUNTIME_FAILED',
+        when: 'the debugger has not verified a declared stop once the test file loaded (code the test loads later, or the line that holds the debugger’s own module-entry breakpoint); for example the first stop at src/slug.ts:3',
+        message: unboundBunStopText(
+          { declaredStopIndex: 0, path: 'src/slug.ts', line: 3 },
+          'test',
+        ),
+      },
+    ],
+    results: [
+      'The result is read from Bun\'s JUnit report, which must show exactly the cited test executed in the cited file; a test that ran and failed reads failed, never passed. An exit code 0 whose report cannot confirm the cited test still fails the run, and a report that shows the cited test passed while Bun exits with another code (a timer error in a beforeAll hook, for example) reads failed with that exit code, as for Vitest. The report\'s refusals: "Bun wrote no test report, so Codebook cannot confirm that the cited test ran." (Bun ended before it wrote one, for example when the test file failed to load), "The title pattern matched no test in <testFile>.", "The title pattern matched <N> tests in <testFile>: <their title paths>; Codebook requires exactly the cited test.", "Bun ran a different test instead of the cited test: <its title path>.", "Bun reported another test file, <file>, beside the cited one.", "A beforeAll or afterAll hook failed or timed out while Bun ran <testFile>, so Bun reported an unnamed failure for it; Codebook cannot confirm the cited test\'s result.", "Bun wrote an unreadable test report." and "Bun\'s test report is larger than 1 MiB.".',
+      `A stop the test never reached ends the run as for Vitest, at the test's exit: "Owned Node test exited with code <n> before declared stop <N>. …", followed by the report's sentence when the report shows that the cited test did not run alone, otherwise by: ${BUN_TEST_LOAD_TIME_STOP_TEXT}`,
+    ],
+    limits: [
+      'No pause in code that runs while the file loads (module top level, describe callbacks, bunfig.toml preloads): such a stop is never reached and the run ends at the test’s exit. No pause either in a module the test loads later: its stop does not bind and is refused.',
+      "Only the declared inspections are saved: Bun shows a paused function's own variables as Closure (<function>) scopes, like an enclosing function's and the module's, so the replay keeps no automatic copy of the stop's scopes.",
+      `Codebook raises only Bun's default test timeout (--timeout=${REPOSITORY_RUN_TIMEOUT_MS}): a test's own shorter timeout (test(name, fn, { timeout })) still fails that test while it is paused at a stop.`,
+      "The options of the package's test script (--env-file and others) are not used: Codebook runs its own fixed command and environment; the working folder's bunfig.toml still applies.",
+    ],
+  }
+}

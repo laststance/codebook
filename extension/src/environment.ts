@@ -75,9 +75,10 @@ import {
 import { nodeServerMachineGaps } from './utils/nodeServerMachineGaps'
 import type { NodeServerOrphanStore } from './utils/nodeServerOrphanRecords'
 import { nodeTestVitestFailure } from './utils/nodeTestVitestFailure'
+import { planBunTestExecution } from './utils/planBunTestExecution'
 import {
   planNodeTestExecution,
-  type NodeTestExecutionPlan,
+  type NodeTestRunPlan,
 } from './utils/planNodeTestExecution'
 import { readRepositoryAdapterReadiness } from './utils/readRepositoryAdapterReadiness'
 import { readStatusAdapterReadiness } from './utils/readStatusAdapterReadiness'
@@ -744,6 +745,9 @@ export async function createEnvironment(
         workspace,
         configuration,
       )
+      // A Bun test has no Vitest search, root claim or listing: it runs in its package's folder on the learner's Bun, which is looked up here, before the history.
+      if (configuration.adapter === 'bun-test')
+        return planBunTestExecution({ root, testFile })
       return planNodeTestExecution({
         root,
         testFile,
@@ -766,7 +770,7 @@ export async function createEnvironment(
       configuration: NodeTestConfiguration,
       record: (type: string, detail?: unknown) => unknown,
       citedSources: ConfiguredDescriptor['sources'],
-      plan: NodeTestExecutionPlan | undefined,
+      plan: NodeTestRunPlan | undefined,
     ) {
       if (!plan)
         throw new StudyError(

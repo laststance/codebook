@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+
+import { planBunTestExecution } from '../utils/planBunTestExecution'
+
+import { removeTestFolder } from './utils/removeTestFolder'
+
+/** The Bun a learner's lookup would find, as the plan's tests give it. */
+const LEARNER_BUN = {
+  executable: '/Users/learner/.bun/bin/bun',
+  version: '1.4.5',
+}
+
+/**
+ * Writes an empty repository whose files the test names (each given its content), and removes it after the test.
+ * @param t - The test.
+ * @param files - Repository-relative paths and their contents.
+ * @returns The repository's real root.
+ */
+async function repositoryWith(
+  t: TestContext,
+  files: Record<string, string>,
+): Promise<string> {
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-bun-test-plan-')),
+  )
+  t.after(() => removeTestFolder(root))
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(join(root, path, '..'), { recursive: true })
+    await writeFile(join(root, path), content)
+  }
+  return root
+}
+
+// protects=a bun:test test of a nested package runs where that package's own `bun test` runs: the nearest folder above the test that holds a package.json, with the test's ./ path from there, and the manifest names the folder, its bunfig.toml and the Bun; fails_when=the run starts at the repository root (the package's bunfig.toml and dependencies are not read), stops at the test's own folder, names the file from the root, or the manifest lacks the runner, the folder, the bunfig fact or the Bun; no_claim=that Bun reads that bunfig.toml (the real-Bun tests run in a package folder)
+test('a test of a nested package runs in the nearest folder that holds a package.json, which the manifest names with its bunfig.toml', async (t) => {
+  // Arrange
+  const root = await repositoryWith(t, {
+    'package.json': '{ "name": "workspace", "private": true }\n',
+    'packages/app/package.json': '{ "name": "app", "private": true }\n',
+    'packages/app/bunfig.toml': '[test]\n',
+    'packages/app/test/unit/slug.test.ts': "import { test } from 'bun:test'\n",
+  })
+
+  // Act
+  const plan = await planBunTestExecution({
+    root,
+    testFile: join(root, 'packages/app/test/unit/slug.test.ts'),
+    resolveBun: async () => LEARNER_BUN,
+  })
+
+  // Assert
+  assert.deepEqual(plan, {
+    runner: 'bun-test',
+    workingFolder: join(root, 'packages', 'app'),
+    testPath: './test/unit/slug.test.ts',
+    bun: LEARNER_BUN,
+    summary: {
+      runner: 'bun-test',
+      workingFolder: 'packages/app',
+      workingFolderHasBunfig: true,
+      bunExecutable: '/Users/learner/.bun/bin/bun',
+      bunVersion: '1.4.5',
+    },
+  })
+})
+
+// protects=a bun:test test in a repository without any package.json runs at the repository root, its path named from there; fails_when=the walk leaves the repository, refuses the test, or names a folder below the root; no_claim=a repository whose root holds a package.json (the nested-package case shows the walk stops at the first one)
+test('a test with no package.json up to the repository root runs at the root, with no bunfig.toml', async (t) => {
+  // Arrange
+  const root = await repositoryWith(t, {
+    'packages/app/test/slug.test.ts': "import { test } from 'bun:test'\n",
+  })
+
+  // Act
+  const plan = await planBunTestExecution({
+    root,
+    testFile: join(root, 'packages/app/test/slug.test.ts'),
+    resolveBun: async () => LEARNER_BUN,
+  })
+
+  // Assert
+  assert.equal(plan.workingFolder, root)
+  assert.equal(plan.testPath, './packages/app/test/slug.test.ts')
+  assert.deepEqual(
+    {
+      workingFolder: plan.summary.workingFolder,
+      workingFolderHasBunfig: plan.summary.workingFolderHasBunfig,
+    },
+    { workingFolder: '.', workingFolderHasBunfig: false },
+  )
+})

@@ -92,6 +92,8 @@ export async function buildPackage(
           viteLauncher: 'extension/dist/viteLauncher.js',
           // A `loader: "bun"` server run preloads this bootstrap into the learner's Bun (`bun --preload`), so it sits beside the extension's bundle too.
           bunInspectorBootstrap: 'extension/dist/bunInspectorBootstrap.js',
+          // An `adapter: "bun-test"` test run preloads this bootstrap into the learner's `bun test` (`--preload`), so it sits beside the extension's bundle as well.
+          bunTestBootstrap: 'extension/dist/bunTestBootstrap.js',
           // A node or tsx server run imports this preload into the learner's Node first (`node --import`), so it sits beside the extension's bundle as well.
           nodeRequestContext:
             'extension/dist/runtimeSupport/nodeRequestContext.js',
@@ -161,6 +163,7 @@ export async function buildPackage(
         'wikiPageWorker',
         'viteLauncher',
         'bunInspectorBootstrap',
+        'bunTestBootstrap',
         'nodeRequestContext',
       ]) {
         const output = result.outputFiles.find(

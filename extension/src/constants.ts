@@ -3124,6 +3124,9 @@ export const NODE_REPLAY_DEBUG_CAPTURE_TIMEOUT_MS = 1_500
 /** The limitation a Bun stop's saved replay records instead of the top frame's scope values: Bun reports a function's own variables in the same kind of scope as an enclosing function's, so only declared inspections are saved. */
 export const BUN_SCOPES_NOT_SAVED_LIMITATION =
   "A Bun stop's scopes are not saved: Bun reports a function's own variables in the same kind of scope as an enclosing function's, so only the stop's declared inspections are saved."
+/** Why a declared stop of an `adapter: "bun-test"` run may never be reached although the test ran: the run's early-exit explanation and `codebook://help/node-test` say it. */
+export const BUN_TEST_LOAD_TIME_STOP_TEXT =
+  'On Bun, Codebook arms a declared stop once the test file has loaded, so a line that runs only while a file loads (module top level, describe callbacks, bunfig.toml preloads) is never reached: declare a line the test itself runs.'
 export const NODE_REPLAY_DEBUG_MAX_FRAMES = 8
 export const NODE_REPLAY_DEBUG_MAX_VARIABLES = 64
 export const NODE_REPLAY_DEBUG_MAX_DEPTH = 2

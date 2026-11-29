@@ -5,6 +5,7 @@ import {
   NODE_TEST_HISTORY_LIMIT_BYTES,
   REPOSITORY_RUN_TIMEOUT_MS,
 } from '../constants'
+import { BUN_TEST_HOLD_TOKEN_VARIABLE } from '../runtimeSupport/bunTestHold'
 import { NANOSECONDS_PER_MILLISECOND } from '../runtimeSupport/constants'
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -12,6 +13,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { buildNodeTestEnvironment } from './buildNodeTestEnvironment'
 import type { ProcessOutputEvent } from './captureProcessOutput'
 import { isProcessGroupGone } from './isProcessGroupGone'
+import type { PreparedBunTestLaunch } from './prepareBunTestLaunch'
 import type { PreparedNodeTestLaunch } from './prepareNodeTestLaunch'
 import { readNodeInspectorEndpoint } from './readNodeInspectorEndpoint'
 import { signalProcessGroup } from './signalProcessGroup'
@@ -38,17 +40,48 @@ async function availableInspectorPort(): Promise<number> {
   return address.port
 }
 
-/** Starts exactly the sealed Vitest file in an owned process group, in its Vitest root, before native debugger attachment. Called by the Node test runtime after source verification. @param launch - Checked in-repository program and argv, the Vitest root it runs in and the plan's facts the start journals. @param node - External Node executable. @param record - Bounded process event sink. @param onOutput - Receives each stamped chunk at once, in arrival order; its promise settles when the chunk is durable. @example const testRun = await launchNodeTest(launch, '/usr/bin/node', record); await testRun.inspectorEndpoint(signal) */
-export async function launchNodeTest(
+/** What {@link launchNodeTest} starts: a sealed Vitest command ({@link prepareNodeTestLaunch}) or a sealed `bun test` command ({@link prepareBunTestLaunch}). */
+type OwnedTestLaunch =
+  | Pick<
+      PreparedNodeTestLaunch,
+      'runner' | 'vitestRoot' | 'execution' | 'program' | 'args'
+    >
+  | Pick<
+      PreparedBunTestLaunch,
+      | 'runner'
+      | 'workingFolder'
+      | 'execution'
+      | 'program'
+      | 'args'
+      | 'holdToken'
+    >
+
+/** The process one owned test runs as: its program and arguments, its working folder and environment, the inspector port it must announce when the launch chose one, and the facts the start journal records. */
+type OwnedTestCommand = {
+  program: string
+  args: string[]
+  cwd: string
+  environment: NodeJS.ProcessEnv
+  /** The port a Vitest launch reserved for `--inspect-brk`; absent for a Bun launch, whose bootstrap opens the inspector on a free port of its own. */
+  inspectorPort?: number
+  journal: Record<string, unknown>
+}
+
+/**
+ * Builds the process of a Vitest launch: `node <vitest.mjs> run … --inspect-brk=<port> …` in its Vitest root, as the package's own `vitest` command runs from it, so its config and its relative paths resolve as there.
+ * @param launch - The sealed Vitest command.
+ * @param node - External Node executable.
+ * @returns The process, with the reserved inspector port the announcement must name.
+ * @throws When the sealed arguments hold no single `--inspect-brk`.
+ * @example await vitestTestCommand(launch, '/usr/bin/node') // => { program: '/usr/bin/node', args: ['/repo/node_modules/vitest/vitest.mjs', 'run', …, '--inspect-brk=52817', …], cwd: '/repo', inspectorPort: 52817, … }
+ */
+async function vitestTestCommand(
   launch: Pick<
     PreparedNodeTestLaunch,
     'vitestRoot' | 'execution' | 'program' | 'args'
   >,
   node: string,
-  record: (type: string, detail?: unknown) => unknown,
-  onOutput?: (event: NodeTestOutputEvent) => void | Promise<void>,
-) {
-  const started = process.hrtime.bigint()
+): Promise<OwnedTestCommand> {
   const port = await availableInspectorPort()
   const args = launch.args.map((argument) =>
     argument === '--inspect-brk' ? `--inspect-brk=${port}` : argument,
@@ -57,11 +90,78 @@ export async function launchNodeTest(
     args.filter((argument) => argument === `--inspect-brk=${port}`).length !== 1
   )
     throw new Error('Node test launch has no single Inspector pause.')
-  // The owned test receives basic process settings without inheriting unrelated account credentials, exactly as its file-listing preflight did.
-  // The Vitest root, as the package's own `vitest` command runs from it, so its config and its relative paths resolve as there.
-  const child = spawn(node, [launch.program, ...args], {
+  return {
+    program: node,
+    args: [launch.program, ...args],
     cwd: launch.vitestRoot,
-    env: buildNodeTestEnvironment(),
+    environment: buildNodeTestEnvironment(),
+    inspectorPort: port,
+    journal: {
+      port,
+      program: launch.program,
+      args,
+      cwd: launch.vitestRoot,
+      vitestRoot: launch.execution.vitestRoot,
+      rootClaim: launch.execution.rootClaim,
+    },
+  }
+}
+
+/**
+ * Builds the process of a `bun test` launch: the learner's Bun with the sealed arguments in the working folder, as the package's own `bun test` runs from it, with the run's hold token beside the fixed test environment; the token never reaches the journal.
+ * @param launch - The sealed `bun test` command.
+ * @returns The process; it names no inspector port, because the bootstrap opens the inspector on a free one.
+ * @example bunTestCommand(launch) // => { program: '/Users/learner/.bun/bin/bun', args: ['test', '--no-install', …], cwd: '/repo/packages/app', environment: { CI: 'true', NODE_ENV: 'test', CODEBOOK_BUN_TEST_HOLD: '0f3c…', … }, … }
+ */
+function bunTestCommand(
+  launch: Pick<
+    PreparedBunTestLaunch,
+    'workingFolder' | 'execution' | 'program' | 'args' | 'holdToken'
+  >,
+): OwnedTestCommand {
+  return {
+    program: launch.program,
+    args: launch.args,
+    cwd: launch.workingFolder,
+    environment: {
+      ...buildNodeTestEnvironment(),
+      [BUN_TEST_HOLD_TOKEN_VARIABLE]: launch.holdToken,
+    },
+    journal: {
+      program: launch.program,
+      args: launch.args,
+      cwd: launch.workingFolder,
+      runner: launch.execution.runner,
+      workingFolder: launch.execution.workingFolder,
+      bunVersion: launch.execution.bunVersion,
+    },
+  }
+}
+
+/**
+ * Starts exactly the sealed test file in an owned process group, before native debugger attachment: a Vitest file in its Vitest root, or a `bun test` file in its working folder. Called by the Node test runtime after source verification.
+ * @param launch - Checked program and argv, the folder it runs in and the plan's facts the start journals: a Vitest launch, or a Bun launch with its hold token.
+ * @param node - External Node executable; a Bun launch runs the learner's Bun instead.
+ * @param record - Bounded process event sink.
+ * @param onOutput - Receives each stamped chunk at once, in arrival order; its promise settles when the chunk is durable.
+ * @returns The owned process: its pid and group, its output, its inspector announcement, its result and its release.
+ * @example const testRun = await launchNodeTest(launch, '/usr/bin/node', record); await testRun.inspectorEndpoint(signal)
+ */
+export async function launchNodeTest(
+  launch: OwnedTestLaunch,
+  node: string,
+  record: (type: string, detail?: unknown) => unknown,
+  onOutput?: (event: NodeTestOutputEvent) => void | Promise<void>,
+) {
+  const started = process.hrtime.bigint()
+  const command =
+    launch.runner === 'bun-test'
+      ? bunTestCommand(launch)
+      : await vitestTestCommand(launch, node)
+  // The owned test receives basic process settings without inheriting unrelated account credentials, exactly as its file-listing preflight did.
+  const child = spawn(command.program, command.args, {
+    cwd: command.cwd,
+    env: command.environment,
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -78,12 +178,7 @@ export async function launchNodeTest(
   })
   record('node-test.started', {
     pid: child.pid,
-    port,
-    program: launch.program,
-    args,
-    cwd: launch.vitestRoot,
-    vitestRoot: launch.execution.vitestRoot,
-    rootClaim: launch.execution.rootClaim,
+    ...command.journal,
     secretEnvironmentInherited: false,
   })
   return {
@@ -141,7 +236,11 @@ export async function launchNodeTest(
             )
           const endpoint = readNodeInspectorEndpoint(capture.announcement())
           if (!endpoint) return undefined
-          if (Number(new URL(endpoint).port) !== port)
+          // A Vitest launch reserved its port; a Bun launch's ownership is checked by the debugger's binding (pid, folder, process group).
+          if (
+            command.inspectorPort !== undefined &&
+            Number(new URL(endpoint).port) !== command.inspectorPort
+          )
             throw new Error('Node test announced a foreign Inspector port.')
           return endpoint
         },

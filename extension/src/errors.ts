@@ -402,6 +402,13 @@ export const PACKAGE_ROOT_FRESH_SESSION_RECOVERY =
 export const NODE_TEST_VITEST_FAILED_RECOVERY =
   "Vitest itself ended the run before the test's first stop; no stop was recorded and no learning was saved. Read the cause for Vitest's own error (after launch it is also in the Codebook test output) and fix what it names in the test's Vitest root, for example install the missing dependency, correct the config, or make testTitles name the cited test exactly. Then start a new run deliberately with a new key; never retry automatically."
 
+/**
+ * The recovery of an `adapter: "bun-test"` run that ended before its first stop (the test exited before its declared stop, or Bun's report showed that the title pattern ran no test or more than one), in place of {@link NODE_TEST_VITEST_FAILED_RECOVERY}, which names Vitest.
+ * Set as the {@link StudyError.recoveryOverride} by {@link OwnedNodeTestRun.prepare}; the `RUNTIME_FAILED` code stays so clients and `codebook://help/errors` read as before.
+ */
+export const NODE_TEST_BUN_FAILED_RECOVERY =
+  "Bun's test runner ended the run before the test's first stop; no stop was recorded and no learning was saved. Read the cause for Bun's own error (it is also in the Codebook test output) and fix what it names in the test's working folder, for example install the missing dependency, move a stop out of code that runs while the file loads, or make testTitles name the cited test exactly. Then start a new run deliberately with a new key; never retry automatically."
+
 /** Carries recoverable domain failures from {@link StudyService} to the MCP boundary. @example throw new StudyError('BUSY', 'Run is preparing') */
 export class StudyError extends Error {
   constructor(
