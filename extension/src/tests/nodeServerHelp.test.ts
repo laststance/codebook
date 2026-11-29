@@ -309,6 +309,7 @@ test('the node-server help says the target’s own deadlines keep running while 
   assert.ok(matched, limits)
 })
 
+// pregate-literal: API_VERSION=1.46 loader bun arrived in API 1.46, which the card below names; the current API moved on
 // protects=the NODE_SERVER_SOURCE_REFUSED row names every file a start can refuse (packageRoot, entry, a stop's file, the repository's tsx) and, since API 1.46, a declared loader bun with no usable Bun; fails_when=the row omits a stop's file, which resolveNodeServerStops refuses, or the Bun refusal resolveBunRuntime raises; no_claim=the recovery wording
 test('the node-server help names a stop’s file among the paths NODE_SERVER_SOURCE_REFUSED refuses', async () => {
   // Arrange
