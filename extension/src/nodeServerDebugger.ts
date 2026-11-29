@@ -24,6 +24,20 @@ export type NodeServerArmedStop = {
   boundLine?: number
 }
 
+/**
+ * What the request-context read on a declared stop's paused top frame answered ({@link NODE_SERVER_REQUEST_CONTEXT_EXPRESSION}): the server process holds no Codebook request context, or it holds one, with the `x-codebook-request` value the stopped work runs in and every value the process has met.
+ * The preload of a node or tsx server and the bootstrap of a Bun server keep it; the run decides by it before the request window ({@link requestContextVerdict}).
+ */
+export type NodeServerRequestContext =
+  | { kind: 'no-store' }
+  | {
+      kind: 'read'
+      /** The `x-codebook-request` value of the request whose handling started the stopped work; `null` when no Codebook request started it. */
+      context: string | null
+      /** The `x-codebook-request` values the server process has met so far, in the order it met them. */
+      seen: string[]
+    }
+
 /** One native pause the debugger reports to the run, with the verdict whether it is the hit of an armed declared stop (its breakpoint id in `hitBreakpointIds` and the verified location at the top frame). */
 export type NodeServerDebuggerPause = {
   /** Identifies this native pause until it is resumed. */
@@ -48,6 +62,10 @@ export type NodeServerDebuggerPause = {
    * Whether the learner asked for this pause: it is the first stop after an accepted Pause request of the editor, or a stop that arrived while such a request was unanswered. The run holds it as the learner's before any other rule (start-hit, sign-in, request), whatever its reason or line, and never resumes it. Absent for every other pause.
    */
   learnerRequested?: boolean
+  /**
+   * What the request-context read on the paused top frame answered, for a declared stop that arrived inside the request window. Absent when nothing was read (another kind of pause, a stop that arrived outside the window, a run that does not judge by the arrival window) or the runtime gave no usable answer in time; the run then judges the stop by the request window alone.
+   */
+  requestContext?: NodeServerRequestContext
 }
 
 /** What a captured owned pause reads, already redacted. */

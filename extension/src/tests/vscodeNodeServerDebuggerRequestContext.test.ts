@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { NODE_SERVER_REQUEST_CONTEXT_EXPRESSION } from '../constants'
+import type {
+  NodeServerDebugger,
+  NodeServerDebuggerPause,
+} from '../nodeServerDebugger'
+import { codebookStopLedger } from '../runtimeSupport/codebookStopLedger'
+
+import { defer } from './utils/defer'
+import {
+  EDITOR_WORKSPACE,
+  editorHarness,
+  OWNED_IDS,
+  STOP_FILE,
+} from './utils/nodeServerEditorHarness'
+
+/** The declared stop of every test here: line 14 of the harness's file. */
+const ONE_STOP = [{ line: 14, column: 3 }]
+
+/** Copies a value out of the loaded module's realm, so deep equality compares plain data. */
+function plain<Value>(value: Value): Value {
+  return JSON.parse(JSON.stringify(value))
+}
+
+/** Collects what a debugger reports and lets a test await the next pause. */
+function listen(debug: NodeServerDebugger) {
+  let waiting = defer<NodeServerDebuggerPause>()
+  debug.subscribe({
+    onPause: (pause) => {
+      waiting.resolve(pause)
+      waiting = defer()
+    },
+    onResume: () => undefined,
+    onEnd: () => undefined,
+  })
+  return { nextPause: () => waiting.promise }
+}
+
+/**
+ * Attaches the harness's debugger, arms its one stop and releases the entry pause.
+ * @param editor - The editor harness.
+ * @returns The debugger, its journal and the pauses it reports.
+ */
+async function releasedDebugger(
+  editor: Awaited<ReturnType<typeof editorHarness>>,
+) {
+  const created = editor.createDebugger(ONE_STOP)
+  await created.debug.attach({
+    endpoint: 'ws://127.0.0.1:9229/abc',
+    packageRoot: EDITOR_WORKSPACE,
+    pid: 4242,
+    processGroup: 4242,
+    signal: AbortSignal.timeout(5_000),
+  })
+  const heard = listen(created.debug)
+  await created.debug.armStops(
+    [
+      {
+        declaredStopIndex: 0,
+        path: 'src/routes/users.ts',
+        file: STOP_FILE,
+        line: 14,
+        column: 3,
+        hash: 'a'.repeat(64),
+        inspections: [],
+      },
+    ],
+    AbortSignal.timeout(5_000),
+  )
+  await created.debug.releaseEntry(AbortSignal.timeout(5_000))
+  return { ...created, heard }
+}
+
+// Value: protects=a declared hit inside the request window is reported with the request context its paused top frame answered: one DAP evaluate of the product's expression on that frame, in the repl context the Next route read uses, whose quoted string js-debug renders; fails_when=the debugger reads no context, evaluates on no frame or another expression, or drops the answer, so the run keeps judging by timing; why_new=Issue 388 task 1 (O1): the server run never evaluated in a paused frame; seam=the editor harness's adapter answering the evaluate as js-debug renders a string; no_claim=js-debug's own answer on Node or Bun (the native check)
+test('a declared hit inside the request window carries the request context its paused frame answered', async () => {
+  // Arrange
+  const editor = await editorHarness({
+    evaluateAnswer: () => ({
+      result: `'{"context":"run-9/declared","seen":["run-9/declared"]}'`,
+      variablesReference: 0,
+    }),
+  })
+  const { debug, heard } = await releasedDebugger(editor)
+  debug.setRequestWindow(true)
+  // Act
+  editor.adapter.stop('breakpoint', [OWNED_IDS[0]!], {
+    file: STOP_FILE,
+    line: 14,
+  })
+  const pause = await heard.nextPause()
+  // Assert
+  assert.deepEqual(plain(pause.requestContext), {
+    kind: 'read',
+    context: 'run-9/declared',
+    seen: ['run-9/declared'],
+  })
+  assert.deepEqual(
+    plain(
+      editor.requests
+        .filter((request) => request.command === 'evaluate')
+        .map((request) => request.arguments),
+    ),
+    [
+      {
+        expression: NODE_SERVER_REQUEST_CONTEXT_EXPRESSION,
+        frameId: 1,
+        context: 'repl',
+      },
+    ],
+  )
+  await debug.release()
+})
+
+// Value: protects=a declared hit that arrived while the request window was closed is reported without any frame read: the run holds it as outside the request whatever its context says; fails_when=the debugger evaluates on every declared hit, adding a read the run never uses; why_new=Issue 388 task 1; seam=the editor harness with the window closed; no_claim=none
+test('a declared hit outside the request window is reported without reading its request context', async () => {
+  // Arrange
+  const editor = await editorHarness({
+    evaluateAnswer: () => ({ result: "'no-store'", variablesReference: 0 }),
+  })
+  const { debug, heard } = await releasedDebugger(editor)
+  debug.setRequestWindow(false)
+  // Act
+  editor.adapter.stop('breakpoint', [OWNED_IDS[0]!], {
+    file: STOP_FILE,
+    line: 14,
+  })
+  const pause = await heard.nextPause()
+  // Assert
+  assert.equal(pause.inRequestWindowAtStop, false)
+  assert.equal(pause.requestContext, undefined)
+  assert.deepEqual(
+    editor.requests.filter((request) => request.command === 'evaluate'),
+    [],
+  )
+  await debug.release()
+})
+
+// Value: protects=a declared hit inside the window whose context puts its work outside every request of the run is recorded as no stop of Codebook's, so the learner gets the keyboard at the stop the run holds for them; fails_when=the stop ledger still calls the held stop Codebook's because it came inside the window; why_new=Issue 388 task 1 (O1: the unattributed row); seam=the editor harness's adapter answering a context of null with the run's declared value met; no_claim=the workspace's keyboard handling
+test('a declared hit whose request context is outside every request of the run is no stop Codebook caused', async () => {
+  // Arrange
+  codebookStopLedger.reset()
+  const editor = await editorHarness({
+    evaluateAnswer: () => ({
+      result: `'{"context":null,"seen":["run-9/declared"]}'`,
+      variablesReference: 0,
+    }),
+  })
+  const { debug, heard } = await releasedDebugger(editor)
+  debug.setRequestWindow(true)
+  // Act
+  editor.adapter.stop('breakpoint', [OWNED_IDS[0]!], {
+    file: STOP_FILE,
+    line: 14,
+  })
+  const pause = await heard.nextPause()
+  // Assert
+  assert.equal(pause.inRequestWindowAtStop, true)
+  assert.equal(
+    codebookStopLedger.isCodebookCausedStop('node-server-session'),
+    false,
+  )
+  await debug.release()
+})
+
+// Value: protects=an adapter that refuses the frame read leaves the declared hit without a context, so the run judges it by the request window as before, and the refusal is journaled; fails_when=the refusal fails the classification (the stop is never reported) or invents a context; why_new=Issue 388 task 1 (O1: the no-answer row); seam=the editor harness's adapter throwing on evaluate; no_claim=which runtimes refuse
+test('a refused request context read leaves the declared hit without a context and journals the refusal', async () => {
+  // Arrange
+  const editor = await editorHarness({
+    evaluateAnswer: () => {
+      throw new Error('Evaluation failed: the frame is not available')
+    },
+  })
+  const { debug, heard, events } = await releasedDebugger(editor)
+  debug.setRequestWindow(true)
+  // Act
+  editor.adapter.stop('breakpoint', [OWNED_IDS[0]!], {
+    file: STOP_FILE,
+    line: 14,
+  })
+  const pause = await heard.nextPause()
+  // Assert
+  assert.equal(pause.declaredStopIndex, 0)
+  assert.equal(pause.requestContext, undefined)
+  // The thrown error comes from another realm than the loaded debugger's, so only its text is compared.
+  const journaled = events
+    .filter((event) => event.type === 'node-server.debugger-error')
+    .map((event) => JSON.stringify(event.detail))
+  assert.equal(journaled.length, 1)
+  assert.match(
+    journaled[0] ?? '',
+    /Evaluation failed: the frame is not available/,
+  )
+  await debug.release()
+})

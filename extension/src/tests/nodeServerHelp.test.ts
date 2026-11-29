@@ -541,3 +541,26 @@ test('the node-server help names the Bun command with --no-install and says to i
   )
   assert.match(howItRuns, /install the repository's dependencies first/)
 })
+
+// Value: protects=the chat learns from the help which request a declared stop is tied to: attribution request for the declared request's own work, the sign-in's and the server's own work kept out of the capture even while the declared request is out, and the cases where timing still decides (requests that bypass node:http or Bun.serve, no answer, a stop before the headers are read in a run without signIn); fails_when=one of those sentences leaves the help, so the chat explains a timing stop as certainly the request's or cannot read attribution request; why_new=Issue 388 task 1: the help says when the request's own context decides and when timing still does; seam=the served help; no_claim=that a chat follows it
+test('the node-server help says when the request context ties a stop to the request and when timing still decides', async () => {
+  // Arrange
+  const { body } = await servedHelp()
+  // Act
+  const attribution: string = body.attribution.join('\n')
+  // Assert
+  for (const phrase of [
+    'Each request Codebook sends carries x-codebook-request (<runId>/sign-in or <runId>/declared).',
+    'through node:http on node and tsx, and through Bun.serve on Bun',
+    "nodeServer.pause.attribution request: the declared request's own handling reached the stop",
+    'is resumed and listed in stopsHitDuringSignIn',
+    'is held as unattributed and reported as outside the request; both hold also while the declared request is out, and neither is captured.',
+    "nodeServer.pause.attribution timing: the request's context could not decide",
+    "when the server's requests do not pass node:http or Bun.serve (another HTTP stack, or a node:http server run on Bun), when the runtime does not answer the read, and, in a run without signIn, for a stop after the request's first byte but before the server read its headers.",
+  ])
+    assert.ok(attribution.includes(phrase), phrase)
+  assert.match(
+    body.entry,
+    /`node --import <Codebook's request-context preload> \[--import <the repository's tsx>\] <entry>`/,
+  )
+})

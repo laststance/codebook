@@ -1965,6 +1965,18 @@ export const OWNED_API_SERVER_OUTPUT_SETTLE_MS = 500
 export const OWNED_API_SERVER_LOSS_ARBITER_MS = 2_000
 /** How many hits of the declared stops one request captures; the next hit retires the owned breakpoints and continues uncaptured. */
 export const NODE_SERVER_REQUEST_CAPTURE_LIMIT = 16
+/**
+ * The constant, read-only expression a DAP `evaluate` on a declared stop's paused top frame runs to read the request context the stopped work runs in (Issue 388, O1): `"no-store"` when the server process holds no Codebook request context, else a JSON text `{"context": <x-codebook-request value or null>, "seen": [<values the process met>]}`.
+ * The holder it reads is `globalThis[Symbol.for('codebook.request')]`, kept by the request-context preload of a node or tsx server (`runtimeSupport/nodeRequestContext.ts`) and by the Bun bootstrap (`bunInspectorBootstrap.ts`), which cannot import this file; a test evaluates this text against the real holder. It holds no `await`, which js-debug would rewrite into an async function.
+ */
+export const NODE_SERVER_REQUEST_CONTEXT_EXPRESSION =
+  "(() => { const holder = globalThis[Symbol.for('codebook.request')]; return holder === undefined ? 'no-store' : JSON.stringify({ context: holder.store.getStore() ?? null, seen: [...holder.seen] }) })()"
+/** How long a declared stop's classification waits for the answer of the request-context read on its paused frame ({@link NODE_SERVER_REQUEST_CONTEXT_EXPRESSION}); the read takes milliseconds on a paused frame, and a runtime that does not answer in time leaves the stop to the request window, as before the context existed. */
+export const NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS = 2_000
+/** The longest `x-codebook-request` value a request-context answer may carry before the run takes it as no answer; the server's preload keeps none longer than a run id of 128 characters and its role. */
+export const NODE_SERVER_REQUEST_CONTEXT_VALUE_LIMIT_CHARS = 512
+/** The most values a request-context answer's `seen` may list before the run takes it as no answer; the server's preload keeps at most 16. */
+export const NODE_SERVER_REQUEST_CONTEXT_SEEN_LIMIT_COUNT = 64
 /** How long a reset connection waits for the server's exit before it is read as a request failure instead of the server having exited. */
 export const NODE_SERVER_EXIT_SETTLE_MS = 500
 /** What Node prints when its program is finished but an attached debugger keeps it from exiting; the run lets go of its debugger on it, so the exit follows. */

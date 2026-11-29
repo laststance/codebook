@@ -9,6 +9,8 @@ import {
   NODE_REPLAY_DEBUG_MAX_DEPTH,
   NODE_REPLAY_DEBUG_MAX_FRAMES,
   NODE_REPLAY_DEBUG_MAX_VARIABLES,
+  NODE_SERVER_REQUEST_CONTEXT_EXPRESSION,
+  NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS,
   NODE_SERVER_SESSION_NAME_PREFIX,
   NODE_TEST_ATTACH_TIMEOUT_MS,
 } from './constants'
@@ -19,6 +21,7 @@ import type {
   NodeServerDebuggerHandlers,
   NodeServerDebuggerInput,
   NodeServerDebuggerPause,
+  NodeServerRequestContext,
   NodeServerStopCapture,
   NodeServerStopTarget,
 } from './nodeServerDebugger'
@@ -40,6 +43,8 @@ import { isDebugSessionOfRun } from './utils/isDebugSessionOfRun'
 import { isDebugTargetSession } from './utils/isDebugTargetSession'
 import { NodeServerResumeRefusedError } from './utils/nodeServerResumeRefusedError'
 import { PendingResumeRequests } from './utils/pendingResumeRequests'
+import { requestContextAnswerOf } from './utils/requestContextAnswerOf'
+import { requestContextVerdict } from './utils/requestContextVerdict'
 import { SharedAttempt } from './utils/sharedAttempt'
 import { sourceImportBindings } from './utils/sourceImportBindings'
 import { stopRunDebugSessions } from './utils/stopRunDebugSessions'
@@ -1242,11 +1247,20 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       await this.untilWindowVerdictIsFinal(stop)
       if (!this.unreportedStops.has(stop.token)) return
     }
-    // Inside the request's window an owned hit is Codebook's stop; every other stop stays the learner's.
-    const isCodebooksHit =
+    // Only a declared hit that arrived inside the request window is judged by its context: the run holds any other one outside the request whatever its context says.
+    const requestContext =
       declaredStopIndex !== undefined &&
-      (stop.inRequestWindowAtStop ??
-        codebookStopLedger.isWindowOpen(session.id))
+      frame &&
+      stop.inRequestWindowAtStop === true
+        ? await this.requestContextAt(session, frame)
+        : undefined
+    // A stop whose thread ran on while its context was read is no pause any more.
+    if (!this.unreportedStops.has(stop.token)) return
+    const isCodebooksHit = this.isCodebooksHit(
+      stop,
+      declaredStopIndex,
+      requestContext,
+    )
     codebookStopLedger.recordStop(session.id, isCodebooksHit)
     this.livePauses.set(stop.token, { stop, trace, isCodebooksHit })
     this.unreportedStops.delete(stop.token)
@@ -1266,7 +1280,74 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
             inRequestWindowAtStop: stop.inRequestWindowAtStop,
             inSignInAtStop: stop.inSignInAtStop,
           }),
+      // What the request's own context answered on the paused frame; none when nothing answered.
+      ...(requestContext ? { requestContext } : {}),
     })
+  }
+
+  /**
+   * Tells whether a classified stop is Codebook's own: a declared hit inside the request's window, unless the request's own context puts its work outside every request of the run; every other stop stays the learner's.
+   * Why it exists: the stop ledger gives the keyboard to the learner at a stop that is not Codebook's, and a resume of another thread must not release such a stop ({@link isAnotherThreadPaused}); a stop the run holds as outside the request is the learner's to continue.
+   * Called by {@link classifyAndReport} before the stop is reported.
+   * @param stop - The adapter's stop, with the window as it stood when it arrived.
+   * @param declaredStopIndex - The declared stop it hit; `undefined` for every other pause.
+   * @param requestContext - What the request context answered on its paused frame, if it was read.
+   * @returns `true` for a declared hit inside the window whose context does not put it outside the run's requests.
+   * @example this.isCodebooksHit(stop, 0, { kind: 'read', context: null, seen: ['run-9/declared'] }) // => false
+   */
+  private isCodebooksHit(
+    stop: NativeStop,
+    declaredStopIndex: number | undefined,
+    requestContext: NodeServerRequestContext | undefined,
+  ): boolean {
+    if (declaredStopIndex === undefined) return false
+    const isInWindow =
+      stop.inRequestWindowAtStop ??
+      codebookStopLedger.isWindowOpen(stop.sessionId)
+    return (
+      isInWindow &&
+      requestContextVerdict(requestContext, this.input.runId) !== 'outside'
+    )
+  }
+
+  /**
+   * Reads, on a declared stop's paused top frame, the request context the stopped work runs in: one read-only DAP `evaluate` of {@link NODE_SERVER_REQUEST_CONTEXT_EXPRESSION}, bounded by {@link NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS}, as the Next route read does.
+   * Why it exists: inside the declared request's window, work that the sign-in, a timer or a background job started reaches a declared line too; the context the server's preload or bootstrap keeps tells the declared request's own work apart (Issue 388, O1).
+   * Called by {@link classifyAndReport} for every declared hit that arrived inside the request window, after its window verdict is final.
+   * @param session - The bound session.
+   * @param frame - The paused top frame.
+   * @returns The answer ({@link requestContextAnswerOf}); `undefined` once the release began, and for a runtime that refused or did not answer in time, which leaves the stop to the request window.
+   * @example await this.requestContextAt(session, frame) // => { kind: 'read', context: 'run-9/declared', seen: ['run-9/declared'] }
+   */
+  private async requestContextAt(
+    session: vscode.DebugSession,
+    frame: DebugProtocol.StackFrame,
+  ): Promise<NodeServerRequestContext | undefined> {
+    // The release aborts every read; a stop it meets is no declared stop any more.
+    if (this.releaseBegun) return undefined
+    try {
+      const answer: unknown = await awaitResponse(
+        session.customRequest('evaluate', {
+          expression: NODE_SERVER_REQUEST_CONTEXT_EXPRESSION,
+          frameId: frame.id,
+          context: 'repl',
+        }),
+        "the stop's request context",
+        this.abort.signal,
+        NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS,
+      )
+      // The adapter's body carries the string result; anything else is no answer.
+      return requestContextAnswerOf(
+        typeof answer === 'object' && answer !== null
+          ? Reflect.get(answer, 'result')
+          : undefined,
+      )
+    } catch (error) {
+      this.input.record('node-server.debugger-error', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return undefined
+    }
   }
 
   /**

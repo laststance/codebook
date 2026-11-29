@@ -44,6 +44,10 @@ import type { isProcessGone } from './utils/isProcessGone'
 import type { isProcessGroupGone } from './utils/isProcessGroupGone'
 import type { launchNodeServer, NodeServerExit } from './utils/launchNodeServer'
 import { NodeServerResumeRefusedError } from './utils/nodeServerResumeRefusedError'
+import {
+  requestContextVerdict,
+  type RequestContextVerdict,
+} from './utils/requestContextVerdict'
 import type { ResolvedNodeServerLaunch } from './utils/resolveNodeServerLaunch'
 import type { RunClock } from './utils/runningTimeLimit'
 import type { CauseRoots } from './utils/sanitizeCause'
@@ -215,6 +219,30 @@ type UnsignalledGroupVerdict = Exclude<LaunchedGroupVerdict, 'launched'>
 /** A stop's release that detaches the debugger before it signals (no kill-first), while its close is under way: whether it is a retry, and whether a late pause already asked to end the group. */
 type DetachRelease = { isRetry: boolean; killed: boolean }
 
+/** What a native pause is to the run ({@link NodeProcessRun.classify}); a hit captured as the declared request's carries how it was tied to the request. */
+type PauseClassification =
+  | { kind: 'learner' }
+  | { kind: 'start-hit' }
+  | { kind: 'sign-in-hit' }
+  | { kind: 'unattributed' }
+  | { kind: 'request-hit'; attribution: NodeServerCapture['attribution'] }
+
+/** A request hit the request window tied to the request, because the request's own context could not decide. */
+const REQUEST_HIT_BY_TIMING: PauseClassification = {
+  kind: 'request-hit',
+  attribution: 'timing',
+}
+
+/** What each verdict of the request's own context makes of a declared stop inside a window of the run (Issue 388, O1). */
+const CLASSIFICATION_OF_CONTEXT: Record<
+  RequestContextVerdict,
+  PauseClassification
+> = {
+  declared: { kind: 'request-hit', attribution: 'request' },
+  'sign-in': { kind: 'sign-in-hit' },
+  outside: { kind: 'unattributed' },
+}
+
 /** A pause of the debugger that the run reports as the current declared-stop pause. */
 type OwnedPause = {
   identity: PauseIdentity
@@ -229,13 +257,15 @@ type OwnedPause = {
  * @param read - What the debugger captured.
  * @param pause - The pause and its run-wide generation.
  * @param capturedAtMs - Milliseconds since the launch.
+ * @param attribution - How the hit was tied to the declared request: by its own context, or by the request window's timing.
  * @returns The capture kept in memory for the run's lifetime.
- * @example toCapture(read, { index: 0, generation: 1 }, 812).stopNumber // => 1
+ * @example toCapture(read, { index: 0, generation: 1 }, 812, 'request').stopNumber // => 1
  */
 function toCapture(
   read: NodeServerStopCapture,
   pause: { index: number; generation: number },
   capturedAtMs: number,
+  attribution: NodeServerCapture['attribution'],
 ): NodeServerCapture {
   return {
     declaredStopIndex: pause.index,
@@ -254,7 +284,7 @@ function toCapture(
     })),
     snapshot: read.snapshot,
     capturedAtMs,
-    attribution: 'timing',
+    attribution,
   }
 }
 
@@ -961,28 +991,50 @@ export class NodeProcessRun {
 
   /**
    * Tells which kind of pause a native pause is.
+   * Inside a window of the run, the request whose own handling reached a declared stop decides first ({@link requestContextVerdictOf}); the window's timing decides only when that context cannot tell.
    * @param pause - The debugger's report.
    * @returns
    * - `learner` for a pause that is no hit of a declared stop, or one the learner asked for (the Pause button) whatever line it landed on
    * - `start-hit` for a declared stop hit before the run was prepared
-   * - `sign-in-hit` for one hit while the owner's sign-in request is out
-   * - `request-hit` for one hit inside the owner's window, or one that arrived inside it whatever the window says by the time its stack was read
-   * - `unattributed` for one hit outside it, or one that arrived before the request's first byte was written (the attribution of the arrival moment, never re-derived from the later request state)
+   * - `sign-in-hit` for one hit whose work the sign-in request's own context started, or, when the context cannot tell, one hit while the owner's sign-in request is out
+   * - `request-hit` with `attribution: 'request'` for one hit whose work the declared request's own context started; with `attribution: 'timing'`, when the context cannot tell, for one hit inside the owner's window, or one that arrived inside it whatever the window says by the time its stack was read
+   * - `unattributed` for one hit outside the window, one that arrived before the request's first byte was written (the attribution of the arrival moment, never re-derived from the later request state), or one inside the window whose work no request of the run started
    */
-  private classify(
-    pause: NodeServerDebuggerPause,
-  ): 'learner' | 'start-hit' | 'sign-in-hit' | 'request-hit' | 'unattributed' {
-    if (pause.declaredStopIndex === undefined) return 'learner'
+  private classify(pause: NodeServerDebuggerPause): PauseClassification {
+    if (pause.declaredStopIndex === undefined) return { kind: 'learner' }
     // A stop the learner asked for (the Pause button) is the learner's on any line, before the start, sign-in or request rules: Codebook never resumes it.
-    if (pause.learnerRequested) return 'learner'
-    if (!this.prepared) return 'start-hit'
+    if (pause.learnerRequested) return { kind: 'learner' }
+    if (!this.prepared) return { kind: 'start-hit' }
     // The debugger judged the window when the stop arrived: a stop outside it is not the request's, however long the classification took.
-    if (pause.inRequestWindowAtStop === false) return 'unattributed'
+    if (pause.inRequestWindowAtStop === false) return { kind: 'unattributed' }
+    // The request whose handling started the stopped work decides before any timing: a timer of the sign-in or a background job is no work of the declared request.
+    const verdict = this.requestContextVerdictOf(pause)
+    if (verdict) return CLASSIFICATION_OF_CONTEXT[verdict]
     // The sign-in phase of the arrival moment decides, as the window does; a debugger that reports none leaves it to the run's state now.
-    if (pause.inSignInAtStop ?? this.hooks.inSignIn?.()) return 'sign-in-hit'
+    if (pause.inSignInAtStop ?? this.hooks.inSignIn?.())
+      return { kind: 'sign-in-hit' }
     // A hit that arrived inside the request's window is the request's, even when the response settled before the stack read finished: the arrival evidence is positive, and the request's later end says nothing against it.
-    if (pause.inRequestWindowAtStop === true) return 'request-hit'
-    return this.hooks.inWindow() ? 'request-hit' : 'unattributed'
+    if (pause.inRequestWindowAtStop === true) return REQUEST_HIT_BY_TIMING
+    return this.hooks.inWindow()
+      ? REQUEST_HIT_BY_TIMING
+      : { kind: 'unattributed' }
+  }
+
+  /**
+   * Reads what the request's own context says about a declared stop inside a window of the run.
+   * Why it exists: the debugger reads the context on the paused frame (Issue 388, O1), and a stop the run judges without arrival evidence counts only while its window is open now, as a hit by timing must; a stop outside every window stays outside whatever its context says, so no capture follows the request's end.
+   * Called by {@link classify} after the window-closed rule.
+   * @param pause - The debugger's report, with the request-context answer it read.
+   * @returns The verdict ({@link requestContextVerdict}); `undefined` when the context cannot tell or the window is closed now for a stop without arrival evidence.
+   * @example this.requestContextVerdictOf({ ...pause, inRequestWindowAtStop: true, requestContext: { kind: 'read', context: 'run-1/sign-in', seen: ['run-1/sign-in'] } }) // => 'sign-in'
+   */
+  private requestContextVerdictOf(
+    pause: NodeServerDebuggerPause,
+  ): RequestContextVerdict | undefined {
+    // Without arrival evidence the window as it stands now must be open, as for a hit tied by timing.
+    if (pause.inRequestWindowAtStop === undefined && !this.hooks.inWindow())
+      return undefined
+    return requestContextVerdict(pause.requestContext, this.input.runId)
   }
 
   /** A native pause after the entry pause (the debugger's `onPause`). */
@@ -996,21 +1048,23 @@ export class NodeProcessRun {
     if (this.currentLifecycle !== 'live') return
     this.dropPauseReplacedBy(pause)
     this.generation += 1
-    const kind = this.classify(pause)
-    if (kind === 'start-hit') {
+    const classification = this.classify(pause)
+    if (classification.kind === 'start-hit') {
       this.continueStartHit(pause)
       return
     }
-    if (kind === 'sign-in-hit') {
+    if (classification.kind === 'sign-in-hit') {
       this.continueSignInHit(pause)
       return
     }
     this.beginHold(pause.token)
     if (pause.declaredStopIndex !== undefined)
       this.ownedHits.set(pause.token, pause.declaredStopIndex)
-    if (kind === 'request-hit')
-      this.trackCapture(this.captureHit(pause, this.generation))
-    else this.holdPause(kind, pause)
+    if (classification.kind === 'request-hit')
+      this.trackCapture(
+        this.captureHit(pause, this.generation, classification.attribution),
+      )
+    else this.holdPause(classification.kind, pause)
   }
 
   /**
@@ -1163,10 +1217,12 @@ export class NodeProcessRun {
    * Captures a declared stop hit inside the window, up to the capture limit; the hit beyond it retires the owned breakpoints and goes on uncaptured.
    * @param pause - The native pause.
    * @param generation - Its run-wide pause generation.
+   * @param attribution - How the hit was tied to the declared request ({@link classify}).
    */
   private async captureHit(
     pause: NodeServerDebuggerPause,
     generation: number,
+    attribution: NodeServerCapture['attribution'],
   ): Promise<void> {
     try {
       if (this.captures.length >= NODE_SERVER_REQUEST_CAPTURE_LIMIT) {
@@ -1179,7 +1235,7 @@ export class NodeProcessRun {
       )
       // A pause the learner resumed while it was captured is no pause any more.
       if (!this.nativeHolds.has(pause.token)) return
-      this.acceptCapture(pause, generation, read)
+      this.acceptCapture(pause, generation, read, attribution)
     } catch (error) {
       if (
         this.currentLifecycle !== 'live' ||
@@ -1201,17 +1257,23 @@ export class NodeProcessRun {
     }
   }
 
-  /** Publishes a captured hit as the run's current pause. */
+  /** Publishes a captured hit as the run's current pause, with how it was tied to the declared request. */
   private acceptCapture(
     pause: NodeServerDebuggerPause,
     generation: number,
     unmaskedRead: NodeServerStopCapture,
+    attribution: NodeServerCapture['attribution'],
   ): void {
     const index = pause.declaredStopIndex!
     // The facts carry the run's values as the debugger read them; the owner's known secret values are masked before the capture is kept or handed to the history.
     const read = this.maskedCapture(unmaskedRead)
     this.captures.push(
-      toCapture(read, { index, generation }, this.server?.elapsedMs() ?? 0),
+      toCapture(
+        read,
+        { index, generation },
+        this.server?.elapsedMs() ?? 0,
+        attribution,
+      ),
     )
     // Queued in this turn, ahead of the pause being published: the history never delays the live run.
     this.hooks.onStopCaptured?.(

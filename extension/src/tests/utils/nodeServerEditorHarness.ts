@@ -79,6 +79,8 @@ export async function editorHarness(
       scopes: DebugProtocol.Scope[]
       variables: Record<number, DebugProtocol.Variable[]>
     }
+    /** Answers the adapter's `evaluate` (the request-context read on a paused frame) with this body, or throws as a refusing adapter does; absent, the adapter answers an empty body, which carries no result. */
+    evaluateAnswer?: (arguments_: unknown) => unknown
   } = {},
 ) {
   const calls: string[] = []
@@ -271,6 +273,8 @@ export async function editorHarness(
         return {
           variables: options.localVariables,
         } satisfies DebugProtocol.VariablesResponse['body']
+      if (command === 'evaluate' && options.evaluateAnswer)
+        return options.evaluateAnswer(arguments_)
       return {}
     },
   }

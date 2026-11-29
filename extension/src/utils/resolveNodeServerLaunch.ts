@@ -25,6 +25,8 @@ export type ResolvedNodeServerLaunch = {
   loader: NodeServerLoader
   /** `node-script` with `library` only: the arguments of the library's resolve hook (`['--import', <hook URL>]`), placed after the tsx loader. */
   libraryArguments?: readonly string[]
+  /** A `node-server` run with a node or tsx loader only: the file URL of Codebook's request-context preload ({@link NODE_REQUEST_CONTEXT_PRELOAD}), imported before the tsx loader ({@link resolveNodeServerRunLaunch}). */
+  requestContextPreload?: string
 }
 
 /** The one field of a package manifest the loader lookup reads. */

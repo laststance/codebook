@@ -2,17 +2,20 @@ import { pathToFileURL } from 'node:url'
 
 import type { Protocol } from 'devtools-protocol'
 
+import { NODE_SERVER_REQUEST_CONTEXT_EXPRESSION } from '../../constants'
 import type {
   NodeServerArmedStop,
   NodeServerDebugger,
   NodeServerDebuggerHandlers,
   NodeServerDebuggerInput,
   NodeServerDebuggerPause,
+  NodeServerRequestContext,
   NodeServerStopCapture,
   NodeServerStopTarget,
 } from '../../nodeServerDebugger'
 import { Cdp } from '../../runtimeSupport/cdp'
 import { waitUntil } from '../../runtimeSupport/utils/waitUntil'
+import { requestContextAnswerOf } from '../../utils/requestContextAnswerOf'
 import { verifyNodeTestInspectorOwnership } from '../../utils/verifyNodeTestInspectorOwnership'
 
 import { defer } from './defer'
@@ -43,10 +46,37 @@ export function createCdpNodeServerDebugger(
     number,
     { callFrames: Protocol.Debugger.CallFrame[]; target?: NodeServerStopTarget }
   >()
+  /** The declared hits whose request context is still being read, so the run has not heard of them yet. */
+  const pendingReports = new Set<Promise<void>>()
   /** Reads the connection or fails the way a run needs. */
   const connection = (): Cdp => {
     if (!cdp) throw new Error('The stand-in debugger is not attached.')
     return cdp
+  }
+  /** Reads the request context on a paused frame with the product's expression, as the editor's debugger does with a DAP evaluate; a refused read is no answer. */
+  const requestContextAt = async (
+    frame: Protocol.Debugger.CallFrame,
+  ): Promise<NodeServerRequestContext | undefined> => {
+    const evaluated = await connection()
+      .request('Debugger.evaluateOnCallFrame', {
+        callFrameId: frame.callFrameId,
+        expression: NODE_SERVER_REQUEST_CONTEXT_EXPRESSION,
+        returnByValue: true,
+      })
+      .catch(() => undefined)
+    return requestContextAnswerOf(evaluated?.result.value)
+  }
+  /** Reports a declared hit of a server run once its request context is read; a hit that ran on meanwhile is no pause any more. */
+  const reportWithRequestContext = (
+    pause: NodeServerDebuggerPause,
+    frame: Protocol.Debugger.CallFrame,
+  ): void => {
+    const report = requestContextAt(frame).then((requestContext) => {
+      pendingReports.delete(report)
+      if (!livePauses.has(pause.token)) return
+      handlers?.onPause(requestContext ? { ...pause, requestContext } : pause)
+    })
+    pendingReports.add(report)
   }
   /** Tells which armed stop a pause is: its breakpoint id was hit and the top frame is on its line. */
   const stopOf = (event: Protocol.Debugger.PausedEvent) => {
@@ -121,6 +151,11 @@ export function createCdpNodeServerDebugger(
         path: target?.path ?? 'other',
         line: target?.line ?? frame.location.lineNumber + 1,
       },
+    }
+    // A declared hit of a server run is reported with what its request context answered on the paused frame, as the editor's debugger reports it.
+    if (target && frame && input.stopsJudgedByArrivalWindow) {
+      reportWithRequestContext(pause, frame)
+      return
     }
     handlers?.onPause(pause)
   }
@@ -237,9 +272,12 @@ export function createCdpNodeServerDebugger(
       breakpoints.clear()
       breakpointLines.clear()
     },
-    // Each pause is reported to the run as it arrives (the instrumentation pause before a script runs is no stop), so none waits unreported.
+    // A pause is reported as it arrives (the instrumentation pause before a script runs is no stop), a declared hit of a server run once its request context is read.
     hasUnreportedPause(): boolean {
-      return false
+      return pendingReports.size > 0
+    },
+    async arrivedStopsReported(): Promise<void> {
+      await Promise.allSettled([...pendingReports])
     },
     async release(): Promise<void> {
       released = true

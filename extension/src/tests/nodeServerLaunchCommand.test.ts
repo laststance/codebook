@@ -65,6 +65,41 @@ test('node and tsx launches keep node --inspect-brk with the tsx loader first', 
   })
 })
 
+// Value: protects=a node-server launch with Codebook's request-context preload imports it before the repository's tsx loader, so the loader and the server's code already run with it, and the start journal names the preload by its role, never by its path in the extension's folder; fails_when=the preload is missing, comes after the tsx loader, or its absolute path reaches the journal; why_new=Issue 388 task 1 (O1 step 2); seam=the pure command and journal builders; no_claim=that node loads the preload (the real-process tests run it)
+test('a launch with the request-context preload imports it before the tsx loader and journals it by role', () => {
+  // Arrange
+  const launch = {
+    ...SHARED,
+    loader: {
+      kind: 'tsx',
+      path: '/repo/node_modules/tsx/dist/loader.mjs',
+      url: 'file:///repo/node_modules/tsx/dist/loader.mjs',
+    },
+    requestContextPreload:
+      'file:///opt/editor/extensions/laststance.codebook/dist/nodeRequestContext.js',
+  } as const
+  // Act
+  const command = launchCommandOf(launch)
+  const journaled = journaledLaunchOf(launch)
+  // Assert
+  assert.deepEqual(command.args, [
+    '--inspect-brk=127.0.0.1:0',
+    '--import',
+    'file:///opt/editor/extensions/laststance.codebook/dist/nodeRequestContext.js',
+    '--import',
+    'file:///repo/node_modules/tsx/dist/loader.mjs',
+    '/repo/apps/api/src/index.ts',
+  ])
+  assert.deepEqual(journaled.args, [
+    '--inspect-brk=127.0.0.1:0',
+    '--import',
+    '<request-context-preload>',
+    '--import',
+    '<workspace>/node_modules/tsx/dist/loader.mjs',
+    '<workspace>/apps/api/src/index.ts',
+  ])
+})
+
 // Value: protects=the start journal of a Bun launch names the loader and Bun's release and keeps every path private (workspace placeholder, the bootstrap by role); fails_when=an absolute home or extension path reaches the journal, or the Bun release is missing; seam=the pure journal builder; no_claim=the journal writer
 test('the start journal of a Bun launch names bun, its release and only workspace-relative paths', () => {
   // Arrange

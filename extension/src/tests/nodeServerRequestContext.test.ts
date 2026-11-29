@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+
+import {
+  readyHarness,
+  RESPONSE_200,
+  sendRequest,
+  until,
+  type Harness,
+} from './utils/nodeServerRunHarness'
+
+/** The declared stop's place in the harness's file. */
+const DECLARED_STOP = {
+  declaredStopIndex: 0,
+  location: { path: 'src/routes/users.ts', line: 14 },
+}
+
+/** The run's sign-in, whose password the learner types. */
+const SIGN_IN = {
+  path: '/login',
+  fields: { email: 'learner@example.test' },
+  secretField: 'password',
+  secret: 'ask-learner' as const,
+}
+
+/** The dummy Set-Cookie header the sign-in answers with; it signs nobody in. */
+const SIGN_IN_ANSWER_HEADER = 'sid=fixture; Path=/; HttpOnly'
+
+/** The words the learner types into the password box of these tests. */
+const LEARNER_TYPED_WORDS = 'typed-words-of-the-learner'
+
+/** Sends the declared request of a run with sign-in: the sign-in answers with a session, and the declared request is written. */
+async function declaredRequestOutAfterSignIn(): Promise<Harness> {
+  const harness = await readyHarness({ signIn: SIGN_IN })
+  await harness.run.sendRequest('key-1', { secret: LEARNER_TYPED_WORDS })
+  const [signInExchange] = harness.sender.exchanges
+  signInExchange?.onSetCookie?.([SIGN_IN_ANSWER_HEADER])
+  signInExchange?.response.resolve(RESPONSE_200)
+  // The run tells its listeners before it hands the declared request to the sender, so the sender is polled.
+  await waitUntil(
+    () => harness.sender.exchanges.length === 2,
+    'the declared request was handed to the sender',
+  )
+  await harness.sender.exchanges[1]?.written.promise
+  return harness
+}
+
+// Value: protects=the run names each of its requests in x-codebook-request: the sign-in as sign-in, the declared request after it as declared, so the server's request context can tell their work apart; fails_when=both requests go out as one role (or none), so the sign-in's timer reads as the declared request's work again (D7); why_new=Issue 388 task 1 (O1 step 1): both requests carried only the same x-codebook-run; seam=the run harness's fake sender, which records the role the run gave each request; no_claim=the header on the wire (sendDeclaredRequest.test.ts)
+test('the sign-in and the declared request after it go out under their own roles', async () => {
+  // Arrange / Act
+  const harness = await declaredRequestOutAfterSignIn()
+  // Assert
+  assert.deepEqual(
+    harness.sender.exchanges.map((exchange) => exchange.requestRole),
+    ['sign-in', 'declared'],
+  )
+})
+
+// Value: protects=a declared stop the declared request's own handling reached is captured as its stop with attribution request; fails_when=the request's own context is ignored, so the capture still reads attribution timing, or the stop is not captured; why_new=D7 of Cycle 0153 (Issue 388 task 1, the testing plan's classify case "declared"); seam=the run harness's fake debugger reporting the context answer it read on the paused frame; no_claim=that a real server's preload gives that answer (the real-process tests do)
+test('a declared stop whose work runs in the declared request context is captured with attribution request', async () => {
+  // Arrange
+  const harness = await readyHarness()
+  await sendRequest(harness)
+  // Act
+  harness.debug.pause({
+    ...DECLARED_STOP,
+    inRequestWindowAtStop: true,
+    inSignInAtStop: false,
+    requestContext: {
+      kind: 'read',
+      context: 'run-1/declared',
+      seen: ['run-1/declared'],
+    },
+  })
+  const view = await until(harness, (current) => current.state === 'paused')
+  // Assert
+  assert.equal(view.captures.length, 1)
+  assert.equal(view.captures[0]?.attribution, 'request')
+  assert.deepEqual(view.stopsReached, [0])
+})
+
+// Value: protects=a declared stop that work the sign-in started reaches while the declared request is out (a timer the sign-in handler set) is resumed and listed among the sign-in's stops, never captured as the declared request's; fails_when=the open window of the declared request decides, so the sign-in's work is captured and explained as the request's (D7); why_new=Issue 388 task 1, the testing plan's classify case "sign-in"; seam=the run harness's fake debugger and sender for a run with sign-in; no_claim=the real timer's context (the real-process test covers it)
+test('a declared stop whose work runs in the sign-in context while the declared request is out is resumed and listed with the sign-in stops', async () => {
+  // Arrange
+  const harness = await declaredRequestOutAfterSignIn()
+  // Act
+  const token = harness.debug.pause({
+    ...DECLARED_STOP,
+    inRequestWindowAtStop: true,
+    inSignInAtStop: false,
+    requestContext: {
+      kind: 'read',
+      context: 'run-1/sign-in',
+      seen: ['run-1/sign-in', 'run-1/declared'],
+    },
+  })
+  // Either the stop is resumed as the sign-in's or the run pauses at it as the request's.
+  const view = await until(
+    harness,
+    (current) =>
+      current.stopsHitDuringSignIn?.length === 1 || current.state === 'paused',
+  )
+  // Assert
+  assert.equal(view.state, 'request-in-flight')
+  assert.deepEqual(harness.debug.resumed, [token])
+  assert.deepEqual(view.stopsHitDuringSignIn, [0])
+  assert.deepEqual(view.captures, [])
+  assert.deepEqual(view.stopsReached, [])
+})
+
+// Value: protects=a declared stop that work no request of the run started reaches while the declared request is out (a background job, a setInterval from boot) is held and reported as outside the request, never captured; fails_when=the open window decides and the background work is captured and explained as the request's (D7), or Codebook resumes the held stop; why_new=Issue 388 task 1, the testing plan's classify case "null with this run seen"; seam=the run harness's fake debugger; no_claim=a real interval's context (the real-process test covers it)
+test('a declared stop whose work runs in no request of the run while the declared request is out is held as outside the request', async () => {
+  // Arrange
+  const harness = await readyHarness()
+  await sendRequest(harness)
+  // Act
+  harness.debug.pause({
+    ...DECLARED_STOP,
+    inRequestWindowAtStop: true,
+    inSignInAtStop: false,
+    requestContext: { kind: 'read', context: null, seen: ['run-1/declared'] },
+  })
+  // Either the run holds the stop outside the request or it pauses at it as the request's.
+  const view = await until(
+    harness,
+    (current) => current.state === 'unattributed' || current.state === 'paused',
+  )
+  // Assert
+  assert.equal(view.state, 'unattributed')
+  assert.equal(view.heldPause?.kind, 'unattributed')
+  assert.deepEqual(view.captures, [])
+  assert.deepEqual(harness.debug.resumed, [])
+})
+
+// Value: protects=a server whose requests never reached the preload (another HTTP stack, or a stop before the declared request's headers were read) keeps today's timing: the stop inside the window is captured with attribution timing; fails_when=a context of null alone holds the request's own stops as outside the request, so a server the preload cannot see loses every capture; why_new=Issue 388 task 1, the testing plan's classify case "null with nothing seen" (the seen rule of O1); seam=the run harness's fake debugger; no_claim=which servers bypass the preload
+test('a declared stop of a process that met no request of the run is captured by the request window with attribution timing', async () => {
+  // Arrange
+  const harness = await readyHarness()
+  await sendRequest(harness)
+  // Act
+  harness.debug.pause({
+    ...DECLARED_STOP,
+    inRequestWindowAtStop: true,
+    inSignInAtStop: false,
+    requestContext: { kind: 'read', context: null, seen: [] },
+  })
+  const view = await until(harness, (current) => current.state === 'paused')
+  // Assert
+  assert.equal(view.captures.length, 1)
+  assert.equal(view.captures[0]?.attribution, 'timing')
+})
+
+// Value: protects=a server process without Codebook's request context (the preload absent) keeps today's timing: the stop inside the window is captured with attribution timing; fails_when=an answer of no-store is read as a context, so the stop is held or attributed to the request's own context; why_new=Issue 388 task 1, the testing plan's classify case "no-store"; seam=the run harness's fake debugger; no_claim=a real process without the preload (the real-process test covers it)
+test('a declared stop of a process without the request context is captured by the request window with attribution timing', async () => {
+  // Arrange
+  const harness = await readyHarness()
+  await sendRequest(harness)
+  // Act
+  harness.debug.pause({
+    ...DECLARED_STOP,
+    inRequestWindowAtStop: true,
+    inSignInAtStop: false,
+    requestContext: { kind: 'no-store' },
+  })
+  const view = await until(harness, (current) => current.state === 'paused')
+  // Assert
+  assert.equal(view.captures.length, 1)
+  assert.equal(view.captures[0]?.attribution, 'timing')
+})
+
+// Value: protects=a runtime that refuses or does not answer the frame read keeps today's timing: the stop inside the window is captured with attribution timing; fails_when=a missing answer holds the stop or drops the capture; why_new=Issue 388 task 1, the testing plan's classify case "no answer"; seam=the run harness's fake debugger, which reports the stop without an answer; no_claim=which runtimes refuse the read
+test('a declared stop whose request context gave no answer is captured by the request window with attribution timing', async () => {
+  // Arrange
+  const harness = await readyHarness()
+  await sendRequest(harness)
+  // Act
+  harness.debug.pause({
+    ...DECLARED_STOP,
+    inRequestWindowAtStop: true,
+    inSignInAtStop: false,
+  })
+  const view = await until(harness, (current) => current.state === 'paused')
+  // Assert
+  assert.equal(view.captures.length, 1)
+  assert.equal(view.captures[0]?.attribution, 'timing')
+})
+
+// Value: protects=a stop that arrived after the request's window closed stays outside the request whatever its context says, so no capture follows the request's end (the saved history accepts no stop after its response); fails_when=the declared request's context alone captures work its handler left running after the response; why_new=Issue 388 task 1: the context decides inside a window of the run only; seam=the run harness's fake debugger reporting the arrival window as closed; no_claim=real post-response work
+test('a declared stop that arrived after the request window closed stays outside the request even in the declared request context', async () => {
+  // Arrange
+  const harness = await readyHarness()
+  await sendRequest(harness)
+  harness.sender.response.resolve(RESPONSE_200)
+  await until(harness, (current) => current.state === 'responded')
+  // Act
+  harness.debug.pause({
+    ...DECLARED_STOP,
+    inRequestWindowAtStop: false,
+    inSignInAtStop: false,
+    requestContext: {
+      kind: 'read',
+      context: 'run-1/declared',
+      seen: ['run-1/declared'],
+    },
+  })
+  const view = await until(
+    harness,
+    (current) => current.state === 'unattributed',
+  )
+  // Assert
+  assert.equal(view.heldPause?.kind, 'unattributed')
+  assert.deepEqual(view.captures, [])
+})

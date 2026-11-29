@@ -99,6 +99,7 @@ test('the sign-in body holds the typed password and the declared request follows
     'port',
     'request',
     'runId',
+    'requestRole',
     'verifyPeer',
     'beforeWrite',
     'signal',

@@ -6,7 +6,7 @@ import { isProcessGroupGone } from './utils/isProcessGroupGone'
 import { launchNodeServer } from './utils/launchNodeServer'
 import { readProcessCwd } from './utils/readProcessCwd'
 import { readProcessStart } from './utils/readProcessStart'
-import { resolveNodeServerLaunch } from './utils/resolveNodeServerLaunch'
+import { resolveNodeServerRunLaunch } from './utils/resolveNodeServerRunLaunch'
 import { resolveNodeServerStops } from './utils/resolveNodeServerStops'
 import { signalProcessGroup } from './utils/signalProcessGroup'
 import { REAL_DEADLINE_TIMERS } from './utils/slotDeadline'
@@ -43,7 +43,8 @@ export function createProductNodeServerRunDependencies(input: {
     },
     node: input.node,
     createDebugger: createVscodeNodeServerDebugger,
-    resolveLaunch: resolveNodeServerLaunch,
+    // A node or tsx server imports Codebook's request-context preload first, so each stop is tied to the request whose handling reached it.
+    resolveLaunch: resolveNodeServerRunLaunch,
     resolveStops: resolveNodeServerStops,
     assertPortFree: ({ port, signal }): Promise<void> =>
       assertNodeServerPortFree({ port, signal, findPortOccupant }),
