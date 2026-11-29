@@ -2,7 +2,7 @@ import { repositoryPosixPath } from './repositoryPosixPath'
 import type { ResolvedNodeServerLaunch } from './resolveNodeServerLaunch'
 
 /** What one owned server launch is built from: the resolved folder, entry and loader, the workspace the journal names paths relative to, and the external Node a node or tsx launch runs (`launchNodeServer`'s request carries more). */
-export type NodeServerLaunchCommandInput = ResolvedNodeServerLaunch & {
+type NodeServerLaunchCommandInput = ResolvedNodeServerLaunch & {
   workspace: string
   node: { executable: string; version: string }
 }
@@ -32,7 +32,7 @@ function journalPath(workspace: string, path: string): string {
  * Builds the program and arguments one owned server process runs; called by `launchNodeServer` before the spawn.
  * @param launch - The resolved launch.
  * @returns
- * - node: `node --inspect-brk=127.0.0.1:0 [--import <tsx loader>] [<library hook>] <entry>`, paused before its first line
+ * - node: `node --inspect-brk=127.0.0.1:0 [--import <request-context preload>] [--import <tsx loader>] [<library hook>] <entry>`, paused before its first line
  * - Bun: `bun --no-install --preload <inspector bootstrap> <entry>`, which waits for the debugger in the bootstrap (Bun has no `--inspect-brk` for the protocol the debugger speaks)
  * @example launchCommandOf({ loader: { kind: 'bun', executable: '/Users/learner/.bun/bin/bun', version: '1.4.5', bootstrap: '/ext/dist/bunInspectorBootstrap.js' }, entry: '/repo/src/index.ts', … }) // => { program: '/Users/learner/.bun/bin/bun', args: ['--no-install', '--preload', '/ext/dist/bunInspectorBootstrap.js', '/repo/src/index.ts'] }
  */
@@ -54,6 +54,10 @@ export function launchCommandOf(launch: NodeServerLaunchCommandInput): {
     program: launch.node.executable,
     args: [
       INSPECTOR_OPTION,
+      // Codebook's request-context preload loads first, so the repository's own loader and code already run with it.
+      ...(launch.requestContextPreload
+        ? ['--import', launch.requestContextPreload]
+        : []),
       ...(launch.loader.kind === 'tsx' ? ['--import', launch.loader.url] : []),
       // The library's resolve hook loads after the tsx loader, which stays first.
       ...(launch.libraryArguments ?? []),
@@ -87,6 +91,10 @@ export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
   return {
     args: [
       INSPECTOR_OPTION,
+      // The preload lies in the extension's folder, outside the workspace: the journal names it by its role.
+      ...(launch.requestContextPreload
+        ? ['--import', '<request-context-preload>']
+        : []),
       ...(launch.loader.kind === 'tsx'
         ? ['--import', journalPath(launch.workspace, launch.loader.path)]
         : []),

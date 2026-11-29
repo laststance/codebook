@@ -1,5 +1,5 @@
 /** What Codebook saw after it closed an earlier window's leftover Application group: the removal and its delay, or no removal within the bound. */
-export type LeftoverRemovalOutcome =
+type LeftoverRemovalOutcome =
   { seenAfterMs: number } | { boundMs: number; groupsNow: number }
 
 /**

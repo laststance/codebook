@@ -5,6 +5,7 @@
 //   node scripts/test-shard.mjs --shard 3/8 --lanes 2 --list   print that share's plan without running it
 //   node scripts/test-shard.mjs --record                run every file and rewrite test-timings.json; a test or hook that takes longer than the silence limit, or a run that sends nothing for the limit plus 5 s (at most 2147483.647 s, what a timer can wait), fails the recording
 //   node scripts/test-shard.mjs --whole-split-files     run the files the plan splits, whole and with Node's default exit; with none split it says so and passes
+//   node scripts/test-shard.mjs --whole-split-files --shard 2/4 --lanes 2   one split-files job's share: the split files are balanced over the shards by their recorded time and each runs whole in exactly one; --list prints the share's plan, and a share that no split file falls to says so and passes
 //   --record takes no --whole-split-files, --list, --shard or --lanes: a recording runs every file and ignores them, so the pair is refused
 //   --silence-seconds 120                               end a call that prints nothing for this long (at most 2147483)
 //
@@ -205,15 +206,19 @@ async function runLanes(lanes, silenceSeconds) {
   }
 }
 
-/** Reads the command line and checks the options that depend on each other; a refusal is one line for the reader, not a stack trace of this script, and ends the script with code 1. @example readCheckedOptions() // => { shard: 1, shards: 1, lanes: 2, list: false, record: false, wholeSplitFiles: false, silenceSeconds: 120 } */
+/** Names what a run ran in its summary line: a shard of the suite, or the split files whole, with their shard when several jobs share them. Called once a run's lanes have ended. @example nameRun({ wholeSplitFiles: true, shard: 2, shards: 4 }) // => 'Split files whole, shard 2/4' */
+function nameRun({ wholeSplitFiles, shard, shards }) {
+  if (!wholeSplitFiles) return `Shard ${shard}/${shards}`
+  // One run of every split file names no shard: "Shard 1/1" would read as a share of the suite.
+  return shards === 1
+    ? 'Split files whole'
+    : `Split files whole, shard ${shard}/${shards}`
+}
+
+/** Reads the command line; a refusal is one line for the reader, not a stack trace of this script, and ends the script with code 1. @example readCheckedOptions() // => { shard: 1, shards: 1, lanes: 2, list: false, record: false, wholeSplitFiles: false, silenceSeconds: 120 } */
 function readCheckedOptions() {
   try {
-    const checked = readOptions()
-    if (checked.wholeSplitFiles && checked.shards !== 1)
-      throw new Error(
-        '--whole-split-files runs on one runner; leave out --shard.',
-      )
-    return checked
+    return readOptions()
   } catch (error) {
     console.error(`✖ ${error.message}`)
     process.exit(1)
@@ -240,22 +245,23 @@ if (options.record) {
     process.exit(1)
   })
   const lanes = options.wholeSplitFiles
-    ? planWholeSplitFiles({ files, timings, lanes: options.lanes })
+    ? planWholeSplitFiles({ files, timings, ...options })
     : planTestShards({ files, timings, ...options })[options.shard - 1]
   if (options.list) {
     console.log(JSON.stringify(lanes, null, 2))
   } else if (options.wholeSplitFiles && lanes.flat().length === 0) {
-    // The job runs the files the shards split, whole. With none split there is nothing to run and nothing failed, so it says so and passes; "0 tests in 0 calls" would read as a run that counted nothing.
-    console.log('No test file is split, so no file runs whole.')
+    // The job runs the files the shards split, whole. With none in its share there is nothing to run and nothing failed, so it says so and passes; "0 tests in 0 calls" would read as a run that counted nothing.
+    // A share of several names its shard: other shards may still run split files, so "no test file is split" would be wrong.
+    console.log(
+      options.shards === 1
+        ? 'No test file is split, so no file runs whole.'
+        : `No split file falls to shard ${options.shard}/${options.shards}, so it runs no file whole.`,
+    )
   } else {
     const startedAt = performance.now()
     const { tests, failedCalls } = await runLanes(lanes, options.silenceSeconds)
-    // No shard is involved in a run of the split files; the line says what ran.
-    const runName = options.wholeSplitFiles
-      ? 'Split files whole'
-      : `Shard ${options.shard}/${options.shards}`
     console.log(
-      `${runName}: ${tests} tests in ${lanes.flat().length} calls on ${options.lanes} lanes, ${Math.round((performance.now() - startedAt) / 1000)} s, ${failedCalls} failed calls.`,
+      `${nameRun(options)}: ${tests} tests in ${lanes.flat().length} calls on ${options.lanes} lanes, ${Math.round((performance.now() - startedAt) / 1000)} s, ${failedCalls} failed calls.`,
     )
     if (failedCalls > 0) process.exitCode = 1
   }

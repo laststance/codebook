@@ -5,7 +5,7 @@ import {
 } from './findPackageInsideRepository'
 
 /** What the bounded walk found: the real path of the nearest `vite/package.json`, or why there is none. */
-export type ViteInsideRepositoryLookup = PackageInsideRepositoryLookup
+type ViteInsideRepositoryLookup = PackageInsideRepositoryLookup
 
 /**
  * Why no usable Vite was found for an app: Yarn Plug-n-Play, nothing installed, the nearest entry resolving outside the repository (or a link that cannot be followed), or a package that is not Vite (D7).

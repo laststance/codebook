@@ -1,7 +1,7 @@
 import type { NodeServerView } from '../runtime'
 
 /** What ended the wait of a node-server `codebook_continue`. */
-export type NextNodeServerState =
+type NextNodeServerState =
   | 'paused'
   | 'responded'
   | 'request-failed'

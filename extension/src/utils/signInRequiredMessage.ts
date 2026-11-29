@@ -1,7 +1,7 @@
 import type { SignInRequiredReason } from '../constants'
 
 /** What a run knows when it words its `SIGN_IN_REQUIRED`: the repository folder, where the page landed, after which operation, and whether the configuration declared `session: "fresh"`. */
-export type SignInRequiredFacts = {
+type SignInRequiredFacts = {
   /** The repository folder's name. */
   repositoryName: string
   /** The declared sign-in path the page landed on, when a navigation caused the refusal. */

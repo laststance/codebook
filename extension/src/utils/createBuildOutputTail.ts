@@ -6,7 +6,7 @@ import {
 import { createOutputRedactor } from './createOutputRedactor'
 
 /** Collects a build's output, masked, and answers with its last lines. */
-export type BuildOutputTail = {
+type BuildOutputTail = {
   push(text: string, channel: 'stdout' | 'stderr'): void
   /** Releases what the redactors hold and returns the last {@link EXTENSION_BUILD_OUTPUT_LINES} non-empty lines. */
   finish(): string[]

@@ -135,7 +135,7 @@ export async function ownedBrowserProcesses(
 }
 
 /** The processes that name an owned profile folder, told apart by what the orphan sweep may do with them. */
-export type OwnedBrowserProcessSet = {
+type OwnedBrowserProcessSet = {
   /** The browser's main process: its pid is the marker's recorded pid, its program the recorded executable, and it names the folder. `undefined` when no listed process is proven so. */
   main: ListedProcess | undefined
   /** Processes that name the folder and descend from {@link OwnedBrowserProcessSet.main} (Chrome's helpers); never signalled by themselves, they end with their parent's group. */

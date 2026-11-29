@@ -12,7 +12,7 @@ import { stripTerminalControls } from './stripTerminalControls'
 
 type TestShapedEntry = NodeTestHistoryIndex['entries'][number]
 /** A test-shaped stop entry, the shape the workspace's select, source slot and debugger path know. */
-export type ExtensionTestShapedStop = Extract<TestShapedEntry, { type: 'stop' }>
+type ExtensionTestShapedStop = Extract<TestShapedEntry, { type: 'stop' }>
 
 /**
  * An Extension replay as the Study workspace presents it: the replay model and an in-memory test-shaped history that the workspace's select, supersede and commit order moves over unchanged.

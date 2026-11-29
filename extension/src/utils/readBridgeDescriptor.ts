@@ -26,7 +26,7 @@ export interface DescriptorExpectation {
 }
 
 /** A connection descriptor's fields a bridge connects with. */
-export type BridgeDescriptor = z.infer<typeof connectionSchema>
+type BridgeDescriptor = z.infer<typeof connectionSchema>
 
 /** The one sentence for a descriptor that is no valid JSON of the expected shape: the parser's own message quotes part of the file, which holds a bearer token. */
 const DESCRIPTOR_UNREADABLE_MESSAGE =

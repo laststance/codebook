@@ -8,7 +8,7 @@ import { thrownMessage } from './thrownMessage'
 const NO_ENTRY_CODES: ReadonlySet<string> = new Set(['ENOENT', 'ENOTDIR'])
 
 /** What a path holds after a mover rejected its move, against the look right before the move ({@link entryAfterRejectedMove}). */
-export type EntryAfterRejectedMove =
+type EntryAfterRejectedMove =
   | { kind: 'still-there' }
   | { kind: 'gone' }
   | { kind: 'unknown'; cause: string }

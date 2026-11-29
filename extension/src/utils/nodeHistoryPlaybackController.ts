@@ -5,12 +5,12 @@ import {
 
 import { replayRefusal, type ReplayKind } from './replayRefusals'
 
-export interface NodeHistoryPlaybackEvent {
+interface NodeHistoryPlaybackEvent {
   sequence: number
   elapsedMs: number
 }
 
-export interface NodeHistoryPlaybackDependencies {
+interface NodeHistoryPlaybackDependencies {
   /** `isCurrent` says whether the request is still the controller's newest, so a presentation that ends after a newer seek can commit nothing. */
   present(sequence: number, isCurrent: () => boolean): Promise<void>
   changed(): void

@@ -28,10 +28,10 @@ export type RouteHandlerResumeReason =
   | 'unclassified'
 
 /** The request an API-route hit read from the paused handler's `req` ({@link readPagesApiRequest}): its method and its target (pathname plus query). */
-export type RouteHandlerHitRequest = { method: string; target: string }
+type RouteHandlerHitRequest = { method: string; target: string }
 
 /** What {@link routeHandlerHitVerdictOf} decides for one hit of an armed route-handler stop. */
-export type RouteHandlerHitVerdict =
+type RouteHandlerHitVerdict =
   | { action: 'publish'; request: RouteHandlerBrowserRequest }
   | { action: 'resume'; reason: RouteHandlerResumeReason }
 

@@ -16,7 +16,7 @@ import { readProcessStart } from './readProcessStart'
 import { signalProcessGroup } from './signalProcessGroup'
 
 /** What {@link reapNodeServerOrphans} reads and does with. */
-export type ReapNodeServerOrphansInput = {
+type ReapNodeServerOrphansInput = {
   store: NodeServerOrphanStore
   /** Reads a process's start; {@link readProcessStart} by default. */
   readProcessStart?: (pid: number) => Promise<string | undefined>

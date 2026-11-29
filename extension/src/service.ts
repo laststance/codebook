@@ -339,7 +339,7 @@ function learningSummaryAdvice(
 const BROWSER_PROFILE_LEFT_ADVICE =
   'The run is released and its outcome is unchanged; only the folder of its own browser profile could not be removed. Do nothing: Codebook removes the folder at the start of a later run, after this editor window was closed or reloaded.'
 
-export interface Explanation {
+interface Explanation {
   id: string
   instanceId: string
   runId: string
@@ -359,7 +359,7 @@ interface ExplanationReceipt {
   valuePaths: string[]
 }
 /** What the service keeps of a node-server run beside the fields every run has. */
-export interface NodeServerRecordState {
+interface NodeServerRecordState {
   run?: NodeServerRuntime
   /** The declaration with its hash and the pinned article node, once the preparation pinned the cited sources. */
   prepared?: {
@@ -387,7 +387,7 @@ export interface NodeServerRecordState {
   historyUnavailable?: string
 }
 /** What the service keeps of a node-script run beside the fields every run has. */
-export interface NodeScriptRecordState {
+interface NodeScriptRecordState {
   run?: NodeScriptRuntime
   /** The configuration with its hash and the pinned article node, once the preparation pinned the cited sources. */
   prepared?: {
@@ -407,7 +407,7 @@ export interface NodeScriptRecordState {
   historyUnavailable?: string
 }
 /** What the service keeps of a chrome-extension run beside the fields every run has (Cycle 0061 pt2). */
-export interface ChromeExtensionRecordState {
+interface ChromeExtensionRecordState {
   run?: ChromeExtensionRuntime
   /** The declaration with its hash, once `codebook_start` parsed it. */
   prepared?: {
@@ -729,7 +729,7 @@ function selectsRetiredMode(input: PresentationCommand): boolean {
 /** The receipt every accepted action answers: the operation, the key and the run to read. */
 type ActionReceipt = NonNullable<StudyRecord['action']>['receipt']
 /** What an accepted `extension-click` answers: the receipt with the click's index (1-based), outcome, inputs applied, dispatch and each step's side effect (DXR4). */
-export type ExtensionClickReceipt = ActionReceipt & {
+type ExtensionClickReceipt = ActionReceipt & {
   clickIndex: number
   outcome: 'paused' | 'settled' | 'running'
   inputsApplied: number
@@ -740,7 +740,7 @@ export type ExtensionClickReceipt = ActionReceipt & {
 }
 
 /** What `codebook_continue` answers: the acknowledgement alone, or with `answer: "next"` also the word that ended the wait (absent at the bound) and the run's state. */
-export type ContinueAnswer =
+type ContinueAnswer =
   | { accepted: boolean; runUri: string }
   | {
       accepted: boolean
@@ -750,7 +750,7 @@ export type ContinueAnswer =
     }
 
 /** What `codebook_start` answers: the run's receipt, and for a chrome-extension run also the loaded extension (`phase`, `extension`) or, when its preparation ended in an error, `failure` with the run's `state`. */
-export type StartAnswer = ReturnType<StudyService['start']> & {
+type StartAnswer = ReturnType<StudyService['start']> & {
   phase?: ChromeExtensionView['phase']
   extension?: ChromeExtensionView['extension']
   /** What a `wxt-build` run built, once the build ended. */

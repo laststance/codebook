@@ -918,3 +918,95 @@ test(
     await harness.run.stop()
   },
 )
+
+// Value: protects=a request near its 30 s running-time budget is not failed with REQUEST_TIMEOUT while its declared stop's request context is read: the budget stops counting when the stop arrives, the stop is captured as the request's, and once Codebook continues it the budget counts again for exactly the running time the request had left; fails_when=the budget runs on until the stop's classification reaches the run, so the request fails with REQUEST_TIMEOUT while the server stands at the right line, or the time held at the arrival is never given back; why_new=Cycle 0155 ship pass 1 (Codex): the context read, bounded by NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS (2 s), ran before onPause reached the pause's hold; seam=the editor's real debugger behind the run, the adapter holding the stop's evaluate until the test answers it, and the run harness's hand-moved clock; no_claim=how long js-debug takes to answer a real read
+test(
+  'a request whose running time would run out while its declared stop request context is read does not time out, and counts again after the stop is continued',
+  { timeout: 15_000 },
+  async () => {
+    // Arrange
+    const contextRead = defer<{ result: string; variablesReference: number }>()
+    let contextReads = 0
+    const { editor, harness } = await editorRun({
+      editor: {
+        evaluateAnswer: () => {
+          contextReads += 1
+          return contextRead.promise
+        },
+      },
+    })
+    await harness.run.sendRequest('key-1')
+    // 29 s of the request's 30 s of running time pass before the stop.
+    harness.clock.advance(29_000)
+    hitDeclaredStop(editor, 0)
+    await waitUntil(
+      () => contextReads === 1,
+      'the request context read of the stop',
+    )
+    // Act
+    // The read takes its whole 2 s bound by the run's clock.
+    harness.clock.advance(2_000)
+    const failureWhileRead = harness.run.view().requestFailure
+    contextRead.resolve({
+      result: `'{"context":"run-1/declared","seen":["run-1/declared"]}'`,
+      variablesReference: 0,
+    })
+    const paused = await until(harness, (view) => view.state === 'paused')
+    await harness.run.continue(paused.pause!)
+    harness.clock.advance(999)
+    const failureJustBeforeTheBudget = harness.run.view().requestFailure
+    harness.clock.advance(1)
+    const failureAtTheBudget = harness.run.view().requestFailure
+    // Assert
+    assert.equal(failureWhileRead, undefined)
+    assert.equal(paused.captures[0]?.attribution, 'request')
+    assert.equal(failureJustBeforeTheBudget, undefined)
+    assert.equal(failureAtTheBudget?.code, 'REQUEST_TIMEOUT')
+    await harness.run.stop()
+  },
+)
+
+// Value: protects=a declared stop whose thread runs on while its request context is read gives the request back the running time its arrival held: the budget is held during the read and counts again from the learner's Continue, so the request still times out once the running time it had left has passed, and the stop is never captured; fails_when=the debugger drops the stop without telling the run, so the hold of its arrival is never released and the 30 s budget stops counting for good (only the 15-minute wall backstop is left), or the budget runs on during the read; why_new=Cycle 0155 ship pass 1 (Codex): the budget is held from a stop's arrival now, so a stop that is never reported must release it; seam=the editor's real debugger behind the run, the adapter holding the stop's evaluate while the learner's Continue is answered, and the run harness's hand-moved clock; no_claim=js-debug's real order of a Continue and an evaluate answer
+test(
+  'a declared stop whose thread runs on while its request context is read gives the request back its running time',
+  { timeout: 15_000 },
+  async () => {
+    // Arrange
+    const contextRead = defer<{ result: string; variablesReference: number }>()
+    let contextReads = 0
+    const { editor, harness } = await editorRun({
+      editor: {
+        evaluateAnswer: () => {
+          contextReads += 1
+          return contextRead.promise
+        },
+      },
+    })
+    await harness.run.sendRequest('key-1')
+    // 29 s of the request's 30 s of running time pass before the stop.
+    harness.clock.advance(29_000)
+    hitDeclaredStop(editor, 0)
+    await waitUntil(
+      () => contextReads === 1,
+      'the request context read of the stop',
+    )
+    harness.clock.advance(2_000)
+    const failureWhileRead = harness.run.view().requestFailure
+    // Act
+    editor.adapter.learnerContinues()
+    contextRead.resolve({
+      result: `'{"context":"run-1/declared","seen":["run-1/declared"]}'`,
+      variablesReference: 0,
+    })
+    harness.clock.advance(999)
+    const failureJustBeforeTheBudget = harness.run.view().requestFailure
+    harness.clock.advance(1)
+    const failureAtTheBudget = harness.run.view().requestFailure
+    // Assert
+    assert.equal(failureWhileRead, undefined)
+    assert.equal(failureJustBeforeTheBudget, undefined)
+    assert.equal(failureAtTheBudget?.code, 'REQUEST_TIMEOUT')
+    assert.deepEqual(harness.run.view().captures, [])
+    await harness.run.stop()
+  },
+)

@@ -32,7 +32,7 @@ function encodeVlq(value: number): string {
 }
 
 /** What {@link buildIdentityScriptMap} needs to map a script onto the file it sits in. */
-export type IdentityScriptMapInput = Readonly<{
+type IdentityScriptMapInput = Readonly<{
   /** The absolute path of the file the script sits in (an HTML page, or the script file itself). */
   sourcePath: string
   /** The whole file text, as the checked-out file holds it. */

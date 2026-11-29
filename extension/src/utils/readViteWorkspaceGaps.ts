@@ -80,7 +80,7 @@ type ViteWorkspaceFacts = {
  *
  * Typed as a union so a caller that finds no gap reads `installation` and `script` without a fallback branch.
  */
-export type ViteWorkspaceReading = ViteWorkspaceFacts &
+type ViteWorkspaceReading = ViteWorkspaceFacts &
   (
     | {
         ready: true

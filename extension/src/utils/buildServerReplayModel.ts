@@ -56,7 +56,7 @@ function isScriptHistory(
 }
 
 /** What the model keeps of one request attempt: whether its bytes were handed to the socket, and the code of a refusal before that. */
-export type ServerReplayAttempt = {
+type ServerReplayAttempt = {
   attempt: number
   sent: boolean
   /** The journal sequence of the send mark, so a moment before it never reads as sent. */
@@ -65,7 +65,7 @@ export type ServerReplayAttempt = {
 }
 
 /** The three verdicts a replay states beside its events: sealed, capture complete, learning complete. */
-export type ServerReplayVerdicts = {
+type ServerReplayVerdicts = {
   saved: boolean
   captureComplete: boolean
   learningCoverage: NodeServerHistorySummary['learningCoverage']

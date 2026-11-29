@@ -43,7 +43,7 @@ import { wordPagesSealFailure } from './wordPagesSealFailure'
 export type LibraryStopLayer = 'pages-dir-node' | 'pages-dir-browser'
 
 /** What {@link sealLibraryStop} needs to seal a stop in a workspace library. */
-export type LibraryStopSealRequest = {
+type LibraryStopSealRequest = {
   /** The Next app the run resolved; the build is read below its package root. */
   nextPackage: ResolvedNextPackage
   /** The frozen build of the stop's library and where its built files live. */

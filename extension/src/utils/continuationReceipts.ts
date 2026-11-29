@@ -1,5 +1,5 @@
 /** The three independent acknowledgements of one owned continuation. */
-export interface ContinuationReceipts {
+interface ContinuationReceipts {
   /** The adapter answered the `continue` request. */
   response: boolean
   /** The adapter announced `continued` for the continued thread. */

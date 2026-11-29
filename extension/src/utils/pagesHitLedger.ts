@@ -1,7 +1,7 @@
 import type { PagesDataFunctionHitVerdict } from './pagesDataFunctionHitVerdictOf'
 
 /** Why a Pages hit was resumed by the run: the reason of the journal event `breakpoint.<reason>`. */
-export type PagesResumedReason =
+type PagesResumedReason =
   'other-route' | 'outside-data-function' | 'unattributed-resumed'
 
 /** How many hits of one stop were resumed for one reason (and, for `other-route`, for one route). */

@@ -1,7 +1,7 @@
 import type { SessionCookies } from './applySetCookies'
 
 /** How the sign-in request ended. */
-export type SignInOutcome =
+type SignInOutcome =
   | { kind: 'signed-in' }
   | { kind: 'failed'; reason: 'rejected' | 'no-session-cookie' }
 

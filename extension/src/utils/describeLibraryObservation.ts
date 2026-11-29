@@ -21,7 +21,7 @@ export type LibraryObservationInput = Pick<
 }
 
 /** Who loaded the library: a `node-script` run's script or a `vite-dev` run's page; it only changes the words. */
-export type LibraryObserver = 'script' | 'page'
+type LibraryObserver = 'script' | 'page'
 
 /**
  * Words the replay line for a run that declared a library: whether the run executed the checked-out library, read from the library facts.

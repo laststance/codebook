@@ -77,7 +77,7 @@ export type ReverseProxyStartFacts = {
 }
 
 /** What the run resource shows of the declaration. */
-export type ReverseProxyView = {
+type ReverseProxyView = {
   origin: string
   upstreamPort: number
   state: (typeof REVERSE_PROXY_STATES)[number]

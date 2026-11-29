@@ -2,7 +2,7 @@ import { listenerToolPath, type ListenerToolInputs } from './listenerToolPath'
 import { psProgramPath } from './psProgramPath'
 
 /** What {@link nodeServerMachineGaps} looks with: the listener tool's inputs, and where `ps` may lie; each is the real one unless a test names its own. */
-export type NodeServerMachineInputs = ListenerToolInputs & {
+type NodeServerMachineInputs = ListenerToolInputs & {
   psPrograms?: readonly string[]
   /** The profile whose gaps are listed: a `node-script` run needs no listener tool, since it listens on nothing; `node-server` unless named. */
   profile?: 'node-server' | 'node-script'

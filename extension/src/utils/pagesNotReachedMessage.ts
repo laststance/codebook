@@ -1,7 +1,7 @@
 import type { PagesResumedHitCount } from './pagesHitLedger'
 
 /** What {@link pagesNotReachedMessage} words. */
-export type PagesNotReachedWordingFacts = {
+type PagesNotReachedWordingFacts = {
   /** The declared stop, `<path>:<line>`. */
   place: string
   /** `entry-render` for a stop of the entry load, `after-operation` for a render observed after an operation. */

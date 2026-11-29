@@ -1,5 +1,5 @@
 /** The saved Devin Desktop setup of one window, as `workspaceState` holds it under `codebook.aiChatSetup`: a committed value is `{ workspace }`; a run in progress writes `{ workspace, provisional: true, previous }`, where `previous` is the committed setup from before the run (or none). */
-export type EffectiveDevinSetup = { workspace: string }
+type EffectiveDevinSetup = { workspace: string }
 
 /**
  * Reads the setup a saved value stands for, so a run that failed half-way (its provisional value could not be rolled back) never counts as a setup.

@@ -7,7 +7,7 @@ export interface PagePauseUnderResume {
 }
 
 /** What became of Codebook's own resume of the page when a failure is worded: the debugger has not answered the request, it answered and the page reported no resume, or the request failed with this text (the debugger's refusal, or the bound of the wait for its answer). */
-export type PageResumeOutcome = 'unanswered' | 'answered' | { failure: string }
+type PageResumeOutcome = 'unanswered' | 'answered' | { failure: string }
 
 /**
  * Says in a failure text that the page paused at a declared server stop's breakpoint and what became of Codebook's own resume of it, so the editor agent does not take the failure for a stop whose line did not run.

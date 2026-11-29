@@ -296,3 +296,16 @@ test('the help limits name the save route through codebook_explain_node_history'
   assert.equal(help.includes('Saving an extension run is not available'), false)
   assert.equal(help.includes('is live only'), false)
 })
+
+// Value: protects=the chat reads in the help how the start's wait for the service worker install ends: up to 10 s, then the run ends with RUNTIME_FAILED naming the worker's last reported state instead of stopping a worker Chrome is still installing; fails_when=the limits line is dropped, names another bound or code, or says the start stops the worker at the bound; why_new=the launch now ends at the bound instead of stopping an install still under way (Codex, ship pass 1); seam=none; no_claim=the launch's own behaviour (ownedExtensionBrowser tests)
+test('the help limits say a run whose worker Chrome has not installed within 10 s ends with RUNTIME_FAILED naming the worker’s last state', () => {
+  // Arrange, Act
+  const { limits } = chromeExtensionHelp()
+  // Assert
+  assert.equal(
+    limits.includes(
+      "At the start, Codebook waits until Chrome has finished installing the extension's service worker, for up to 10 s, before it stops the worker, so that stop does not make the install fail and leave the run without a worker. If the install has not finished after 10 s, the run ends with RUNTIME_FAILED, whose message names the worker's last reported state, rather than stopping a worker Chrome is still installing.",
+    ),
+    true,
+  )
+})

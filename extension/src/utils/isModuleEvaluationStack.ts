@@ -1,7 +1,7 @@
 import { isReactServerCopyUrl } from './isReactServerCopyUrl'
 
 /** The part of a `Debugger.paused` call frame that {@link isModuleEvaluationStack} reads. */
-export interface ModuleEvaluationFrame {
+interface ModuleEvaluationFrame {
   /** The frame's function name; empty (or absent) for the top-level code of an evaluated script. */
   functionName?: string
   /** Absent in a malformed event; such a frame is no module's code. */

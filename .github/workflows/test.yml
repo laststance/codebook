@@ -117,13 +117,21 @@ jobs:
 
   # The shards end each part of a split file with its last selected test (--test-force-exit), so an error raised after that
   # test (a late rejection, a leaked handle) goes unreported there. This job runs the split files whole, with Node's default
-  # exit, after a push to main whose shards passed; a pull request does not pay for its four minutes of two processors.
+  # exit, after a push to main whose shards passed; a pull request does not pay for its four jobs of two processors.
+  # Four shards share the split files by their recorded time and each split file runs in exactly one of them: on one runner
+  # they planned 22 minutes, over the limit below. The --shard total is the matrix's size (`strategy.job-total`), as in the
+  # Test job, so a changed matrix leaves no share unrun.
   split-files:
     name: Split files without forced exit
     needs: test
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      # A failed shard must not cancel the others: a cancelled shard never runs its split files whole.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -162,4 +170,7 @@ jobs:
 
       - name: Run the split files whole
         working-directory: extension
-        run: node scripts/test-shard.mjs --whole-split-files --lanes 2
+        run: node scripts/test-shard.mjs --whole-split-files --shard "$SHARD/$SHARD_TOTAL" --lanes 2
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_TOTAL: ${{ strategy.job-total }}

@@ -20,7 +20,7 @@ export type ApiRequestDecision =
   | { state: 'unattributed'; reason: 'none' | 'several'; count: number }
 
 /** What {@link apiRequestFactOf} needs besides the decision. */
-export interface ApiRequestFactContext {
+interface ApiRequestFactContext {
   operation: number
   title: string
   /** Set exactly when the tracker is proxy-aware: the fact then carries `route`, `proxyPath` and `watched`. */

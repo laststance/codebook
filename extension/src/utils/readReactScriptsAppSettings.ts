@@ -21,7 +21,7 @@ import {
 import { readJsonInside } from './resolveNextPackage'
 
 /** What the app's own files declare that decides how its development server is reached and what its bundle holds. */
-export type ReactScriptsAppSettings = {
+type ReactScriptsAppSettings = {
   /** The environment react-scripts settles: the child's own environment with the app's `.env` files loaded over it and expanded the way dotenv-expand does. */
   environment: Record<string, string>
   /** The `homepage` of the app's `package.json`, when it is a string. */

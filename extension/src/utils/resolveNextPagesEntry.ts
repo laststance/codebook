@@ -34,7 +34,7 @@ const EXTENSIONS_TRIED = NEXT_PAGES_SOURCE_EXTENSIONS.map(
 ).join(', ')
 
 /** The route manifests' answer on the Pages path: everything but an App route, which continues on the App path. */
-export type NextPagesManifests = Exclude<NextRouteManifests, { kind: 'app' }>
+type NextPagesManifests = Exclude<NextRouteManifests, { kind: 'app' }>
 
 /** The Pages route a run continues with: the manifest key and compiled page, the page's source and the folder Next reads it from. */
 export type NextPagesEntry = {

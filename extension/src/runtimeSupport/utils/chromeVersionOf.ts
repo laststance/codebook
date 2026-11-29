@@ -1,5 +1,5 @@
 /** The first four-part version a Chrome version text holds: the matched text and its major number. @example const version: ChromeVersion = { text: '156.0.8078.74', major: 156 } */
-export type ChromeVersion = {
+type ChromeVersion = {
   /** The four-part version as Chrome printed it, for example `156.0.8078.74`. */
   text: string
   /** The version's first number. */

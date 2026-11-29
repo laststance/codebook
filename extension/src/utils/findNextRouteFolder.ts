@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /** The two Next routers, named by the folder each reads its routes from. */
-export type NextRouterName = 'app' | 'pages'
+type NextRouterName = 'app' | 'pages'
 
 /** The package-relative folder one Next router reads: the root one or the one under `src/`. */
 export type NextRouteFolder<Name extends NextRouterName> = Name | `src/${Name}`

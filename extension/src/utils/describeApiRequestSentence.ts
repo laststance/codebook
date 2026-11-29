@@ -1,7 +1,7 @@
 import type { ApiRequestWatched } from '../configuredStudySchemas'
 
 /** What {@link describeApiRequestSentence} words: one API pause's attribution outcome. */
-export type ApiRequestSentenceInput =
+type ApiRequestSentenceInput =
   | {
       state: 'attributed'
       method: string

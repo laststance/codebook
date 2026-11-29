@@ -24,7 +24,7 @@ import {
 } from './selectViteLibraryCandidate'
 
 /** What {@link sealViteLibraryStop} needs. */
-export type ViteLibrarySealRequest = Readonly<{
+type ViteLibrarySealRequest = Readonly<{
   /** The nested Vite app's package root (absolute); a root-relative map entry resolves below it. */
   appRoot: string
   /** The app's canonical repository-relative package root, named in a refusal. */

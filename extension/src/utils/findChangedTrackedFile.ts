@@ -3,7 +3,7 @@ import { listTrackedFiles } from './listTrackedFiles'
 import type { SourceSnapshotFileSet } from './listTrackedFiles'
 
 /** What the comparison of a snapshot with the files as they are now found. */
-export type TrackedFileComparison =
+type TrackedFileComparison =
   { kind: 'changed'; path: string } | { kind: 'unverified'; path: string }
 
 /**

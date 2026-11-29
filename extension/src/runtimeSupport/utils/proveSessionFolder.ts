@@ -7,7 +7,7 @@ import { passIfMissing } from '../../utils/passIfMissing'
 export const SESSION_FOLDER_NAME = /^[0-9a-f]{64}$/
 
 /** What the path proof found. */
-export type SessionFolderProof =
+type SessionFolderProof =
   { ok: true; folder: string; exists: boolean } | { ok: false; reason: string }
 
 /**

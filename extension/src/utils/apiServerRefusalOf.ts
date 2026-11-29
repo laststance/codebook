@@ -21,7 +21,7 @@ export type ApiServerStep =
   | 'api-server-listen'
 
 /** What {@link apiServerRefusalOf} words an error with. */
-export interface ApiServerRefusalContext {
+interface ApiServerRefusalContext {
   /** The declared `apiServer.port`. */
   port: number
   /** The step that failed. */

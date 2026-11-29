@@ -7,13 +7,13 @@ import {
 } from './captureProcessOutput'
 
 /** How an owned process ended, as its `exit` event reports it. */
-export type OwnedProcessExitFact = {
+type OwnedProcessExitFact = {
   exitCode: number | null
   signal: NodeJS.Signals | null
 }
 
 /** What an owned launcher follows of the process it spawned: its exit, a start failure and its redacted output. */
-export type WatchedProcess = {
+type WatchedProcess = {
   /** Settles when the process has closed (exited and its streams ended). */
   exit: Promise<void>
   /** Says whether the process has closed. */

@@ -3,7 +3,7 @@ import type { ExtensionHistoryIdentity } from '../chromeExtensionHistorySink'
 import { MAX_EXPLANATION_CHARS } from '../constants'
 
 /** What {@link buildExtensionHistoryHeader} reads of the run. */
-export type ExtensionHistoryHeaderInput = {
+type ExtensionHistoryHeaderInput = {
   workspaceKey: string
   instanceId: string
   runId: string

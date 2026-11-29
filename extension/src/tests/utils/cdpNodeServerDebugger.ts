@@ -2,17 +2,20 @@ import { pathToFileURL } from 'node:url'
 
 import type { Protocol } from 'devtools-protocol'
 
+import { NODE_SERVER_REQUEST_CONTEXT_EXPRESSION } from '../../constants'
 import type {
   NodeServerArmedStop,
   NodeServerDebugger,
   NodeServerDebuggerHandlers,
   NodeServerDebuggerInput,
   NodeServerDebuggerPause,
+  NodeServerRequestContext,
   NodeServerStopCapture,
   NodeServerStopTarget,
 } from '../../nodeServerDebugger'
 import { Cdp } from '../../runtimeSupport/cdp'
 import { waitUntil } from '../../runtimeSupport/utils/waitUntil'
+import { requestContextAnswerOf } from '../../utils/requestContextAnswerOf'
 import { verifyNodeTestInspectorOwnership } from '../../utils/verifyNodeTestInspectorOwnership'
 
 import { defer } from './defer'
@@ -21,6 +24,7 @@ import { generatedPositionOfOriginal } from './generatedPositionOfOriginal'
 /**
  * A test stand-in for the editor's debugger: it drives the server's inspector directly over CDP, as the Part A spike did, behind the same {@link NodeServerDebugger} seam.
  * Real-process tests use it to run the product's run, launcher and request path against a real child process (evidence ladder level 3); `no_claim`: the DAP binding and `pwa-node` attach.
+ * Like the editor's debugger ({@link createVscodeNodeServerDebugger}), it reports every pause of a server run with the request window as the run's last {@link NodeServerDebugger.setRequestWindow} left it when the pause arrived, and reads a declared hit's request context only when that window was open, so the run classifies the stop by the branch it takes in the editor; it has no Pause of the learner, so the window is the run's alone.
  * @param input - The run's debugger input (stops, journal).
  * @returns The stand-in debugger.
  * @example const debug = createCdpNodeServerDebugger(input)
@@ -43,10 +47,52 @@ export function createCdpNodeServerDebugger(
     number,
     { callFrames: Protocol.Debugger.CallFrame[]; target?: NodeServerStopTarget }
   >()
+  /** The declared hits whose request context is still being read, so the run has not heard of them yet. */
+  const pendingReports = new Set<Promise<void>>()
+  /** Whether the run's last {@link NodeServerDebugger.setRequestWindow} left the request window open, as the editor's stop ledger judges a stop that arrives now. */
+  let requestWindowOpen = false
+  /** Whether the open window is the sign-in request's. */
+  let requestWindowIsSignIn = false
+  /** Reads the request window at a pause's arrival, before any read on its frame; a run that does not judge its stops by the arrival window (a script run) gets no arrival evidence, as from the editor's debugger. */
+  const windowAtArrival = (): Pick<
+    NodeServerDebuggerPause,
+    'inRequestWindowAtStop' | 'inSignInAtStop'
+  > =>
+    input.stopsJudgedByArrivalWindow
+      ? {
+          inRequestWindowAtStop: requestWindowOpen,
+          inSignInAtStop: requestWindowOpen && requestWindowIsSignIn,
+        }
+      : {}
   /** Reads the connection or fails the way a run needs. */
   const connection = (): Cdp => {
     if (!cdp) throw new Error('The stand-in debugger is not attached.')
     return cdp
+  }
+  /** Reads the request context on a paused frame with the product's expression, as the editor's debugger does with a DAP evaluate; a refused read is no answer. */
+  const requestContextAt = async (
+    frame: Protocol.Debugger.CallFrame,
+  ): Promise<NodeServerRequestContext | undefined> => {
+    const evaluated = await connection()
+      .request('Debugger.evaluateOnCallFrame', {
+        callFrameId: frame.callFrameId,
+        expression: NODE_SERVER_REQUEST_CONTEXT_EXPRESSION,
+        returnByValue: true,
+      })
+      .catch(() => undefined)
+    return requestContextAnswerOf(evaluated?.result.value)
+  }
+  /** Reports a declared hit of a server run once its request context is read; a hit that ran on meanwhile is no pause any more. */
+  const reportWithRequestContext = (
+    pause: NodeServerDebuggerPause,
+    frame: Protocol.Debugger.CallFrame,
+  ): void => {
+    const report = requestContextAt(frame).then((requestContext) => {
+      pendingReports.delete(report)
+      if (!livePauses.has(pause.token)) return
+      handlers?.onPause(requestContext ? { ...pause, requestContext } : pause)
+    })
+    pendingReports.add(report)
   }
   /** Tells which armed stop a pause is: its breakpoint id was hit and the top frame is on its line. */
   const stopOf = (event: Protocol.Debugger.PausedEvent) => {
@@ -121,6 +167,13 @@ export function createCdpNodeServerDebugger(
         path: target?.path ?? 'other',
         line: target?.line ?? frame.location.lineNumber + 1,
       },
+      // The window as it stood when the pause arrived: the run judges the stop by it, however long the context read below takes.
+      ...windowAtArrival(),
+    }
+    // Only a declared hit that arrived inside the request window is reported with what its request context answered on the paused frame, as the editor's debugger reports it; any other pause is reported at once.
+    if (target && frame && pause.inRequestWindowAtStop === true) {
+      reportWithRequestContext(pause, frame)
+      return
     }
     handlers?.onPause(pause)
   }
@@ -192,7 +245,10 @@ export function createCdpNodeServerDebugger(
     async releaseEntry(): Promise<void> {
       await connection().request('Debugger.resume', {})
     },
-    setRequestWindow(): void {},
+    setRequestWindow(open, options): void {
+      requestWindowOpen = open
+      requestWindowIsSignIn = open && options?.signIn === true
+    },
     async capture(pause): Promise<NodeServerStopCapture> {
       const live = livePauses.get(pause.token)
       const frame = live?.callFrames[0]
@@ -237,9 +293,12 @@ export function createCdpNodeServerDebugger(
       breakpoints.clear()
       breakpointLines.clear()
     },
-    // Each pause is reported to the run as it arrives (the instrumentation pause before a script runs is no stop), so none waits unreported.
+    // A pause is reported as it arrives (the instrumentation pause before a script runs is no stop), a declared hit of a server run once its request context is read.
     hasUnreportedPause(): boolean {
-      return false
+      return pendingReports.size > 0
+    },
+    async arrivedStopsReported(): Promise<void> {
+      await Promise.allSettled([...pendingReports])
     },
     async release(): Promise<void> {
       released = true

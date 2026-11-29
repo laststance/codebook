@@ -14,7 +14,7 @@ export type WikiUpdateStatusAnswer = WikiUpdateStatus & {
 }
 
 /** What the served page script hands to {@link installWikiUpdateStatus}: where its reader answers, the shared wording and the page's bounds. */
-export type WikiUpdatePageSettings = {
+type WikiUpdatePageSettings = {
   /** Path prefix of the reader that served the page, for example "/w/<token>/". */
   readerPrefix: string
   /** Route under the prefix that answers the update state; the reader names it, so the page asks where the reader listens. */

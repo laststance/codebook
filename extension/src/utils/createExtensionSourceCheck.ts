@@ -8,13 +8,13 @@ import { CHROME_EXTENSION_RECOVERY } from './chromeExtensionRecovery'
 import { normalizeNativeSourceText } from './normalizeNativeSourceText'
 
 /** One open editor document as the check reads it. */
-export type ExtensionSourceDocument = {
+type ExtensionSourceDocument = {
   uri: { scheme: string; fsPath: string }
   getText(): string
 }
 
 /** What {@link createExtensionSourceCheck} reads; the real file system unless a test names its own. */
-export type ExtensionSourceCheckInput = {
+type ExtensionSourceCheckInput = {
   /** SHA-256 per pinned file, keyed by absolute path (ER20). */
   pinnedHashes: Readonly<Record<string, string>>
   /** The opened repository's folder; the refusal names a file relative to it. */

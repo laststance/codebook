@@ -1,7 +1,7 @@
 import type { WikiUpdateHost } from './wikiUpdateRun'
 
 /** The URI scheme whose editor opens the Wiki reader's source, update and settings links. */
-export type WikiEditorScheme = WikiUpdateHost | 'devin'
+type WikiEditorScheme = WikiUpdateHost | 'devin'
 
 /**
  * Names the URI scheme of the editor serving this window's Wiki reader.

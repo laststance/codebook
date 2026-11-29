@@ -14,7 +14,7 @@ import {
 export type UnlistedMapKind = 'too-large' | 'unreadable' | FlatSourceMapProblem
 
 /** What reading a chunk's map gave: no map named, a usable map, or a map that lists nothing with the reason. */
-export type ChunkSourceMap =
+type ChunkSourceMap =
   | { status: 'none' }
   | {
       status: 'map'

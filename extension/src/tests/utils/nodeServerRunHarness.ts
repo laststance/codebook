@@ -341,6 +341,10 @@ export function fakeRequestSender(order: string[]) {
   /** Every request the run sent, in order, with what it carried and its own answers. */
   const exchanges: Array<{
     request: NodeServerConfiguration['request']
+    /** Which of the run's requests the run said this is (sent as `x-codebook-request`). */
+    requestRole: Parameters<
+      NodeServerRunDependencies['sendRequest']
+    >[0]['requestRole']
     cookie?: string
     /** The names of the fields the run gave the sender, so a test sees no unexpected input. */
     inputKeys: string[]
@@ -389,6 +393,7 @@ export function fakeRequestSender(order: string[]) {
       const verified = input.verifyPeer(this.connection)
       exchanges.push({
         request: input.request,
+        requestRole: input.requestRole,
         cookie: input.cookie,
         inputKeys: Object.keys(input),
         sanitize: input.sanitize,

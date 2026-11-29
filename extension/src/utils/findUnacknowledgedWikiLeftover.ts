@@ -16,7 +16,7 @@ import { WIKI_RUN_KIND_WORDS } from './wikiRunKindWords'
 import type { WikiRunKind } from './wikiUpdateRun'
 
 /** One refusal of a Wiki update's start for an earlier chat that may still publish: the leftovers of that one chat the refusal names, which its "Update anyway" passes, and the sentence that names them. */
-export type WikiLeftoverRefusal = { named: WikiLeftover[]; reason: string }
+type WikiLeftoverRefusal = { named: WikiLeftover[]; reason: string }
 
 /** What {@link findUnacknowledgedWikiLeftover} weighs besides the Wiki folder: the clock, the watch bound, another window's marker, this window's last run of this output, what "Update anyway" already passed, the listing of the candidates, and the override's name. */
 type LeftoverLook = {

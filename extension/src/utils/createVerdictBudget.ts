@@ -1,7 +1,7 @@
 import type { VerdictBudget } from './readWithinVerdictBudget'
 
 /** A {@link VerdictBudget} with the cleanup its creator owes. */
-export type DisposableVerdictBudget = VerdictBudget & {
+type DisposableVerdictBudget = VerdictBudget & {
   /** Clears the timer and the abort listener; call it when the hit's verdict is done. */
   dispose(): void
 }

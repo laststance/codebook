@@ -14,7 +14,7 @@ export type CheckedNodeTestStop = {
 }
 
 /** The real files a node-test configuration names, each checked against the hash it declares. */
-export type CheckedNodeTestFiles = {
+type CheckedNodeTestFiles = {
   root: string
   testFile: string
   stops: CheckedNodeTestStop[]

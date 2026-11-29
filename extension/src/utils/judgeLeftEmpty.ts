@@ -8,7 +8,7 @@ import { PREPARED_LOCK_SUFFIX } from './preparedLockSuffix'
 import { readFileSystemNowMs } from './readFileSystemNowMs'
 
 /** What {@link judgeLeftEmpty} found: `left-empty` for an entry created and never filled that both clocks call old, `kept` for every other entry, and `clock-unknown` for an entry that is empty and old by this window's clock whose file system's clock could not be read, so that nothing can be judged by it. */
-export type LeftEmptyVerdict = 'left-empty' | 'kept' | 'clock-unknown'
+type LeftEmptyVerdict = 'left-empty' | 'kept' | 'clock-unknown'
 
 /** Says whether an inspected entry is of the expected kind and holds nothing: a file of zero bytes, or a folder without an entry; a folder that cannot be listed may hold something. @example await holdsNothing('/storage/learning/writer.lock', await lstat('/storage/learning/writer.lock'), 'file') // => true for a 0-byte file */
 async function holdsNothing(

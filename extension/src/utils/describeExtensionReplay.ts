@@ -54,7 +54,7 @@ export const NODE_EXTENSION_REPLAY_TEXT = {
 } as const
 
 /** The words of one event in the Study pane's event list. */
-export type ExtensionReplayEventRow = { heading: string; body: string }
+type ExtensionReplayEventRow = { heading: string; body: string }
 
 /**
  * Words the context of a stop for a thread and a locator.

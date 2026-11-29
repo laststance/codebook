@@ -43,7 +43,7 @@ export type ViteWalkEnvironment = {
 }
 
 /** The limits and the clock of one walk; tests replace them so no test waits for the real deadline. */
-export type ViteLibraryWalkOptions = {
+type ViteLibraryWalkOptions = {
   moduleLimitCount?: number
   codeLimitBytes?: number
   deadlineMs?: number
@@ -57,7 +57,7 @@ export type ViteLibraryWalkOptions = {
 }
 
 /** What one walk found; the launcher sends it as the answer to a library-modules command. */
-export type ViteLibraryWalkResult = {
+type ViteLibraryWalkResult = {
   modules: string[]
   optimizedLibrary: boolean
   bound?: ViteLibraryWalkBound

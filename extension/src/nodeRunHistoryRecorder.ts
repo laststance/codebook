@@ -11,10 +11,10 @@ import {
 import { startWithinBound } from './utils/startWithinBound'
 
 /** Where a node run's history stands: its writer takes entries, it was sealed, or it was abandoned because it could not be written or sealed. */
-export type NodeRunHistoryStatus = 'recording' | 'sealed' | 'failed'
+type NodeRunHistoryStatus = 'recording' | 'sealed' | 'failed'
 
 /** What a recorder needs of its profile's writer. */
-export type NodeRunRecorderWriter<End> = {
+type NodeRunRecorderWriter<End> = {
   readonly header: { studyId: string }
   readonly appendFailure: Error | undefined
   readonly publishedSealHash: string | undefined
@@ -42,7 +42,7 @@ export type NodeRunHistoryBeginInput<
 }
 
 /** The sealed history's summary and journal hash. */
-export type NodeRunSealedHistory<Summary> = {
+type NodeRunSealedHistory<Summary> = {
   summary: Summary | undefined
   hash: string | undefined
   /** The number of the latest verdict read, so only that read writes the summary ({@link StudyService.refreshNodeServerSummary}). */

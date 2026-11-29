@@ -1811,24 +1811,51 @@ test('every workflow step that restores extension/node_modules uses the key that
   ])
 })
 
-// Value: protects=the errors a split file raises after its last test, which the Test shards hide (their parts end with `--test-force-exit`); fails_when=the Test workflow no longer runs the split files whole after a push to main, or runs them before the shards have passed, or runs them with a name pattern or the forced exit; why_new=Cycle 0048 task 26 (test guide, 2026-10-02: no CI job ran the split files without --test-force-exit); seam=none; no_claim=that pull requests run it (it costs about four minutes of two processors)
-test('the Test workflow runs the split files whole, with Node’s default exit, after a push to main whose shards passed', async () => {
+// Value: protects=the errors a split file raises after its last test, which the Test shards hide (their parts end with `--test-force-exit`): after a push to main whose shards passed, four split-files jobs each run their share of the split files whole within the 15-minute limit, and a failed share cancels no other; fails_when=the Test workflow no longer runs the split files whole after a push to main, runs them before the shards have passed, runs them with a name pattern or the forced exit, runs every split file in one job again (22 minutes at the committed timings of Cycle 0155, cancelled at the limit), drops a shard of the matrix, passes a shard total other than the matrix's size (`strategy.job-total`: a literal total that a changed matrix no longer holds leaves shares unrun), or lets a failed shard cancel the others; why_new=Cycle 0048 task 26 (test guide, 2026-10-02: no CI job ran the split files without --test-force-exit); Cycle 0155 task 3 (every push to main since 2026-11-23 ended with this job cancelled at its limit); Cycle 0155 review round (the total was the literal 4 beside the matrix); seam=the text of .github/workflows/test.yml; no_claim=that each share plans within the limit (the planner's tests and the shares' `--list` show that), that GitHub runs the matrix, or that pull requests run it
+test('the Test workflow runs the split files whole in four shards that take their total from the matrix, with Node’s default exit, after a push to main whose shards passed', async () => {
   // Arrange
   const workflow = await repositoryText('.github/workflows/test.yml')
 
   // Act
   const job = /^ {2}split-files:\n((?: {4}.*\n| *\n)+)/m.exec(workflow)?.[1]
+  // The comment lines explain the keys and are no setting.
+  const settings = job
+    ?.split('\n')
+    .filter((line) => !line.trim().startsWith('#'))
+    .join('\n')
 
   // Assert
-  assert.equal(job?.includes('    needs: test\n'), true)
-  assert.equal(job?.includes("    if: github.event_name == 'push'\n"), true)
+  assert.equal(settings?.includes('    needs: test\n'), true)
   assert.equal(
-    job?.includes(
-      '        run: node scripts/test-shard.mjs --whole-split-files --lanes 2\n',
+    settings?.includes("    if: github.event_name == 'push'\n"),
+    true,
+  )
+  assert.equal(settings?.includes('    timeout-minutes: 15\n'), true)
+  assert.equal(
+    settings?.includes(
+      [
+        '    strategy:',
+        '      fail-fast: false',
+        '      matrix:',
+        '        shard: [1, 2, 3, 4]',
+        '',
+      ].join('\n'),
     ),
     true,
   )
-  assert.equal(job?.includes('--test-force-exit'), false)
+  assert.equal(
+    settings?.includes(
+      [
+        '        run: node scripts/test-shard.mjs --whole-split-files --shard "$SHARD/$SHARD_TOTAL" --lanes 2',
+        '        env:',
+        '          SHARD: ${{ matrix.shard }}',
+        '          SHARD_TOTAL: ${{ strategy.job-total }}',
+        '',
+      ].join('\n'),
+    ),
+    true,
+  )
+  assert.equal(settings?.includes('--test-force-exit'), false)
 })
 
 // Value: protects=the split-files job of every push to main: a later push must not cancel the run of an earlier commit, because a cancelled run never runs that commit's split files whole (the shards hide an error a split file raises after its last test); a pull request still cancels its own older run; fails_when=the Test workflow's concurrency group is the ref for a push too with `cancel-in-progress: true`, so the second push to main cancels the first run, `split-files` included; why_new=Cycle 0048 task 143 (native adversarial: `cancel-in-progress: true` cancelled the run of the earlier push); seam=the text of .github/workflows/test.yml, with package.yml's group as the model; no_claim=what GitHub does with the group (the semantics of `concurrency` are GitHub's)
@@ -2092,4 +2119,66 @@ test('the Fallow health shards install the pinned Bun before they measure the su
   assert.notEqual(install, -1)
   assert.notEqual(measure, -1)
   assert.ok(install < measure)
+})
+
+// Value: protects=the stress experiment's workflow (Cycle 0155 task 2, decision O2 of Issue 388): it starts only for a push to a `stress/**` branch or by hand, its stress jobs start only from the plan its first job checked, install the dependencies with the shared prepare action alone before they build (as the Fallow health shards do: a restored node_modules cache needs a secret-named cache input that the pre-gate secrets check refuses, and only the owner changes that policy), install the pinned Bun before the stress, collect V8 coverage when the plan asks for it, and every job keeps its failed runs' logs and report also after failed runs; fails_when=a pull_request or main trigger is added (every pull request would then wait for up to twenty stress jobs, and merge-pr.mjs would require the workflow's run), the matrix is not the checked plan's, a stress job restores extension/node_modules from a cache again or builds before the prepare action, Bun is installed unpinned or after the stress, the coverage mode sets no NODE_V8_COVERAGE, the stress step's pipe to tee runs without the pipefail of an explicit bash shell (a failed stress would then read as passed), or the upload is skipped after failed runs or pinned by a tag; why_new=Cycle 0155 task 2; seam=the text of .github/workflows/stress-ci.yml; no_claim=that GitHub runs the matrix, or that a stress run reproduces a failure (the experiment's runs show both)
+test('the Stress workflow starts only for a push to a stress branch or by hand, runs the plan its first job checked and keeps every job’s failed runs', async () => {
+  // Arrange
+  const workflow = await repositoryText('.github/workflows/stress-ci.yml')
+  // The comment lines explain the keys and are no setting.
+  const settings = workflow
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('#'))
+    .join('\n')
+  const triggers = /^on:\n((?: {2}.*\n)+)/m.exec(settings)?.[1] ?? ''
+  const stressJob = settings.slice(settings.indexOf('\n  stress:\n'))
+
+  // Act
+  const events = [...triggers.matchAll(/^ {2}([a-z_]+):/gm)].map(
+    ([, event]) => event,
+  )
+  const prepare = stressJob.indexOf('uses: ./.github/actions/prepare\n')
+  const build = stressJob.indexOf('run: node scripts/build-fast.mjs\n')
+  const bunInstall = stressJob.search(
+    /uses: oven-sh\/setup-bun@[0-9a-f]{40} # v\d+\.\d+\.\d+\n\s+with:\n\s+bun-version-file: \.bun-version\n/,
+  )
+  const stressRun = stressJob.indexOf('node scripts/stress-tests.mjs')
+  const stressStep = stepLines(workflow, 'Stress the planned test files')
+  const [uploadName, uploadCondition, uploadAction] = stepLines(
+    workflow,
+    "Keep the failed runs' logs and the report",
+  )
+
+  // Assert
+  assert.deepEqual(events, ['push', 'workflow_dispatch'])
+  assert.match(triggers, /^ {2}push:\n {4}branches: \['stress\/\*\*'\]\n/)
+  assert.match(stressJob, /\n {4}needs: plan\n/)
+  assert.match(
+    stressJob,
+    /\n {8}job: \$\{\{ fromJSON\(needs\.plan\.outputs\.jobs\) \}\}\n/,
+  )
+  assert.equal(stressJob.includes('path: extension/node_modules'), false)
+  assert.notEqual(prepare, -1)
+  assert.ok(prepare < build)
+  assert.notEqual(bunInstall, -1)
+  assert.notEqual(stressRun, -1)
+  assert.ok(build < stressRun)
+  assert.ok(bunInstall < stressRun)
+  assert.equal(stressStep.includes('shell: bash'), true)
+  assert.equal(
+    stressStep.includes('export NODE_V8_COVERAGE="$RUNNER_TEMP/v8-coverage"'),
+    true,
+  )
+  assert.equal(
+    stressStep.includes(
+      'node scripts/stress-tests.mjs --runs "$STRESS_RUNS" --concurrency "$STRESS_CONCURRENCY" --failures "$RUNNER_TEMP/stress/failures" "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/stress/stress-report.txt" || status=$?',
+    ),
+    true,
+  )
+  assert.equal(uploadName, "- name: Keep the failed runs' logs and the report")
+  assert.equal(uploadCondition, 'if: always()')
+  assert.match(
+    uploadAction ?? '',
+    /^uses: actions\/upload-artifact@[0-9a-f]{40} # v\d+\.\d+\.\d+$/,
+  )
 })

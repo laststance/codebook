@@ -86,7 +86,7 @@ export type RefusalFailureCode =
   ViteRefusalCode | (typeof CODED_FAILURE_CODES)[number]
 
 /** A refusal restored from a run's failure text: its code, the text after the lead, and the static recovery its variant selects. */
-export type RefusalFailure = {
+type RefusalFailure = {
   code: RefusalFailureCode
   message: string
   /** Present only for a known variant of a code that has variants (`NEXT_SETUP_DEADLINE`, `SIGN_IN_REQUIRED` led by `package-root-fresh-session`, and a library reason variant). */

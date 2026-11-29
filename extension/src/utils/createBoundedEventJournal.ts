@@ -15,7 +15,7 @@ export type JournaledEvent = {
 }
 
 /** What {@link createBoundedEventJournal} needs besides the list it fills. */
-export type BoundedEventJournalOptions = {
+type BoundedEventJournalOptions = {
   /** Reduces one raw event to the fields the journal publishes ({@link nodeServerEventDetail}, {@link chromeExtensionEventDetail}). */
   whitelist: (type: string, detail: unknown) => Record<string, unknown>
   /** The high-volume output event type: once the journal ended, its chunks are dropped before any work. */

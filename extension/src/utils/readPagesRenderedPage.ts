@@ -12,7 +12,7 @@ import { renderedRouteOf } from './renderedRouteOf'
 import { resolveNextPagesRoute } from './resolveNextPagesRoute'
 
 /** The page a Pages hit renders, and what the answer rests on. */
-export type PagesRenderedPage =
+type PagesRenderedPage =
   | {
       state: 'read'
       route: string
@@ -25,7 +25,7 @@ export type PagesRenderedPage =
   | { state: 'timed-out' }
 
 /** What the hit's stack offers for reading its page. */
-export type PagesPageReadFacts = {
+type PagesPageReadFacts = {
   /** The synchronous frame of the renderer's traced call (`renderToHTMLImpl`), where `pathname` is in scope; `undefined` when the stack holds none (after an `await`). */
   pathnameCallFrameId: string | undefined
   /** The script addresses of the frames inside the data-function call frame, the one nearest the call frame first. */

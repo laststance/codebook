@@ -30,7 +30,7 @@ function* ownOriginScripts(html: string, entryUrl: URL): Generator<URL> {
 }
 
 /** What reading the entry page found: the bundle's address, nothing usable yet (poll again), the server's own error answer, or a page that does not name exactly one bundle (only for a profile that opts in). */
-export type SingleBundleEntryResult =
+type SingleBundleEntryResult =
   | { kind: 'found'; url: string }
   | { kind: 'pending' }
   | { kind: 'failed'; status: number; body: string | undefined }

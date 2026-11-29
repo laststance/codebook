@@ -11,7 +11,7 @@ import {
 const resultSchema = controlReadinessSchema
 
 /** What {@link prepareRepositoryInputs} reports while it writes, so a setup deadline can name the input and say whether its text may already be in the page. */
-export type RepositoryInputProgress = {
+type RepositoryInputProgress = {
   /** The input whose turn it is, before anything of it is sent. */
   started(selector: string): void
   /** `true` once its text was sent to the page, `false` once the page answered; a deadline between the two cannot tell whether it was written. */

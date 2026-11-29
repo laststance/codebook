@@ -10,11 +10,15 @@ import type { NodeServerConfiguration } from '../nodeServerConfigSchemas'
 import type { NodeServerResponse } from '../runtime'
 
 import type { LoopbackHost } from './acceptsLoopbackConnection'
+import {
+  codebookRequestHeaderValue,
+  type CodebookRequestRole,
+} from './codebookRequestHeaderValue'
 import { describeRedirectLocation } from './describeRedirectLocation'
 import { redactSecretText } from './redactSecretText'
 import { shapeResponseBody } from './shapeResponseBody'
 
-/** What {@link sendDeclaredRequest} sends and checks. */
+/** What {@link sendDeclaredRequest} sends and checks; the node-server run's `sendRequest` dependency takes the same input, with the request's role required. */
 export type DeclaredRequestInput = {
   /** The loopback address that accepted at readiness. */
   host: LoopbackHost
@@ -22,6 +26,8 @@ export type DeclaredRequestInput = {
   request: NodeServerConfiguration['request']
   /** Sent as `x-codebook-run`, so the server's code can tell the request is the run's. */
   runId: string
+  /** Which of the run's requests this is, sent as `x-codebook-request: <runId>/<requestRole>` ({@link codebookRequestHeaderValue}), so the server's request context tells the sign-in's work from the declared request's; every request of a node-server run names it, and without it no such header is sent. */
+  requestRole?: CodebookRequestRole
   /** Called once the socket is connected and before any byte is written; it throws to refuse (the socket is then destroyed with zero bytes sent). */
   verifyPeer: (connection: {
     localPort: number
@@ -144,6 +150,12 @@ export function sendDeclaredRequest(input: DeclaredRequestInput): {
     'User-Agent': 'codebook',
     'x-codebook-run': input.runId,
   }
+  // Each request of the run names its own role, so the server's request context keeps the two requests apart.
+  if (input.requestRole !== undefined)
+    headers['x-codebook-request'] = codebookRequestHeaderValue(
+      input.runId,
+      input.requestRole,
+    )
   if (input.cookie !== undefined) headers.Cookie = input.cookie
   if (body && declared.contentType) {
     headers['Content-Type'] = declared.contentType

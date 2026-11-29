@@ -15,7 +15,7 @@ import {
 import { apiRequestFactOf, type ApiRequestDecision } from './apiRequestFactOf'
 
 /** The `Network.requestWillBeSent` fields {@link ApiRequestTracker} reads. */
-export interface ApiRequestWillBeSent {
+interface ApiRequestWillBeSent {
   requestId: string
   /** Monotonic seconds. */
   timestamp: number
@@ -26,14 +26,14 @@ export interface ApiRequestWillBeSent {
 }
 
 /** The `Network.loadingFinished` / `Network.loadingFailed` fields {@link ApiRequestTracker} reads. */
-export interface ApiRequestEnded {
+interface ApiRequestEnded {
   requestId: string
   /** Monotonic seconds. */
   timestamp: number
 }
 
 /** What {@link ApiRequestTracker.attribute} judges one API pause by. */
-export interface ApiPauseWindow {
+interface ApiPauseWindow {
   /** Wall time (ms) the stop's operation input was dispatched; inclusive. */
   windowStartWallMs: number
   /** Wall time (ms) the run received the pause. */
@@ -64,7 +64,7 @@ interface TrackedHop {
 type ApiRequestRoute = 'api-origin' | 'dev-server-proxy'
 
 /** Turns the tracker proxy-aware: the declared `apiServer.proxyPaths`, possibly empty (D29). */
-export interface ApiProxyOptions {
+interface ApiProxyOptions {
   proxyPaths: readonly string[]
 }
 

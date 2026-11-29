@@ -6,7 +6,7 @@ import type { SourceMapLimitName, SourceMapLimits } from './sourceMapLimits'
  *
  * Why it exists: react-scripts and Expo web both seal a stop from one served bundle and its map, and differ only in what a refusal says (its code, server name and fix line). The shared module throws these and never builds its own. Read by {@link readSingleServedBundle} and {@link sealSingleBundleStop}.
  */
-export type SingleBundleRefusals = Readonly<{
+type SingleBundleRefusals = Readonly<{
   /** The stop path leaves the app folder (`..`), after the server started. */
   outsidePackage: (packageRootRelative: string, files: string[]) => StudyError
   /** The map names the stop file more than once. */
@@ -89,8 +89,7 @@ export type SingleBundleProfile = Readonly<{
 }>
 
 /** Why the served map cannot tie a library stop to the checked-out file. */
-export type SingleBundleLibraryUnmappedCause =
-  'no-sources-content' | 'content-differs'
+type SingleBundleLibraryUnmappedCause = 'no-sources-content' | 'content-differs'
 
 /**
  * How {@link sealSingleBundleStop} seals a stop in a checked-out library that the Example's bundle holds through a packed copy.

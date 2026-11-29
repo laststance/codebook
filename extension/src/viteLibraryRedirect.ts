@@ -18,7 +18,7 @@ const FALLBACK_IMPORTS_CONDITIONS: readonly string[] = [
 const DEV_PROD_CONDITION = 'development|production'
 
 /** The part of Vite's resolved config the plugin reads to learn the client environment's resolve conditions. */
-export type ResolvedViteConditionsConfig = {
+type ResolvedViteConditionsConfig = {
   isProduction?: boolean
   resolve?: { conditions?: readonly string[] }
   environments?: {
@@ -108,7 +108,7 @@ type RedirectContext = {
 }
 
 /** The Vite plugin object {@link createLibraryRedirectPlugin} returns (Vite's own types are not imported: the app's Vite is loaded by the launcher). */
-export type LibraryRedirectPlugin = {
+type LibraryRedirectPlugin = {
   name: string
   enforce: 'pre'
   configResolved(config: ResolvedViteConditionsConfig): void

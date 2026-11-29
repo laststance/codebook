@@ -1,7 +1,7 @@
 import { SECRET_FRAME_VALUE_COPY_MIN_CHARS } from '../constants'
 
 /** What the editor's input box needs to ask for a secret: masked, titled, and kept open when the focus moves. */
-export type LearnerSecretBoxOptions = {
+type LearnerSecretBoxOptions = {
   password: true
   title: string
   prompt: string
@@ -11,13 +11,13 @@ export type LearnerSecretBoxOptions = {
 }
 
 /** The editor's input box (`vscode.window.showInputBox`), with the cancellation token it closes on. */
-export type ShowSecretBox<Token> = (
+type ShowSecretBox<Token> = (
   options: LearnerSecretBoxOptions,
   token: Token,
 ) => PromiseLike<string | undefined>
 
 /** A cancellation the box closes on (`vscode.CancellationTokenSource`). */
-export type SecretBoxCancellation<Token> = {
+type SecretBoxCancellation<Token> = {
   token: Token
   cancel(): void
   dispose(): void

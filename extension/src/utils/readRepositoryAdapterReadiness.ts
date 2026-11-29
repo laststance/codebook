@@ -39,8 +39,6 @@ import {
 } from './readViteWorkspaceGaps'
 import type { NextPackageTruncationReason } from './scanNextPackages'
 
-export type { NextDevPreparation, NextRouterKind, ViteDevScriptReadiness }
-
 /** One Next app below the repository root as `codebook_status` lists it (`packages[]`); see {@link discoverNextPackages}. */
 export type NextPackageReadiness = {
   /** The repository-relative folder: the exact value to declare as `packageRoot`. */

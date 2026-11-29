@@ -1,5 +1,5 @@
 /** The key of one kind of read of one file: `receipt:` for a {@link readReceiptState} answer, `descriptor:` for a {@link readPrivateJsonState} answer of a connection descriptor, `look:` for a look at a file's entry; one key never mixes answer types. */
-export type PathReadKey = `${'receipt' | 'descriptor' | 'look'}:${string}`
+type PathReadKey = `${'receipt' | 'descriptor' | 'look'}:${string}`
 
 /** Shares reads of one file among the callers that ask while one is in flight; made by {@link createPathReadGate}. */
 export interface PathReadGate {

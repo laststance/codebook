@@ -113,7 +113,7 @@ export type ShapedLiteralsResult = ShapedLiteralsCarry & {
 export type TextReplacement = { start: number; end: number; text: string }
 
 /** A named sibling as the capture and the saved snapshot both know it: a variable's name and its value preview. */
-export type SiblingEntry = { name: string; value: string }
+type SiblingEntry = { name: string; value: string }
 
 /** What the scan of {@link findShapedLiterals} knows between two quoted elements. */
 type PairingState = {
@@ -632,7 +632,7 @@ function startsAnElement(text: string, index: number): boolean {
 }
 
 /** A quoted element of a text: where it opens, where it ends, and whether its closing quote is missing (it then runs to the end of its line). */
-export type QuotedElement = {
+type QuotedElement = {
   /** The index of the opening quote. */
   start: number
   /** The index after the closing quote; for an element without one, the end of its line (before a carriage return that ends it). */

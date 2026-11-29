@@ -8,7 +8,7 @@ import { findNextSourceWithOtherExtension } from './findNextSourceWithOtherExten
 import { isUnlinkedRegularFile } from './isUnlinkedRegularFile'
 
 /** What {@link findNextPagesSource} found for a compiled Pages path. */
-export type NextPagesSourceLookup =
+type NextPagesSourceLookup =
   | {
       kind: 'found'
       /** The page's source, package-relative with `/` separators, e.g. `src/pages/posts/[id].tsx`. */

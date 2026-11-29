@@ -1,7 +1,7 @@
 import type { NodeTestApplicationView } from './projectNodeTestApplication'
 
 /** Where the learner reads in the output region: the number of the first line in view and how far its top is above the region's top, so the same place is found again in a document written later (EN3). */
-export type NodeTestOutputAnchor = {
+type NodeTestOutputAnchor = {
   line: number
   offsetPx: number
 }

@@ -1,5 +1,5 @@
 /** What a root claim's listing of the cited test from the opened root ended with, as {@link listVitestForRootClaim} classifies it. */
-export type RootClaimListingOutcome =
+type RootClaimListingOutcome =
   | { outcome: 'listed'; citedCount: number }
   | {
       outcome: 'failed' | 'cancelled' | 'deadline' | 'unconfirmed' | 'error'

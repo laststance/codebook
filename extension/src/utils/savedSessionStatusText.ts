@@ -13,7 +13,7 @@ export type SavedSessionStatusInput =
   | { kind: 'needed'; reason: SignInRequiredReason; repositoryName: string }
 
 /** The text and tooltip of the status item. */
-export type SavedSessionStatusText = { text: string; tooltip: string }
+type SavedSessionStatusText = { text: string; tooltip: string }
 
 const SETUP_TEXTS: Record<
   Exclude<SetupPhase['phase'], 'ended'>,

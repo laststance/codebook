@@ -33,7 +33,7 @@ export type ChromeExtensionStatusInput = {
 }
 
 /** The two texts of one state: the status item's and the viewport's phase element (C4). */
-export type ChromeExtensionStatusText = {
+type ChromeExtensionStatusText = {
   statusItem: string
   viewportPhase: string
 }

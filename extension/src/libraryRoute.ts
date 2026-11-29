@@ -86,7 +86,7 @@ export type PlannedLibrary = {
 }
 
 /** Which debugger session announced a script: the owned page (`browser`) or the owned server (`server`). */
-export type LibraryParticipant = 'browser' | 'server'
+type LibraryParticipant = 'browser' | 'server'
 
 /** One script a debugger announced as parsed. */
 export type LibraryScript = {

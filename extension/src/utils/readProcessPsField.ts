@@ -7,7 +7,7 @@ import { psProgramPath } from './psProgramPath'
 import { runBoundedQuery, type BoundedQueryRunner } from './runBoundedQuery'
 
 /** What {@link readProcessPsField} reads with; each is the real one unless a test names its own. */
-export type ProcessPsFieldInputs = {
+type ProcessPsFieldInputs = {
   /** Names the `ps` program; {@link psProgramPath} unless a test names its own. */
   findPs?: () => Promise<string>
   /** Runs the bounded query; {@link runBoundedQuery} unless a test names its own. */

@@ -7,7 +7,7 @@ export type PauseAttribution =
   'entry-load' | 'after-operation' | 'unconfirmed' | 'preparation'
 
 /** What {@link describePauseName} reads from one recorded pause. */
-export type PauseNameInput = {
+type PauseNameInput = {
   /** The pause's participant; a format 7 study has no `execution`, so a `server` participant reads as a server action. */
   participant?: 'browser' | 'server'
   execution?: PauseExecution

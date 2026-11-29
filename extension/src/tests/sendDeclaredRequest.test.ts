@@ -76,6 +76,31 @@ test('a POST with a JSON body carries the declared headers, the run id and its e
   assert.equal(echoed.headers.expect, undefined)
 })
 
+// Value: protects=each request a node-server run sends names its own role in x-codebook-request (<runId>/sign-in, then <runId>/declared) beside the x-codebook-run both share, so the server's request context tells the sign-in's work from the declared request's; fails_when=both requests carry one value, or the header is missing, so a timer of the sign-in reads as the declared request's work; why_new=Issue 388 task 1 (O1 step 1): both requests carried only the same x-codebook-run; seam=the real sender and the fixture's /echo route; no_claim=the preload's use of the header (nodeRequestContextPreload.test.ts)
+test('each request names its own role in x-codebook-request beside the shared run id', async (t) => {
+  // Arrange
+  const server = await startFixtureServer(t)
+  const headersSeenFor = async (requestRole: 'sign-in' | 'declared') => {
+    const { response } = sendDeclaredRequest({
+      host: '127.0.0.1',
+      port: server.port,
+      request: { method: 'GET', path: '/echo' },
+      runId: 'run-42',
+      requestRole,
+      verifyPeer: acceptPeer,
+      signal: new AbortController().signal,
+    })
+    const { headers } = echoSchema.parse(JSON.parse((await response).body))
+    return [headers['x-codebook-run'], headers['x-codebook-request']]
+  }
+  // Act
+  const signIn = await headersSeenFor('sign-in')
+  const declared = await headersSeenFor('declared')
+  // Assert
+  assert.deepEqual(signIn, ['run-42', 'run-42/sign-in'])
+  assert.deepEqual(declared, ['run-42', 'run-42/declared'])
+})
+
 // protects=a body over 1 MiB is cut and the socket destroyed; fails_when=more than 1 MiB is kept or readCut is false; no_claim=memory use of the server
 test('a response over 1 MiB is read to the limit and reported cut', async (t) => {
   // Arrange

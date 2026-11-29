@@ -58,10 +58,7 @@ export type LibraryAppFolder = Pick<
 >
 
 /** What a library stop's build discovery spends: the run's byte and time counters ({@link NextPagesDiscoveryCache}), shared with {@link spendNextPagesDiscovery}. */
-export type LibraryBuildBudget = Pick<
-  NextPagesDiscoveryCache,
-  'readBytes' | 'spentMs'
->
+type LibraryBuildBudget = Pick<NextPagesDiscoveryCache, 'readBytes' | 'spentMs'>
 
 /** What {@link freezeLibraryBuild} is asked. */
 export type FreezeLibraryBuildRequest = Readonly<{
@@ -103,10 +100,10 @@ export type LibraryBuildCandidate = Readonly<{
 }>
 
 /** A place of a built file, one-based line and column. */
-export type BuiltPlace = Readonly<{ builtPath: string; builtLine: number }>
+type BuiltPlace = Readonly<{ builtPath: string; builtLine: number }>
 
 /** A place of the library source, one-based line and column. */
-export type SourcePlace = Readonly<{ line: number; column: number }>
+type SourcePlace = Readonly<{ line: number; column: number }>
 
 /** The triple (source, build map, built file) of every candidate, frozen before any process starts, with the translations between source and build. */
 export type FrozenLibraryBuild = Readonly<{

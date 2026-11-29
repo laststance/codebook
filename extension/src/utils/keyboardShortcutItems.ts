@@ -23,7 +23,7 @@ export type ShortcutListItem =
   | { kind: 'no-match'; label: string; description: 'Clear search' }
 
 /** A feature's heading and its shortcuts, before they become list items. */
-export interface ShortcutGroup {
+interface ShortcutGroup {
   heading: string
   entries: readonly ShortcutHelpEntry[]
 }

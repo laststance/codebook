@@ -8,7 +8,7 @@ import type { CauseRoots } from './sanitizeCause'
 import { showsPrivateName } from './showsPrivateName'
 
 /** One channel's streaming root hider: feed text to `write`, call `end` once at the stream's end. */
-export type RootHidingStage = {
+type RootHidingStage = {
   /** Returns the text, private roots hidden, that is safe to release now. */
   write(text: string): string
   /** Releases whatever is still held, roots hidden, and cancels the timed release. */

@@ -23,7 +23,7 @@ import type { NodeTestApplicationView } from './projectNodeTestApplication'
 import { momentSteps, type NodeTestSectionView } from './projectNodeTestSection'
 
 /** The Application view of the moment last shown and the key it was projected for, kept so the view is projected once per shown moment. */
-export type ExtensionApplicationMemo = {
+type ExtensionApplicationMemo = {
   key: string
   generation: number
   view: NodeTestApplicationView
@@ -40,7 +40,7 @@ export type ExtensionShownFrame = {
 }
 
 /** What {@link projectExtensionReplayViews} needs of the workspace's state, passed in so the projection holds none. */
-export type ExtensionReplayViewsInput = {
+type ExtensionReplayViewsInput = {
   replay: ExtensionReplayPresentation
   /** The selected event in the replay's test-shaped history. */
   selected: NodeTestHistoryIndex['entries'][number] | undefined

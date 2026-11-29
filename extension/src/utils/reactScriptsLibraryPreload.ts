@@ -5,7 +5,7 @@ import {
 } from './webpackLibraryPreloadBody'
 
 /** What the generated react-scripts preload needs to know; see {@link WebpackLibraryPreloadConfiguration}. */
-export type ReactScriptsLibraryPreloadConfiguration =
+type ReactScriptsLibraryPreloadConfiguration =
   WebpackLibraryPreloadConfiguration
 
 /*

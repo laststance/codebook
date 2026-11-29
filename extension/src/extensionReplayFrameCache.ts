@@ -9,12 +9,12 @@ import {
 import { sha256 } from './runtimeSupport/utils/sha256'
 
 /** What loading a frame answers: its PNG as base64, or the reason it cannot be shown (its blob is missing, unreadable or does not match the journal). */
-export type ExtensionFrameLoad =
+type ExtensionFrameLoad =
   | { ok: true; base64: string }
   | { ok: false; code: typeof EXTENSION_HISTORY_REASON_CODES.frameDamaged }
 
 /** The part of a journal `frame` entry a load verifies the blob against. */
-export type ExtensionFrameIdentity = { hash: string; byteLength: number }
+type ExtensionFrameIdentity = { hash: string; byteLength: number }
 
 /**
  * Loads an Extension replay's frames lazily by hash and keeps at most {@link EXTENSION_REPLAY_FRAME_CACHE_SIZE} decoded frames, the least recently shown leaving first.

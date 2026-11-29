@@ -1,17 +1,17 @@
 /** The part of a `Debugger.paused` call frame that {@link routeHandlerStackOf} reads. */
-export interface RouteHandlerFrame {
+interface RouteHandlerFrame {
   functionName?: string
   location?: { scriptId: string } | null
 }
 
 /** The part of an async stack frame (`Debugger.paused`'s `asyncStackTrace.callFrames`) that {@link routeHandlerStackOf} reads. */
-export interface RouteHandlerAsyncFrame {
+interface RouteHandlerAsyncFrame {
   functionName?: string
   url?: string
 }
 
 /** The part of `Debugger.paused`'s `asyncStackTrace` that {@link routeHandlerStackOf} reads: one segment's frames and the segment before it. */
-export interface RouteHandlerAsyncStack {
+interface RouteHandlerAsyncStack {
   callFrames: readonly RouteHandlerAsyncFrame[]
   parent?: RouteHandlerAsyncStack
 }

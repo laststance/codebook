@@ -34,7 +34,7 @@ export type WikiChatStart = WikiChatStartOutcome & {
 }
 
 /** The bounds of the start: of each command that starts the chat session, of the first sign, and the time between two looks at the Wiki's output. */
-export type WikiChatStartBounds = {
+type WikiChatStartBounds = {
   sessionStartMs: number
   answerMs: number
   outputPollMs: number

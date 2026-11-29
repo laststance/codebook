@@ -37,7 +37,7 @@ export type ViteInstallation = {
 }
 
 /** What looking for Vite found: it, or why there is none. */
-export type ViteInstallationLookup =
+type ViteInstallationLookup =
   | { found: true; installation: ViteInstallation }
   | { found: false; reason: ViteNotFoundReason }
 

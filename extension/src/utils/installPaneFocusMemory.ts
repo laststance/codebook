@@ -1,5 +1,5 @@
 /** What a pane's script reads from, and asks of, the memory {@link installPaneFocusMemory} keeps for it. */
-export interface PaneFocusMemory {
+interface PaneFocusMemory {
   /** Gives the control that holds the keyboard focus now, or `undefined` while the focus stands on the document body. */
   focusedControl: () => HTMLElement | undefined
   /** Gives the control the learner left the pane at, until a control has the focus again; `undefined` when the keyboard stood on none. */

@@ -8,7 +8,7 @@ import { isOwnedApplicationOrigin } from './ownedApplicationOrigin'
 import { redactNextEntryPath } from './redactNextEntryPath'
 
 /** Where a redirect of the entry page points: a redacted path on the owned origin, or another origin, which is never named or fetched. */
-export type NextEntryLocation =
+type NextEntryLocation =
   { sameOrigin: true; path: string } | { sameOrigin: false }
 
 /** What the owned Next server answered to the entry path, read without following a redirect. */

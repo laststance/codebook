@@ -7,7 +7,7 @@ import { EXTENSION_CONTEXT_SOURCES_LIMIT } from '../constants'
 import type { MappedSources } from './listMappedSources'
 
 /** Why a stop's source is not accepted; each cause has one fixed sentence. */
-export type MappedStopRefusalCause =
+type MappedStopRefusalCause =
   | 'not-listed'
   | 'unfollowed-load'
   | 'map-unusable'
@@ -15,7 +15,7 @@ export type MappedStopRefusalCause =
   | 'sources-content-differs'
 
 /** A stop whose source is listed by a loaded chunk's map, with the text the build executed. */
-export interface ResolvedMappedStop {
+interface ResolvedMappedStop {
   ok: true
   /** The project file's real path. */
   sourcePath: string
@@ -26,7 +26,7 @@ export interface ResolvedMappedStop {
 }
 
 /** A refused stop for `STOP_FILE_NOT_LOADED`, with the project sources the context does list. */
-export interface RefusedMappedStop {
+interface RefusedMappedStop {
   ok: false
   cause: MappedStopRefusalCause
   /** One fixed sentence for the cause; it names the context, and the map or the load form where there is one. */

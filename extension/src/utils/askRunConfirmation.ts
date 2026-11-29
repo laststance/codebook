@@ -1,7 +1,7 @@
 import type { ShowModalQuestion } from './askToSendStateChangingRequest'
 
 /** What one run-confirmation modal says. */
-export type RunConfirmationModal = {
+type RunConfirmationModal = {
   /** The modal's message line. */
   title: string
   /** The modal's detail text. */

@@ -5,7 +5,7 @@ type LibraryMapEntry = {
 }
 
 /** What stops an app-resolved path from becoming an exact override key. */
-export type AppLibraryPathConflict =
+type AppLibraryPathConflict =
   | { kind: 'wildcard'; path: string }
   | { kind: 'collision'; path: string; otherFile: string }
 

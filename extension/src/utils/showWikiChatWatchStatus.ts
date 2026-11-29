@@ -9,7 +9,7 @@ import {
 } from '../constants'
 
 /** The members of the editor's status bar entry that {@link showWikiChatWatchStatus} sets, shows and hands back for disposal. */
-export type WikiChatWatchEntry = Pick<
+type WikiChatWatchEntry = Pick<
   vscode.StatusBarItem,
   | 'name'
   | 'text'
@@ -21,7 +21,7 @@ export type WikiChatWatchEntry = Pick<
 >
 
 /** What {@link showWikiChatWatchStatus} needs of the editor's `vscode.window`: the entry it creates in the status bar. */
-export type WikiChatWatchStatusBar = {
+type WikiChatWatchStatusBar = {
   createStatusBarItem(
     id: string,
     alignment: vscode.StatusBarAlignment,

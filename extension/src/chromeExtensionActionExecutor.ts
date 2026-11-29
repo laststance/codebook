@@ -33,7 +33,7 @@ export type ExtensionSideEffect = 'none' | 'confirmed' | 'unknown'
 export type ExtensionClickOutcome = 'paused' | 'settled' | 'running'
 
 /** What a click has done so far; read live from the receipt. */
-export type ExtensionClickProgress = {
+type ExtensionClickProgress = {
   inputsApplied: number
   clickDispatched: boolean
   inputEffects: ExtensionSideEffect[]

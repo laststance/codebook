@@ -34,7 +34,7 @@ type OptimizerEntry = { chunkPath: string; source: string }
 export type ViteLibraryRouteDependencies = LibraryRouteDependencies
 
 /** What {@link ViteLibraryRoute} is built from. */
-export type ViteLibraryRouteInput = LibraryRouteInput
+type ViteLibraryRouteInput = LibraryRouteInput
 
 /** The phases of the route that the run resource states before `running`. */
 export type ViteLibraryPhase = LibraryPhase

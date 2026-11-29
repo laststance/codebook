@@ -148,8 +148,12 @@ export type NodeServerCapture = {
   snapshot?: ReplayDebugSnapshot
   /** Milliseconds since the run's launch. */
   capturedAtMs: number
-  /** How the hit was tied to the declared request: by the request window's timing (the request carries `x-codebook-run`). */
-  attribution: 'timing'
+  /**
+   * How the hit was tied to the declared request, a live field of the capture that no saved format holds:
+   * - `request`: the stopped work runs in the declared request's own async context, which its `x-codebook-request` header gives the server's preload or bootstrap
+   * - `timing`: the context could not decide (no context in the server process, no request of the run met yet, or no answer from the runtime), so the stop counts as the request's because it arrived while the request was out
+   */
+  attribution: 'request' | 'timing'
 }
 
 /** The current pause at a declared stop inside the request window, with the identity a continuation copies; `generation` is the run-wide pause generation. */
@@ -488,7 +492,7 @@ export type OperationFailure = {
   entryLoad?: EntryLoadFailure
 }
 /** The fields `SERVER_STOP_NOT_REACHED` carries beyond the operation fields; `operationIndex` of the failure is 0 for the entry render. */
-export type ServerRenderFailure = {
+type ServerRenderFailure = {
   phase: 'entry-render' | 'after-operation'
   /** `<path>:<line>` of the stop that was not reached. */
   stop: string
@@ -520,7 +524,7 @@ export type PagesNotReachedFacts = {
   nextVersion?: string
 }
 /** The fields `ENTRY_LOAD_TIMEOUT` carries. */
-export type EntryLoadFailure = {
+type EntryLoadFailure = {
   entryRoute: string
   lastPausedStop: string
   elapsedMs: number

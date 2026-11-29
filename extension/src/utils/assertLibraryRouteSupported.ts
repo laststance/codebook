@@ -29,7 +29,7 @@ export type LibraryDependencyRelation =
   'direct' | 'direct-or-installed' | 'none'
 
 /** What {@link assertLibraryRouteSupported} checks. */
-export type LibraryRouteInputs = {
+type LibraryRouteInputs = {
   /** The Git repository root (a real path). */
   repositoryRoot: string
   /** The Example's `packageRoot` (a real path inside the repository). */

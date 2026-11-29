@@ -156,7 +156,7 @@ export function describeServerStop(
 }
 
 /** The fields of a node run's summary (server or script) that its saved row's status reads. */
-export type ReplayRowStatusSummary = Pick<
+type ReplayRowStatusSummary = Pick<
   NodeServerHistorySummary,
   | 'verification'
   | 'status'
@@ -218,7 +218,7 @@ export function describeServerReplayRow(
 }
 
 /** The words of one event in the Study pane's event list: its heading and its body. */
-export type ServerReplayEventRow = { heading: string; body: string }
+type ServerReplayEventRow = { heading: string; body: string }
 
 /**
  * Words a stop's place for the locator, the event list and the step actions: `Stop <n>` or `Stop <n> · hit <k>` for a stop hit more than once.

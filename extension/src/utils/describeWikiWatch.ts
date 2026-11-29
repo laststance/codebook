@@ -10,7 +10,7 @@ import {
 import { escapeGlobCharacters } from './escapeGlobCharacters'
 
 /** What the LLM Wiki view's file watcher stands on: the glob it hands the editor and the absolute paths whose events refresh the view. */
-export type WikiWatchPlan = {
+type WikiWatchPlan = {
   /** A glob relative to the watched folder, with forward slashes. */
   glob: string
   /** The folders between the watched folder and the Wiki output (the output included) and the four files, as absolute paths in the spelling of the path module. */

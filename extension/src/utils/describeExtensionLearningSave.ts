@@ -54,7 +54,7 @@ export type ExtensionSaveMessage =
     }
 
 /** The words of one message and the actions it offers; the question's Cancel is the modal dialog's own. */
-export type ExtensionSaveText = { text: string; actions?: readonly string[] }
+type ExtensionSaveText = { text: string; actions?: readonly string[] }
 
 /** Where an extension run's learning replay stands, beside the run's own state. */
 export type ExtensionLearningStatus =

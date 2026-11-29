@@ -28,7 +28,7 @@ export type WebpackLibraryPreloadConfiguration = {
 }
 
 /** The pieces of a generated preload that differ between the bundlers' tails; {@link assembleWebpackLibraryPreloadSource} places them between the shared pieces. */
-export type WebpackLibraryPreloadVariant = {
+type WebpackLibraryPreloadVariant = {
   /** Defines `realOf`: the real path of a file. */
   realOf: string
   /** Defines `describeCompilation`, `reportCompilation` and `createReporterPlugin`. */

@@ -33,9 +33,9 @@ import { requireNodeTestTitles } from './requireNodeTestTitles'
 import { requireOwnedVitest, type OwnedVitest } from './requireOwnedVitest'
 import { resolveNodeTestVitestRoot } from './resolveNodeTestVitestRoot'
 
-export type PreparedNodeTestStop = CheckedNodeTestStop
+type PreparedNodeTestStop = CheckedNodeTestStop
 /** A private folder owned by one run; `file` is where Vitest writes the JSON report that proves which test ran. */
-export type NodeTestReportLocation = { directory: string; file: string }
+type NodeTestReportLocation = { directory: string; file: string }
 export type PreparedNodeTestLaunch = {
   /** The opened repository's real root: source checks, citations, the debugger's attach, history and replay stay bound to it. */
   workspace: string
@@ -52,7 +52,7 @@ export type PreparedNodeTestLaunch = {
   report: NodeTestReportLocation
 }
 /** Asks the owned Vitest which files a run would select; see {@link listVitestTestFiles}. */
-export type ListVitestTestFiles = (
+type ListVitestTestFiles = (
   request: ListVitestTestFilesRequest,
 ) => Promise<VitestListedFile[]>
 

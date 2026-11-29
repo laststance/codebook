@@ -9,7 +9,7 @@ import { buildExtensionHistoryHeader } from './buildExtensionHistoryHeader'
 import { readRepositoryRevision } from './readRepositoryRevision'
 
 /** What {@link startChromeExtensionHistory} needs of the run and the service. */
-export type StartChromeExtensionHistoryInput = {
+type StartChromeExtensionHistoryInput = {
   /** The workspace's history repository; `undefined` when learning storage is unavailable in this editor. */
   repository: NodeHistoryRepository | undefined
   workspace: string

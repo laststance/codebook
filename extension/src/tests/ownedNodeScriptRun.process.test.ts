@@ -12,6 +12,7 @@ import {
 } from '../ownedNodeScriptRun'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { isProcessGroupGone } from '../utils/isProcessGroupGone'
+import { resolveNodeServerLaunch } from '../utils/resolveNodeServerLaunch'
 
 import { realNodeServerDependencies } from './utils/realNodeServerDependencies'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -109,6 +110,8 @@ async function fixtureScriptRun(
   let debuggerSession: ReturnType<typeof real.createDebugger> | undefined
   const dependencies: NodeScriptRunDependencies = {
     ...real,
+    // A script run's product launch has no request-context preload (createProductNodeScriptRunDependencies), unlike the server run the harness stands for.
+    resolveLaunch: resolveNodeServerLaunch,
     createDebugger: (input) => {
       debuggerSession = real.createDebugger(input)
       return debuggerSession

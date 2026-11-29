@@ -8,7 +8,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { inlineSourceMapOf } from './extractDevelopmentModule'
 
 /** What {@link bundleOfExecutedNodeModule} seals: one executed (tsx-transpiled) Node module. */
-export interface ExecutedNodeModule {
+interface ExecutedNodeModule {
   /** The script text (`Debugger.getScriptSource`). */
   scriptSource: string
   /** The script's announced `file://` URL. */
@@ -20,7 +20,7 @@ export interface ExecutedNodeModule {
 }
 
 /** The outcome of {@link bundleOfExecutedNodeModule}. */
-export type ExecutedNodeModuleSeal =
+type ExecutedNodeModuleSeal =
   | { kind: 'bundle'; bundle: BundleSource }
   | {
       kind: 'refused'

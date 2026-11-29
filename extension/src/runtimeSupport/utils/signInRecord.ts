@@ -34,7 +34,7 @@ const signInRecordSchema = z.looseObject({
 export type SignInRecord = z.infer<typeof signInRecordSchema>
 
 /** What reading a folder's `signin.json` found. */
-export type SignInRecordRead =
+type SignInRecordRead =
   | { kind: 'absent' }
   | { kind: 'record'; record: SignInRecord }
   | {

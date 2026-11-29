@@ -6,7 +6,7 @@ import {
 } from '../../constants'
 
 /** What {@link managedProfileRoot} reads on Windows; each is the real one unless a test names its own. */
-export type ManagedProfileRootInputs = {
+type ManagedProfileRootInputs = {
   /** Where `LOCALAPPDATA` is read: `process.env` in the product. */
   environment: { LOCALAPPDATA?: string }
   /** Gives this user's home folder: `os.homedir` in the product. */

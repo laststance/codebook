@@ -44,7 +44,7 @@ export type NodeLearningSaveHost = {
 }
 
 /** What the status item shows for a test run, and what a click does. */
-export type NodeLearningSaveItem = {
+type NodeLearningSaveItem = {
   text: string
   tooltip: string
   command?: { title: string; command: string; arguments: [string] }

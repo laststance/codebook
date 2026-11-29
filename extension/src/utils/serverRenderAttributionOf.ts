@@ -1,7 +1,7 @@
 import type { ConfiguredRuntimeSnapshot } from '../runtime'
 
 /** The attribution fields a server-render pause carries. */
-export type ServerRenderAttribution = Pick<
+type ServerRenderAttribution = Pick<
   ConfiguredRuntimeSnapshot,
   'attribution' | 'operationIndex'
 >

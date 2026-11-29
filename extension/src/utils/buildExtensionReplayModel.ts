@@ -8,7 +8,7 @@ import type {
 import { extensionCaptureHasSource } from './extensionCaptureHasSource'
 
 /** The frame a journal `frame` entry describes: the blob's hash and size, and when it was received on the run clock. */
-export type ExtensionReplayFrame = {
+type ExtensionReplayFrame = {
   /** The journal sequence of the `frame` entry, the key a lazily loaded blob is cached under. */
   sequence: number
   kind: 'stream' | 'pin'

@@ -1,7 +1,7 @@
 import type { NodeScriptView } from '../nodeScriptRuntimeTypes'
 
 /** What ended the wait of a node-script `codebook_continue`. */
-export type NextNodeScriptState =
+type NextNodeScriptState =
   'paused' | 'ended' | 'learner-paused' | 'stopped' | 'failure'
 
 /**

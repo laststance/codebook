@@ -29,10 +29,10 @@ import {
 import { startWithinBound } from './utils/startWithinBound'
 
 /** Where a chrome-extension run's history stands: its writer takes entries, it was sealed, or it was abandoned because it could not be written or sealed. */
-export type ExtensionHistoryStatus = 'recording' | 'sealed' | 'failed'
+type ExtensionHistoryStatus = 'recording' | 'sealed' | 'failed'
 
 /** What {@link ChromeExtensionHistoryRecorder.begin} needs from the service. */
-export type ExtensionHistoryBeginInput = {
+type ExtensionHistoryBeginInput = {
   /** Reserves the history and returns its writer; rejects when storage is unavailable, full or refuses the start. */
   start: () => Promise<ChromeExtensionHistoryWriter>
   /** Words a failure for the learner without private paths. */
@@ -54,7 +54,7 @@ export type ExtensionHistoryBegun =
   { recorder: ChromeExtensionHistoryRecorder } | { unavailable: string }
 
 /** How the run ended, as far as the history needs it. */
-export type ExtensionHistoryEnd = {
+type ExtensionHistoryEnd = {
   /** The run's failure code, when it failed. */
   failureCode?: string
   /** The final observation the run kept; `null` or absent when it never read one. */

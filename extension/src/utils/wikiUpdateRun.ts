@@ -13,7 +13,7 @@ type GenerateMark = { runKind?: 'generate' }
 export type WikiUpdateSite = 'kept' | 'replaced' | 'missing'
 
 /** Why an update would overwrite or cannot replace something: a learner's own file, a generated page edited by hand, a generated page that is gone, a link or special file in the Wiki folder, a Wiki folder that is itself a link or a file, a link or a file on the Wiki folder's path inside the project, the manifest changed after its publish, a manifest that cannot be read, an earlier publish that did not finish, or a publish that holds the Wiki's publish lock, which may still run or was stopped. */
-export type WikiUpdateConflictCause =
+type WikiUpdateConflictCause =
   | 'learner-file'
   | 'edited-page'
   | 'missing-page'

@@ -11,7 +11,7 @@ import {
 import { readProcessPsField } from './readProcessPsField'
 
 /** What {@link verifyListenerOwnership} reads with; each is the real one unless a test names its own. */
-export type ListenerOwnershipReaders = {
+type ListenerOwnershipReaders = {
   /** Reads a port's listeners; {@link readPortListeners} unless a test names its own. */
   readListeners?: (port: number) => Promise<PortListenerReading>
   /** Reads a process's group id; `ps -o pgid=` unless a test names its own. */
@@ -34,7 +34,7 @@ export type ListenerOwnershipInput = {
 } & ListenerOwnershipReaders
 
 /** The result of {@link verifyListenerOwnership}. */
-export type ListenerOwnership =
+type ListenerOwnership =
   | { owned: true }
   | {
       owned: false

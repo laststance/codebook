@@ -428,7 +428,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.150'
+export const EXTENSION_VERSION = '0.2.151'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -1965,6 +1965,18 @@ export const OWNED_API_SERVER_OUTPUT_SETTLE_MS = 500
 export const OWNED_API_SERVER_LOSS_ARBITER_MS = 2_000
 /** How many hits of the declared stops one request captures; the next hit retires the owned breakpoints and continues uncaptured. */
 export const NODE_SERVER_REQUEST_CAPTURE_LIMIT = 16
+/**
+ * The constant, read-only expression a DAP `evaluate` on a declared stop's paused top frame runs to read the request context the stopped work runs in (Issue 388, O1): `"no-store"` when the server process holds no Codebook request context, else a JSON text `{"context": <x-codebook-request value or null>, "seen": [<values the process met>]}`.
+ * The holder it reads is `globalThis[Symbol.for('codebook.request')]`, kept by the request-context preload of a node or tsx server (`runtimeSupport/nodeRequestContext.ts`) and by the Bun bootstrap (`bunInspectorBootstrap.ts`), which cannot import this file; a test evaluates this text against the real holder. It holds no `await`, which js-debug would rewrite into an async function.
+ */
+export const NODE_SERVER_REQUEST_CONTEXT_EXPRESSION =
+  "(() => { const holder = globalThis[Symbol.for('codebook.request')]; return holder === undefined ? 'no-store' : JSON.stringify({ context: holder.store.getStore() ?? null, seen: [...holder.seen] }) })()"
+/** How long a declared stop's classification waits for the answer of the request-context read on its paused frame ({@link NODE_SERVER_REQUEST_CONTEXT_EXPRESSION}); the read takes milliseconds on a paused frame, and a runtime that does not answer in time leaves the stop to the request window, as before the context existed. */
+export const NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS = 2_000
+/** The longest `x-codebook-request` value a request-context answer may carry before the run takes it as no answer; the server's preload keeps none longer than a run id of 128 characters and its role. */
+export const NODE_SERVER_REQUEST_CONTEXT_VALUE_LIMIT_CHARS = 512
+/** The most values a request-context answer's `seen` may list before the run takes it as no answer; the server's preload keeps at most 16. */
+export const NODE_SERVER_REQUEST_CONTEXT_SEEN_LIMIT_COUNT = 64
 /** How long a reset connection waits for the server's exit before it is read as a request failure instead of the server having exited. */
 export const NODE_SERVER_EXIT_SETTLE_MS = 500
 /** What Node prints when its program is finished but an attached debugger keeps it from exiting; the run lets go of its debugger on it, so the exit follows. */
@@ -3494,6 +3506,12 @@ export const EXTENSION_HOST_PAGE_CLOSE_BOUND_MS = 3_000
 export const OWNED_BROWSER_MARKER_FILE = 'codebook-owned-browser'
 /** The owned launch treats the extension's workers as stopped after none has been listed for this long; Chrome starts a new extension's worker shortly after `loadUnpacked` answers. */
 export const EXTENSION_WORKER_QUIET_MS = 500
+/**
+ * How long the owned launch waits, before its first stop of the extension's service worker, for the freshly installed worker's version to settle: `activated`, or `redundant` for a worker that cannot install.
+ * Why: a `ServiceWorker.stopAllWorkers` that lands while the version is `installing` fails the install for good (the version turns `redundant` and Chrome never tries again), so the run has no worker to start (Cycle 0155 task 2: 7 of 400 runs on GitHub's ubuntu-24.04 runner).
+ * Why 10 s: the install took about 100–200 ms on that runner, and under load a new extension's worker has taken more than 3 s to start ({@link EXTENSION_STOP_WORKERS_BOUND_MS}), so the bound leaves wide margin. The wait ends as soon as the version settles; when the bound passes first, the launch ends with `RUNTIME_FAILED` naming the last status Chrome reported for each version, rather than stopping a worker Chrome may still be installing.
+ */
+export const EXTENSION_WORKER_INSTALL_BOUND_MS = 10_000
 /** A command inside an owned-launch poll loop is never sent with less time than this: the last look comes after the last pause, when the loop's bound is spent, and still needs time for a local Chrome to answer it (B6). */
 export const EXTENSION_POLL_COMMAND_MIN_TIMEOUT_MS = 1_000
 /** One `ServiceWorker.stopAllWorkers` that is not answered in this time is sent again by the stop loop of the owned launch. */

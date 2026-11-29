@@ -3,7 +3,7 @@ import { MAX_SAVED_STUDIES } from '../constants'
 import { systemTrashName } from './systemTrashName'
 
 /** What a full library refused: a run at its admission, a study save, or a recording reservation. */
-export type FullLibraryRefusal = 'run' | 'save' | 'recording'
+type FullLibraryRefusal = 'run' | 'save' | 'recording'
 
 /**
  * Whether this window can remove a saved study, as {@link StudyService} holds it for the session.

@@ -20,7 +20,7 @@ export type KnownValueMask = {
 }
 
 /** One channel's streaming known-value masker: feed text to `write`, settle held text with `release`, `drop` or `end`. */
-export type KnownValueMaskStage = {
+type KnownValueMaskStage = {
   /** Returns the text, known values masked, that is settled and safe to publish now. */
   write(text: string): string
   /** Re-runs the held text through the current mask and holdback; returns what is settled now (nothing under an infinite holdback). */

@@ -10,12 +10,12 @@ export type ReverseProxyLookup = (
 ) => Promise<LookupAddress[]>
 
 /** What {@link resolveReverseProxyHost} needs from the machine. */
-export type ReverseProxyResolveDependencies = {
+type ReverseProxyResolveDependencies = {
   lookup: ReverseProxyLookup
 }
 
 /** What {@link resolveReverseProxyHost} answers: the validated address, or why the host cannot be trusted. */
-export type ResolvedReverseProxyHost =
+type ResolvedReverseProxyHost =
   | {
       ok: true
       /** The first answer of the resolver (resolver order kept); every answer was a loopback address. */
@@ -31,7 +31,7 @@ export type ResolvedReverseProxyHost =
     }
 
 /** The origin's port against the dev server's port, for the same-socket rule. */
-export type ReverseProxySocketPorts = {
+type ReverseProxySocketPorts = {
   /** The port a browser connects to at the declared origin. */
   effectivePort: number
   /** The port Codebook starts the development server on. */

@@ -19,7 +19,7 @@ type TarEntry = {
 }
 
 /** How much an unpack accepts. */
-export type UnpackLimits = { totalBytes: number; entryCount: number }
+type UnpackLimits = { totalBytes: number; entryCount: number }
 
 const DEFAULT_UNPACK_LIMITS: UnpackLimits = {
   totalBytes: LIBRARY_UNPACK_LIMIT_BYTES,

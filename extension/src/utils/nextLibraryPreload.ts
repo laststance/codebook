@@ -4,7 +4,7 @@ import {
 } from './webpackLibraryPreloadBody'
 
 /** What the generated Next preload needs to know; see {@link WebpackLibraryPreloadConfiguration}. */
-export type NextLibraryPreloadConfiguration = WebpackLibraryPreloadConfiguration
+type NextLibraryPreloadConfiguration = WebpackLibraryPreloadConfiguration
 
 /** `realOf` of the Next tail: the real path of a file, remembered per path. Next's server compilation holds thousands of modules and every rebuild would otherwise call `realpathSync` again for each; only successful lookups are remembered, because a path that does not exist yet may exist later. */
 const NEXT_REAL_OF = `const realCache = new Map()

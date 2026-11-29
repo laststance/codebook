@@ -11,7 +11,7 @@ import { readRepositoryRevision } from './readRepositoryRevision'
 import type { CauseRoots } from './sanitizeCause'
 
 /** What {@link startNodeServerHistory} needs of the run and the service. */
-export type StartNodeServerHistoryInput = {
+type StartNodeServerHistoryInput = {
   /** The workspace's history repository; `undefined` when learning storage is unavailable in this editor. */
   repository: NodeHistoryRepository | undefined
   workspace: string

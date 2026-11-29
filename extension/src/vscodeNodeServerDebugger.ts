@@ -1,14 +1,18 @@
 import { readFile } from 'node:fs/promises'
 import { basename, isAbsolute, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 import * as vscode from 'vscode'
 
+import { BUN_INSPECTOR_BOOTSTRAP } from './bunInspectorBootstrapPath'
 import {
   NODE_REPLAY_DEBUG_CAPTURE_TIMEOUT_MS,
   NODE_REPLAY_DEBUG_MAX_DEPTH,
   NODE_REPLAY_DEBUG_MAX_FRAMES,
   NODE_REPLAY_DEBUG_MAX_VARIABLES,
+  NODE_SERVER_REQUEST_CONTEXT_EXPRESSION,
+  NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS,
   NODE_SERVER_SESSION_NAME_PREFIX,
   NODE_TEST_ATTACH_TIMEOUT_MS,
 } from './constants'
@@ -19,6 +23,7 @@ import type {
   NodeServerDebuggerHandlers,
   NodeServerDebuggerInput,
   NodeServerDebuggerPause,
+  NodeServerRequestContext,
   NodeServerStopCapture,
   NodeServerStopTarget,
 } from './nodeServerDebugger'
@@ -27,6 +32,7 @@ import {
   OwnedRepositoryBreakpoint,
 } from './ownedRepositoryBreakpoint'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
+import { NODE_REQUEST_CONTEXT_PRELOAD } from './runtimeSupport/nodeRequestContextPath'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
@@ -40,12 +46,24 @@ import { isDebugSessionOfRun } from './utils/isDebugSessionOfRun'
 import { isDebugTargetSession } from './utils/isDebugTargetSession'
 import { NodeServerResumeRefusedError } from './utils/nodeServerResumeRefusedError'
 import { PendingResumeRequests } from './utils/pendingResumeRequests'
+import { requestContextAnswerOf } from './utils/requestContextAnswerOf'
+import { requestContextVerdict } from './utils/requestContextVerdict'
 import { SharedAttempt } from './utils/sharedAttempt'
 import { sourceImportBindings } from './utils/sourceImportBindings'
 import { stopRunDebugSessions } from './utils/stopRunDebugSessions'
 import { untilAborted } from './utils/untilAborted'
 
 type StackBody = DebugProtocol.StackTraceResponse['body']
+
+/**
+ * The files js-debug skips in a run's attach: Node's own code, as js-debug's default does, and the compiled request-context wrappers Codebook preloads into the server (the Node preload's request wrappers and the Bun bootstrap's handler wrappers), so the learner's Call Stack view hides their frames and Step Out never lands in Codebook's code.
+ * Read by {@link VscodeNodeServerDebugger.attach}; setting `skipFiles` replaces js-debug's default, so Node's internals are named again.
+ */
+const SKIPPED_FILES = [
+  '<node_internals>/**',
+  fileURLToPath(NODE_REQUEST_CONTEXT_PRELOAD),
+  BUN_INSPECTOR_BOOTSTRAP,
+]
 
 /** One `stopped` event of the bound session, in arrival order. */
 type NativeStop = {
@@ -434,7 +452,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   ): void {
     const earlierToken = threads.get(threadId)
     if (earlierToken === undefined) return
-    this.unreportedStops.delete(earlierToken)
+    this.dropUnreportedStop(earlierToken)
     this.wakeResumeAnswerWaiters()
     // A Bun run hands its earlier stops to the run at the release; one that was replaced is none of them.
     if (this.runtime === 'bun') {
@@ -449,6 +467,17 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       this.livePauses.delete(earlierToken)
     )
       this.handlers?.onResume(earlierToken)
+  }
+
+  /**
+   * Takes a stop the run has not been told about out of the classification queue, because its thread ran on, a newer stop of the thread replaced it or its session ended, and tells the run so with `onResume`.
+   * Why it exists: the run held its running-time limits from the stop's arrival (`onArrival`); a stop that is never reported must give that time back, or the request's budget would stop counting for good.
+   * Called by {@link supersedeEarlierStop}, {@link resumeThreads} and {@link onSessionTerminated}.
+   * @param token - The stop's token; a stop that is not queued (reported already, or never the bound session's) changes nothing.
+   * @example this.dropUnreportedStop(4) // stop 4 is never reported, and the run hears onResume(4)
+   */
+  private dropUnreportedStop(token: number): void {
+    if (this.unreportedStops.delete(token)) this.handlers?.onResume(token)
   }
 
   /**
@@ -753,7 +782,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   }
 
   /**
-   * Records that paused threads ran on (Codebook's resume, the learner's Continue or a step, the adapter's own continue) and reports each reported pause among them to the run.
+   * Records that paused threads ran on (Codebook's resume, the learner's Continue or a step, the adapter's own continue) and tells the run of each of its stops among them, reported or still being read.
    * @param sessionId - The session whose threads ran on.
    * @param threadId - The one thread that ran on; `undefined` for every thread of the session.
    * @param newestStopToken - The newest stop the resume applies to: a reply to a Continue or step request resumes only the stops that existed when the request was sent, so a stop that arrived before the reply stays a pause; omitted, every stop of the threads ran on.
@@ -777,7 +806,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       for (let index = this.sessionStops.length - 1; index >= 0; index -= 1)
         if (ranOn(this.sessionStops[index]!)) this.sessionStops.splice(index, 1)
     for (const [token, stop] of this.unreportedStops)
-      if (ranOn(stop)) this.unreportedStops.delete(token)
+      if (ranOn(stop)) this.dropUnreportedStop(token)
     for (const [token, { stop }] of this.livePauses)
       if (ranOn(stop)) {
         this.livePauses.delete(token)
@@ -887,7 +916,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     this.adapterTerminatedSessions.delete(session.id)
     // An ended session holds no target, so none of its stops can be paused any more.
     for (const [token, stop] of this.unreportedStops)
-      if (stop.sessionId === session.id) this.unreportedStops.delete(token)
+      if (stop.sessionId === session.id) this.dropUnreportedStop(token)
     this.wakeResumeAnswerWaiters()
     codebookStopLedger.forget(session.id)
     this.pendingResumes.forgetSession(session.id)
@@ -931,6 +960,8 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         autoAttachChildProcesses: false,
         continueOnAttach: false,
         sourceMaps: true,
+        // Codebook's preload and bootstrap frames sit between the learner's frames as Node's internals do: skipped alike.
+        skipFiles: SKIPPED_FILES,
         // Bun's inline source maps name each file from the folder Bun started in (`/src/index.ts`), which is the package root's real path.
         ...(this.runtime === 'bun'
           ? { sourceMapPathOverrides: { '/*': `${input.packageRoot}/*` } }
@@ -1183,8 +1214,11 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
 
   /** Reads one stop's stack and reports it to the run, in arrival order; a stop of the bound session counts as unreported until then. */
   private enqueueClassification(stop: NativeStop): void {
-    if (stop.sessionId === this.bound?.session.id)
+    if (stop.sessionId === this.bound?.session.id) {
       this.unreportedStops.set(stop.token, stop)
+      // The server stands paused while the stop is read: the run's running-time limits stop counting until it hears the stop reported or ended.
+      this.handlers?.onArrival?.(stop.token)
+    }
     this.classification = this.classification
       .then(() => this.classifyAndReport(stop))
       .catch((error: unknown) => {
@@ -1242,11 +1276,20 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       await this.untilWindowVerdictIsFinal(stop)
       if (!this.unreportedStops.has(stop.token)) return
     }
-    // Inside the request's window an owned hit is Codebook's stop; every other stop stays the learner's.
-    const isCodebooksHit =
+    // Only a declared hit that arrived inside the request window is judged by its context: the run holds any other one outside the request whatever its context says.
+    const requestContext =
       declaredStopIndex !== undefined &&
-      (stop.inRequestWindowAtStop ??
-        codebookStopLedger.isWindowOpen(session.id))
+      frame &&
+      stop.inRequestWindowAtStop === true
+        ? await this.requestContextAt(session, frame)
+        : undefined
+    // A stop whose thread ran on while its context was read is no pause any more.
+    if (!this.unreportedStops.has(stop.token)) return
+    const isCodebooksHit = this.isCodebooksHit(
+      stop,
+      declaredStopIndex,
+      requestContext,
+    )
     codebookStopLedger.recordStop(session.id, isCodebooksHit)
     this.livePauses.set(stop.token, { stop, trace, isCodebooksHit })
     this.unreportedStops.delete(stop.token)
@@ -1266,7 +1309,77 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
             inRequestWindowAtStop: stop.inRequestWindowAtStop,
             inSignInAtStop: stop.inSignInAtStop,
           }),
+      // What the request's own context answered on the paused frame; none when nothing answered.
+      ...(requestContext ? { requestContext } : {}),
     })
+  }
+
+  /**
+   * Tells whether a classified stop is Codebook's own: a declared hit inside the request's window, unless the request's own context puts its work outside every request of the run (a declared request's context that arrived during the sign-in included); every other stop stays the learner's.
+   * Why it exists: the stop ledger gives the keyboard to the learner at a stop that is not Codebook's, and a resume of another thread must not release such a stop ({@link isAnotherThreadPaused}); a stop the run holds as outside the request is the learner's to continue.
+   * Called by {@link classifyAndReport} before the stop is reported.
+   * @param stop - The adapter's stop, with the window and its sign-in phase as they stood when it arrived.
+   * @param declaredStopIndex - The declared stop it hit; `undefined` for every other pause.
+   * @param requestContext - What the request context answered on its paused frame, if it was read.
+   * @returns `true` for a declared hit inside the window whose context does not put it outside the run's requests.
+   * @example this.isCodebooksHit(stop, 0, { kind: 'read', context: null, seen: ['run-9/declared'] }) // => false
+   */
+  private isCodebooksHit(
+    stop: NativeStop,
+    declaredStopIndex: number | undefined,
+    requestContext: NodeServerRequestContext | undefined,
+  ): boolean {
+    if (declaredStopIndex === undefined) return false
+    const isInWindow =
+      stop.inRequestWindowAtStop ??
+      codebookStopLedger.isWindowOpen(stop.sessionId)
+    // The same verdict the run classifies by, with the sign-in phase of the arrival, so the ledger and the run agree on a stop held outside the request.
+    return (
+      isInWindow &&
+      requestContextVerdict(requestContext, this.input.runId, {
+        inSignInAtStop: stop.inSignInAtStop,
+      }) !== 'outside'
+    )
+  }
+
+  /**
+   * Reads, on a declared stop's paused top frame, the request context the stopped work runs in: one read-only DAP `evaluate` of {@link NODE_SERVER_REQUEST_CONTEXT_EXPRESSION}, bounded by {@link NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS}, as the Next route read does.
+   * Why it exists: inside the declared request's window, work that the sign-in, a timer or a background job started reaches a declared line too; the context the server's preload or bootstrap keeps tells the declared request's own work apart (Issue 388, O1).
+   * Called by {@link classifyAndReport} for every declared hit that arrived inside the request window, after its window verdict is final.
+   * @param session - The bound session.
+   * @param frame - The paused top frame.
+   * @returns The answer ({@link requestContextAnswerOf}); `undefined` once the release began, and for a runtime that refused or did not answer in time, which leaves the stop to the request window.
+   * @example await this.requestContextAt(session, frame) // => { kind: 'read', context: 'run-9/declared', seen: ['run-9/declared'] }
+   */
+  private async requestContextAt(
+    session: vscode.DebugSession,
+    frame: DebugProtocol.StackFrame,
+  ): Promise<NodeServerRequestContext | undefined> {
+    // The release aborts every read; a stop it meets is no declared stop any more.
+    if (this.releaseBegun) return undefined
+    try {
+      const answer: unknown = await awaitResponse(
+        session.customRequest('evaluate', {
+          expression: NODE_SERVER_REQUEST_CONTEXT_EXPRESSION,
+          frameId: frame.id,
+          context: 'repl',
+        }),
+        "the stop's request context",
+        this.abort.signal,
+        NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS,
+      )
+      // The adapter's body carries the string result; anything else is no answer.
+      return requestContextAnswerOf(
+        typeof answer === 'object' && answer !== null
+          ? Reflect.get(answer, 'result')
+          : undefined,
+      )
+    } catch (error) {
+      this.input.record('node-server.debugger-error', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return undefined
+    }
   }
 
   /**

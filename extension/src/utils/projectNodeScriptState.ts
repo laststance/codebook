@@ -7,7 +7,7 @@ import {
 } from './projectNodePause'
 
 /** What {@link projectNodeScriptState} reads of the service's record of the run. */
-export type NodeScriptProjectionInput = {
+type NodeScriptProjectionInput = {
   instanceId: string
   runId: string
   /** The run's view; `undefined` before the environment created the run. */

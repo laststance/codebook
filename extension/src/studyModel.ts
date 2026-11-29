@@ -1,9 +1,6 @@
 import type { z } from 'zod'
 
-import type {
-  configuredStudySchema as studyArchiveSchema,
-  configuredSelectionSchema as selectionSchema,
-} from './configuredStudySchemas'
+import type { configuredStudySchema as studyArchiveSchema } from './configuredStudySchemas'
 import type { LearnerProgress, SavedLearnerDecision } from './learnerSchemas'
 import type { participantSchema, sourceSchema } from './legacyStudySchemas'
 import type { RepositorySourceService } from './repositorySource'
@@ -28,14 +25,13 @@ export {
 } from './configuredStudySchemas'
 
 export type StudyArchive = z.infer<typeof studyArchiveSchema>
-export type StudySelection = z.infer<typeof selectionSchema>
 export type { LearnerProgress, LearnerDecision } from './learnerSchemas'
 export {
   progressV4Schema as progressSchema,
   learnerDecisionV3Schema as learnerDecisionSchema,
 } from './learnerSchemas'
-export type StudyParticipant = z.infer<typeof participantSchema>
-export type SourceBaseline = z.infer<typeof sourceSchema> & { path: string }
+type StudyParticipant = z.infer<typeof participantSchema>
+type SourceBaseline = z.infer<typeof sourceSchema> & { path: string }
 export type SourceBaselines = Record<StudyParticipant, SourceBaseline>
 export type LiveStudy = ReturnType<StudyService['state']>
 export type CitationSourceStates = Awaited<

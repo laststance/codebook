@@ -1,5 +1,5 @@
 /** One cookie to send: its name, value and the path it is scoped to. */
-export type SessionCookie = {
+type SessionCookie = {
   name: string
   value: string
   /** The `Path` attribute when it starts with `/`, else the default path of the request that set it (RFC 6265 5.1.4). */

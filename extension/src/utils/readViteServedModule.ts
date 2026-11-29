@@ -36,7 +36,7 @@ export const servedMapSchema = z.object({
 })
 
 /** What the single inline map of a served module is: absent, unusable (with the problem) or a parsed flat version 3 map. */
-export type InlineServedMap =
+type InlineServedMap =
   | { status: 'none'; count: number }
   | {
       status: 'invalid'
@@ -103,7 +103,7 @@ function inlineMapProblem(
 }
 
 /** Ends a seal with the `VITE_SEAL_FAILED` refusal that names the stop, the reason and the fix; the optional way out replaces the generic advice for a refusal that has its own. */
-export type Refuse = (reason: string, wayOut?: string) => never
+type Refuse = (reason: string, wayOut?: string) => never
 
 /** The path prefix under which Vite serves a file outside the app's root by its absolute path. */
 const VITE_FS_PREFIX = '/@fs/'

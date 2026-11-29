@@ -7,7 +7,7 @@ import {
 import { isProgramFile } from './isProgramFile'
 
 /** What {@link gitExecutablePath} looks with; each is the real one unless a test names its own. */
-export type GitLookupInputs = {
+type GitLookupInputs = {
   /** The system whose rules apply: `process.platform` in the product. */
   platform?: NodeJS.Platform
   /** Where `PATH` (and on Windows `PATHEXT`) are read: `process.env` in the product. */

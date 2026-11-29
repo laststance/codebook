@@ -31,10 +31,10 @@ export type NextPackageTruncationReason =
   'limit' | 'manifest-cap' | 'deadline' | 'skipped-path' | 'git-failed'
 
 /** An app the scan found (Next or Vite): its repository-relative folder, the exact value to declare as `packageRoot`. */
-export type ScannedNextApp = { packageRoot: string }
+type ScannedNextApp = { packageRoot: string }
 
 /** Turns a found app into an item; it gets the signal that ends when the deadline passes, and a throw skips the app. */
-export type ScanVisit<Item> = (
+type ScanVisit<Item> = (
   app: ScannedNextApp,
   signal: AbortSignal,
 ) => Promise<Item>
@@ -57,7 +57,7 @@ const SCAN_KINDS: readonly ScanKind[] = [
 ]
 
 /** The bounds {@link scanNextPackages} applies; each defaults to the constant of the same meaning. */
-export type NextPackageScanLimits = {
+type NextPackageScanLimits = {
   apps: number
   manifests: number
   concurrency: number
@@ -433,7 +433,7 @@ function gatingKindsOf(
 }
 
 /** The `visit` of each kind of app one pass of {@link scanPackages} lists; a kind without a visitor is not classified. */
-export type ScanVisitors<
+type ScanVisitors<
   NextItem,
   ViteItem,
   ReactScriptsItem = never,

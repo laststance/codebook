@@ -690,6 +690,26 @@ test('package inspection rejects a non-built-in import in the Bun inspector boot
   )
 })
 
+// Value: protects=a node or tsx server run, which imports dist/nodeRequestContext.js into the learner's Node before the server's code, where neither the editor's module nor the extension's dependencies exist; fails_when=the preload's bundle may import vscode or a package, so every node server run fails at its first line; why_new=Issue 388 task 1 ships the preload as its own bundled entry; seam=a metafile written by the test; no_claim=that Node runs the preload (the real-process tests do)
+test('package inspection rejects a non-built-in import in the node request-context preload', async (context) => {
+  // Arrange
+  const fixture = await sourceFixture(context)
+  const metafile = {
+    inputs: {},
+    outputs: {
+      'dist/extension.js': { imports: [{ path: 'vscode', external: true }] },
+      'dist/nodeRequestContext.js': {
+        imports: [{ path: 'vscode', external: true }],
+      },
+    },
+  }
+  // Act / Assert
+  await assert.rejects(
+    inspectBundle(metafile, fixture.repository, new Map()),
+    /Node request-context preload contains a non-built-in import/,
+  )
+})
+
 test('a bundled dependency without its license text prevents package staging', async (context) => {
   // Arrange
   const fixture = await sourceFixture(context),

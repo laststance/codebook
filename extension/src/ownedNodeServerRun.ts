@@ -35,6 +35,7 @@ import type {
   KnownValueMask,
   ProcessOutputEvent,
 } from './utils/captureProcessOutput'
+import type { CodebookRequestRole } from './utils/codebookRequestHeaderValue'
 import { cookieMaskValues } from './utils/cookieMaskValues'
 import {
   sanitizeRunCause,
@@ -59,6 +60,7 @@ import { RunChangeListeners } from './utils/RunChangeListeners'
 import { RunningTimeLimit, type RunClock } from './utils/runningTimeLimit'
 import { hidePrivateRoots } from './utils/sanitizeCause'
 import type { CauseRoots } from './utils/sanitizeCause'
+import type { DeclaredRequestInput } from './utils/sendDeclaredRequest'
 import { signInOutcomeOf } from './utils/signInOutcomeOf'
 
 /** The expanded masking forms of a run's secrets and the length of the longest. */
@@ -187,29 +189,14 @@ export type NodeServerRunDependencies = NodeProcessRunDependencies & {
     clientPort: number
     serverPort: number
   }): Promise<number[]>
-  sendRequest(input: {
-    host: '127.0.0.1' | '::1'
-    port: number
-    request: NodeServerConfiguration['request']
-    runId: string
-    verifyPeer: (connection: {
-      localPort: number
-      remotePort: number
-    }) => Promise<void>
-    /** Called synchronously after the peer check and right before the first byte is written; throws to refuse, and nothing is sent. */
-    beforeWrite?: () => void
-    signal: AbortSignal
-    /** Hides private roots in the response body before it is cut for display. */
-    sanitize?: (text: string) => string
-    /** Sent as the `Cookie` header of the declared request when the sign-in gave a session. */
-    cookie?: string
-    /** Called when the response headers arrive, with the raw `Set-Cookie` values; the sign-in request only. */
-    onSetCookie?: (values: readonly string[]) => void
-  }): { written: Promise<void>; response: Promise<NodeServerResponse> }
+  /** Sends one of the run's requests as {@link sendDeclaredRequest} does; every request the run sends names its role, sent as `x-codebook-request` so the server's request context tells the sign-in's work from the declared request's. */
+  sendRequest(
+    input: DeclaredRequestInput & { requestRole: CodebookRequestRole },
+  ): { written: Promise<void>; response: Promise<NodeServerResponse> }
 }
 
 /** What {@link createOwnedNodeServerRun} is given. */
-export type NodeServerRunInput = {
+type NodeServerRunInput = {
   /** The opened repository's real root. */
   workspace: string
   configuration: NodeServerConfiguration
@@ -217,7 +204,7 @@ export type NodeServerRunInput = {
   record: (type: string, detail?: unknown) => unknown
   /** The article's text of every source the selected node cites (the debugger refuses a start while the editor holds other text). */
   citedSources: ConfiguredDescriptor['sources']
-  /** The service's run id: sent as `x-codebook-run`, named in the debug session and the orphan record. */
+  /** The service's run id: sent as `x-codebook-run` and, with each request's role, as `x-codebook-request`; named in the debug session and the orphan record. */
   runId: string
   /** Where the run reports what a saved server replay records; absent when no history started. It is told synchronously and never awaited, and nothing it does reaches the run. */
   history?: NodeServerHistorySink
@@ -633,7 +620,10 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     const declared = this.input.configuration.request
     const token = ++this.requestToken
     this.openRequestWindow(key, host, port, declared)
-    const handle = this.startSender(token, this.senderInput(ready, declared))
+    const handle = this.startSender(
+      token,
+      this.senderInput(ready, declared, 'declared'),
+    )
     handle.response.then(
       (response) => this.onResponse(response, token),
       (error: unknown) => void this.onRequestError(error, token),
@@ -642,15 +632,17 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   }
 
   /**
-   * Builds what every sender of the run is given: the endpoint, the request, the run id, the owned-peer check, the abort signal and the body sanitizer.
+   * Builds what every sender of the run is given: the endpoint, the request, the run id and the request's role, the owned-peer check, the abort signal and the body sanitizer.
    * @param ready - The server and endpoint.
    * @param request - The request to send.
+   * @param requestRole - `sign-in` for the sign-in request, `declared` for the declared request ({@link CodebookRequestRole}).
    * @param extra - A body sanitizer other than the private-root one, the `Cookie` header value, or the `Set-Cookie` observer.
    * @returns The sender's input; the optional members are present only when given.
    */
   private senderInput(
     ready: ReadyForRequest,
     request: NodeServerConfiguration['request'],
+    requestRole: CodebookRequestRole,
     extra: Pick<
       Parameters<NodeServerRunDependencies['sendRequest']>[0],
       'sanitize' | 'cookie' | 'onSetCookie'
@@ -663,6 +655,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       port,
       request,
       runId: this.input.runId,
+      requestRole,
       verifyPeer: (connection): Promise<void> =>
         this.verifyPeer(connection, server, port),
       beforeWrite: (): void => this.beforeRequestWrite(),
@@ -804,6 +797,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
           contentType: 'application/json',
           body: buildSignInBody(signIn, secret),
         },
+        'sign-in',
         { onSetCookie: (values) => this.onSignInHeaders(values, token) },
       ),
       'sign-in',
@@ -938,6 +932,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         this.senderInput(
           { host, port, server },
           declared,
+          'declared',
           // The response body may echo the session: the run's secrets are masked before it is cut.
           {
             sanitize: (text) =>

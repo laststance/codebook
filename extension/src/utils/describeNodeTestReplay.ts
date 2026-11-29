@@ -70,7 +70,7 @@ export const NODE_TEST_REPLAY_TEXT = {
 } as const
 
 /** What a test replay shows the learner outside its Save, keyed by surface and value (the String catalog of plan version 7). */
-export type NodeTestReplayMessage =
+type NodeTestReplayMessage =
   | { kind: 'saved-row'; summary: NodeTestReplayMessageSummary }
   | {
       kind: 'study-status'
@@ -113,7 +113,7 @@ type NodeTestReplayMessageSummary = Pick<
 >
 
 /** The cited test: its file and, in a history written since `testTitles`, the title path; a retired history named its test otherwise and shows its file alone. */
-export type NodeTestReplayTestName = {
+type NodeTestReplayTestName = {
   testFile: string
   testTitles?: readonly string[]
 }

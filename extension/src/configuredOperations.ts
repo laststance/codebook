@@ -28,7 +28,7 @@ import { parsePressKey, type PressKeyEvent } from './utils/pressKey'
 import { thrownMessage } from './utils/thrownMessage'
 
 /** The codes an operation can refuse or fail with; each has an `ERROR_RECOVERY` entry naming its audience. */
-export type OperationRefusalCode =
+type OperationRefusalCode =
   | 'OPTION_NOT_AVAILABLE'
   | 'INPUT_NOT_ACCEPTED'
   | 'CONTROL_KIND_NOT_SUPPORTED'
@@ -42,7 +42,7 @@ export type OperationRefusalCode =
   | 'SIGN_IN_REQUIRED'
 
 /** Whether anything of the operation reached the page before the failure, and what a retry may rely on. */
-export type OperationSideEffects = 'none' | 'unknown'
+type OperationSideEffects = 'none' | 'unknown'
 
 /**
  * The failure of one operation of a version 3 run: its code, its words and the fields the agent needs to decide a retry (DX-5).

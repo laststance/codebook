@@ -6,7 +6,7 @@ import type { NodeServerHistoryHeader } from '../nodeServerHistorySchemas'
 import { maskNodeServerConfiguration } from './maskNodeServerConfiguration'
 
 /** What {@link buildNodeServerHistoryHeader} reads of the run. */
-export type NodeServerHistoryHeaderInput = {
+type NodeServerHistoryHeaderInput = {
   workspaceKey: string
   instanceId: string
   runId: string

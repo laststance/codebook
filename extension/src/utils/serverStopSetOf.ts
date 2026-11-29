@@ -1,5 +1,5 @@
 /** The facts of a declared stop that decide its set. */
-export type SetStop = { participant: 'browser' | 'server'; group: number }
+type SetStop = { participant: 'browser' | 'server'; group: number }
 
 /**
  * Finds the set of consecutive server stops of one operation group that are armed together (D15): a render runs them concurrently (`Promise.all`, sibling `Suspense` boundaries), and the chat cannot see which layer Codebook sealed.

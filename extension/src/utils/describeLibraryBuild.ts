@@ -4,7 +4,7 @@ import { readLibraryPackageName } from './readLibraryPackageName'
 import { resolveRepositoryPackageManager } from './resolveRepositoryPackageManager'
 
 /** What the dialog and the status line say about a declared library before anything builds. */
-export type LibraryBuildDescription = {
+type LibraryBuildDescription = {
   /** The library's package name. */
   package: string
   /** The repository's package manager name (`pnpm` or `npm`), or `its package manager` when it cannot be decided. */

@@ -16,11 +16,11 @@ declare const repositoryRelativeBrand: unique symbol
 declare const packageRelativeBrand: unique symbol
 
 /** The opened repository's root as a path; made only by {@link resolveNextPackage}. */
-export type RepositoryRoot = string & { readonly [repositoryRootBrand]: true }
+type RepositoryRoot = string & { readonly [repositoryRootBrand]: true }
 /** The Next app's folder (the canonical real path of `packageRoot`, or the repository root itself for the root app); made only by {@link resolveNextPackage}. */
-export type PackageRoot = string & { readonly [packageRootBrand]: true }
+type PackageRoot = string & { readonly [packageRootBrand]: true }
 /** A POSIX path relative to the repository root, as book citations and stop files write it; made only by {@link ResolvedNextPackage}'s mappers. */
-export type RepositoryRelativePath = string & {
+type RepositoryRelativePath = string & {
   readonly [repositoryRelativeBrand]: true
 }
 /** A POSIX path relative to the package root, as Next names a module (`./src/pages/index.tsx` without the `./`); made only by {@link ResolvedNextPackage}'s mappers. */
@@ -29,7 +29,7 @@ export type PackageRelativePath = string & {
 }
 
 /** Why a declared `packageRoot` is no folder inside the repository (`details.reason`), plus `not-a-next-app` / `not-a-vite-app` for a folder that is no app of the adapter's kind. */
-export type PackageRootRefusalReason =
+type PackageRootRefusalReason =
   | 'outside-repository'
   | 'link-leaves-repository'
   | 'not-a-folder'
@@ -44,10 +44,10 @@ export type PackageRootRefusalReason =
 export type PackageAppKind = 'next' | 'vite' | 'reactScripts' | 'expoWeb'
 
 /** Whose folder a declared `packageRoot` must be: an app of {@link PackageAppKind}, or the plain page of the `static-page` adapter (which has no `package.json` rule and no package discovery). */
-export type PackageFolderKind = PackageAppKind | 'staticPage'
+type PackageFolderKind = PackageAppKind | 'staticPage'
 
 /** How a module id Next printed relates to the package: inside it (with both relative paths) or outside it. */
-export type NextModuleIdClassification =
+type NextModuleIdClassification =
   | {
       kind: 'inside'
       packageRelative: PackageRelativePath

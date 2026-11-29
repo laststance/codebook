@@ -28,6 +28,7 @@ import { parseSilenceSeconds } from '../utils/parseSilenceSeconds.mjs'
 import { plainOutputEnvironment } from '../utils/plainOutputEnvironment.mjs'
 import { planCallEnd } from '../utils/planCallEnd.mjs'
 import { planTestShards } from '../utils/planTestShards.mjs'
+import { planWholeSplitFiles } from '../utils/planWholeSplitFiles.mjs'
 import { readProcessStates } from '../utils/readProcessStates.mjs'
 import { readProcessTable } from '../utils/readProcessTable.mjs'
 import { readRunSummary } from '../utils/readRunSummary.mjs'
@@ -898,8 +899,8 @@ test('the shard script refuses a missing build in one line, with exit code 1, in
   )
 })
 
-// Value: protects=the shard job from a silence limit that is no number above 0 and from a whole-split-files run that names a shard; fails_when=the checks are dropped, so `--silence-seconds soon` or `0` ends every call at once as hung (a timer of NaN or 0 ms fires first) and the job fails with no reason, or `--whole-split-files --shard 2/3` runs the split files on a runner that was meant to run a share of the suite; why_new=the tests of this file cover the timings refusal and the silent call, not the refusals of these two options; seam=test-shard.mjs started as a process on a fixture build; no_claim=the options in a workflow, which workflowPins.test.mjs reads
-test('the shard script refuses a silence limit that is no number above 0 and a whole-split-files run that names a shard, and runs no test', async (context) => {
+// Value: protects=the shard job from a silence limit that is no number above 0; fails_when=the check is dropped, so `--silence-seconds soon` or `0` ends every call at once as hung (a timer of NaN or 0 ms fires first) and the job fails with no reason; why_new=the tests of this file cover the timings refusal and the silent call, not the refusal of this option; Cycle 0155 task 3 took out its case of `--whole-split-files --shard 2/3`, which now runs that shard's share of the split files (the split-files tests below); seam=test-shard.mjs started as a process on a fixture build; no_claim=the options in a workflow, which workflowPins.test.mjs reads
+test('the shard script refuses a silence limit that is no number above 0 and runs no test', async (context) => {
   // Arrange
   const root = await createFixtureExtension(context, {
     tests: { 'a.test.js': loggingTestSource(['opens']) },
@@ -923,29 +924,16 @@ test('the shard script refuses a silence limit that is no number above 0 and a w
     '--silence-seconds',
     'soon',
   ])
-  const wholeFilesWithAShard = await runShardScript(root, [
-    '--shard',
-    '2/3',
-    '--lanes',
-    '1',
-    '--whole-split-files',
-  ])
 
   // Assert
   assert.deepEqual(
-    [zeroSeconds, wordForSeconds, wholeFilesWithAShard].map(
-      ({ code, stderr }) => ({
-        code,
-        refusal: /✖ (--[a-z-]+ [^\n]*)/.exec(stderr)?.[1],
-      }),
-    ),
+    [zeroSeconds, wordForSeconds].map(({ code, stderr }) => ({
+      code,
+      refusal: /✖ (--[a-z-]+ [^\n]*)/.exec(stderr)?.[1],
+    })),
     [
       { code: 1, refusal: '--silence-seconds must be a number above 0.' },
       { code: 1, refusal: '--silence-seconds must be a number above 0.' },
-      {
-        code: 1,
-        refusal: '--whole-split-files runs on one runner; leave out --shard.',
-      },
     ],
   )
   assert.deepEqual(await readExecuted(root), [])
@@ -963,7 +951,6 @@ test('the shard script writes each refused option as one line and nothing else, 
     ['--shard', 'second'],
     ['--lanes', '0'],
     ['--silence-seconds', 'soon'],
-    ['--shard', '2/3', '--whole-split-files'],
   ]
 
   // Act
@@ -995,12 +982,6 @@ test('the shard script writes each refused option as one line and nothing else, 
         code: 1,
         stdout: '',
         stderr: '✖ --silence-seconds must be a number above 0.\n',
-      },
-      {
-        code: 1,
-        stdout: '',
-        stderr:
-          '✖ --whole-split-files runs on one runner; leave out --shard.\n',
       },
     ],
   )
@@ -1371,6 +1352,283 @@ test('running the split files whole sums up as its own line, and a recording ref
     await readFile(join(root, 'test-timings.json'), 'utf8'),
     timingsBefore,
   )
+})
+
+// Value: protects=the errors a split file raises after its last test, on every push to main: the split-files jobs share the split files so that each one runs whole, without a name pattern, in exactly one shard, and no quick file or file the timings do not know runs there; fails_when=a shard plans every split file (each runs once per shard, as when the planner ignored the shard), a split file falls to no shard or to two, a part with a name pattern reaches the whole run, or an unsplit file is planned; why_new=Cycle 0155 task 3 (the job of all split files ran over its 15-minute limit, so they run in shards); seam=planWholeSplitFiles; no_claim=the time balance of the shards, which the next test covers
+test('each split file runs whole in exactly one shard of the split-files jobs, and only the split files run there', () => {
+  // Arrange
+  const timings = {
+    files: {
+      'alpha.test.js': {
+        totalMs: 30_000,
+        tests: { first: 15_000, second: 15_000 },
+      },
+      'beta.test.js': {
+        totalMs: 25_000,
+        tests: { first: 20_000, second: 5_000 },
+      },
+      'gamma.test.js': {
+        totalMs: 20_000,
+        tests: { first: 10_000, second: 10_000 },
+      },
+      'delta.test.js': {
+        totalMs: 15_000,
+        tests: { first: 7_500, second: 7_500 },
+      },
+      'epsilon.test.js': {
+        totalMs: 9_000,
+        tests: { first: 4_500, second: 4_500 },
+      },
+      'quick.test.js': { totalMs: 300 },
+    },
+  }
+  const files = [
+    'added.test.js',
+    'alpha.test.js',
+    'beta.test.js',
+    'delta.test.js',
+    'epsilon.test.js',
+    'gamma.test.js',
+    'quick.test.js',
+  ]
+
+  // Act
+  const plan = [1, 2, 3].map((shard) =>
+    planWholeSplitFiles({ files, timings, shard, shards: 3, lanes: 2 }),
+  )
+
+  // Assert
+  assert.deepEqual(plan, [
+    [
+      [{ files: ['alpha.test.js'], ms: 30_400 }],
+      [{ files: ['delta.test.js'], ms: 15_400 }],
+    ],
+    [
+      [{ files: ['beta.test.js'], ms: 25_400 }],
+      [{ files: ['epsilon.test.js'], ms: 9_400 }],
+    ],
+    [[{ files: ['gamma.test.js'], ms: 20_400 }], []],
+  ])
+  assert.deepEqual(
+    plan
+      .flat(2)
+      .flatMap((call) => call.files)
+      .toSorted(),
+    [
+      'alpha.test.js',
+      'beta.test.js',
+      'delta.test.js',
+      'epsilon.test.js',
+      'gamma.test.js',
+    ],
+  )
+})
+
+// Value: protects=the 15-minute limit of each split-files job: the shards share the split files by their recorded time, so the slowest shard plans within one file of the average and no shard keeps the bulk; fails_when=the shards take the split files by count or name order (the four slowest files in one shard), one shard takes them all, or the lanes of a shard are left unbalanced; why_new=Cycle 0155 task 3 (on one runner the split files planned 22 minutes, over the limit); seam=planWholeSplitFiles at the CI layout of four shards of two lanes; no_claim=the shares of the committed timings, which `test-shard.mjs --whole-split-files --shard i/4 --lanes 2 --list` prints
+test('the split-files shards share the split files by recorded time, so the slowest shard plans within one file of the average', () => {
+  // Arrange
+  const fileTotalsMs = {
+    'a.test.js': 50_000,
+    'b.test.js': 45_000,
+    'c.test.js': 40_000,
+    'd.test.js': 35_000,
+    'e.test.js': 30_000,
+    'f.test.js': 28_000,
+    'g.test.js': 26_000,
+    'h.test.js': 24_000,
+    'i.test.js': 22_000,
+    'j.test.js': 20_000,
+    'k.test.js': 18_000,
+    'l.test.js': 16_000,
+    'm.test.js': 14_000,
+    'n.test.js': 12_000,
+    'o.test.js': 10_000,
+    'p.test.js': 9_000,
+  }
+  const timings = {
+    files: Object.fromEntries(
+      Object.entries(fileTotalsMs).map(([file, totalMs]) => [
+        file,
+        { totalMs, tests: { first: totalMs / 2, second: totalMs / 2 } },
+      ]),
+    ),
+  }
+
+  // Act
+  const plan = [1, 2, 3, 4].map((shard) =>
+    planWholeSplitFiles({
+      files: Object.keys(fileTotalsMs),
+      timings,
+      shard,
+      shards: 4,
+      lanes: 2,
+    }),
+  )
+
+  // Assert: each file counts its total plus 400 ms for its process, and a shard takes as long as its slowest lane.
+  const laneMsPerShard = plan.map((lanes) =>
+    lanes.map((lane) => lane.reduce((sum, call) => sum + call.ms, 0)),
+  )
+  assert.deepEqual(laneMsPerShard, [
+    [50_400, 56_200],
+    [55_800, 46_800],
+    [52_800, 46_800],
+    [49_800, 46_800],
+  ])
+  const shardMs = laneMsPerShard.map((laneMs) => Math.max(...laneMs))
+  const averageShardMs =
+    shardMs.reduce((sum, ms) => sum + ms, 0) / shardMs.length
+  // gstack-timing-ok: the bound is the contract, and it compares planned times the planner computes from the fixture's timings, no measured time; one file is the largest, a.test.js, at 50,400 ms.
+  assert.equal(Math.max(...shardMs) - averageShardMs <= 50_400, true)
+})
+
+// Value: protects=each split-files job of the Test workflow, which passes `--whole-split-files --shard i/4`: the script accepts the pair and plans only that shard's split files (`--list` prints them, runs nothing), and `--record` with them is still refused in one line before anything runs or is written; fails_when=the pair is refused again (every split-files job fails before it runs a test), a shard lists every split file or another shard's, or the recording accepts the pair and rewrites the timings; why_new=Cycle 0155 task 3 (the script refused `--shard` with `--whole-split-files`); seam=test-shard.mjs started as a process on a fixture build with three split files and a quick one; no_claim=the run of a share, which the next test covers
+test('a run of the split files whole that names a shard lists only that shard’s files, and a recording still refuses the pair', async (context) => {
+  // Arrange
+  const root = await createFixtureExtension(context, {
+    tests: {
+      'alpha.test.js': loggingTestSource(['first', 'second']),
+      'beta.test.js': loggingTestSource(['first', 'second']),
+      'gamma.test.js': loggingTestSource(['first', 'second']),
+      'quick.test.js': loggingTestSource(['quick one']),
+    },
+    timings: {
+      files: {
+        'alpha.test.js': {
+          totalMs: 20_000,
+          tests: { first: 10_000, second: 10_000 },
+        },
+        'beta.test.js': {
+          totalMs: 12_000,
+          tests: { first: 6_000, second: 6_000 },
+        },
+        'gamma.test.js': {
+          totalMs: 9_000,
+          tests: { first: 4_500, second: 4_500 },
+        },
+        'quick.test.js': { totalMs: 100 },
+      },
+    },
+  })
+  const timingsBefore = await readFile(join(root, 'test-timings.json'), 'utf8')
+
+  // Act
+  const listings = []
+  for (const shard of ['1/2', '2/2'])
+    listings.push(
+      await runShardScript(root, [
+        '--whole-split-files',
+        '--shard',
+        shard,
+        '--lanes',
+        '1',
+        '--list',
+      ]),
+    )
+  const recording = await runShardScript(root, [
+    '--record',
+    '--whole-split-files',
+    '--shard',
+    '2/2',
+  ])
+
+  // Assert
+  assert.deepEqual(
+    listings.map(({ code, stdout, stderr }) => ({
+      code,
+      stderr,
+      plan: code === 0 ? JSON.parse(stdout) : stdout,
+    })),
+    [
+      {
+        code: 0,
+        stderr: '',
+        plan: [[{ files: ['alpha.test.js'], ms: 20_400 }]],
+      },
+      {
+        code: 0,
+        stderr: '',
+        plan: [[{ files: ['beta.test.js', 'gamma.test.js'], ms: 21_800 }]],
+      },
+    ],
+  )
+  assert.deepEqual(
+    {
+      code: recording.code,
+      stdout: recording.stdout,
+      stderr: recording.stderr,
+    },
+    {
+      code: 1,
+      stdout: '',
+      stderr:
+        '✖ --record runs every file and rewrites the timings; leave out --whole-split-files.\n',
+    },
+  )
+  assert.deepEqual(await readExecuted(root), [])
+  assert.equal(
+    await readFile(join(root, 'test-timings.json'), 'utf8'),
+    timingsBefore,
+  )
+})
+
+// Value: protects=the reader of a split-files job's log: a shard's run of its split files names its shard in the summary line, and a shard that no split file falls to says so and passes, instead of claiming that no test file is split while another shard runs one; fails_when=the summary line of a shard reads as the run of every split file, the empty shard prints "No test file is split", runs a call or fails, or a split file runs in two shards; why_new=Cycle 0155 task 3 (several jobs share the split files now); seam=test-shard.mjs started as a process on a fixture build with one split file and two shards of one lane; no_claim=a share of the real suite, whose four shares all hold split files
+test('a shard of the split files names its shard in its summary line, and a shard that no split file falls to says so and passes', async (context) => {
+  // Arrange
+  const root = await createFixtureExtension(context, {
+    tests: {
+      'slow.test.js': loggingTestSource(['first', 'second']),
+      'quick.test.js': loggingTestSource(['quick one']),
+    },
+    timings: {
+      files: {
+        'slow.test.js': {
+          totalMs: 18_000,
+          tests: { first: 9_000, second: 9_000 },
+        },
+        'quick.test.js': { totalMs: 100 },
+      },
+    },
+  })
+
+  // Act
+  const shardWithTheFile = await runShardScript(root, [
+    '--whole-split-files',
+    '--shard',
+    '1/2',
+    '--lanes',
+    '1',
+  ])
+  const shardWithoutAFile = await runShardScript(root, [
+    '--whole-split-files',
+    '--shard',
+    '2/2',
+    '--lanes',
+    '1',
+  ])
+
+  // Assert
+  assert.equal(shardWithTheFile.code, 0)
+  assert.match(
+    shardWithTheFile.stdout,
+    /^Split files whole, shard 1\/2: 2 tests in 1 calls on 1 lanes, \d+ s, 0 failed calls\.$/m,
+  )
+  assert.deepEqual(
+    {
+      code: shardWithoutAFile.code,
+      stdout: shardWithoutAFile.stdout,
+      stderr: shardWithoutAFile.stderr,
+    },
+    {
+      code: 0,
+      stdout: 'No split file falls to shard 2/2, so it runs no file whole.\n',
+      stderr: '',
+    },
+  )
+  assert.deepEqual(await readExecuted(root), [
+    'slow.test.js::first',
+    'slow.test.js::second',
+  ])
 })
 
 // Value: protects=the shard job's verdict on a call that was ended for its silence: it fails whatever exit code the runner gives after the SIGTERM, and the silent file is named; fails_when=the failure of a call is decided by the runner's exit code alone, so a runner that winds down with exit code 0 after the silence SIGTERM makes the hung test pass as "0 failed calls" and the job goes green; why_new=Cycle 0048 task 53 (Core, OCR B); seam=test-shard.mjs started as a process on a fixture build whose copy of runTestInvocation starts a stand-in runner (`runnerArguments`) that exits 0 at its SIGTERM; no_claim=what the real Node runner exits with after a SIGTERM (it exits 1)

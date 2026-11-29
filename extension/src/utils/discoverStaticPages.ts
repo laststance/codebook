@@ -17,7 +17,7 @@ import { isFolderOrInside, readJsonInside } from './resolveNextPackage'
 import type { NextPackageTruncationReason } from './scanNextPackages'
 
 /** What {@link discoverStaticPages} lists. */
-export type StaticPageDiscovery = {
+type StaticPageDiscovery = {
   /** Whether the opened root is itself a candidate page (an `index.html`, no other adapter's dependency). */
   rootIsApp: boolean
   packages: StaticPagePackageReadiness[]

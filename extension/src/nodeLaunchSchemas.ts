@@ -50,7 +50,7 @@ export const nodeLoaderSchema = z
   )
 
 /** Every loader a Node run's declaration can name: the shared `tsx` and `node`, and `bun`, which only a node-server declaration accepts ({@link nodeServerLoaderSchema}). */
-export type NodeRunLoader = 'tsx' | 'node' | 'bun'
+type NodeRunLoader = 'tsx' | 'node' | 'bun'
 
 /**
  * How a node-server runs its entry: the shared `tsx` and `node` loaders, or `bun`, which runs the entry on the Bun runtime (Cycle 0152).

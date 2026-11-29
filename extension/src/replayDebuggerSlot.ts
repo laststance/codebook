@@ -223,7 +223,7 @@ export interface NodeHistoryMomentInput {
 }
 
 /** The outcome of {@link presentNodeHistoryMoment}: nothing was presented, or the flags the reader commits. */
-export type NodeHistoryMomentResult =
+type NodeHistoryMomentResult =
   | { presented: false }
   | { presented: true; debugAvailable: boolean; valuesUninspected: boolean }
 

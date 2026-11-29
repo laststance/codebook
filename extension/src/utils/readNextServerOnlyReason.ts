@@ -17,7 +17,7 @@ export type NextServerOnlyReason =
   | { kind: 'unknown' }
 
 /** What {@link readNextServerOnlyReason} needs about one declared stop that the browser run could not seal or map. */
-export type NextServerOnlyRequest = {
+type NextServerOnlyRequest = {
   /** The run's Next app: its package root holds the server compile (`.next`), and it maps the stop's repository-relative source to the package-relative module path Next names. */
   nextPackage: ResolvedNextPackage
   /** The stop's source, repository-relative as a book cites it, e.g. `examples/app/src/pages/index.tsx` (`src/pages/index.tsx` for the root app). */

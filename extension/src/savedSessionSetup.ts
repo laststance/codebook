@@ -31,7 +31,7 @@ export type SetupPhase = {
 }
 
 /** How a setup is being ended. */
-export type SetupEnding = 'done' | 'closed' | 'timed-out' | 'window-closing'
+type SetupEnding = 'done' | 'closed' | 'timed-out' | 'window-closing'
 
 /** The editor surface of a setup: status item, notices and Output lines. Implemented by {@link installSavedSessions}; tests record the calls. */
 export interface SavedSessionSetupUi {
@@ -51,7 +51,7 @@ export interface SavedSessionSetupUi {
 }
 
 /** Everything a setup acts through. */
-export interface SavedSessionSetupPorts {
+interface SavedSessionSetupPorts {
   store: Pick<SavedSessionManagerPort, 'acquireForSetup'>
   startServer(
     adapter: DevelopmentServerAdapterName,

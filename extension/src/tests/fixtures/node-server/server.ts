@@ -211,9 +211,13 @@ else if (mode === 'fork' && !isForkChild) {
   forkChild = fork(process.argv[1] ?? '', ['fork-child'])
   setInterval(() => undefined, 60_000)
 } else
-  server.listen(port, host, () =>
-    console.log(`fixture listening on ${host}:${port}`),
-  )
+  server.listen(port, host, () => {
+    const address = server.address()
+    // For port 0 the line names the port the system picked, which startFixtureServer reads to talk to this server alone.
+    const listeningPort =
+      typeof address === 'object' && address ? address.port : port
+    console.log(`fixture listening on ${host}:${listeningPort}`)
+  })
 
 // A graceful shutdown, as switch-time's server.ts has: with a debugger still attached, node waits for it before exiting.
 // In `ignore-sigterm` mode the server swallows SIGTERM, as a server stuck in its own shutdown does, so only SIGKILL ends it.
