@@ -155,6 +155,32 @@ export async function saveBunTestHistory(store: NodeTestHistoryStore) {
   return header
 }
 
+/** The result a Bun run's window records when Bun's JUnit report showed the cited test failed while Bun exited 0: the real exit code beside the report's failed verdict. */
+const FAILED_AT_EXIT_ZERO_RESULT = {
+  exitCode: 0,
+  signal: null,
+  output: '0 pass\n1 fail\nRan 1 test across 1 file.\n',
+  reportStatus: 'failed' as const,
+}
+
+/**
+ * Saves a Bun test run whose JUnit report showed the cited test failed while Bun exited 0, as the run's window seals it: Bun's first output line (sequence 1), the stop (sequence 2) and the result (sequence 3) holding exit code 0 beside the report's failed verdict, sealed partial because the test did not pass. No Bun process runs.
+ * @param store - The store of the window that ran the test.
+ * @returns The history's header input.
+ * @example const header = await saveFailedBunTestHistoryAtExitZero(new NodeTestHistoryStore(directory, workspaceKey))
+ */
+export async function saveFailedBunTestHistoryAtExitZero(
+  store: NodeTestHistoryStore,
+) {
+  const { header, writer } = await startBunTestHistoryAtItsStop(store)
+  await writer.appendResult(FAILED_AT_EXIT_ZERO_RESULT, 400)
+  await writer.finish(
+    'partial',
+    'The test did not pass: Test failed · exit code 0.',
+  )
+  return header
+}
+
 /**
  * Saves a Bun test run whose report could not confirm the cited test, as the run's window seals it (F3): Bun's first output line (sequence 1), the stop (sequence 2) and the failing result of the two tests the title pattern ran (sequence 3, exit code 1), sealed partial with the run's error as its reason and the stops attributed to no test with the report's sentence. No Bun process runs.
  * @param store - The store of the window that ran the test.

@@ -15,6 +15,7 @@ import { sanitizeNodeTestHistory } from '../utils/sanitizeNodeTestHistory'
 
 import {
   saveBunTestHistory,
+  saveFailedBunTestHistoryAtExitZero,
   saveRefusedBunTestHistory,
 } from './utils/bunTestHistoryFixture'
 import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
@@ -158,4 +159,51 @@ test('a Bun test replay whose report refused the cited test reopens after a wind
     section.captureReason,
     'Capture partial: Test failed · exit code 1, and Bun\'s test report could not confirm the cited test: The title pattern matched 2 tests in test/core/redirect.test.ts: ["Redirect","handles redirect with explicit status"], ["Redirect handles","redirect with ex…',
   )
+})
+
+// Value: protects=the result fact Cycle 0156 saves for a Bun test whose JUnit report showed the cited test failed while Bun exited 0 (the result entry's reportStatus failed beside exit code 0): a replay reopened after a window reload names it in its Saved studies row and shows it at the result, in the Application pane's last line and in the Learning summary's locator, as "Test failed · exit code 0"; fails_when=the saved result keeps exit code 0 alone, or the reopened replay reads only the exit code, so the failing test reads "Test passed · exit code 0" everywhere; why_new=Cycle 0156 /gstack-ship pass 1 (Codex structured P2) added the fact, and a cycle that saves a new observation fact proves that a replay reopened after a reload names and shows it; seam=none; no_claim=the live run that records the fact (ownedNodeTestRunBun and nodeTestBunReportRefusal tests), the document's drawing (testOutputHtml tests) and a real window reload (the native check)
+test('a Bun test replay whose report showed the cited test failed while Bun exited 0 reopens after a window reload reading Test failed · exit code 0', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-bun-test-replay-'))
+  context.after(() => removeTestFolder(directory))
+  const failed = await saveFailedBunTestHistoryAtExitZero(
+    new NodeTestHistoryStore(directory, WORKSPACE_KEY),
+  )
+
+  // Act
+  const reloadedWindow = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const [row] = await reloadedWindow.list()
+  const shown = sanitizeNodeTestHistory(
+    await reloadedWindow.read(failed.studyId),
+  )
+  const result = shown.entries.find((entry) => entry.type === 'result')
+  const application = projectNodeTestApplication(
+    shown,
+    indexNodeTestOutput(shown.entries),
+    result,
+    1,
+    false,
+  )
+  const section = projectNodeTestSection({
+    history: shown,
+    selected: result,
+    selectedStopVerified: true,
+    applicationClosed: false,
+  })
+
+  // Assert
+  assert.ok(row)
+  assert.deepEqual(
+    {
+      testResult: row.testResult,
+      savedRow: describeNodeTestReplay({ kind: 'saved-row', summary: row }),
+    },
+    {
+      testResult: 'failed',
+      savedRow:
+        'Test replay · Test failed · exit code 0 · capture partial · 0 of 1 stops explained',
+    },
+  )
+  assert.equal(application.end, 'Test failed · exit code 0')
+  assert.equal(section.position, 'Result · Test failed · exit code 0 · 0.40 s')
 })
