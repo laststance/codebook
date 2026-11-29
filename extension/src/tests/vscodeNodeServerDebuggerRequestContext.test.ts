@@ -169,6 +169,33 @@ test('a declared hit whose request context is outside every request of the run i
   await debug.release()
 })
 
+// Value: protects=a declared hit that arrived while the sign-in's window was open is recorded as no stop of Codebook's even when its context reads as the declared request's, as the run holds such a stop outside the request, so the learner gets the keyboard at the stop the run leaves to them; fails_when=the ledger judges the context without the sign-in phase of the arrival and calls the stop Codebook's while the run holds it for the learner; why_new=Cycle 0155 ship pass 1 (Codex, both passes): the run no longer captures a declared context during the sign-in, and the ledger must read the same verdict; seam=the editor harness's adapter answering the declared request's context in a window the run opened for the sign-in; no_claim=the workspace's keyboard handling
+test('a declared hit that arrived in the sign-in window is no stop Codebook caused even in the declared request context', async () => {
+  // Arrange
+  codebookStopLedger.reset()
+  const editor = await editorHarness({
+    evaluateAnswer: () => ({
+      result: `'{"context":"run-9/declared","seen":["run-9/sign-in","run-9/declared"]}'`,
+      variablesReference: 0,
+    }),
+  })
+  const { debug, heard } = await releasedDebugger(editor)
+  debug.setRequestWindow(true, { signIn: true })
+  // Act
+  editor.adapter.stop('breakpoint', [OWNED_IDS[0]!], {
+    file: STOP_FILE,
+    line: 14,
+  })
+  const pause = await heard.nextPause()
+  // Assert
+  assert.equal(pause.inSignInAtStop, true)
+  assert.equal(
+    codebookStopLedger.isCodebookCausedStop('node-server-session'),
+    false,
+  )
+  await debug.release()
+})
+
 // Value: protects=an adapter that refuses the frame read leaves the declared hit without a context, so the run judges it by the request window as before, and the refusal is journaled; fails_when=the refusal fails the classification (the stop is never reported) or invents a context; why_new=Issue 388 task 1 (O1: the no-answer row); seam=the editor harness's adapter throwing on evaluate; no_claim=which runtimes refuse
 test('a refused request context read leaves the declared hit without a context and journals the refusal', async () => {
   // Arrange

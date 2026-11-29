@@ -997,8 +997,8 @@ export class NodeProcessRun {
    * - `learner` for a pause that is no hit of a declared stop, or one the learner asked for (the Pause button) whatever line it landed on
    * - `start-hit` for a declared stop hit before the run was prepared
    * - `sign-in-hit` for one hit whose work the sign-in request's own context started, or, when the context cannot tell, one hit while the owner's sign-in request is out
-   * - `request-hit` with `attribution: 'request'` for one hit whose work the declared request's own context started; with `attribution: 'timing'`, when the context cannot tell, for one hit inside the owner's window, or one that arrived inside it whatever the window says by the time its stack was read
-   * - `unattributed` for one hit outside the window, one that arrived before the request's first byte was written (the attribution of the arrival moment, never re-derived from the later request state), or one inside the window whose work no request of the run started
+   * - `request-hit` with `attribution: 'request'` for one hit whose work the declared request's own context started, once the sign-in is over; with `attribution: 'timing'`, when the context cannot tell, for one hit inside the owner's window, or one that arrived inside it whatever the window says by the time its stack was read
+   * - `unattributed` for one hit outside the window, one that arrived before the request's first byte was written (the attribution of the arrival moment, never re-derived from the later request state), one inside the window whose work no request of the run started, or one whose context reads as the declared request's while the sign-in is out (Codebook has not sent it then)
    */
   private classify(pause: NodeServerDebuggerPause): PauseClassification {
     if (pause.declaredStopIndex === undefined) return { kind: 'learner' }
@@ -1007,12 +1007,12 @@ export class NodeProcessRun {
     if (!this.prepared) return { kind: 'start-hit' }
     // The debugger judged the window when the stop arrived: a stop outside it is not the request's, however long the classification took.
     if (pause.inRequestWindowAtStop === false) return { kind: 'unattributed' }
-    // The request whose handling started the stopped work decides before any timing: a timer of the sign-in or a background job is no work of the declared request.
-    const verdict = this.requestContextVerdictOf(pause)
-    if (verdict) return CLASSIFICATION_OF_CONTEXT[verdict]
     // The sign-in phase of the arrival moment decides, as the window does; a debugger that reports none leaves it to the run's state now.
-    if (pause.inSignInAtStop ?? this.hooks.inSignIn?.())
-      return { kind: 'sign-in-hit' }
+    const inSignInAtStop = pause.inSignInAtStop ?? this.hooks.inSignIn?.()
+    // The request whose handling started the stopped work decides before any timing: a timer of the sign-in or a background job is no work of the declared request, and while the sign-in is out no work is.
+    const verdict = this.requestContextVerdictOf(pause, inSignInAtStop)
+    if (verdict) return CLASSIFICATION_OF_CONTEXT[verdict]
+    if (inSignInAtStop) return { kind: 'sign-in-hit' }
     // A hit that arrived inside the request's window is the request's, even when the response settled before the stack read finished: the arrival evidence is positive, and the request's later end says nothing against it.
     if (pause.inRequestWindowAtStop === true) return REQUEST_HIT_BY_TIMING
     return this.hooks.inWindow()
@@ -1025,16 +1025,20 @@ export class NodeProcessRun {
    * Why it exists: the debugger reads the context on the paused frame (Issue 388, O1), and a stop the run judges without arrival evidence counts only while its window is open now, as a hit by timing must; a stop outside every window stays outside whatever its context says, so no capture follows the request's end.
    * Called by {@link classify} after the window-closed rule.
    * @param pause - The debugger's report, with the request-context answer it read.
+   * @param inSignInAtStop - Whether the owner's sign-in request was out when the stop arrived: a declared request's context then reads as outside the request ({@link requestContextVerdict}).
    * @returns The verdict ({@link requestContextVerdict}); `undefined` when the context cannot tell or the window is closed now for a stop without arrival evidence.
-   * @example this.requestContextVerdictOf({ ...pause, inRequestWindowAtStop: true, requestContext: { kind: 'read', context: 'run-1/sign-in', seen: ['run-1/sign-in'] } }) // => 'sign-in'
+   * @example this.requestContextVerdictOf({ ...pause, inRequestWindowAtStop: true, requestContext: { kind: 'read', context: 'run-1/sign-in', seen: ['run-1/sign-in'] } }, true) // => 'sign-in'
    */
   private requestContextVerdictOf(
     pause: NodeServerDebuggerPause,
+    inSignInAtStop: boolean | undefined,
   ): RequestContextVerdict | undefined {
     // Without arrival evidence the window as it stands now must be open, as for a hit tied by timing.
     if (pause.inRequestWindowAtStop === undefined && !this.hooks.inWindow())
       return undefined
-    return requestContextVerdict(pause.requestContext, this.input.runId)
+    return requestContextVerdict(pause.requestContext, this.input.runId, {
+      inSignInAtStop,
+    })
   }
 
   /** A native pause after the entry pause (the debugger's `onPause`). */

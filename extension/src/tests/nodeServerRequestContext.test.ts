@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import type { NodeServerHistorySink } from '../nodeServerHistorySink'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import {
@@ -45,6 +46,25 @@ async function declaredRequestOutAfterSignIn(): Promise<Harness> {
   )
   await harness.sender.exchanges[1]?.written.promise
   return harness
+}
+
+/** A history sink that keeps the declared stop index of every stop the run writes, and ignores every other entry. */
+function stopRecordingHistory(
+  stopsWritten: Array<number | undefined>,
+): NodeServerHistorySink {
+  return {
+    signIn: () => undefined,
+    openRequest: () => undefined,
+    withdrawRequest: () => undefined,
+    markRequestSent: () => undefined,
+    output: () => undefined,
+    stop: (_elapsedMs, pause): void => {
+      stopsWritten.push(pause.declaredStopIndex)
+    },
+    response: () => undefined,
+    failRequest: () => undefined,
+    markCaptureBudgetExhausted: () => undefined,
+  }
 }
 
 // Value: protects=the run names each of its requests in x-codebook-request: the sign-in as sign-in, the declared request after it as declared, so the server's request context can tell their work apart; fails_when=both requests go out as one role (or none), so the sign-in's timer reads as the declared request's work again (D7); why_new=Issue 388 task 1 (O1 step 1): both requests carried only the same x-codebook-run; seam=the run harness's fake sender, which records the role the run gave each request; no_claim=the header on the wire (sendDeclaredRequest.test.ts)
@@ -161,6 +181,43 @@ test('a declared stop whose work runs in no request of the run while the sign-in
   assert.deepEqual(view.stopsHitDuringSignIn, [])
   assert.deepEqual(view.captures, [])
   assert.deepEqual(harness.debug.resumed, [])
+})
+
+// Value: protects=a declared stop that arrives while the sign-in request is out is never captured, even when its context reads as the declared request's: Codebook has not sent the declared request then, so the stop is held and reported as outside the request, and no stop reaches the history before the sign-in's response gave the masker the session cookie; fails_when=the declared context decides before the sign-in phase, so the stop is captured with attribution request and its frame values are published and written before the session cookie can be masked; why_new=Cycle 0155 ship pass 1 (Codex, both passes): classify accepted a declared verdict before it checked inSignInAtStop; seam=the run harness's fake debugger and sender for a run with sign-in, and a history sink that records the stops it is told of; no_claim=how a real server could give that context during the sign-in
+test('a declared stop that arrives while the sign-in is out is held outside the request even in the declared request context, and no stop is written to the history', async () => {
+  // Arrange
+  const stopsWritten: Array<number | undefined> = []
+  const harness = await readyHarness({
+    signIn: SIGN_IN,
+    history: stopRecordingHistory(stopsWritten),
+  })
+  await harness.run.sendRequest('key-1', { secret: LEARNER_TYPED_WORDS })
+  // The sign-in is written and unanswered: its window is the one open.
+  await harness.sender.exchanges[0]?.written.promise
+  // Act
+  harness.debug.pause({
+    ...DECLARED_STOP,
+    inRequestWindowAtStop: true,
+    inSignInAtStop: true,
+    requestContext: {
+      kind: 'read',
+      context: 'run-1/declared',
+      seen: ['run-1/sign-in', 'run-1/declared'],
+    },
+  })
+  // Either the run holds the stop outside the request or it pauses at it as the request's.
+  const view = await until(
+    harness,
+    (current) => current.state === 'unattributed' || current.state === 'paused',
+  )
+  // Assert
+  assert.equal(view.state, 'unattributed')
+  assert.equal(view.heldPause?.kind, 'unattributed')
+  assert.deepEqual(view.captures, [])
+  assert.deepEqual(view.stopsReached, [])
+  assert.deepEqual(view.stopsHitDuringSignIn, [])
+  assert.deepEqual(harness.debug.resumed, [])
+  assert.deepEqual(stopsWritten, [])
 })
 
 // Value: protects=a server whose requests never reached the preload (another HTTP stack, or a stop before the declared request's headers were read) keeps today's timing: the stop inside the window is captured with attribution timing; fails_when=a context of null alone holds the request's own stops as outside the request, so a server the preload cannot see loses every capture; why_new=Issue 388 task 1, the testing plan's classify case "null with nothing seen" (the seen rule of O1); seam=the run harness's fake debugger; no_claim=which servers bypass the preload

@@ -1286,10 +1286,10 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   }
 
   /**
-   * Tells whether a classified stop is Codebook's own: a declared hit inside the request's window, unless the request's own context puts its work outside every request of the run; every other stop stays the learner's.
+   * Tells whether a classified stop is Codebook's own: a declared hit inside the request's window, unless the request's own context puts its work outside every request of the run (a declared request's context that arrived during the sign-in included); every other stop stays the learner's.
    * Why it exists: the stop ledger gives the keyboard to the learner at a stop that is not Codebook's, and a resume of another thread must not release such a stop ({@link isAnotherThreadPaused}); a stop the run holds as outside the request is the learner's to continue.
    * Called by {@link classifyAndReport} before the stop is reported.
-   * @param stop - The adapter's stop, with the window as it stood when it arrived.
+   * @param stop - The adapter's stop, with the window and its sign-in phase as they stood when it arrived.
    * @param declaredStopIndex - The declared stop it hit; `undefined` for every other pause.
    * @param requestContext - What the request context answered on its paused frame, if it was read.
    * @returns `true` for a declared hit inside the window whose context does not put it outside the run's requests.
@@ -1304,9 +1304,12 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     const isInWindow =
       stop.inRequestWindowAtStop ??
       codebookStopLedger.isWindowOpen(stop.sessionId)
+    // The same verdict the run classifies by, with the sign-in phase of the arrival, so the ledger and the run agree on a stop held outside the request.
     return (
       isInWindow &&
-      requestContextVerdict(requestContext, this.input.runId) !== 'outside'
+      requestContextVerdict(requestContext, this.input.runId, {
+        inSignInAtStop: stop.inSignInAtStop,
+      }) !== 'outside'
     )
   }
 
