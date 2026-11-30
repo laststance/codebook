@@ -150,6 +150,9 @@ const NO_SOURCE_IMPORTS: SourceImports = {
 /** What a Bun test's run evaluates in the test process once the test reached the hold, to read the folder its process runs in now. */
 const BUN_TEST_WORKING_FOLDER_EXPRESSION = 'process.cwd()'
 
+/** What a look at a Bun pause at a declared stop's place answers when a resume or step of the pause, still waiting for the adapter's answer, kept it from being judged once its test window was read ({@link OwnedNodeTestRun.stopInsideCitedTest}): the adapter may refuse that request, and the pause then holds the test where it was, so the wait for the stop looks at it again (crf#11). */
+const LOOK_AT_PAUSE_AGAIN = 'look-at-pause-again'
+
 /** The name of the file in a Bun run's private report folder where the test bootstrap writes how many tests Bun entered once the tests ended ({@link bunTestEntriesFileOf}). */
 const BUN_TEST_ENTRIES_FILE_NAME = 'tests-entered'
 
@@ -1491,7 +1494,7 @@ export class OwnedNodeTestRun {
    *
    * A pause Codebook did not make, such as the learner's own breakpoint, is never resumed here. It is reported once as `node-test.learner-paused`,
    * and the time the test spends held there, also while a Continue of it waits for the adapter's answer ({@link PausedSessions.remainsPaused}: the adapter can still refuse it), does not count against the stop budget. Called by {@link prepareOwned} and {@link advance}.
-   * A Bun pause at the stop's place counts only inside the cited test ({@link stopInsideCitedTest}); one outside it is not captured, and the stop is awaited on.
+   * A Bun pause at the stop's place counts only inside the cited test ({@link stopInsideCitedTest}); one outside it is not captured, and the stop is awaited on. One that a resume or step of it, waiting for the adapter's answer, kept from being judged is looked at again once the adapter refused that request ({@link LOOK_AT_PAUSE_AGAIN}).
    * Each time a new pause holds the test it is examined at once ({@link examinePause}), without waiting for the next poll, and a look at a pause that is not the stop counts against no budget, nor does the wait until the next look: a hook that runs the declared line in a loop neither waits a poll interval at each of its pauses nor spends the stop's budget (Cycle 0156 /gstack-ship pass 2, red team). On Bun a pause's records wait until it is told apart ({@link pendingPauseRecords}), so a pause Codebook resumes as a repeat of a journaled outside-test record spends none of the run's events either (p3/red-team#1).
    * A required fact the debugger cannot read fails nothing: the stop is accepted with the facts that could be read and names the missing one among its debugger limitations, and the service refuses the continuation that reached it (Cycle 0052 task 5).
    *
@@ -1511,7 +1514,7 @@ export class OwnedNodeTestRun {
     const launch = this.launch!,
       bound = this.bound!,
       selected = launch.stops[index]!
-    /** The pauses looked at already: each is examined at its first look, the only look that captures. */
+    /** The pauses looked at already: each is examined at its first look, the only look that captures, unless a resume or step of it that waited for its answer kept it from being judged ({@link LOOK_AT_PAUSE_AGAIN}). */
     const examined = new Set<NativePause>()
     let runningMs = 0,
       lastPollMs = performance.now(),
@@ -1548,7 +1551,9 @@ export class OwnedNodeTestRun {
             break
           examined.add(latest)
           const stopCandidate = await this.examinePause(index, selected, latest)
-          if (stopCandidate) return stopCandidate
+          // A pause a resume or step of it kept from being judged is looked at again once the adapter refused that request and the pause still holds the test; an accepted one ends the pause, and a newer pause replaces it (crf#11).
+          if (stopCandidate === LOOK_AT_PAUSE_AGAIN) examined.delete(latest)
+          else if (stopCandidate) return stopCandidate
         }
         if (!held && runningMs > NODE_TEST_ATTACH_TIMEOUT_MS)
           throw new Error('Timed out waiting for checked Node source stop')
@@ -1699,17 +1704,18 @@ export class OwnedNodeTestRun {
    * @param index - The declared stop being awaited.
    * @param selected - The declared stop.
    * @param pause - The pause, current and not looked at before.
-   * @returns The stop candidate when the pause is the declared stop; `undefined` when it is not (the learner's pause, or a Bun pause outside the cited test, which Codebook resumed or left to the learner).
+   * @returns The stop candidate when the pause is the declared stop; `undefined` when it is not (the learner's pause, or a Bun pause outside the cited test, which Codebook resumed or left to the learner); {@link LOOK_AT_PAUSE_AGAIN} for a Bun pause at the stop's place that a resume or step of it, waiting for its answer, kept from being judged ({@link stopInsideCitedTest}).
    * @throws When the owned breakpoint paused elsewhere in the declared source, the stack cannot be read, or the continuation of a pause outside the cited test fails.
    * @example
    * await this.examinePause(0, selected, pause) // => { stop: pause, frame: { line: 3, column: 3, … }, trace } at the declared stop
    * await this.examinePause(0, selected, pause) // => undefined for the learner's breakpoint at src/lower.ts:2:3, journaled as node-test.learner-paused
+   * await this.examinePause(0, selected, pause) // => 'look-at-pause-again' at the declared stop while the learner's Continue of it waited for its answer
    */
   private async examinePause(
     index: number,
     selected: PreparedOwnedTestLaunch['stops'][number],
     pause: NativePause,
-  ): Promise<StopCandidate | undefined> {
+  ): Promise<StopCandidate | typeof LOOK_AT_PAUSE_AGAIN | undefined> {
     const trace = (await awaitResponse(
       this.bound!.session.customRequest('stackTrace', {
         threadId: pause.threadId,
@@ -1762,21 +1768,22 @@ export class OwnedNodeTestRun {
    *
    * Why it exists: on Bun a `beforeAll` or `afterAll` hook of the test file, or of a describe, can run the declared line while Bun's report still shows that the cited test passed; captured there, the hook's values would be replayed as the test's (Cycle 0156 /gstack-ship pass 1, outside voice).
    * A Bun pause outside the window is not captured and is journaled as `node-test.stop-outside-test`: Codebook resumes it when its own breakpoint alone can have made it ({@link isOwnedBreakpointPauseAlone}), and leaves one that a breakpoint or step of the learner made too to the learner, as `node-test.learner-paused`; {@link bunEarlyExitText} names it when the test then ends before the stop. A window that cannot be read ({@link readBunTestWindow}) keeps the pause as the stop, but the run then attributes its stops to no test for good ({@link refusedUnconfirmedWindow}, /gstack-ship pass 2): Bun's report shows which test ran, never where a pause came from. A window read after Bun entered a second test withdraws them until Bun's report is read ({@link refusedAfterSecondTest}), whether the pause is inside the window or not. Either withdrawal is journaled for the history as soon as it stands ({@link withdrawAtPause}), also when no stop is captured after it (/gstack-ship pass 3).
-   * Codebook resumes only a pause that is still current right before its Continue ({@link isCurrentPause}): the learner can continue it while its stack and window are read, and reach a pause of their own on its thread, which a Continue with that thread would resume. A pause that is no longer current is left as it is (`resumed: false`), and the next look examines the pause that replaced it. Its window's answer may then describe that later pause (the learner continued a hook's pause and the test reached this stop inside the cited test while the window was read), so for a pause that is no longer current once its window was read the answer neither makes it the stop nor changes the run's attribution, a read that ran out of time included; only a window read closed while Bun had entered at most one test still journals it as outside the cited test, not resumed.
+   * Codebook resumes only a pause that is still current right before its Continue ({@link isCurrentPause}): the learner can continue it while its stack and window are read, and reach a pause of their own on its thread, which a Continue with that thread would resume. A pause that is no longer current is left as it is (`resumed: false`), and the next look examines the pause that replaced it, or this one again once the adapter refused a resume or step of it that waited for its answer ({@link lookAgainWhileResumeAwaited}). Its window's answer may then describe that later pause (the learner continued a hook's pause and the test reached this stop inside the cited test while the window was read), so for a pause that is no longer current once its window was read the answer neither makes it the stop nor changes the run's attribution, a read that ran out of time included; only a window read closed while Bun had entered at most one test still journals it as outside the cited test, not resumed.
    * Called by {@link captureStop} at the first look at each pause whose frame matched the stop, the only look that captures, so a pause it refuses is never captured later.
    * @param index - The declared stop being awaited.
    * @param candidate - The pause at the stop's place, with its matched frame and stack.
-   * @returns The candidate when the pause counts; `undefined` when it does not.
+   * @returns The candidate when the pause counts; `undefined` when it does not; {@link LOOK_AT_PAUSE_AGAIN} when a resume or step of the pause still waited for the adapter's answer once its window was read.
    * @throws When the run is cancelled, or the continuation of a pause outside the test fails.
    * @example
    * await this.stopInsideCitedTest(0, candidate) // => undefined for a pause in an afterAll hook, which Codebook resumed
    * await this.stopInsideCitedTest(0, candidate) // => undefined, with no Continue, once the learner continued that pause to their own breakpoint while its window was read
    * await this.stopInsideCitedTest(0, candidate) // => undefined, and no withdrawal, for a beforeAll hook's pause the learner continued to this stop inside the cited test while its window was read
+   * await this.stopInsideCitedTest(0, candidate) // => 'look-at-pause-again' while the learner's Continue of the stop's pause, sent while its window was read, waits for its answer
    */
   private async stopInsideCitedTest(
     index: number,
     candidate: StopCandidate,
-  ): Promise<StopCandidate | undefined> {
+  ): Promise<StopCandidate | typeof LOOK_AT_PAUSE_AGAIN | undefined> {
     const launch = this.launch
     // Vitest runs only the cited test once it listed it, so a pause at the stop's place is the test's.
     if (launch?.runner !== 'bun-test') return candidate
@@ -1786,9 +1793,9 @@ export class OwnedNodeTestRun {
       testWindow !== undefined &&
       !testWindow.insideTest &&
       testWindow.testsEntered <= 1
-    // So a pause that no longer holds the test is not made the stop and changes no attribution, and the next look examines its successor; only a window read closed before a second test, which changes neither, still journals it below as not resumed.
+    // So a pause that no longer holds the test is not made the stop and changes no attribution, and the next look examines its successor, or this pause again once the adapter refused a resume of it that waited for its answer; only a window read closed before a second test, which changes neither, still journals it below as not resumed.
     if (!isOutsideFirstTest && !this.isCurrentPause(candidate.stop))
-      return undefined
+      return this.lookAgainWhileResumeAwaited(candidate.stop)
     this.withdrawAtPause(index, testWindow)
     if (testWindow === undefined) return candidate
     // The stop keeps the attempt of the cited test it paused in.
@@ -1805,8 +1812,8 @@ export class OwnedNodeTestRun {
       testsEntered: testWindow.testsEntered,
       resumed,
     })
-    // A pause that is no longer current is examined no further: the next look examines the pause that replaced it.
-    if (!isCurrent) return undefined
+    // A pause that is no longer current is examined no further now: the next look examines the pause that replaced it, or this one again once the adapter refused a resume of it that waited for its answer.
+    if (!isCurrent) return this.lookAgainWhileResumeAwaited(candidate.stop)
     // A pause a breakpoint or step of the learner made too stays theirs to continue.
     if (!resumed) {
       this.recordLearnerPause(index, candidate.stop, candidate.frame)
@@ -2006,6 +2013,25 @@ export class OwnedNodeTestRun {
       this.stops.findLast((stop) => stop.sessionId === pause.sessionId) ===
         pause
     )
+  }
+
+  /**
+   * Tells the wait for a declared stop whether to look again at a Bun pause that was no longer current once its test window was read ({@link isCurrentPause}): yes while the pause still holds the test and a resume or step of it waits for the adapter's answer, which the adapter may refuse, leaving the test paused where it was; no once a newer pause replaced it, or its pause or session ended.
+   * Why it exists: the wait looks at each pause once, so a pause it passed over while the learner's Continue of it waited for its answer held the test with nobody looking at it once the adapter refused that Continue: a declared stop never captured, or a hook's pause neither resumed nor reported (crf#11).
+   * Called by {@link stopInsideCitedTest} for a pause that was not current once its window was read.
+   * @param pause - The pause that was read.
+   * @returns {@link LOOK_AT_PAUSE_AGAIN} while a resume or step of the pause waits for its answer; `undefined` for a pause that no longer holds the test.
+   * @example this.lookAgainWhileResumeAwaited(pause) // => 'look-at-pause-again' while the learner's Continue of the pause waits for the adapter's answer
+   */
+  private lookAgainWhileResumeAwaited(
+    pause: NativePause,
+  ): typeof LOOK_AT_PAUSE_AGAIN | undefined {
+    // Still the session's latest pause, and not ended: only a request to run on that waits for its answer made it not current.
+    return this.pausedSessions.remainsPaused(pause.sessionId) &&
+      this.stops.findLast((stop) => stop.sessionId === pause.sessionId) ===
+        pause
+      ? LOOK_AT_PAUSE_AGAIN
+      : undefined
   }
 
   /**
