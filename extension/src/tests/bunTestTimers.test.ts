@@ -230,6 +230,40 @@ test('the running test’s callback that fires inside another timer’s callback
   assert.deepEqual(readings, [false, true])
 })
 
+// Value: protects=a timer callback set before the test that throws while the test runs passes its error on unchanged and leaves the test's own work unmarked after it;
+// fails_when=the mark set around the callback outlives its throw, so every later pause of the cited test reads outside it and its stop is resumed, never captured;
+// why_new=no callback in these or the real-Bun tests throws while marked, and only the finally of the marks' flag clears it then; seam=none;
+// no_claim=what Bun does with the error (it fails the running test or reports it between tests).
+test('a callback set before the test that throws while the test runs leaves the test’s own work unmarked', () => {
+  // Arrange
+  const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
+  const { timers, fire } = timersOnDemand()
+  const marks = markOtherTimersWork(testWindow, [timers])
+  callTimer(timers, 'setTimeout', () => {
+    throw new Error('the poll failed')
+  })
+  testWindow.insideTest = true
+  testWindow.testsEntered = 1
+
+  // Act
+  let thrown: unknown
+  try {
+    fire()
+  } catch (error) {
+    thrown = error
+  }
+  const isMarkedAfterTheThrow = marks?.isOtherTimersWork()
+
+  // Assert
+  assert.deepEqual(
+    {
+      thrown: thrown instanceof Error ? thrown.message : thrown,
+      isMarkedAfterTheThrow,
+    },
+    { thrown: 'the poll failed', isMarkedAfterTheThrow: false },
+  )
+})
+
 // Value: protects=a timer that Bun's fake clock holds is the work of whoever advances that clock: a callback set before the test under fake timers (setTimeout carries Bun's clock property) fires when the test advances the clock, and reads as the test's, while setImmediate, which Bun's clock leaves real, is still marked; fails_when=a fake timer is marked by who set it, so a library poll that the test drives with jest.advanceTimersByTime is never captured; no_claim=Bun's fake timers (bunTestOutsideWork.test.ts).
 test('a callback set under Bun’s fake timers is not marked, and a setImmediate callback still is', () => {
   // Arrange

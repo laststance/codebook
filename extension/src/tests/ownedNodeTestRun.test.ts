@@ -3040,6 +3040,43 @@ test('a stop while the debug adapter never answers the scopes read of the declar
   }
 })
 
+// Value: protects=Stop while the adapter never answers the declared stop's call-stack read, its own request once the pause is the stop, ends the preparation at once;
+// fails_when=that stackTrace request awaits without the run's cancellation, so Stop, Save and the next start wait for the 20 s active bound before the run ends;
+// why_new=Cycle 0157 asks for the stop's call stack in its own request after the pause was accepted; the sibling tests hold the 1st and 3rd stack reads; seam=none;
+// no_claim=a real js-debug hang, and the Bun run's capture, which makes the same request.
+test('a stop while the debug adapter never answers the call-stack read of the declared stop ends the preparation', async () => {
+  // Arrange: the first stack read finds the declared stop, and the adapter never answers the second, the read of its call stack for the replay.
+  const harness = await nodeRunHarness({
+    unansweredRequest: { command: 'stackTrace', nth: 2 },
+  })
+  try {
+    const preparing = harness.run.prepare().then(
+      () => 'prepared',
+      (error: unknown) => String(error),
+    )
+    await harness.unansweredRequestStarted
+
+    // Act
+    const outcome = await Promise.race([
+      harness.run.stop().then(() => 'stopped'),
+      new Promise<string>((resolve) =>
+        setTimeout(() => resolve('still waiting for the adapter'), 1_000),
+      ),
+    ])
+
+    // Assert
+    assert.equal(outcome, 'stopped')
+    assert.match(await preparing, /Cancelled the stop's call stack/)
+  } finally {
+    // Bounded: a stop that waits for the adapter fails the test above instead of hanging the file here.
+    await Promise.race([
+      harness.run.stop(),
+      new Promise((resolve) => setTimeout(resolve, 1_000)),
+    ])
+    await harness.cleanup()
+  }
+})
+
 for (const when of [
   'after the reply',
   'at the binding read',

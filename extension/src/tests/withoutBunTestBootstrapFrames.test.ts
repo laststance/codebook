@@ -136,6 +136,37 @@ test('the async context’s frame and an emptied async part’s label are left o
   )
 })
 
+// Value: protects=the frame filter, which every node-test stop's stack now passes through, leaves a stack without the test bootstrap unchanged, as a Vitest stop's is;
+// fails_when=runtime or engine frames, or a label, are left out on their own, not only beside the bootstrap's, so a Vitest replay loses frames it kept before;
+// why_new=every stack in these tests holds a frame of the bootstrap, and none shows a frame of the runtime's own files kept; seam=none;
+// no_claim=a stack with two labels in a row, whose first label the filter leaves out.
+test('a paused stack without the test bootstrap’s frames, as a Vitest stop’s, is recorded unchanged', () => {
+  // Arrange
+  const stack: DebugProtocol.StackTraceResponse['body'] = {
+    stackFrames: [
+      frameOf(1, 'slugify', '/repo/src/slug.ts'),
+      frameOf(2, 'emit', '<node_internals>/events'),
+      frameOf(3, 'listOnTimeout'),
+      { ...frameOf(4, 'async'), presentationHint: 'label' },
+      frameOf(5, 'processTimers', '<node_internals>/internal/timers'),
+      frameOf(6, '<anonymous>', '/repo/test/slug.test.ts'),
+    ],
+    totalFrames: 9,
+  }
+
+  // Act
+  const recorded = withoutBunTestBootstrapFrames(stack, BOOTSTRAP)
+
+  // Assert
+  assert.deepEqual(
+    {
+      ids: recorded.stackFrames.map(({ id }) => id),
+      totalFrames: recorded.totalFrames,
+    },
+    { ids: [1, 2, 3, 4, 5, 6], totalFrames: 9 },
+  )
+})
+
 // Value: protects=a stack that names no total keeps naming none, so the snapshot's check for frames it did not record compares what the debugger answered; fails_when=a missing total becomes 0 or NaN, and a whole stack reads as cut; no_claim=the check itself (the test below).
 test('a paused Bun stack that names no total is recorded without one', () => {
   // Arrange
