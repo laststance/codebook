@@ -49,7 +49,7 @@ test("the README explains how a test on Bun's test runner is declared, where it 
   assert.deepEqual(missing, [])
 })
 
-// Value: protects=every sentence Bun's report can refuse a run with, as the help quotes it, also stands in the README a learner reads; fails_when=a refusal the help lists (and the run prints) is missing from, or worded differently in, the README section; no_claim=that the reader raises these sentences (verifyBunTestResult's tests do)
+// Value: protects=every sentence Bun's report can refuse a run with, as the help quotes it, also stands in the README a learner reads; fails_when=a refusal the help lists (and the run prints) is missing from, or worded differently in, the README section; why_new=Cycle 0156's README section on Bun's test runner; why_changed=crf#48 (Cycle 0156 /gstack-ship final-range CodeRabbit CLI pass): the help now quotes a tenth refusal, the no-report sentence of a run whose working folder holds a bunfig.toml; seam=none; no_claim=that the reader raises these sentences (verifyBunTestResult's tests do)
 test("the README quotes every report refusal the node-test help lists for Bun's test runner", async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -61,7 +61,7 @@ test("the README quotes every report refusal the node-test help lists for Bun's 
   const section = bunTestSectionOf(readme)
   const missing = quoted.filter((sentence) => !section.includes(sentence))
   // Assert
-  assert.equal(quoted.length, 9)
+  assert.equal(quoted.length, 10)
   assert.deepEqual(missing, [])
 })
 

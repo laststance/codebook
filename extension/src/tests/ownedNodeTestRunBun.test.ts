@@ -1675,10 +1675,13 @@ test('an id-less Bun pause on the verified line is the declared stop although th
   assert.deepEqual(harness.inspectedImports, [{ declarations: 0, names: 0 }])
 })
 
-// protects=AC 3's result of a Bun test: the final continuation reads Bun's JUnit report with the contract's input (the report file, the real working folder and test file, the cited file, the title path and the run's output) and answers the process's exit; fails_when=the run reads Vitest's report on Bun, names the folder or the file from another root, or passes no output for Bun's own zero-match line; no_claim=the report's rules (verifyBunTestResult's own tests)
+// Value: protects=AC 3's result of a Bun test: the final continuation reads Bun's JUnit report with the contract's input (the report file, the real working folder and test file, the cited file, the title path, the run's output, and the plan's fact that the working folder holds a bunfig.toml) and answers the process's exit; fails_when=the run reads Vitest's report on Bun, names the folder or the file from another root, passes no output for Bun's own zero-match line, or does not pass the plan's bunfig fact, so a run beside a bunfig.toml that names its own JUnit path ends with the bare no-report sentence; why_new=AC 3 (the run's report check on Bun); why_changed=crf#48 (Cycle 0156 /gstack-ship final-range CodeRabbit CLI pass): the check now also takes the plan's bunfig fact, so the run is planned beside a bunfig.toml, whose fact a run that passes none or a fixed false would get wrong; seam=none; no_claim=the report's rules (verifyBunTestResult's own tests)
 test('the final continuation of a Bun test reads Bun’s report with the run’s folder, test file and titles', async (t) => {
   // Arrange
-  const harness = await bunRunHarness(t, { bindsAfterMs: 0 })
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    bunfigWhenPlanned: '[test.reporter]\njunit = "learner-report.xml"\n',
+  })
   await harness.run.prepare()
 
   // Act
@@ -1694,6 +1697,7 @@ test('the final continuation of a Bun test reads Bun’s report with the run’s
       citedFile: 'packages/app/test/slug.test.ts',
       testTitles: ['slug', 'joins lowercase words'],
       output: ' 1 pass\n',
+      workingFolderHasBunfig: true,
     },
   ])
   assert.deepEqual(

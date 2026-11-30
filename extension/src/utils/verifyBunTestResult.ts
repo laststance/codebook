@@ -124,12 +124,15 @@ const BUN_ERROR_BETWEEN_TESTS_LINE = /^# Unhandled error between tests$/m
 const COLOR_CODES = /\u001b\[[\d;]*m/g
 /** Refuses bytes that are not UTF-8, the encoding Bun writes its report in. */
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
+/** The refusal of a run that left no report at the path Codebook gave Bun, which {@link BUN_REPORT_REFUSAL}'s `noReportBesideBunfig` begins with too. */
+const BUN_NO_REPORT_SENTENCE =
+  'Bun wrote no test report, so Codebook cannot confirm that the cited test ran.'
 
 /**
  * The sentences {@link verifyBunTestResult} refuses a run with, each worded from what it names.
  *
  * Why it exists: `codebook://help/node-test` quotes every one of them, with placeholders for what a run names, from these same builders, so the help and the run cannot word a refusal apart.
- * Used by {@link verifyBunTestResult} and {@link refuseOtherTestFiles} when they refuse a run, and by {@link nodeTestBunHelp} for the help's `results`.
+ * Used by {@link verifyBunTestResult}, {@link missingReportRefusal} and {@link refuseOtherTestFiles} when they refuse a run, and by {@link nodeTestBunHelp} for the help's `results`.
  *
  * @example
  * ```ts
@@ -139,8 +142,9 @@ const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
  */
 export const BUN_REPORT_REFUSAL = {
   /** Bun ended before it wrote its report, for example when the test file failed to load. */
-  noReport:
-    'Bun wrote no test report, so Codebook cannot confirm that the cited test ran.',
+  noReport: BUN_NO_REPORT_SENTENCE,
+  /** No report at Codebook's path while the run's working folder holds a `bunfig.toml`: a `junit` path that file sets under `[test.reporter]` wins over `--reporter-outfile` (Bun 1.4.5 then writes only that path), so the sentence names that setting as a cause; Codebook never reads the file's settings, only whether the folder holds one. */
+  noReportBesideBunfig: `${BUN_NO_REPORT_SENTENCE} If the working folder's bunfig.toml sets a junit path under [test.reporter], Bun wrote its report to that path instead, which Codebook does not read.`,
   /** The report is larger than the limit read, named in MiB when the limit is a whole number of them, else in bytes. */
   tooLarge: (limitBytes: number) =>
     `Bun's test report is larger than ${limitBytes % BYTES_PER_MIB === 0 ? `${limitBytes / BYTES_PER_MIB} MiB` : `${limitBytes} bytes`}.`,
@@ -183,9 +187,10 @@ export const BUN_REPORT_REFUSAL = {
  * @param input.citedFile - The configuration's `testFile` (repository-relative), as the refusals name it.
  * @param input.testTitles - The cited enclosing `describe` titles followed by the test title.
  * @param input.output - The run's captured stdout and stderr, which hold what its tests printed too; Bun's own lines are read from it only when no report or no executed test can say what ran.
+ * @param input.workingFolderHasBunfig - The plan's fact that the working folder holds a `bunfig.toml` (`BunTestExecutionSummary`'s field of that name); a missing report then names that file's own report path as a cause ({@link missingReportRefusal}). `false` by default.
  * @param input.limitBytes - Largest report read.
  * @returns The cited test's result: `failed` when its test case holds a `<failure>` or an `<error>` (an `afterEach` hook that throws fails the test it follows), otherwise `passed`.
- * @throws A {@link BUN_REPORT_REFUSAL} sentence: when the report is missing (as a pattern that matched no test when the output holds Bun's line for one: {@link BUN_NO_MATCH_LINE}), larger than the limit or unreadable (also a link, a named pipe or a folder at its path, which is refused at once: {@link readBunReportFile}), names another file, shows a failed `beforeAll` or `afterAll` hook ({@link BUN_HOOK_CASE_NAME}), or shows zero (with Bun's line for an error between tests, a describe callback that threw: {@link BUN_ERROR_BETWEEN_TESTS_LINE}), several or a different executed test.
+ * @throws A {@link BUN_REPORT_REFUSAL} sentence: when the report is missing (as a pattern that matched no test when the output holds Bun's line for one: {@link BUN_NO_MATCH_LINE}, and naming the working folder's `bunfig.toml` as a cause when it holds one: {@link missingReportRefusal}), larger than the limit or unreadable (also a link, a named pipe or a folder at its path, which is refused at once: {@link readBunReportFile}), names another file, shows a failed `beforeAll` or `afterAll` hook ({@link BUN_HOOK_CASE_NAME}), or shows zero (with Bun's line for an error between tests, a describe callback that threw: {@link BUN_ERROR_BETWEEN_TESTS_LINE}), several or a different executed test.
  * @example
  * ```ts
  * await verifyBunTestResult({ reportFile: '/tmp/codebook-bun-report-x/bun-report.xml', workingFolder: '/repo/packages/billing', testFile: '/repo/packages/billing/test/invoice.test.ts', citedFile: 'packages/billing/test/invoice.test.ts', testTitles: ['invoice totals', 'adds tax to the subtotal'], output: ' 1 pass\n 1 filtered out\n 0 fail\n' }) // => 'passed'
@@ -198,6 +203,7 @@ export async function verifyBunTestResult(input: {
   citedFile: string
   testTitles: readonly string[]
   output: string
+  workingFolderHasBunfig?: boolean
   limitBytes?: number
 }): Promise<'passed' | 'failed'> {
   const {
@@ -207,16 +213,14 @@ export async function verifyBunTestResult(input: {
     citedFile,
     testTitles,
     output,
+    workingFolderHasBunfig = false,
     limitBytes = BUN_TEST_REPORT_LIMIT_BYTES,
   } = input
   const plainOutput = output.replace(COLOR_CODES, '')
   const read = await readBunReportFile(reportFile, limitBytes)
-  // Only a run Bun left without a report is named from its zero-match line; beside a report, a test that ran may have printed that line itself.
   if (read.kind === 'missing')
     throw new Error(
-      BUN_NO_MATCH_LINE.test(plainOutput)
-        ? BUN_REPORT_REFUSAL.noMatch(citedFile)
-        : BUN_REPORT_REFUSAL.noReport,
+      missingReportRefusal(plainOutput, citedFile, workingFolderHasBunfig),
     )
   if (read.kind === 'too-large')
     throw new Error(BUN_REPORT_REFUSAL.tooLarge(limitBytes))
@@ -249,6 +253,33 @@ export async function verifyBunTestResult(input: {
   )
     throw new Error(BUN_REPORT_REFUSAL.differentTest(listTitlePaths([ran])))
   return ran.failed ? 'failed' : 'passed'
+}
+
+/**
+ * Words the refusal of a run that left no report at the path Codebook gave Bun; called by {@link verifyBunTestResult} when nothing stands there.
+ * Bun's own zero-match line names a title pattern that matched no test; otherwise Bun wrote no report there, and a working folder that holds a `bunfig.toml` is named as a cause, since a `junit` path that file sets under `[test.reporter]` wins over `--reporter-outfile` (Bun 1.4.5 then writes only that path, crf#48).
+ * @param plainOutput - The run's output without color codes.
+ * @param citedFile - The configuration's `testFile` (repository-relative), as the refusals name it.
+ * @param workingFolderHasBunfig - Whether the folder `bun test` ran in holds a `bunfig.toml`, as the plan found it.
+ * @returns
+ * - {@link BUN_REPORT_REFUSAL}'s `noMatch` sentence when the output holds Bun's zero-match line ({@link BUN_NO_MATCH_LINE})
+ * - its `noReportBesideBunfig` sentence beside a `bunfig.toml`
+ * - its `noReport` sentence otherwise
+ * @example
+ * missingReportRefusal(' 1 pass\n 0 fail\n', 'test/invoice.test.ts', true) // => "Bun wrote no test report, so Codebook cannot confirm that the cited test ran. If the working folder's bunfig.toml sets a junit path under [test.reporter], …"
+ * missingReportRefusal(' 0 pass\n 1 fail\n 1 error\n', 'test/invoice.test.ts', false) // => 'Bun wrote no test report, so Codebook cannot confirm that the cited test ran.'
+ */
+function missingReportRefusal(
+  plainOutput: string,
+  citedFile: string,
+  workingFolderHasBunfig: boolean,
+): string {
+  // Only a run Bun left without a report is named from its zero-match line; beside a report, a test that ran may have printed that line itself.
+  if (BUN_NO_MATCH_LINE.test(plainOutput))
+    return BUN_REPORT_REFUSAL.noMatch(citedFile)
+  return workingFolderHasBunfig
+    ? BUN_REPORT_REFUSAL.noReportBesideBunfig
+    : BUN_REPORT_REFUSAL.noReport
 }
 
 /**

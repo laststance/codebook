@@ -6,6 +6,7 @@ import {
   mkdtemp,
   open,
   realpath,
+  stat,
   symlink,
   writeFile,
 } from 'node:fs/promises'
@@ -15,6 +16,7 @@ import { test } from 'node:test'
 import { promisify } from 'node:util'
 
 import { nodeTestBunHelp } from '../nodeTestBunHelp'
+import { planBunTestExecution } from '../utils/planBunTestExecution'
 import { verifyBunTestResult } from '../utils/verifyBunTestResult'
 
 import { answeredAtOnce } from './utils/answeredAtOnce'
@@ -871,6 +873,149 @@ Ran 1 test across 1 file. [15.00ms]
     await removeTestFolder(directory)
   }
 })
+
+// Value: protects=a run that left no report at Codebook's path while its working folder holds a bunfig.toml names that file's own JUnit path (a junit setting under [test.reporter]) as a cause, since Bun 1.4.5 then writes its report only there, while a run whose folder holds none keeps the bare no-report sentence; fails_when=such a run ends with the bare "Bun wrote no test report" sentence, which names no cause the learner can act on, or a run without a bunfig.toml gets the bunfig sentence; why_new=crf#48 (Cycle 0156 /gstack-ship final-range CodeRabbit CLI pass): the report check never knew the plan's bunfig fact; seam=none; no_claim=that Bun leaves Codebook's path empty then (the real-Bun test below), and what the bunfig.toml holds (Codebook does not read it)
+test('a run without a report beside a bunfig.toml names that file’s own report path as a cause', async () => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-bun-report-test-'))
+  const passingRunWithoutReport = {
+    reportFile: join(directory, 'bun-report.xml'),
+    workingFolder,
+    testFile,
+    citedFile,
+    testTitles: ['invoice totals', 'adds tax to the subtotal'],
+    output: `bun test v1.4.5 (a7733435c)
+
+ 1 pass
+ 0 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [3.00ms]
+`,
+  }
+  try {
+    // Act
+    const besideBunfig = await verifyBunTestResult({
+      ...passingRunWithoutReport,
+      workingFolderHasBunfig: true,
+    }).then(
+      () => 'confirmed',
+      (error: unknown) => (error instanceof Error ? error.message : ''),
+    )
+    const withoutBunfig = await verifyBunTestResult({
+      ...passingRunWithoutReport,
+      workingFolderHasBunfig: false,
+    }).then(
+      () => 'confirmed',
+      (error: unknown) => (error instanceof Error ? error.message : ''),
+    )
+
+    // Assert
+    assert.equal(
+      besideBunfig,
+      "Bun wrote no test report, so Codebook cannot confirm that the cited test ran. If the working folder's bunfig.toml sets a junit path under [test.reporter], Bun wrote its report to that path instead, which Codebook does not read.",
+    )
+    assert.equal(
+      withoutBunfig,
+      'Bun wrote no test report, so Codebook cannot confirm that the cited test ran.',
+    )
+  } finally {
+    await removeTestFolder(directory)
+  }
+})
+
+/** How long the real Bun case may take before the test fails, a slow runner's cold Bun start included. */
+const REAL_BUN_CASE_TIMEOUT_MS = 60_000
+
+// Value: protects=crf#48's premise on the real Bun: a package whose bunfig.toml names its own JUnit path under [test.reporter] gets its report only at that path, never at the --reporter-outfile Codebook gives, so a passing test's run is refused, and the refusal names that setting from the plan's own bunfig fact; fails_when=Bun writes Codebook's path after all (the sentence would then name a cause that cannot happen), or the check refuses such a run with the bare no-report sentence, which names no cause; why_new=crf#48 (Cycle 0156 /gstack-ship final-range CodeRabbit CLI pass, the driving agent's Bun 1.4.5 check): no test ran Bun beside a bunfig.toml that sets a reporter path; seam=none; no_claim=Bun releases other than the one the lookup finds (.bun-version pins 1.4.5), a reporter path in a global bunfig.toml (the plan reads only the working folder's), and Codebook's own launch with its test bootstrap (bunTestBootstrap's real-Bun tests)
+test(
+  'a passing Bun test whose bunfig.toml names its own JUnit path leaves no report at Codebook’s path, and the refusal names that setting',
+  { timeout: REAL_BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const folder = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-bun-report-bunfig-')),
+    )
+    t.after(() => removeTestFolder(folder))
+    await mkdir(join(folder, 'test'))
+    await writeFile(
+      join(folder, 'package.json'),
+      '{ "name": "bun-report-path-fixture", "private": true }\n',
+    )
+    await writeFile(
+      join(folder, 'bunfig.toml'),
+      '[test.reporter]\njunit = "learner-report.xml"\n',
+    )
+    await writeFile(
+      join(folder, 'test', 'invoice.test.ts'),
+      [
+        "import { describe, expect, test } from 'bun:test'",
+        '',
+        "describe('invoice totals', () => {",
+        "  test('adds tax to the subtotal', () => {",
+        '    expect(100 + 10).toBe(110)',
+        '  })',
+        '})',
+        '',
+      ].join('\n'),
+    )
+    const reportDirectory = await mkdtemp(
+      join(tmpdir(), 'codebook-bun-report-test-'),
+    )
+    t.after(() => removeTestFolder(reportDirectory))
+    const reportFile = join(reportDirectory, 'bun-report.xml')
+    const plan = await planBunTestExecution({
+      root: folder,
+      testFile: join(folder, 'test', 'invoice.test.ts'),
+    })
+
+    // Act
+    const ran = await promisify(execFile)(
+      plan.bun.executable,
+      [
+        'test',
+        '--no-install',
+        '--reporter=junit',
+        `--reporter-outfile=${reportFile}`,
+        '--test-name-pattern=^invoice totals adds tax to the subtotal$',
+        plan.testPath,
+      ],
+      { cwd: plan.workingFolder },
+    )
+    const refusal = await verifyBunTestResult({
+      reportFile,
+      workingFolder: plan.workingFolder,
+      testFile: join(folder, 'test', 'invoice.test.ts'),
+      citedFile: 'test/invoice.test.ts',
+      testTitles: ['invoice totals', 'adds tax to the subtotal'],
+      output: `${ran.stdout}${ran.stderr}`,
+      workingFolderHasBunfig: plan.summary.workingFolderHasBunfig,
+    }).then(
+      () => 'confirmed',
+      (error: unknown) => (error instanceof Error ? error.message : ''),
+    )
+    const wroteLearnerReport = await stat(
+      join(folder, 'learner-report.xml'),
+    ).then(
+      (status) => status.isFile(),
+      () => false,
+    )
+    const wroteCodebookReport = await stat(reportFile).then(
+      () => true,
+      () => false,
+    )
+
+    // Assert
+    assert.deepEqual(
+      { wroteLearnerReport, wroteCodebookReport },
+      { wroteLearnerReport: true, wroteCodebookReport: false },
+      `${ran.stdout}${ran.stderr}`,
+    )
+    assert.equal(
+      refusal,
+      "Bun wrote no test report, so Codebook cannot confirm that the cited test ran. If the working folder's bunfig.toml sets a junit path under [test.reporter], Bun wrote its report to that path instead, which Codebook does not read.",
+    )
+  },
+)
 
 // protects=a report larger than the limit fails the run before any of it is read; fails_when=a report over the limit is read and confirms the test; no_claim=the memory a read within the limit takes
 test('a report larger than the limit fails the run unread', async () => {
@@ -2194,7 +2339,7 @@ test('a refusal for tests that share a long describe title lists their title pat
   }
 })
 
-// Value: protects=every sentence Bun's report gives a run is worded as codebook://help/node-test quotes it, once the help's placeholders name what the run names (the cited file, the count, the title paths, the other file), so an agent meets the refusal the help taught it; fails_when=a refusal the run throws is worded otherwise than the help quotes it, or the help quotes a refusal the run no longer throws; why_new=its runs' suites now count what their test cases show, as Bun's own reports do (both matched test cases in tests, the skipped test case in skipped, the failed hook's case in failures), since the reader refuses a report whose tests, failures or skipped count disagrees with its test cases; seam=none; no_claim=when each refusal applies (the tests above) or that the README quotes the help (bunTestDocs)
+// Value: protects=every sentence Bun's report gives a run is worded as codebook://help/node-test quotes it, once the help's placeholders name what the run names (the cited file, the count, the title paths, the other file), so an agent meets the refusal the help taught it; fails_when=a refusal the run throws is worded otherwise than the help quotes it, or the help quotes a refusal the run no longer throws; why_new=its runs' suites now count what their test cases show, as Bun's own reports do (both matched test cases in tests, the skipped test case in skipped, the failed hook's case in failures), since the reader refuses a report whose tests, failures or skipped count disagrees with its test cases; why_changed=crf#48 (Cycle 0156 /gstack-ship final-range CodeRabbit CLI pass): the help quotes the no-report sentence of a run whose working folder holds a bunfig.toml too, so such a run joins the runs, second as the help quotes it; seam=none; no_claim=when each refusal applies (the tests above) or that the README quotes the help (bunTestDocs)
 test("every refusal of Bun's report reads as the node-test help quotes it", async () => {
   // Arrange
   const [reportResults = ''] = nodeTestBunHelp().results
@@ -2233,12 +2378,20 @@ test("every refusal of Bun's report reads as the node-test help quotes it", asyn
     report: string | undefined
     testTitles: string[]
     output: string
+    workingFolderHasBunfig?: true
   }[] = [
     {
       name: 'no report',
       report: undefined,
       testTitles: ['formats an empty invoice'],
       output: ' 0 pass\n 1 fail\n 1 error\n',
+    },
+    {
+      name: 'no report beside a bunfig.toml',
+      report: undefined,
+      testTitles: ['formats an empty invoice'],
+      output: ' 1 pass\n 0 fail\n',
+      workingFolderHasBunfig: true,
     },
     {
       name: 'the test case skipped',
@@ -2322,6 +2475,7 @@ test("every refusal of Bun's report reads as the node-test help quotes it", asyn
           citedFile,
           testTitles: run.testTitles,
           output: run.output,
+          workingFolderHasBunfig: run.workingFolderHasBunfig === true,
         }).then(
           () => `${run.name}: confirmed`,
           (error: unknown) =>
@@ -2331,7 +2485,7 @@ test("every refusal of Bun's report reads as the node-test help quotes it", asyn
     }
 
     // Assert
-    assert.equal(quotedRefusals.length, 9)
+    assert.equal(quotedRefusals.length, 10)
     assert.deepEqual(refusals, quotedRefusals)
   } finally {
     await removeTestFolder(directory)

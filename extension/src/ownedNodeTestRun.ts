@@ -2165,6 +2165,7 @@ export class OwnedNodeTestRun {
           citedFile: this.configuration.testFile,
           testTitles: launch.testTitles,
           output,
+          workingFolderHasBunfig: launch.execution.workingFolderHasBunfig,
         })
         const ranAgain = await this.bunTestRanAgainRefusal(launch)
         // Bun's report shows exactly the cited test and every stop paused in its last attempt, so a second test Bun entered was the cited test again (its retry or repeats) before the stops: that withdrawal ends, while an unread window's stays, since no report shows where a pause came from.
