@@ -35,7 +35,7 @@ type BunTestPlanInput = {
   testFile: string
   /** Finds the learner's Bun; the real lookup of a test start unless a test replaces it. */
   resolveBun?: () => Promise<ResolvedBunRuntime>
-  /** The start's cancellation: a Stop ends the read of the working folder's `bunfig.toml` at once, and the plan then rejects with its reason, before Bun is looked for. */
+  /** The start's cancellation: a Stop ends the walk's looks for the working folder and the read of its `bunfig.toml` at once, also a look or read the file system still holds, and the plan then rejects with its reason, before Bun is looked for. */
   signal?: AbortSignal
 }
 
@@ -45,7 +45,7 @@ type BunTestPlanInput = {
  * Called by the study environment's check before the run's history begins, so a missing Bun is refused before the history; `prepareBunTestLaunch` compares the working folder, its `bunfig.toml`, the test's path from it and the Bun again right before the launch.
  * @param input - The repository's real root, the cited test's real path, the Bun lookup and the start's cancellation.
  * @returns The working folder, the test's path from it, the content identity of the folder's `bunfig.toml` when it holds one, the Bun and the manifest's facts.
- * @throws `PREREQUISITE_MISSING` naming Bun when no usable Bun is found; the cancellation's reason when the start was stopped while the working folder's `bunfig.toml` was read.
+ * @throws `PREREQUISITE_MISSING` naming Bun when no usable Bun is found; the cancellation's reason when the start was stopped while the walk looked for the working folder or read its `bunfig.toml`, and then no Bun is looked for.
  * @example
  * await planBunTestExecution({ root: '/repo', testFile: '/repo/packages/app/test/slug.test.ts' })
  * // => { runner: 'bun-test', workingFolder: '/repo/packages/app', testPath: './test/slug.test.ts', bun: { executable: '/Users/learner/.bun/bin/bun', version: '1.4.5' }, summary: { runner: 'bun-test', workingFolder: 'packages/app', workingFolderHasBunfig: false, bunVersion: '1.4.5' } }
@@ -59,6 +59,7 @@ export async function planBunTestExecution(
     input.testFile,
     input.signal,
   )
+  // The walk's every look ends with the cancellation's check, its last look included, so a Stop during the walk starts no Bun lookup.
   const bun = await (input.resolveBun ?? requireBunTestRuntime)()
   return {
     runner: 'bun-test',

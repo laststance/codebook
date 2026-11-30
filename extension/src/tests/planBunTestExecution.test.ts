@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, truncate, writeFile } from 'node:fs/promises'
+import fsPromises, {
+  mkdir,
+  mkdtemp,
+  realpath,
+  truncate,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { planBunTestExecution } from '../utils/planBunTestExecution'
 
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -126,12 +133,67 @@ test('a working folder whose bunfig.toml is a sparse file of 32 GiB is planned a
   assert.equal(plan.summary.workingFolderHasBunfig, true)
 })
 
-// Value: protects=p3/outside-voice#3: a start stopped while its plan reads the working folder's bunfig.toml ends with the Stop at once: the plan rejects with the Stop's reason and looks for no Bun, so the Stop waits neither for the read nor for a Bun lookup after it; fails_when=the plan ignores the start's cancellation, reads the bunfig.toml to its end and then asks Bun before the start can end; why_new=Cycle 0156 /gstack-ship pass 3 (outside voice): the plan took no cancellation, and no plan test stopped a start; seam=none; no_claim=a read the file system holds past the Stop (the wait for it ends; the read of at most 1 MiB ends on its own), or the refusal the start then ends with (environmentBunTestStart tests)
-test('a plan stopped while it reads the working folder’s bunfig.toml ends with the stop and looks for no Bun', async (t) => {
+// Value: protects=p3/outside-voice#3: a start stopped while its plan reads the working folder's bunfig.toml ends with the Stop at once, while the read is still held: the plan rejects with the Stop's reason and looks for no Bun, so the Stop waits neither for the read nor for a Bun lookup after it; fails_when=the plan ignores the start's cancellation, or reads the bunfig.toml to its end before it looks at the cancellation, and so asks Bun or rejects only once the read ends; why_new=Cycle 0156 /gstack-ship pass 3 (outside voice): the plan took no cancellation, and no plan test stopped a start; final-range CodeRabbit pass (crf#27): this test stopped the start during the walk's first look, before the read began, so a plan that waits for a read in progress passed it too; the read is now held until the test ends; seam=node:fs/promises realpath, held by the test for the bunfig.toml's identity read; no_claim=a read the file system holds past the Stop (the wait for it ends; the held read itself ends only when the test releases it), or the refusal the start then ends with (environmentBunTestStart tests)
+test('a plan stopped while it reads the working folder’s bunfig.toml ends with the stop before the read ends and looks for no Bun', async (t) => {
   // Arrange
   const root = await repositoryWith(t, {
     'packages/app/package.json': '{ "name": "app", "private": true }\n',
     'packages/app/bunfig.toml': '[test]\n',
+    'packages/app/test/slug.test.ts': "import { test } from 'bun:test'\n",
+  })
+  // The file system holds the read of the bunfig.toml's identity, which begins by resolving the file's links, until the test ends.
+  const heldRead = join(root, 'packages/app/bunfig.toml')
+  const realRealpath = fsPromises.realpath
+  let readStarted = false
+  let releaseRead = (): void => {}
+  const readReleased = new Promise<void>((resolve) => {
+    releaseRead = resolve
+  })
+  t.after(() => releaseRead())
+  t.mock.method(fsPromises, 'realpath', async (path: string) => {
+    if (path === heldRead) {
+      readStarted = true
+      await readReleased
+    }
+    return realRealpath(path)
+  })
+  const stopping = new AbortController()
+  const lookups: string[] = []
+  const planning = planBunTestExecution({
+    root,
+    testFile: join(root, 'packages/app/test/slug.test.ts'),
+    resolveBun: async () => {
+      lookups.push('bun')
+      return LEARNER_BUN
+    },
+    signal: stopping.signal,
+  })
+  await waitUntil(
+    () => readStarted,
+    'the held read of the bunfig.toml’s identity',
+    2_000,
+  )
+
+  // Act
+  stopping.abort(new Error('The learner stopped the start.'))
+  const outcome = await within(
+    planning.then(
+      () => 'planned',
+      (error: unknown) => (error instanceof Error ? error.message : error),
+    ),
+    2_000,
+  )
+
+  // Assert
+  assert.equal(outcome, 'The learner stopped the start.')
+  assert.deepEqual(lookups, [])
+})
+
+// Value: protects=crf#47: a start stopped while its plan walks up to the working folder of a package whose folder holds no bunfig.toml ends with the Stop: the plan rejects with the Stop's reason and looks for no Bun, so no Bun process starts after the Stop and the Stop does not wait for one; fails_when=the plan looks at the start's cancellation only while it reads a bunfig.toml, so a walk that finds none returns as if no Stop came and the plan asks Bun; why_new=Cycle 0156 final-range CodeRabbit pass (crf#47): the plan's only stop test planned a working folder that holds a bunfig.toml, whose read alone looked at the cancellation; seam=none; no_claim=a look the file system holds past the Stop (the next test), or the refusal the start then ends with (environmentBunTestStart tests)
+test('a plan stopped during its walk to a working folder without a bunfig.toml ends with the stop and looks for no Bun', async (t) => {
+  // Arrange
+  const root = await repositoryWith(t, {
+    'packages/app/package.json': '{ "name": "app", "private": true }\n',
     'packages/app/test/slug.test.ts': "import { test } from 'bun:test'\n",
   })
   const stopping = new AbortController()
@@ -148,10 +210,66 @@ test('a plan stopped while it reads the working folder’s bunfig.toml ends with
 
   // Act
   const planning = planBunTestExecution(input)
+  // The learner stops the start while the walk looks for a package.json in the test's own folder.
   stopping.abort(new Error('The learner stopped the start.'))
   const outcome = await planning.then(
     () => 'planned',
     (error: unknown) => (error instanceof Error ? error.message : error),
+  )
+
+  // Assert
+  assert.equal(outcome, 'The learner stopped the start.')
+  assert.deepEqual(lookups, [])
+})
+
+// Value: protects=crf#38: a start stopped while the file system holds a look of its plan's walk (the package.json a stalled mount does not answer for) ends with the Stop at once, while the look is still held: the plan rejects with the Stop's reason and looks for no Bun, so the start's slot is not kept taken past the Stop; fails_when=the walk's looks at package.json and bunfig.toml wait for the file system without the start's cancellation, so the plan, and the Stop that waits for the start, last as long as the file system holds a look; why_new=Cycle 0156 final-range CodeRabbit pass (crf#38): pass 3 put only the bunfig.toml's identity read under the cancellation, and no test held a look of the walk; seam=node:fs/promises stat, held by the test for the walk's first look; no_claim=a real stalled mount, or each look of the walk apart (they all go through the one look this test holds)
+test('a plan stopped while the file system holds its walk’s look at a package.json ends with the stop at once and looks for no Bun', async (t) => {
+  // Arrange
+  const root = await repositoryWith(t, {
+    'packages/app/package.json': '{ "name": "app", "private": true }\n',
+    'packages/app/test/slug.test.ts': "import { test } from 'bun:test'\n",
+  })
+  // The file system holds the walk's first look, at a package.json in the test's own folder, until the test ends.
+  const heldLook = join(root, 'packages/app/test/package.json')
+  const realStat = fsPromises.stat
+  let lookStarted = false
+  let releaseLook = (): void => {}
+  const lookReleased = new Promise<void>((resolve) => {
+    releaseLook = resolve
+  })
+  t.after(() => releaseLook())
+  t.mock.method(fsPromises, 'stat', async (path: string) => {
+    if (path === heldLook) {
+      lookStarted = true
+      await lookReleased
+    }
+    return realStat(path)
+  })
+  const stopping = new AbortController()
+  const lookups: string[] = []
+  const planning = planBunTestExecution({
+    root,
+    testFile: join(root, 'packages/app/test/slug.test.ts'),
+    resolveBun: async () => {
+      lookups.push('bun')
+      return LEARNER_BUN
+    },
+    signal: stopping.signal,
+  })
+  await waitUntil(
+    () => lookStarted,
+    'the walk’s held look at the package.json',
+    2_000,
+  )
+
+  // Act
+  stopping.abort(new Error('The learner stopped the start.'))
+  const outcome = await within(
+    planning.then(
+      () => 'planned',
+      (error: unknown) => (error instanceof Error ? error.message : error),
+    ),
+    2_000,
   )
 
   // Assert

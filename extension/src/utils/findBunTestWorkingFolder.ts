@@ -15,13 +15,21 @@ type BunTestWorkingFolder = {
 }
 
 /**
- * Tells whether a path names a file, following a link as Bun does when it reads the file.
+ * Tells whether a path names a file, following a link as Bun does when it reads the file; the wait for the look ends the moment the preparation's signal fires.
+ *
+ * Why the signal: the walk's looks run before the run's history and again right before Bun starts, and a Stop waits for that work; a look the file system holds (a stalled network mount) would keep the run's slot taken past the Stop, and a walk that ignored a Stop would go on to the Bun lookup (Cycle 0156 /gstack-ship final-range pass).
+ * Called by {@link findBunTestWorkingFolder} for each folder's `package.json` and for the working folder's `bunfig.toml`.
  * @param path - The path to look at.
+ * @param signal - The preparation's cancellation.
  * @returns `true` for a regular file or a link to one; `false` for a folder, a broken link and a path that cannot be read.
- * @example await isFileAt('/repo/packages/app/package.json') // => true
+ * @throws The signal's reason once it fired, also when the look had finished in the same tick.
+ * @example await isFileAt('/repo/packages/app/package.json', signal) // => true
  */
-async function isFileAt(path: string): Promise<boolean> {
-  const entry = await stat(path).catch(() => undefined)
+async function isFileAt(path: string, signal: AbortSignal): Promise<boolean> {
+  const entry = await runUnderAbortSignal(
+    () => stat(path).catch(() => undefined),
+    signal,
+  )
   return entry?.isFile() === true
 }
 
@@ -62,9 +70,9 @@ async function bunfigIdentityAt(
  * Called by {@link planBunTestExecution} before the run's history begins, and by {@link verifyBunTestWorkingFolder} to check that the walk still stops there and that folder's `bunfig.toml` is still absent, or present with the same bytes: among the launch's checks ({@link prepareBunTestLaunch}) and once more right before the run starts Bun.
  * @param root - The opened repository's real root.
  * @param testFile - The cited test's real path inside the root, as `checkNodeTestFiles` returns it.
- * @param signal - The preparation's cancellation, which ends the read of the folder's `bunfig.toml` ({@link bunfigIdentityAt}); none by default.
+ * @param signal - The preparation's cancellation, which ends the walk's looks at each folder's `package.json` and at the working folder's `bunfig.toml` ({@link isFileAt}), and the read of that `bunfig.toml` ({@link bunfigIdentityAt}); none by default.
  * @returns The working folder, whether it holds a `bunfig.toml` file and, when it does, that file's content identity ({@link bunfigIdentityAt}).
- * @throws An error when the walk reaches the file system's root without meeting the repository's root; the signal's reason when it fired while the `bunfig.toml` was read.
+ * @throws An error when the walk reaches the file system's root without meeting the repository's root; the signal's reason when it fired during the walk, a look or the `bunfig.toml`'s read the file system still holds included.
  * @example
  * await findBunTestWorkingFolder('/repo', '/repo/packages/app/test/slug.test.ts') // => { folder: '/repo/packages/app', hasBunfig: false }
  * await findBunTestWorkingFolder('/repo', '/repo/test/core/redirect.test.ts', signal) // => { folder: '/repo', hasBunfig: true, bunfigIdentity: '6755…8ad5' } when only the root holds package.json and bunfig.toml
@@ -75,8 +83,11 @@ export async function findBunTestWorkingFolder(
   signal: AbortSignal = new AbortController().signal,
 ): Promise<BunTestWorkingFolder> {
   let folder = dirname(testFile)
-  // The opened root ends the walk, with or without a package.json of its own.
-  while (folder !== root && !(await isFileAt(join(folder, 'package.json')))) {
+  // The opened root ends the walk, with or without a package.json of its own; a Stop ends it at the look in progress.
+  while (
+    folder !== root &&
+    !(await isFileAt(join(folder, 'package.json'), signal))
+  ) {
     const parent = dirname(folder)
     // Defensive: the cited test lies inside the real root, so the walk meets the root before the file system's.
     if (parent === folder)
@@ -87,7 +98,7 @@ export async function findBunTestWorkingFolder(
   }
   const bunfig = join(folder, 'bunfig.toml')
   // Bun reads no bunfig.toml that is not a file, so only a file's bytes are identified.
-  if (!(await isFileAt(bunfig))) return { folder, hasBunfig: false }
+  if (!(await isFileAt(bunfig, signal))) return { folder, hasBunfig: false }
   return {
     folder,
     hasBunfig: true,
