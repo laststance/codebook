@@ -2609,7 +2609,7 @@ test('a test file saved with other content while the learner’s pause holds a B
   assert.equal(harness.calls.includes('close'), true)
 })
 
-// Value: protects=the bunfig.toml Bun reads when it starts is the one the plan saw: a working folder's bunfig.toml the learner saves with another test preload after the launch's checks (here while the output terminal opens, after the second Bun lookup) refuses the run as a changed plan naming that bunfig.toml before Bun starts, so no test runs under a setup the plan did not approve; fails_when=the last look at the bunfig.toml comes before the second Bun lookup and the output terminal's wait, so Bun starts with the edited preload while the run keeps the planned bunfig.toml's facts; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice, Codex P2): the bunfig.toml tests change it before the launch's checks, and after them only the test file was compared again; seam=none; no_claim=a bunfig.toml saved once Bun started (Bun has read it by then), or a file the bunfig.toml preloads (only its own bytes are compared)
+// Value: protects=the bunfig.toml Bun reads when it starts is the one the plan saw: a working folder's bunfig.toml the learner saves with another test preload after the launch's checks (here while the output terminal opens, after the second Bun lookup) refuses the run as a changed plan naming that bunfig.toml before Bun starts, so no test runs under a setup the plan did not approve; fails_when=the last look at the bunfig.toml comes before the second Bun lookup and the output terminal's wait, so Bun starts with the edited preload while the run keeps the planned bunfig.toml's facts, or Bun starts before that look refuses the run, also when the run keeps no handle of the started process; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice, Codex P2): the bunfig.toml tests change it before the launch's checks, and after them only the test file was compared again; the final-range pass (crf#25) added the launcher's starts, since a Bun started without the run keeping its handle leaves the run's calls and attaches empty; seam=none; no_claim=a bunfig.toml saved once Bun started (Bun has read it by then), or a file the bunfig.toml preloads (only its own bytes are compared)
 test('a bunfig.toml saved with another preload while a Bun run’s output terminal opens refuses the run as a changed plan before Bun starts', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
@@ -2635,11 +2635,12 @@ test('a bunfig.toml saved with another preload while a Bun run’s output termin
     },
   )
   // Bun never started: no test process to close, no debugger to attach, no stop to arm.
+  assert.deepEqual(harness.startedPrograms, [])
   assert.deepEqual(harness.calls, [])
   assert.equal(harness.attachConfigurations.length, 0)
 })
 
-// Value: protects=the folder Bun starts in is the package folder the plan found: a package.json the learner adds beside the test file after the launch's checks (here while the output terminal opens, after the second Bun lookup) refuses the run as a changed plan naming the new nearest package.json before Bun starts; fails_when=the last walk to the nearest package.json comes before the second Bun lookup and the output terminal's wait, so Bun starts in the planned folder although the test's package now begins closer to it; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice, Codex P2): the moved-package.json test changes the repository before the launch's checks, never after them; seam=none; no_claim=a package.json added once Bun started (Bun reads its folder at its start)
+// Value: protects=the folder Bun starts in is the package folder the plan found: a package.json the learner adds beside the test file after the launch's checks (here while the output terminal opens, after the second Bun lookup) refuses the run as a changed plan naming the new nearest package.json before Bun starts; fails_when=the last walk to the nearest package.json comes before the second Bun lookup and the output terminal's wait, so Bun starts in the planned folder although the test's package now begins closer to it, or Bun starts before that walk refuses the run, also when the run keeps no handle of the started process; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice, Codex P2): the moved-package.json test changes the repository before the launch's checks, never after them; the final-range pass (crf#25) added the launcher's starts, since a Bun started without the run keeping its handle leaves the run's calls and attaches empty; seam=none; no_claim=a package.json added once Bun started (Bun reads its folder at its start)
 test('a package.json added beside a Bun test while its output terminal opens refuses the run as a changed plan before Bun starts', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
@@ -2664,6 +2665,7 @@ test('a package.json added beside a Bun test while its output terminal opens ref
     },
   )
   // Bun never started: no test process to close, no debugger to attach, no stop to arm.
+  assert.deepEqual(harness.startedPrograms, [])
   assert.deepEqual(harness.calls, [])
   assert.equal(harness.attachConfigurations.length, 0)
 })
