@@ -7,6 +7,7 @@ import type { NodeServerDebuggerInput } from '../../nodeServerDebugger'
 import { awaitResponse } from '../../runtimeSupport/utils/awaitResponse'
 import type * as DebuggerModule from '../../vscodeNodeServerDebugger'
 
+import { bindingWithStandIns } from './bindingWithStandIns'
 import { loadModule } from './loadModule'
 import { sourceBreakpointRequest } from './sourceBreakpointRequest'
 
@@ -81,6 +82,8 @@ export async function editorHarness(
     }
     /** Answers the adapter's `evaluate` (the request-context read on a paused frame) with this body, or throws as a refusing adapter does; absent, the adapter answers an empty body, which carries no result. */
     evaluateAnswer?: (arguments_: unknown) => unknown
+    /** Runs the real {@link bindOwnedNodeTestDebugSession} in place of the binding stand-in, with the bound of one attempt's wait for a proxy answer shortened to `boundMs`, while the target answers each `requestCDPProxy` `answerDelayMs` after it was asked, as a busy js-debug does; each answer names its request's number in its path (`/proxy-1` first). The CDP connection and the inspector's identity read stay stand-ins, and the address of each connection is kept in `proxyConnections`. */
+    lateProxyAnswers?: { boundMs: number; answerDelayMs: number }
   } = {},
 ) {
   const calls: string[] = []
@@ -98,6 +101,8 @@ export async function editorHarness(
   const rootRequests: string[] = []
   // The id of the session each `stopDebugging` request names, in order.
   const stoppedSessionIds: string[] = []
+  // With late proxy answers: how many `requestCDPProxy` the target received.
+  let proxyRequests = 0
   // When the target child session was announced to the debugger's tracker factory.
   let childStartedAt: number | undefined
   // The timer of a delayed target start, and whether the run was stopped: a target never starts on a stopped run.
@@ -175,6 +180,16 @@ export async function editorHarness(
       queueMicrotask(() => adapter.stop(first.reason, first.ids, first.frame))
     }
   }
+  /** The target's answer to a `requestCDPProxy`: an empty body at once for the binding stand-in, which reads none; with late proxy answers, a proxy named after the request's number, given once the answer's delay passed. */
+  const proxyAnswer = async (): Promise<unknown> => {
+    const late = options.lateProxyAnswers
+    if (!late) return {}
+    const path = `/proxy-${++proxyRequests}`
+    await new Promise((resolveAnswer) =>
+      setTimeout(resolveAnswer, late.answerDelayMs),
+    )
+    return { host: '127.0.0.1', port: 9229, path }
+  }
   // js-debug's root of an attach owns no target and never answers `requestCDPProxy`: its request stays open for good.
   const rootSession = {
     id: 'node-server-root-session',
@@ -208,7 +223,7 @@ export async function editorHarness(
       arguments_?: unknown,
     ): Promise<unknown> {
       // The target answers the binding's `requestCDPProxy` probe; it is no part of the DAP traffic the tests count.
-      if (command === 'requestCDPProxy') return {}
+      if (command === 'requestCDPProxy') return proxyAnswer()
       // The editor passes Codebook's own requests through the same tracker as the learner's.
       const sequence = ++requestSequence
       tracker?.onWillReceiveMessage?.({
@@ -411,6 +426,10 @@ export async function editorHarness(
   }>(resolve(__dirname, '../../ownedRepositoryBreakpoint.js'), {
     vscode: editor,
   })
+  // With late proxy answers, the real binding and its stand-ins, which keep the address of each connection it opens.
+  const realBinding = options.lateProxyAnswers
+    ? await bindingWithStandIns(options.lateProxyAnswers.boundMs)
+    : undefined
   const module = await loadModule<typeof DebuggerModule>(
     resolve(__dirname, '../../vscodeNodeServerDebugger.js'),
     {
@@ -429,7 +448,8 @@ export async function editorHarness(
               ) => awaitResponse(response, description, signal, timeoutMs),
             },
           }),
-      './utils/bindOwnedNodeTestDebugSession': {
+      // With late proxy answers the real binding asks the target; otherwise a stand-in adopts the first session that answers.
+      './utils/bindOwnedNodeTestDebugSession': realBinding ?? {
         bindOwnedNodeTestDebugSession: async (
           bound: vscode.DebugSession,
           _runId: string,
@@ -635,6 +655,8 @@ export async function editorHarness(
     boundSessionIds,
     rootRequests,
     stoppedSessionIds,
+    /** With late proxy answers, the address of each connection the real binding opened, in order; empty otherwise. */
+    proxyConnections: realBinding?.connections ?? [],
     rootSession,
     /** When the target child session started, in wall-clock milliseconds; absent before it did. */
     childStartedAt: (): number | undefined => childStartedAt,

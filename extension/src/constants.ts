@@ -2254,7 +2254,7 @@ export const PRINTABLE_VITEST_VERSION =
   /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:[-+][0-9A-Za-z.-]{1,64})?$/
 /** Wait for the owned test process to report its exit after its debugger session ended early. */
 export const NODE_TEST_EXIT_GRACE_MS = 2_000
-/** How long one `requestCDPProxy` of an owned process's binding waits for js-debug's answer, which takes milliseconds. js-debug leaves a request unanswered that reaches a session before its target is attached, as a poll of the binding can, so the binding asks again soon instead of after {@link ACTIVE_TIMEOUT_MS}. Read by {@link bindOwnedNodeTestDebugSession}. */
+/** How long one attempt of an owned process's binding waits for an answer to the session's `requestCDPProxy` before its caller's wait asks again; js-debug answers in milliseconds. js-debug leaves a request unanswered that reaches a session before its target is attached, as a poll of the binding can, so the binding asks again soon instead of after {@link ACTIVE_TIMEOUT_MS}. The bound ends the attempt, not the request: a request whose bound passed stays eligible, so a busy js-debug's late answer still binds the session at a later attempt, within the caller's attach budget ({@link NODE_TEST_ATTACH_TIMEOUT_MS}). Read by {@link bindOwnedNodeTestDebugSession}. */
 export const DEBUG_PROXY_ANSWER_TIMEOUT_MS = 2_000
 /** Wait of a look at whether the owned test process exited while its debugger attaches: none, an exit already observed answers at once. */
 export const NODE_TEST_EXIT_PROBE_MS = 0
