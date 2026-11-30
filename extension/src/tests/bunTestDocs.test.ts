@@ -135,6 +135,19 @@ test('the README says an unread test window attributes a Bun run’s stops to no
   assert.deepEqual(missing, [])
 })
 
+// Value: protects=crf#32 in the README: the chat's refused save of a step that cites a Bun stop attributed to no test names the stop as one Codebook could not attribute to the cited test, beside the report's sentence, as codebook_explain_node_history words it; fails_when=the README keeps describing the refusal as naming only the stop and the report, so a learner reading an unread window's refusal looks for a report problem; why_new=the refusal now says Codebook could not attribute the stop to the cited test, since a run's withdrawal also stands beside a report that confirmed the cited test; seam=none; no_claim=the refusal's own sentence (nodeTestBunReportRefusal tests)
+test('the README says a refused Bun stop citation names the stop as one Codebook could not attribute to the cited test', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const section = bunTestSectionOf(readme)
+  const hasRefusalClause = section.includes(
+    "(`codebook_explain_node_history` refuses it as `INVALID_REFERENCE`, naming the stop, which Codebook could not attribute to the cited test, and the report's sentence, also when the chat sent the save while the run recorded",
+  )
+  // Assert
+  assert.equal(hasRefusalClause, true)
+})
+
 // Value: protects=the README's API paragraph names API 1.47 as the current API and says what it adds; fails_when=the API sentence still names the previous API as current or omits the bun-test adapter; no_claim=the value of API_VERSION (the API pins test it)
 test('the README names API 1.47 and its bun-test adapter as the newest additive change', async () => {
   // Arrange

@@ -332,7 +332,7 @@ function materialCiting(
   }
 }
 
-// protects=F3 and F12 for a Bun run that exits 1 after Bun's report shows two matched tests: the run's error names Bun's report (never Vitest's), the sealed history's reason and the reopened replay's capture line name the report's sentence whole, the seal attributes the run's stops to no test, nodeTest.captureMissing names the report's sentence and nodeTest.learningMissing asks no step for the stop, and codebook_explain_node_history refuses a step that cites it; fails_when=the error says "Vitest's test report" for a Bun run, the replay's capture line loses the report, the seal holds no mark, captureMissing is empty (the chat could then claim saved learning), the stop is asked for, or the stop step is saved as the cited test's observation; no_claim=the real run's report reading (ownedNodeTestRunBun tests) and the Study pane's drawing of the line
+// Value: protects=F3 and F12 for a Bun run that exits 1 after Bun's report shows two matched tests: the run's error names Bun's report (never Vitest's), the sealed history's reason and the reopened replay's capture line name the report's sentence whole, the seal attributes the run's stops to no test, nodeTest.captureMissing names the report's sentence and nodeTest.learningMissing asks no step for the stop, and codebook_explain_node_history refuses a step that cites it; fails_when=the error says "Vitest's test report" for a Bun run, the replay's capture line loses the report, the seal holds no mark, captureMissing is empty (the chat could then claim saved learning), the stop is asked for, or the stop step is saved as the cited test's observation; why_new=Cycle 0156 /gstack-ship final-range pass (crf#32): the refusal now says Codebook could not attribute the stop to the cited test, never that the run's test report could not confirm it, since a run's withdrawal also stands beside a report that confirmed the cited test, so the expected sentence changed; seam=none; no_claim=the real run's report reading (ownedNodeTestRunBun tests) and the Study pane's drawing of the line
 test('a Bun run whose report matched two tests names Bun’s report and seals its stops as attributed to no test, which no saved step can cite', async () => {
   // Arrange
   const run = await refusalRunHarness({
@@ -400,7 +400,7 @@ test('a Bun run whose report matched two tests names Bun’s report and seals it
     ])
     assert.deepEqual(explained, {
       code: 'INVALID_REFERENCE',
-      message: `codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 of a run whose test report could not confirm that exactly the cited test ran (The title pattern matched 2 tests in src/theme.test.ts: ["theme","switches to dark"], ["theme switches","to dark"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference. (history codebook://node-history/${studyId})`,
+      message: `codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (The title pattern matched 2 tests in src/theme.test.ts: ["theme","switches to dark"], ["theme switches","to dark"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference. (history codebook://node-history/${studyId})`,
     })
   } finally {
     await run.harness.close()
@@ -594,7 +594,7 @@ test('a Bun run saved at a pause after its run withdrew the stops’ attribution
   }
 })
 
-// Value: protects=/gstack-ship pass 2 second-test-withdrawal-in-memory end to end: a codebook_explain_node_history save the chat sends at a Bun run's pause after the run withdrew its stops' attribution (the second test Bun entered reached the stop) is refused while the run still records, as INVALID_REFERENCE naming the stop and the run's sentence, because the stop the history's journal holds carries the withdrawal; fails_when=the withdrawal reaches the history only at the seal, so the save is written and saved learning presents a second test's pause as the cited test's observation until then; why_new=pass 1 withdrew the stops in the run's memory only, and its test above refused such a stop only once the run was sealed; seam=none (the owned run is a fake whose stops carry the withdrawal as OwnedNodeTestRun's do); no_claim=which pause the owned run withdraws at (ownedNodeTestRunBun tests)
+// Value: protects=/gstack-ship pass 2 second-test-withdrawal-in-memory end to end: a codebook_explain_node_history save the chat sends at a Bun run's pause after the run withdrew its stops' attribution (the second test Bun entered reached the stop) is refused while the run still records, as INVALID_REFERENCE naming the stop and the run's sentence, because the stop the history's journal holds carries the withdrawal; fails_when=the withdrawal reaches the history only at the seal, so the save is written and saved learning presents a second test's pause as the cited test's observation until then; why_new=pass 1 withdrew the stops in the run's memory only, and its test above refused such a stop only once the run was sealed; seam=none (the owned run is a fake whose stops carry the withdrawal as OwnedNodeTestRun's do); why_new=Cycle 0156 /gstack-ship final-range pass (crf#32): the refusal now says Codebook could not attribute the stop to the cited test, never that the run's test report could not confirm it, since a run's withdrawal also stands beside a report that confirmed the cited test, so the expected sentence changed; seam=none; no_claim=which pause the owned run withdraws at (ownedNodeTestRunBun tests)
 test('a save the chat sends at a Bun run’s pause after the run withdrew its stops is refused while the run records, naming the stop and the run’s sentence', async () => {
   // Arrange
   const runTimeRefusal =
@@ -630,14 +630,14 @@ test('a save the chat sends at a Bun run’s pause after the run withdrew its st
     assert.equal(state.nodeTest?.historyStatus, 'recording')
     assert.deepEqual(explained, {
       code: 'INVALID_REFERENCE',
-      message: `codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 of a run whose test report could not confirm that exactly the cited test ran (Bun had entered 2 tests of src/theme.test.ts when declared stop 1 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference. (history codebook://node-history/${studyId})`,
+      message: `codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (Bun had entered 2 tests of src/theme.test.ts when declared stop 1 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference. (history codebook://node-history/${studyId})`,
     })
   } finally {
     await run.harness.close()
   }
 })
 
-// Value: protects=/gstack-ship pass 2 second-test-withdrawal-in-memory on the live read: learning the chat saved at a Bun run's first stop, citing that stop, is named in the learning-material resource's withdrawnCitations as soon as the run withdrew its stops at its second stop (a second test Bun entered reached it), while the run still records, so the agent saves the material again at that revision; the withdrawal reaches every stop of the run, the earlier one too; fails_when=the resource answers the material as it was saved until the seal, or names only the stop the withdrawal was journaled with; why_new=pass 1 withdrew the stops only at the seal; seam=none (the owned run is a fake whose second stop carries the withdrawal as OwnedNodeTestRun's does); no_claim=the replay's read of such a material (it refuses it, as after a refused seal) and which pause the owned run withdraws at (ownedNodeTestRunBun tests)
+// Value: protects=/gstack-ship pass 2 second-test-withdrawal-in-memory on the live read: learning the chat saved at a Bun run's first stop, citing that stop, is named in the learning-material resource's withdrawnCitations as soon as the run withdrew its stops at its second stop (a second test Bun entered reached it), while the run still records, so the agent saves the material again at that revision; the withdrawal reaches every stop of the run, the earlier one too; fails_when=the resource answers the material as it was saved until the seal, or names only the stop the withdrawal was journaled with; why_new=pass 1 withdrew the stops only at the seal; seam=none (the owned run is a fake whose second stop carries the withdrawal as OwnedNodeTestRun's does); why_new=Cycle 0156 /gstack-ship final-range pass (crf#32): the refusal now says Codebook could not attribute the stop to the cited test, never that the run's test report could not confirm it, since a run's withdrawal also stands beside a report that confirmed the cited test, so the expected sentence changed; seam=none; no_claim=the replay's read of such a material (it refuses it, as after a refused seal) and which pause the owned run withdraws at (ownedNodeTestRunBun tests)
 test('learning saved at a Bun run’s first stop is named in withdrawnCitations once the run withdrew its stops at its second, while the run records', async () => {
   // Arrange
   const runTimeRefusal =
@@ -678,7 +678,7 @@ test('learning saved at a Bun run’s first stop is named in withdrawnCitations 
             stepId: 'step-one',
             sequence: 2,
             reason:
-              "Saved learning step step-one: sequence 2 is a stop at src/theme.ts:1 of a run whose test report could not confirm that exactly the cited test ran (Bun had entered 2 tests of src/theme.test.ts when declared stop 2 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.",
+              "Saved learning step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (Bun had entered 2 tests of src/theme.test.ts when declared stop 2 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.",
           },
         ],
       },
@@ -721,6 +721,72 @@ test('a Bun run whose stop paused with its test window unread seals partial with
     assert.deepEqual(state.nodeTest?.captureMissing, [
       { kind: 'stop-attribution', reason: unreadWindow },
     ])
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// Value: protects=crf#32: the agent reads why a cited stop of a Bun run is withdrawn without being sent to a report problem that never happened: learning saved at the first stop is named in withdrawnCitations once the second stop paused with its test window unread, and, after Bun's report confirmed the cited test passed and the history sealed, a save of that step is refused, both as a stop Codebook could not attribute to the cited test, with the run's sentence; fails_when=either sentence still says the stop belongs to a run whose test report could not confirm that exactly the cited test ran, although the report confirmed it; why_new=the sentence was worded when only a refused report withdrew a run's stops, and every test that read it cited a stop a report or a second test withdrew; seam=none (the owned run is a fake that keeps the withdrawal through its report as OwnedNodeTestRun does); no_claim=when the owned run withdraws the stops (ownedNodeTestRunBun tests)
+test('a step citing a stop of a passing Bun run whose test window was unread is named as a stop Codebook could not attribute to the cited test, never as one its report could not confirm', async () => {
+  // Arrange
+  const unreadWindow =
+    "Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    stops: 2,
+    withdrawsAtStop: { stop: 1, reason: unreadWindow, keptAfterReport: true },
+  })
+  try {
+    const { record, studyId } = await run.start()
+    const citingFirstStop = materialCiting({
+      type: 'stop',
+      sequence: 2,
+      sourceHash: record.nodeStops![0]!.source.hash,
+    })
+    await run.service.explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: citingFirstStop,
+    })
+    const toSecondStop = await continueCurrentPause(run.service, record)
+
+    // Act
+    const material = await learningMaterialResourceOf(run.service, studyId)
+    const toResult = await continueCurrentPause(run.service, record)
+    await run.service.stop({
+      instanceId: run.service.instanceId,
+      runId: record.id,
+    })
+    const explained = await run.service
+      .explainNodeHistory({
+        studyId,
+        expectedRevision: 1,
+        content: citingFirstStop,
+      })
+      .then(
+        () => 'saved',
+        (error: unknown) =>
+          error instanceof StudyError
+            ? { code: error.code, message: error.message }
+            : error,
+      )
+
+    // Assert
+    assert.equal(toSecondStop, 'continued')
+    assert.equal(toResult, 'continued')
+    assert.equal(run.service.state(record).nodeTest?.testResult, 'passed')
+    assert.deepEqual(material.withdrawnCitations, [
+      {
+        stepId: 'step-one',
+        sequence: 2,
+        reason:
+          "Saved learning step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.",
+      },
+    ])
+    assert.deepEqual(explained, {
+      code: 'INVALID_REFERENCE',
+      message: `codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference. (history codebook://node-history/${studyId})`,
+    })
   } finally {
     await run.harness.close()
   }
@@ -779,7 +845,7 @@ test('a passing Bun run whose stops are attributed to no test reads partial in f
   }
 })
 
-// Value: protects=/gstack-ship pass 3 outside-withdrawal-lost-on-recovery in the service, while the run records: a codebook_explain_node_history save the chat sends while a Bun run runs on after it withdrew its stops at a pause it resumed outside the cited test (an afterAll hook reached the second stop's line once two matched tests ran) is refused as INVALID_REFERENCE naming the first stop and the run's sentence, and the history resource asks no step for that stop and lists the stop attribution as missing, although no stop was captured after the withdrawal; fails_when=the withdrawal reaches the history's journal only with a stop captured after it, so until the seal the first stop is saved as the cited test's observation and still asked for; why_new=pass 2 journaled the withdrawal only with the stops captured after it; seam=none (the owned run is a fake that journals the withdrawal as OwnedNodeTestRun does); no_claim=which pause the owned run withdraws at (ownedNodeTestRunBun tests)
+// Value: protects=/gstack-ship pass 3 outside-withdrawal-lost-on-recovery in the service, while the run records: a codebook_explain_node_history save the chat sends while a Bun run runs on after it withdrew its stops at a pause it resumed outside the cited test (an afterAll hook reached the second stop's line once two matched tests ran) is refused as INVALID_REFERENCE naming the first stop and the run's sentence, and the history resource asks no step for that stop and lists the stop attribution as missing, although no stop was captured after the withdrawal; fails_when=the withdrawal reaches the history's journal only with a stop captured after it, so until the seal the first stop is saved as the cited test's observation and still asked for; why_new=pass 2 journaled the withdrawal only with the stops captured after it; seam=none (the owned run is a fake that journals the withdrawal as OwnedNodeTestRun does); why_new=Cycle 0156 /gstack-ship final-range pass (crf#32): the refusal now says Codebook could not attribute the stop to the cited test, never that the run's test report could not confirm it, since a run's withdrawal also stands beside a report that confirmed the cited test, so the expected sentence changed; seam=none; no_claim=which pause the owned run withdraws at (ownedNodeTestRunBun tests)
 test('a save the chat sends while a Bun run runs on after withdrawing its stops at a pause it resumed is refused, and the history asks no step for the stop', async () => {
   // Arrange
   const secondTest =
@@ -819,7 +885,7 @@ test('a save the chat sends while a Bun run runs on after withdrawing its stops 
     // Assert
     assert.deepEqual(explained, {
       code: 'INVALID_REFERENCE',
-      message: `codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 of a run whose test report could not confirm that exactly the cited test ran (Bun had entered 2 tests of src/theme.test.ts when declared stop 2 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference. (history codebook://node-history/${studyId})`,
+      message: `codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (Bun had entered 2 tests of src/theme.test.ts when declared stop 2 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference. (history codebook://node-history/${studyId})`,
     })
     assert.deepEqual(
       {
@@ -839,7 +905,7 @@ test('a save the chat sends while a Bun run runs on after withdrawing its stops 
   }
 })
 
-// Value: protects=/gstack-ship pass 3 outside-withdrawal-lost-on-recovery after the run's window is gone: a Bun run that withdrew its stops at a pause it resumed outside the cited test, after its first stop, and whose history then could not be sealed (as when its window closes first) leaves an interrupted history whose journal keeps the withdrawal: a window opened afterwards refuses a step that cites the first stop as INVALID_REFERENCE naming the run's sentence, and its summary asks no step for that stop and lists the stop attribution and the execution as missing; fails_when=only a stop captured after the withdrawal carries it into the journal, so the recovered history keeps the first stop citable for good; why_new=pass 2 journaled the withdrawal only with the stops captured after it; seam=none (the seal is made to fail as a full disk fails it, and the owned run is a fake that journals the withdrawal as OwnedNodeTestRun does); no_claim=a seal that lands (it decides alone: nodeTestHistoryUnattributedStops tests)
+// Value: protects=/gstack-ship pass 3 outside-withdrawal-lost-on-recovery after the run's window is gone: a Bun run that withdrew its stops at a pause it resumed outside the cited test, after its first stop, and whose history then could not be sealed (as when its window closes first) leaves an interrupted history whose journal keeps the withdrawal: a window opened afterwards refuses a step that cites the first stop as INVALID_REFERENCE naming the run's sentence, and its summary asks no step for that stop and lists the stop attribution and the execution as missing; fails_when=only a stop captured after the withdrawal carries it into the journal, so the recovered history keeps the first stop citable for good; why_new=pass 2 journaled the withdrawal only with the stops captured after it; seam=none (the seal is made to fail as a full disk fails it, and the owned run is a fake that journals the withdrawal as OwnedNodeTestRun does); why_new=Cycle 0156 /gstack-ship final-range pass (crf#32): the refusal now says Codebook could not attribute the stop to the cited test, never that the run's test report could not confirm it, since a run's withdrawal also stands beside a report that confirmed the cited test, so the expected sentence changed; seam=none; no_claim=a seal that lands (it decides alone: nodeTestHistoryUnattributedStops tests)
 test('a Bun run that withdrew its stops at a pause it resumed and whose seal then failed leaves an interrupted history that refuses its first stop', async () => {
   // Arrange
   const secondTest =
@@ -887,7 +953,7 @@ test('a Bun run that withdrew its stops at a pause it resumed and whose seal the
     assert.deepEqual(refusal, {
       code: 'INVALID_REFERENCE',
       message:
-        "codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 of a run whose test report could not confirm that exactly the cited test ran (Bun had entered 2 tests of src/theme.test.ts when declared stop 2 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.",
+        "codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (Bun had entered 2 tests of src/theme.test.ts when declared stop 2 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.",
     })
     assert.deepEqual(
       {
@@ -908,7 +974,7 @@ test('a Bun run that withdrew its stops at a pause it resumed and whose seal the
   }
 })
 
-// Value: protects=/gstack-ship pass 3 report-refusal-only-in-memory in the service: a Bun run whose report, read at the test's end, refused the cited test (two tests matched its pattern) while Bun exited 1, and whose history then could not be sealed (as when its window closes first), leaves an interrupted history whose journal keeps the report's refusal: a window opened afterwards refuses a step that cites the stop as INVALID_REFERENCE naming the report's sentence, and its summary asks no step for the stop and lists the stop attribution as missing; fails_when=the report's refusal reaches the history only with the seal, so a failed seal or a window closed before it leaves a recoverable journal whose stop reads as the cited test's observation, although Codebook had read the report that refutes it; why_new=the refusal lived only in the run's memory until the seal; seam=none (the seal is made to fail as a full disk fails it, and the owned run is a fake that journals the refusal as OwnedNodeTestRun does); no_claim=a seal that lands (the tests above), and when the owned run journals it (ownedNodeTestRunBun tests)
+// Value: protects=/gstack-ship pass 3 report-refusal-only-in-memory in the service: a Bun run whose report, read at the test's end, refused the cited test (two tests matched its pattern) while Bun exited 1, and whose history then could not be sealed (as when its window closes first), leaves an interrupted history whose journal keeps the report's refusal: a window opened afterwards refuses a step that cites the stop as INVALID_REFERENCE naming the report's sentence, and its summary asks no step for the stop and lists the stop attribution as missing; fails_when=the report's refusal reaches the history only with the seal, so a failed seal or a window closed before it leaves a recoverable journal whose stop reads as the cited test's observation, although Codebook had read the report that refutes it; why_new=the refusal lived only in the run's memory until the seal; seam=none (the seal is made to fail as a full disk fails it, and the owned run is a fake that journals the refusal as OwnedNodeTestRun does); why_new=Cycle 0156 /gstack-ship final-range pass (crf#32): the refusal now says Codebook could not attribute the stop to the cited test, never that the run's test report could not confirm it, since a run's withdrawal also stands beside a report that confirmed the cited test, so the expected sentence changed; seam=none; no_claim=a seal that lands (the tests above), and when the owned run journals it (ownedNodeTestRunBun tests)
 test('a Bun run whose report refused the cited test and whose seal then failed leaves an interrupted history that refuses its stop', async () => {
   // Arrange
   const run = await refusalRunHarness({
@@ -958,7 +1024,7 @@ test('a Bun run whose report refused the cited test and whose seal then failed l
     assert.deepEqual(refusal, {
       code: 'INVALID_REFERENCE',
       message:
-        'codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 of a run whose test report could not confirm that exactly the cited test ran (The title pattern matched 2 tests in src/theme.test.ts: ["theme","switches to dark"], ["theme switches","to dark"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.',
+        'codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (The title pattern matched 2 tests in src/theme.test.ts: ["theme","switches to dark"], ["theme switches","to dark"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.',
     })
     assert.deepEqual(
       {
@@ -1092,7 +1158,7 @@ test('learning saved at a Bun run’s pause that cites its stop counts as none i
   }
 })
 
-// Value: protects=F3's recovery for learning saved at a Bun run's pause that cites its stop: once the refused seal attributes the stops to no test, the history's learning-material resource still answers revision 1 and names the step that cites the withdrawn stop, so the agent's next codebook_explain_node_history, sent with that revision and citing the output only, saves revision 2; fails_when=the resource refuses the whole material with INVALID_REFERENCE, so the agent has no expectedRevision to send (a save at 0 answers IDEMPOTENCY_CONFLICT, whose recovery, re-reading the material, fails again), or it hides which step no longer counts; why_new=/gstack-ship pass 1 (specialist api-contract, native adversarial): the tests read such a material through the store's replay read only, never through the agent's resource; seam=none; no_claim=the Study pane's read of such a material (it still refuses it: nodeTestHistoryUnattributedStops tests) and the coverage of the new revision
+// Value: protects=F3's recovery for learning saved at a Bun run's pause that cites its stop: once the refused seal attributes the stops to no test, the history's learning-material resource still answers revision 1 and names the step that cites the withdrawn stop, so the agent's next codebook_explain_node_history, sent with that revision and citing the output only, saves revision 2; fails_when=the resource refuses the whole material with INVALID_REFERENCE, so the agent has no expectedRevision to send (a save at 0 answers IDEMPOTENCY_CONFLICT, whose recovery, re-reading the material, fails again), or it hides which step no longer counts; why_new=/gstack-ship pass 1 (specialist api-contract, native adversarial): the tests read such a material through the store's replay read only, never through the agent's resource; seam=none; why_new=Cycle 0156 /gstack-ship final-range pass (crf#32): the refusal now says Codebook could not attribute the stop to the cited test, never that the run's test report could not confirm it, since a run's withdrawal also stands beside a report that confirmed the cited test, so the expected sentence changed; seam=none; no_claim=the Study pane's read of such a material (it still refuses it: nodeTestHistoryUnattributedStops tests) and the coverage of the new revision
 test('a refused Bun run’s learning-material resource still answers the revision whose step cites a withdrawn stop, and a save at that revision citing the output succeeds', async () => {
   // Arrange
   const run = await refusalRunHarness({
@@ -1145,7 +1211,7 @@ test('a refused Bun run’s learning-material resource still answers the revisio
             stepId: 'step-one',
             sequence: 2,
             reason:
-              'Saved learning step step-one: sequence 2 is a stop at src/theme.ts:1 of a run whose test report could not confirm that exactly the cited test ran (The title pattern matched 2 tests in src/theme.test.ts: ["theme","switches to dark"], ["theme switches","to dark"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.',
+              'Saved learning step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (The title pattern matched 2 tests in src/theme.test.ts: ["theme","switches to dark"], ["theme switches","to dark"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.',
           },
         ],
       },

@@ -27,7 +27,7 @@ type CitingContent = {
 export type WithdrawnStopCitation = {
   stepId: string
   sequence: number
-  /** The sentence a read that refuses the step gives: the stop, the report's sentence, and what the step can cite instead. */
+  /** The sentence a read that refuses the step gives: the stop, why Codebook could not attribute it to the cited test (the report's sentence or the run's own), and what the step can cite instead. */
   reason: string
 }
 
@@ -169,23 +169,24 @@ function nearestValidSequences(
 }
 
 /**
- * Words the refusal of a step that cites a stop its history's seal attributes to no test: the run's test report could not confirm that exactly the cited test ran, so the stop may have paused in another test and is no observation of the cited test (F3).
+ * Words the refusal of a step that cites a stop its history attributes to no test (F3): Codebook could not attribute the stop to the cited test, and the stored reason says why: the run's test report could not confirm that exactly the cited test ran, or, whatever the report says, the run withdrew its stops (a test window it could not read, a second test Bun entered, an earlier attempt of the cited test).
+ * Called by {@link refuseCitation} on the save path and the read paths, and by {@link listWithdrawnStopCitations} for the learning-material resource's `withdrawnCitations`; it blames no report, since a report that confirmed the cited test leaves an unread window's withdrawal standing (Cycle 0156 /gstack-ship final-range pass).
  * @param lead - The start of the sentence for the step.
  * @param sequence - The cited sequence.
- * @param stop - The stop the journal holds there, with the report's sentence.
+ * @param stop - The stop the journal holds there, with the stored reason: the report's sentence or the run's own.
  * @returns The refusal's sentence: what the stop is, why no step may cite it, and what the step can cite instead.
  * @example
  * unattributedStopRefusal('codebook_explain_node_history refused step s1', 2, { type: 'stop', sourceHash: 'ab…', path: 'src/slug.ts', line: 3, unattributed: 'The title pattern matched 2 tests in test/slug.test.ts: ["slug a","b"], ["slug","a b"]; Codebook requires exactly the cited test.' })
- * // => 'codebook_explain_node_history refused step s1: sequence 2 is a stop at src/slug.ts:3 of a run whose test report could not confirm that exactly the cited test ran (The title pattern matched 2 tests in …; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.'
+ * // => 'codebook_explain_node_history refused step s1: sequence 2 is a stop at src/slug.ts:3 that Codebook could not attribute to the cited test (The title pattern matched 2 tests in …; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.'
  */
 function unattributedStopRefusal(
   lead: string,
   sequence: number,
   stop: Extract<CitableEvent, { type: 'stop' }>,
 ): string {
-  // The report's sentence sits inside the parentheses, so its own full stop goes.
+  // The stored reason sits inside the parentheses, so its own full stop goes.
   const reason = (stop.unattributed ?? '').replace(/\.$/, '')
-  return `${lead}: sequence ${sequence} is a stop at ${stop.path}:${stop.line} of a run whose test report could not confirm that exactly the cited test ran (${reason}), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.`
+  return `${lead}: sequence ${sequence} is a stop at ${stop.path}:${stop.line} that Codebook could not attribute to the cited test (${reason}), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.`
 }
 
 /**
@@ -234,7 +235,7 @@ function nearestWords(
  * @returns One entry per such step, in step order, with the sentence {@link assertNodeLearningCitations} refuses it with on a read path; none when the seal withdrew no stop a step cites.
  * @example
  * listWithdrawnStopCitations(content, citable)
- * // => [{ stepId: 'step-one', sequence: 2, reason: 'Saved learning step step-one: sequence 2 is a stop at src/redirect.ts:2 of a run whose test report could not confirm that exactly the cited test ran (…), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.' }]
+ * // => [{ stepId: 'step-one', sequence: 2, reason: 'Saved learning step step-one: sequence 2 is a stop at src/redirect.ts:2 that Codebook could not attribute to the cited test (…), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.' }]
  */
 export function listWithdrawnStopCitations(
   content: CitingContent,
