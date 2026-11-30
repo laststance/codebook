@@ -2254,6 +2254,8 @@ export const PRINTABLE_VITEST_VERSION =
   /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:[-+][0-9A-Za-z.-]{1,64})?$/
 /** Wait for the owned test process to report its exit after its debugger session ended early. */
 export const NODE_TEST_EXIT_GRACE_MS = 2_000
+/** How long one `requestCDPProxy` of an owned process's binding waits for js-debug's answer, which takes milliseconds. js-debug leaves a request unanswered that reaches a session before its target is attached, as a poll of the binding can, so the binding asks again soon instead of after {@link ACTIVE_TIMEOUT_MS}. Read by {@link bindOwnedNodeTestDebugSession}. */
+export const DEBUG_PROXY_ANSWER_TIMEOUT_MS = 2_000
 /** Wait of a look at whether the owned test process exited while its debugger attaches: none, an exit already observed answers at once. */
 export const NODE_TEST_EXIT_PROBE_MS = 0
 /** How long, after an owned test exited, what is left of its process group may run by itself before it gets SIGTERM, and its output pipes may stay open before their reading waits for that group's end ({@link launchNodeTest}): pipes still open one such wait after the group ended, or after Codebook gave up on it, are no longer read, so neither the result nor the release waits on them. */
@@ -3156,8 +3158,8 @@ export const BUN_TEST_WINDOW_REASON_LIMIT_CHARS = 1_024
 /** Largest file read for the count of the tests Bun entered, which the test bootstrap writes once a `bun test` run's tests ended ({@link readBunTestEntries}): the decimal digits of a whole number, at most 16 for any safe integer, so a larger file reads as no count. */
 export const BUN_TEST_ENTRIES_LIMIT_BYTES = 16
 export const NODE_REPLAY_DEBUG_MAX_FRAMES = 8
-/** How many frames of a paused test's stack a node-test run asks the debugger for at a stop: those a replay keeps ({@link NODE_REPLAY_DEBUG_MAX_FRAMES}), and as many again for the frames of Codebook's test bootstrap that are left out of them ({@link withoutBunTestBootstrapFrames}). */
-export const NODE_TEST_STACK_LEVELS = 2 * NODE_REPLAY_DEBUG_MAX_FRAMES
+/** How many frames of a stop's stack a node-test run asks the debugger for: those a replay keeps ({@link NODE_REPLAY_DEBUG_MAX_FRAMES}), and three times as many for the frames that {@link withoutBunTestBootstrapFrames} leaves out of a Bun stop's. A chain of timers can show more of those than of the test's own (Bun 1.4.5). */
+export const NODE_TEST_STACK_LEVELS = 4 * NODE_REPLAY_DEBUG_MAX_FRAMES
 export const NODE_REPLAY_DEBUG_MAX_VARIABLES = 64
 export const NODE_REPLAY_DEBUG_MAX_DEPTH = 2
 export const REPOSITORY_ENTRY_PATH_LIMIT_CHARS = 2_048

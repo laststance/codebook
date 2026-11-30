@@ -1,7 +1,7 @@
 import type * as vscode from 'vscode'
 import { z } from 'zod'
 
-import { TCP_PORT_MAX } from '../constants'
+import { DEBUG_PROXY_ANSWER_TIMEOUT_MS, TCP_PORT_MAX } from '../constants'
 import { Cdp } from '../runtimeSupport/cdp'
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 
@@ -50,6 +50,8 @@ export async function bindOwnedNodeTestDebugSession(
       session.customRequest('requestCDPProxy'),
       'owned Node test debugger proxy',
       signal,
+      // A request sent before the session's target is attached is never answered; the caller's wait asks again.
+      DEBUG_PROXY_ANSWER_TIMEOUT_MS,
     ),
   )
   signal.throwIfAborted()

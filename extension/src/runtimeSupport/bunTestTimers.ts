@@ -94,11 +94,11 @@ function createMarks(
   const isOtherTimersWork = (): boolean =>
     isMarkedCallbackRunning || getStore() === true
   /** Runs a callback with the flag as named, and sets it back. */
-  const runFlagged = (isMarked: boolean, work: () => unknown): unknown => {
+  const runFlagged = (isMarked: boolean, work: () => void): void => {
     const before = isMarkedCallbackRunning
     isMarkedCallbackRunning = isMarked
     try {
-      return work()
+      work()
     } finally {
       isMarkedCallbackRunning = before
     }
@@ -112,18 +112,23 @@ function createMarks(
       this: unknown,
       ...callbackArguments: unknown[]
     ): unknown {
-      const runCallback = (): unknown =>
-        apply(callback, this, callbackArguments)
+      let result: unknown
+      // The calls down to the callback return nothing, and its result is assigned: none of them is in tail position ({@link replaceTimerFunction}).
+      const runCallback = (): void => {
+        result = apply(callback, this, callbackArguments)
+      }
       const isOthers =
         testWindow.insideTest && entry !== testWindow.testsEntered
-      let result: unknown
       // While no test runs, nothing is marked: a callback then prepares what the tests use (a server, a connection), which would keep the mark for good.
       if (isOthers)
-        result = runFlagged(true, () => runInContext(true, runCallback))
+        runFlagged(true, () => {
+          runInContext(true, runCallback)
+        })
       // The test's own callback fires inside another timer's work when that work runs the event loop (Bun's `expect(promise).resolves`).
       else if (isOtherTimersWork())
-        result = runFlagged(false, () => runUnmarked(runCallback))
-      // Called here, and returned apart from the call, as a replaced timer function returns its timer ({@link replaceTimerFunction}).
+        runFlagged(false, () => {
+          runUnmarked(runCallback)
+        })
       else result = apply(callback, this, callbackArguments)
       return result
     }

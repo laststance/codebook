@@ -6,6 +6,8 @@ import { test } from 'node:test'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
+import { sha256 } from '../runtimeSupport/utils/sha256'
+import { captureReplayDebugSnapshot } from '../utils/captureReplayDebugSnapshot'
 import { withoutBunTestBootstrapFrames } from '../utils/withoutBunTestBootstrapFrames'
 
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -134,7 +136,7 @@ test('the async context’s frame and an emptied async part’s label are left o
   )
 })
 
-// Value: protects=a stack that names no total keeps naming none, so the snapshot's check for frames it did not record compares what the debugger answered; fails_when=a missing total becomes 0 or NaN, and a whole stack reads as cut; no_claim=the check itself (captureReplayDebugSnapshot.test.ts).
+// Value: protects=a stack that names no total keeps naming none, so the snapshot's check for frames it did not record compares what the debugger answered; fails_when=a missing total becomes 0 or NaN, and a whole stack reads as cut; no_claim=the check itself (the test below).
 test('a paused Bun stack that names no total is recorded without one', () => {
   // Arrange
   const stack: DebugProtocol.StackTraceResponse['body'] = {
@@ -151,6 +153,51 @@ test('a paused Bun stack that names no total is recorded without one', () => {
   assert.deepEqual(recorded, {
     stackFrames: [frameOf(1, 'slugify', '/repo/src/slug.ts')],
   })
+})
+
+// Value: protects=the replay of a Bun stop says that its call stack is cut only when frames of the test's are missing from it: eight of them with two of the test bootstrap's between are saved whole, and a total that names two more reads as cut; fails_when=the bootstrap's frames stay in the total, so a whole stack reads "Call stack is truncated.", or the limitation is lost for a stack that the debugger says goes on; no_claim=how many frames the run asks the debugger for (ownedNodeTestRunBun.test.ts).
+test('a Bun stack that only the test bootstrap’s frames make longer than a replay keeps is not recorded as truncated', async () => {
+  // Arrange
+  const sourceText = 'export const slugify = (title: string) => title'
+  const stackFrames = [
+    frameOf(1, 'slugify', '/repo/src/slug.ts'),
+    frameOf(2, 'runTimerCallback', BOOTSTRAP),
+    frameOf(3, 'own timer 1', '/repo/test/slug.test.ts'),
+    frameOf(4, 'runTimerCallback', BOOTSTRAP),
+    frameOf(5, 'own timer 2', '/repo/test/slug.test.ts'),
+    frameOf(6, 'caller 1', '/repo/test/slug.test.ts'),
+    frameOf(7, 'caller 2', '/repo/test/slug.test.ts'),
+    frameOf(8, 'caller 3', '/repo/test/slug.test.ts'),
+    frameOf(9, 'caller 4', '/repo/test/slug.test.ts'),
+    frameOf(10, 'caller 5', '/repo/test/slug.test.ts'),
+  ]
+  const capture = (totalFrames: number) =>
+    captureReplayDebugSnapshot({
+      stack: withoutBunTestBootstrapFrames(
+        { stackFrames, totalFrames },
+        BOOTSTRAP,
+      ),
+      verifiedSource: {
+        name: 'src/slug.ts',
+        text: sourceText,
+        hash: sha256(sourceText),
+        line: 1,
+      },
+      request: async () => ({ scopes: [] }),
+      assertCurrent: () => undefined,
+      limits: { timeoutMs: 5_000, maxFrames: 8, maxVariables: 8, maxDepth: 1 },
+    })
+
+  // Act
+  const whole = await capture(10)
+  const cut = await capture(12)
+
+  // Assert
+  assert.deepEqual([whole.frames.length, whole.limitations], [8, []])
+  assert.deepEqual(
+    [cut.frames.length, cut.limitations],
+    [8, ['Call stack is truncated.']],
+  )
 })
 
 // Value: protects=the bootstrap's frames are left out also when the debugger names the bootstrap by its real path while the extension was found through a symbolic link (an extensions folder kept elsewhere); fails_when=the two spellings of one file count as two files, so Codebook's frames reach the replay; no_claim=letter case, which canonicalFsPath's own tests cover.

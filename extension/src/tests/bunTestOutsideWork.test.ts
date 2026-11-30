@@ -61,6 +61,8 @@ type ObservedPause = {
 type CaseOptions = {
   /** The text of a test preload that the fixture's `bunfig.toml` names, which Bun loads before the test bootstrap. */
   bunfigPreload?: string
+  /** The hold is released while the first pause after it was reached holds the test process, as the run releases it at a pause of its own breakpoint; the window is then read once more at that pause, whose second reading is named `once released`. */
+  releasesAtPause?: boolean
 }
 
 /**
@@ -147,14 +149,29 @@ async function pausesOfCitedTest(
           expression: 'origin',
           returnByValue: true,
         })
+        const bootstrapFrames = event.callFrames.filter(({ url }) =>
+          BOOTSTRAP_FILES.has(basename(url)),
+        ).length
         pauses.push({
           origin: origin.result.value,
           // The run reads the window with a global evaluate through its CDP connection.
           window: await evaluate(bunTestWindowExpression(launch.holdToken)),
-          bootstrapFrames: event.callFrames.filter(({ url }) =>
-            BOOTSTRAP_FILES.has(basename(url)),
-          ).length,
+          bootstrapFrames,
         })
+        // The first pause after the hold was reached releases it, when the case says so.
+        if (
+          options.releasesAtPause &&
+          !pauses.some(({ origin: called }) => called === 'once released') &&
+          (await evaluate(bunTestHoldReachedExpression(launch.holdToken))) ===
+            true
+        ) {
+          await evaluate(bunTestHoldReleaseExpression(launch.holdToken))
+          pauses.push({
+            origin: 'once released',
+            window: await evaluate(bunTestWindowExpression(launch.holdToken)),
+            bootstrapFrames,
+          })
+        }
       } catch (error) {
         failures.push(`reading a pause: ${String(error)}`)
       } finally {
@@ -165,16 +182,20 @@ async function pausesOfCitedTest(
   })
   await connected.request('Debugger.enable', {})
   await connected.request('Runtime.runIfWaitingForDebugger', undefined)
-  await waitUntil(
-    async () =>
-      (await evaluate(bunTestHoldReachedExpression(launch.holdToken))) === true,
-    'the Bun test hold',
-    BUN_STEP_TIMEOUT_MS,
-  )
-  // Once released, Bun can exit before its inspector answers the release; the result wait decides.
-  evaluate(bunTestHoldReleaseExpression(launch.holdToken)).catch(
-    () => undefined,
-  )
+  // A case that releases the hold at a pause waits for the result alone: its test can end, and Bun with it, before a read of the hold here.
+  if (!options.releasesAtPause) {
+    await waitUntil(
+      async () =>
+        (await evaluate(bunTestHoldReachedExpression(launch.holdToken))) ===
+        true,
+      'the Bun test hold',
+      BUN_STEP_TIMEOUT_MS,
+    )
+    // Once released, Bun can exit before its inspector answers the release; the result wait decides.
+    evaluate(bunTestHoldReleaseExpression(launch.holdToken)).catch(
+      () => undefined,
+    )
+  }
   const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
   return { result, pauses, failures }
 }
@@ -195,7 +216,7 @@ const INSIDE_CITED_TEST = { insideTest: true, testsEntered: 1 }
 /** The window a pause reads in work scheduled outside the cited test that runs while the test runs. */
 const OUTSIDE_CITED_TEST = { insideTest: false, testsEntered: 1 }
 
-// Value: protects=crf#08 on a real bun test: a setTimeout that the test file scheduled while it loaded, and that keeps rescheduling itself, calls the library while the cited test runs, and its pause reads outside the cited test, so the run journals it as node-test.stop-outside-test instead of capturing it as the test's stop; the test's own call still reads inside; fails_when=the window reads only whether a test runs, so the load-time timer's pause counts as the cited test's (8bc12f15); no_claim=the run's journal and resume of such a pause (ownedNodeTestRunBun.test.ts), setImmediate's wrapper, which shares setTimeout's code.
+// Value: protects=crf#08 on a real bun test: a setTimeout that the test file scheduled while it loaded, and that keeps rescheduling itself, calls the library while the cited test runs, and its pause reads outside the cited test, so the run journals it as node-test.stop-outside-test instead of capturing it as the test's stop; the test's own call still reads inside; fails_when=the window reads only whether a test runs, so the load-time timer's pause counts as the cited test's (8bc12f15); no_claim=the run's journal and resume of such a pause (ownedNodeTestRunBun.test.ts).
 test(
   'a pause in a timer that the test file set while it loaded reads outside the cited test, though the test runs',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -275,6 +296,175 @@ test(
       { origin: 'beforeAll timer', window: OUTSIDE_CITED_TEST },
       { origin: 'cited test', window: INSIDE_CITED_TEST },
     ])
+  },
+)
+
+// Value: protects=what the README counts as another timer's work on a real bun test (OCR delegate 4, finding 11): a load-time setImmediate that keeps rescheduling itself calls the library while the cited test runs, and so do a setImmediate and a setTimeout that another timer's callback sets in turn, and each pause reads outside the cited test; fails_when=setImmediate's callbacks are not marked, or the timers that marked work sets count as the running test's; no_claim=a timer set past an I/O callback of such work.
+test(
+  'a pause in a load-time setImmediate, or in a timer that another timer set in turn, reads outside the cited test',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const testText = [
+      ...FIXTURE_HEAD,
+      'let calls = 0',
+      'const called = (): void => {',
+      '  calls += 1',
+      '  if (calls === 3) outsideWorkRan()',
+      '}',
+      'function pollUntilTheTestRuns(): void {',
+      '  if (!citedTestRuns()) {',
+      '    setImmediate(pollUntilTheTestRuns)',
+      '    return',
+      '  }',
+      "  touch('load-time setImmediate')",
+      '  called()',
+      '  setImmediate(() => {',
+      "    touch('setImmediate in turn')",
+      '    called()',
+      '    setTimeout(() => {',
+      "      touch('setTimeout in turn')",
+      '      called()',
+      '    }, 1)',
+      '  })',
+      '}',
+      'setImmediate(pollUntilTheTestRuns)',
+      '',
+      "test('cited', async () => {",
+      "  Reflect.set(globalThis, 'citedTestRuns', true)",
+      '  await outsideWorkDone',
+      "  expect(touch('cited test')).toBe(10)",
+      '})',
+      '',
+    ].join('\n')
+
+    // Act
+    const { result, pauses, failures } = await pausesOfCitedTest(t, testText)
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal, failures },
+      { exitCode: 0, signal: null, failures: [] },
+      result.output,
+    )
+    assert.deepEqual(originsAndWindows(pauses), [
+      { origin: 'load-time setImmediate', window: OUTSIDE_CITED_TEST },
+      { origin: 'setImmediate in turn', window: OUTSIDE_CITED_TEST },
+      { origin: 'setTimeout in turn', window: OUTSIDE_CITED_TEST },
+      { origin: 'cited test', window: INSIDE_CITED_TEST },
+    ])
+  },
+)
+
+// Value: protects=the timers that the cited test's own beforeEach and afterEach set stay the test's on a real bun test, as the README says (OCR delegate 4, finding 11): a timer of the file's beforeEach that fires in the test's body, and one that its afterEach waits for, pause inside the cited test; fails_when=a timer counts as the test's only when the test's own function set it, so a stop the test reaches through its set-up is resumed as another timer's; no_claim=a bunfig.toml preload's beforeEach, which runs before the window opens.
+test(
+  'a pause in a timer that the cited test’s beforeEach or afterEach set reads inside it',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const testText = [
+      "import { afterEach, beforeEach } from 'bun:test'",
+      ...FIXTURE_HEAD,
+      'let setUpRan: () => void = () => undefined',
+      'const setUpDone = new Promise<void>((resolve) => {',
+      '  setUpRan = resolve',
+      '})',
+      'beforeEach(() => {',
+      '  setTimeout(() => {',
+      "    touch('timer of beforeEach')",
+      '    setUpRan()',
+      '  }, 5)',
+      '})',
+      'afterEach(async () => {',
+      '  await new Promise<void>((resolve) => {',
+      '    setTimeout(() => {',
+      "      touch('timer of afterEach')",
+      '      resolve()',
+      '    }, 5)',
+      '  })',
+      '})',
+      '',
+      "test('cited', async () => {",
+      '  await setUpDone',
+      "  expect(touch('cited test')).toBe(10)",
+      '})',
+      '',
+    ].join('\n')
+
+    // Act
+    const { result, pauses, failures } = await pausesOfCitedTest(t, testText)
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal, failures },
+      { exitCode: 0, signal: null, failures: [] },
+      result.output,
+    )
+    assert.deepEqual(originsAndWindows(pauses), [
+      { origin: 'timer of beforeEach', window: INSIDE_CITED_TEST },
+      { origin: 'cited test', window: INSIDE_CITED_TEST },
+      { origin: 'timer of afterEach', window: INSIDE_CITED_TEST },
+    ])
+  },
+)
+
+// Value: protects=what the run's release at a pause of its own breakpoint relies on, on a real bun test (OCR delegate 2, R2-2): a load-time timer that keeps calling the library pauses the test process while its tests are held, the hold is released at that pause, no test has begun at the same pause then, and the cited test runs once the paused callback ended and reads its own pause inside; fails_when=Bun runs the released test inside the paused callback, so the test's pauses would come before the run resumed the timer's, or a release at a pause starts no test; no_claim=the run's own release (ownedNodeTestRunBun.test.ts).
+test(
+  'a hold released at a pause of a load-time timer starts the cited test only once that timer’s callback ended',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const testText = [
+      ...FIXTURE_HEAD,
+      'function keepCalling(): void {',
+      '  if (citedTestRuns()) return',
+      "  touch('load-time timer')",
+      "  Reflect.set(globalThis, 'callbackEnded', true)",
+      '  setTimeout(keepCalling, 1)',
+      '}',
+      'setTimeout(keepCalling, 1)',
+      '',
+      "test('cited', () => {",
+      "  Reflect.set(globalThis, 'citedTestRuns', true)",
+      "  expect(Reflect.get(globalThis, 'callbackEnded')).toBe(true)",
+      "  expect(touch('cited test')).toBe(10)",
+      '})',
+      '',
+    ].join('\n')
+
+    // Act
+    const { result, pauses, failures } = await pausesOfCitedTest(t, testText, {
+      releasesAtPause: true,
+    })
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal, failures },
+      { exitCode: 0, signal: null, failures: [] },
+      result.output,
+    )
+    const observed = originsAndWindows(pauses)
+    assert.deepEqual(
+      observed.filter(({ origin }) => origin !== 'load-time timer'),
+      [
+        {
+          origin: 'once released',
+          window: { insideTest: false, testsEntered: 0 },
+        },
+        { origin: 'cited test', window: INSIDE_CITED_TEST },
+      ],
+    )
+    // However often the timer paused before the test began, none of its pauses is the test's.
+    assert.ok(
+      observed
+        .filter(({ origin }) => origin === 'load-time timer')
+        .every(
+          ({ window }) =>
+            typeof window === 'object' &&
+            window !== null &&
+            Reflect.get(window, 'insideTest') === false,
+        ),
+    )
   },
 )
 
@@ -395,7 +585,7 @@ test(
   },
 )
 
-// Value: protects=the node:timers functions are marked too on a real bun test: a setInterval that the test file imported from node:timers and scheduled while it loaded calls the library while the cited test runs, and its pause reads outside the cited test; fails_when=only the global timer functions are wrapped, so a library that imports its timers from node:timers escapes the mark; no_claim=node:timers/promises, whose promise continuations stay the stated limit.
+// Value: protects=the node:timers functions are marked too on a real bun test: a setInterval that the test file imported from node:timers and scheduled while it loaded calls the library while the cited test runs, and its pause reads outside the cited test; fails_when=node:timers hands a library timer functions that the marks do not reach (the module reads the global functions when it is first loaded, after the bootstrap replaced them); no_claim=a node:timers loaded before the bootstrap (the next test), and node:timers/promises, whose promise continuations stay the stated limit.
 test(
   'a pause in a load-time timer from node:timers reads outside the cited test',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -1088,7 +1278,7 @@ test(
   },
 )
 
-// Value: protects=a test sees Bun's own timer functions under Codebook on a real bun test: the promisify form, a callback's this and arguments, the callback a spy sees, the clock property Bun's fake timers set and test libraries look for, the refusal of a call without a function, node:timers sharing the global functions, and a promise an async callback returns; fails_when=the replaced timer functions lose a property, change an argument or a callback, or stop being the ones node:timers exports, so the learner's passing test fails only under Codebook; no_claim=String(setTimeout), which names the proxy.
+// Value: protects=a test sees Bun's own timer functions under Codebook on a real bun test: the promisify form, a callback's this and arguments, the callback a spy sees, the clock property Bun's fake timers set and test libraries look for, the refusal of a call without a function, and node:timers sharing the global functions; fails_when=the replaced timer functions lose a property, change an argument or a callback, or stop being the ones node:timers exports, so the learner's passing test fails only under Codebook; no_claim=String(setTimeout), which names the proxy.
 test(
   'the timer functions behave as Bun’s own in a test run by the test bootstrap',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -1215,7 +1405,7 @@ test(
   },
 )
 
-// Value: protects=the call stack of a pause in the cited test's own body on a real bun test: the test sets a timer, waits for its own timer and for another timer's work, and calls the library after each, and no frame of Codebook's bootstrap shows below any of those pauses; fails_when=a replaced timer function, the test's own callback or another timer's calls in tail position, whose dropped frame Bun's debugger then shows below the test's later, unrelated calls; no_claim=a pause inside a timer's callback, which the bootstrap runs, so its frame shows there and is left out of the replay (withoutBunTestBootstrapFrames.test.ts).
+// Value: protects=the call stack of a pause in the cited test's own body on a real bun test: the test sets a timer, waits for its own timer, for another timer's work and for a timer that other work set, and calls the library after each, and no frame of Codebook's bootstrap shows below any of those pauses; fails_when=a replaced timer function, the test's own callback or the calls down to another timer's callback run in tail position, whose dropped frame Bun's debugger then shows below the test's later, unrelated calls; no_claim=a pause inside a timer's callback, which the bootstrap runs, so its frame shows there and is left out of the replay (withoutBunTestBootstrapFrames.test.ts).
 test(
   'a pause in the cited test’s own body after timers ran shows no frame of the test bootstrap',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -1223,10 +1413,15 @@ test(
     // Arrange
     const testText = [
       ...FIXTURE_HEAD,
+      'let chainedWorkRan: () => void = () => undefined',
+      'const chainedWorkDone = new Promise<void>((resolve) => {',
+      '  chainedWorkRan = resolve',
+      '})',
       'const poll = setInterval(() => {',
       '  if (!citedTestRuns()) return',
       '  clearInterval(poll)',
       '  outsideWorkRan()',
+      '  setTimeout(() => chainedWorkRan(), 5)',
       '}, 5)',
       '',
       "test('cited', async () => {",
@@ -1239,6 +1434,8 @@ test(
       "  Reflect.set(globalThis, 'citedTestRuns', true)",
       '  await outsideWorkDone',
       "  touch('after another timer')",
+      '  await chainedWorkDone',
+      "  touch('after a timer that another timer set')",
       '})',
       '',
     ].join('\n')
@@ -1261,6 +1458,10 @@ test(
         { origin: 'after the timer was set', bootstrapFrames: 0 },
         { origin: 'after its own timer', bootstrapFrames: 0 },
         { origin: 'after another timer', bootstrapFrames: 0 },
+        {
+          origin: 'after a timer that another timer set',
+          bootstrapFrames: 0,
+        },
       ],
     )
   },

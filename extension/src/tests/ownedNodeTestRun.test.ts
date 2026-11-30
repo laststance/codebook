@@ -2869,9 +2869,9 @@ test('a stop while the debug adapter never answers the final continue ends the r
 
 // Value: protects=a stop while the final continuation re-reads the paused frame of a refreshed pause from an adapter that never answers: the stop ends the run; fails_when=the pause check awaits its stack read without the run's cancellation, so the final continuation and the release wait for good; why_new=the sibling of the final continue's hang (/ship Step 11, Codex P1); seam=the harness adapter holds the stack read after a native stack refresh; no_claim=a real js-debug hang
 test('a stop while the debug adapter never answers the paused-frame read of a refreshed pause ends the run', async () => {
-  // Arrange: the first stack read finds the declared stop; after a native stack refresh the final continuation reads the paused frame again, and the adapter never answers.
+  // Arrange: the first stack read finds the declared stop and the second is its call stack; after a native stack refresh the final continuation reads the paused frame again, and the adapter never answers.
   const harness = await nodeRunHarness({
-    unansweredRequest: { command: 'stackTrace', nth: 2 },
+    unansweredRequest: { command: 'stackTrace', nth: 3 },
   })
   try {
     await harness.run.prepare()

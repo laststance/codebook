@@ -97,6 +97,8 @@ type BunRunSteps = {
   reportStatus?: 'passed' | 'failed'
   /** The exit code the test process ends with after the final continuation; 0 unless named. */
   exitCodeAtEnd?: number
+  /** The adapter refuses the final continuation, as js-debug answers "Unable to resume" when the inspector does not answer the resume: the test process ended meanwhile (`process-ended`, with {@link BunRunSteps.exitCodeAtEnd}), or still runs (`process-runs`). */
+  finalContinueRefused?: 'process-ended' | 'process-runs'
   /** Replaces the 45 s per-phase budget, so a deadline is reached quickly. */
   budgetMs?: number
   /** Replaces the active bound of one answer of the test process (20 s), so that bound is reached quickly. */
@@ -151,6 +153,10 @@ type BunRunSteps = {
   heldPauseReason?: 'step'
   /** How many times the timer runs the first declared stop's line while the hold keeps the tests waiting ({@link BunRunSteps.firstStopRunsWhileHeld}), as a loop in its callback does: each continuation of its pause lets it run the line again at once, and the last one lets the callback end; 1 unless named. */
   heldPauses?: number
+  /** The timer runs the first declared stop's line again right after each continuation of its pause until the hold is released ({@link BunRunSteps.firstStopRunsWhileHeld}), as one with a short interval does, so a look between two of its pauses never finds the test running. */
+  heldPausesUntilRelease?: boolean
+  /** While the run compares the test file right before the release, the learner's own breakpoint pauses the test ({@link ARMING_PAUSE}); the test continues it for the learner ({@link bunRunHarness}'s `learnerContinues`). */
+  learnerPausesWhileTestFileIsCompared?: boolean
   /** The adapter answers the run's first read of a paused stack with an error while the test stays paused, as a passing adapter failure does; every later read is answered. */
   firstStackReadFails?: boolean
   /** The binding reads the test process's identity through the product's ownership check and finds it in its working folder, but once the test reached the hold the process answers that it runs in this folder, written from the repository's root, which the harness creates: its file awaited an initialization that let the debugger bind, then called process.chdir() before it finished loading. */
@@ -169,6 +175,8 @@ type BunRunSteps = {
   outsidePauseNamesLearnerBreakpoint?: boolean
   /** The pause outside the cited test is no breakpoint's: the learner's step lands on the stop's place in the hook, and the adapter names this reason and no hit id; the learner continues it. */
   outsidePauseReason?: 'step'
+  /** The learner steps onto the stop's place outside the cited test: the editor sends the adapter their Step Over before the pause there, which the adapter reports as the run's own breakpoint's, as js-debug reports a step that lands on a breakpoint; the learner continues it. Only the first pause there follows a step ({@link BunRunSteps.outsidePauses}). */
+  learnerStepsToOutsidePause?: boolean
   /** While the run reads the cited test's window at the pause outside the cited test, the learner continues that pause in the native debugger, and the hook runs on to the learner's own breakpoint ({@link HOOK_PAUSE}), where the test pauses again on the same thread: `reaches-own-breakpoint` has the adapter accept the Continue and the test pause there before the read is answered, `answered-after-read` has the adapter answer the Continue only after the run had the read's answer, and the test pause there then. A Continue of that pause runs the test on from the hook, as one of the pause outside the cited test does. `reaches-the-stop` has the adapter accept the Continue and the test run on from its `beforeAll` hook into the cited test, which pauses at the first declared stop before the read is answered, so the answer describes that later pause. */
   learnerContinuesOutsidePauseWhileWindowIsRead?:
     'reaches-own-breakpoint' | 'answered-after-read' | 'reaches-the-stop'
@@ -192,10 +200,43 @@ type BunRunSteps = {
   testsEnteredAtEnd?: number | 'unwritten'
   /** A timer that the test file set while it loaded runs the line of the declared stop with this index while the cited test runs, right before the test itself reaches it: the owned breakpoint pauses the timer's work there, which the test bootstrap's window reads as outside the test; continued, the test reaches the stop. */
   otherTimerReachesStopFirst?: number
-  /** The paused stack shows the frames of Codebook's test bootstrap between the stop's frame and the test's body, as the stack of a stop that the test reaches through its own timer does. */
+  /** The paused stack is that of a stop the test reaches through a chain of its own timers: below the stop's frame, each of the ten timers shows three frames of Codebook's test bootstrap and the test's callback that set it ({@link TIMER_CHAIN_LENGTH}). */
   stackShowsBootstrap?: boolean
   /** Once the hook's pauses at the stop's place outside the cited test are done ({@link BunRunSteps.outsidePauses}), the hook calls `lower`, where the learner's own breakpoint holds the test ({@link HOOK_PAUSE}); the learner continues it, and the test runs on from the hook as {@link BunRunSteps.pausesOutsideTest} says. */
   learnerPausesAfterOutsidePauses?: boolean
+}
+
+/** How many of the test's own timers the stack of {@link BunRunSteps.stackShowsBootstrap} shows below the stop's frame. */
+const TIMER_CHAIN_LENGTH = 10
+
+/**
+ * The frames one timer of the test shows in a paused Bun stack: three of Codebook's test bootstrap, and the test's callback that set it.
+ * @param timer - The timer's place in the chain, from 0 at the stop.
+ * @param testFile - The cited test file.
+ * @returns The four frames, top first.
+ * @example timerFrames(0, '/repo/test/slug.test.ts').map(({ name }) => name) // => ['runTimerCallback', 'runFlagged', '<anonymous>', 'timer 1 of the test']
+ */
+function timerFrames(
+  timer: number,
+  testFile: string,
+): DebugProtocol.StackFrame[] {
+  const firstId = 2 + 4 * timer
+  return [
+    ...['runTimerCallback', 'runFlagged', '<anonymous>'].map((name, index) => ({
+      id: firstId + index,
+      name,
+      line: 90,
+      column: 9,
+      source: { path: BUN_TEST_BOOTSTRAP },
+    })),
+    {
+      id: firstId + 3,
+      name: `timer ${timer + 1} of the test`,
+      line: 6,
+      column: 5,
+      source: { path: testFile },
+    },
+  ]
 }
 
 /**
@@ -344,6 +385,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   let heldStopPause: 'none' | 'held' | 'ended' = 'none'
   /** How many more times the timer runs the first stop's line after its current pause while the tests are held ({@link BunRunSteps.heldPauses}). */
   let heldPausesLeft = (steps.heldPauses ?? 1) - 1
+  /** Whether the run released the hold while its own breakpoint's pause held the test; the test runs on from the hold only once the timer's callback ended. */
+  let releasedDuringHeldPause = false
   /** Each folder the run's reads of the test process's working folder were answered with, in order. */
   const folderReads: string[] = []
   /** Each folder a release of the run found the test process in instead of the one it named, so it released nothing, in order. */
@@ -443,6 +486,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       pauseAt(stopFrame(0), undefined, steps.outsidePauseReason)
       return
     }
+    // A step that lands on the run's own breakpoint is reported as that breakpoint's pause.
+    if (steps.learnerStepsToOutsidePause && !learnerStepped) sendLearnerStep()
     const ownedHit = steps.pauseWithoutIds ? [] : [OWNED_BREAKPOINT_ID]
     pauseAt(
       stopFrame(0),
@@ -525,18 +570,24 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     name: '',
     parentSession: rootSession,
     configuration: { type: 'pwa-node', name: '', request: 'attach' },
-    async customRequest(command: string): Promise<unknown> {
+    async customRequest(
+      command: string,
+      requested: { levels?: number } = {},
+    ): Promise<unknown> {
       if (command === 'continue') {
         calls.push('continue')
-        // Codebook continues the pause its own breakpoint made while the tests were held: the editor hands that request to the adapter through the run's tracker, as it hands every request, and the adapter accepts it; the timer's callback ends, and the test waits in the hold again.
+        // Codebook continues the pause its own breakpoint made while the tests were held: the editor hands that request to the adapter through the run's tracker, as it hands every request, and the adapter accepts it; the timer's callback ends, and the test waits in the hold again, or runs on once released.
         if (heldStopPause === 'held') {
           heldStopPause = 'ended'
           answerContinue(sendContinueRequest(), true)
-          // A loop in the timer's callback runs the stop's line again at once, when a step says so.
-          if (heldPausesLeft > 0) {
+          // The timer runs the stop's line again at once, in a loop in its callback or at its next interval, when a step says so.
+          if (
+            heldPausesLeft > 0 ||
+            (steps.heldPausesUntilRelease && !releasedDuringHeldPause)
+          ) {
             heldPausesLeft--
             queueMicrotask(pauseAtStopWhileHeld)
-          }
+          } else if (releasedDuringHeldPause) queueMicrotask(runAfterRelease)
           return {}
         }
         // A continuation of a pause outside the cited test runs the test on from its hook.
@@ -557,6 +608,12 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
           const next = pausedAtStop + 1
           queueMicrotask(() => pauseAtStop(next))
           return {}
+        }
+        // The test process ended, and the adapter cannot say that the test ran on, when a step says so.
+        if (steps.finalContinueRefused !== undefined) {
+          if (steps.finalContinueRefused === 'process-ended')
+            exitCode = steps.exitCodeAtEnd ?? 0
+          throw new Error('Unable to resume')
         }
         exitCode = steps.exitCodeAtEnd ?? 0
         return {}
@@ -584,34 +641,24 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
           newsSent = true
           latestBreakpoint?.takeNews(steps.newsWhileRefreshedPauseIsRead)
         }
+        const stackFrames: DebugProtocol.StackFrame[] = [
+          {
+            id: 1,
+            name: pausedFrame.name,
+            line: pausedFrame.line,
+            column: pausedFrame.column,
+            source: { path: pausedFrame.path },
+          },
+          ...(steps.stackShowsBootstrap
+            ? Array.from({ length: TIMER_CHAIN_LENGTH }, (_, timer) =>
+                timerFrames(timer, testFile),
+              ).flat()
+            : []),
+        ]
+        // The adapter answers as many frames as it was asked for.
         return {
-          stackFrames: [
-            {
-              id: 1,
-              name: pausedFrame.name,
-              line: pausedFrame.line,
-              column: pausedFrame.column,
-              source: { path: pausedFrame.path },
-            },
-            ...(steps.stackShowsBootstrap
-              ? [
-                  {
-                    id: 2,
-                    name: 'Timeout.runTimerCallback',
-                    line: 90,
-                    column: 9,
-                    source: { path: BUN_TEST_BOOTSTRAP },
-                  },
-                  {
-                    id: 3,
-                    name: '<anonymous>',
-                    line: 6,
-                    column: 5,
-                    source: { path: testFile },
-                  },
-                ]
-              : []),
-          ],
+          stackFrames: stackFrames.slice(0, requested.levels),
+          totalFrames: stackFrames.length,
         } satisfies DebugProtocol.StackTraceResponse['body']
       }
       if (command === 'scopes')
@@ -629,6 +676,26 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   }
   /** The sequence number of the learner's next request to the adapter. */
   let learnerRequestSeq = 90
+  /** Whether the learner stepped onto the stop's place outside the cited test ({@link BunRunSteps.learnerStepsToOutsidePause}). */
+  let learnerStepped = false
+  /** The learner presses Step Over at an earlier pause of theirs: the editor sends the request to the adapter, which accepts it. */
+  const sendLearnerStep = (): void => {
+    learnerStepped = true
+    const seq = learnerRequestSeq++
+    tracker?.onWillReceiveMessage?.({
+      type: 'request',
+      seq,
+      command: 'next',
+      arguments: { threadId: 1 },
+    })
+    tracker?.onDidSendMessage?.({
+      type: 'response',
+      seq: seq + 1_000,
+      request_seq: seq,
+      command: 'next',
+      success: true,
+    })
+  }
   /**
    * The editor sends the learner's Continue to the adapter, which answers it only when the returned function is called: until then the Continue waits for its answer.
    * @returns Gives the adapter's answer: an accepted Continue lets the test run on, a refused one leaves it paused.
@@ -832,7 +899,9 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       const named = /\.release\(("(?:[^"\\]|\\.)*")\)/.exec(expression)?.[1]
       entriesFileNamedAtRelease =
         named === undefined ? undefined : String(JSON.parse(named))
-      queueMicrotask(runAfterRelease)
+      // Nothing runs while a pause holds the test process: the test begins once the paused callback ended.
+      if (heldStopPause === 'held') releasedDuringHeldPause = true
+      else queueMicrotask(runAfterRelease)
       return true
     }
     // A test the learner's breakpoint holds while its file loads has not reached the hold.
@@ -1209,6 +1278,20 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       './utils/prepareBunTestLaunch': {
         ...prepareBunTestLaunchModule,
         prepareBunTestLaunch: async () => launch,
+        // The real comparison; the learner's breakpoint pauses the test while the one at the hold runs when a step says so.
+        verifyBunTestFile: async (
+          ...compared: Parameters<
+            typeof prepareBunTestLaunchModule.verifyBunTestFile
+          >
+        ): Promise<void> => {
+          if (
+            steps.learnerPausesWhileTestFileIsCompared &&
+            holdReached &&
+            armingPause === 'none'
+          )
+            pauseWhileArming(undefined)
+          await prepareBunTestLaunchModule.verifyBunTestFile(...compared)
+        },
         // The real check; the learner closes the test output while it runs when a step says so.
         verifyBunTestWorkingFolder: (
           ...checked: Parameters<
@@ -1789,6 +1872,47 @@ test('the final continuation of a Bun test reads Bun’s report with the run’s
     { exitCode: result.exitCode, signal: result.signal },
     { exitCode: 0, signal: null },
   )
+})
+
+// Value: protects=a Bun test that ends right after its last stop is recorded with its result also when Bun exits before its debugger answers the resume: the adapter refuses the final Continue ("Unable to resume", 6 of 90 runs of a short test on Bun 1.4.5, OCR delegate 2), the process ended with code 0, and Bun's report shows the test passed; fails_when=the refused Continue fails the run although the test passed, so the learner reads an error and the replay seals partial; no_claim=how often a real Bun loses that answer.
+test('a Bun test whose final Continue the adapter refuses because the process already ended is recorded with its result', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    finalContinueRefused: 'process-ended',
+  })
+  await within(harness.run.prepare(), 5_000)
+
+  // Act
+  const result = await within(harness.run.complete(), 5_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(typeof result === 'object', 'the run recorded a result')
+  assert.deepEqual(
+    { exitCode: result.exitCode, signal: result.signal },
+    { exitCode: 0, signal: null },
+  )
+  assert.equal(harness.verifiedReports.length, 1)
+  assert.equal(eventsOf(harness.events, 'node-test.result').length, 1)
+})
+
+// Value: protects=a final Continue that the adapter refuses while the test process still runs fails the run with the adapter's words, since the test is still paused at its stop; fails_when=every refused Continue is taken for an accepted one, so the run waits for the end of a test nobody resumed, until its deadline; no_claim=why an adapter refuses a Continue of a running process.
+test('a final Continue the adapter refuses while the test process still runs fails the run with the adapter’s words', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    finalContinueRefused: 'process-runs',
+  })
+  await within(harness.run.prepare(), 5_000)
+
+  // Act
+  const refusal = await rejectionOf(within(harness.run.complete(), 5_000))
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(messageOf(refusal), 'Unable to resume')
+  assert.deepEqual(harness.verifiedReports, [])
 })
 
 // Value: protects=a Bun test whose JUnit report shows the cited test failed while Bun exited 0 keeps both facts in its result, the actual exit code 0 and the report's failed verdict, so its history, its replay and nodeTest.testResult read failed with exit code 0 and nothing claims a pass, and the report's confirmation of the cited test leaves the stops citable; fails_when=the run throws the result away (the history then holds no result entry and testResult reads none although the report named the cited test and its failure), or keeps exit code 0 alone, which reads passed; why_new=Cycle 0156 /gstack-ship pass 1 (Codex structured P2): the earlier test pinned the run's refusal, which dropped the confirmed result; seam=none; no_claim=why Bun exited 0 (a test can reset process.exitCode), what the history store writes (nodeTestBunReportRefusal tests)
@@ -3019,8 +3143,8 @@ test('a Bun pause in a load-time timer’s work at the second stop’s line is r
   assert.equal(harness.run.reportRefusal, undefined)
 })
 
-// Value: protects=the replay of a Bun stop that the test reached through its own timer records the test's call stack without Codebook's test bootstrap, whose frame the debugger shows between the stop's frame and the test's body; fails_when=the capture is handed the bootstrap's frame, so the replay's Call Stack shows Codebook's runTimerCallback to the learner; no_claim=the frames the snapshot keeps of that stack (captureReplayDebugSnapshot.test.ts).
-test('a Bun stop’s call stack is captured without the test bootstrap’s frames', async (t) => {
+// Value: protects=the replay of a Bun stop that the test reached through a chain of its own timers records the test's call stack without Codebook's test bootstrap, whose frames the debugger shows between the test's own, and still has the eight frames a replay keeps; fails_when=the capture is handed the bootstrap's frames, so the replay's Call Stack shows Codebook's runTimerCallback to the learner, or the run asks the debugger for so few frames that the bootstrap's use up the test's (OCR delegate 4, finding 9); no_claim=which frames a real Bun shows for a timer.
+test('a Bun stop’s call stack is captured without the test bootstrap’s frames, and with the eight frames of the test’s that a replay keeps', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
     bindsAfterMs: 0,
@@ -3039,7 +3163,16 @@ test('a Bun stop’s call stack is captured without the test bootstrap’s frame
   ] as DebugProtocol.StackTraceResponse['body']
   assert.deepEqual(
     stack.stackFrames.map(({ name }) => name),
-    ['slugify', '<anonymous>'],
+    [
+      'slugify',
+      'timer 1 of the test',
+      'timer 2 of the test',
+      'timer 3 of the test',
+      'timer 4 of the test',
+      'timer 5 of the test',
+      'timer 6 of the test',
+      'timer 7 of the test',
+    ],
   )
 })
 
@@ -3628,6 +3761,100 @@ test('a learner’s Continue the adapter leaves unanswered at their pause before
   )
 })
 
+// Value: protects=a learner's step that lands on the run's own breakpoint outside the cited test stays the learner's (OCR delegate 2, R2-7): the adapter reports it as that breakpoint's pause, naming its id alone, and Codebook sends no Continue, journals node-test.stop-outside-test with resumed false and node-test.learner-paused, and captures the stop once the learner continued; fails_when=a pause counts as the run's own whenever it names the run's breakpoint alone, so Codebook runs the learner's step away under them, against the README's "one that your own breakpoint or step made too stays yours"; no_claim=a step that js-debug reports with the reason step (the test below).
+test('a learner’s step that lands on the run’s own breakpoint in a beforeAll hook stays the learner’s, and the stop is captured where the cited test reaches it', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    pausesOutsideTest: 'beforeAll',
+    learnerStepsToOutsidePause: true,
+  })
+  const preparation = harness.run.prepare()
+  // Observed at once, so a run that ends while the learner holds the test fails at its await below, not as an unhandled rejection.
+  preparation.catch(() => undefined)
+  // Bounded either way: a run that resumes the learner's step never reports it.
+  await waitUntil(
+    () =>
+      harness.calls.includes('continue') ||
+      harness.events.some((event) => event.type === 'node-test.learner-paused'),
+    'the learner pause the run reports, or a Continue the run sends',
+    5_000,
+  )
+
+  // Act
+  harness.learnerContinues()
+  const stop = await within(preparation, 5_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(harness.calls.includes('continue'), false)
+  assert.deepEqual(eventsOf(harness.events, 'node-test.stop-outside-test'), [
+    {
+      type: 'node-test.stop-outside-test',
+      detail: { index: 0, testsEntered: 0, resumed: false },
+    },
+  ])
+  assert.deepEqual(eventsOf(harness.events, 'node-test.learner-paused'), [
+    {
+      type: 'node-test.learner-paused',
+      detail: {
+        index: 0,
+        path: 'packages/app/src/slug.ts',
+        line: 3,
+        column: 3,
+        reason: 'breakpoint',
+      },
+    },
+  ])
+  assert.ok(typeof stop === 'object', 'the run reached its first stop')
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+})
+
+// Value: protects=only the pause that a step of the learner's led to is the learner's: once the learner continued it, the next pause that the run's own breakpoint alone makes outside the cited test is Codebook's to resume again; fails_when=one step of the learner's makes every later pause of the run's own breakpoint the learner's, so a hook that runs the declared line in a loop waits for a Continue nobody has a reason to press; no_claim=a step the adapter refused.
+test('a Bun pause outside the cited test after the learner continued the one they stepped to is Codebook’s to resume', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    pausesOutsideTest: 'beforeAll',
+    learnerStepsToOutsidePause: true,
+    outsidePauses: 2,
+  })
+  const preparation = harness.run.prepare()
+  // Observed at once, so a run that ends while the learner holds the test fails at its await below, not as an unhandled rejection.
+  preparation.catch(() => undefined)
+  await waitUntil(
+    () =>
+      harness.events.some((event) => event.type === 'node-test.learner-paused'),
+    'the learner pause the run reports',
+    5_000,
+  )
+
+  // Act
+  harness.learnerContinues()
+  const stop = await within(preparation, 5_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.deepEqual(
+    eventsOf(harness.events, 'node-test.stop-outside-test').map(
+      ({ detail }) => detail,
+    ),
+    [
+      { index: 0, testsEntered: 0, resumed: false },
+      { index: 0, testsEntered: 0, resumed: true },
+    ],
+  )
+  assert.equal(eventsOf(harness.events, 'node-test.learner-paused').length, 1)
+  assert.ok(typeof stop === 'object', 'the run reached its first stop')
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+})
+
 // Value: protects=a learner's step that lands on a Bun stop's place in a beforeAll hook, outside the cited test, stays the learner's: Codebook neither resumes nor captures it, journals node-test.learner-paused with its place and reason step and node-test.stop-outside-test with resumed false, and the test's own pause at the stop, once the learner continued, is captured as the stop; fails_when=a pause outside the cited test that no breakpoint made counts as the owned breakpoint's alone, so Codebook resumes the learner's step and the learner loses it, or the step is captured as the cited test's stop; why_new=p2/specialist-batched#3 (state machines): every pause outside the cited test in the tests was a breakpoint's; seam=none; no_claim=what reason js-debug gives a Bun pause made by the Pause button
 test('a learner’s step onto a Bun stop’s line in a beforeAll hook stays the learner’s, and the stop is captured where the cited test reaches it', async (t) => {
   // Arrange
@@ -4128,7 +4355,7 @@ test('a read of a Bun test’s window that gets no answer ends at its bound, and
   )
 })
 
-// Value: protects=p2/outside-voice#7: a pause the run's own first-stop breakpoint alone makes once the debugger verified it, while the hold still keeps the tests waiting (a timer the loaded test file set runs the stop's line), is not taken for the learner's: Codebook resumes it, journals node-test.stop-outside-test with no test entered, reports no learner pause, then releases the hold and captures the stop where the cited test reaches it; fails_when=the wait before the release takes every pause for the learner's, so it reports this one as node-test.learner-paused and waits for a Continue nobody has a reason to press, and the run never reaches its first stop although the learner set no breakpoint; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice): the arming-pause test pauses the test at a learner's breakpoint in another file, and no harness pause hit the run's own breakpoint before the release; seam=none; no_claim=whether a real Bun runs a loaded file's timers while its tests are held, or which hit ids js-debug names for such a pause
+// Value: protects=p2/outside-voice#7: a pause the run's own first-stop breakpoint alone makes once the debugger verified it, while the hold still keeps the tests waiting (a timer the loaded test file set runs the stop's line), is not taken for the learner's: Codebook releases the hold at it and resumes it, journals node-test.stop-outside-test with no test entered, reports no learner pause, and captures the stop where the cited test reaches it; fails_when=the wait before the release takes every pause for the learner's, so it reports this one as node-test.learner-paused and waits for a Continue nobody has a reason to press, and the run never reaches its first stop although the learner set no breakpoint; why_new=Cycle 0156 /gstack-ship pass 2 (outside voice): the arming-pause test pauses the test at a learner's breakpoint in another file, and no harness pause hit the run's own breakpoint before the release; why_changed=Cycle 0157 review round (OCR delegate 2, R2-2): the hold is released while that pause holds the test, before the Continue, since a timer with a short interval leaves no moment without a pause; seam=none; no_claim=whether a real Bun runs a loaded file's timers while its tests are held, or which hit ids js-debug names for such a pause
 test('a pause the run’s own first stop makes while a Bun test’s tests are held is resumed as outside the cited test, and the test still reaches that stop', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
@@ -4162,8 +4389,8 @@ test('a pause the run’s own first stop makes while a Bun test’s tests are he
       'hold-reached',
       'arm',
       'bound',
-      'continue',
       'release',
+      'continue',
       'stop-debugging',
       'stop-debugging',
       'close',
@@ -4171,7 +4398,7 @@ test('a pause the run’s own first stop makes while a Bun test’s tests are he
   )
 })
 
-// Value: protects=p3/red-team#1 before the release: a timer that runs a Bun test's first stop 20 times while its tests are held (a loop in its callback) journals the arrival of its first pause only: Codebook resumes each pause as outside the cited test, a pause it resumes as a repeat of the journaled node-test.stop-outside-test record keeps no node-test.dap-stopped of its own, and the stop is captured once the hold is released; fails_when=each repeated pause before the release journals its own node-test.dap-stopped, so a timer that runs the line in a loop spends the events the service keeps (a run's first 10,000) and pushes the learner's later events out; why_new=the harness's timer ran the stop's line once; seam=none; no_claim=whether a real Bun runs a loaded file's timers while its tests are held
+// Value: protects=p3/red-team#1 before the release: a timer that runs a Bun test's first stop 20 times while its tests are held (a loop in its callback) journals the arrival of its first pause only: Codebook releases the hold at the first and resumes each as outside the cited test, a pause it resumes as a repeat of the journaled node-test.stop-outside-test record keeps no node-test.dap-stopped of its own, and the stop is captured once the timer's callback ended; fails_when=each repeated pause of that callback journals its own node-test.dap-stopped, so a timer that runs the line in a loop spends the events the service keeps (a run's first 10,000) and pushes the learner's later events out; why_new=the harness's timer ran the stop's line once; seam=none; no_claim=whether a real Bun runs a loaded file's timers while its tests are held
 test('a timer that runs a Bun test’s first stop 20 times while its tests are held journals only its first pause’s arrival, and the stop is captured after the release', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
@@ -4197,6 +4424,103 @@ test('a timer that runs a Bun test’s first stop 20 times while its tests are h
     },
   ])
   assert.equal(harness.calls.filter((call) => call === 'continue').length, 20)
+  assert.ok(typeof stop === 'object', 'the run reached its first stop')
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+})
+
+// Value: protects=OCR delegate 2, R2-2: a Bun test whose file set a timer that runs the first declared stop's line at a short interval, so that a pause of the run's own breakpoint follows each Continue at once, is released at the first such pause and reaches its stop; fails_when=the run resumes such a pause and waits for a look at which no pause holds the test, which never comes, so the hold is never released and the run ends at its ten-minute deadline without a word about the timer; no_claim=that a release evaluated at a pause starts the test only once the paused callback ended (bunTestOutsideWork.test.ts).
+test('a timer that pauses a Bun test at its first stop again right after each Continue does not keep the test from its release', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    firstStopRunsWhileHeld: {},
+    heldPausesUntilRelease: true,
+  })
+  const preparation = harness.run.prepare()
+  // Observed at once, so a run that waits for good fails at its assertions below, not as an unhandled rejection.
+  preparation.catch(() => undefined)
+
+  // Act
+  const stop = await within(preparation, 5_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(typeof stop === 'object', 'the run reached its first stop')
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+  assert.deepEqual(eventsOf(harness.events, 'node-test.stop-outside-test'), [
+    {
+      type: 'node-test.stop-outside-test',
+      detail: { index: 0, testsEntered: 0, resumed: true },
+    },
+  ])
+})
+
+// Value: protects=the pause a Bun test is released at is never taken for its stop, also when its test window cannot be read (the bootstrap keeps none): it began while the hold kept every test waiting, so Codebook resumes it, and the stop is captured at the test's own pause, with the run's stops attributed to no test because that pause's window cannot be read; fails_when=the pause before the release is judged by its window like one after it, so an unread window makes a timer's values the run's first stop; no_claim=why the window cannot be read (bunTestOutsideWork.test.ts).
+test('the pause a Bun test is released at is resumed, not captured, also when its test window cannot be read', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    firstStopRunsWhileHeld: {},
+    windowAnswer: null,
+  })
+  const preparation = harness.run.prepare()
+  // Observed at once, so a run that waits for good fails at its assertions below, not as an unhandled rejection.
+  preparation.catch(() => undefined)
+
+  // Act
+  const stop = await within(preparation, 5_000)
+  const refusal = harness.run.reportRefusal
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(typeof stop === 'object', 'the run reached its first stop')
+  assert.deepEqual(
+    harness.calls.filter((call) => call === 'release' || call === 'continue'),
+    ['release', 'continue'],
+  )
+  // Only the test's own pause is read, and its window is the one that cannot be.
+  assert.deepEqual(harness.windowReads, [null])
+  assert.equal(
+    refusal,
+    "Codebook could not read whether the cited test of packages/app/test/slug.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook, or the work of a timer that the running test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test.",
+  )
+})
+
+// Value: protects=a learner's pause that begins while the run compares the test file right before the release keeps the hold: Codebook reports it as the learner's and releases the test only once the learner continued; fails_when=the run releases the hold once the file was compared although a pause began meanwhile, so the test runs to its stop from under the learner's pause, or the file the learner saves during that pause is never compared; no_claim=how long the real comparison takes.
+test('a learner’s pause that begins while a Bun test’s file is compared right before the release keeps the hold until the learner continues', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    learnerPausesWhileTestFileIsCompared: true,
+  })
+  const preparation = harness.run.prepare()
+  // Observed at once, so a run that ends while the learner holds the test fails at its await below, not as an unhandled rejection.
+  preparation.catch(() => undefined)
+  // Bounded either way: a run that releases the test under the pause never reports it.
+  await waitUntil(
+    () =>
+      harness.calls.includes('release') ||
+      harness.events.some((event) => event.type === 'node-test.learner-paused'),
+    'the learner pause the run reports, or a release the run sends',
+    5_000,
+  )
+  const releasedUnderThePause = harness.calls.includes('release')
+
+  // Act
+  harness.learnerContinues()
+  const stop = await within(preparation, 5_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(releasedUnderThePause, false)
+  assert.equal(harness.calls.includes('release'), true)
+  assert.equal(harness.calls.includes('continue'), false)
   assert.ok(typeof stop === 'object', 'the run reached its first stop')
   assert.deepEqual(
     { index: stop.index, line: stop.frame.line, column: stop.frame.column },
@@ -4319,8 +4643,8 @@ test('an id-less pause the run’s own first stop makes before a Bun test’s re
       'hold-reached',
       'arm',
       'bound',
-      'continue',
       'release',
+      'continue',
       'stop-debugging',
       'stop-debugging',
       'close',
