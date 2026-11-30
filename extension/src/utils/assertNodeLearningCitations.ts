@@ -23,6 +23,14 @@ type CitingContent = {
   steps: readonly { id: string; reference?: CitationReference }[]
 }
 
+/** A saved learning step whose cited stop the history's seal, or before the seal a later stop's journaled withdrawal, attributes to no test, as the learning-material resource names it (F3): the step matched the journal when it was saved, while the run recorded, and now counts as no explanation. */
+export type WithdrawnStopCitation = {
+  stepId: string
+  sequence: number
+  /** The sentence a read that refuses the step gives: the stop, why Codebook could not attribute it to the cited test (the report's sentence or the run's own), and what the step can cite instead. */
+  reason: string
+}
+
 /**
  * Words what a sequence is in the sealed history, for the step refusal of {@link assertNodeLearningCitations}.
  * @param event - The cited event, or `undefined` for a sequence the history does not have.
@@ -73,10 +81,10 @@ export function saveStepLead(stepId: string): string {
 }
 
 /**
- * Says whether a learning step's reference matches the event the sealed journal holds at its sequence: a stop with the same source hash, an output on the same channel, or an event of the same type.
+ * Says whether a learning step's reference matches the event the sealed journal holds at its sequence: a stop with the same source hash that is attributed to a test (by the seal, or before it by the journal's stops), an output on the same channel, or an event of the same type.
  * @param reference - The step's reference.
  * @param event - The journal's event at that sequence, or `undefined` when there is none.
- * @returns `true` when the reference cites the event as the journal holds it.
+ * @returns `true` when the reference cites the event as the journal holds it; `false` for any stop attributed to no test (F3).
  * @example citesEvent({ type: 'result', sequence: 4 }, { type: 'result' }) // => true
  */
 function citesEvent(
@@ -86,6 +94,7 @@ function citesEvent(
   if (reference.type === 'stop')
     return (
       event?.type === 'stop' &&
+      event.unattributed === undefined &&
       event.sourceHash === reference.sourceHash &&
       (reference.declaredStopIndex === undefined ||
         event.declaredStopIndex === reference.declaredStopIndex) &&
@@ -160,6 +169,27 @@ function nearestValidSequences(
 }
 
 /**
+ * Words the refusal of a step that cites a stop its history attributes to no test (F3): Codebook could not attribute the stop to the cited test, and the stored reason says why: the run's test report could not confirm that exactly the cited test ran, or, whatever the report says, the run withdrew its stops (a test window it could not read, a second test Bun entered, an earlier attempt of the cited test).
+ * Called by {@link refuseCitation} on the save path and the read paths, and by {@link listWithdrawnStopCitations} for the learning-material resource's `withdrawnCitations`; it blames no report, since a report that confirmed the cited test leaves an unread window's withdrawal standing (Cycle 0156 /gstack-ship final-range pass).
+ * @param lead - The start of the sentence for the step.
+ * @param sequence - The cited sequence.
+ * @param stop - The stop the journal holds there, with the stored reason: the report's sentence or the run's own.
+ * @returns The refusal's sentence: what the stop is, why no step may cite it, and what the step can cite instead.
+ * @example
+ * unattributedStopRefusal('codebook_explain_node_history refused step s1', 2, { type: 'stop', sourceHash: 'ab…', path: 'src/slug.ts', line: 3, unattributed: 'The title pattern matched 2 tests in test/slug.test.ts: ["slug a","b"], ["slug","a b"]; Codebook requires exactly the cited test.' })
+ * // => 'codebook_explain_node_history refused step s1: sequence 2 is a stop at src/slug.ts:3 that Codebook could not attribute to the cited test (The title pattern matched 2 tests in …; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.'
+ */
+function unattributedStopRefusal(
+  lead: string,
+  sequence: number,
+  stop: Extract<CitableEvent, { type: 'stop' }>,
+): string {
+  // The stored reason sits inside the parentheses, so its own full stop goes.
+  const reason = (stop.unattributed ?? '').replace(/\.$/, '')
+  return `${lead}: sequence ${sequence} is a stop at ${stop.path}:${stop.line} that Codebook could not attribute to the cited test (${reason}), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.`
+}
+
+/**
  * Words the refusal of one step whose reference does not match the event the journal holds at its sequence.
  * @param lead - The start of the sentence for the step.
  * @param reference - The step's reference.
@@ -175,6 +205,9 @@ function refuseCitation(
   withNearest: boolean,
 ): string {
   const event = citable.get(reference.sequence)
+  // A stop attributed to no test is refused for that reason, whatever hash the step names: no other stop of its run can be cited either (F3).
+  if (reference.type === 'stop' && event?.type === 'stop' && event.unattributed)
+    return unattributedStopRefusal(lead, reference.sequence, event)
   // A stop cited with another hash is told the hash the journal holds.
   const expectedHash =
     reference.type === 'stop' && event?.type === 'stop'
@@ -192,6 +225,44 @@ function nearestWords(
   return nearest.length > 0
     ? ` Nearest valid sequences for ${describeCitationClaim(reference)}: ${nearest.join(', ')}.`
     : ` No sequence of this history holds ${describeCitationClaim(reference)}.`
+}
+
+/**
+ * Lists the steps of a saved learning material that cite a stop attributed to no test (F3), by the history's seal or, before it, by a stop's journaled withdrawal, so the learning-material resource can answer the material's revision and name them instead of refusing the read; called by {@link NodeHistoryStore.readLearningMaterialWithWithdrawals} once the material passed the citation check against the events as the run recorded them.
+ * Why it exists: a step saved while a Bun test run recorded could cite its stop; the seal of a run whose report then refused the cited test, or a later pause at which the run withdrew its stops (an unread test window, a second test Bun entered), withdraws that stop, and the agent needs the stored revision to save the material again without it.
+ * @param content - The material's content, already checked against the events as the run recorded them, so each stop step names its stop's source hash.
+ * @param citable - The history's citable events, with the seal's marks.
+ * @returns One entry per such step, in step order, with the sentence {@link assertNodeLearningCitations} refuses it with on a read path; none when the seal withdrew no stop a step cites.
+ * @example
+ * listWithdrawnStopCitations(content, citable)
+ * // => [{ stepId: 'step-one', sequence: 2, reason: 'Saved learning step step-one: sequence 2 is a stop at src/redirect.ts:2 that Codebook could not attribute to the cited test (…), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.' }]
+ */
+export function listWithdrawnStopCitations(
+  content: CitingContent,
+  citable: ReadonlyMap<number, CitableEvent>,
+): WithdrawnStopCitation[] {
+  return content.steps.flatMap((step) => {
+    const reference = step.reference
+    const event = reference && citable.get(reference.sequence)
+    // Only a step that cites a stop the seal attributes to no test is listed.
+    if (
+      reference?.type !== 'stop' ||
+      event?.type !== 'stop' ||
+      event.unattributed === undefined
+    )
+      return []
+    return [
+      {
+        stepId: step.id,
+        sequence: reference.sequence,
+        reason: unattributedStopRefusal(
+          neutralStepLead(step.id),
+          reference.sequence,
+          event,
+        ),
+      },
+    ]
+  })
 }
 
 /**

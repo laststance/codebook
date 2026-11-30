@@ -117,10 +117,11 @@ export type HistoryScanRules<Types extends HistoryTypes> = {
     entry: Types['Entry'],
     header: Types['Header'],
   ): void
-  /** `progress` is what the entries up to and including this one established, for a profile whose citable event needs an earlier entry (an extension capture takes its context from its pause). */
+  /** `progress` is what the entries up to and including this one established, for a profile whose citable event needs an earlier entry (an extension capture takes its context from its pause); `seal` is the sealed history's seal (absent while it records), for a profile whose seal withdraws events from citation (a Bun test history's stops attributed to no test). */
   citableOf(
     entry: Types['Entry'],
     progress: Types['Progress'],
+    seal?: Types['Seal'],
   ): CitableEvent | undefined
   /** Whether a scan keeps the whole entry (a recording keeps only what a summary counts). */
   keeps(entry: Types['Entry']): boolean
@@ -169,6 +170,10 @@ export type HistoryStorageDescriptor<Types extends HistoryTypes> = {
   parseSeal(value: unknown): Types['Seal']
   parseIndex(value: HistoryIndexOf<Types>): HistoryIndexOf<Types>
   scanRules: HistoryScanRules<Types>
+  /** Gives the sentence with which a history without a seal withdrew its stops' attribution, from its entries in journal order, so {@link NodeHistoryStore.citableEventsOf} refuses every stop the summary asks no step for; only the test profile has it (a Bun test run's journaled withdrawal). */
+  unsealedStopWithdrawal?(
+    entries: readonly Types['Entry'][],
+  ): string | undefined
   /** Removes the leftovers of a writer that is gone (a temporary frame blob); called when the store reads a history that has no seal and no live writer. Never rejects. */
   discardInterruptedLeftovers?(directory: string): Promise<void>
   /** Makes the writer of a reserved history; `describeCause` words a failure without private paths. */

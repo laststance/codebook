@@ -19,10 +19,14 @@ import {
   type RetryVitestListingRelease,
   type VitestListingReleaseFailure,
 } from '../utils/listVitestTestFiles'
+import type { CauseRoots } from '../utils/sanitizeCause'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
-import { ROOT_MODE_EXECUTION_PLAN } from './utils/rootModeExecutionPlan'
+import {
+  ROOT_MODE_EXECUTION,
+  ROOT_MODE_EXECUTION_PLAN,
+} from './utils/rootModeExecutionPlan'
 import { sourceBreakpointRequest } from './utils/sourceBreakpointRequest'
 
 /** The adapter's DAP id for Codebook's own breakpoint, as its registration receipt reports it. */
@@ -58,6 +62,8 @@ const LEARNER_BREAKPOINT_ID = 12
  * @param options.openDocumentText - The text the editor holds for the cited source `theme.ts` from the start, whose file and article text is `export const nextTheme = "dark";\n`; without it the editor has no document open until a test types into the source (`typeIntoCitedSource`).
  * @param options.closeFailures - How many first releases of the owned test process fail, each with "process group still running (close <n>)"; the later ones succeed.
  * @param options.stopFailures - How many first stops of a debug session the editor rejects, each with "the debug adapter did not answer the terminate request (stop <n>)", as when the adapter does not answer; the later ones resolve.
+ * @param options.testProgram - The text of a program the run's real launcher starts in place of Vitest (`node <program> run theme.test.ts --inspect-brk=<port>` in the checkout), so the run's output is the program's own; without it the launcher is a stand-in that starts nothing.
+ * @param options.privateRoots - The private roots the run is given, as the service gives its own; without them the run hides the checkout and the home folder.
  *
  * @example
  * ```ts
@@ -103,8 +109,12 @@ async function nodeRunHarness({
   duringInspection,
   vitestRoot,
   childStartDelayMs = 0,
+  testProgram,
+  privateRoots,
 }: {
   declaredStops?: number
+  testProgram?: string
+  privateRoots?: CauseRoots
   /** How long after js-debug's root session the target child session starts; the root is announced first, as in the real tree. */
   childStartDelayMs?: number
   observedLine?: number
@@ -191,14 +201,21 @@ async function nodeRunHarness({
     column: declaredColumn,
   }
   const testTitles = ['theme', 'loads the dark theme']
+  // A run of a test program of its own launches that program for real, so it holds the program's file and an Inspector pause the launcher fills with a port.
+  const programFile = join(directory, 'runner.cjs')
+  if (testProgram !== undefined) await writeFile(programFile, testProgram)
   const launch = {
     workspace: directory,
     vitestRoot:
       vitestRoot === undefined ? directory : join(directory, vitestRoot),
+    execution: ROOT_MODE_EXECUTION,
     testFile: join(directory, 'theme.test.ts'),
     sourceFile,
-    program: 'vitest',
-    args: [],
+    program: testProgram === undefined ? 'vitest' : programFile,
+    args:
+      testProgram === undefined
+        ? []
+        : ['run', 'theme.test.ts', '--inspect-brk'],
     testTitles,
     report: {
       directory: reportDirectory,
@@ -780,35 +797,42 @@ async function nodeRunHarness({
           return []
         },
       },
-      './utils/launchNodeTest': {
-        launchNodeTest: async () => ({
-          processGroup: 4242,
-          inspectorEndpoint: async () => 'ws://127.0.0.1:9229/owned',
-          elapsedMs: () => 10,
-          async result() {
-            calls.push('result')
-            return {
-              exitCode,
-              signal: exitSignal,
-              output:
-                reportStatus === 'failed' ? 'Tests 1 failed' : 'Tests 1 passed',
-            }
-          },
-          async waitForExit() {
-            return exitAfterEntry || testExited
-              ? { exitCode, signal: exitSignal }
-              : undefined
-          },
-          async close(): Promise<void> {
-            closeRequests += 1
-            // The first releases fail as a process group that outlives its signal would.
-            if (closeRequests <= closeFailures)
-              throw new Error(
-                `process group still running (close ${closeRequests})`,
-              )
-          },
-        }),
-      },
+      // A run of a test program of its own keeps the real launcher, which starts that program.
+      ...(testProgram === undefined
+        ? {
+            './utils/launchNodeTest': {
+              launchNodeTest: async () => ({
+                processGroup: 4242,
+                inspectorEndpoint: async () => 'ws://127.0.0.1:9229/owned',
+                elapsedMs: () => 10,
+                async result() {
+                  calls.push('result')
+                  return {
+                    exitCode,
+                    signal: exitSignal,
+                    output:
+                      reportStatus === 'failed'
+                        ? 'Tests 1 failed'
+                        : 'Tests 1 passed',
+                  }
+                },
+                async waitForExit() {
+                  return exitAfterEntry || testExited
+                    ? { exitCode, signal: exitSignal }
+                    : undefined
+                },
+                async close(): Promise<void> {
+                  closeRequests += 1
+                  // The first releases fail as a process group that outlives its signal would.
+                  if (closeRequests <= closeFailures)
+                    throw new Error(
+                      `process group still running (close ${closeRequests})`,
+                    )
+                },
+              }),
+            },
+          }
+        : {}),
       './utils/verifyVitestTestResult': {
         verifyVitestTestResult: async (...request: unknown[]) => {
           calls.push('verify')
@@ -884,6 +908,7 @@ async function nodeRunHarness({
     },
     [{ path: 'theme.ts', hash: source.hash, text: sourceText, lineCount: 2 }],
     ROOT_MODE_EXECUTION_PLAN,
+    privateRoots,
   )
   return {
     run,
@@ -2127,6 +2152,33 @@ test('a launch whose listing budget passes after its last listing ended stops be
       "Error: Timed out waiting for the test's Vitest listings",
     )
     assert.equal(harness.debugStartOptions.length, 0)
+  } finally {
+    await harness.run.stop().catch(() => undefined)
+    await harness.cleanup()
+  }
+})
+
+// protects=the private Vitest report folder that the launch's preparation created is removed by the run's release also when the listing budget passes after the last listing ended, so a start that ends before the attach leaves no report folder behind; fails_when=the run reads the expired budget before the sealed launch is its own, so its release knows no report folder to remove; no_claim=the real folder's creation (prepareNodeTestLaunch tests)
+test('a launch whose listing budget passes after its last listing ended removes its private Vitest report folder', async () => {
+  // Arrange
+  const harness = await nodeRunHarness({
+    launchListingMs: 50,
+    afterListingMs: 300,
+    listingPhaseMs: 200,
+  })
+  try {
+    // Act
+    const failure = await harness.run.prepare().then(
+      () => 'prepared',
+      (error: unknown) => String(error),
+    )
+
+    // Assert
+    assert.equal(
+      failure,
+      "Error: Timed out waiting for the test's Vitest listings",
+    )
+    await assert.rejects(stat(harness.reportDirectory), { code: 'ENOENT' })
   } finally {
     await harness.run.stop().catch(() => undefined)
     await harness.cleanup()
@@ -3452,6 +3504,119 @@ test('a learner’s breakpoint pausing at the column the owned breakpoint is bou
     )
   } finally {
     await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
+// Value: protects=a test run's saved history output (its node-test.output records, which the service appends to the history) leaves out the announcement and help line a real Node inspector prints on the standard error the test shares with it while the test's own line `loading…` is unfinished, and keeps the test's text; fails_when=that worker's live `ws://` address reaches the history after the unfinished `loading…`, or the test's own text is lost; why_new=pass 2 outside voice High: a test runner and its worker share standard error, and the filter passed the rest of a line released in part through verbatim; seam=none; no_claim=the debugger's attach (stand-in editor; the program exits before any attach) and the retained tail (the capture's test)
+test('a test run saves a worker’s inspector announcement that follows the test’s unfinished line without its address, keeping the test’s text', async () => {
+  // Arrange
+  const harness = await nodeRunHarness({
+    testProgram: [
+      "const { spawn } = require('node:child_process')",
+      "process.stderr.write('loading…', () => {",
+      "  const worker = spawn(process.execPath, ['--inspect=127.0.0.1:0', '-e', '0'], { stdio: ['ignore', 'ignore', 'inherit'] })",
+      "  worker.on('exit', () => process.stderr.write(' done\\n'))",
+      '})',
+      '',
+    ].join('\n'),
+  })
+  try {
+    // Act
+    await assert.rejects(
+      harness.run.prepare(),
+      /Owned Node test exited with code 0 before declared stop 1\./,
+    )
+
+    // Assert
+    assert.equal(
+      harness.events
+        .flatMap(({ type, detail }) =>
+          type === 'node-test.output' &&
+          typeof detail === 'object' &&
+          detail !== null &&
+          'text' in detail
+            ? [detail.text]
+            : [],
+        )
+        .join(''),
+      'loading… done\n',
+    )
+  } finally {
+    await harness.cleanup()
+  }
+})
+
+// Value: protects=a test run given no private roots (the native trial's run) publishes its test's output with the opened checkout as <workspace>, also where two writes split the path; fails_when=the run launches its test without private roots, so the absolute checkout path reaches the run's events, the chat and the history; why_new=Codex structured P1: the run handed its launch no roots; seam=none; no_claim=the service's own roots (nodeTestVitestRootService) and the debugger's attach (stand-in editor; the program exits before any attach)
+test('a test run publishes a checkout path its test prints across two writes as <workspace>', async () => {
+  // Arrange
+  const harness = await nodeRunHarness({
+    testProgram: [
+      "const place = process.cwd() + '/theme.test.ts:3:5'",
+      "process.stderr.write('    at ' + place.slice(0, 8))",
+      "setTimeout(() => process.stderr.write(place.slice(8) + '\\n'), 100)",
+      '',
+    ].join('\n'),
+  })
+  try {
+    // Act
+    await assert.rejects(
+      harness.run.prepare(),
+      /Owned Node test exited with code 0 before declared stop 1\./,
+    )
+
+    // Assert
+    assert.equal(
+      harness.events
+        .flatMap(({ type, detail }) =>
+          type === 'node-test.output' &&
+          typeof detail === 'object' &&
+          detail !== null &&
+          'text' in detail
+            ? [detail.text]
+            : [],
+        )
+        .join(''),
+      '    at <workspace>/theme.test.ts:3:5\n',
+    )
+  } finally {
+    await harness.cleanup()
+  }
+})
+
+// Value: protects=a test run given the service's private roots hides those roots in its test's output (a Codebook storage folder reads <storage>), not only the checkout and home folder it falls back to; fails_when=the run ignores the roots it is given, so a storage path the test prints reaches the chat and the history; why_new=Codex structured P1: the run took no roots from the service; seam=none; no_claim=that the service gives its roots (nodeTestVitestRootService) and the debugger's attach (stand-in editor; the program exits before any attach)
+test('a test run given the service’s private roots publishes a storage path its test prints as <storage>', async () => {
+  // Arrange
+  const harness = await nodeRunHarness({
+    privateRoots: { storage: ['/codebook-storage-root'] },
+    testProgram: [
+      "process.stderr.write('    at /codebook-sto')",
+      "setTimeout(() => process.stderr.write('rage-root/learning/run.json\\n'), 100)",
+      '',
+    ].join('\n'),
+  })
+  try {
+    // Act
+    await assert.rejects(
+      harness.run.prepare(),
+      /Owned Node test exited with code 0 before declared stop 1\./,
+    )
+
+    // Assert
+    assert.equal(
+      harness.events
+        .flatMap(({ type, detail }) =>
+          type === 'node-test.output' &&
+          typeof detail === 'object' &&
+          detail !== null &&
+          'text' in detail
+            ? [detail.text]
+            : [],
+        )
+        .join(''),
+      '    at <storage>/learning/run.json\n',
+    )
+  } finally {
     await harness.cleanup()
   }
 })

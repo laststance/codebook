@@ -15,11 +15,12 @@ export type NodeTestVerdict =
  * @param result - The result's process facts; `undefined` when the run recorded no result.
  * @returns
  * - `'Test passed · exit code 0'` for a passing exit
- * - `'Test failed · exit code <n>'` for another exit code
+ * - `'Test failed · exit code <n>'` for another exit code, and `'Test failed · exit code 0'` for exit code 0 beside a report that showed the cited test failed
  * - `'Ended by signal <SIGNAL>'` when a signal ended the process
  * - `'No result recorded'` without a result, and for an exit that names neither a code nor a signal ({@link nodeTestResultKind})
  * @example
  * describeNodeTestResult({ exitCode: 0, signal: null })         // => 'Test passed · exit code 0'
+ * describeNodeTestResult({ exitCode: 0, signal: null, reportStatus: 'failed' }) // => 'Test failed · exit code 0'
  * describeNodeTestResult({ exitCode: 1, signal: null })         // => 'Test failed · exit code 1'
  * describeNodeTestResult({ exitCode: null, signal: 'SIGKILL' }) // => 'Ended by signal SIGKILL'
  * describeNodeTestResult(undefined)                             // => 'No result recorded'

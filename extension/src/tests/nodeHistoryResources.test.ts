@@ -240,8 +240,9 @@ test('a history’s learning-material resource whose history is removed while it
     'node-tests.v1',
     studyId,
   )
-  const readLearningMaterial = store.readLearningMaterial.bind(store)
-  store.readLearningMaterial = async (id) => {
+  const readLearningMaterial =
+    store.readLearningMaterialWithWithdrawals.bind(store)
+  store.readLearningMaterialWithWithdrawals = async (id) => {
     // not cleanup: the store is made to find its history folder removed in the middle of a read
     await rm(historyFolder, { recursive: true, force: true })
     return readLearningMaterial(id)
@@ -378,8 +379,9 @@ test('a history’s learning-material resource whose history is removed right af
     'node-tests.v1',
     studyId,
   )
-  const readLearningMaterial = store.readLearningMaterial.bind(store)
-  store.readLearningMaterial = async (id) => {
+  const readLearningMaterial =
+    store.readLearningMaterialWithWithdrawals.bind(store)
+  store.readLearningMaterialWithWithdrawals = async (id) => {
     const material = await readLearningMaterial(id)
     // not cleanup: the store is made to find its history folder removed in the middle of a read
     await rm(historyFolder, { recursive: true, force: true })

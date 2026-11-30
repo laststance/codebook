@@ -276,6 +276,34 @@ test('an unreadable identity or a relative executable is refused as unreadable',
   }
 })
 
+// Value: protects=a `bun` wrapper on the PATH cannot carry a huge release into the run manifest, the journal or status: a release of 64 characters is still read as reported, a longer one refuses the run with the unreadable-release sentence, never quoted; fails_when=the release is read without a bound (a 65-character release is launched and published), or the bound also refuses a 64-character release; seam=scripted readers; no_claim=how long real canary releases are
+test('a Bun release of 64 characters is read as reported, and a longer one is refused as an unreadable release', async () => {
+  // Arrange
+  const longestRelease = `1.4.5-canary.${'1'.repeat(51)}`
+  const tooLongRelease = `1.4.5-canary.${'1'.repeat(52)}`
+  const longest = scriptedPrograms({
+    bun: async () => identity(longestRelease, '/usr/local/bin/bun'),
+  })
+  const tooLong = scriptedPrograms({
+    bun: async () => identity(tooLongRelease, '/usr/local/bin/bun'),
+  })
+  // Act
+  const accepted = await resolveBunRuntime(longest.runProgram, '/Users/learner')
+  const error = await refusalOf(
+    resolveBunRuntime(tooLong.runProgram, '/Users/learner'),
+  )
+  // Assert
+  assert.deepEqual(accepted, {
+    executable: '/usr/local/bin/bun',
+    version: '1.4.5-canary.111111111111111111111111111111111111111111111111111',
+  })
+  assert.equal(error.code, 'NODE_SERVER_SOURCE_REFUSED')
+  assert.equal(
+    error.message,
+    `node-server's loader "bun" could not read the release of the Bun it found (the first bun on the editor's PATH, then ~/.bun/bin/bun), so nothing was launched.`,
+  )
+})
+
 // Value: protects=the Bun identity probe never hands the editor's credentials or the opened repository's folder to a Bun wrapper or a bunfig preload, even when the version check refuses the run; fails_when=the probe inherits the full parent environment (a variable outside the server launch allowlist reaches the program) or runs in the editor's working folder; seam=the default reader run against a fake bun script that prints its own environment and folder; no_claim=a real Bun installation
 test('the identity probe runs with the restricted server environment and a neutral working folder', async () => {
   // Arrange

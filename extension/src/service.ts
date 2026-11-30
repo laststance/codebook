@@ -25,6 +25,8 @@ import {
   REPOSITORY_SOURCE_LIMIT_BYTES,
   ACTIVE_TIMEOUT_MS,
   API_VERSION,
+  BUN_TEST_API,
+  BUN_TEST_WINDOW_REASON_LIMIT_CHARS,
   CHROME_EXTENSION_FAILED_STATE_CODES,
   CHROME_EXTENSION_PROFILE,
   CHROME_EXTENSION_EXPLAIN_REDIRECT,
@@ -44,6 +46,7 @@ import {
   NODE_SERVER_STATE_CHANGING_METHODS,
   NODE_TEST_MINIMUM_EXTENSION_VERSION,
   NODE_TEST_PROFILE,
+  NODE_TEST_READINESS_NOTE,
   RECORDING_REASON_LIMIT_CHARS,
   OPERATIONS_CONFIG_VERSION,
   REPOSITORY_BROWSER_ACTION,
@@ -95,7 +98,10 @@ import {
 import type { NodeServerHistoryRecorder } from './nodeServerHistoryRecorder'
 import { nodeServerLearningMaterialContentSchema } from './nodeServerLearningSchemas'
 import { describeNodeServerProfile } from './nodeServerProfile'
-import type { NodeTestConfiguration } from './nodeTestConfigSchemas'
+import {
+  nodeTestConfigSchema,
+  type NodeTestConfiguration,
+} from './nodeTestConfigSchemas'
 import { nodeTestLearningMaterialContentSchema } from './nodeTestHistorySchemas'
 import type { NodeTestLearningMaterialContent } from './nodeTestHistorySchemas'
 import type { NodeTestHistoryStore } from './nodeTestHistoryStore'
@@ -167,6 +173,7 @@ import { canonicalDefinition } from './utils/canonicalDefinition'
 import { canonicalPackageRootOfConfiguration } from './utils/canonicalPackageRootOfConfiguration'
 import { causeRootsFor } from './utils/causeRootsFor'
 import { configuredStops } from './utils/configuredStops'
+import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
 import { createChromeExtensionJournal } from './utils/createChromeExtensionJournal'
 import { createNodeServerJournal } from './utils/createNodeServerJournal'
 import { cutCauseForDisplay } from './utils/cutCauseForDisplay'
@@ -191,6 +198,7 @@ import {
   describeSignInRequiredDetails,
   type SignInRunFacts,
 } from './utils/describeSignInRequiredDetails'
+import { boundedText, integerField } from './utils/eventFieldReaders'
 import {
   explanationPlace,
   type ExplanationPlace,
@@ -228,7 +236,7 @@ import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { numberSourceLines } from './utils/numberSourceLines'
 import { parseChromeExtensionConfiguration } from './utils/parseChromeExtensionConfiguration'
 import { pauseLabelOf } from './utils/pauseLabelOf'
-import type { NodeTestExecutionPlan } from './utils/planNodeTestExecution'
+import type { NodeTestRunPlan } from './utils/planNodeTestExecution'
 import { pointRootStartToPackages } from './utils/pointRootStartToPackages'
 import { prepareNodeScriptStudy } from './utils/prepareNodeScriptStudy'
 import { prepareNodeServerStudy } from './utils/prepareNodeServerStudy'
@@ -453,7 +461,7 @@ export type StudyRecord = StudyRecordState &
       configurationHash: string
       descriptor: ConfiguredDescriptor
       /** The plan of the pre-history check ({@link StudyEnvironment.checkNodeTestFiles}), kept outside `configuration` so `configurationHash` stays the agent's; the manifest names its facts. */
-      execution?: NodeTestExecutionPlan
+      execution?: NodeTestRunPlan
     }
     nodeServer?: NodeServerRecordState
     nodeScript?: NodeScriptRecordState
@@ -1259,9 +1267,40 @@ export class StudyService {
     return { savedSession }
   }
 
+  /**
+   * Builds the `bunTest` and `readiness` members of the node-test profile's prerequisites for {@link StudyService.status}: what the environment's Bun check found ({@link StudyEnvironment.bunTestReadiness}), each sentence sanitized as the other prerequisites are, and the sentence that says which runner `ready` answers for.
+   * Called once per status answer, beside the environment's prerequisites, so the Bun probe runs in parallel with the other checks.
+   * @returns
+   * - `{ bunTest, readiness }` when the environment checks Bun; a check that fails reads as not ready with its sanitized cause
+   * - `{}` for an environment without the check, which then reports no `bunTest`
+   * @example await this.bunTestReadinessField() // => { bunTest: { ready: true, missing: [], version: '1.4.5' }, readiness: 'ready and missing answer for adapter "vitest-node" …' }
+   */
+  private async bunTestReadinessField(): Promise<{
+    bunTest?: BunTestReadiness
+    readiness?: string
+  }> {
+    if (!this.environment.bunTestReadiness) return {}
+    const bunTest = await this.environment
+      .bunTestReadiness()
+      .catch((error: unknown): BunTestReadiness => ({
+        ready: false,
+        missing: [this.sanitizedCause(error)],
+      }))
+    return {
+      // Every sentence reaches the agent sanitized, as the profile's own missing entries do (F257).
+      bunTest: {
+        ...bunTest,
+        missing: bunTest.missing.map((sentence) =>
+          this.sanitizedCause(sentence),
+        ),
+      },
+      readiness: NODE_TEST_READINESS_NOTE,
+    }
+  }
+
   /** Describes actual capabilities before an agent chooses an operation; called by discovery. @example await service.status() */
   async status() {
-    const [reportedPrerequisites, repository] = await Promise.all([
+    const [reportedPrerequisites, repository, bunFields] = await Promise.all([
       // Status alone discovers the Next apps below the root (AC 4); a start judges its own package.
       this.environment
         .prerequisites({ discoverPackages: true })
@@ -1278,6 +1317,8 @@ export class StudyService {
             ready: false,
             reason: 'Repository storage is unavailable.',
           }),
+      // The bun-test adapter's Bun is looked for beside the other checks, never after them.
+      this.bunTestReadinessField(),
     ])
     // A missing prerequisite can quote a file error that names the repository or the home directory: every sentence reaches the agent sanitized (F257).
     const prerequisites = this.sanitizedPrerequisites(reportedPrerequisites)
@@ -1345,13 +1386,14 @@ export class StudyService {
         {
           id: NODE_TEST_PROFILE,
           title: 'Repository Node test',
-          description:
-            'Run one cited repository Vitest test with ordered native Node source stops.',
+          description: `Run one cited repository test (Vitest on Node, or Bun's test runner from API ${BUN_TEST_API}) with ordered native source stops.`,
           requiresConfiguration: true,
           configurationVersions: [1],
           minimumExtensionVersion: NODE_TEST_MINIMUM_EXTENSION_VERSION,
           helpUri: 'codebook://help/node-test',
           adapter: 'vitest-node',
+          // Every runner a configuration may name, read from its schema; `adapter` stays the Vitest default for older readers.
+          adapters: [...nodeTestConfigSchema.shape.adapter.options],
           actions: [],
           items: [],
           expectations: [],
@@ -1368,7 +1410,8 @@ export class StudyService {
             inspections: REPOSITORY_INSPECTION_LIMIT,
             sourceBytes: { typescript: REPOSITORY_SOURCE_LIMIT_BYTES },
           },
-          prerequisites: nodeTestAdapter,
+          // The bun-test adapter's Bun sits beside the Vitest search; `ready` keeps its Vitest meaning.
+          prerequisites: { ...nodeTestAdapter, ...bunFields },
           recording: {
             available: true,
             reason:
@@ -2559,7 +2602,7 @@ export class StudyService {
 
   /**
    * Runs a test run's continuation to its next declared stop or to its result, with the journal entry each writes; called by {@link StudyService.continue}, which keeps the promise on the run so a stop settles it before the seal (EN5).
-   * A result whose exit says the test did not pass is recorded even when Vitest's report could not confirm the cited test, and the run's error names the report ({@link OwnedNodeTestRun.complete}); an exit 0 without a confirming report rejects, so no result entry claims a pass nothing confirmed.
+   * A result whose exit says the test did not pass is recorded even when the test runner's report (Vitest's or Bun's) could not confirm the cited test, and the run's error names the report ({@link OwnedNodeTestRun.complete}); an exit 0 without a confirming report rejects, so no result entry claims a pass nothing confirmed.
    * @param record - The test run.
    * @param run - Its owned Node test runtime.
    * @throws A `STALE_PAUSE` {@link StudyError} when a stop cancelled the continuation, which leaves the run without an error of its own; the run's error, naming its cause, for any other failure, after which the run is stopped.
@@ -2659,6 +2702,7 @@ export class StudyService {
 
   /**
    * Runs a Node test to its end after its last declared stop and journals the result; called by {@link StudyService.continueNodeTest} for the final continuation.
+   * A result whose test report could not confirm the cited test makes the run's error, which names the runner whose report it was (Vitest's, or Bun's for an `adapter: "bun-test"` run).
    * @param record - The Node test run.
    * @param run - Its owned runtime.
    * @example await this.completeNodeTest(record, run)
@@ -2672,12 +2716,16 @@ export class StudyService {
     await record.nodeHistoryWriter?.appendResult(result, result.elapsedMs)
     // The same for a result that arrives after the deadline's failure (F77).
     if (record.nodePhase === 'advancing') record.nodePhase = 'completed'
-    // The exit already says the test did not pass; the run's error names why Vitest's report could not confirm the cited test.
+    // The exit already says the test did not pass; the run's error names why the runner's report could not confirm the cited test.
     if (result.reportFailure !== undefined) {
+      const report =
+        record.nodePrepared?.configuration.adapter === 'bun-test'
+          ? "Bun's test report"
+          : "Vitest's test report"
       record.error = this.sanitizedError(
         new StudyError(
           'RUNTIME_FAILED',
-          `${describeNodeTestResult(result)}, and Vitest's test report could not confirm the cited test: ${result.reportFailure}`,
+          `${describeNodeTestResult(result)}, and ${report} could not confirm the cited test: ${result.reportFailure}`,
         ),
       )
       queueMicrotask(() => {
@@ -4155,6 +4203,7 @@ export class StudyService {
             result: record.nodeResult,
             hasError: Boolean(record.error),
             stopped: record.stopped,
+            stopsUnattributed: this.nodeStopsUnattributed(record),
           })
         : undefined
     const participantView = (name: 'server' | 'browser') => {
@@ -5173,11 +5222,13 @@ export class StudyService {
         )
         this.environment.assertWorkspace?.()
       }
-      // A node-test start waits on its own prerequisites, never on the repository-wide Vitest search: the pre-history check resolves the cited test's own Vitest.
+      // A node-test start waits on its own adapter's prerequisites, never on the repository-wide Vitest search: the pre-history check resolves the cited test's own Vitest, or a bun-test start's Bun, which needs no external Node.
       const selectedPrerequisites =
         record.profile === NODE_TEST_PROFILE &&
         this.environment.nodeTestStartPrerequisites
-          ? await this.environment.nodeTestStartPrerequisites()
+          ? await this.environment.nodeTestStartPrerequisites(
+              record.nodePrepared?.configuration.adapter ?? 'vitest-node',
+            )
           : await this.environment.prerequisites().then(
               async (prerequisites) =>
                 // A nested Next app is judged by its own package, never by the root's readiness.
@@ -5297,6 +5348,9 @@ export class StudyService {
               detail && typeof detail === 'object'
                 ? (detail as Record<string, unknown>)
                 : {}
+            // A Bun run's withdrawal of its stops goes into the history's journal at once, as a storage-only entry the run's events do not list (/gstack-ship pass 3).
+            if (type === 'node-test.stops-unattributed')
+              return this.journalNodeStopsUnattributed(record, input)
             let historyWrite: Promise<void> | undefined
             if (type === 'node-test.output' && record.nodeHistoryWriter) {
               const output: NodeTestOutputEvent = {
@@ -5334,7 +5388,14 @@ export class StudyService {
                         : [],
                     }
                   : type === 'node-test.result'
-                    ? { exitCode: input.exitCode, signal: input.signal }
+                    ? {
+                        exitCode: input.exitCode,
+                        signal: input.signal,
+                        // A Bun run's failed verdict beside its exit code 0, so the events list never reads it as a pass.
+                        ...(input.reportStatus === 'failed'
+                          ? { reportStatus: 'failed' }
+                          : {}),
+                      }
                     : type === 'node-test.debugger-error'
                       ? {
                           message:
@@ -5451,7 +5512,30 @@ export class StudyService {
                                                             )
                                                           : 'paused',
                                                     }
-                                                  : { omitted: true }
+                                                  : // A Bun pause at a declared stop outside the cited test: which stop, how many tests Bun had entered, and whether Codebook resumed it or left it to the learner.
+                                                    type ===
+                                                      'node-test.stop-outside-test'
+                                                    ? {
+                                                        index: input.index,
+                                                        testsEntered:
+                                                          integerField(
+                                                            input.testsEntered,
+                                                          ),
+                                                        resumed:
+                                                          input.resumed ===
+                                                          true,
+                                                      }
+                                                    : // A Bun pause whose test window could not be read counts as before; the agent reads why.
+                                                      type ===
+                                                        'node-test.test-window-unconfirmed'
+                                                      ? {
+                                                          index: input.index,
+                                                          reason: boundedText(
+                                                            input.reason,
+                                                            BUN_TEST_WINDOW_REASON_LIMIT_CHARS,
+                                                          ),
+                                                        }
+                                                      : { omitted: true }
             const serialized = JSON.stringify(safe)
             const byteLength = Buffer.byteLength(serialized)
             if (
@@ -5479,6 +5563,8 @@ export class StudyService {
           },
           record.nodePrepared.descriptor.sources,
           record.nodePrepared.execution,
+          // One snapshot of the private roots for this run, as for a server run: its launch hides them in the test's output before the events and the history hold it.
+          this.causeRoots,
         )
         if (this.stopping || record.stopping) return
         const firstStop = await record.nodeRun.prepare()
@@ -5920,7 +6006,7 @@ export class StudyService {
 
   /**
    * Seals a test run's history once its release and its continuation have ended; called by {@link StudyService.stopRecord}.
-   * The seal is `complete` from the test's own facts (EN4): its last continuation completed, every declared stop was captured with every required fact read, and the result verifiably passed. A run that went on without a required fact (Cycle 0052 task 5) seals partial, naming the facts (task 72). Then the run's learning coverage is counted from the stops and the result the writer wrote and the material this window saved (EN2). A seal that throws leaves the journal as an interrupted prefix and the run's `HISTORY_SEAL_FAILED`, with its sanitized cause and one Output › Codebook entry.
+   * The seal is `complete` from the test's own facts (EN4, {@link StudyService.nodeHistorySealOutcome}): its last continuation completed, every declared stop was captured with every required fact read, and the result verifiably passed. A run that went on without a required fact (Cycle 0052 task 5) seals partial, naming the facts (task 72). A Bun test run whose report refused the cited test seals partial with its stops attributed to no test ({@link StudyService.markUnattributedStops}, F3), and so does one whose stop paused with its test window unread, with that sentence as its reason when the test otherwise passed. Then the run's learning coverage is counted from the stops and the result the writer wrote and the material this window saved (EN2). A seal that throws leaves the journal as an interrupted prefix and the run's `HISTORY_SEAL_FAILED`, with its sanitized cause and one Output › Codebook entry.
    * @param record - The test run.
    * @param writer - Its history writer, still recording.
    * @example await this.sealNodeHistory(record, record.nodeHistoryWriter)
@@ -5929,31 +6015,10 @@ export class StudyService {
     record: StudyRecord,
     writer: NodeTestHistoryWriter,
   ): Promise<void> {
-    const expectedStops = record.nodePrepared
-      ? 1 + (record.nodePrepared.configuration.additionalStops?.length ?? 0)
-      : Number.POSITIVE_INFINITY
-    const passed =
-      nodeTestResultKind(record.nodeResult) === 'passed' &&
-      record.nodeResult?.reportFailure === undefined
-    const capturedAll =
-      record.nodePhase === 'completed' &&
-      passed &&
-      record.nodeStops?.length === expectedStops
-    const unread = (record.nodeStops ?? []).flatMap((stop) =>
-      this.unreadRequiredFacts(record, stop).map(
-        (fact) => `${fact} at ${stop.source.path}:${stop.frame.line}`,
-      ),
-    )
-    // A history whose stops lack a required fact lacks evidence the question asked for, however the test ended.
-    const complete = capturedAll && unread.length === 0
-    const reason = complete
-      ? undefined
-      : capturedAll
-        ? this.sanitizedCause(
-            `The test passed, but the debugger could not read the required ${unread.length === 1 ? 'fact' : 'facts'} ${unread.join(', ')}.`,
-          )
-        : this.partialHistoryReason(record)
+    const { complete, reason } = this.nodeHistorySealOutcome(record, writer)
     try {
+      // The seal of a Bun run whose report refused the cited test attributes its stops to no test, so no saved step can cite one as the cited test's observation (F3).
+      this.markUnattributedStops(record, writer)
       record.nodeHistoryHash = await this.finishNodeHistory(
         writer,
         complete ? 'complete' : 'partial',
@@ -5966,7 +6031,7 @@ export class StudyService {
       // The material is read after that wait: a save landing during it finds no count yet to refresh, so this count must include it.
       record.nodeLearning = this.nodeLearningOf(
         writer.learningNeeds(),
-        record.nodeLearningMaterial,
+        this.countedNodeLearningMaterial(record, writer),
         captureMissing,
       )
     } catch (error) {
@@ -5980,6 +6045,56 @@ export class StudyService {
         record.nodeHistoryFailure,
       )
     }
+  }
+
+  /**
+   * Decides how a test run's history is sealed, from the test's own facts (EN4); called by {@link StudyService.sealNodeHistory} before it seals.
+   * `complete` needs the last continuation completed, every declared stop captured with every required fact read, the result verifiably passed and, for a Bun run, its stops attributed to the cited test: a Bun run keeps an unread test window's withdrawal after a report that confirmed the cited test passed (F3), and the writer refuses a complete seal that attributes the stops to no test.
+   * @param record - The test run.
+   * @param writer - Its history writer, still recording.
+   * @returns
+   * - `{ complete: true }` for a history that holds every observation the question asked for
+   * - `{ complete: false, reason }` otherwise, sanitized: the run's error, failed result or interruption ({@link StudyService.partialHistoryReason}); for a passing test, the required facts the debugger could not read (task 72), else the sentence the Bun run attributes its stops to no test with
+   * @example this.nodeHistorySealOutcome(record, writer) // => { complete: false, reason: 'The test passed, but the debugger could not read the required fact value:nextTheme at src/theme.ts:1.' }
+   */
+  private nodeHistorySealOutcome(
+    record: StudyRecord,
+    writer: NodeTestHistoryWriter,
+  ): { complete: boolean; reason?: string } {
+    const expectedStops = record.nodePrepared
+      ? 1 + (record.nodePrepared.configuration.additionalStops?.length ?? 0)
+      : Number.POSITIVE_INFINITY
+    const passed =
+      nodeTestResultKind(record.nodeResult) === 'passed' &&
+      record.nodeResult?.reportFailure === undefined
+    const capturedAll =
+      record.nodePhase === 'completed' &&
+      passed &&
+      record.nodeStops?.length === expectedStops
+    // A run that did not pass with every declared stop ends partial for its own cause.
+    if (!capturedAll)
+      return { complete: false, reason: this.partialHistoryReason(record) }
+    const unread = (record.nodeStops ?? []).flatMap((stop) =>
+      this.unreadRequiredFacts(record, stop).map(
+        (fact) => `${fact} at ${stop.source.path}:${stop.frame.line}`,
+      ),
+    )
+    // A history whose stops lack a required fact lacks evidence the question asked for, however the test ended.
+    if (unread.length > 0)
+      return {
+        complete: false,
+        reason: this.sanitizedCause(
+          `The test passed, but the debugger could not read the required ${unread.length === 1 ? 'fact' : 'facts'} ${unread.join(', ')}.`,
+        ),
+      }
+    // So does one whose stops the Bun run attributed to no test.
+    const stopsRefusal =
+      writer.header.configuration.adapter === 'bun-test'
+        ? record.nodeRun?.reportRefusal
+        : undefined
+    return stopsRefusal === undefined
+      ? { complete: true }
+      : { complete: false, reason: this.sanitizedCause(stopsRefusal) }
   }
 
   /**
@@ -6006,6 +6121,85 @@ export class StudyService {
       await this.sealRetryDelay(SEAL_RETRY_DELAY_MS)
       return writer.finish(status, reason)
     }
+  }
+
+  /**
+   * Gives the learning material a test run's coverage counts at its seal: the material this window saved, unless the seal attributed the run's stops to no test and the material cites one, which the store no longer reads either (F3); called by {@link StudyService.sealNodeHistory}, so the run resource and the history resource agree.
+   * @param record - The test run.
+   * @param writer - Its history writer, just sealed.
+   * @returns
+   * - The saved material, as the store reads it
+   * - `undefined` for a material saved while the run recorded that cites a stop the seal attributes to no test, as for no material
+   * @example this.countedNodeLearningMaterial(record, writer) // => undefined for a pause-time step citing a refused Bun run's stop
+   */
+  private countedNodeLearningMaterial(
+    record: StudyRecord,
+    writer: NodeTestHistoryWriter,
+  ): StudyRecord['nodeLearningMaterial'] {
+    const material = record.nodeLearningMaterial
+    // The store's citation check refuses the whole material for one such step, so the count does too.
+    const citesUnattributedStop =
+      writer.stopsUnattributed &&
+      material?.content.steps.some((step) => step.reference?.type === 'stop')
+    return citesUnattributedStop ? undefined : material
+  }
+
+  /**
+   * Writes a Bun test run's withdrawal of its stops' attribution into its history's journal as soon as the run saw it (a test window it could not read, a second test Bun entered, or Bun's report that refused the cited test), sanitized as the seal's mark is ({@link StudyService.markUnattributedStops}), so a save or a read before the seal, and a history interrupted before it, refuse every stop of the run (Cycle 0156 /gstack-ship pass 3).
+   * Called by the journal callback a test run's runtime gets, for its `node-test.stops-unattributed` event ({@link OwnedNodeTestRun}).
+   * @param record - The test run.
+   * @param detail - The event's detail: the run's sentence and the time it saw it.
+   * @returns The journal write, which settles once the entry is durable; `undefined` for a run without a history, or a detail without a sentence, which journals nothing.
+   * @example await this.journalNodeStopsUnattributed(record, { reason: 'Bun had entered 2 tests of src/theme.test.ts when declared stop 2 paused (…)', elapsedMs: 812 })
+   */
+  private journalNodeStopsUnattributed(
+    record: StudyRecord,
+    detail: Record<string, unknown>,
+  ): Promise<void> | undefined {
+    const writer = record.nodeHistoryWriter
+    // An empty sentence is no entry the journal accepts, and a refused entry would end its timeline.
+    if (!writer || typeof detail.reason !== 'string' || detail.reason === '')
+      return undefined
+    return writer.appendStopsUnattributed(
+      this.sanitizedCause(detail.reason),
+      Number(detail.elapsedMs),
+    )
+  }
+
+  /**
+   * Says whether a Bun test run attributes its stops to no test now: its report refused the cited test, or the run withdrew them at run time and no report ended that ({@link NodeTestRuntime.reportRefusal}), the sentence its seal marks the stops with ({@link StudyService.markUnattributedStops}).
+   * Read by {@link StudyService.state} for {@link projectNodeTestOutcome}, so a passing test whose stops no test owns never reads demonstrated (Cycle 0156 /gstack-ship pass 3).
+   * @param record - The test run.
+   * @returns `true` for such a Bun run; `false` for any other, also every Vitest run, whose report's refusals fail the run.
+   * @example this.nodeStopsUnattributed(record) // => true for a passing Bun run whose stop paused with its test window unread
+   */
+  private nodeStopsUnattributed(record: StudyRecord): boolean {
+    return (
+      record.nodePrepared?.configuration.adapter === 'bun-test' &&
+      record.nodeRun?.reportRefusal !== undefined
+    )
+  }
+
+  /**
+   * Marks, right before a test run's seal, that none of its stops is the cited test's observation, with the sanitized sentence a Bun test run's report refused the cited test with ({@link NodeTestRuntime.reportRefusal}): the seal then attributes the run's stops to no test (F3). Called by {@link StudyService.sealNodeHistory} inside its seal attempt.
+   * Why it exists: Bun has no listing, so a title pattern that matches two tests runs both, and the stops recorded meanwhile name no test; only the report at the run's end tells, and nothing withdrew them before.
+   * A Vitest run's history (header 2) gets no mark although its report can refuse the cited test too (Vitest 5 can select two tests with one anchored pattern): an older Codebook reads that history's seal strictly and would no longer open it.
+   * @param record - The test run.
+   * @param writer - Its history writer, still recording.
+   * @returns When the writer holds the mark, or when the run needs none: its report confirmed the cited test, was never read (the run stopped or failed before its result) or the run is no Bun test run.
+   * @example this.markUnattributedStops(record, writer) // the seal of a Bun run whose two matched tests both ran holds unattributedStops
+   */
+  private markUnattributedStops(
+    record: StudyRecord,
+    writer: NodeTestHistoryWriter,
+  ): void {
+    const refusal = record.nodeRun?.reportRefusal
+    if (
+      refusal === undefined ||
+      writer.header.configuration.adapter !== 'bun-test'
+    )
+      return
+    writer.markStopsUnattributed(this.sanitizedCause(refusal))
   }
 
   /**

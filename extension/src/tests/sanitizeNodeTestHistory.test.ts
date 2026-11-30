@@ -90,7 +90,9 @@ test('a replay’s recorded texts come without bidirectional and terminal contro
         ? entry.text
         : entry.type === 'result'
           ? entry.outputTail
-          : entry.facts.map((fact) => fact.display).join(),
+          : entry.type === 'stop'
+            ? entry.facts.map((fact) => fact.display).join()
+            : entry.reason,
     ),
     ['passed ', 'green\n', 'evil', 'tail reversed'],
   )

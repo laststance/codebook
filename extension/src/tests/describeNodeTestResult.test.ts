@@ -43,3 +43,17 @@ test('an exit that names neither a code nor a signal reads as no result', () => 
   assert.equal(nodeTestResultKind(result), 'none')
   assert.equal(describeNodeTestResult(result), 'No result recorded')
 })
+
+// Value: protects=nodeTest.testResult and the learner's verdict of a Bun run whose report showed the cited test failed while Bun exited 0: failed, naming the real exit code 0; fails_when=the exit code alone decides, so the confirmed failure reads as a pass; why_new=Cycle 0156 /gstack-ship pass 1 (Codex structured P2): a result held no fact beside its exit; seam=none; no_claim=which runs record the report's verdict (ownedNodeTestRunBun tests)
+test('a test whose runner’s report showed it failed reads failed with exit code 0 although its process exited 0', () => {
+  // Arrange
+  const result = { exitCode: 0, signal: null, reportStatus: 'failed' as const }
+
+  // Act
+  const kind = nodeTestResultKind(result)
+  const verdict = describeNodeTestResult(result)
+
+  // Assert
+  assert.equal(kind, 'failed')
+  assert.equal(verdict, 'Test failed · exit code 0')
+})

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import {
   chmod,
   mkdir,
@@ -41,6 +41,7 @@ import {
   HISTORY_HEADER_FILE,
   HISTORY_JOURNAL_FILE,
   HISTORY_SEAL_FILE,
+  withHistoryPublicationTurn,
 } from './nodeHistoryJournalWriter'
 import {
   nodeTestHistoryLearningDecisionSchema,
@@ -57,7 +58,11 @@ import type {
   StepUnderstandingDecision,
   StepUnderstandingFile,
 } from './stepUnderstandingSchemas'
-import { saveStepLead } from './utils/assertNodeLearningCitations'
+import {
+  listWithdrawnStopCitations,
+  saveStepLead,
+  type WithdrawnStopCitation,
+} from './utils/assertNodeLearningCitations'
 import { atomicPrivateWrite } from './utils/atomicPrivateWrite'
 import { causeRootsFor } from './utils/causeRootsFor'
 import { cutHistoryReason } from './utils/cutHistoryReason'
@@ -76,6 +81,7 @@ import {
   type RecordingScan,
 } from './utils/recordingJournalScan'
 import { sanitizeCause } from './utils/sanitizeCause'
+import { spreadStopWithdrawal } from './utils/spreadStopWithdrawal'
 import type { CurrentStepHash } from './utils/stepUnderstanding'
 import {
   readStepUnderstandingFile,
@@ -754,7 +760,11 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
             ? { reason: cutHistoryReason(scan.brokenReason) }
             : {}),
         },
-        citable: scan.citable,
+        // A recording has no seal, so the journal's withdrawal reaches every stop, as in the full read; the scan keeps its own events unchanged.
+        citable: spreadStopWithdrawal(
+          scan.citable,
+          this.descriptor.unsealedStopWithdrawal?.(scan.kept),
+        ),
         scan,
       }
     }
@@ -1143,7 +1153,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     })
   }
 
-  /** Restores AI-authored explanations only when every referenced stop, output or result exists in the sealed journal.
+  /** Restores AI-authored explanations only when every referenced stop, output or result exists in the sealed journal; the read of a replay the Study workspace opens and of the server, extension and script histories' material resources, while a test history's resource reads {@link readLearningMaterialWithWithdrawals}.
    * @param studyId - The exact workspace-bound Node history to inspect.
    * @returns The saved learning material, or undefined before an agent explanation is saved.
    * @throws When the material is malformed, stale, foreign or refers to different recorded evidence.
@@ -1159,6 +1169,42 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       this.citableEventsOf(await this.read(studyId)),
     )
     return material
+  }
+
+  /**
+   * Reads a history's learning material for the agent's `learning-material` resource, the revision the next save sends as `expectedRevision`; called by {@link readResource} for a test history.
+   * Unlike {@link readLearningMaterial}, the replay's read, a step that cites a stop the seal attributed to no test after the step was saved (at a pause of a Bun test run whose report then refused the cited test, F3), or that a later stop's journaled withdrawal reached before the seal (an unread test window, or a second test Bun entered), does not refuse the read: the step is named, and the agent saves the material again at this revision without it.
+   * @param studyId - The history's study id.
+   * @returns `undefined` before the first save; otherwise the saved material, with `withdrawnCitations` ({@link listWithdrawnStopCitations}) only when a step cites such a stop: the material then counts as no learning, as its summary says.
+   * @throws The `INVALID_REFERENCE` refusal of a step that cites what the journal never held as cited, as {@link readLearningMaterial} throws it; when the material or the journal does not read or verify.
+   * @example await store.readLearningMaterialWithWithdrawals(studyId) // => { revision: 1, content: { … }, withdrawnCitations: [{ stepId: 'step-one', sequence: 2, reason: 'Saved learning step step-one: …' }] }
+   */
+  // Called by the resources on the service's test store, typed as the subclass NodeTestHistoryStore, which static analysis cannot trace to this class.
+  // fallow-ignore-next-line unused-class-member
+  async readLearningMaterialWithWithdrawals(
+    studyId: string,
+  ): Promise<
+    | (Types['Material'] & { withdrawnCitations?: WithdrawnStopCitation[] })
+    | undefined
+  > {
+    const material = await this.readLearningMaterialFile(studyId)
+    if (!material) return undefined
+    const history = await this.read(studyId)
+    // The material is checked against the events as the run recorded them, before its seal or a stop's journaled withdrawal could withdraw a stop: any other mismatch still refuses the read.
+    this.descriptor.learningMaterial.assertCitations(
+      material.content,
+      this.journalEventsOf({
+        header: history.header,
+        entries: history.entries,
+      }),
+    )
+    const withdrawnCitations = listWithdrawnStopCitations(
+      material.content,
+      this.citableEventsOf(history),
+    )
+    return withdrawnCitations.length > 0
+      ? { ...material, withdrawnCitations }
+      : material
   }
 
   /**
@@ -1206,7 +1252,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       throw new Error('No Node history has this study id.')
     const previous =
       this.learningMaterialWrites.get(studyId) ?? Promise.resolve(undefined)
-    // The journal is read and the citations checked before the storage lock is taken, so the lock is held only for the revision check and the write; a refusal waits for the revision check, which has always come first.
+    // The journal is read and the citations checked before the storage lock is taken, so the lock is held only for the revision check and the write; a history whose seal or journal changed since is checked again in its publication turn, right before the write, and once more right after it. A refusal waits for the revision check, which has always come first.
     const prepared = this.prepareLearningMaterial(studyId, content)
     prepared.catch(() => undefined)
     // This window's saves queue in order; the revision check and the write of each run under the storage lock, so a save of another window never interleaves between them.
@@ -1241,17 +1287,19 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /**
-   * Reads the history's journal, parses the offered content and checks its citations, all before the storage lock; the outcome is what {@link writeLearningMaterial} throws or writes after its revision check.
+   * Reads the history's journal, parses the offered content and checks its citations, before the storage lock, and again in the publication turn when the history changed since, right before the write and right after it ({@link publishLearningMaterial}); the outcome is what {@link writeLearningMaterial} throws or writes after its revision check.
    * @param studyId - The history the material explains.
    * @param content - The content an agent offered.
-   * @returns The parsed content, the journal it was checked against and the refusal a citation earned, if any.
-   * @example const prepared = await this.prepareLearningMaterial(studyId, content)
+   * @returns The parsed content, whether the history was sealed and the journal's size in bytes as read before the journal (`undefined` when it could not be read), and the refusal a citation earned, if any.
+   * @example const prepared = await this.prepareLearningMaterial(studyId, content) // => { content, sealed: false, journalBytes: 812, refusal: undefined }
    */
   private async prepareLearningMaterial(
     studyId: string,
     content: Types['MaterialContent'],
   ) {
     const codec = this.descriptor.learningMaterial
+    // The size is read before the journal, so any byte appended after it differs from it at the publication's look ({@link historyChangedSince}).
+    const journalBytes = this.journalSize(studyId)
     const history = await this.read(studyId)
     let refusal: unknown, parsedContent: Types['MaterialContent'] | undefined
     try {
@@ -1264,21 +1312,71 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     } catch (error) {
       refusal = error
     }
-    return { content: parsedContent, status: history.status, refusal }
+    return {
+      content: parsedContent,
+      sealed: history.seal !== undefined,
+      journalBytes,
+      refusal,
+    }
   }
 
+  /**
+   * Reads the size of a history's journal; called by {@link prepareLearningMaterial} right before it reads the journal, and by {@link historyChangedSince} in the publication turn.
+   * Synchronous on purpose, as the seal's look of {@link historyChangedSince} is: one look at the local disk, so the size is read before the journal's read starts, and the save's first awaited step stays its read of the history.
+   * @param studyId - The history's study id.
+   * @returns The journal's size in bytes, or `undefined` when it cannot be read.
+   * @example this.journalSize(studyId) // => 812
+   */
+  private journalSize(studyId: string): number | undefined {
+    try {
+      return lstatSync(join(this.path(studyId), HISTORY_JOURNAL_FILE)).size
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Says whether a history's seal or journal changed since a check of a learning material read them, so the check no longer stands for the write; called by {@link publishLearningMaterial} in the publication turn, before the rename and right after it.
+   * A sealed journal never changes, and an unsealed one only grows (F3: a seal, or an entry that withdraws the run's stops, may have landed since, in this window or another). A size that could not be read, at the check or now, proves no sameness.
+   * @param studyId - The history's study id.
+   * @param checked - What the check read ({@link prepareLearningMaterial}): whether the history was sealed and the journal's size.
+   * @returns `true` when a seal stands that the check did not see, or the reverse, when the journal's size differs, and when either size is unknown; `false` when the seal and two known sizes are as the check read them.
+   * @example this.historyChangedSince(studyId, { sealed: false, journalBytes: 812 }) // => true once a stop was appended
+   * @example this.historyChangedSince(studyId, { sealed: false, journalBytes: undefined }) // => true
+   */
+  private historyChangedSince(
+    studyId: string,
+    checked: { sealed: boolean; journalBytes: number | undefined },
+  ): boolean {
+    const isSealed = existsSync(join(this.path(studyId), HISTORY_SEAL_FILE))
+    const journalBytes = this.journalSize(studyId)
+    return (
+      isSealed !== checked.sealed ||
+      journalBytes === undefined ||
+      checked.journalBytes === undefined ||
+      journalBytes !== checked.journalBytes
+    )
+  }
+
+  /**
+   * Checks the stored revision and writes the next one; the body of {@link saveLearningMaterial}, run under the storage lock once this window's earlier saves of the history ended.
+   * The write takes the history's publication turn, which the seal and every test entry but an output take too, in this window and, by the history's publication lock, in every other ({@link publishLearningMaterial}). The check before the lock is checked again there when the history changed since: a save can wait for the lock while the run goes on, the entries a refused citation names may arrive meanwhile, and the seal of a Bun test run whose report refused the cited test withdraws the stops a step could cite until then (F3). That read runs in the turn, so this window's result and seal never land between its journal and its seal.
+   * @param studyId - The history the material explains.
+   * @param expectedRevision - The revision the agent read, 0 before the first save.
+   * @param content - The content the agent offered.
+   * @param preparing - The check {@link prepareLearningMaterial} made before the lock.
+   * @returns The material as written, at the stored revision plus one.
+   * @throws {@link NodeLearningRevisionChangedError} when the stored revision is not `expectedRevision`; then the refusal (`INVALID_REFERENCE`) of the latest check of the citations; {@link StorageLockHeldError} when another window kept the history's publication lock for the whole wait ({@link withHistoryPublicationTurn}); what the write throws. Nothing is written in any of these cases. The refusal of the check right after the write, when another window waited out the lock for a seal or an entry that landed before the rename ({@link publishLearningMaterial}); the revision is written then.
+   * @example await withStorageLock(this.learningDirectory, () => this.writeLearningMaterial(studyId, 1, content, prepared))
+   */
   private async writeLearningMaterial(
     studyId: string,
     expectedRevision: number,
     content: Types['MaterialContent'],
     preparing: ReturnType<typeof this.prepareLearningMaterial>,
   ): Promise<Types['Material']> {
-    const codec = this.descriptor.learningMaterial
-    let prepared = await preparing
-    // A history another window still records may have gained the entries a citation names since the first read: it is read again under the lock before the citation is refused.
-    if (prepared.refusal && prepared.status === 'recording')
-      prepared = await this.prepareLearningMaterial(studyId, content)
-    // Under the lock only the stored file is read for its revision: the journal was verified and the new citations checked before the lock, and the stored material's own citations are not this save's concern.
+    const prepared = await preparing
+    // Under the lock the stored file is read for its revision; the stored material's own citations are not this save's concern.
     const current = await this.readLearningMaterialFile(studyId)
     const currentRevision = current?.revision ?? 0
     if (expectedRevision !== currentRevision)
@@ -1286,11 +1384,47 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
         expectedRevision,
         currentRevision,
       )
+    // A lock another window keeps for the whole wait refuses the save, which then writes nothing.
+    return withHistoryPublicationTurn(
+      this.path(studyId),
+      () =>
+        this.publishLearningMaterial(
+          studyId,
+          currentRevision,
+          content,
+          prepared,
+        ),
+      'refuse',
+    )
+  }
+
+  /**
+   * Publishes the next revision of a history's learning material, in the history's publication turn ({@link withHistoryPublicationTurn}), the one its writer publishes its seal and every test entry but an output in, and under the history's publication lock, which every other window's writer and store take too, so neither a seal nor an entry that withdraws a stop lands between the material's last citation check and its rename (F3); run by {@link writeLearningMaterial} once the revision check passed.
+   * A seal, or a stop that carries its run's withdrawal of the stops' attribution, is what can withdraw an event a step cites, and the history's entries only grow: the history is read again only when its seal or its journal changed since the last check ({@link historyChangedSince}), so the turn, which holds the seal and those entries back, is held for the full read only then.
+   * Another window that waited out the lock for its seal or entry writes it without the lock, so the same look runs once more right after the rename: such a withdrawal refuses the save, and the revision written stays, read as any learning whose stop was withdrawn after its save ({@link readLearningMaterialWithWithdrawals}).
+   * @param studyId - The history the material explains.
+   * @param currentRevision - The stored revision, which the new one follows.
+   * @param content - The content the agent offered.
+   * @param checked - The latest check of the citations ({@link prepareLearningMaterial}).
+   * @returns The material as written, at `currentRevision` plus one.
+   * @throws The refusal (`INVALID_REFERENCE`) of the latest check of the citations, also of one made in this turn against a seal or an entry that landed after the check before the lock; what the write throws. Nothing is written in either case. The refusal of the check right after the rename against a seal or an entry another window wrote without the lock; the revision is written then.
+   * @example await withHistoryPublicationTurn(this.path(studyId), () => this.publishLearningMaterial(studyId, 1, content, checked), 'refuse') // => { revision: 2, … }
+   */
+  private async publishLearningMaterial(
+    studyId: string,
+    currentRevision: number,
+    content: Types['MaterialContent'],
+    checked: Awaited<ReturnType<typeof this.prepareLearningMaterial>>,
+  ): Promise<Types['Material']> {
+    let prepared = checked
+    // A seal or an entry that landed after the latest check, in this window or another, is checked against before the write; none lands from here until the rename, unless another window waited out the lock for it.
+    if (this.historyChangedSince(studyId, prepared))
+      prepared = await this.prepareLearningMaterial(studyId, content)
     if (prepared.refusal || !prepared.content)
       throw (
         prepared.refusal ?? new Error('The learning material was not parsed.')
       )
-    const material = codec.buildMaterial({
+    const material = this.descriptor.learningMaterial.buildMaterial({
       studyId,
       revision: currentRevision + 1,
       updatedAt: new Date().toISOString(),
@@ -1301,6 +1435,11 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       material,
       NODE_TEST_LEARNING_MATERIAL_LIMIT_BYTES,
     )
+    // A seal or an entry another window wrote without the lock between the check and the rename refuses the save as the check would have; the revision written reads with that step withdrawn.
+    if (this.historyChangedSince(studyId, prepared)) {
+      const afterWrite = await this.prepareLearningMaterial(studyId, content)
+      if (afterWrite.refusal) throw afterWrite.refusal
+    }
     return material
   }
 
@@ -1373,13 +1512,33 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /**
-   * Lists the events of a verified history a learning step may cite, by sequence; a profile that offers none for an entry (server histories, until their material arrives) leaves it out.
-   * @param history - The verified history.
+   * Lists the events of a verified history a learning step may cite, by sequence; a profile that offers none for an entry (server histories, until their material arrives, and a test history's storage-only `stops-unattributed` entry) leaves it out.
+   * A history without a seal (still recording, or interrupted when its window ended) attributes every stop to no test once its journal withdrew them (a Bun run's `stops-unattributed` entry, or a stop that carries the withdrawal: {@link HistoryStorageDescriptor.unsealedStopWithdrawal}, the rule its summary reads too), via {@link spreadStopWithdrawal}; once sealed, the seal decides alone.
+   * @param history - The verified history; its seal, once sealed, can withdraw events from citation (a Bun test history's stops attributed to no test), and before it a journal entry can.
    * @returns The citable events by sequence.
    * @example store.citableEventsOf(history).get(2) // => { type: 'stop', sourceHash: '…', path: 'src/scheduler.ts', line: 3 }
    */
   citableEventsOf(
-    history: Pick<HistoryIndexOf<Types>, 'header' | 'entries'>,
+    history: Pick<HistoryIndexOf<Types>, 'header' | 'entries' | 'seal'>,
+  ): Map<number, CitableEvent> {
+    const events = this.journalEventsOf(history)
+    // Until the seal, the run's journaled withdrawal reaches every stop of it (F3).
+    return history.seal
+      ? events
+      : spreadStopWithdrawal(
+          events,
+          this.descriptor.unsealedStopWithdrawal?.(history.entries),
+        )
+  }
+
+  /**
+   * Reduces a verified history's entries to the events a learning step could cite, as the journal's rules and its seal, if any, give them, before a stop's journaled withdrawal reaches the run's other stops; the work behind {@link citableEventsOf}, and, without the seal, the events as the run recorded them that {@link readLearningMaterialWithWithdrawals} checks a saved material against first.
+   * @param history - The verified history, with or without its seal.
+   * @returns The events by sequence.
+   * @example this.journalEventsOf({ header: history.header, entries: history.entries }).get(2) // => { type: 'stop', sourceHash: '…', path: 'src/redirect.ts', line: 2 }
+   */
+  private journalEventsOf(
+    history: Pick<HistoryIndexOf<Types>, 'header' | 'entries' | 'seal'>,
   ): Map<number, CitableEvent> {
     const events = new Map<number, CitableEvent>()
     const rules = this.descriptor.scanRules
@@ -1387,7 +1546,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     const progress = rules.start()
     for (const entry of history.entries) {
       rules.accept(progress, entry, history.header)
-      const citable = rules.citableOf(entry, progress)
+      const citable = rules.citableOf(entry, progress, history.seal)
       if (citable) events.set(entry.sequence, citable)
     }
     return events

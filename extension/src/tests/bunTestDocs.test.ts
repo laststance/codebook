@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { nodeTestBunHelp } from '../nodeTestBunHelp'
+
+/**
+ * Reads a file the extension package ships; tests run from `dist/tests`.
+ * @param segments - The path below the package root.
+ * @returns The file's text.
+ * @example await readPackaged('README.md')
+ */
+function readPackaged(...segments: string[]): Promise<string> {
+  return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
+}
+
+/**
+ * Gives the README's section on Bun's test runner, from its heading to the next heading of the same level.
+ * @param readme - The packaged README's text.
+ * @returns The section's text, or an empty string when the heading is missing.
+ * @example bunTestSectionOf('#### Tests on Bun\'s test runner (MCP API 1.47)\n…\n#### Terms') // => '#### Tests on Bun\'s test runner (MCP API 1.47)\n…'
+ */
+function bunTestSectionOf(readme: string): string {
+  const start = readme.indexOf("#### Tests on Bun's test runner (MCP API 1.47)")
+  if (start < 0) return ''
+  const end = readme.indexOf('\n#### ', start + 1)
+  return readme.slice(start, end < 0 ? undefined : end)
+}
+
+// Value: protects=the README tells a learner how a test on Bun's test runner is declared, where it runs, what Codebook starts and what status reports, in the help's own words; fails_when=the section, the adapter, the working folder, the command or the bunTest status field is dropped from the README; no_claim=that the run behaves this way (the run's tests and the native checks show that)
+test("the README explains how a test on Bun's test runner is declared, where it runs and what Codebook starts", async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const section = bunTestSectionOf(readme)
+  const missing = [
+    'when the chat declares `adapter: "bun-test"`',
+    'only when `codebook_status` reports MCP API 1.47 or later and Bun ready for `node-test`',
+    'Install Bun 1.4.4 or later',
+    '`bunTest` (`ready`, `missing`, `version`) beside `vitestSearch`',
+    'the nearest folder at or above the test file, inside the repository, that holds a `package.json` (the repository root when none does)',
+    "It starts only `bun test --no-install --preload <Codebook's test bootstrap> --timeout=600000 --reporter=junit",
+    '`runner` `bun-test`, `workingFolder`',
+    'header version 3',
+    '`Bun test · test/core/redirect.test.ts › Redirect › handles redirect with explicit status`',
+  ].filter((phrase) => !section.includes(phrase))
+  // Assert
+  assert.deepEqual(missing, [])
+})
+
+// Value: protects=every sentence Bun's report can refuse a run with, as the help quotes it, also stands in the README a learner reads; fails_when=a refusal the help lists (and the run prints) is missing from, or worded differently in, the README section; why_new=Cycle 0156's README section on Bun's test runner; why_changed=crf#48 (Cycle 0156 /gstack-ship final-range CodeRabbit CLI pass): the help now quotes a tenth refusal, the no-report sentence of a run whose working folder holds a bunfig.toml; seam=none; no_claim=that the reader raises these sentences (verifyBunTestResult's tests do)
+test("the README quotes every report refusal the node-test help lists for Bun's test runner", async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const [reportResults] = nodeTestBunHelp().results
+  // Act
+  const quoted = [...(reportResults ?? '').matchAll(/"([^"]+)"/g)].map(
+    ([, sentence]) => sentence ?? '',
+  )
+  const section = bunTestSectionOf(readme)
+  const missing = quoted.filter((sentence) => !section.includes(sentence))
+  // Assert
+  assert.equal(quoted.length, 10)
+  assert.deepEqual(missing, [])
+})
+
+// Value: protects=the README tells a learner which Bun pauses count: a pause at a declared stop only while the cited test runs (from Bun's beforeEach to its afterEach), a hook's pause resumed unless the learner's own breakpoint or step made it too, the events that show it and the fields they keep, the stop the test never reaches ending at its exit, a timer a hook set still counting, and the event an unreadable window journals (its attribution: the test below); fails_when=the README still reads as if every pause at a declared stop were the test's (a learner then takes a beforeAll or afterAll hook's values for the test's), or drops the event names the run journals or the fields its events list keeps of them; why_new=Cycle 0156 /gstack-ship pass 1 (outside voice): the run now counts a Bun pause only inside the cited test's window; seam=none; why_new=Cycle 0156 /gstack-ship pass 2 (specialist api-contract): the run's events list now keeps the fields of both events, which the README names; seam=none; why_new=Cycle 0156 /gstack-ship pass 3 (p3/red-team#2): a bunfig.toml test preload's beforeEach runs before the bootstrap's mark opens and its afterEach inside it, so the README names that preload's beforeEach among the places outside the test (the run's outside-test reason says the same); seam=none; why_new=Cycle 0156 /gstack-ship final-range pass (crf#08): the window counts any work that runs while the test runs, also work the test file started before the test, such as a timer it set while it loaded, which the run cannot yet tell from the test's own (that behavior is carried to the next cycle), so the limit names it; seam=none; no_claim=that the run behaves this way (the run's harness tests and the real-Bun tests show it)
+test('the README says a Bun pause at a declared stop counts only while the cited test runs, and names the events of the other pauses', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const section = bunTestSectionOf(readme)
+  const missing = [
+    "A pause at a declared stop counts only while the cited test runs: the bootstrap marks the test from Bun's `beforeEach` to its `afterEach`",
+    "(the test file's own `beforeEach` and `afterEach` run inside, and so does the `afterEach` of a `bunfig.toml` test preload, while that preload's `beforeEach` runs before the mark opens: Bun loads the preload first)",
+    "so a pause there in a `beforeAll` or `afterAll` hook, or in a `bunfig.toml` test preload's `beforeEach`, is not the test's observation. Codebook resumes such a pause (one that your own breakpoint or step made too stays yours), the run's events show `node-test.stop-outside-test` with the stop's `index`, `testsEntered` (how many tests Bun had entered) and `resumed` (whether Codebook resumed the pause)",
+    "ends the run at the test's exit, saying that the stop paused only outside the cited test.",
+    "A pause counts by the cited test's window, not by who started the work: work that started before the test and runs while the test runs still counts as the test's, such as a timer that the test file set while it loaded or that a `beforeAll` hook set, when it fires while the test runs.",
+    "`node-test.test-window-unconfirmed` with the stop's `index` and the `reason`",
+  ].filter((phrase) => !section.includes(phrase))
+  // Assert
+  assert.deepEqual(missing, [])
+})
+
+// Value: protects=p1/outside-voice#3 in the README: a run saved or stopped at a pause read after Bun started a second test has its stops attributed to no test before Bun's report, with the run's own sentence, until the report confirms the cited test, while a pause of the first test Bun entered keeps them citable; fails_when=the README still says every run saved before its report keeps its stops citable (a learner then claims a second test's stop as the cited test's), or drops the retry and repeats case the report tells apart; why_new=the run now withdraws the stops' attribution at such a pause; seam=none; why_new=Cycle 0156 /gstack-ship pass 3 (p3/adversarial-native#1): a confirming report ends that withdrawal only when every stop paused in the test's last attempt, so the sentence names that and points to Limits; seam=none; why_new=Cycle 0156 /gstack-ship final-range pass (crf#21): the confirming report ends the withdrawal only when Codebook could also read how many times Bun ran the cited test, so the sentence names that; seam=none; no_claim=that the run and the seal behave this way (ownedNodeTestRunBun and nodeTestBunReportRefusal tests)
+test('the README says a pause after Bun started a second test withdraws the stops’ attribution before Bun’s report', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const section = bunTestSectionOf(readme)
+  const missing = [
+    'and, before the report, from a pause at a declared stop after Bun has started a second test, caught at run time once that test starts',
+    'or the cited test ran again through its `retry` or `repeats` option, so a run saved or stopped at such a pause has its stops attributed to no test too',
+    "`Bun had entered <N> tests of <testFile> when declared stop <K> paused (…)`, until Bun's report, once read, confirms the cited test, Codebook could read how many times Bun ran it and every stop paused in its last attempt (see Limits).",
+    'Otherwise only a report that was read and refused does this: a run saved or stopped at a pause of the first test Bun entered',
+  ].filter((phrase) => !section.includes(phrase))
+  // Assert
+  assert.deepEqual(missing, [])
+})
+
+// Value: protects=p3/adversarial-native#1 in the README: a test that Bun runs again through its retry or repeats option is one test case whose last attempt's result Bun's report shows, so a stop that paused in an earlier attempt, or a count of the attempts Codebook could not read, attributes the run's stops to no test for good with the run's own sentences, also when the last attempt passed, while stops that all paused in the last attempt stay citable; fails_when=the README still says a confirming report makes every retried test's stops citable (a learner then saves an earlier attempt's values as the observation of the last attempt's pass), or drops the sentences the run names; why_new=the run now counts the attempts and keeps that withdrawal past the report; seam=none; no_claim=that the run and the bootstrap behave this way (ownedNodeTestRunBun and bunTestBootstrap tests)
+test('the README says a stop from an earlier attempt of a retried Bun test attributes the run’s stops to no test for good', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const section = bunTestSectionOf(readme)
+  const missing = [
+    "- A test that Bun runs again through its `retry` or `repeats` option is one test case in Bun's report, which shows only its last attempt's result.",
+    "so when a declared stop paused in an earlier attempt than the last (the test failed after the stop, by its own shorter `timeout` too, and its `retry` ran it again, or its `repeats` ran it on), the run's stops are attributed to no test for good, also when the last attempt passed, and the history seals partial",
+    '`Bun ran the cited test of <testFile> <M> times (its retry or repeats option ran it again), and declared stop <K> paused in attempt <N>, …`',
+    '`Codebook could not read how many times Bun ran the cited test of <testFile> (…)`',
+    'Stops that all paused in the last attempt stay citable.',
+  ].filter((phrase) => !section.includes(phrase))
+  // Assert
+  assert.deepEqual(missing, [])
+})
+
+// Value: protects=/gstack-ship pass 2 in the README: a pause at a declared stop whose test window Codebook could not read is still captured, but the run's stops are attributed to no test with the run's own sentence, which a report that confirms the cited test does not undo (the history seals partial even when the test passed), and either withdrawal, and a refused report's sentence, is journaled as soon as the run sees it (also with no stop after it) and reaches every stop until the seal, so a save, the learning-material resource and the history resource while the run records and a history interrupted when its window closed keep it, the run's finalOutcome reading partial while it stands (/gstack-ship pass 3), while a pause of the first test Bun entered whose window Codebook read keeps the stops citable; fails_when=the README still says an unreadable window's pause counts as before (a learner then takes a beforeAll hook's values for the test's), says a confirming report makes those stops citable again, says the withdrawal waits for the seal or for a stop captured after it, or promises demonstrated for a passing run whose stops no test owns; why_new=the run now withdraws the stops at an unread window and journals every withdrawal with its stop; why_new=/gstack-ship pass 3: the run journals a withdrawal at once, and the live outcome reads it; seam=none; no_claim=that the run, the writer and the store behave this way (ownedNodeTestRunBun, nodeTestBunReportRefusal and nodeTestHistoryUnattributedStops tests)
+test('the README says an unread test window attributes a Bun run’s stops to no test for good, and the journal keeps a withdrawal from its pause on', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const section = bunTestSectionOf(readme)
+  const missing = [
+    "When the window cannot be read, the pause at a declared stop is still captured and the run's events show `node-test.test-window-unconfirmed` with the stop's `index` and the `reason`, but the run's stops are attributed to no test, as after a refused report",
+    '`Codebook could not read whether the cited test of <testFile> was running when declared stop <K> paused (…)`',
+    "which Bun's report cannot show, so a report that confirms the cited test leaves them so, and the history seals partial even when the test passed.",
+    'A pause at a declared stop whose test window Codebook could not read does the same for good (see Limits).',
+    'The run journals either withdrawal in the history as soon as it sees it, also when it captures no stop after that pause, and the sentence of a report that was read and refused as soon as it read the report; until the history is sealed, the withdrawal reaches every stop of the run: while the run still records, `codebook_explain_node_history` refuses a step that cites one, the learning-material resource lists an earlier step that cites one in `withdrawnCitations`, and the history resource asks no explanation step for those stops and lists `{kind: stop-attribution, reason}` in `captureMissing`; a history interrupted when its window closed keeps the withdrawal.',
+    "While the stops are attributed to no test, the run's `finalOutcome` reads `partial`, never `demonstrated`, even when the test passed (`nodeTest.testResult` still reads `passed`).",
+    'a run saved or stopped at a pause of the first test Bun entered whose window Codebook read, or while its report is read',
+  ].filter((phrase) => !section.includes(phrase))
+  // Assert
+  assert.deepEqual(missing, [])
+})
+
+// Value: protects=crf#32 in the README: the chat's refused save of a step that cites a Bun stop attributed to no test names the stop as one Codebook could not attribute to the cited test, beside the report's sentence, as codebook_explain_node_history words it; fails_when=the README keeps describing the refusal as naming only the stop and the report, so a learner reading an unread window's refusal looks for a report problem; why_new=the refusal now says Codebook could not attribute the stop to the cited test, since a run's withdrawal also stands beside a report that confirmed the cited test; seam=none; no_claim=the refusal's own sentence (nodeTestBunReportRefusal tests)
+test('the README says a refused Bun stop citation names the stop as one Codebook could not attribute to the cited test', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const section = bunTestSectionOf(readme)
+  const hasRefusalClause = section.includes(
+    "(`codebook_explain_node_history` refuses it as `INVALID_REFERENCE`, naming the stop, which Codebook could not attribute to the cited test, and the report's sentence, also when the chat sent the save while the run recorded",
+  )
+  // Assert
+  assert.equal(hasRefusalClause, true)
+})
+
+// Value: protects=crf#10 in the README: the node-test paragraph says nodeTest.captureMissing lists {kind: stop-attribution, reason} for a Bun test run whose stops Codebook could not attribute to the cited test, whatever its report says; fails_when=the README still names only a run whose report could not confirm the cited test, so a learner reading a passing run's partially saved Save looks for a report problem, or a chat cites its stops; why_new=the clause was worded when only a refused report withdrew a run's stops; seam=none; no_claim=that the run and the history list it so (nodeTestBunReportRefusal tests)
+test('the README says captureMissing lists stop-attribution for a Bun run whose stops Codebook could not attribute to the cited test, whatever its report says', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const hasCaptureClause = readme.includes(
+    'or, for a Bun test run whose stops Codebook could not attribute to the cited test, whatever its report says, stops attributed to the cited test: `{kind: stop-attribution, reason}`',
+  )
+  // Assert
+  assert.equal(hasCaptureClause, true)
+})
+
+// Value: protects=the README's API paragraph names API 1.47 as the current API and says what it adds; fails_when=the API sentence still names the previous API as current or omits the bun-test adapter; no_claim=the value of API_VERSION (the API pins test it)
+test('the README names API 1.47 and its bun-test adapter as the newest additive change', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const hasApiSentence = readme.includes(
+    'with **MCP API 1.47** (`codebook_status` reports the installed build). API 1.47 is additive: it lets a `node-test` declaration name `adapter: "bun-test"`',
+  )
+  // Assert
+  assert.equal(hasApiSentence, true)
+})

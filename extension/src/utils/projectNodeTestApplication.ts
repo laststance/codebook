@@ -20,7 +20,7 @@ export type NodeTestApplicationView = {
   generation: number
   /** Header line 1: `Recorded test output · <t> s`, or `Recorded test output` alone without a selected event (loading, no entries). */
   time: string
-  /** Header line 2: the cited test, shown in at most two lines with this whole text in its tooltip; a server replay leaves it empty (its request has its own region). */
+  /** Header line 2: the cited test, led by `Bun test · ` in a Bun test replay, shown in at most two lines with this whole text in its tooltip; a server replay leaves it empty (its request has its own region). */
   test: string
   /** `node-server` for a server replay, whose document words its footer and Jump to latest with the server catalog and draws the two fixed regions below. */
   profile?: 'node-server' | 'node-script' | 'chrome-extension'
@@ -78,7 +78,7 @@ export function projectNodeTestApplication(
   loading: boolean,
   leaving = false,
 ): NodeTestApplicationView {
-  // The configuration names the cited test (file and title path) as {@link describeNodeTestReplay} reads it.
+  // The configuration names the cited test (its runner, file and title path) as {@link describeNodeTestReplay} reads it.
   const test = history.header.configuration
   const testLine = describeNodeTestReplay({ kind: 'application-test', test })
   // A history without entries has no time to name; neither has one still opening or one without a selected event: its header line 1 names the surface alone (F116).

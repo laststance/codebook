@@ -14,6 +14,7 @@ import {
   type CheckedNodeTestStop,
 } from './checkNodeTestFiles'
 import { decideRootClaimFromListing } from './decideRootClaimFromListing'
+import { escapeRegExp } from './escapeRegExp'
 import { isPackageRootClaim } from './isPackageRootClaim'
 import type { RootClaimListing } from './listVitestForRootClaim'
 import {
@@ -21,6 +22,7 @@ import {
   type ListVitestTestFilesRequest,
   type VitestListedFile,
 } from './listVitestTestFiles'
+import { nodeTestPlanChangedText } from './nodeTestPlanChangedText'
 import { partitionListedTestFiles } from './partitionListedTestFiles'
 import type {
   NodeTestExecutionPlan,
@@ -37,6 +39,8 @@ type PreparedNodeTestStop = CheckedNodeTestStop
 /** A private folder owned by one run; `file` is where Vitest writes the JSON report that proves which test ran. */
 type NodeTestReportLocation = { directory: string; file: string }
 export type PreparedNodeTestLaunch = {
+  /** The runner the launch is for: Vitest, whether named or not; an `adapter: "bun-test"` run launches a `PreparedBunTestLaunch` instead. */
+  runner?: 'vitest-node'
   /** The opened repository's real root: source checks, citations, the debugger's attach, history and replay stay bound to it. */
   workspace: string
   /** The canonical Vitest root the listing and the launch run in: the cited test's nearest config folder, or {@link PreparedNodeTestLaunch.workspace} in root mode. */
@@ -56,9 +60,6 @@ type ListVitestTestFiles = (
   request: ListVitestTestFilesRequest,
 ) => Promise<VitestListedFile[]>
 
-/** Makes every regular-expression character in a test title literal. @example literalPattern('adds (x).') // => 'adds \\(x\\)\\.' */
-const literalPattern = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** Vitest applies `--exclude` as a glob; escaping keeps the path naming only itself. @example literalGlob('/r/app/[id]/a.test.ts') // => '/r/app/\\[id\\]/a.test.ts' */
 const literalGlob = (path: string) => path.replace(/[\\*?[\]{}()!+@]/g, '\\$&')
 
@@ -79,7 +80,7 @@ async function verifyExecutionPlan(
   const changed = (what: string) =>
     new StudyError(
       'INVALID_CONFIGURATION',
-      `node-test's plan for ${repositoryPosixPath(root, testFile)} changed while the run was preparing (${what}); start the test again.`,
+      nodeTestPlanChangedText(repositoryPosixPath(root, testFile), what),
     )
   const walk = await resolveNodeTestVitestRoot(root, testFile)
   if (walk.directory !== plan.nearestConfigDirectory)
@@ -172,7 +173,10 @@ async function reaskRootClaim(
   if (decision.rootClaim !== planned)
     throw new StudyError(
       'INVALID_CONFIGURATION',
-      `node-test's plan for ${repositoryPosixPath(root, testFile)} changed while the run was preparing (the repository root's Vitest now answers rootClaim ${decision.rootClaim}, not ${planned}); start the test again.`,
+      nodeTestPlanChangedText(
+        repositoryPosixPath(root, testFile),
+        `the repository root's Vitest now answers rootClaim ${decision.rootClaim}, not ${planned}`,
+      ),
     )
 }
 
@@ -243,7 +247,7 @@ export async function prepareNodeTestLaunch(
     '--no-file-parallelism',
     `--testTimeout=${REPOSITORY_RUN_TIMEOUT_MS}`,
     ...excludes.map((exclude) => `--exclude=${exclude}`),
-    `--testNamePattern=^${testTitles.map(literalPattern).join(separator)}$`,
+    `--testNamePattern=^${testTitles.map(escapeRegExp).join(separator)}$`,
     '--reporter=default',
     '--reporter=json',
     `--outputFile.json=${report.file}`,

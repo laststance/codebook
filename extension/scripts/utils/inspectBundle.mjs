@@ -8,8 +8,8 @@ import { COMPILED_DIRECTORIES } from './packageConstants.mjs'
 /** Inventories actual emitted inputs, bundled dependency notices and native externals before a VSIX can be staged. @example await inspectBundle(metafile, repository, capturedInputs) */
 export async function inspectBundle(metafile, repository, capturedInputs) {
   const outputs = Object.values(metafile.outputs)
-  // Seven entries: the extension host bundle, the Cursor and Devin MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap and the node request-context preload.
-  if (outputs.length < 1 || outputs.length > 7)
+  // Eight entries: the extension host bundle, the Cursor and Devin MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun test bootstrap and the node request-context preload.
+  if (outputs.length < 1 || outputs.length > 8)
     throw new Error('Unexpected JavaScript bundle count.')
   const imports = outputs.flatMap((output) => output.imports)
   const externals = [...new Set(imports.map((value) => value.path))].sort()
@@ -55,6 +55,13 @@ export async function inspectBundle(metafile, repository, capturedInputs) {
       output.imports.some((value) => !isBuiltin(value.path))
     )
       throw new Error('Bun inspector bootstrap contains a non-built-in import.')
+  // The Bun test bootstrap runs inside the learner's `bun test` (`--preload`), where only Node's built-in modules exist; it reads `bun:test` with `process.getBuiltinModule`, never by an import.
+  for (const [path, output] of Object.entries(metafile.outputs))
+    if (
+      basename(path) === 'bunTestBootstrap.js' &&
+      output.imports.some((value) => !isBuiltin(value.path))
+    )
+      throw new Error('Bun test bootstrap contains a non-built-in import.')
   // The request-context preload runs inside the learner's Node (`node --import`), where only Node's built-in modules exist.
   for (const [path, output] of Object.entries(metafile.outputs))
     if (

@@ -4,6 +4,8 @@ import { join, resolve } from 'node:path'
 import type { TestContext } from 'node:test'
 
 import type * as EnvironmentModule from '../../environment'
+import * as resolveBunRuntimeModule from '../../utils/resolveBunRuntime'
+import type { RunBunProgram } from '../../utils/resolveBunRuntime'
 
 import { loadModule } from './loadModule'
 import { removeTestFolder } from './removeTestFolder'
@@ -30,6 +32,8 @@ export async function createEnvironmentWith(
     externalNodeVersion?: string
     /** Whether the package manager status read fails, as an unforeseen repository file could make it; it succeeds by default. */
     packageManagerStatusFails?: boolean
+    /** Answers for the Bun the bun-test readiness asks, in place of a real Bun; the real program reader by default. */
+    bunProgram?: RunBunProgram
   },
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-server-env-'))
@@ -80,6 +84,14 @@ export async function createEnvironmentWith(
       './utils/nodeServerMachineGaps': {
         nodeServerMachineGaps: async () => options.gaps,
       },
+      ...(options.bunProgram
+        ? {
+            './utils/resolveBunRuntime': {
+              ...resolveBunRuntimeModule,
+              runBunProgram: options.bunProgram,
+            },
+          }
+        : {}),
       './utils/searchRepositoryVitest': {
         searchRepositoryVitest: async () => ({ vitestSearch: 'none' }),
       },

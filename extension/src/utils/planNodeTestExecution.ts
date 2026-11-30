@@ -4,6 +4,7 @@ import type { NodeTestRootClaim } from './decideNodeTestRootClaim'
 import { decideRootClaimFromListing } from './decideRootClaimFromListing'
 import type { RootClaimListing } from './listVitestForRootClaim'
 import type { ListVitestTestFilesRequest } from './listVitestTestFiles'
+import type { BunTestExecutionPlan } from './planBunTestExecution'
 import { readRootClaimBasis, type RootClaimBasis } from './readRootClaimBasis'
 import type { VitestConfigEntries } from './readVitestConfigEntries'
 import { repositoryPosixPath } from './repositoryPosixPath'
@@ -29,6 +30,8 @@ export type NodeTestExecutionSummary = {
 }
 /** How one cited test runs, computed once before the run's history begins and compared again right before the launch ({@link prepareNodeTestLaunch}). */
 export type NodeTestExecutionPlan = {
+  /** The runner the plan is for: Vitest, whether named or not; an `adapter: "bun-test"` run plans with {@link BunTestExecutionPlan} instead. */
+  runner?: 'vitest-node'
   /** The canonical Vitest root: the listing's and the launch's working directory. */
   vitestRoot: string
   /** Where the config walk stopped; differs from {@link NodeTestExecutionPlan.vitestRoot} only when a root claim kept the run at the opened root. */
@@ -40,6 +43,9 @@ export type NodeTestExecutionPlan = {
   /** What the root claim was decided from, whenever the walk stopped below the opened root; absent when it stopped at the root, where no claim is made. */
   rootClaimBasis?: RootClaimBasis
 }
+
+/** The plan of one node-test run, whichever runner its configuration declares: the Vitest plan of a `vitest-node` run or the Bun plan of a `bun-test` run; `runner` tells them apart. */
+export type NodeTestRunPlan = NodeTestExecutionPlan | BunTestExecutionPlan
 
 /** What {@link planNodeTestExecution} plans from: the repository, the cited test and the root claim's listing. */
 type NodeTestPlanInput = {

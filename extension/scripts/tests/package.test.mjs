@@ -91,7 +91,7 @@ function replaceFile(entries, path, content) {
   )
 }
 
-// Value: protects=the packaged VSIX loading outside the checkout (its extension bundle and Wiki page worker in this process, its node request-context preload in a fresh Node, its Bun bootstrap parsed) with no bundled application, its patch identity and dependency notices; fails_when=the package carries an application fixture, loses its patch identity or its notices, needs the checkout to load, or its build no longer loads the preload or parses the bootstrap it ships; why_new=the package contract grew with each release; Cycle 0155 review round (nothing loaded the shipped preload and bootstrap bundles); seam=a real package build; no_claim=an installed editor's behavior, or the bootstrap under Bun
+// Value: protects=the packaged VSIX loading outside the checkout (its extension bundle and Wiki page worker in this process, its node request-context preload in a fresh Node, its two Bun bootstraps parsed) with no bundled application, its patch identity and dependency notices; fails_when=the package carries an application fixture, loses its patch identity or its notices, needs the checkout to load, or its build no longer loads the preload or parses a bootstrap it ships, or ships no Bun test bootstrap beside the extension's bundle; why_new=the package contract grew with each release; Cycle 0155 review round (nothing loaded the shipped preload and bootstrap bundles); Cycle 0156 Task 2 (the Bun test bootstrap ships); seam=a real package build; no_claim=an installed editor's behavior, or the bootstraps under Bun
 test('a real VSIX loads outside the checkout and excludes bundled applications and preserves patch identity and dependency notices', async () => {
   // Arrange / Act
   const checked = await verifyPackageContent(original)
@@ -100,14 +100,21 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedWikiPageWorker, true)
   assert.equal(receipt.isolatedNodeRequestContextPreload, true)
   assert.equal(receipt.bunInspectorBootstrapParses, true)
-  assert.equal(checked.extension.version, '0.2.151')
-  assert.equal(checked.extension.apiVersion, '1.46')
-  assert.equal(checked.entries, 37)
+  assert.equal(receipt.bunTestBootstrapParses, true)
+  assert.equal(checked.extension.version, '0.2.152')
+  assert.equal(checked.extension.apiVersion, '1.47')
+  assert.equal(checked.entries, 38)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
     /\(__dirname, "bunInspectorBootstrap\.js"\)/,
   )
+  // An `adapter: "bun-test"` launch finds its test bootstrap the same way, beside dist/extension.js, and it ships as its own bundle there.
+  assert.match(
+    original.get('extension/dist/extension.js').toString('utf8'),
+    /\(__dirname, "bunTestBootstrap\.js"\)/,
+  )
+  assert.ok(original.has('extension/dist/bunTestBootstrap.js'))
   // The node request-context preload is found the same way, beside dist/extension.js, and ships as its own bundle there.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -312,6 +319,31 @@ test('a VSIX whose Bun inspector bootstrap does not parse fails the isolated loa
   assert.equal(
     failure?.message.split('\n')[0],
     'The packaged Bun inspector bootstrap does not parse.',
+  )
+  assert.equal(failure?.actual.code, 1)
+  assert.equal(failure?.actual.stdout, '')
+  assert.match(
+    failure?.actual.stderr ?? '',
+    /^SyntaxError: Unexpected token '='$/m,
+  )
+})
+
+// Value: protects=every `adapter: "bun-test"` test run of the installed VSIX, which preloads dist/bunTestBootstrap.js into the learner's `bun test` (`--preload`): a test bootstrap bundle that does not parse fails the package build, naming the test bootstrap, instead of shipping; fails_when=the isolated load no longer parses the shipped test bootstrap, or accepts one whose parse exits non-zero, or names the server's bootstrap instead; why_new=Cycle 0156 Task 2 ships the test bootstrap as its own bundled entry; seam=loadBuiltExtension on the real VSIX's entries with the test bootstrap's bytes replaced; no_claim=that the bootstrap holds a test under Bun (the real-Bun node-test tests show that)
+test('a VSIX whose Bun test bootstrap does not parse fails the isolated load, naming the test bootstrap', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.set('extension/dist/bunTestBootstrap.js', Buffer.from('const = 1\n'))
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged Bun test bootstrap does not parse.',
   )
   assert.equal(failure?.actual.code, 1)
   assert.equal(failure?.actual.stdout, '')

@@ -1,8 +1,9 @@
 // Preloaded by Bun for a `loader: "bun"` node-server run (`bun --no-install --preload <this file> <entry>`, launched by `launchNodeServer`).
-// It must stay free of extension imports: Bun loads it into the learner's server process before the server's own entry. It imports only Node's built-in modules and the request-context holder, which imports only Node's built-in modules too.
-import * as inspector from 'node:inspector'
-import { basename } from 'node:path'
-
+// It must stay free of extension imports: Bun loads it into the learner's server process before the server's own entry. It imports only Node's built-in modules, the request-context holder and the inspector preload shared with the Bun test bootstrap, both of which import only Node's built-in modules too.
+import {
+  claimLaunchedProcess,
+  openInspectorAndWait,
+} from './runtimeSupport/bunInspectorPreload'
 import {
   CODEBOOK_REQUEST_HEADER,
   installRequestContextHolder,
@@ -17,41 +18,8 @@ const INSPECTOR_OWNER_ENV = 'CODEBOOK_BUN_INSPECTOR_PID'
 /** The file name this bootstrap is bundled as; its own `--preload`-style entries are found by it. */
 const BOOTSTRAP_FILE_NAME = 'bunInspectorBootstrap.js'
 
-/** The execArgv flags that load a module before the entry; each takes the module as its next argument or after `=`. */
-const PRELOAD_FLAGS = new Set(['--preload', '--require', '-r', '--import'])
-
 /** The server options that hold a route table: Bun takes `static` as one too, and serves it only when `routes` is absent (Bun 1.4.5), so wrapping both leaves that choice to Bun. */
 const ROUTE_TABLE_OPTIONS = ['routes', 'static'] as const
-
-/**
- * Removes this bootstrap's own preload entries from `process.execArgv`, so a default `child_process.fork()` does not hand the bootstrap on to a child.
- *
- * Why it exists: Bun 1.4.5 passes the parent's `--preload` to a forked child; the child would open another inspector and wait for a debugger nobody answers.
- * When it runs: once, in the launched process, after the bootstrap has run.
- * What calls it: {@link openInspectorAndWait}.
- *
- * @example
- * ```ts
- * // execArgv ['--preload', '/x/bunInspectorBootstrap.js'] becomes []
- * ```
- */
-function forgetOwnPreloadEntries(): void {
-  const kept: string[] = []
-  const argv = process.execArgv
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index]!
-    const [flag, inlineValue] = arg.split(/=(.*)/s, 2)
-    const isPreloadFlag = PRELOAD_FLAGS.has(flag!)
-    // `--preload=<file>` form carries the module inline; the spaced form carries it in the next argument.
-    const value = inlineValue ?? (isPreloadFlag ? argv[index + 1] : undefined)
-    if (isPreloadFlag && value && basename(value) === BOOTSTRAP_FILE_NAME) {
-      if (inlineValue === undefined) index += 1
-      continue
-    }
-    kept.push(arg)
-  }
-  argv.splice(0, argv.length, ...kept)
-}
 
 /** Any function a server option holds, called as `Reflect.apply` calls it. */
 type OptionFunction = Parameters<typeof Reflect.apply>[0]
@@ -273,44 +241,8 @@ function keepRequestContext(): void {
   })
 }
 
-/**
- * Tells whether this process is the one the run launched, and marks it as such for its children.
- * Why it exists: Bun hands the preload on to a forked child (Bun 1.4.5); a child that inherited {@link INSPECTOR_OWNER_ENV} naming another pid is no process a debugger attaches to, so it neither opens an inspector nor keeps a request context.
- * @returns `false` in a forked helper; `true` in the launched process, whose pid the marker then names.
- * @example claimLaunchedProcess() // => true in the launched server
- */
-function claimLaunchedProcess(): boolean {
-  // A marker naming another process means this is a child of the launched server: stay out of its way.
-  const owner = process.env[INSPECTOR_OWNER_ENV]
-  if (owner !== undefined && owner !== String(process.pid)) return false
-  process.env[INSPECTOR_OWNER_ENV] = String(process.pid)
-  return true
-}
-
-/**
- * Opens Bun's Node-compatible inspector on a free loopback port, announces it in Node's words and holds the program until the native JavaScript debugger attaches.
- *
- * Why it exists: Bun's own `--inspect` speaks the WebKit inspector protocol, which VS Code's JavaScript debugger does not; only `node:inspector`'s `open()` serves the Chrome DevTools Protocol endpoint the debugger attaches to (Cycle 0152 probes E1-M1 and M2).
- * When it runs: once, at preload, before Bun loads the server's entry, and only in the launched process ({@link claimLaunchedProcess}): a forked helper does nothing, because no debugger is attached to it. The debugger's `Runtime.runIfWaitingForDebugger` releases the wait; Bun offers no paused entry like Node's `--inspect-brk`, so the run arms its stops once the server listens.
- * What reads it: the run reads the announcement with `readNodeInspectorEndpoint`; Bun may print the same line itself, and the reader accepts the repeat.
- *
- * @example
- * ```ts
- * // bun --no-install --preload dist/bunInspectorBootstrap.js src/index.ts
- * // stderr: Debugger listening on ws://127.0.0.1:52817/0f3c…
- * ```
- */
-function openInspectorAndWait(): void {
-  forgetOwnPreloadEntries()
-  inspector.open(0, '127.0.0.1', false)
-  const url = inspector.url()
-  // Without an endpoint there is nothing to announce: the run then times out waiting for the announcement and names that failure.
-  if (url) process.stderr.write(`Debugger listening on ${url}\n`)
-  inspector.waitForDebugger()
-}
-
-// Only the launched process keeps the request context and opens the inspector, both before the server's own entry runs.
-if (claimLaunchedProcess()) {
+// Only the launched process keeps the request context and opens the inspector, both before the server's own entry runs: a forked helper that inherited INSPECTOR_OWNER_ENV naming another pid does neither. The run arms its stops once the server listens, since Bun offers no paused entry.
+if (claimLaunchedProcess(INSPECTOR_OWNER_ENV)) {
   keepRequestContext()
-  openInspectorAndWait()
+  openInspectorAndWait(BOOTSTRAP_FILE_NAME)
 }

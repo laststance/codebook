@@ -1,4 +1,5 @@
 import {
+  NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION,
   NODE_TEST_HISTORY_LIMIT_BYTES,
   NODE_TEST_HISTORY_MAX_ENTRIES,
   NODE_TEST_HISTORY_SEAL_LIMIT_BYTES,
@@ -16,8 +17,13 @@ import {
 import type { NodeTestHistoryTypes } from './nodeTestHistoryTypes'
 import type { NodeTestSourceStop } from './ownedNodeTestRun'
 import { sha256 } from './runtimeSupport/utils/sha256'
+import { cutHistoryReason } from './utils/cutHistoryReason'
 import type { NodeTestOutputEvent } from './utils/launchNodeTest'
 import type { NodeLearningNeeds } from './utils/listMissingNodeExplanations'
+import {
+  nodeTestResultKind,
+  type NodeTestResultFacts,
+} from './utils/nodeTestResultKind'
 
 /** The node-test profile's writer rules: declared stops in order, then one result, time never going back; holds the state of one writer. */
 class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
@@ -31,6 +37,8 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
   /** The journal sequence of each stop entry confirmed, in stop order, and of the result entry. */
   readonly stopSequences: number[] = []
   resultSequence?: number
+  /** The report's sentence once {@link NodeTestHistoryWriter.markStopsUnattributed} named one: Codebook could not attribute the run's stops to the cited test (its test report could not confirm that exactly the cited test ran, or the run withdrew the attribution for good at a pause), so the seal attributes the stops to no test. */
+  unattributedStopsReason?: string
 
   constructor(private readonly header: NodeTestHistoryHeader) {}
 
@@ -65,7 +73,8 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
     }
     if (entry.type === 'result') {
       this.resultWritten = true
-      this.resultPassed = entry.exitCode === 0 && entry.signal === null
+      // A report's failed verdict beside exit code 0 is no pass either.
+      this.resultPassed = nodeTestResultKind(entry) === 'passed'
       this.resultSequence = entry.sequence
     }
   }
@@ -75,11 +84,13 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
   }
 
   assertSealable(status: 'complete' | 'partial', failed: boolean): void {
+    // Stops that no test owns are no complete evidence of the cited test, whatever its result.
     if (
       status === 'complete' &&
       (failed ||
         !this.resultPassed ||
-        this.stopCount !== this.declaredStopCount)
+        this.stopCount !== this.declaredStopCount ||
+        this.unattributedStopsReason !== undefined)
     )
       throw new Error(
         'Node history cannot be marked complete without every ordered stop and an observed passing result.',
@@ -103,6 +114,11 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
       status: input.status,
       endedAt: input.endedAt,
       reason: input.reason,
+      // A history without a stop has nothing to attribute, so only one with a stop carries the mark.
+      unattributedStops:
+        this.unattributedStopsReason !== undefined && this.stopCount > 0
+          ? { reason: this.unattributedStopsReason }
+          : undefined,
     })
   }
 }
@@ -138,7 +154,7 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
     })
   }
 
-  /** Persists only the declared source, required facts and bounded historical debugger snapshot. @example await writer.appendStop(stop) */
+  /** Persists only the declared source, required facts and bounded historical debugger snapshot, with a Bun run's withdrawal of its stops' attribution when the stop carries one ({@link NodeTestSourceStop.unattributed}), so the journal keeps it before the seal and after a crash. @example await writer.appendStop(stop) */
   appendStop(stop: NodeTestSourceStop): Promise<void> {
     return this.appendTestEntry({
       type: 'stop',
@@ -157,15 +173,26 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
       },
       facts: stop.facts,
       debuggerSnapshot: stop.debuggerSnapshot,
+      // Written only when the run withdrew its stops' attribution, so a stop without it keeps the entry an older reader knows.
+      ...(stop.unattributed === undefined
+        ? {}
+        : { unattributed: { reason: cutHistoryReason(stop.unattributed) } }),
     })
   }
 
-  /** Records the actual process exit and bounded final output tail. @example await writer.appendResult(result, elapsedMs) */
+  /**
+   * Records the actual process exit and bounded final output tail, with the test report's failed verdict when the report showed the cited test failed although the process exited with code 0 (a Bun test run's), so the history reads failed beside that exit code; called by {@link StudyService.completeNodeTest} with the final continuation's result.
+   * @param result - The run's result.
+   * @param elapsedMs - When the result arrived.
+   * @returns Settles once the entry is durable.
+   * @example await writer.appendResult({ exitCode: 0, signal: null, output: ' 0 pass\n 1 fail\n', reportStatus: 'failed' }, 40)
+   */
   appendResult(
     result: {
       exitCode: number | null
       signal: NodeJS.Signals | null
       output: string
+      reportStatus?: NodeTestResultFacts['reportStatus']
     },
     elapsedMs: number,
   ): Promise<void> {
@@ -175,25 +202,83 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
       exitCode: result.exitCode,
       signal: result.signal,
       outputTail: result.output,
+      // Written only when the report gave it, so a result without it keeps the entry an older reader knows.
+      ...(result.reportStatus ? { reportStatus: result.reportStatus } : {}),
     })
   }
 
   /**
+   * Journals, as soon as a Bun test run sees it, that the run withdrew its stops' attribution to the cited test (a test window it could not read, a second test Bun entered, or Bun's report that refused the cited test), in a storage-only `stops-unattributed` entry, so a save or a read before the seal, and a journal recovered after the window closed, refuse every stop of the run also when no stop is captured after it (Cycle 0156 /gstack-ship pass 3); once sealed, the seal decides alone ({@link markStopsUnattributed}).
+   * Called by {@link StudyService} for the run's `node-test.stops-unattributed` event.
+   * @param reason - The run's sentence, already sanitized; it is cut to a reason's bound.
+   * @param elapsedMs - When the run saw it, on the run's clock: no earlier than the entries queued before it, and, for a report read at the test's end, the time of the result that follows it.
+   * @returns Settles once the entry is durable.
+   * @throws Rejects when the history is no Bun test history (header 3): an older Codebook reads a Vitest journal strictly, so the entry would make that history unreadable there; and as any append rejects (the seal began, an earlier entry failed, a limit).
+   * @example await writer.appendStopsUnattributed("Bun had entered 2 tests of test/slug.test.ts when declared stop 2 paused (…); Codebook requires exactly the cited test.", 812)
+   */
+  appendStopsUnattributed(reason: string, elapsedMs: number): Promise<void> {
+    // A Vitest journal keeps the entries an older Codebook reads.
+    if (this.header.version !== NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION)
+      return Promise.reject(
+        new Error(
+          'Only a Bun test history (header 3) attributes its stops to no test.',
+        ),
+      )
+    return this.appendTestEntry({
+      type: 'stops-unattributed',
+      elapsedMs,
+      reason: cutHistoryReason(reason),
+    })
+  }
+
+  /**
+   * Marks, for the seal, that no stop of this run is the cited test's observation: the run's test report could not confirm that exactly the cited test ran (two tests matched its title pattern, another test or file ran, a hook failed, a describe threw, or no readable report came), so the seal attributes the stops to no test and names the report's sentence (F3).
+   * Called by {@link StudyService.sealNodeHistory} right before the seal of a Bun test run whose report refused the cited test; a history with no stop has nothing to attribute, so its seal carries no mark.
+   * @param reason - The report's sentence, already sanitized; it is cut to a seal reason's bound.
+   * @throws When the history is no Bun test history (header 3): an older Codebook reads a Vitest history's seal strictly, so the mark would make that history unreadable there.
+   * @example writer.markStopsUnattributed('The title pattern matched 2 tests in test/slug.test.ts: ["slug a","b"], ["slug","a b"]; Codebook requires exactly the cited test.')
+   */
+  markStopsUnattributed(reason: string): void {
+    if (this.header.version !== NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION)
+      throw new Error(
+        'Only a Bun test history (header 3) attributes its stops to no test.',
+      )
+    this.testRules.unattributedStopsReason = cutHistoryReason(reason)
+  }
+
+  /**
+   * Tells whether {@link markStopsUnattributed} attributed this run's stops to no test, so a learning material that cites one no longer counts; read by {@link StudyService.sealNodeHistory}, which counts the run's coverage as the store reads it (F3).
+   * @example writer.stopsUnattributed // => true once a refused Bun run's stops were marked
+   */
+  get stopsUnattributed(): boolean {
+    return this.testRules.unattributedStopsReason !== undefined
+  }
+
+  /**
    * Gives what the sealed journal asks a learning material to explain, from the sequences this writer assigned, so {@link StudyService} caches the run's learning coverage at the seal without reading the journal again (EN2).
-   * @returns The sequence of each stop entry in stop order, and of the result entry when one was written.
+   * @returns The sequence of each stop entry in stop order (none once {@link markStopsUnattributed} attributed them to no test: no step may cite such a stop, F3), and of the result entry when one was written.
    * @example writer.learningNeeds() // => { stopSequences: [2, 5], resultSequence: 7 }
    */
   learningNeeds(): NodeLearningNeeds {
     return {
-      stopSequences: [...this.testRules.stopSequences],
+      stopSequences:
+        this.testRules.unattributedStopsReason === undefined
+          ? [...this.testRules.stopSequences]
+          : [],
       ...(this.testRules.resultSequence === undefined
         ? {}
         : { resultSequence: this.testRules.resultSequence }),
     }
   }
 
-  /** Queues a test entry; the typed door to the generic append. */
+  /**
+   * Queues a test entry; the typed door to the generic append, through which every entry of a test history is written. Every entry but an output can change what a learning material may cite (a stop can carry the run's withdrawal of its stops' attribution, F3), so it is written in the history's publication turn ({@link HistoryJournalWriter.append}).
+   * @param input - The entry without its sequence.
+   * @returns Settles when the entry is durable.
+   * @example await this.appendTestEntry({ type: 'output', elapsedMs: 1, outputSequence: 1, channel: 'stdout', text: 'ready' })
+   */
   private appendTestEntry(input: NodeTestHistoryEntryInput): Promise<void> {
-    return this.append(input)
+    // Only an output never changes what a learning material may cite.
+    return this.append(input, input.type !== 'output')
   }
 }

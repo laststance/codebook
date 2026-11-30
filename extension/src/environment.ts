@@ -47,6 +47,7 @@ import { assertSupportedChromeVersion } from './runtimeSupport/utils/assertSuppo
 import { managedProfileRoot } from './runtimeSupport/utils/managedProfileRoot'
 import { startSavedSessionServer } from './savedSessionServer'
 import { createStateChangingRequestAsker } from './utils/askToSendStateChangingRequest'
+import { assertBunTestPreparationActive } from './utils/assertBunTestPreparationActive'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
 import {
   assertDevelopmentWorkspace,
@@ -56,6 +57,7 @@ import { causeRootsFor } from './utils/causeRootsFor'
 import { checkNodeTestFiles } from './utils/checkNodeTestFiles'
 import { chromeExtensionPrerequisiteGaps } from './utils/chromeExtensionPrerequisiteGaps'
 import { composeAdapterReadiness } from './utils/composeAdapterReadiness'
+import { createBunTestReadinessCheck } from './utils/createBunTestReadinessCheck'
 import { createChromeExecutableLookup } from './utils/createChromeExecutableLookup'
 import { createLearnerSecretAsker } from './utils/createLearnerSecretAsker'
 import { createMemoryOrphanStore } from './utils/createMemoryOrphanStore'
@@ -74,13 +76,16 @@ import {
 import { nodeServerMachineGaps } from './utils/nodeServerMachineGaps'
 import type { NodeServerOrphanStore } from './utils/nodeServerOrphanRecords'
 import { nodeTestVitestFailure } from './utils/nodeTestVitestFailure'
+import { planBunTestExecution } from './utils/planBunTestExecution'
 import {
   planNodeTestExecution,
-  type NodeTestExecutionPlan,
+  type NodeTestRunPlan,
 } from './utils/planNodeTestExecution'
 import { readRepositoryAdapterReadiness } from './utils/readRepositoryAdapterReadiness'
 import { readStatusAdapterReadiness } from './utils/readStatusAdapterReadiness'
 import { readWxtProjectStatus } from './utils/readWxtProjectStatus'
+import { bunTestPlatformGaps } from './utils/requireBunTestRuntime'
+import { runBunProgram } from './utils/resolveBunRuntime'
 import {
   resolveExternalNode,
   resolveExternalNodeExecutable,
@@ -183,6 +188,9 @@ function requireChromeVersion(output: string): string {
   return version
 }
 
+/** What the owned run of a Bun plan gets for the external Node it never runs: `OwnedNodeTestRun` reads its Node only to list and run Vitest, and Node's spawn refuses an empty path at once, so a Bun run can never start a Node by mistake. */
+const BUN_RUN_NODE_EXECUTABLE = ''
+
 /** Installs tracking before creating any runtime; commands retain these observers until owned teardown completes. @example const environment = await createEnvironment(context) */
 export async function createEnvironment(
   context: Pick<vscode.ExtensionContext, 'extensionPath'> & {
@@ -253,13 +261,19 @@ export async function createEnvironment(
   })
   // One lookup for the window's life: it remembers the last PATH search between prerequisite checks.
   const lookUpChromeExecutable = createChromeExecutableLookup()
+  // One Bun check for the window's life: it remembers a usable Bun between status calls and runs one probe at a time.
+  const checkBunTest = createBunTestReadinessCheck({
+    runProgram: runBunProgram,
+    // The window's own system: native Windows reads not ready without a Bun probe.
+    platform: process.platform,
+  })
   const configuredNodeExecutable = () =>
     resolveExternalNodeExecutable(
       vscode.workspace
         .getConfiguration('codebook')
         .get<string>('nodeExecutable', 'node'),
     )
-  // What a node-test run needs of the editor and the machine: the workspace, the bundled debugger and the external Node, without Chrome.
+  // What a Node run (a vitest-node test, a server, a script) needs of the editor and the machine: the workspace, the bundled debugger and the external Node, without Chrome.
   const resolveNodePrerequisites = async () => {
     const editorMissing = editorPrerequisiteGaps(workspace)
     const nodeMissing = [...editorMissing]
@@ -274,7 +288,7 @@ export async function createEnvironment(
     return { nodeMissing, nodeExecutable, editorMissing }
   }
   /**
-   * Refuses a Node run whose editor prerequisites or external Node are missing, or whose window's workspace changed, before anything is created; called by the node-test and node-server run factories.
+   * Refuses a Node run whose editor prerequisites or external Node are missing, or whose window's workspace changed, before anything is created; called by the node-server and node-script run factories, the saved-session setup, and for a Vitest plan by {@link requireNodeTestRunPrerequisites}.
    * @param runName - How the run is named in the stale-workspace refusal (`the Node test`, `the Node server run`).
    * @returns The configured external Node executable.
    * @throws `PREREQUISITE_MISSING` naming every gap; `STALE_INSTANCE` after a workspace change.
@@ -295,6 +309,24 @@ export async function createEnvironment(
         `Workspace identity changed before ${runName}.`,
       )
     return prerequisites.nodeExecutable
+  }
+  /**
+   * Refuses a node-test run whose prerequisites for its plan are missing, or whose window's workspace changed, before anything is created; called by the node-test run factory.
+   * A Vitest plan needs the editor's prerequisites and the external Node, which lists and runs Vitest ({@link requireNodeRunPrerequisites}). A Bun plan runs on the learner's Bun, which its pre-history check found, and needs the editor's prerequisites alone: no Node is looked up.
+   * @param plan - The run's plan from its pre-history check.
+   * @returns The Node executable the owned run gets: the external Node for a Vitest plan, {@link BUN_RUN_NODE_EXECUTABLE} for a Bun plan.
+   * @throws `PREREQUISITE_MISSING` naming every gap (the workspace's identity among the editor's); `STALE_INSTANCE` after a workspace change during the Node lookup.
+   * @example await requireNodeTestRunPrerequisites(bunPlan) // => '' in the trusted window that still has the workspace open
+   */
+  const requireNodeTestRunPrerequisites = async (
+    plan: NodeTestRunPlan,
+  ): Promise<string> => {
+    if (plan.runner !== 'bun-test')
+      return requireNodeRunPrerequisites('the Node test')
+    const editorMissing = editorPrerequisiteGaps(workspace)
+    if (editorMissing.length)
+      throw new StudyError('PREREQUISITE_MISSING', editorMissing.join('; '))
+    return BUN_RUN_NODE_EXECUTABLE
   }
   /**
    * Looks Chrome up on this machine apart from Node, so a chrome-extension start never waits on the Node lookup.
@@ -717,10 +749,20 @@ export async function createEnvironment(
       const missing = [...nodeMissing, ...machineMissing]
       return { ready: missing.length === 0, missing }
     },
-    async nodeTestStartPrerequisites() {
+    async nodeTestStartPrerequisites(adapter) {
+      // A bun-test start runs on the learner's Bun alone, which its pre-history check looks for: the external Node does not hold it, the editor's own gaps and native Windows (whose attach and cleanup cannot work yet) do.
+      if (adapter === 'bun-test') {
+        const missing = [
+          ...editorPrerequisiteGaps(workspace),
+          ...bunTestPlatformGaps(process.platform),
+        ]
+        return { ready: missing.length === 0, missing }
+      }
       const { nodeMissing } = await resolveNodePrerequisites()
       return { ready: nodeMissing.length === 0, missing: nodeMissing }
     },
+    // Bun is looked for where a `loader: "bun"` start looks (findBunRuntime): the extension host's own PATH, then the learner's home.
+    bunTestReadiness: () => checkBunTest(process.env.PATH, homedir()),
     async checkNodeTestFiles(
       configuration: NodeTestConfiguration,
       citedSources: ConfiguredDescriptor['sources'],
@@ -736,6 +778,23 @@ export async function createEnvironment(
         workspace,
         configuration,
       )
+      // A Bun test has no Vitest search, root claim or listing: it runs in its package's folder on the learner's Bun, which is looked up here, before the history.
+      if (configuration.adapter === 'bun-test') {
+        // A start stopped or past its preparation deadline asks no Bun, and one that came to either while Bun answered ends here, before its history, as a Vitest root listing that outlived its deadline does.
+        assertBunTestPreparationActive(control, configuration.testFile)
+        // A Stop ends the plan's walk for the working folder and its read of the bunfig.toml at once, so a stalled look or a slow or huge file does not keep the start's slot taken.
+        const plan = await planBunTestExecution({
+          root,
+          testFile,
+          signal: control.signal,
+        }).catch((error: unknown) => {
+          // A plan that failed once the start was stopped or past its deadline is refused as that end, as a plan that answered then is; a failure in time (no usable Bun) is the plan's own refusal.
+          assertBunTestPreparationActive(control, configuration.testFile)
+          throw error
+        })
+        assertBunTestPreparationActive(control, configuration.testFile)
+        return plan
+      }
       return planNodeTestExecution({
         root,
         testFile,
@@ -758,14 +817,15 @@ export async function createEnvironment(
       configuration: NodeTestConfiguration,
       record: (type: string, detail?: unknown) => unknown,
       citedSources: ConfiguredDescriptor['sources'],
-      plan: NodeTestExecutionPlan | undefined,
+      plan: NodeTestRunPlan | undefined,
+      privateRoots?: CauseRoots,
     ) {
       if (!plan)
         throw new StudyError(
           'PREREQUISITE_MISSING',
           'The node-test run has no execution plan from its preparation check.',
         )
-      const nodeExecutable = await requireNodeRunPrerequisites('the Node test')
+      const nodeExecutable = await requireNodeTestRunPrerequisites(plan)
       // Load the VS Code-backed owner only after a caller selects this profile; environment unit tests run in plain Node.
       const { OwnedNodeTestRun } = await import('./ownedNodeTestRun.js')
       return new OwnedNodeTestRun(
@@ -775,6 +835,7 @@ export async function createEnvironment(
         record,
         citedSources,
         plan,
+        privateRoots,
       )
     },
     async createNodeServerRun(

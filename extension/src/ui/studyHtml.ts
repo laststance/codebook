@@ -4491,6 +4491,8 @@ function studyClient(
           ...entry.facts.map((fact) => `${fact.path}: ${fact.display}`),
         ].join('\n'),
       }
+    // The host leaves a journal's storage-only entry out of every test replay it opens (testReplayHistoryOf), so no row words one; its time alone would stand in.
+    if (entry.type === 'stops-unattributed') return { heading: time, body: '' }
     return {
       heading: `${words.eventResult} · ${section?.verdict ?? ''} · ${time}`,
       body: entry.outputTail,

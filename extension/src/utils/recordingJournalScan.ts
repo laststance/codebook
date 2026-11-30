@@ -11,8 +11,11 @@ import {
   nodeTestHistoryEntrySchema,
   type NodeTestHistoryEntry,
   type NodeTestHistoryHeader,
+  type NodeTestHistorySeal,
 } from '../nodeTestHistorySchemas'
 import type { NodeTestHistoryTypes } from '../nodeTestHistoryTypes'
+
+import { nodeTestResultKind } from './nodeTestResultKind'
 
 /** A journal event a learning step can cite, as the store keeps it to check a learning material without reading the journal again. */
 export type CitableEvent =
@@ -29,6 +32,10 @@ export type CitableEvent =
       targetUrl?: string
       /** The service worker generation of a chrome-extension stop's pause; 0 for a page. */
       workerGeneration?: number
+      /** The report's sentence when a test history's seal attributes its stops to no test (a Bun test run whose report could not confirm that exactly the cited test ran, F3), or, while the history has no seal, the run's sentence a stop of its journal carries ({@link journaledWithdrawal}): no learning step may cite such a stop. */
+      unattributed?: string
+      /** The run's sentence this stop's journal entry carries: the Bun run withdrew its stops' attribution by this stop (an unread test window, or a second test Bun entered); {@link NodeHistoryStore.citableEventsOf} makes every stop of a history without a seal {@link unattributed} with it, while a seal decides alone. */
+      journaledWithdrawal?: string
     }
   | {
       /** A chrome-extension pause (the `pause-open` entry), citable beside its capture. */
@@ -128,7 +135,8 @@ function acceptJournalEntry(
   if (entry.type === 'stop') progress.stopCount++
   if (entry.type === 'result') {
     progress.hasResult = true
-    progress.passingResult = entry.exitCode === 0 && entry.signal === null
+    // A report's failed verdict beside exit code 0 is no passing result, so no complete seal can stand on it.
+    progress.passingResult = nodeTestResultKind(entry) === 'passed'
   }
   progress.lastElapsedMs = entry.elapsedMs
   progress.entryCount++
@@ -137,16 +145,33 @@ function acceptJournalEntry(
 /**
  * Reduces an entry to what a learning step may cite.
  * @param entry - A journal entry.
- * @returns The citable form of the entry.
- * @example citableEventOf(outputEntry) // => { type: 'output', channel: 'stdout' }
+ * @param _progress - What the entries up to this one established; a test entry needs none of it.
+ * @param seal - The history's seal once it is sealed; a seal that attributes the stops to no test marks each stop so, and no step may cite it (F3).
+ * @returns The citable form of the entry; a stop entry that carries the run's withdrawal of its stops' attribution keeps it as `journaledWithdrawal`, which the store applies to every stop while the history has no seal; `undefined` for the storage-only `stops-unattributed` entry, which no step cites (the store reads it from the entries, {@link journaledStopWithdrawal}).
+ * @example citableEventOf(outputEntry, progress) // => { type: 'output', channel: 'stdout' }
+ * citableEventOf(stopEntry, progress, sealOfRefusedBunRun) // => { type: 'stop', …, unattributed: 'The title pattern matched 2 tests in …' }
+ * citableEventOf(withdrawnStopEntry, progress) // => { type: 'stop', …, journaledWithdrawal: 'Bun had entered 2 tests of …' }
+ * citableEventOf(stopsUnattributedEntry, progress) // => undefined
  */
-function citableEventOf(entry: NodeTestHistoryEntry): CitableEvent {
+function citableEventOf(
+  entry: NodeTestHistoryEntry,
+  _progress: JournalProgress,
+  seal?: NodeTestHistorySeal,
+): CitableEvent | undefined {
+  // The run's withdrawal of its stops is no moment of the run a step could cite.
+  if (entry.type === 'stops-unattributed') return undefined
   if (entry.type === 'stop')
     return {
       type: 'stop',
       sourceHash: entry.source.hash,
       path: entry.source.path,
       line: entry.source.line,
+      ...(seal?.unattributedStops
+        ? { unattributed: seal.unattributedStops.reason }
+        : {}),
+      ...(entry.unattributed
+        ? { journaledWithdrawal: entry.unattributed.reason }
+        : {}),
     }
   return entry.type === 'output'
     ? { type: 'output', channel: entry.channel }

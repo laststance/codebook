@@ -1,6 +1,6 @@
 import {
+  NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION,
   NODE_TEST_HISTORY_DIRECTORY,
-  NODE_TEST_HISTORY_HEADER_VERSION,
   NODE_TEST_HISTORY_LIMIT_BYTES,
   NODE_TEST_HISTORY_SEAL_LIMIT_BYTES,
   NODE_TEST_LEARNING_MATERIAL_VERSION,
@@ -14,6 +14,7 @@ import {
   nodeTestLearningMaterialSchema,
   type NodeTestHistoryHeader,
   type NodeTestHistoryIndex,
+  type NodeTestHistorySeal,
   type NodeTestLearningMaterialContent,
 } from './nodeTestHistorySchemas'
 import type {
@@ -23,11 +24,14 @@ import type {
 import { NodeTestHistoryWriter } from './nodeTestHistoryWriter'
 import { assertNodeLearningCitations } from './utils/assertNodeLearningCitations'
 import { describeNodeTestResult } from './utils/describeNodeTestResult'
+import { journaledStopWithdrawal } from './utils/journaledStopWithdrawal'
 import {
   listMissingNodeExplanations,
+  type NodeLearningExplanationPart,
   type NodeLearningNeeds,
 } from './utils/listMissingNodeExplanations'
 import { listMissingNodeLearning } from './utils/listMissingNodeLearning'
+import { nodeTestHistoryHeaderVersionOf } from './utils/nodeTestHistoryHeaderVersion'
 import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { NODE_TEST_SCAN_RULES } from './utils/recordingJournalScan'
 
@@ -62,6 +66,48 @@ function emptyNodeTestSummary(
 }
 
 /**
+ * Counts the stops a test history's learning material explains, for a summary's `explainedStopCount`: the stops the history asks to explain less those still missing a step; called by the descriptor's `summarize` and `applyMaterial`.
+ * A stop the seal attributes to no test, or before the seal the journal's withdrawal ({@link journaledStopWithdrawal}), is never asked for (no step may cite it, F3), so it never counts as explained, whatever a step saved before cites.
+ * @param needs - The stops and the result the history asks the material to explain.
+ * @param missing - The explanations the material still lacks.
+ * @returns How many of the asked stops have a step.
+ * @example explainedStopCountOf({ stopSequences: [2, 5] }, [{ kind: 'stop', stop: 2 }]) // => 1
+ */
+function explainedStopCountOf(
+  needs: NodeLearningNeeds,
+  missing: readonly NodeLearningExplanationPart[],
+): number {
+  return (
+    needs.stopSequences.length -
+    missing.filter((part) => part.kind === 'stop').length
+  )
+}
+
+/**
+ * Refuses a seal that attributes a history's stops to no test where no such run can have ended: only a partial Bun test history (header 3) that holds a stop carries the mark (F3); called by the descriptor's `verifySeal`.
+ * @param seal - The history's seal.
+ * @param header - The history's header.
+ * @param stopCount - How many stops the verified entries hold.
+ * @throws When the mark stands on a complete seal, on a Vitest history (header 1 or 2) or on a history without a stop.
+ * @example assertUnattributedStopsMark(seal, header, 1) // returns for a partial header 3 history that marks its one stop
+ */
+function assertUnattributedStopsMark(
+  seal: NodeTestHistorySeal,
+  header: NodeTestHistoryHeader,
+  stopCount: number,
+): void {
+  if (
+    seal.unattributedStops &&
+    (seal.status !== 'partial' ||
+      header.version !== NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION ||
+      stopCount === 0)
+  )
+    throw new Error(
+      'Sealed Node history attributes stops to no test that no such run can have left.',
+    )
+}
+
+/**
  * The node-test profile's storage descriptor: today's folder, header, entries, seal, order rules and summary, unchanged. {@link NodeTestHistoryStore} uses it unless it is given another, so existing callers and histories need no edit.
  * @example new NodeTestHistoryStore(directory, workspaceKey) // uses this descriptor
  */
@@ -90,12 +136,15 @@ export const nodeTestStorageDescriptor: HistoryStorageDescriptor<NodeTestHistory
     },
     stampHeader: (input) => ({
       ...input,
-      version: NODE_TEST_HISTORY_HEADER_VERSION,
+      // A Bun test run is written as header 3, which Codebook 0.2.151 and older skip and keep; a Vitest run keeps header 2.
+      version: nodeTestHistoryHeaderVersionOf(input.configuration),
     }),
     parseHeader: (value) => nodeTestHistoryHeaderSchema.parse(value),
     parseSeal: (value) => nodeTestHistorySealSchema.parse(value),
     parseIndex: (value) => nodeTestHistoryIndexSchema.parse(value),
     scanRules: NODE_TEST_SCAN_RULES,
+    // A Bun run's journaled withdrawal reaches the citations of a history without a seal by the summary's own rule.
+    unsealedStopWithdrawal: journaledStopWithdrawal,
     createWriter: (directory, header, onClosed) =>
       new NodeTestHistoryWriter(directory, header, onClosed),
     verifySeal: ({ seal, header, entries, progress, hasIncompleteLine }) => {
@@ -111,6 +160,7 @@ export const nodeTestStorageDescriptor: HistoryStorageDescriptor<NodeTestHistory
         throw new Error(
           'Sealed Node history does not contain its required passing result and ordered stops.',
         )
+      assertUnattributedStopsMark(seal, header, progress.stopCount)
     },
     emptySummary: emptyNodeTestSummary,
     summarize({
@@ -120,7 +170,7 @@ export const nodeTestStorageDescriptor: HistoryStorageDescriptor<NodeTestHistory
     }: {
       history: Pick<
         NodeTestHistoryIndex,
-        'header' | 'entries' | 'status' | 'reason'
+        'header' | 'entries' | 'status' | 'reason' | 'seal'
       >
       materialContent?: NodeTestLearningMaterialContent
       materialRevision?: number
@@ -128,10 +178,6 @@ export const nodeTestStorageDescriptor: HistoryStorageDescriptor<NodeTestHistory
       const missing = listMissingNodeLearning(history, materialContent)
       const result = history.entries.find((entry) => entry.type === 'result')
       const stops = history.entries.filter((entry) => entry.type === 'stop')
-      const needs: NodeLearningNeeds = {
-        stopSequences: stops.map((stop) => stop.sequence),
-        ...(result ? { resultSequence: result.sequence } : {}),
-      }
       const summary: NodeTestHistorySummary = {
         ...emptyNodeTestSummary(history.header),
         status: history.status,
@@ -140,15 +186,17 @@ export const nodeTestStorageDescriptor: HistoryStorageDescriptor<NodeTestHistory
         verdict: describeNodeTestResult(result),
         testResult: nodeTestResultKind(result),
         stopCount: stops.length,
-        explainedStopCount:
-          stops.length -
-          missing.explanations.filter((part) => part.kind === 'stop').length,
+        // Only a stop the history asks to explain can be explained: one attributed to no test never is.
+        explainedStopCount: explainedStopCountOf(
+          missing.needs,
+          missing.explanations,
+        ),
         learningCoverage: missing.coverage,
         learningMissing: missing.explanations,
         captureMissing: missing.capture,
         materialRevision: materialRevision ?? 0,
       }
-      return { summary, needs }
+      return { summary, needs: missing.needs }
     },
     applyMaterial({
       summary,
@@ -167,9 +215,7 @@ export const nodeTestStorageDescriptor: HistoryStorageDescriptor<NodeTestHistory
       )
       return {
         ...summary,
-        explainedStopCount:
-          summary.stopCount -
-          missing.filter((part) => part.kind === 'stop').length,
+        explainedStopCount: explainedStopCountOf(needs, missing),
         learningCoverage: coverage,
         learningMissing: missing,
         materialRevision,

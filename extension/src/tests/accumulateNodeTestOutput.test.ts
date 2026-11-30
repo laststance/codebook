@@ -452,6 +452,78 @@ test('the inspector lines of Node 24 are counted, not shown', () => {
   assert.equal(tail.inspectorLines, 3)
 })
 
+// Value: protects=an older test replay's Node inspector line whose line feed has not arrived by the selected moment (an entry that ends inside the debugger's address, or a last line the recording never ended) folds into the muted count as it does with its line feed, so the Application pane never shows the live debugger's address or a part of it; fails_when=the moment between the two entries shows `[stderr] Debugger listening on ws://127.0.0.1:92`, or the end shows the last `Debugger ending on ws://…` line, with the count one short; why_new=crf#46 (Cycle 0156 /gstack-ship final-range CodeRabbit CLI pass): the index judged only complete lines, and every inspector case above ends its lines with a line feed; seam=none; no_claim=histories a current run records (the launch leaves these lines out: createInspectorLineStage's tests), and an inspector line that begins after other text on its line (only the live filter leaves that one out)
+test('a Node inspector line still waiting for its line feed is counted, not shown, also while an entry ends inside its address', () => {
+  // Arrange
+  const index = indexNodeTestOutput([
+    printed(1, 'stdout', 'RUN src/jobs.test.ts\n'),
+    printed(2, 'stderr', 'Debugger listening on ws://127.0.0.1:92'),
+    printed(3, 'stderr', '29/5f0c\n'),
+    printed(4, 'stdout', 'ok\n'),
+    printed(5, 'stderr', 'Debugger ending on ws://127.0.0.1:9229/5f0c'),
+  ])
+
+  // Act
+  const insideTheAddress = accumulateNodeTestOutput(index, 2)
+  const afterItsLineFeed = accumulateNodeTestOutput(index, 3)
+  const atTheEnd = accumulateNodeTestOutput(index, 5)
+
+  // Assert
+  assert.deepEqual(insideTheAddress, {
+    lines: [{ channel: 'stdout', text: 'RUN src/jobs.test.ts', number: 0 }],
+    omittedCharacters: 0,
+    startsMidLine: false,
+    inspectorLines: 1,
+    hasOutput: true,
+  })
+  assert.deepEqual(afterItsLineFeed, {
+    lines: [{ channel: 'stdout', text: 'RUN src/jobs.test.ts', number: 0 }],
+    omittedCharacters: 0,
+    startsMidLine: false,
+    inspectorLines: 1,
+    hasOutput: true,
+  })
+  assert.deepEqual(atTheEnd, {
+    lines: [
+      { channel: 'stdout', text: 'RUN src/jobs.test.ts', number: 0 },
+      { channel: 'stdout', text: 'ok', number: 1 },
+    ],
+    omittedCharacters: 0,
+    startsMidLine: false,
+    inspectorLines: 2,
+    hasOutput: true,
+  })
+})
+
+// Value: protects=a standard-error line that begins like a Node inspector line but is the test's own once its line ends (`Debugger attached. Ready`) shows at every moment, its start included, and the muted count never counts it; fails_when=the start `Debugger attached.` is hidden and counted while an entry ends there, so the count drops by one and the line appears once the rest arrives (a fold that depends on where an entry ends); why_new=crf#46: the fold now also judges a line still waiting for its line feed, by the text its line ends with (a guard, green on the reviewed head, not a red test: the case above is the red one); seam=none; no_claim=lines the live launch filters (createInspectorLineStage's tests)
+test('a standard-error line that only begins like a Node inspector line is shown at every moment and never counted', () => {
+  // Arrange
+  const index = indexNodeTestOutput([
+    printed(1, 'stderr', 'Debugger attached.'),
+    printed(2, 'stderr', ' Ready\n'),
+  ])
+
+  // Act
+  const beforeItsEnd = accumulateNodeTestOutput(index, 1)
+  const afterItsEnd = accumulateNodeTestOutput(index, 2)
+
+  // Assert
+  assert.deepEqual(beforeItsEnd, {
+    lines: [{ channel: 'stderr', text: 'Debugger attached.', number: 0 }],
+    omittedCharacters: 0,
+    startsMidLine: false,
+    inspectorLines: 0,
+    hasOutput: true,
+  })
+  assert.deepEqual(afterItsEnd, {
+    lines: [{ channel: 'stderr', text: 'Debugger attached. Ready', number: 0 }],
+    omittedCharacters: 0,
+    startsMidLine: false,
+    inspectorLines: 0,
+    hasOutput: true,
+  })
+})
+
 // Value: protects=a surrogate pair split across two output entries counts as one character, so `omittedCharacters` and the 65,536-character limit do not drift by one per split; fails_when=the line `😀ab` split inside the emoji costs 5 characters instead of 4 and a 4-character limit cuts it; why_new=F291 (each entry's part was counted alone); seam=none; no_claim=that the launcher ever splits a pair (it does not; a forged history may)
 test('a surrogate pair split across two output entries is one character in the tail', () => {
   // Arrange

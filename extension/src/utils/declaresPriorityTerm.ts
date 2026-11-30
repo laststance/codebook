@@ -3,17 +3,7 @@ import {
   isCallbackLine,
   methodHeadPattern,
 } from './declarationHead'
-
-/**
- * Escapes a text for use inside a regular expression.
- * @param text - Any text.
- * @returns The text with every regular expression metacharacter escaped.
- * @example
- * escapeRegExp('a.b') // => 'a\\.b'
- */
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
+import { escapeRegExp } from './escapeRegExp'
 
 /**
  * Tells whether a source line declares a name: a `function`, `function*`, `class`, `const`, `let` or `var` declaration, or an object or class method that opens its body on the line.

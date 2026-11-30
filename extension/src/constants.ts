@@ -5,6 +5,7 @@ import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.47 is additive: a `node-test` configuration accepts `adapter: "bun-test"`, which runs the cited test with Bun's test runner (`bun test`, on the Bun a `loader: "bun"` server run finds, 1.4.4 or later): Codebook preloads a test bootstrap that opens Bun's `node:inspector` endpoint and holds the test until its stops are armed, reads the test's result from Bun's JUnit report, and saves the Test replay with history header version 3, which an older Codebook skips and keeps on disk. A run whose stops Codebook cannot attribute to the cited test (its report cannot confirm that exactly the cited test ran, or the run withdrew the attribution at a pause) seals its history partial with its stops attributed to no test: the seal holds `unattributedStops { reason }`, `nodeTest.captureMissing` lists `{ kind: "stop-attribution", reason }`, the learning asks no step for those stops, and `codebook_explain_node_history` refuses a step that cites one with `INVALID_REFERENCE`. `codebook://help/node-test` documents the adapter, its working folder, its refusals and its limits.
  * 1.46 is additive: a `node-server` configuration accepts `loader: "bun"`, which runs the entry on the Bun runtime (Bun 1.4.4 or later, the first `bun` on the PATH or `~/.bun/bin/bun`): Codebook preloads a bootstrap that opens Bun's `node:inspector` endpoint, attaches the native JavaScript debugger with the package root mapped for Bun's source maps, and arms the stops once the declared port listens, before any request. A missing or older Bun is refused with `NODE_SERVER_SOURCE_REFUSED` before anything is launched, and `codebook://help/node-server` documents the loader, its prerequisite and the module-scope limit (a stop in code that runs only while a module loads is not reached on Bun).
  * 1.45 is additive: a browser stop of a `next-dev-webpack` run (configuration version 3) may declare `afterOperation: 0`, a line of the app's own client code that runs while the entry page loads. Codebook arms it before the first navigation, accepts the pause with no input sent and labels it `attribution: "entry-load"`; a server stop of the entry load is declared before its browser stops, and a pause in the server's copy of a client component that holds such a stop is resumed (`breakpoint.server-copy-resumed`) and never recorded. A stop the page never reaches fails the run 20 s after the page finished loading with an uncoded sentence that names the declared browser stop (never `SERVER_STOP_NOT_REACHED`); other adapters still refuse `afterOperation: 0` on a browser stop. A run that declares such a stop is saved as format 25 ({@link ENTRY_BROWSER_STUDY_VERSION}), whatever else it declares, and a Codebook older than API 1.45 lists it as saved by a newer Codebook.
  * 1.44 is additive: the `SERVER_STOP_NOT_REACHED` error of an API stop (a `participant: "server"` stop of a run that declares `apiServer`) gains `details.apiProcess`, what the run measured of the API process when the not-reached deadline ran out: `{ state: "paused" | "not-paused" | "unknown", at?: { path, line } }`. `paused` means js-debug returned a stack frame for the API thread (`at` is that frame's repository-relative path and one-based line, present only when it maps to a repository file); `not-paused` means js-debug answered that the thread is not paused, so the API process was running, not paused at any breakpoint (a request that reached the API may be waiting inside the app, or no request reached the line); `unknown` means nothing was read within {@link API_PROCESS_PROBE_MS} (a failure to read is never `not-paused`). The failure text names the measured state before its possibilities. Live feature: `details.apiProcess` needs a Codebook that serves this API.
@@ -48,10 +49,13 @@ import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.46'
+export const API_VERSION = '1.47'
 
 /** The API that first accepts `loader: "bun"` in a node-server configuration (Cycle 0152). */
 export const BUN_LOADER_API = '1.46'
+
+/** The API that first accepts `adapter: "bun-test"` in a node-test configuration (Cycle 0156). */
+export const BUN_TEST_API = '1.47'
 
 /** The oldest Bun release a `loader: "bun"` node-server run accepts: the oldest one the Cycle 0152 inspector probes (E1-M1, M2) passed on; an older Bun is refused before launch. */
 export const BUN_MINIMUM_VERSION = '1.4.4'
@@ -61,6 +65,9 @@ export const BUN_VERSION_READ_TIMEOUT_MS = 5_000
 
 /** The most output (bytes) the Bun identity probe may print before it is ended; its real answer is one short line. */
 export const BUN_VERSION_READ_MAX_OUTPUT_BYTES = 1_048_576
+
+/** The most characters of the release a Bun's identity answer may name; a longer one reads as an unreadable release, so a `bun` wrapper on the PATH cannot carry a huge text into `codebook_status`, a run manifest or a journal. A real release, a canary's suffix included, is far shorter. */
+export const BUN_VERSION_MAX_CHARS = 64
 
 /** The name prefix of the private, empty working folder the Bun identity read runs in (created inside the OS temp folder, removed after the read). */
 export const BUN_PROBE_FOLDER_PREFIX = 'codebook-bun-identity-'
@@ -428,7 +435,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.151'
+export const EXTENSION_VERSION = '0.2.152'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -2038,14 +2045,18 @@ export const NODE_SERVER_PROCESS_QUERY_MAX_BYTES = 65_536
 export const PROCESS_OUTPUT_LIMIT_BYTES = 32_768
 /** The longest text of one stamped output event of an owned process. */
 export const PROCESS_OUTPUT_EVENT_LIMIT_CHARS = 4_096
+/** The most characters of an unfinished output line the inspector line filter holds while it may still become one of the inspector's own lines ({@link createInspectorLineStage}); the longest such line, an address with a 255-character host name, is far shorter, so a longer line is the test's own and is released. */
+export const INSPECTOR_LINE_HOLD_LIMIT_CHARS = 1_024
 /** The command id of the status item's Save learning replay and its Retry; registered by the extension, run by a click. */
 export const SAVE_LEARNING_REPLAY_COMMAND = 'codebook.saveLearningReplay'
 /** The command id of the status item's Open replay and Open retained history. */
 export const OPEN_LEARNING_REPLAY_COMMAND = 'codebook.openLearningReplay'
 /** The `version` of a node-test history's seal and every record other than its header; the header has {@link NODE_TEST_HISTORY_HEADER_VERSION}. */
 export const NODE_TEST_HISTORY_VERSION = 1
-/** The `version` a node-test history header is written with since replay frames keep their recorded location; Codebook reads headers 1 and 2, and an earlier Codebook does not list a history with header 2 and keeps its files. */
+/** The `version` a node-test history header is written with since replay frames keep their recorded location, for a run whose configuration declares `adapter: "vitest-node"`; Codebook reads headers 1, 2 and 3 ({@link NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION}), and an earlier Codebook does not list a history with header 2 and keeps its files. */
 export const NODE_TEST_HISTORY_HEADER_VERSION = 2
+/** The `version` a node-test history header is written with when its run declared `adapter: "bun-test"` (Cycle 0156), and only then: Codebook 0.2.151 and older read headers 1 and 2 with `adapter: "vitest-node"` alone, so they neither list nor count such a history and leave its files as they are, while Vitest histories keep header 2 and stay readable there ({@link nodeTestHistoryHeaderVersionOf}). */
+export const NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION = 3
 export const NODE_TEST_READER_POSITION_VERSION = 1
 export const NODE_TEST_READER_POSITION_LIMIT_BYTES = 4_096
 export const NODE_TEST_LEARNING_DECISION_VERSION = 1
@@ -2090,8 +2101,16 @@ export const NODE_TEST_READINESS_DIRECTORY_LIMIT = 256
 export const NODE_TEST_READINESS_ENTRY_LIMIT = 20_000
 /** How long one `codebook_status` readiness search may look before it stops and says it did not look further; checked between folders and entries, so a slow file system cannot hold the status call ({@link searchRepositoryVitest}). */
 export const NODE_TEST_READINESS_TIMEOUT_MS = 2_000
+/** How long one `codebook_status` waits for the Bun of `adapter: "bun-test"` (the read of the remembered Bun's file and the lookup together) before it names Bun as not answering; the probe itself ends at its own deadline ({@link BUN_VERSION_READ_TIMEOUT_MS}), so neither a hung Bun nor a file system that stopped answering holds the status call longer than this ({@link createBunTestReadinessCheck}). */
+export const BUN_TEST_STATUS_WAIT_MS = 2_000
+/** How long `codebook_status` gives a usable Bun again without asking it, counted from the probe that found it ({@link createBunTestReadinessCheck}); the first status call after it asks Bun again, so a `bun` placed in an earlier PATH folder, or a version manager's shim that now runs another release, is named although the remembered Bun's own file did not change. */
+export const BUN_TEST_READY_REUSE_MS = 10_000
+/** What `codebook_status` says beside the node-test profile's `bunTest`: which runner `ready` and `missing` answer for, and what a start with `adapter: "bun-test"` needs instead. */
+export const NODE_TEST_READINESS_NOTE = `ready and missing answer for adapter "vitest-node" (vitestSearch names what the search for a usable Vitest found). A start with adapter "bun-test" (API ${BUN_TEST_API}) needs bunTest.ready instead of that Vitest, and no external Node; bunTest.missing names what Bun lacks, and every missing entry other than the Vitest search's and the external Node's (codebook.nodeExecutable) applies to it too.`
 /** The largest root config whose bytes a root claim's basis hashes; a larger one is identified by its size, modification time and file id instead, so a huge or sparse file named like a config cannot hold a start ({@link readRootClaimBasis}). */
 export const NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES = 1_048_576
+/** The largest working-folder `bunfig.toml` whose bytes an `adapter: "bun-test"` run hashes for its plan and its launch's checks; a larger one is identified by its size, modification time and file id instead, never read, so a huge or sparse file named `bunfig.toml` holds neither a start nor its Stop, as a root config cannot ({@link NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES}, {@link findBunTestWorkingFolder}). */
+export const BUN_TEST_BUNFIG_HASH_LIMIT_BYTES = 1_048_576
 /** How many listed test files node-test resolves to their real paths at once, so a listing of thousands of files is compared with the cited test quickly ({@link partitionListedTestFiles}). */
 export const NODE_TEST_LISTED_FILE_REALPATH_CONCURRENCY = 64
 /** How many levels below the repository root `codebook_status` looks for a Vitest: a package such as `packages/query-core` lies two levels below it ({@link searchRepositoryVitest}). */
@@ -2106,6 +2125,10 @@ export const NODE_TEST_WRITER_RECHECK_MS = 5_000
 export const NODE_TEST_HISTORY_WRITER_LIMIT_BYTES = 4_096
 /** The largest seal file of a test history Codebook writes or reads ({@link NodeTestHistoryWriter.finish}, {@link isSealedEmptyHistory}). */
 export const NODE_TEST_HISTORY_SEAL_LIMIT_BYTES = 16_384
+/** How long one publication into a history's folder (its seal, a test history's journal entry other than an output, or a learning material's last citation check and write) waits for the history's publication lock while another window holds it ({@link withHistoryPublicationTurn}): far above the few milliseconds one publication holds it. A learning material still refused the lock then is refused as busy, with nothing written; a seal or an entry is written all the same, so no evidence waits longer. */
+export const HISTORY_PUBLICATION_LOCK_WAIT_MS = 2_000
+/** How long a publication that found the history's publication lock held pauses before it tries again ({@link withHistoryPublicationTurn}). */
+export const HISTORY_PUBLICATION_LOCK_RETRY_DELAY_MS = 20
 export const NODE_TEST_HISTORY_MAX_ENTRIES = 10_000
 /** The folder of node-server histories beside `node-tests.v1`, so test histories need no migration and a revert leaves them untouched. */
 export const NODE_SERVER_HISTORY_DIRECTORY = 'node-servers.v1'
@@ -2220,6 +2243,10 @@ export const NODE_TEST_LISTING_PHASE_TIMEOUT_MS =
 export const VITEST_LIST_ERROR_LIMIT_CHARS = 2_048
 /** Largest Vitest JSON report read to confirm which test ran. */
 export const VITEST_REPORT_LIMIT_BYTES = 8_388_608
+/** Largest Bun JUnit report (`bun test --reporter=junit`) read to confirm which test ran; a larger one fails the run unread. */
+export const BUN_TEST_REPORT_LIMIT_BYTES = 1_048_576
+/** Most characters of title paths a `bun test` run's refusal lists when its title pattern matched several tests: room for three paths of 16 titles of 160 characters, while tests that share one long describe title cannot repeat it into the text once per test. */
+export const BUN_TEST_LISTED_TITLES_LIMIT_CHARS = 8_192
 /** Largest `node_modules/vitest/package.json` read for its version; Vitest's own file is a few kilobytes, and a larger one is reported as an unreadable version. */
 export const VITEST_PACKAGE_JSON_LIMIT_BYTES = 65_536
 /** The version a Vitest package must name before it is printed to the agent: a short semantic version (each number at most nine digits, a suffix at most 64 characters), so a package's `version` field cannot carry other text or kilobytes of digits into `codebook_status` ({@link readVitestPrerequisite}). */
@@ -2227,6 +2254,12 @@ export const PRINTABLE_VITEST_VERSION =
   /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:[-+][0-9A-Za-z.-]{1,64})?$/
 /** Wait for the owned test process to report its exit after its debugger session ended early. */
 export const NODE_TEST_EXIT_GRACE_MS = 2_000
+/** Wait of a look at whether the owned test process exited while its debugger attaches: none, an exit already observed answers at once. */
+export const NODE_TEST_EXIT_PROBE_MS = 0
+/** How long, after an owned test exited, what is left of its process group may run by itself before it gets SIGTERM, and its output pipes may stay open before their reading waits for that group's end ({@link launchNodeTest}): pipes still open one such wait after the group ended, or after Codebook gave up on it, are no longer read, so neither the result nor the release waits on them. */
+export const NODE_TEST_OUTPUT_DRAIN_MS = 2_000
+/** How long what is left of an exited owned test's process group may take to end after each signal of the cleanup at the test's exit ({@link launchNodeTest}): SIGTERM first, SIGKILL to a group still there after this wait, and a member still there one such wait after SIGKILL fails the test's result instead of the result claiming the group ended; Codebook then signals that group no more. */
+export const NODE_TEST_GROUP_RELEASE_MS = 2_000
 /** Budget for each owned Node test phase: attach through the entry pause, reaching a declared stop while the test runs, and capturing it. */
 export const NODE_TEST_ATTACH_TIMEOUT_MS = 45_000
 export const REPOSITORY_BROWSER_ACTION = 'repository-click'
@@ -3110,6 +3143,18 @@ export const NODE_REPLAY_DEBUG_CAPTURE_TIMEOUT_MS = 1_500
 /** The limitation a Bun stop's saved replay records instead of the top frame's scope values: Bun reports a function's own variables in the same kind of scope as an enclosing function's, so only declared inspections are saved. */
 export const BUN_SCOPES_NOT_SAVED_LIMITATION =
   "A Bun stop's scopes are not saved: Bun reports a function's own variables in the same kind of scope as an enclosing function's, so only the stop's declared inspections are saved."
+/** Why a declared stop of an `adapter: "bun-test"` run may never be reached although the test ran: the run's early-exit explanation and `codebook://help/node-test` say it. */
+export const BUN_TEST_LOAD_TIME_STOP_TEXT =
+  'On Bun, Codebook arms a declared stop once the test file has loaded, so a line that runs only while a file loads (module top level, describe callbacks, bunfig.toml preloads) is never reached: declare a line the test itself runs.'
+/** Why a declared stop of an `adapter: "bun-test"` run that paused only outside the cited test (in a `beforeAll` or `afterAll` hook, or in the `beforeEach` of a `bunfig.toml` test preload, which Bun runs before the test bootstrap's window opens, for example) was never reached: the run's early-exit explanation, in place of {@link BUN_TEST_LOAD_TIME_STOP_TEXT}, and `codebook://help/node-test` say it. */
+export const BUN_TEST_OUTSIDE_TEST_STOP_TEXT =
+  "On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs."
+/** How long a Bun test's pause at a declared stop waits for the read of the cited test's window ({@link bunTestWindowExpression}); the read takes milliseconds on a paused test, and one that does not answer in time keeps the pause as the stop with the run's stops attributed to no test ({@link unconfirmedBunTestWindowText}). */
+export const BUN_TEST_WINDOW_READ_TIMEOUT_MS = 2_000
+/** The most characters of the reason a `node-test.test-window-unconfirmed` event keeps in a run's events list: why a pause's read of the cited test's window got no window (no answer in time, a failed read, or no window in the answer), masked and cut as a run event's text is, as long as a `node-test.debugger-error` message may be. */
+export const BUN_TEST_WINDOW_REASON_LIMIT_CHARS = 1_024
+/** Largest file read for the count of the tests Bun entered, which the test bootstrap writes once a `bun test` run's tests ended ({@link readBunTestEntries}): the decimal digits of a whole number, at most 16 for any safe integer, so a larger file reads as no count. */
+export const BUN_TEST_ENTRIES_LIMIT_BYTES = 16
 export const NODE_REPLAY_DEBUG_MAX_FRAMES = 8
 export const NODE_REPLAY_DEBUG_MAX_VARIABLES = 64
 export const NODE_REPLAY_DEBUG_MAX_DEPTH = 2

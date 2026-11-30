@@ -3,6 +3,7 @@ import type { NodeServerHistoryEntry } from '../nodeServerHistorySchemas'
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
 
 import { countCodePoints } from './countCodePoints'
+import { isNodeInspectorLine } from './isNodeInspectorLine'
 import { isSurrogatePairAt } from './isSurrogatePairAt'
 import { nodeTestOutputLineCost } from './nodeTestOutputLineCost'
 import { stripTerminalControlsAcross } from './stripTerminalControls'
@@ -30,7 +31,7 @@ type NodeTestOutputPendingLine = {
   codePoints: number
 }
 
-/** What one output entry leaves behind once it is read: the complete lines so far, the line it left unfinished and the Node inspector lines so far. */
+/** What one output entry leaves behind once it is read: the complete lines so far, the line it left unfinished (none for a line that ends as a Node inspector line, which counts among them instead) and the Node inspector lines so far. */
 type NodeTestOutputAfterEntry = {
   lineCount: number
   pending?: NodeTestOutputPendingLine
@@ -52,24 +53,16 @@ export type NodeTestOutputIndex = {
   after: NodeTestOutputAfterEntry[]
 }
 
-/** The Node inspector's own lines on standard error; the pane folds them into one muted line with their count instead of dropping them silently. */
-const INSPECTOR_LINES = [
-  /^Debugger listening on \S+$/,
-  // Node's help address changed (Node 24: https://nodejs.org/learn/getting-started/debugging), so any nodejs.org address counts.
-  /^For help, see: https:\/\/nodejs\.org\/\S+$/,
-  /^Debugger ending on \S+$/,
-  /^Debugger attached\.$/,
-  /^Waiting for the debugger to disconnect\.\.\.$/,
-]
-
 /**
  * Reads a test replay's output entries once into lines, so the Application pane can show the output up to any selected event without reading every entry again (S1-2); called by the Study workspace once per opened test replay.
- * A line-state machine joins the entries: a chunk of the same channel continues an unfinished line, a chunk of the other channel ends it first, and the Node inspector's own standard-error lines are counted instead of shown; the entries' terminal controls were removed before, across the entries of each channel ({@link stripOutputEntries}). Each line is kept as the offsets of its text in one shared body (F149).
+ * A line-state machine joins the entries: a chunk of the same channel continues an unfinished line, a chunk of the other channel ends it first, and the Node inspector's own standard-error lines are counted instead of shown, each judged by the text its line ends with (a line feed, the other channel or the output's end), also at the entries that left it unfinished, so where an entry ended never shows a part of the debugger's address; the entries' terminal controls were removed before, across the entries of each channel ({@link stripOutputEntries}). Each line is kept as the offsets of its text in one shared body (F149).
  * @param entries - The shown history's events in sequence order ({@link sanitizeNodeTestHistory} removed their terminal controls, once); only output entries are read.
  * @returns The index: the output entries' sequences, the shown text, the complete lines' offsets and channels, their running totals and what each output entry leaves behind.
  * @example
  * indexNodeTestOutput([{ type: 'output', sequence: 1, elapsedMs: 5, channel: 'stdout', text: 'RUN\nok' }]).after[0]
  * // => { lineCount: 1, pending: { channel: 'stdout', start: 4, end: 6, codePoints: 2 }, inspectorLines: 0 }
+ * indexNodeTestOutput([{ type: 'output', sequence: 1, elapsedMs: 5, channel: 'stderr', text: 'Debugger listening on ws://127.0.0.1:92' }, { type: 'output', sequence: 2, elapsedMs: 6, channel: 'stderr', text: '29/5f0c\n' }]).after[0]
+ * // => { lineCount: 0, inspectorLines: 1 }: the entry that ended inside the address counts the line, as the next one does
  */
 export function indexNodeTestOutput(
   entries: readonly OutputReadableEntry[],
@@ -89,14 +82,27 @@ export function indexNodeTestOutput(
   /** The unfinished line: the span of the body it holds so far. */
   let pending: NodeTestOutputPendingLine | undefined,
     inspectorLines = 0
+  /** Tells whether a line, as far as it goes, is one of the Node inspector's own standard-error lines ({@link isNodeInspectorLine}). */
+  const isInspectorLine = (line: NodeTestOutputPendingLine): boolean =>
+    line.channel === 'stderr' &&
+    isNodeInspectorLine(body.slice(line.start, line.end))
+  /** Counts an inspector line at the earlier entries that left it unfinished instead of showing it there, so a line is judged by the text it ends with, and an entry that ended inside the debugger's address shows none of it. */
+  const foldWhileUnfinished = (line: NodeTestOutputPendingLine): void => {
+    // Only the last entries can hold the line unfinished, one after another: each line starts at its own place in the body.
+    for (let position = index.after.length - 1; position >= 0; position--) {
+      const leftBehind = index.after[position]!
+      if (leftBehind.pending?.start !== line.start) return
+      index.after[position] = {
+        lineCount: leftBehind.lineCount,
+        inspectorLines: leftBehind.inspectorLines + 1,
+      }
+    }
+  }
   const complete = (line: NodeTestOutputPendingLine): void => {
-    if (
-      line.channel === 'stderr' &&
-      INSPECTOR_LINES.some((pattern) =>
-        pattern.test(body.slice(line.start, line.end)),
-      )
-    ) {
+    // The Node inspector's own standard-error lines, which a test history recorded before the launch left them out still holds, fold into one muted line with their count instead of being dropped silently, also at the entries that left them unfinished.
+    if (isInspectorLine(line)) {
       inspectorLines++
+      foldWhileUnfinished(line)
       return
     }
     index.lineStarts.push(line.start)
@@ -159,6 +165,8 @@ export function indexNodeTestOutput(
       inspectorLines,
     })
   }
+  // A last line the recording never ended is judged by the text it ends with, as the live filter judges one at the channel's end.
+  if (pending && isInspectorLine(pending)) foldWhileUnfinished(pending)
   return index
 }
 

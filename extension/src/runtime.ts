@@ -73,18 +73,20 @@ import type {
 import type { SecretFrameWithholdReason } from './runtimeSupport/secretFrameGate'
 import type { SourceMapLimits } from './sourceMapLimits'
 import type { StateChangingRequestQuestion } from './utils/askToSendStateChangingRequest'
+import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
 import type { RepositoryPackageManagerStatus } from './utils/describeRepositoryPackageManager'
 import type { WxtProjectReport } from './utils/discoverWxtProjects'
 import type {
   RetryVitestListingRelease,
   VitestListingReleaseFailure,
 } from './utils/listVitestTestFiles'
+import type { NodeTestResultFacts } from './utils/nodeTestResultKind'
 import type { PagesDataFunctionName } from './utils/pagesDataFunctionHitVerdictOf'
 import type {
   PagesAttributionSummary,
   PagesResumedHitCount,
 } from './utils/pagesHitLedger'
-import type { NodeTestExecutionPlan } from './utils/planNodeTestExecution'
+import type { NodeTestRunPlan } from './utils/planNodeTestExecution'
 import type { ApiProcessState } from './utils/readApiProcessState'
 import type { ReadinessEntryRequest } from './utils/readinessEntryRecord'
 import type { RepositoryAdapterReadiness } from './utils/readRepositoryAdapterReadiness'
@@ -94,6 +96,8 @@ import type { NodeTestVitestSearch } from './utils/searchRepositoryVitest'
 
 export interface NodeTestRuntime {
   readonly id: string
+  /** The sentence the run's test report refused the cited test with, once a result check at the run's end could not confirm that exactly the cited test ran, or, before a Bun run's report is read, once a declared stop paused after Bun had entered a second test, or, whatever the report says, once a Bun run's declared stop paused with its test window unread; {@link StudyService.sealNodeHistory} attributes a Bun test history's stops to no test with it (F3). Absent while nothing refused the run. */
+  readonly reportRefusal?: string
   prepare(): Promise<NodeTestSourceStop>
   hasNextStop(): boolean
   advance(): Promise<NodeTestSourceStop>
@@ -102,8 +106,10 @@ export interface NodeTestRuntime {
     signal: NodeJS.Signals | null
     output: string
     elapsedMs: number
-    /** Why Vitest's report could not confirm the cited test, for a run whose non-zero exit or signal already says it did not pass; the run's error names it beside the recorded result. */
+    /** Why the test runner's report (Vitest's, or Bun's for a `bun-test` run) could not confirm the cited test, for a run whose non-zero exit or signal already says it did not pass; the run's error names it beside the recorded result. */
     reportFailure?: string
+    /** `failed` for a `bun-test` run whose report showed the cited test failed although Bun exited with code 0: the result reads failed with that exit code ({@link nodeTestResultKind}), and the history's result entry keeps both facts. */
+    reportStatus?: NodeTestResultFacts['reportStatus']
   }>
   stop(): Promise<void>
 }
@@ -787,9 +793,16 @@ export interface StudyEnvironment {
     >
   }>
   /**
-   * The prerequisites a node-test start waits on: the editor's own, the bundled debugger and the external Node, never the repository-wide Vitest search, since the start checks the cited test's own Vitest before its history begins. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}.
+   * The prerequisites a node-test start waits on, by the configuration's adapter: the editor's own and the bundled debugger, and for `vitest-node` also the external Node, never the repository-wide Vitest search, since the start checks the cited test's own Vitest (or a `bun-test` start the learner's Bun) before its history begins. A `bun-test` run runs on Bun alone and never needs the external Node. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}.
+   * @param adapter - The adapter the start's configuration declares.
    */
-  nodeTestStartPrerequisites?(): Promise<{ ready: boolean; missing: string[] }>
+  nodeTestStartPrerequisites?(
+    adapter: NodeTestConfiguration['adapter'],
+  ): Promise<{ ready: boolean; missing: string[] }>
+  /**
+   * Whether a node-test run with `adapter: "bun-test"` finds a usable Bun here, as `codebook_status` reports it under `profiles['node-test'].prerequisites.bunTest` ({@link createBunTestReadinessCheck}); called by {@link StudyService.status} only, beside {@link StudyEnvironment.prerequisites}, and never by a start. It answers within its own wait even when Bun hangs, and never rejects. Environments without it report no `bunTest`.
+   */
+  bunTestReadiness?(): Promise<BunTestReadiness>
   nodeServerStartPrerequisites?(): Promise<{
     ready: boolean
     missing: string[]
@@ -812,24 +825,26 @@ export interface StudyEnvironment {
     control?: RuntimeControl,
   ): Promise<StudyRuntime>
   /**
-   * Checks the files a node-test configuration names against the opened repository and the editor's open documents of the cited sources ({@link checkNodeTestFiles}), then plans the run ({@link planNodeTestExecution}): its Vitest root, the root claim, its Vitest and its filter, before the run's history begins; a refusal ends the run with its typed error and records nothing.
+   * Checks the files a node-test configuration names against the opened repository and the editor's open documents of the cited sources ({@link checkNodeTestFiles}), then plans the run before its history begins: for `vitest-node` its Vitest root, the root claim, its Vitest and its filter ({@link planNodeTestExecution}), for `bun-test` its working folder and the learner's Bun ({@link planBunTestExecution}); a refusal ends the run with its typed error and records nothing.
    * @param citedSources - The article's text of every source the selected node cites; an open editor document with other text refuses the start.
    * @param control - The start's cancellation, its preparation deadline and who hears of an unreleased root listing ({@link NodeTestPreparationControl}).
    * @returns The execution plan the run launches with.
-   * @throws The typed refusal of a path that is not a file, a changed source or a changed test file, a cited source open in the editor with other text, and every refusal of the plan's Vitest rules.
+   * @throws The typed refusal of a path that is not a file, a changed source or a changed test file, a test file written for the other test runner, a cited source open in the editor with other text, every refusal of the plan's Vitest rules, a missing, unreadable or older Bun of a `bun-test` run (`PREREQUISITE_MISSING`), and a `bun-test` start that was stopped or passed its preparation deadline before or while Bun was looked up (`RUNTIME_FAILED`).
    */
   checkNodeTestFiles?(
     configuration: NodeTestConfiguration,
     citedSources: ConfiguredDescriptor['sources'],
     control: NodeTestPreparationControl,
-  ): Promise<NodeTestExecutionPlan>
+  ): Promise<NodeTestRunPlan>
   createNodeTestRun?(
     configuration: NodeTestConfiguration,
     record: (type: string, detail?: unknown) => unknown,
     /** The article's text of every source the selected node cites: the run refuses its start, and ends at a continuation or at a stop, while the editor holds other text for one of them. */
     citedSources: ConfiguredDescriptor['sources'],
     /** The plan {@link StudyEnvironment.checkNodeTestFiles} returned; `undefined` only for an environment without that check, which then refuses. */
-    plan: NodeTestExecutionPlan | undefined,
+    plan: NodeTestRunPlan | undefined,
+    /** The service's private roots (storage, learning directory, workspace, home), hidden in the test's output before it is journaled or kept; absent → the run hides the workspace and home only. */
+    privateRoots?: CauseRoots,
   ): Promise<NodeTestRuntime>
   /**
    * Creates the node-server run of a parsed configuration ({@link NodeServerRuntime}); its {@link NodeServerRuntime.prepare} checks the launch inputs, spawns and attaches. Environments without it read node-server as not ready.

@@ -17,7 +17,7 @@ function canBeProcessId(pid: number): boolean {
 }
 
 /**
- * Says whether no process with this id exists on this machine, probed with signal 0, to recognise what a killed editor left behind; called by {@link isRecordedOwnerGone} for the owner of a lock, a claim, a descriptor or a profile marker, by {@link readLiveWikiUpdateMarker} for the owner of a Wiki update marker, by {@link evidenceInUseElsewhere} for a descriptor that names a process and no machine, and by {@link RecordingStore} for the owner of a recording.
+ * Says whether no process with this id exists on this machine, probed with signal 0, to recognise what a killed editor left behind; called by {@link isRecordedOwnerGone} for the owner of a lock, a claim, a descriptor or a profile marker, by {@link readLiveWikiUpdateMarker} for the owner of a Wiki update marker, by {@link evidenceInUseElsewhere} for a descriptor that names a process and no machine, by {@link RecordingStore} for the owner of a recording, and by {@link launchNodeTest}'s look at an exited test's process group, whose leader's id a process holds only once that group ended.
  * A number that no system gives a process names none and is not handed to the probe ({@link canBeProcessId}): a file a repository supplies can record any number, and the probe's refusal of one would otherwise read as a process that may still run.
  * @param pid - The process id a lock, a connection descriptor, a marker or a recording recorded.
  * @returns
