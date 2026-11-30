@@ -116,6 +116,20 @@ test('the README says where the test bootstrap’s frames show, and that the tes
   )
 })
 
+// Value: protects=the README tells a learner that a Bun test ending right after its last stop still reads its result although Bun exited before the debugger answered Codebook's final Continue, and when such a refusal still fails the run; fails_when=the README says nothing of the refused final Continue (a learner then cannot tell why a passing short test once failed with the debugger's refusal and now reads its result) or drops the 2-second wait for the test process's exit that decides it; why_new=Cycle 0157 (OCR delegate 2): the run takes a refused final Continue for an accepted one once the test process ended; seam=none; no_claim=that the run behaves this way (ownedNodeTestRunBun's tests show it)
+test('the README says a Bun test that exits before the debugger answers the final Continue still reads its result', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const section = bunTestSectionOf(readme)
+  // Assert
+  assert.ok(
+    section.includes(
+      "A test that ends right after its last stop can let Bun exit before the debugger answers Codebook's final Continue: the run then takes the debugger's refusal of that Continue for an accepted one and reads the result from Bun's report, and only a refusal while the test process still runs 2 seconds later fails the run.",
+    ),
+  )
+})
+
 // Value: protects=p1/outside-voice#3 in the README: a run saved or stopped at a pause read after Bun started a second test has its stops attributed to no test before Bun's report, with the run's own sentence, until the report confirms the cited test, while a pause of the first test Bun entered keeps them citable; fails_when=the README still says every run saved before its report keeps its stops citable (a learner then claims a second test's stop as the cited test's), or drops the retry and repeats case the report tells apart; why_new=the run now withdraws the stops' attribution at such a pause; seam=none; why_new=Cycle 0156 /gstack-ship pass 3 (p3/adversarial-native#1): a confirming report ends that withdrawal only when every stop paused in the test's last attempt, so the sentence names that and points to Limits; seam=none; why_new=Cycle 0156 /gstack-ship final-range pass (crf#21): the confirming report ends the withdrawal only when Codebook could also read how many times Bun ran the cited test, so the sentence names that; seam=none; no_claim=that the run and the seal behave this way (ownedNodeTestRunBun and nodeTestBunReportRefusal tests)
 test('the README says a pause after Bun started a second test withdraws the stops’ attribution before Bun’s report', async () => {
   // Arrange
