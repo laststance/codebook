@@ -3822,8 +3822,8 @@ test('a Bun pause at a declared stop after Bun entered a second test attributes 
   assert.deepEqual(harness.verifiedReports, [])
 })
 
-// Value: protects=p1/outside-voice#3's limit: a second test Bun entered may be the cited test run again (its retry or repeats option), which only Bun's report tells, so the stops withdrawn at the pause become the cited test's again once the report, read at the test's end, confirms exactly the cited test; fails_when=the pause's withdrawal outlives a report that confirms the cited test, so a retried test's finished run seals its stops as attributed to no test; why_new=the run withdrew no stop before its report until the window counted the tests Bun entered; seam=none; no_claim=how Bun reports a retried test (the probe: one testcase for retry and for repeats, Bun 1.4.5)
-test('a Bun run that entered its cited test twice keeps its stops once Bun’s report confirms the cited test', async (t) => {
+// Value: protects=Cycle 0157's review round (two CodeRabbit passes): a Bun run whose stop paused in its cited test's second attempt (the retry option ran it again before the stop) keeps its stops attributed to no test once Bun's report, read at the test's end, confirms the cited test passed, since work that the first attempt left behind (a callback that was waiting when the attempt failed) can have reached the stop in the second attempt's window; fails_when=a stop of the last attempt becomes citable when the report confirms the test, so an earlier attempt's values are replayed beside the last attempt's pass; why_changed=the confirming report made such stops the cited test's again; seam=none; no_claim=how a real Bun runs an earlier attempt's leftover work (bunTestOutsideWork.test.ts)
+test('a Bun run whose stop paused in its cited test’s second attempt keeps its stops attributed to no test once Bun’s report confirms it passed', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
     bindsAfterMs: 0,
@@ -3834,7 +3834,7 @@ test('a Bun run that entered its cited test twice keeps its stops once Bun’s r
   const refusalAtPause = harness.run.reportRefusal
 
   // Act
-  await harness.run.complete()
+  const result = await harness.run.complete()
   await harness.run.stop()
 
   // Assert
@@ -3842,7 +3842,11 @@ test('a Bun run that entered its cited test twice keeps its stops once Bun’s r
     refusalAtPause,
     "Bun had entered 2 tests of packages/app/test/slug.test.ts when declared stop 1 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.",
   )
-  assert.equal(harness.run.reportRefusal, undefined)
+  assert.equal(describeNodeTestResult(result), 'Test passed · exit code 0')
+  assert.equal(
+    harness.run.reportRefusal,
+    "Bun ran the cited test of packages/app/test/slug.test.ts 2 times (its retry or repeats option ran it again), and work of an earlier attempt can run on in a later one, while Bun's report shows only the last attempt's result, so no stop of the run can be attributed to the cited test; Codebook requires a cited test that Bun ran once.",
+  )
 })
 
 // Value: protects=p3/adversarial-native#1: a Bun test that its retry option ran again after its only stop paused (the test failed after the stop, by its own short timeout too, and the second attempt passed) keeps its stops attributed to no test once Bun's report confirms the cited test passed, so its history cannot seal complete with the first attempt's values beside the last attempt's pass; fails_when=the run accepts the confirming report alone, so the replay shows attempt 1's values followed by "Test passed · exit code 0" from attempt 2; why_new=the run read the test window only at pauses and never learned how many times Bun ran the cited test; seam=none; no_claim=the seal's status and reason (the service seals a passing Bun run's reportRefusal as partial, as for an unread window: nodeTestBunReportRefusal tests), and that the real bootstrap writes the count (bunTestBootstrap tests)
@@ -3863,7 +3867,7 @@ test('a Bun test that its retry ran again after its stop keeps its stops attribu
   assert.equal(describeNodeTestResult(result), 'Test passed · exit code 0')
   assert.equal(
     harness.run.reportRefusal,
-    "Bun ran the cited test of packages/app/test/slug.test.ts 2 times (its retry or repeats option ran it again), and declared stop 1 paused in attempt 1, while Bun's report shows only the last attempt's result, so no stop of the run can be attributed to the cited test; Codebook requires every stop to pause in the attempt whose result Bun's report shows.",
+    "Bun ran the cited test of packages/app/test/slug.test.ts 2 times (its retry or repeats option ran it again), and work of an earlier attempt can run on in a later one, while Bun's report shows only the last attempt's result, so no stop of the run can be attributed to the cited test; Codebook requires a cited test that Bun ran once.",
   )
 })
 
@@ -3891,7 +3895,7 @@ test('a Bun test whose two stops paused in different attempts keeps its stops at
   )
   assert.equal(
     harness.run.reportRefusal,
-    "Bun ran the cited test of packages/app/test/slug.test.ts 2 times (its retry or repeats option ran it again), and declared stop 1 paused in attempt 1, while Bun's report shows only the last attempt's result, so no stop of the run can be attributed to the cited test; Codebook requires every stop to pause in the attempt whose result Bun's report shows.",
+    "Bun ran the cited test of packages/app/test/slug.test.ts 2 times (its retry or repeats option ran it again), and work of an earlier attempt can run on in a later one, while Bun's report shows only the last attempt's result, so no stop of the run can be attributed to the cited test; Codebook requires a cited test that Bun ran once.",
   )
 })
 
@@ -3912,7 +3916,7 @@ test('a Bun run whose count of the tests Bun entered cannot be read keeps its st
   // Assert
   assert.equal(
     harness.run.reportRefusal,
-    "Codebook could not read how many times Bun ran the cited test of packages/app/test/slug.test.ts (its retry or repeats option can run it again after a declared stop paused, and Bun's report shows only the last attempt's result), so no stop of the run can be attributed to the cited test; Codebook requires every stop to pause in the attempt whose result Bun's report shows.",
+    "Codebook could not read how many times Bun ran the cited test of packages/app/test/slug.test.ts (its retry or repeats option can run it again, and Bun's report shows only the last attempt's result), so no stop of the run can be attributed to the cited test; Codebook requires a cited test that Bun ran once.",
   )
 })
 

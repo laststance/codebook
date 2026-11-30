@@ -124,25 +124,25 @@ test('the README says a pause after Bun started a second test withdraws the stop
   const missing = [
     'and, before the report, from a pause at a declared stop after Bun has started a second test, caught at run time once that test starts',
     'or the cited test ran again through its `retry` or `repeats` option, so a run saved or stopped at such a pause has its stops attributed to no test too',
-    "`Bun had entered <N> tests of <testFile> when declared stop <K> paused (…)`, until Bun's report, once read, confirms the cited test, Codebook could read how many times Bun ran it and every stop paused in its last attempt (see Limits).",
+    "`Bun had entered <N> tests of <testFile> when declared stop <K> paused (…)`. Bun's report, once read, tells which, and the stops stay attributed to no test either way (see Limits).",
     'Otherwise only a report that was read and refused does this: a run saved or stopped at a pause of the first test Bun entered',
   ].filter((phrase) => !section.includes(phrase))
   // Assert
   assert.deepEqual(missing, [])
 })
 
-// Value: protects=p3/adversarial-native#1 in the README: a test that Bun runs again through its retry or repeats option is one test case whose last attempt's result Bun's report shows, so a stop that paused in an earlier attempt, or a count of the attempts Codebook could not read, attributes the run's stops to no test for good with the run's own sentences, also when the last attempt passed, while stops that all paused in the last attempt stay citable; fails_when=the README still says a confirming report makes every retried test's stops citable (a learner then saves an earlier attempt's values as the observation of the last attempt's pass), or drops the sentences the run names; why_new=the run now counts the attempts and keeps that withdrawal past the report; seam=none; no_claim=that the run and the bootstrap behave this way (ownedNodeTestRunBun and bunTestBootstrap tests)
-test('the README says a stop from an earlier attempt of a retried Bun test attributes the run’s stops to no test for good', async () => {
+// Value: protects=p3/adversarial-native#1 in the README, widened by Cycle 0157's review round: a test that Bun runs more than once through its retry or repeats option is one test case whose last attempt's result Bun's report shows, and an earlier attempt's work can run on in a later one, so every run in which Bun ran the cited test more than once, or whose count Codebook could not read, has its stops attributed to no test for good, also when the last attempt passed, while a test whose first attempt passes keeps them; fails_when=the README still says that stops of the last attempt stay citable (a learner then takes an earlier attempt's leftover work for the passing attempt's), or drops the retry and repeats limit; why_changed=two CodeRabbit passes of Cycle 0157's review round: an earlier attempt's callback that awaits across the attempts reaches a stop in the last one; seam=none
+test('the README says a Bun test that its retry or repeats option ran again has its stops attributed to no test for good', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
   // Act
   const section = bunTestSectionOf(readme)
   const missing = [
-    "- A test that Bun runs again through its `retry` or `repeats` option is one test case in Bun's report, which shows only its last attempt's result.",
-    "so when a declared stop paused in an earlier attempt than the last (the test failed after the stop, by its own shorter `timeout` too, and its `retry` ran it again, or its `repeats` ran it on), the run's stops are attributed to no test for good, also when the last attempt passed, and the history seals partial",
-    '`Bun ran the cited test of <testFile> <M> times (its retry or repeats option ran it again), and declared stop <K> paused in attempt <N>, …`',
+    "- A test that Bun runs more than once through its `retry` or `repeats` option is one test case in Bun's report, which shows only its last attempt's result, and what an earlier attempt left behind can run on in a later one",
+    "so when Bun ran the cited test more than once, the run's stops are attributed to no test for good, also when the last attempt passed, and the history seals partial",
+    '`Bun ran the cited test of <testFile> <M> times (its retry or repeats option ran it again), and work of an earlier attempt can run on in a later one, …`',
     '`Codebook could not read how many times Bun ran the cited test of <testFile> (…)`',
-    'Stops that all paused in the last attempt stay citable.',
+    'A test whose first attempt passes keeps its stops, also with a `retry` option.',
   ].filter((phrase) => !section.includes(phrase))
   // Assert
   assert.deepEqual(missing, [])

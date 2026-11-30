@@ -584,6 +584,62 @@ test(
   },
 )
 
+// Value: protects=why the run attributes no stop of a test that Bun ran more than once: on a real bun test a callback of the first attempt's own timer is waiting when the attempt fails, goes on in the second attempt and calls the library, and its pause reads as the second attempt's work, which nothing at the pause can tell; fails_when=such a pause reads outside or reads no window: then the run could attribute the stops of a retried test's last attempt, and its rule (bunTestRanAgainText.ts) would be stricter than it needs to be; no_claim=the run's rule itself (ownedNodeTestRunBun.test.ts).
+test(
+  'work that an earlier attempt of the cited test left waiting reads as the attempt that runs',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const testText = [
+      ...FIXTURE_HEAD,
+      'let attempts = 0',
+      'let secondAttemptBegan: () => void = () => undefined',
+      'const secondAttemptBegins = new Promise<void>((resolve) => {',
+      '  secondAttemptBegan = resolve',
+      '})',
+      'test(',
+      "  'cited',",
+      '  async () => {',
+      '    attempts += 1',
+      '    if (attempts === 1) {',
+      '      await new Promise<void>((resolve) => {',
+      '        setTimeout(async () => {',
+      '          resolve()',
+      '          await secondAttemptBegins',
+      "          touch('left by attempt 1')",
+      '          outsideWorkRan()',
+      '        }, 5)',
+      '      })',
+      "      throw new Error('attempt 1 fails')",
+      '    }',
+      '    secondAttemptBegan()',
+      '    await outsideWorkDone',
+      "    expect(touch('attempt 2')).toBe(9)",
+      '  },',
+      '  { retry: 1 },',
+      ')',
+      '',
+    ].join('\n')
+
+    // Act
+    const { result, pauses, failures } = await pausesOfCitedTest(t, testText)
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal, failures },
+      { exitCode: 0, signal: null, failures: [] },
+      result.output,
+    )
+    assert.deepEqual(originsAndWindows(pauses), [
+      {
+        origin: 'left by attempt 1',
+        window: { insideTest: true, testsEntered: 2 },
+      },
+      { origin: 'attempt 2', window: { insideTest: true, testsEntered: 2 } },
+    ])
+  },
+)
+
 // Value: protects=the running test's own callbacks run in no context of Codebook's on a real bun test: the first attempt's own timer calls its done with an error, Bun enters the second attempt within that call, and the second attempt's pause still reads inside it; fails_when=the marks run the test's own timers in an async context, which Bun then runs the next attempt in, so every stop of that attempt reads outside the test and is never captured; no_claim=an attempt that another timer's done(error) began (the next test).
 test(
   'a pause of the attempt that the cited test’s own timer began through done(error) reads inside it',

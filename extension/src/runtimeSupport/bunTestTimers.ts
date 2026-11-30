@@ -51,7 +51,12 @@ function replaceTimerFunction(
       },
     })
   replacements.set(timerFunction, replacement)
-  Reflect.set(owner, name, replacement)
+  try {
+    Reflect.set(owner, name, replacement)
+  } catch {
+    // A property whose setter throws keeps its timer function, and a throw here would end the program before its tests start.
+    return false
+  }
   return Reflect.get(owner, name) === replacement
 }
 

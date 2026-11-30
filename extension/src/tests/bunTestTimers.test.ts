@@ -285,6 +285,29 @@ test('timer functions that two owners share stay shared once replaced', () => {
   )
 })
 
+// Value: protects=a test process whose bunfig.toml preload made a timer function a property that throws when it is set still runs its tests: the bootstrap learns that it cannot tell the work apart, and nothing is thrown; fails_when=the setter's error leaves the marks, which ends the preload before the hold is published, so the learner's test never starts; no_claim=what the run does without a window (ownedNodeTestRunBun.test.ts).
+test('a timer function whose property throws when it is set yields no reader and no error', () => {
+  // Arrange
+  const { timers } = timersOnDemand()
+  const locked = Object.defineProperty({ ...timers }, 'setTimeout', {
+    configurable: true,
+    get: () => timers.setTimeout,
+    set: () => {
+      throw new Error('locked')
+    },
+  })
+
+  // Act
+  const isOtherTimersWork = markOtherTimersWork(
+    { insideTest: false, testsEntered: 0 },
+    () => true,
+    [locked],
+  )
+
+  // Assert
+  assert.equal(isOtherTimersWork, undefined)
+})
+
 // Value: protects=the bootstrap learns that it cannot tell the work apart: an owner that keeps its own timer function, or has none, yields no reader, so no window is kept and the run attributes no stop; fails_when=a timer function that stays as it was counts as replaced, so a load-time timer's pause counts as the cited test's again; no_claim=what the run does without a window (ownedNodeTestRunBun.test.ts).
 test('a timer function that cannot be replaced, or is missing, yields no reader', () => {
   // Arrange
