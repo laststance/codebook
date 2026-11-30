@@ -692,7 +692,7 @@ test('learning saved at a Bun run’s first stop is named in withdrawnCitations 
 test('a Bun run whose stop paused with its test window unread seals partial with its stops attributed to no test although its report confirms the cited test passed', async () => {
   // Arrange
   const unreadWindow =
-    "Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
+    "Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook, or the work of a timer that the test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
   const run = await refusalRunHarness({
     adapter: 'bun-test',
     withdrawsAtStop: { stop: 0, reason: unreadWindow, keptAfterReport: true },
@@ -730,7 +730,7 @@ test('a Bun run whose stop paused with its test window unread seals partial with
 test('a step citing a stop of a passing Bun run whose test window was unread is named as a stop Codebook could not attribute to the cited test, never as one its report could not confirm', async () => {
   // Arrange
   const unreadWindow =
-    "Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
+    "Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook, or the work of a timer that the test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
   const run = await refusalRunHarness({
     adapter: 'bun-test',
     stops: 2,
@@ -780,12 +780,12 @@ test('a step citing a stop of a passing Bun run whose test window was unread is 
         stepId: 'step-one',
         sequence: 2,
         reason:
-          "Saved learning step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.",
+          "Saved learning step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook, or the work of a timer that the test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.",
       },
     ])
     assert.deepEqual(explained, {
       code: 'INVALID_REFERENCE',
-      message: `codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference. (history codebook://node-history/${studyId})`,
+      message: `codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook, or the work of a timer that the test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference. (history codebook://node-history/${studyId})`,
     })
   } finally {
     await run.harness.close()
@@ -796,7 +796,7 @@ test('a step citing a stop of a passing Bun run whose test window was unread is 
 test('a passing Bun run whose stops are attributed to no test reads partial in finalOutcome, never demonstrated, while its test reads passed', async () => {
   // Arrange
   const unreadWindow =
-    "Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
+    "Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook, or the work of a timer that the test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
   const run = await refusalRunHarness({
     adapter: 'bun-test',
     withdrawsAtStop: { stop: 0, reason: unreadWindow, keptAfterReport: true },

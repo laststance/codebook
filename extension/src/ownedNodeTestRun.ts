@@ -19,6 +19,7 @@ import {
   NODE_TEST_EXIT_GRACE_MS,
   NODE_TEST_EXIT_PROBE_MS,
   NODE_TEST_LISTING_PHASE_TIMEOUT_MS,
+  NODE_TEST_STACK_LEVELS,
 } from './constants'
 import {
   NODE_TEST_BUN_FAILED_RECOVERY,
@@ -99,6 +100,7 @@ import { unconfirmedBunTestWindowText } from './utils/unconfirmedBunTestWindowTe
 import { verifyBunTestResult } from './utils/verifyBunTestResult'
 import { NodeTestInspectorFolderError } from './utils/verifyNodeTestInspectorOwnership'
 import { verifyVitestTestResult } from './utils/verifyVitestTestResult'
+import { withoutBunTestBootstrapFrames } from './utils/withoutBunTestBootstrapFrames'
 
 /** The place of one source breakpoint the learner set: its file as the editor names it, resolved (compared with the declared source in one path form, {@link canonicalFsPath}), and the one-based line. */
 type LearnerBreakpointPlace = { file: string; line: number }
@@ -1636,7 +1638,7 @@ export class OwnedNodeTestRun {
       elapsedMs: this.owned?.elapsedMs() ?? 0,
     })
     const debuggerSnapshot = await captureReplayDebugSnapshot({
-      stack: target.trace,
+      stack: withoutBunTestBootstrapFrames(target.trace),
       verifiedSource: {
         name: selected.source.path,
         text: sourceBytes.toString('utf8'),
@@ -1720,7 +1722,7 @@ export class OwnedNodeTestRun {
       this.bound!.session.customRequest('stackTrace', {
         threadId: pause.threadId,
         startFrame: 0,
-        levels: NODE_REPLAY_DEBUG_MAX_FRAMES,
+        levels: NODE_TEST_STACK_LEVELS,
       }),
       'the paused stack',
       this.abort.signal,
@@ -1764,9 +1766,9 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Decides whether a pause at the declared stop's place is the cited test's observation, for {@link captureStop}: every Vitest pause there is; a Bun pause is only inside the cited test's window, which the test bootstrap keeps from Bun's `beforeEach` to its `afterEach` ({@link bunTestWindowExpression}).
+   * Decides whether a pause at the declared stop's place is the cited test's observation, for {@link captureStop}: every Vitest pause there is; a Bun pause is only inside the cited test's window, which the test bootstrap keeps from Bun's `beforeEach` to its `afterEach` and reads as closed in the work of a timer that the running test did not set ({@link bunTestWindowExpression}).
    *
-   * Why it exists: on Bun a `beforeAll` or `afterAll` hook of the test file, or of a describe, can run the declared line while Bun's report still shows that the cited test passed; captured there, the hook's values would be replayed as the test's (Cycle 0156 /gstack-ship pass 1, outside voice).
+   * Why it exists: on Bun a `beforeAll` or `afterAll` hook of the test file, or of a describe, can run the declared line while Bun's report still shows that the cited test passed; captured there, the hook's values would be replayed as the test's (Cycle 0156 /gstack-ship pass 1, outside voice). So would those of a timer that the test file set while it loaded and that fires while the test runs (Cycle 0157, crf#08).
    * A Bun pause outside the window is not captured and is journaled as `node-test.stop-outside-test`: Codebook resumes it when its own breakpoint alone can have made it ({@link isOwnedBreakpointPauseAlone}), and leaves one that a breakpoint or step of the learner made too to the learner, as `node-test.learner-paused`; {@link bunEarlyExitText} names it when the test then ends before the stop. A window that cannot be read ({@link readBunTestWindow}) keeps the pause as the stop, but the run then attributes its stops to no test for good ({@link refusedUnconfirmedWindow}, /gstack-ship pass 2): Bun's report shows which test ran, never where a pause came from. A window read after Bun entered a second test withdraws them until Bun's report is read ({@link refusedAfterSecondTest}), whether the pause is inside the window or not. Either withdrawal is journaled for the history as soon as it stands ({@link withdrawAtPause}), also when no stop is captured after it (/gstack-ship pass 3).
    * Codebook resumes only a pause that is still current right before its Continue ({@link isCurrentPause}): the learner can continue it while its stack and window are read, and reach a pause of their own on its thread, which a Continue with that thread would resume. A pause that is no longer current is left as it is (`resumed: false`), and the next look examines the pause that replaced it, or this one again once the adapter refused a resume or step of it that waited for its answer ({@link lookAgainWhileResumeAwaited}). Its window's answer may then describe that later pause (the learner continued a hook's pause and the test reached this stop inside the cited test while the window was read), so for a pause that is no longer current once its window was read the answer neither makes it the stop nor changes the run's attribution, a read that ran out of time included; only a window read closed while Bun had entered at most one test still journals it as outside the cited test, not resumed.
    * Called by {@link captureStop} at the first look at each pause whose frame matched the stop, the only look that captures, so a pause it refuses is never captured later.

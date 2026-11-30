@@ -17,6 +17,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { DebugProtocol } from '@vscode/debugprotocol'
 import type * as vscode from 'vscode'
 
+import { BUN_TEST_BOOTSTRAP } from '../bunTestBootstrapPath'
 import * as constants from '../constants'
 import { NODE_TEST_BUN_FAILED_RECOVERY, StudyError } from '../errors'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
@@ -189,6 +190,10 @@ type BunRunSteps = {
   attemptsOfStops?: number[]
   /** How many tests Bun had entered when the test process ended, as the test bootstrap's `afterAll` writes it into the file the run's release named: more than at the last stop when the cited test's `retry` or `repeats` option ran it again after that stop; `unwritten` when the bootstrap wrote no count; without it, as many as the test's window last showed. */
   testsEnteredAtEnd?: number | 'unwritten'
+  /** A timer that the test file set while it loaded runs the line of the declared stop with this index while the cited test runs, right before the test itself reaches it: the owned breakpoint pauses the timer's work there, which the test bootstrap's window reads as outside the test; continued, the test reaches the stop. */
+  otherTimerReachesStopFirst?: number
+  /** The paused stack shows the frames of Codebook's test bootstrap between the stop's frame and the test's body, as the stack of a stop that the test reaches through its own timer does. */
+  stackShowsBootstrap?: boolean
   /** Once the hook's pauses at the stop's place outside the cited test are done ({@link BunRunSteps.outsidePauses}), the hook calls `lower`, where the learner's own breakpoint holds the test ({@link HOOK_PAUSE}); the learner continues it, and the test runs on from the hook as {@link BunRunSteps.pausesOutsideTest} says. */
   learnerPausesAfterOutsidePauses?: boolean
 }
@@ -351,7 +356,9 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   /** Whether the report folder was still on disk when the held read ended; unknown before it ended. */
   let reportOnDiskWhenReadEnded: boolean | undefined
   /** The hook the test pauses in at the stop's place outside the cited test, while it does; a continuation runs the test on from there. */
-  let outsidePause: 'beforeAll' | 'afterAll' | undefined
+  let outsidePause: 'beforeAll' | 'afterAll' | 'timer' | undefined
+  /** Whether the timer of the test file already paused at the stop's place ({@link BunRunSteps.otherTimerReachesStopFirst}). */
+  let otherTimerPaused = false
   /** The cited test's window as the test bootstrap keeps it: closed until the test body runs. */
   let testWindow = { insideTest: false, testsEntered: 0 }
   /** Each value the run's reads of the cited test's window were answered with, in order. */
@@ -403,6 +410,17 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   })
   /** The test pauses at a declared stop in its body, at the owned breakpoint, which names its id unless js-debug drops it. */
   const pauseAtStop = (index: number): void => {
+    // Another timer's work reaches the stop's line first, when a step says so.
+    if (steps.otherTimerReachesStopFirst === index && !otherTimerPaused) {
+      otherTimerPaused = true
+      outsidePause = 'timer'
+      testWindow = { insideTest: false, testsEntered: 1 }
+      pauseAt(
+        stopFrame(index),
+        steps.pauseWithoutIds ? undefined : [OWNED_BREAKPOINT_ID],
+      )
+      return
+    }
     pausedAtStop = index
     testWindow = {
       insideTest: true,
@@ -443,6 +461,11 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   const runOnFromOutsidePause = (): void => {
     const hook = outsidePause
     outsidePause = undefined
+    // The other timer's work ends, and the test reaches the stop itself.
+    if (hook === 'timer') {
+      pauseAtStop(steps.otherTimerReachesStopFirst ?? 0)
+      return
+    }
     // A hook that runs the stop's line in a loop pauses there again: at once, or a while after the adapter announced that the test runs on.
     if (hook !== undefined && outsidePausesLeft > 0) {
       outsidePausesLeft--
@@ -570,6 +593,24 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
               column: pausedFrame.column,
               source: { path: pausedFrame.path },
             },
+            ...(steps.stackShowsBootstrap
+              ? [
+                  {
+                    id: 2,
+                    name: 'Timeout.runTimerCallback',
+                    line: 90,
+                    column: 9,
+                    source: { path: BUN_TEST_BOOTSTRAP },
+                  },
+                  {
+                    id: 3,
+                    name: '<anonymous>',
+                    line: 6,
+                    column: 5,
+                    source: { path: testFile },
+                  },
+                ]
+              : []),
           ],
         } satisfies DebugProtocol.StackTraceResponse['body']
       }
@@ -2721,7 +2762,7 @@ test('a Bun test whose declared stop runs only in an afterAll hook is resumed th
   assert.ok(failure instanceof StudyError)
   assert.equal(
     failure.message,
-    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, in a beforeEach hook of a bunfig.toml test preload, or in the work of a timer that the test did not set, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
   )
   assert.equal(failure.recoveryOverride, NODE_TEST_BUN_FAILED_RECOVERY)
   assert.deepEqual(eventsOf(harness.events, 'node-test.stop-outside-test'), [
@@ -2899,6 +2940,109 @@ test('a beforeAll hook that pauses at a Bun stop 6,000 times outside the cited t
   )
 })
 
+// Value: protects=crf#08 in the run: a timer that the test file set while it loaded runs the declared stop's line while the cited test runs, right before the test reaches it, and the window reads that pause as outside the test: Codebook resumes it, journals it as node-test.stop-outside-test with the one test Bun had entered, and captures the stop at the test's own pause, with the run's stops still the cited test's once the report confirms it, so its history can seal complete; fails_when=the timer's pause is captured as stop 1 (its values are then replayed as the test's), is left paused, or withdraws the run's attribution; no_claim=how the window tells the timer's work apart on a real bun test (bunTestOutsideWork.test.ts).
+test('a Bun pause in a load-time timer’s work while the cited test runs is resumed, and the stop is captured at the test’s own pause', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    otherTimerReachesStopFirst: 0,
+    reportStatus: 'passed',
+  })
+
+  // Act
+  const stop = await within(harness.run.prepare(), 5_000)
+  const result = await harness.run.complete()
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(typeof stop === 'object', 'the run captured its first stop')
+  assert.deepEqual(
+    { index: stop.index, line: stop.frame.line, column: stop.frame.column },
+    { index: 0, line: 3, column: 3 },
+  )
+  assert.deepEqual(harness.windowReads, [
+    { insideTest: false, testsEntered: 1 },
+    { insideTest: true, testsEntered: 1 },
+  ])
+  assert.deepEqual(eventsOf(harness.events, 'node-test.stop-outside-test'), [
+    {
+      type: 'node-test.stop-outside-test',
+      detail: { index: 0, testsEntered: 1, resumed: true },
+    },
+  ])
+  assert.equal(eventsOf(harness.events, 'node-test.source-stopped').length, 1)
+  assert.equal(describeNodeTestResult(result), 'Test passed · exit code 0')
+  assert.equal(harness.run.reportRefusal, undefined)
+})
+
+// Value: protects=AC3 c in the run: with stop 1 captured from the cited test's own work, a load-time timer's work reaches stop 2's line while the test runs: that pause is resumed and journaled for stop 2, stop 2 is captured at the test's own pause after it, and stop 1 keeps its attribution; fails_when=the timer's pause becomes stop 2, or a pause outside the test withdraws the stops already captured; no_claim=how the window tells the timer's work apart on a real bun test (bunTestOutsideWork.test.ts).
+test('a Bun pause in a load-time timer’s work at the second stop’s line is resumed, and both stops stay the cited test’s', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    declaresSecondStop: true,
+    otherTimerReachesStopFirst: 1,
+    reportStatus: 'passed',
+  })
+
+  // Act
+  const firstStop = await within(harness.run.prepare(), 5_000)
+  const secondStop = await within(harness.run.advance(), 5_000)
+  await harness.run.complete()
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(typeof firstStop === 'object', 'the run captured its first stop')
+  assert.ok(typeof secondStop === 'object', 'the run captured its second stop')
+  assert.deepEqual(
+    [firstStop, secondStop].map((stop) => ({
+      index: stop.index,
+      line: stop.frame.line,
+      withdrawal: journaledWithdrawalOf(stop),
+    })),
+    [
+      { index: 0, line: 3, withdrawal: undefined },
+      { index: 1, line: 4, withdrawal: undefined },
+    ],
+  )
+  assert.deepEqual(harness.windowReads, [
+    { insideTest: true, testsEntered: 1 },
+    { insideTest: false, testsEntered: 1 },
+    { insideTest: true, testsEntered: 1 },
+  ])
+  assert.deepEqual(eventsOf(harness.events, 'node-test.stop-outside-test'), [
+    {
+      type: 'node-test.stop-outside-test',
+      detail: { index: 1, testsEntered: 1, resumed: true },
+    },
+  ])
+  assert.equal(harness.run.reportRefusal, undefined)
+})
+
+// Value: protects=the replay of a Bun stop that the test reached through its own timer records the test's call stack without Codebook's test bootstrap, whose frame the debugger shows between the stop's frame and the test's body; fails_when=the capture is handed the bootstrap's frame, so the replay's Call Stack shows Codebook's runTimerCallback to the learner; no_claim=the frames the snapshot keeps of that stack (captureReplayDebugSnapshot.test.ts).
+test('a Bun stop’s call stack is captured without the test bootstrap’s frames', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    stackShowsBootstrap: true,
+  })
+
+  // Act
+  await within(harness.run.prepare(), 5_000)
+  await harness.run.stop()
+
+  // Assert
+  const [snapshotInput] = harness.snapshotInputs
+  assert.ok(snapshotInput, 'the run captured its first stop')
+  const stack = snapshotInput[
+    'stack'
+  ] as DebugProtocol.StackTraceResponse['body']
+  assert.deepEqual(
+    stack.stackFrames.map(({ name }) => name),
+    ['slugify', '<anonymous>'],
+  )
+})
+
 // Value: protects=a pause outside the cited test at the stop's place that the learner's own breakpoint made beside the run's stays the learner's: Codebook does not resume it, journals it as node-test.learner-paused with its place (and node-test.stop-outside-test, not resumed), captures nothing there, and once the learner continues and the test ends, the run names the outside reason; fails_when=Codebook resumes a pause the learner's breakpoint holds (the learner loses that pause), or captures it as the cited test's stop; why_new=no Codebook continuation of a pause before its stop existed, so none could resume the learner's; seam=none; no_claim=how js-debug names the hit ids of two breakpoints at one place
 test('a pause outside the cited test that the learner’s breakpoint made too stays the learner’s and is not captured', async (t) => {
   // Arrange
@@ -2941,7 +3085,7 @@ test('a pause outside the cited test that the learner’s breakpoint made too st
   ])
   assert.equal(
     messageOf(failure),
-    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, in a beforeEach hook of a bunfig.toml test preload, or in the work of a timer that the test did not set, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
   )
 })
 
@@ -2992,7 +3136,7 @@ test('Codebook does not resume a Bun pause outside the cited test that the learn
   ])
   assert.equal(
     messageOf(failure),
-    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, in a beforeEach hook of a bunfig.toml test preload, or in the work of a timer that the test did not set, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
   )
 })
 
@@ -3043,7 +3187,7 @@ test('Codebook sends no Continue for a Bun pause outside the cited test while th
   ])
   assert.equal(
     messageOf(failure),
-    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, in a beforeEach hook of a bunfig.toml test preload, or in the work of a timer that the test did not set, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
   )
 })
 
@@ -3279,7 +3423,7 @@ test('an id-less Bun pause outside the cited test while the learner’s breakpoi
   assert.deepEqual(eventsOf(harness.events, 'node-test.source-stopped'), [])
   assert.equal(
     messageOf(failure),
-    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, in a beforeEach hook of a bunfig.toml test preload, or in the work of a timer that the test did not set, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
   )
 })
 
@@ -3339,7 +3483,7 @@ test(
     assert.deepEqual(eventsOf(harness.events, 'node-test.source-stopped'), [])
     assert.equal(
       messageOf(failure),
-      "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+      "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, in a beforeEach hook of a bunfig.toml test preload, or in the work of a timer that the test did not set, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
     )
   },
 )
@@ -3400,7 +3544,7 @@ test(
     assert.deepEqual(eventsOf(harness.events, 'node-test.source-stopped'), [])
     assert.equal(
       messageOf(failure),
-      "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+      "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, in a beforeEach hook of a bunfig.toml test preload, or in the work of a timer that the test did not set, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
     )
   },
 )
@@ -3573,11 +3717,11 @@ test('a pause at a Bun test’s declared stop whose test window is not answered 
   assert.equal(stop.index, 0)
   assert.equal(
     refusalAtPause,
-    "Codebook could not read whether the cited test of packages/app/test/slug.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test.",
+    "Codebook could not read whether the cited test of packages/app/test/slug.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook, or the work of a timer that the test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test.",
   )
   assert.equal(
     journaledWithdrawalOf(stop),
-    "Codebook could not read whether the cited test of packages/app/test/slug.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test.",
+    "Codebook could not read whether the cited test of packages/app/test/slug.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook, or the work of a timer that the test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test.",
   )
   assert.deepEqual(
     eventsOf(harness.events, 'node-test.test-window-unconfirmed'),
@@ -3613,7 +3757,7 @@ test('a Bun run whose stop paused with its test window unread keeps its stops at
   assert.equal(harness.verifiedReports.length, 1)
   assert.equal(
     harness.run.reportRefusal,
-    "Codebook could not read whether the cited test of packages/app/test/slug.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test.",
+    "Codebook could not read whether the cited test of packages/app/test/slug.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook, or the work of a timer that the test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test.",
   )
 })
 
@@ -3804,7 +3948,7 @@ test('a hook pause after Bun entered a second test is resumed as outside the cit
   assert.deepEqual(eventsOf(harness.events, 'node-test.source-stopped'), [])
   assert.equal(
     messageOf(failure),
-    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
+    "Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, in a beforeEach hook of a bunfig.toml test preload, or in the work of a timer that the test did not set, for example), so no such pause was kept as the test's observation: declare a line the test itself runs. See codebook://help/node-test.",
   )
 })
 
@@ -3853,7 +3997,7 @@ test('a pause whose Bun test window is not answered journals the run’s withdra
       type: 'node-test.stops-unattributed',
       detail: {
         reason:
-          "Codebook could not read whether the cited test of packages/app/test/slug.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test.",
+          "Codebook could not read whether the cited test of packages/app/test/slug.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook, or the work of a timer that the test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test.",
         elapsedMs: 10,
       },
     },
@@ -3964,7 +4108,7 @@ test('a read of a Bun test’s window that gets no answer ends at its bound, and
   assert.equal(stop.index, 0)
   assert.equal(
     refusalAtPause,
-    "Codebook could not read whether the cited test of packages/app/test/slug.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test.",
+    "Codebook could not read whether the cited test of packages/app/test/slug.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook, or the work of a timer that the test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test.",
   )
   assert.deepEqual(
     eventsOf(harness.events, 'node-test.test-window-unconfirmed'),

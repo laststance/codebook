@@ -65,7 +65,7 @@ test("the README quotes every report refusal the node-test help lists for Bun's 
   assert.deepEqual(missing, [])
 })
 
-// Value: protects=the README tells a learner which Bun pauses count: a pause at a declared stop only while the cited test runs (from Bun's beforeEach to its afterEach), a hook's pause resumed unless the learner's own breakpoint or step made it too, the events that show it and the fields they keep, the stop the test never reaches ending at its exit, a timer a hook set still counting, and the event an unreadable window journals (its attribution: the test below); fails_when=the README still reads as if every pause at a declared stop were the test's (a learner then takes a beforeAll or afterAll hook's values for the test's), or drops the event names the run journals or the fields its events list keeps of them; why_new=Cycle 0156 /gstack-ship pass 1 (outside voice): the run now counts a Bun pause only inside the cited test's window; seam=none; why_new=Cycle 0156 /gstack-ship pass 2 (specialist api-contract): the run's events list now keeps the fields of both events, which the README names; seam=none; why_new=Cycle 0156 /gstack-ship pass 3 (p3/red-team#2): a bunfig.toml test preload's beforeEach runs before the bootstrap's mark opens and its afterEach inside it, so the README names that preload's beforeEach among the places outside the test (the run's outside-test reason says the same); seam=none; why_new=Cycle 0156 /gstack-ship final-range pass (crf#08): the window counts any work that runs while the test runs, also work the test file started before the test, such as a timer it set while it loaded, which the run cannot yet tell from the test's own (that behavior is carried to the next cycle), so the limit names it; seam=none; no_claim=that the run behaves this way (the run's harness tests and the real-Bun tests show it)
+// Value: protects=the README tells a learner which Bun pauses count: a pause at a declared stop only while the cited test runs (from Bun's beforeEach to its afterEach), a hook's pause resumed unless the learner's own breakpoint or step made it too, the events that show it and the fields they keep, the stop the test never reaches ending at its exit, and the event an unreadable window journals (its attribution: the test below); fails_when=the README still reads as if every pause at a declared stop were the test's (a learner then takes a beforeAll or afterAll hook's values for the test's), or drops the event names the run journals or the fields its events list keeps of them; why_new=Cycle 0156 /gstack-ship pass 1 (outside voice): the run now counts a Bun pause only inside the cited test's window; seam=none; why_new=Cycle 0156 /gstack-ship pass 2 (specialist api-contract): the run's events list now keeps the fields of both events, which the README names; seam=none; why_new=Cycle 0156 /gstack-ship pass 3 (p3/red-team#2): a bunfig.toml test preload's beforeEach runs before the bootstrap's mark opens and its afterEach inside it, so the README names that preload's beforeEach among the places outside the test (the run's outside-test reason says the same); seam=none; why_new=Cycle 0156 /gstack-ship final-range pass (crf#08): the window counts any work that runs while the test runs, also work the test file started before the test, such as a timer it set while it loaded, which the run cannot yet tell from the test's own (that behavior is carried to the next cycle), so the limit names it; seam=none; no_claim=that the run behaves this way (the run's harness tests and the real-Bun tests show it)
 test('the README says a Bun pause at a declared stop counts only while the cited test runs, and names the events of the other pauses', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -74,13 +74,45 @@ test('the README says a Bun pause at a declared stop counts only while the cited
   const missing = [
     "A pause at a declared stop counts only while the cited test runs: the bootstrap marks the test from Bun's `beforeEach` to its `afterEach`",
     "(the test file's own `beforeEach` and `afterEach` run inside, and so does the `afterEach` of a `bunfig.toml` test preload, while that preload's `beforeEach` runs before the mark opens: Bun loads the preload first)",
-    "so a pause there in a `beforeAll` or `afterAll` hook, or in a `bunfig.toml` test preload's `beforeEach`, is not the test's observation. Codebook resumes such a pause (one that your own breakpoint or step made too stays yours), the run's events show `node-test.stop-outside-test` with the stop's `index`, `testsEntered` (how many tests Bun had entered) and `resumed` (whether Codebook resumed the pause)",
+    "so a pause there in a `beforeAll` or `afterAll` hook, or in a `bunfig.toml` test preload's `beforeEach`, is not the test's observation. Neither is a pause there in the work of a timer that the running test did not set, such as one that the test file set while it loaded, also when that work runs while the test runs (see Limits). Codebook resumes such a pause (one that your own breakpoint or step made too stays yours), the run's events show `node-test.stop-outside-test` with the stop's `index`, `testsEntered` (how many tests Bun had entered) and `resumed` (whether Codebook resumed the pause)",
     "ends the run at the test's exit, saying that the stop paused only outside the cited test.",
-    "A pause counts by the cited test's window, not by who started the work: work that started before the test and runs while the test runs still counts as the test's, such as a timer that the test file set while it loaded or that a `beforeAll` hook set, when it fires while the test runs.",
     "`node-test.test-window-unconfirmed` with the stop's `index` and the `reason`",
   ].filter((phrase) => !section.includes(phrase))
   // Assert
   assert.deepEqual(missing, [])
+})
+
+// Value: protects=crf#08 in the README: a learner reads which timers' work is not the cited test's though it runs while the test runs (set while the file loaded, by a beforeAll hook or by an earlier attempt, past its awaits and in the timers it sets), which timers stay the test's, which other work Codebook cannot tell apart and counts as the test's, and when it attributes no stop instead; fails_when=the README still says that a load-time or beforeAll timer's work counts as the test's, leaves out the promises, I/O callbacks and early-taken timer functions it still counts, or does not say when the window cannot tell; why_new=Cycle 0157 tells another timer's work apart on Bun; seam=none
+test('the README says whose timers’ work counts as the cited Bun test’s, and which work Codebook cannot tell apart', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const section = bunTestSectionOf(readme)
+  const missing = [
+    "The work of a timer that the running test did not set is not the test's, also when it runs while the test runs: a timer that the test file set while it loaded, that a `beforeAll` hook set, or that an earlier attempt of a test with `retry` or `repeats` left behind",
+    '(`setTimeout`, `setInterval` and `setImmediate`, also those of `node:timers`, past the `await`s of their callback and in the timers it sets in turn)',
+    "A timer that the cited test, its `beforeEach` or its `afterEach` set stays the test's.",
+    "Codebook cannot tell other work that started before the test apart, and counts it as the test's when it runs while the test runs: a promise that the test file or a hook was already waiting for (an `await` or a `.then`, also of `node:timers/promises` or `Bun.sleep`, and in a timer's callback that began while the file loaded), an I/O or event callback, and a timer set through a function that a `bunfig.toml` test preload took before the bootstrap loaded (a named import of a `node:timers` that such a preload loaded first included).",
+    "When the window cannot be read, or cannot tell the test's work from another timer's (a timer that the test did not set called the `done` of the test's earlier attempt with an error, and Bun began the next attempt within that call; or a `bunfig.toml` preload made a timer function irreplaceable), the pause at a declared stop is still captured",
+    "the pause may have come from a `beforeAll` or `afterAll` hook or from another timer's work, which Bun's report cannot show",
+  ].filter((phrase) => !section.includes(phrase))
+  // Assert
+  assert.deepEqual(missing, [])
+  assert.ok(!section.includes('not by who started the work'))
+})
+
+// Value: protects=the README tells a learner why Codebook's own frames can show in the native debugger's Call Stack of a Bun test, and that the test replay shows none of them; fails_when=the README says nothing of them, or promises a live Call Stack without them; why_new=Cycle 0157: the test bootstrap runs the callbacks of the test's timers; seam=none; no_claim=the editor's own words for skipped frames
+test('the README says where the test bootstrap’s frames show, and that the test replay leaves them out', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const section = bunTestSectionOf(readme)
+  // Assert
+  assert.ok(
+    section.includes(
+      "Codebook's test bootstrap runs the callbacks of the test's timers, so the native debugger's Call Stack can show its frames between the test's own, greyed out as skipped. The test replay's Call Stack leaves them out.",
+    ),
+  )
 })
 
 // Value: protects=p1/outside-voice#3 in the README: a run saved or stopped at a pause read after Bun started a second test has its stops attributed to no test before Bun's report, with the run's own sentence, until the report confirms the cited test, while a pause of the first test Bun entered keeps them citable; fails_when=the README still says every run saved before its report keeps its stops citable (a learner then claims a second test's stop as the cited test's), or drops the retry and repeats case the report tells apart; why_new=the run now withdraws the stops' attribution at such a pause; seam=none; why_new=Cycle 0156 /gstack-ship pass 3 (p3/adversarial-native#1): a confirming report ends that withdrawal only when every stop paused in the test's last attempt, so the sentence names that and points to Limits; seam=none; why_new=Cycle 0156 /gstack-ship final-range pass (crf#21): the confirming report ends the withdrawal only when Codebook could also read how many times Bun ran the cited test, so the sentence names that; seam=none; no_claim=that the run and the seal behave this way (ownedNodeTestRunBun and nodeTestBunReportRefusal tests)
@@ -123,7 +155,7 @@ test('the README says an unread test window attributes a Bun run’s stops to no
   // Act
   const section = bunTestSectionOf(readme)
   const missing = [
-    "When the window cannot be read, the pause at a declared stop is still captured and the run's events show `node-test.test-window-unconfirmed` with the stop's `index` and the `reason`, but the run's stops are attributed to no test, as after a refused report",
+    "the pause at a declared stop is still captured and the run's events show `node-test.test-window-unconfirmed` with the stop's `index` and the `reason`, but the run's stops are attributed to no test, as after a refused report",
     '`Codebook could not read whether the cited test of <testFile> was running when declared stop <K> paused (…)`',
     "which Bun's report cannot show, so a report that confirms the cited test leaves them so, and the history seals partial even when the test passed.",
     'A pause at a declared stop whose test window Codebook could not read does the same for good (see Limits).',
