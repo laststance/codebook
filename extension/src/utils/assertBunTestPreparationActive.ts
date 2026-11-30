@@ -9,7 +9,7 @@ const BUN_TEST_PREPARATION_ENDED_RECOVERY =
  * Ends an `adapter: "bun-test"` start that was stopped, or whose preparation deadline has passed, before the run's history begins.
  *
  * Why it exists: looking up the learner's Bun (`planBunTestExecution`) runs a Bun process and can take up to its own read limit; a start that passed its deadline or was stopped meanwhile must not go on to its history and its run, as a Vitest root listing that outlived the deadline does not.
- * Called by the study environment's pre-history check right before and right after it looks for the learner's Bun.
+ * Called by the study environment's pre-history check right before and right after it looks for the learner's Bun, and when that plan fails: a failure that comes once the start was stopped or past its deadline then ends the start with this refusal, not with the plan's own (a late `PREREQUISITE_MISSING` naming Bun), while a failure in time reaches the learner unchanged.
  * @param control - The start's cancellation, its preparation deadline and the clock that deadline is measured on.
  * @param testFile - The configuration's repository-relative test file, which the cause names.
  * @throws A `RUNTIME_FAILED` {@link StudyError} whose cause says whether the start was stopped or ran out of time, with a test-run recovery.

@@ -8,10 +8,12 @@ import { z } from 'zod'
 
 import { NODE_TEST_PROFILE } from '../constants'
 import type * as EnvironmentModule from '../environment'
+import { StudyError } from '../errors'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
 import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { BunTestExecutionPlan } from '../utils/planBunTestExecution'
+import { bunTestRefusalOf } from '../utils/requireBunTestRuntime'
 import * as resolveBunRuntimeModule from '../utils/resolveBunRuntime'
 import type { RunBunProgram } from '../utils/resolveBunRuntime'
 
@@ -351,6 +353,71 @@ test('a bun-test start whose deadline passes or that is stopped while Bun is loo
     ],
   )
   assert.deepEqual(lookups, ['passing', 'stopped'])
+})
+
+// Value: protects=crf#35: a bun-test start whose Bun lookup fails after its preparation deadline passed ends before its history with the deadline's cause and its deliberate-restart recovery, as a lookup that answers late does, while a lookup that fails in time still ends with its own Bun refusal; fails_when=the check hands the learner the late lookup's PREREQUISITE_MISSING refusal (install Bun) for a start that ran out of time, or turns an in-time Bun refusal into a deadline refusal; why_new=Cycle 0156 final-range CodeRabbit pass (crf#35): the deadline test above replaces a plan that answers, and only a Stop turned a failed plan into the preparation-ended refusal; seam=the Bun plan, replaced by one that fails with the real lookup's refusal of a missing Bun; no_claim=how long the real lookup takes (its own read limit bounds each probe), or the service's own stop check after the plan
+test('a bun-test start whose Bun lookup fails after its preparation deadline ends with the deadline refusal, and one that fails in time with the Bun refusal', async (context) => {
+  // Arrange
+  let clock = DEADLINE_AT - 1_000
+  // The real lookup's refusal when no Bun is found (requireBunTestRuntime).
+  const noBunFound = (): StudyError => {
+    const { message, recovery } = bunTestRefusalOf({ state: 'none' })
+    return new StudyError('PREREQUISITE_MISSING', message, message, recovery)
+  }
+  const late = await bunTestEnvironment(context, {
+    nodeAvailable: true,
+    debuggerEnabled: true,
+    planBunTestExecution: async () => {
+      // The lookup fails once the preparation deadline has passed.
+      clock = DEADLINE_AT
+      throw noBunFound()
+    },
+  })
+  const inTime = await bunTestEnvironment(context, {
+    nodeAvailable: true,
+    debuggerEnabled: true,
+    planBunTestExecution: async () => {
+      throw noBunFound()
+    },
+  })
+  const check = (run: Awaited<ReturnType<typeof bunTestEnvironment>>) =>
+    run.environment
+      .checkNodeTestFiles?.(run.configuration, [], {
+        signal: new AbortController().signal,
+        deadlineAt: DEADLINE_AT,
+        now: () => clock,
+      })
+      .then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      )
+
+  // Act
+  const failedLate = await check(late)
+  clock = DEADLINE_AT - 1_000
+  const failedInTime = await check(inTime)
+
+  // Assert
+  assert.deepEqual([failedLate, failedInTime].map(contractOf), [
+    {
+      code: 'RUNTIME_FAILED',
+      message:
+        'The node-test run ended before its first stop: its preparation ended while Codebook looked for Bun.',
+      cause:
+        "node-test's preparation deadline passed before Codebook could plan test/slug.test.ts on Bun.",
+      recovery:
+        "Codebook ended the run before it launched Bun's test runner; no test ran, no stop was recorded and no learning was saved. If Bun answers slowly, check that `bun --version` answers quickly in a terminal. Then start a new run deliberately with a new key; never retry automatically.",
+    },
+    {
+      code: 'PREREQUISITE_MISSING',
+      message:
+        'node-test\'s adapter "bun-test" needs Bun 1.4.4 or later, and no bun was found (the first bun on the editor\'s PATH, then ~/.bun/bin/bun), so nothing was launched.',
+      cause:
+        'node-test\'s adapter "bun-test" needs Bun 1.4.4 or later, and no bun was found (the first bun on the editor\'s PATH, then ~/.bun/bin/bun), so nothing was launched.',
+      recovery:
+        "Install Bun 1.4.4 or later (https://bun.sh) so that `bun` is on the editor's PATH or in ~/.bun/bin, reload the editor window, then start the test again with a new key.",
+    },
+  ])
 })
 
 // Value: protects=p3/outside-voice#3 at the start: a bun-test start stopped while its plan reads the working folder's bunfig.toml ends at once, before its history, with the refusal of a start stopped before Codebook launched Bun and its test-run recovery, so neither the Stop nor the next start waits for the read; fails_when=the start's check hands the plan no cancellation, so the plan's read of the bunfig.toml, and the Stop that waits for the start, last as long as the file takes to read, or a read the Stop ended surfaces as a bare abort instead of the stopped start's refusal; why_new=Cycle 0156 /gstack-ship pass 3 (outside voice): the stop test above replaces a plan that never waits, so no plan was stopped while it read; seam=none; no_claim=how the real plan's read ends (planBunTestExecution tests), or the service's own stop check after the plan

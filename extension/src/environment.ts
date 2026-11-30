@@ -782,15 +782,14 @@ export async function createEnvironment(
       if (configuration.adapter === 'bun-test') {
         // A start stopped or past its preparation deadline asks no Bun, and one that came to either while Bun answered ends here, before its history, as a Vitest root listing that outlived its deadline does.
         assertBunTestPreparationActive(control, configuration.testFile)
-        // A Stop ends the plan's read of the working folder's bunfig.toml at once, so a slow or huge file does not keep the start's slot taken.
+        // A Stop ends the plan's walk for the working folder and its read of the bunfig.toml at once, so a stalled look or a slow or huge file does not keep the start's slot taken.
         const plan = await planBunTestExecution({
           root,
           testFile,
           signal: control.signal,
         }).catch((error: unknown) => {
-          // A plan the Stop ended is refused as a start stopped while Bun is looked for.
-          if (control.signal.aborted)
-            assertBunTestPreparationActive(control, configuration.testFile)
+          // A plan that failed once the start was stopped or past its deadline is refused as that end, as a plan that answered then is; a failure in time (no usable Bun) is the plan's own refusal.
+          assertBunTestPreparationActive(control, configuration.testFile)
           throw error
         })
         assertBunTestPreparationActive(control, configuration.testFile)
