@@ -21,6 +21,7 @@ import { join } from 'node:path'
 import { before, test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import {
   probeBrowserAddress,
   type BrowserAddressProbeInput,
@@ -696,16 +697,24 @@ test('probe returns within seconds when the run is cancelled while Chrome is sti
   const foldersBefore = await probeFolders()
   const controller = new AbortController()
   const reason = new Error('stopped by the test')
-  const startedAt = Date.now()
 
   // Act
-  const pending = probeBrowserAddress(inputOf(script, 1), controller.signal)
-  setTimeout(() => controller.abort(reason), 300)
-  const outcome = await pending.then(
+  const pending = probeBrowserAddress(
+    inputOf(script, 1),
+    controller.signal,
+  ).then(
     () => undefined,
     (error: unknown) => error,
   )
-  const elapsedMs = Date.now() - startedAt
+  // The stand-in wrote its pid, so it runs and Chrome's start goes on; a busy machine takes longer to run it.
+  await waitUntil(
+    async () => (await readFile(pidFile, 'utf8').catch(() => '')).trim() !== '',
+    'the stand-in for Chrome to run',
+  )
+  const abortedAt = Date.now()
+  controller.abort(reason)
+  const outcome = await pending
+  const elapsedMs = Date.now() - abortedAt
 
   // Assert
   assert.equal(outcome, reason)
