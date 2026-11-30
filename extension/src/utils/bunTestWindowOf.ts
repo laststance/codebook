@@ -15,7 +15,7 @@ const bunTestWindowSchema = z.strictObject({
  * @param value - The read's value, as the inspector returns it by value.
  * @returns
  * - the window, for `{ insideTest, testsEntered }` with a boolean and a whole count
- * - `undefined` for `null` (the process keeps no window of the run) or any other answer
+ * - `undefined` for `null` (the process keeps no window of the run, or cannot tell the paused work from another timer's) or any other answer
  * @example
  * bunTestWindowOf({ insideTest: false, testsEntered: 1 }) // => { insideTest: false, testsEntered: 1 }
  * bunTestWindowOf(null) // => undefined

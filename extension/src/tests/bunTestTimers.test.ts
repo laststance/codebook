@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks'
+import { mock, test } from 'node:test'
 
 import type { BunTestWindow } from '../runtimeSupport/bunTestHold'
 import { markOtherTimersWork } from '../runtimeSupport/bunTestTimers'
@@ -12,24 +13,26 @@ type Timers = Record<'setTimeout' | 'setInterval' | 'setImmediate', unknown>
 
 /**
  * Timer functions that fire only when a test says so, in place of Bun's.
- * @returns The functions as the global object holds them, and `fire`, which runs the callback that was set last, with the `this` and arguments a runtime gives it.
+ * @returns The functions as the global object holds them; `fire`, which runs the callback that was set last with the `this` and arguments a runtime gives it; and `latest`, that callback's own runner, which a later timer does not change.
  */
 function timersOnDemand() {
-  let latest: Callback | undefined
+  let latestCallback: Callback | undefined
   const set = (callback: Callback): string => {
-    latest = callback
+    latestCallback = callback
     return 'a timer'
   }
+  const runnerOf =
+    (callback: Callback | undefined) =>
+    (...args: unknown[]): unknown =>
+      callback?.call('the timer', ...args)
   return {
     timers: {
       setTimeout: (callback: Callback) => set(callback),
       setInterval: (callback: Callback) => set(callback),
       setImmediate: (callback: Callback) => set(callback),
     } satisfies Timers,
-    fire: (...args: unknown[]): unknown =>
-      latest === undefined
-        ? undefined
-        : Reflect.apply(latest, 'the timer', args),
+    fire: (...args: unknown[]): unknown => runnerOf(latestCallback)(...args),
+    latest: () => runnerOf(latestCallback),
   }
 }
 
@@ -56,17 +59,15 @@ for (const name of ['setTimeout', 'setInterval', 'setImmediate'] as const)
     // Arrange
     const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
     const { timers, fire } = timersOnDemand()
-    const isOtherTimersWork = markOtherTimersWork(testWindow, () => true, [
-      timers,
-    ])
+    const marks = markOtherTimersWork(testWindow, [timers])
     const readings: unknown[] = []
-    callTimer(timers, name, () => readings.push(isOtherTimersWork?.()))
+    callTimer(timers, name, () => readings.push(marks?.isOtherTimersWork()))
 
     // Act
     testWindow.insideTest = true
     testWindow.testsEntered = 1
     fire()
-    readings.push(isOtherTimersWork?.())
+    readings.push(marks?.isOtherTimersWork())
 
     // Assert
     assert.deepEqual(readings, [true, false])
@@ -77,13 +78,13 @@ test('a callback the running test set does not read as another timer’s work', 
   // Arrange
   const testWindow: BunTestWindow = { insideTest: true, testsEntered: 1 }
   const { timers, fire } = timersOnDemand()
-  const isOtherTimersWork = markOtherTimersWork(testWindow, () => true, [
-    timers,
-  ])
+  const marks = markOtherTimersWork(testWindow, [timers])
   const readings: unknown[] = []
 
   // Act
-  callTimer(timers, 'setTimeout', () => readings.push(isOtherTimersWork?.()))
+  callTimer(timers, 'setTimeout', () =>
+    readings.push(marks?.isOtherTimersWork()),
+  )
   fire()
 
   // Assert
@@ -95,11 +96,11 @@ test('a callback an earlier attempt of the test set reads as another timer’s w
   // Arrange
   const testWindow: BunTestWindow = { insideTest: true, testsEntered: 1 }
   const { timers, fire } = timersOnDemand()
-  const isOtherTimersWork = markOtherTimersWork(testWindow, () => true, [
-    timers,
-  ])
+  const marks = markOtherTimersWork(testWindow, [timers])
   const readings: unknown[] = []
-  callTimer(timers, 'setTimeout', () => readings.push(isOtherTimersWork?.()))
+  callTimer(timers, 'setTimeout', () =>
+    readings.push(marks?.isOtherTimersWork()),
+  )
 
   // Act
   testWindow.testsEntered = 2
@@ -114,12 +115,12 @@ test('a callback set by another timer’s work while the test runs reads as anot
   // Arrange
   const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
   const { timers, fire } = timersOnDemand()
-  const isOtherTimersWork = markOtherTimersWork(testWindow, () => true, [
-    timers,
-  ])
+  const marks = markOtherTimersWork(testWindow, [timers])
   const readings: unknown[] = []
   callTimer(timers, 'setTimeout', () => {
-    callTimer(timers, 'setTimeout', () => readings.push(isOtherTimersWork?.()))
+    callTimer(timers, 'setTimeout', () =>
+      readings.push(marks?.isOtherTimersWork()),
+    )
   })
   testWindow.insideTest = true
   testWindow.testsEntered = 1
@@ -137,41 +138,181 @@ test('another timer’s async callback reads as another timer’s work after its
   // Arrange
   const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
   const { timers, fire } = timersOnDemand()
-  const isOtherTimersWork = markOtherTimersWork(testWindow, () => true, [
-    timers,
-  ])
+  const marks = markOtherTimersWork(testWindow, [timers])
   const readings: unknown[] = []
   callTimer(timers, 'setTimeout', async () => {
     await Promise.resolve()
-    readings.push(isOtherTimersWork?.())
+    readings.push(marks?.isOtherTimersWork())
   })
   testWindow.insideTest = true
   testWindow.testsEntered = 1
 
   // Act
   await fire()
-  readings.push(isOtherTimersWork?.())
+  readings.push(marks?.isOtherTimersWork())
 
   // Assert
   assert.deepEqual(readings, [true, false])
 })
 
-// Value: protects=nothing is marked while the test file loads: a callback that fires then reads as no other timer's, so a test or hook it registers is registered outside any async context; fails_when=a load-time callback runs in an async context while tests are registered, and Bun 1.4.5 then never ends such a test; no_claim=Bun's reading of a test's parameters (bunTestOutsideWork.test.ts).
-test('a callback that fires while the test file loads runs unmarked', () => {
+// Value: protects=nothing is marked while no test runs: a callback that fires while the file loads, while the tests are held or in a beforeAll hook's time runs in no context, so a test it registers ends and a server it opens does not keep the mark for the test's own requests; fails_when=a callback that prepares what the tests use runs marked, so the test's stops in that server's handlers read as another timer's and are never captured; no_claim=Bun's own servers and registrations (bunTestOutsideWork.test.ts).
+test('a callback that fires while no test runs is not marked, and neither is what it bound', () => {
   // Arrange
   const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
   const { timers, fire } = timersOnDemand()
-  const isOtherTimersWork = markOtherTimersWork(testWindow, () => false, [
-    timers,
-  ])
+  const marks = markOtherTimersWork(testWindow, [timers])
   const readings: unknown[] = []
+  let handler: () => void = () => undefined
+  callTimer(timers, 'setTimeout', () => {
+    readings.push(marks?.isOtherTimersWork())
+    // A server opened here calls its handler in the context it was opened in.
+    handler = AsyncResource.bind(() =>
+      readings.push(marks?.isOtherTimersWork()),
+    )
+  })
 
   // Act
-  callTimer(timers, 'setTimeout', () => readings.push(isOtherTimersWork?.()))
   fire()
+  testWindow.insideTest = true
+  testWindow.testsEntered = 1
+  handler()
 
   // Assert
-  assert.deepEqual(readings, [false])
+  assert.deepEqual(readings, [false, false])
+})
+
+// Value: protects=code that a marked callback runs in a context bound earlier (AsyncResource.bind, AsyncLocalStorage.snapshot, an EventEmitterAsyncResource) is still another timer's work; fails_when=the mark is only the async context's value, which such code replaces with the one it was bound in, so the pause reads as the test's; no_claim=the asynchronous rest of such code, which runs in the context it was bound in.
+test('code that another timer’s callback runs in a context bound earlier reads as another timer’s work', () => {
+  // Arrange
+  const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
+  const { timers, fire } = timersOnDemand()
+  const marks = markOtherTimersWork(testWindow, [timers])
+  const readings: unknown[] = []
+  const boundWhileLoading = AsyncResource.bind(() =>
+    readings.push(marks?.isOtherTimersWork()),
+  )
+  callTimer(timers, 'setTimeout', () => boundWhileLoading())
+  testWindow.insideTest = true
+  testWindow.testsEntered = 1
+
+  // Act
+  fire()
+  readings.push(marks?.isOtherTimersWork())
+
+  // Assert
+  assert.deepEqual(readings, [true, false])
+})
+
+// Value: protects=the running test's own callback stays its work also when it fires inside another timer's callback, as it does when that callback runs the event loop (Bun's expect(promise).resolves), and the other callback's work is another timer's again after it; fails_when=the mark of the callback around it reaches the test's own, so its stop is never captured, or ends with it; no_claim=Bun's own event loop (bunTestOutsideWork.test.ts).
+test('the running test’s callback that fires inside another timer’s callback does not read as another timer’s work', () => {
+  // Arrange
+  const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
+  const { timers, latest } = timersOnDemand()
+  const marks = markOtherTimersWork(testWindow, [timers])
+  const readings: unknown[] = []
+  let fireTestsOwn: () => unknown = () => undefined
+  callTimer(timers, 'setTimeout', () => {
+    fireTestsOwn()
+    readings.push(marks?.isOtherTimersWork())
+  })
+  const fireOthers = latest()
+  testWindow.insideTest = true
+  testWindow.testsEntered = 1
+  callTimer(timers, 'setTimeout', () =>
+    readings.push(marks?.isOtherTimersWork()),
+  )
+  fireTestsOwn = latest()
+
+  // Act
+  fireOthers()
+
+  // Assert
+  assert.deepEqual(readings, [false, true])
+})
+
+// Value: protects=a timer that Bun's fake clock holds is the work of whoever advances that clock: a callback set before the test under fake timers (setTimeout carries Bun's clock property) fires when the test advances the clock, and reads as the test's, while setImmediate, which Bun's clock leaves real, is still marked; fails_when=a fake timer is marked by who set it, so a library poll that the test drives with jest.advanceTimersByTime is never captured; no_claim=Bun's fake timers (bunTestOutsideWork.test.ts).
+test('a callback set under Bun’s fake timers is not marked, and a setImmediate callback still is', () => {
+  // Arrange
+  const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
+  const { timers, fire } = timersOnDemand()
+  const marks = markOtherTimersWork(testWindow, [timers])
+  const readings: unknown[] = []
+  Reflect.set(timers.setTimeout, 'clock', true)
+
+  // Act
+  for (const name of ['setTimeout', 'setInterval', 'setImmediate'] as const) {
+    testWindow.insideTest = false
+    testWindow.testsEntered = 0
+    callTimer(timers, name, () => readings.push(marks?.isOtherTimersWork()))
+    testWindow.insideTest = true
+    testWindow.testsEntered = 1
+    fire()
+  }
+
+  // Assert
+  assert.deepEqual(readings, [false, false, true])
+})
+
+// Value: protects=a test that spies on AsyncLocalStorage or Reflect reaches neither the marks nor the debugger's read of them: getStore and Reflect.apply replaced after the bootstrap loaded answer nothing and are called by neither; fails_when=the marks look the functions up when they need them, so the read at a pause adds a call to the learner's spy, or a mocked getStore makes another timer's work read as the test's; no_claim=the spies of bun:test (bunTestOutsideWork.test.ts).
+test('functions that a test replaces after the bootstrap loaded reach neither the marks nor their read', () => {
+  // Arrange
+  const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
+  const { timers, fire } = timersOnDemand()
+  const marks = markOtherTimersWork(testWindow, [timers])
+  const readings: unknown[] = []
+  callTimer(timers, 'setTimeout', () =>
+    readings.push(marks?.isOtherTimersWork()),
+  )
+  testWindow.insideTest = true
+  testWindow.testsEntered = 1
+  const replaced = {
+    getStore: mock.method(
+      AsyncLocalStorage.prototype,
+      'getStore',
+      () => undefined,
+    ),
+    run: mock.method(AsyncLocalStorage.prototype, 'run', () => undefined),
+    apply: mock.method(Reflect, 'apply', () => undefined),
+  }
+
+  // Act
+  fire()
+  const callsWhileTheCallbackRan = [replaced.run, replaced.apply].map(
+    ({ mock: spy }) => spy.callCount(),
+  )
+  // Node's own AsyncLocalStorage.run looks getStore up, so its calls are counted for a read alone.
+  const getStoreCallsBeforeRead = replaced.getStore.mock.callCount()
+  readings.push(marks?.isOtherTimersWork())
+  const getStoreCallsOfRead =
+    replaced.getStore.mock.callCount() - getStoreCallsBeforeRead
+  mock.restoreAll()
+
+  // Assert
+  assert.deepEqual(readings, [true, false])
+  assert.deepEqual(callsWhileTheCallbackRan, [0, 0])
+  assert.equal(getStoreCallsOfRead, 0)
+})
+
+// Value: protects=what the bootstrap runs unmarked is in no async context of the marks: work run through runUnmarked inside another timer's callback reads no store value, so Bun registers an onTestFinished callback there as it does elsewhere; fails_when=runUnmarked keeps the context of the callback it is called in; no_claim=Bun's registration (bunTestOutsideWork.test.ts).
+test('work that another timer’s callback runs unmarked is in no context of the marks', async () => {
+  // Arrange
+  const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
+  const { timers, fire } = timersOnDemand()
+  const marks = markOtherTimersWork(testWindow, [timers])
+  const readings: unknown[] = []
+  callTimer(timers, 'setTimeout', async () => {
+    await Promise.resolve()
+    readings.push(marks?.isOtherTimersWork())
+    marks?.runUnmarked(() => readings.push(marks.isOtherTimersWork()))
+  })
+  testWindow.insideTest = true
+  testWindow.testsEntered = 1
+
+  // Act
+  await fire()
+
+  // Assert
+  assert.deepEqual(readings, [true, false])
 })
 
 // Value: protects=a timer function and its callback keep what they are given and give: the function's result, the callback's this, arguments and result, for the test's own timer and for another timer's; fails_when=a replaced function swallows the timer it made, or a marked callback loses its this, an argument or the promise it returns; no_claim=Bun's own timer objects (bunTestOutsideWork.test.ts).
@@ -179,7 +320,7 @@ test('a replaced timer function returns its timer, and a marked callback keeps i
   // Arrange
   const testWindow: BunTestWindow = { insideTest: true, testsEntered: 1 }
   const { timers, fire } = timersOnDemand()
-  markOtherTimersWork(testWindow, () => true, [timers])
+  markOtherTimersWork(testWindow, [timers])
   const calls: unknown[] = []
   const callback: Callback = function (...args) {
     calls.push([this, ...args])
@@ -216,9 +357,7 @@ test('a timer function called without a function gets exactly the arguments it w
     setInterval: () => undefined,
     setImmediate: () => undefined,
   }
-  markOtherTimersWork({ insideTest: false, testsEntered: 0 }, () => true, [
-    timers,
-  ])
+  markOtherTimersWork({ insideTest: false, testsEntered: 0 }, [timers])
 
   // Act
   callTimer(timers, 'setTimeout')
@@ -240,9 +379,7 @@ test('a replaced timer function keeps the properties of the one it replaces', ()
   }
 
   // Act
-  markOtherTimersWork({ insideTest: false, testsEntered: 0 }, () => true, [
-    timers,
-  ])
+  markOtherTimersWork({ insideTest: false, testsEntered: 0 }, [timers])
   const replacement = timers.setTimeout
   assert.ok(typeof replacement === 'function')
   Reflect.set(replacement, 'clock', true)
@@ -266,14 +403,13 @@ test('timer functions that two owners share stay shared once replaced', () => {
   const module: Timers = { ...timers }
 
   // Act
-  const isOtherTimersWork = markOtherTimersWork(
-    { insideTest: false, testsEntered: 0 },
-    () => true,
-    [global, module],
-  )
+  const marks = markOtherTimersWork({ insideTest: false, testsEntered: 0 }, [
+    global,
+    module,
+  ])
 
   // Assert
-  assert.equal(typeof isOtherTimersWork, 'function')
+  assert.notEqual(marks, undefined)
   assert.notEqual(global.setTimeout, timers.setTimeout)
   assert.deepEqual(
     [
@@ -298,14 +434,12 @@ test('a timer function whose property throws when it is set yields no reader and
   })
 
   // Act
-  const isOtherTimersWork = markOtherTimersWork(
-    { insideTest: false, testsEntered: 0 },
-    () => true,
-    [locked],
-  )
+  const marks = markOtherTimersWork({ insideTest: false, testsEntered: 0 }, [
+    locked,
+  ])
 
   // Assert
-  assert.equal(isOtherTimersWork, undefined)
+  assert.equal(marks, undefined)
 })
 
 // Value: protects=the bootstrap learns that it cannot tell the work apart: an owner that keeps its own timer function, or has none, yields no reader, so no window is kept and the run attributes no stop; fails_when=a timer function that stays as it was counts as replaced, so a load-time timer's pause counts as the cited test's again; no_claim=what the run does without a window (ownedNodeTestRunBun.test.ts).
@@ -320,8 +454,8 @@ test('a timer function that cannot be replaced, or is missing, yields no reader'
   const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
 
   // Act
-  const readerOfFrozen = markOtherTimersWork(testWindow, () => true, [frozen])
-  const readerWithoutImmediate = markOtherTimersWork(testWindow, () => true, [
+  const readerOfFrozen = markOtherTimersWork(testWindow, [frozen])
+  const readerWithoutImmediate = markOtherTimersWork(testWindow, [
     withoutImmediate,
   ])
 

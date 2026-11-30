@@ -42,9 +42,10 @@ test('a paused Bun stack is recorded without the test bootstrap’s frames, and 
       frameOf(1, 'slugify', '/repo/src/slug.ts'),
       frameOf(2, '<anonymous>', '/repo/test/slug.test.ts'),
       frameOf(3, 'Timeout.runTimerCallback', BOOTSTRAP),
-      frameOf(4, 'setTimeout'),
-      frameOf(5, 'apply', BOOTSTRAP),
-      frameOf(6, '<anonymous>', '/repo/test/slug.test.ts'),
+      { ...frameOf(4, 'async'), presentationHint: 'label' },
+      frameOf(5, 'setTimeout'),
+      frameOf(6, 'apply', BOOTSTRAP),
+      frameOf(7, '<anonymous>', '/repo/test/slug.test.ts'),
     ],
     totalFrames: 9,
   }
@@ -55,9 +56,82 @@ test('a paused Bun stack is recorded without the test bootstrap’s frames, and 
   // Assert
   assert.deepEqual(
     recorded.stackFrames.map(({ id }) => id),
-    [1, 2, 4, 6],
+    [1, 2, 4, 5, 7],
   )
   assert.equal(recorded.totalFrames, 7)
+})
+
+// Value: protects=the replay's Call Stack of a Bun stop that the test reached through its own timer shows no frame that only Codebook's wrapping makes (OCR delegate 3, finding 10): Bun shows the proxy of a replaced timer function, and the async context a callback runs in, as one frame without a source right below the bootstrap's, and that one is left out with it, while the label of an async part, and an engine frame below a frame of the test's, stay; fails_when=a nameless frame per timer stays in the replay and pushes the test's own frames past the eight kept, or the rule drops the engine's setTimeout or a label; no_claim=which frames Bun shows (the headless debugger runs of Cycle 0157).
+test('the engine’s frame right below a frame of the test bootstrap is left out of a paused Bun stack with it', () => {
+  // Arrange
+  const asyncLabel: DebugProtocol.StackFrame = {
+    ...frameOf(4, 'async'),
+    presentationHint: 'label',
+  }
+  const stack: DebugProtocol.StackTraceResponse['body'] = {
+    stackFrames: [
+      frameOf(1, 'slugify', '/repo/src/slug.ts'),
+      frameOf(2, '<anonymous>', '/repo/test/slug.test.ts'),
+      frameOf(3, 'Timeout.runTimerCallback', BOOTSTRAP),
+      asyncLabel,
+      frameOf(5, 'setTimeout'),
+      frameOf(6, 'apply', BOOTSTRAP),
+      frameOf(7, '<anonymous>'),
+      frameOf(8, 'Promise'),
+      frameOf(9, 'sleep', '/repo/test/slug.test.ts'),
+    ],
+    totalFrames: 9,
+  }
+
+  // Act
+  const recorded = withoutBunTestBootstrapFrames(stack, BOOTSTRAP)
+
+  // Assert
+  assert.deepEqual(
+    recorded.stackFrames.map(({ id, name }) => `${id} ${name}`),
+    [
+      '1 slugify',
+      '2 <anonymous>',
+      '4 async',
+      '5 setTimeout',
+      '8 Promise',
+      '9 sleep',
+    ],
+  )
+  assert.equal(recorded.totalFrames, 6)
+})
+
+// Value: protects=the replay's Call Stack of a stop that the test reaches after another timer's callback settled the promise it waits for: the async context that callback runs in shows as a frame of the runtime's own files below the bootstrap's, and is left out with it, and an async part whose frames are all left out loses its label; fails_when=Codebook's wrapping leaves a run frame of node_internals/async_hooks, or two labels in a row, in the replay; no_claim=which frames Bun shows (the headless debugger runs of Cycle 0157).
+test('the async context’s frame and an emptied async part’s label are left out of a paused Bun stack with the bootstrap’s', () => {
+  // Arrange
+  const labelOf = (id: number): DebugProtocol.StackFrame => ({
+    ...frameOf(id, 'async'),
+    presentationHint: 'label',
+  })
+  const stack: DebugProtocol.StackTraceResponse['body'] = {
+    stackFrames: [
+      frameOf(1, 'slugify', '/repo/src/slug.ts'),
+      labelOf(2),
+      frameOf(3, 'runTimerCallback', BOOTSTRAP),
+      labelOf(4),
+      frameOf(5, '<anonymous>', '/repo/test/slug.test.ts'),
+      // Bun drops the frame of the bootstrap's tail call, so the context's frame stands above the next one.
+      frameOf(6, 'run', '<node_internals>/async_hooks'),
+      frameOf(7, 'runFlagged', BOOTSTRAP),
+      frameOf(8, 'run', '<node_internals>/async_hooks'),
+      labelOf(9),
+      frameOf(10, 'setInterval'),
+    ],
+  }
+
+  // Act
+  const recorded = withoutBunTestBootstrapFrames(stack, BOOTSTRAP)
+
+  // Assert
+  assert.deepEqual(
+    recorded.stackFrames.map(({ id, name }) => `${id} ${name}`),
+    ['1 slugify', '4 async', '5 <anonymous>', '9 async', '10 setInterval'],
+  )
 })
 
 // Value: protects=a stack that names no total keeps naming none, so the snapshot's check for frames it did not record compares what the debugger answered; fails_when=a missing total becomes 0 or NaN, and a whole stack reads as cut; no_claim=the check itself (captureReplayDebugSnapshot.test.ts).

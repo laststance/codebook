@@ -13,7 +13,11 @@ import {
   type BunTestWindow,
   type KeptBunTestWindow,
 } from './runtimeSupport/bunTestHold'
-import { markOtherTimersWork } from './runtimeSupport/bunTestTimers'
+import {
+  markOtherTimersWork,
+  replaceFunction,
+  type OtherTimersMarks,
+} from './runtimeSupport/bunTestTimers'
 
 /** The environment variable that names the one process this bootstrap opened an inspector in; a child the test starts through `node:child_process` (a `fork()` too) inherits it and so recognises it is not that process. `Bun.spawn` or `Bun.spawnSync` without `env`, and a global `Worker`, get the environment Bun started with instead, which lacks it (Bun 1.4.5); none of them runs this bootstrap anyway, since `bun test` hands its `--preload` to no child and no Worker. It differs from the server bootstrap's, so neither bootstrap mistakes the other's process for its own. */
 const INSPECTOR_OWNER_ENV = 'CODEBOOK_BUN_TEST_INSPECTOR_PID'
@@ -23,6 +27,9 @@ const BOOTSTRAP_FILE_NAME = 'bunTestBootstrap.js'
 
 /** Writes the count of the tests Bun entered; taken from `node:fs` while the bootstrap loads, before the test file runs, so a test file that replaces that module's functions (`mock.module`) does not replace this one. */
 const writeTestsEnteredFile = writeFileSync
+
+/** Calls a function of the test process; taken while the bootstrap loads, so a test that spies on `Reflect` does not reach it. */
+const callFunction = Reflect.apply
 
 /**
  * Reads the run's hold token from the launch's environment and removes it from `process.env`, so the test's code does not find it there, nor does a child it starts through `node:child_process`.
@@ -62,31 +69,63 @@ function registerTestHook(
 }
 
 /**
+ * Makes `onTestFinished` of `bun:test` register its callback outside the marks' async context.
+ * Why it exists: Bun 1.4.5 misreads how many parameters a callback takes that is registered in an async context, and then waits for a `done` call that never comes, so a test whose `onTestFinished` runs in another timer's work (a listener of the test that a timer of the file calls, for example) would never end. A `bun:test` without the function, or with one that cannot be replaced, stays as it is.
+ * Called once, at preload, by {@link keepTestWindow}.
+ * @param bunTest - The `bun:test` module, `undefined` outside Bun.
+ * @param marks - The marks of the timers' work.
+ * @example registerFinishedCallbacksUnmarked(process.getBuiltinModule('bun:test'), marks)
+ */
+function registerFinishedCallbacksUnmarked(
+  bunTest: object | undefined,
+  { isOtherTimersWork, runUnmarked }: OtherTimersMarks,
+): void {
+  if (bunTest === undefined) return
+  try {
+    replaceFunction(
+      bunTest,
+      'onTestFinished',
+      (register, thisArgument, registration) => {
+        const registerCallback = (): unknown =>
+          callFunction(register, thisArgument, registration)
+        let result: unknown
+        if (isOtherTimersWork()) result = runUnmarked(registerCallback)
+        else result = registerCallback()
+        return result
+      },
+      new Map(),
+    )
+  } catch {
+    // A module property that refuses to be set keeps its function; the marks work without it.
+  }
+}
+
+/**
  * Keeps the cited test's window in a preload `beforeEach` and `afterEach`: open from the first, which also counts the test Bun entered, to the second, so the run can tell at a pause whether the cited test was running; a preload `afterAll` writes the count into the file the run's release named once the tests ended.
  *
  * Why it exists: a `beforeAll` or `afterAll` hook of the test file, or of a describe, can run a declared stop's line while Bun's report still shows that the cited test passed, and such a pause must not count as the test's observation. Bun runs the preload's `beforeEach` before the test file's own and its `afterEach` after the file's own (Bun 1.4.5), so the file's `beforeEach` and `afterEach` run inside the window and its `beforeAll` and `afterAll` outside it. A working folder's `bunfig.toml` test preload loads before this one, so its global `beforeEach` runs before the window opens and its `afterEach` inside it (Bun 1.4.5, Cycle 0156 /gstack-ship pass 3, red team): a pause in that `beforeEach` is outside the cited test too.
- * Work that another timer started can run while the window is open, such as a timer that the test file set while it loaded: the window's `read` answers it as outside the test ({@link markOtherTimersWork}, Cycle 0157, crf#08). A test that itself began in such work (a timer the file set calls the `done` of the test's earlier attempt with an error, and Bun 1.4.5 enters the next attempt within that call) reads as that work does, so `read` then answers nothing and the run attributes no stop to the test.
- * The count at the end exists because Bun's report shows a test that its `retry` or `repeats` option ran again as one test case with its last attempt's result: each attempt enters the test once more, so the run learns from the count whether a stop paused in an earlier attempt (Cycle 0156 /gstack-ship pass 3). Bun runs the preload's `afterAll` after the test file's own (Bun 1.4.5).
+ * Work that another timer started can run while the window is open, such as a timer that the test file set while it loaded: the window's `read` answers it as outside the test ({@link markOtherTimersWork}, Cycle 0157, crf#08). A test that itself began in such work (that timer calls the `done` of the test's earlier attempt with an error, or throws in it, and Bun 1.4.5 enters the next attempt within that call) reads as that work does, so `read` then answers nothing and the run attributes no stop to the test. An `onTestFinished` callback registered in such work is registered unmarked, since Bun would never end it otherwise.
+ * The count at the end exists because Bun's report shows a test that its `retry` or `repeats` option ran again as one test case with its last attempt's result: each attempt enters the test once more, so the run learns from the count that Bun ran the test again (Cycle 0156 /gstack-ship pass 3). Bun runs the preload's `afterAll` after the test file's own (Bun 1.4.5). When an `afterEach` hook of the file fails, Bun skips the preload's and the window stays open through the file's `afterAll`: no count is written then, so the run attributes none of its stops (Cycle 0157, review round).
  * When it runs: once, at preload, from {@link holdTestsUntilReleased}, after the hold's `beforeAll` was registered; the hooks then run around every test Bun runs, and the `afterAll` once after the last.
  *
  * @param bunTest - The `bun:test` module, `undefined` outside Bun.
  * @param entriesFile - Gives the file the run's release named for the count; `undefined` while the hold was not released with one, and then no count is written.
- * @param hasLoaded - Tells whether the test file has loaded (the hold was reached).
  * @returns The window the hooks keep; `undefined` when Bun refused one of the hooks or a timer function could not be replaced, so the run reads no window and attributes no stop of the run to the cited test.
  * @example
  * ```ts
- * keepTestWindow(bunTest, () => entriesFile, () => hold.reached) // => { insideTest: false, testsEntered: 0, read }; { insideTest: true, testsEntered: 1, read } while the first test runs; the release's file holds '2' once a test that ran twice ended
+ * keepTestWindow(bunTest, () => entriesFile) // => { insideTest: false, testsEntered: 0, read }; { insideTest: true, testsEntered: 1, read } while the first test runs; the release's file holds '2' once a test that ran twice ended
  * ```
  */
 function keepTestWindow(
   bunTest: object | undefined,
   entriesFile: () => string | undefined,
-  hasLoaded: () => boolean,
 ): KeptBunTestWindow | undefined {
   const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
-  const isOtherTimersWork = markOtherTimersWork(testWindow, hasLoaded)
+  const marks = markOtherTimersWork(testWindow)
   // Without the marks a pause in another timer's work would read as the cited test's, so no window is kept.
-  if (isOtherTimersWork === undefined) return undefined
+  if (marks === undefined) return undefined
+  const { isOtherTimersWork } = marks
+  registerFinishedCallbacksUnmarked(bunTest, marks)
   /** Whether the running test itself began in another timer's work, which its own work then reads as. */
   let beganInOtherWork = false
   const hooks = {
@@ -100,8 +139,8 @@ function keepTestWindow(
     },
     afterAll: function writeTestsEntered(): void {
       const file = entriesFile()
-      // A hold never released with a file let no stop pause that the run could attribute.
-      if (file === undefined) return
+      // A hold never released with a file let no stop pause that the run could attribute, and a window an afterEach hook's failure left open told no pause after the test from the test's own.
+      if (file === undefined || testWindow.insideTest) return
       try {
         writeTestsEnteredFile(file, String(testWindow.testsEntered))
       } catch {
@@ -116,7 +155,7 @@ function keepTestWindow(
   if (!areRegistered) return undefined
   return Object.assign(testWindow, {
     read: (): BunTestWindow | undefined =>
-      beganInOtherWork
+      beganInOtherWork && testWindow.insideTest
         ? undefined
         : {
             insideTest: testWindow.insideTest && !isOtherTimersWork(),
@@ -164,11 +203,7 @@ function holdTestsUntilReleased(token: string): void {
   )
   // No test runs in Node or outside `bun test`, so there is none to hold.
   if (!isHeld) return
-  hold.testWindow = keepTestWindow(
-    bunTest,
-    () => entriesFile,
-    () => hold.reached,
-  )
+  hold.testWindow = keepTestWindow(bunTest, () => entriesFile)
   // Installed only once the hook is, so a process that holds nothing has no hold for the run's release to find.
   Object.defineProperty(globalThis, bunTestHoldGlobalName(token), {
     value: hold,

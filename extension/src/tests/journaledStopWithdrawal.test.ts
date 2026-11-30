@@ -20,7 +20,7 @@ const SECOND_TEST =
 
 /** The sentence a Bun run journals at a pause whose test window it could not read. */
 const UNREAD_WINDOW =
-  "Codebook could not read whether the cited test of test/slug.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook, or the work of a timer that the test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
+  "Codebook could not read whether the cited test of test/slug.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook, or the work of a timer that the running test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
 
 /**
  * Builds a stop entry of a test journal at its sequence, carrying the run's withdrawal when one is given.

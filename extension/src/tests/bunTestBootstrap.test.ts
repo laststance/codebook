@@ -111,6 +111,27 @@ function windowPrintingPreloadText(holdName: string): string {
   ].join('\n')
 }
 
+/** The fixture test file: one test that passes, whose `afterEach` hook then fails; an `afterAll` hook of the file prints the cited test's window as the test bootstrap keeps it. */
+const FAILING_AFTER_EACH_TEST_TEXT = [
+  "import { afterAll, afterEach, expect, test } from 'bun:test'",
+  '',
+  'const holdName = Object.getOwnPropertyNames(globalThis).find((name) =>',
+  "  name.startsWith('__codebookBunTestHold_'),",
+  ')',
+  'const printWindow = (place: string): void => {',
+  "  const hold = Reflect.get(globalThis, holdName ?? '')",
+  '  console.log(`window at ${place}: ${JSON.stringify(hold?.testWindow ?? null)}`)',
+  '}',
+  'afterEach(() => {',
+  "  throw new Error('the hook fails')",
+  '})',
+  "afterAll(() => printWindow('file afterAll'))",
+  "test('passes, and its afterEach hook fails', () => {",
+  '  expect(1).toBe(1)',
+  '})',
+  '',
+].join('\n')
+
 /** The fixture test file: one test that fails in its first attempt and passes in its second, which its `retry` option runs; an `afterAll` hook of the file runs after both. */
 const RETRIED_TEST_TEXT = [
   "import { afterAll, expect, test } from 'bun:test'",
@@ -424,6 +445,103 @@ test(
     assert.equal(verdict, 'passed')
     assert.match(result.output, /file afterAll after 2 attempts/)
     assert.equal(written, '2')
+  },
+)
+
+// Value: protects=a window that a failing afterEach hook left open is never vouched for on a real bun test (OCR delegate 1, finding 6): Bun skips the preload's afterEach after the file's own threw, so the file's afterAll runs in an open window and a pause there reads as the test's; the bootstrap then writes no count, from which the run attributes no stop of it to the test; fails_when=the count is written although the window never closed, so an afterAll hook's pause becomes the test's stop; no_claim=a run saved at that pause, before Bun's report is read (owner decision O10 of Cycle 0156), and the run's sentence (ownedNodeTestRunBun.test.ts).
+test(
+  'a bun:test test whose afterEach hook fails leaves no attempt count in the file the release named',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-bun-test-open-window-')),
+    )
+    t.after(() => removeTestFolder(root))
+    await mkdir(join(root, 'test'))
+    await writeFile(
+      join(root, 'package.json'),
+      '{ "name": "bun-open-window-fixture", "private": true }\n',
+    )
+    await writeFile(
+      join(root, 'test', 'open.test.ts'),
+      FAILING_AFTER_EACH_TEST_TEXT,
+    )
+    const configuration: NodeTestConfiguration = {
+      version: 1,
+      adapter: 'bun-test',
+      book: {
+        bookId: 'open',
+        revision: 1,
+        nodeId: 'open',
+        anchorIndex: 0,
+      },
+      testFile: 'test/open.test.ts',
+      testHash: sha256(FAILING_AFTER_EACH_TEST_TEXT),
+      testTitles: ['passes, and its afterEach hook fails'],
+      source: {
+        path: 'test/open.test.ts',
+        hash: sha256(FAILING_AFTER_EACH_TEST_TEXT),
+        line: 9,
+        column: 5,
+      },
+      inspections: [{ path: 'attempts', mode: 'value', required: true }],
+    }
+    const plan = await planBunTestExecution({
+      root,
+      testFile: join(root, configuration.testFile),
+    })
+    const launch = await prepareBunTestLaunch(root, configuration, plan)
+    const entriesFile = join(launch.report.directory, 'tests-entered')
+    const owned = await launchNodeTest(
+      launch,
+      process.execPath,
+      () => undefined,
+    )
+    let inspector: Cdp | undefined
+    t.after(async () => {
+      inspector?.close()
+      await owned.close().catch(() => undefined)
+      await removeTestFolder(launch.report.directory)
+    })
+
+    // Act
+    const endpoint = await owned.inspectorEndpoint(
+      AbortSignal.timeout(BUN_STEP_TIMEOUT_MS),
+    )
+    const connected = await Cdp.connect(endpoint, () => undefined)
+    inspector = connected
+    await connected.request('Runtime.runIfWaitingForDebugger', undefined)
+    await waitUntil(
+      async () =>
+        (await evaluate(
+          connected,
+          bunTestHoldReachedExpression(launch.holdToken),
+        )) === true,
+      'the Bun test hold',
+      BUN_STEP_TIMEOUT_MS,
+    )
+    letTestRunToItsEnd(
+      evaluate(
+        connected,
+        bunTestHoldReleaseExpression(launch.holdToken, entriesFile),
+      ),
+    )
+    const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
+    const written = await readFile(entriesFile, 'utf8').catch(
+      () => 'no count written',
+    )
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal },
+      { exitCode: 1, signal: null },
+    )
+    assert.match(
+      result.output,
+      /window at file afterAll: \{"insideTest":true,"testsEntered":1\}/,
+    )
+    assert.equal(written, 'no count written')
   },
 )
 

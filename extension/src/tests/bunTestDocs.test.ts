@@ -82,18 +82,18 @@ test('the README says a Bun pause at a declared stop counts only while the cited
   assert.deepEqual(missing, [])
 })
 
-// Value: protects=crf#08 in the README: a learner reads which timers' work is not the cited test's though it runs while the test runs (set while the file loaded, by a beforeAll hook or by an earlier attempt, past its awaits and in the timers it sets), which timers stay the test's, which other work Codebook cannot tell apart and counts as the test's, and when it attributes no stop instead; fails_when=the README still says that a load-time or beforeAll timer's work counts as the test's, leaves out the promises, I/O callbacks and early-taken timer functions it still counts, or does not say when the window cannot tell; why_new=Cycle 0157 tells another timer's work apart on Bun; seam=none
+// Value: protects=crf#08 in the README: a learner reads which timers' work is not the cited test's though it runs while the test runs (set while the file loaded or by a beforeAll hook, past its awaits, in the timers it sets and in what it opens), which timers stay the test's, which other work Codebook cannot tell apart and counts as the test's, and when it attributes no stop instead; fails_when=the README still says that a load-time or beforeAll timer's work counts as the test's, leaves out the promises, I/O callbacks and early-taken timer functions it still counts, or does not say when the window cannot tell; why_new=Cycle 0157 tells another timer's work apart on Bun; seam=none
 test('the README says whose timers’ work counts as the cited Bun test’s, and which work Codebook cannot tell apart', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
   // Act
   const section = bunTestSectionOf(readme)
   const missing = [
-    "The work of a timer that the running test did not set is not the test's, also when it runs while the test runs: a timer that the test file set while it loaded, that a `beforeAll` hook set, or that an earlier attempt of a test with `retry` or `repeats` left behind",
-    '(`setTimeout`, `setInterval` and `setImmediate`, also those of `node:timers`, past the `await`s of their callback and in the timers it sets in turn)',
-    "A timer that the cited test, its `beforeEach` or its `afterEach` set stays the test's.",
-    "Codebook cannot tell other work that started before the test apart, and counts it as the test's when it runs while the test runs: a promise that the test file or a hook was already waiting for (an `await` or a `.then`, also of `node:timers/promises` or `Bun.sleep`, and in a timer's callback that began while the file loaded), an I/O or event callback, and a timer set through a function that a `bunfig.toml` test preload took before the bootstrap loaded (a named import of a `node:timers` that such a preload loaded first included).",
-    "When the window cannot be read, or cannot tell the test's work from another timer's (a timer that the test did not set called the `done` of the test's earlier attempt with an error, and Bun began the next attempt within that call; or a `bunfig.toml` preload made a timer function irreplaceable), the pause at a declared stop is still captured",
+    "The work of a timer that the running test did not set is not the test's, also when it runs while the test runs: a timer that the test file set while it loaded, or that a `beforeAll` hook set, for example.",
+    "A callback of `setTimeout`, `setInterval` or `setImmediate` (also of `node:timers`) that fires while the test runs counts by who set it, past its `await`s, in the timers it sets in turn and in what it starts or calls meanwhile (a server's or a socket's handlers, a listener of the test that it emits to, the `afterEach` hooks of a test that it ends with `done(error)`).",
+    "A timer that the cited test, its `beforeEach` or its `afterEach` set stays the test's, and so does a timer that Bun's fake clock holds and the test fires (`jest.advanceTimersByTime`).",
+    "Codebook cannot tell other work that began before the test apart, and counts it as the test's when it runs while the test runs, with the timers it sets: a promise that was already being waited for (an `await` or a `.then` of the test file, of a hook or of a timer's callback that fired before the test, also of `node:timers/promises` or `Bun.sleep`), an I/O or event callback (of a server or a connection opened before the test, for example), what another timer's callback runs bound to an earlier async context (`AsyncLocalStorage.snapshot`) past an `await`, and a timer set through a function that a `bunfig.toml` test preload took before the bootstrap loaded (a named import of a `node:timers` that such a preload loaded first included) or that the test file put in its place (a third-party fake clock, for example).",
+    "When the window cannot be read, or cannot tell the test's work from another timer's (the test's next attempt began inside that timer's callback, which failed the earlier attempt; or a `bunfig.toml` preload made a timer function irreplaceable), the pause at a declared stop is still captured",
     "the pause may have come from a `beforeAll` or `afterAll` hook or from another timer's work, which Bun's report cannot show",
   ].filter((phrase) => !section.includes(phrase))
   // Assert
@@ -110,7 +110,7 @@ test('the README says where the test bootstrap’s frames show, and that the tes
   // Assert
   assert.ok(
     section.includes(
-      "Codebook's test bootstrap runs the callbacks of the test's timers, so the native debugger's Call Stack can show its frames between the test's own, greyed out as skipped. The test replay's Call Stack leaves them out.",
+      "Codebook's test bootstrap runs the callbacks of the test's timers, so the native debugger's Call Stack can show its frames between the test's own, greyed out as skipped. The test replay's Call Stack leaves them out. The stack of an error thrown in such a callback names them, also in the test's output.",
     ),
   )
 })
@@ -142,6 +142,7 @@ test('the README says a Bun test that its retry or repeats option ran again has 
     "so when Bun ran the cited test more than once, the run's stops are attributed to no test for good, also when the last attempt passed, and the history seals partial",
     '`Bun ran the cited test of <testFile> <M> times (its retry or repeats option ran it again), and work of an earlier attempt can run on in a later one, …`',
     '`Codebook could not read how many times Bun ran the cited test of <testFile> (…)`',
+    "also after an `afterEach` hook of the file failed: Bun then runs no more of them, so the test's window stays open through `afterAll` and the bootstrap writes no count.",
     'A test whose first attempt passes keeps its stops, also with a `retry` option.',
   ].filter((phrase) => !section.includes(phrase))
   // Assert
