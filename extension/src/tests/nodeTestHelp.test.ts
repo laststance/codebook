@@ -377,3 +377,48 @@ test('the server instructions and tool descriptions carry the API 1.8 sentences 
     await harness.close()
   }
 })
+
+// Value: protects=crf#10: the agent reads, in codebook_explain_node_history's description and in the node-test help's learning section, that no step cites a stop of a Bun test run whose nodeTest.captureMissing lists {kind: stop-attribution}, whatever its report says, so it does not cite a stop of a passing run whose test window Codebook could not read; fails_when=either text still keys the rule on a report that could not confirm the cited test, so an agent cites a stop of a run whose report confirmed it and the save is refused with INVALID_REFERENCE; why_new=both texts were worded when only a refused report withdrew a run's stops, and no test read them for that rule; seam=the real MCP server and client for the description; no_claim=that the save refuses such a step (nodeTestBunReportRefusal tests) and how a chat model uses the texts
+test('the save tool’s description and the node-test help tell the agent to cite no stop of a Bun run whose captureMissing lists stop-attribution, whatever its report says', async () => {
+  // Arrange
+  const harness = await createHarness()
+  const endpoint = await startServer(harness.service)
+  const transport = new StreamableHTTPClientTransport(
+    new URL(endpoint.descriptor.url),
+    {
+      requestInit: {
+        headers: { Authorization: `Bearer ${endpoint.descriptor.token}` },
+      },
+    },
+  )
+  const client = new Client({ name: 'codebook-help-test', version: '1.0' })
+  try {
+    await client.connect(transport)
+
+    // Act
+    const saveDescription =
+      (await client.listTools()).tools.find(
+        (tool) => tool.name === 'codebook_explain_node_history',
+      )?.description ?? ''
+    const nodeTestSteps = saveDescription.slice(
+      saveDescription.indexOf('node-test steps cite'),
+      saveDescription.indexOf(' node-server steps cite'),
+    )
+    const { body } = await servedNodeTestHelp()
+
+    // Assert
+    assert.equal(
+      nodeTestSteps,
+      "node-test steps cite type stop (with the stop's source hash), output (with its channel) or result; give each stop and the result a step, except the stops of a Bun test run whose nodeTest.captureMissing lists {kind: stop-attribution}, whatever its report says (also when it confirms that the cited test passed): they are attributed to no test, and a step citing one is refused with INVALID_REFERENCE.",
+    )
+    assert.equal(
+      body.learning,
+      "A stop's saved explanation is a learning-material step that references that stop; the result needs a step that references it too. nodeTest.learningCoverage reads none without material, partial while a stop or the result lacks a step, and complete once every one has one; nodeTest.learningMissing lists the missing parts as {kind: summary}, {kind: stop, stop: <n>} and {kind: result}, and nextActions lists save-node-learning until coverage is complete. nodeTest.captureMissing lists the evidence no explanation can add, as {kind: stop-state, stop: <n>}, {kind: execution} and, for a Bun test run whose stops Codebook could not attribute to the cited test, {kind: stop-attribution, reason}: whatever the run's report says (also when it confirms that the cited test passed, as after a stop that paused with its test window unread), its stops are attributed to no test, so no step may cite them (bunTest.results); the learner's Save reads partially saved while it is not empty, so claim saved learning only when it is empty too.",
+    )
+  } finally {
+    await transport.terminateSession().catch(() => undefined)
+    await client.close()
+    await endpoint.close()
+    await harness.close()
+  }
+})

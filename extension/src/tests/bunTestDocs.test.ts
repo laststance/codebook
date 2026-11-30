@@ -148,6 +148,18 @@ test('the README says a refused Bun stop citation names the stop as one Codebook
   assert.equal(hasRefusalClause, true)
 })
 
+// Value: protects=crf#10 in the README: the node-test paragraph says nodeTest.captureMissing lists {kind: stop-attribution, reason} for a Bun test run whose stops Codebook could not attribute to the cited test, whatever its report says; fails_when=the README still names only a run whose report could not confirm the cited test, so a learner reading a passing run's partially saved Save looks for a report problem, or a chat cites its stops; why_new=the clause was worded when only a refused report withdrew a run's stops; seam=none; no_claim=that the run and the history list it so (nodeTestBunReportRefusal tests)
+test('the README says captureMissing lists stop-attribution for a Bun run whose stops Codebook could not attribute to the cited test, whatever its report says', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const hasCaptureClause = readme.includes(
+    'or, for a Bun test run whose stops Codebook could not attribute to the cited test, whatever its report says, stops attributed to the cited test: `{kind: stop-attribution, reason}`',
+  )
+  // Assert
+  assert.equal(hasCaptureClause, true)
+})
+
 // Value: protects=the README's API paragraph names API 1.47 as the current API and says what it adds; fails_when=the API sentence still names the previous API as current or omits the bun-test adapter; no_claim=the value of API_VERSION (the API pins test it)
 test('the README names API 1.47 and its bun-test adapter as the newest additive change', async () => {
   // Arrange
