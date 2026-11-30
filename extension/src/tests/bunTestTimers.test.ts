@@ -3,7 +3,11 @@ import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks'
 import { mock, test } from 'node:test'
 
 import type { BunTestWindow } from '../runtimeSupport/bunTestHold'
-import { markOtherTimersWork } from '../runtimeSupport/bunTestTimers'
+import {
+  markOtherTimersWork,
+  replaceFunction,
+  restoreFunctions,
+} from '../runtimeSupport/bunTestTimers'
 
 /** A callback as a timer function is given one. */
 type Callback = (this: unknown, ...args: unknown[]) => unknown
@@ -347,17 +351,26 @@ test('functions that a test replaces after the bootstrap loaded reach neither th
   assert.equal(getStoreCallsOfRead, 0)
 })
 
-// Value: protects=what the bootstrap runs unmarked is in no async context of the marks: work run through runUnmarked inside another timer's callback reads no store value, so Bun registers an onTestFinished callback there as it does elsewhere; fails_when=runUnmarked keeps the context of the callback it is called in; no_claim=Bun's registration (bunTestOutsideWork.test.ts).
-test('work that another timer’s callback runs unmarked is in no context of the marks', async () => {
+// Value: protects=A1 (/gstack-ship pass 2): what the bootstrap runs in no context (the registration of its guard before a hook of the test file) holds neither the marks' context nor the learner's own store, also when the test file registers its hook inside its AsyncLocalStorage context or another timer's async callback does; fails_when=work run there keeps the caller's context, in which Bun 1.4.5 waits for a done call that the guard never makes; why_changed=runInNoContext replaces runUnmarked for the guard, which the bootstrap registered in the learner's context; seam=none; no_claim=Bun's registration (bunTestOutsideWork.test.ts).
+test('work run in no context holds neither the marks’ context nor the learner’s store', async () => {
   // Arrange
+  const tenant = new AsyncLocalStorage<string>()
   const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
   const { timers, fire } = timersOnDemand()
   const marks = markOtherTimersWork(testWindow, [timers])
   const readings: unknown[] = []
   callTimer(timers, 'setTimeout', async () => {
     await Promise.resolve()
-    readings.push(marks?.isOtherTimersWork())
-    marks?.runUnmarked(() => readings.push(marks.isOtherTimersWork()))
+    readings.push(['before', marks?.isOtherTimersWork()])
+    tenant.run('acme', () =>
+      marks?.runInNoContext(() =>
+        readings.push([
+          'in no context',
+          marks.isOtherTimersWork(),
+          tenant.getStore(),
+        ]),
+      ),
+    )
   })
   testWindow.insideTest = true
   testWindow.testsEntered = 1
@@ -366,7 +379,46 @@ test('work that another timer’s callback runs unmarked is in no context of the
   await fire()
 
   // Assert
-  assert.deepEqual(readings, [true, false])
+  assert.deepEqual(readings, [
+    ['before', true],
+    ['in no context', false, undefined],
+  ])
+})
+
+// Value: protects=A4 (/gstack-ship pass 2, Codex structured review): a test that begins while a timer callback that fired before it still runs (it ran the event loop, and Bun began the test there) begins in other work, which that callback's work is then not told from, while the callback itself still runs in no context of the marks, and neither a test that begins after it returned nor one that begins inside the running test's own callback does; fails_when=the marks track only the callbacks that fire while a test runs, so the callback that fired before the test acquires its window midway (9ade2276), or the callback runs in an async context that what it prepares keeps for good; why_new=no test began a test inside a callback that fired while no test ran; seam=none; no_claim=Bun's event loop inside expect(promise).resolves (bunTestOutsideWork.test.ts).
+test('a test that begins inside a callback that fired before it begins in other work, and one that begins after it returned does not', () => {
+  // Arrange
+  const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
+  const { timers, fire } = timersOnDemand()
+  const marks = markOtherTimersWork(testWindow, [timers])
+  const readings: unknown[] = []
+  callTimer(timers, 'setTimeout', () =>
+    readings.push([
+      'inside a callback that fired before the test',
+      marks?.beginsInOtherWork(),
+      marks?.isOtherTimersWork(),
+    ]),
+  )
+
+  // Act
+  fire()
+  readings.push(['once it returned', marks?.beginsInOtherWork()])
+  testWindow.insideTest = true
+  testWindow.testsEntered = 1
+  callTimer(timers, 'setTimeout', () =>
+    readings.push([
+      'inside the running test’s own callback',
+      marks?.beginsInOtherWork(),
+    ]),
+  )
+  fire()
+
+  // Assert
+  assert.deepEqual(readings, [
+    ['inside a callback that fired before the test', true, false],
+    ['once it returned', false],
+    ['inside the running test’s own callback', false],
+  ])
 })
 
 // Value: protects=a timer function and its callback keep what they are given and give: the function's result, the callback's this, arguments and result, for the test's own timer and for another timer's; fails_when=a replaced function swallows the timer it made, or a marked callback loses its this, an argument or the promise it returns; no_claim=Bun's own timer objects (bunTestOutsideWork.test.ts).
@@ -575,37 +627,177 @@ test('the running test’s callback that fires inside another timer’s callback
   assert.deepEqual(seen, [['acme', false]])
 })
 
-// Value: protects=what the bootstrap registers through runUnmarked (an onTestFinished callback) leaves the async context alone where the marks never ran, and runs in none wherever they ran work, also outside their mark (the test's own callback inside another timer's callback); fails_when=runUnmarked always empties the context, so a learner's store is lost where Codebook changed nothing, or keeps the marks' context where they ran the test's own callback unmarked, in which Bun 1.4.5 never ends an onTestFinished callback; why_new=runUnmarked decides by itself now (F1-A, /gstack-ship pass 1); seam=none; no_claim=Bun's reading of a registered callback (bunTestOutsideWork.test.ts).
-test('work run unmarked keeps the learner’s context where the marks never ran, and holds none where they ran work', () => {
+// Value: protects=A2 (/gstack-ship pass 2) where the marks never ran work: a callback the test registers (an onTestFinished callback) reaches Bun as the test gave it, registered in the test's own async context, as without Codebook, and so does a registration without a function; fails_when=the marks register it elsewhere or wrapped, so it loses the learner's store or the arity Bun reads where Codebook changes nothing; why_changed=registerOutsideMarks replaces runUnmarked; seam=none; no_claim=Bun's reading of a registered callback (bunTestOutsideWork.test.ts).
+test('a callback that the test registers where the marks never ran reaches Bun as given, in the test’s context', () => {
+  // Arrange
+  const tenant = new AsyncLocalStorage<string>()
+  const marks = markOtherTimersWork({ insideTest: true, testsEntered: 1 }, [
+    timersOnDemand().timers,
+  ])
+  const callback = (): void => undefined
+  const seen: unknown[] = []
+
+  // Act
+  tenant.run('acme', () => {
+    marks?.registerOutsideMarks([callback, 'its option'], (registration) =>
+      seen.push([
+        registration[0] === callback,
+        registration[1],
+        tenant.getStore(),
+      ]),
+    )
+    marks?.registerOutsideMarks([], (registration) =>
+      seen.push(['no function', registration.length]),
+    )
+  })
+
+  // Assert
+  assert.deepEqual(seen, [
+    [true, 'its option', 'acme'],
+    ['no function', 0],
+  ])
+})
+
+// Value: protects=A2 (/gstack-ship pass 2, Codex outside voice and structured review) where the marks ran work (the test's own callback that fires inside another timer's callback): a callback the test registers inside its AsyncLocalStorage context reaches Bun in no async context, through a function with the callback's length, which runs the callback with Bun's this and arguments in the context the test registered it in (the learner's store, and no other timer's work) and returns its result; fails_when=the callback is registered in the context the bootstrap loaded in and runs there, so it reads undefined (9ade2276), or keeps the marks' context, where Bun 1.4.5 waits for a done the callback never calls, or the function's length differs, so Bun passes no done to a callback that takes one; why_new=registerOutsideMarks keeps the caller's context; seam=none; no_claim=how Bun reads the length and calls the function (bunTestOutsideWork.test.ts).
+test('a callback that the test registers where the marks ran work reaches Bun in no context, and runs in the context it was registered in', () => {
   // Arrange
   const tenant = new AsyncLocalStorage<string>()
   const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
   const { timers, latest } = timersKeepingContext()
   const marks = markOtherTimersWork(testWindow, [timers])
   const seen: unknown[] = []
+  let registered: unknown
   let fireTestsOwn: () => unknown = () => undefined
   callTimer(timers, 'setTimeout', () => fireTestsOwn())
   const fireOthers = latest()
   testWindow.insideTest = true
   testWindow.testsEntered = 1
-  tenant.run('acme', () =>
-    callTimer(timers, 'setTimeout', () =>
-      marks?.runUnmarked(() => seen.push(['own callback', tenant.getStore()])),
+  const callback = function (this: unknown, done: unknown): string {
+    seen.push([
+      'callback',
+      this,
+      done,
+      tenant.getStore(),
+      marks?.isOtherTimersWork(),
+    ])
+    return 'its result'
+  }
+  callTimer(timers, 'setTimeout', () =>
+    tenant.run('tenantA', () =>
+      marks?.registerOutsideMarks([callback, 'its option'], (registration) => {
+        registered = registration[0]
+        seen.push(['registered', registration[1], tenant.getStore()])
+      }),
     ),
   )
   fireTestsOwn = latest()
-
-  // Act
-  tenant.run('acme', () =>
-    marks?.runUnmarked(() => seen.push(['test body', tenant.getStore()])),
-  )
   fireOthers()
 
-  // Assert
-  assert.deepEqual(seen, [
-    ['test body', 'acme'],
-    ['own callback', undefined],
+  // Act
+  assert.ok(typeof registered === 'function')
+  const result: unknown = Reflect.apply(registered, 'Bun’s this', [
+    'Bun’s done',
   ])
+
+  // Assert
+  assert.deepEqual(
+    {
+      seen,
+      result,
+      length: registered.length,
+      isWrapped: registered !== callback,
+    },
+    {
+      seen: [
+        ['registered', 'its option', undefined],
+        ['callback', 'Bun’s this', 'Bun’s done', 'tenantA', false],
+      ],
+      result: 'its result',
+      length: 1,
+      isWrapped: true,
+    },
+  )
+})
+
+// Value: protects=putting the replaced functions back leaves a function that the test's code put in an owner's place since the bootstrap replaced it (a fake clock that the test file installed while it loaded, before the check of its imports stopped the marks): it stays the test's; fails_when=restoreFunctions writes the original over it, so the learner's timers are replaced only under Codebook; why_new=/gstack-ship pass 2 (testing specialist, informational): neither guard of restoreFunctions had a test; seam=none; no_claim=which functions the bootstrap restores when (the real-Bun window tests).
+test('putting the replaced functions back keeps one that the test’s code put in their place since', () => {
+  // Arrange
+  const owner: Record<string, unknown> = {
+    setTimeout: (): string => 'Bun’s setTimeout',
+  }
+  const replaced = replaceFunction(
+    owner,
+    'setTimeout',
+    (target, thisArgument, callArguments) =>
+      Reflect.apply(target, thisArgument, callArguments),
+    new Map(),
+  )
+  assert.ok(replaced !== undefined)
+  owner.setTimeout = (): string => 'the test’s fake clock'
+
+  // Act
+  restoreFunctions([replaced])
+
+  // Assert
+  assert.ok(typeof owner.setTimeout === 'function')
+  assert.equal(
+    Reflect.apply(owner.setTimeout, owner, []),
+    'the test’s fake clock',
+  )
+})
+
+// Value: protects=putting the replaced functions back survives a property that throws when it is set, and still puts back the functions after it, so the bootstrap's stop never ends the learner's process before its tests start; fails_when=the setter's error leaves restoreFunctions, which ends the preload with that error, or stops it before the other owners got their functions back; why_new=/gstack-ship pass 2 (testing specialist, informational): neither guard of restoreFunctions had a test; seam=none; no_claim=a property that refuses silently (strict mode throws, which this covers).
+test('putting the replaced functions back survives a property that throws when set, and puts back the others', () => {
+  // Arrange
+  const owner: Record<string, unknown> = {
+    setTimeout: (): string => 'Bun’s setTimeout',
+    setInterval: (): string => 'Bun’s setInterval',
+  }
+  const call = (
+    target: Parameters<typeof Reflect.apply>[0],
+    thisArgument: unknown,
+    callArguments: unknown[],
+  ): unknown => Reflect.apply(target, thisArgument, callArguments)
+  const replacements = new Map<unknown, unknown>()
+  const replacedTimeout = replaceFunction(
+    owner,
+    'setTimeout',
+    call,
+    replacements,
+  )
+  const replacedInterval = replaceFunction(
+    owner,
+    'setInterval',
+    call,
+    replacements,
+  )
+  assert.ok(replacedTimeout !== undefined && replacedInterval !== undefined)
+  const heldReplacement = owner.setTimeout
+  Object.defineProperty(owner, 'setTimeout', {
+    configurable: true,
+    get: () => heldReplacement,
+    set: () => {
+      throw new Error('locked')
+    },
+  })
+
+  // Act
+  let thrown: unknown
+  try {
+    restoreFunctions([replacedTimeout, replacedInterval])
+  } catch (error) {
+    thrown = error
+  }
+
+  // Assert
+  assert.ok(typeof owner.setInterval === 'function')
+  assert.deepEqual(
+    {
+      thrown: thrown instanceof Error ? thrown.message : thrown,
+      setInterval: Reflect.apply(owner.setInterval, owner, []),
+    },
+    { thrown: undefined, setInterval: 'Bun’s setInterval' },
+  )
 })
 
 // Value: protects=F1-I (/gstack-ship pass 1): a timer function that cannot be replaced leaves no other replaced: the function replaced before it is the owner's own again, so the process is not left half patched while the bootstrap keeps no window; fails_when=the replacements made before the failure stay, so callbacks set through them are still marked although the bootstrap reported no marks; why_new=no test failed on a later property than the first; seam=none; no_claim=a property the test's code replaced since, which keeps the test's function (restoreFunctions).

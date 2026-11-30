@@ -92,13 +92,13 @@ const PRELOADED_ORDER_TEST_TEXT = [
 ].join('\n')
 
 /**
- * The text of a learner's `bunfig.toml` test preload that prints the cited test's window as the test bootstrap keeps it, in its own global `beforeEach` and `afterEach`, and installs that printer for the test file. It reads `bun:test` with `require`: a preload that imports it with an import declaration hands the test file Bun's own functions, and the bootstrap then keeps no window.
+ * The text of a learner's `bunfig.toml` test preload that prints the cited test's window as the test bootstrap keeps it, in its own global `beforeEach` and `afterEach`, and installs that printer for the test file. It reads `bun:test` under a computed name: a preload that names `bun:test`, or uses its functions as globals, could keep Bun's own functions, and the bootstrap then keeps no window (bunTestOutsideWork.test.ts), so only a name the bootstrap's look at earlier modules cannot see leaves a window beside the preload's hooks, whose order this test guards.
  * @param holdName - The global the run's hold lives under ({@link bunTestHoldGlobalName}).
  * @returns The preload's text.
  */
 function windowPrintingPreloadText(holdName: string): string {
   return [
-    "const { afterEach, beforeEach } = require('bun:test')",
+    "const { afterEach, beforeEach } = process.getBuiltinModule(['bun', 'test'].join(':'))",
     '',
     `const holdName = ${JSON.stringify(holdName)}`,
     'function printWindow(place: string): void {',
@@ -545,7 +545,7 @@ test(
   },
 )
 
-// Value: protects=p3/red-team#2's rule as a real `bun test` runs it: a working folder's bunfig.toml test preload loads before the test bootstrap, so its own global beforeEach runs before the bootstrap opens the cited test's window and its afterEach inside it, while the test file's beforeEach, the test body and the file's afterEach run inside, which the help, the README and the early-exit sentence state; fails_when=Bun runs the hooks in another order, so the places those texts name as outside the cited test are no longer the outside places; why_new=no test ran the bootstrap beside a bunfig.toml test preload (a guard of Bun's order, green on the reviewed head, not a red test: the texts' tests are the red ones); why_changed=F1-E (/gstack-ship pass 1): the preload reads bun:test with require, since one that imports it with an import declaration hands the test file Bun's own functions, and the bootstrap then keeps no window (bunTestOutsideWork.test.ts); seam=none; no_claim=a declared stop in such a hook (the run's harness tests resume a pause outside the window), and Bun releases other than 1.4.5
+// Value: protects=p3/red-team#2's rule as a real `bun test` runs it: a working folder's bunfig.toml test preload loads before the test bootstrap, so its own global beforeEach runs before the bootstrap opens the cited test's window and its afterEach inside it, while the test file's beforeEach, the test body and the file's afterEach run inside, which the help, the README and the early-exit sentence state; fails_when=Bun runs the hooks in another order, so the places those texts name as outside the cited test are no longer the outside places; why_new=no test ran the bootstrap beside a bunfig.toml test preload (a guard of Bun's order, green on the reviewed head, not a red test: the texts' tests are the red ones); why_changed=F1-E (/gstack-ship pass 1): the preload reads bun:test with require, since one that imports it with an import declaration hands the test file Bun's own functions, and the bootstrap then keeps no window (bunTestOutsideWork.test.ts); why_changed=A3 (/gstack-ship pass 2): a preload that names bun:test now leaves no window too, so the preload reads it under a computed name; seam=none; no_claim=a declared stop in such a hook (the run's harness tests resume a pause outside the window), and Bun releases other than 1.4.5
 test(
   'a bunfig.toml test preload’s beforeEach runs before the cited test’s window opens and its afterEach inside it',
   { timeout: BUN_CASE_TIMEOUT_MS },

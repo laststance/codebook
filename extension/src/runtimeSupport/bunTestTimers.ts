@@ -3,7 +3,7 @@ import type { BunTestWindow } from './bunTestHold'
 
 /** The functions the marks call later, taken while the bootstrap loads: a test that spies on them or replaces them reaches neither the marks nor the debugger's read of them. */
 const { apply, get, set } = Reflect
-const { hasOwn } = Object
+const { defineProperty, hasOwn } = Object
 /** Queues the reaction that tells whether a marked callback ran the event loop ({@link createMarks}); taken while the bootstrap loads, as the functions above are. */
 const { then } = Promise.prototype
 /** A promise that is already settled: a reaction to it runs at the next microtask checkpoint, never in the middle of synchronous code. */
@@ -52,8 +52,15 @@ export type OtherTimersMarks = {
   isOtherTimersWork: () => boolean
   /** Tells whether the marks cannot tell the work that runs now from another timer's: it runs inside such a timer's callback once that callback ran the event loop (Bun's `expect(promise).resolves`), or in a timer set there. */
   isOwnerUnknown: () => boolean
-  /** Runs work outside the marks' async context: in the context the bootstrap loaded in, which holds none, while the work that runs now carries the marks' context; as it is otherwise. */
-  runUnmarked: (work: () => void) => void
+  /** Tells, as a test begins (the bootstrap's `beforeEach`), whether it begins inside other work: another timer's work, or the callback of a timer that fired while no test ran and still runs, since it ran the event loop and Bun began the test there. */
+  beginsInOtherWork: () => boolean
+  /** Runs work in no async context at all, the context the bootstrap loaded in: Bun 1.4.5 reads how many parameters a hook or callback registered there takes, which it misreads in any other. */
+  runInNoContext: (work: () => void) => void
+  /** Registers a callback of the test (an `onTestFinished` callback) as Bun reads it without Codebook: with the registration it is given, where the marks never ran work; else in no async context, through a function with the callback's `length` that runs it in the async context of the work that registers it, with the marks' value set to unmarked. */
+  registerOutsideMarks: (
+    registration: unknown[],
+    register: (registration: unknown[]) => void,
+  ) => void
   /** Stops the marks for good: each timer function an owner still holds as replaced gets its original back, and a callback marked before runs as without the marks. */
   stop: () => void
 }
@@ -157,10 +164,14 @@ function createMarks(testWindow: Readonly<BunTestWindow>): Omit<
   const workMarks = new AsyncLocalStorage<WorkMark>()
   const getStore = workMarks.getStore.bind(workMarks)
   const runInContext = workMarks.run.bind(workMarks)
+  /** Takes the async context of the work that runs now, as a function that runs work in it; taken here, as the functions above are. */
+  const takeContext = AsyncLocalStorage.snapshot.bind(AsyncLocalStorage)
   // Taken in no async context, so work run through it is in none either.
-  const runInNoContext = AsyncLocalStorage.snapshot()
+  const runInNoContext = takeContext()
   /** The marked callback that runs now, beside the store: code it calls can run in a context bound earlier (`AsyncResource.bind`, `AsyncLocalStorage.snapshot`), which lacks the store's value. */
   let running: MarkedRun | undefined
+  /** How many timer callbacks that fired while no test ran still run (they are on the stack): a test that Bun begins inside one, once it ran the event loop, cannot be told from its work. Counted synchronously only, never in an async context: such a callback prepares what the tests use (a server, a connection), which would keep the context for good. */
+  let callbacksFiredOutsideTests = 0
   /** Whether the marks stopped for good. */
   let isStopped = false
   /** Tells whose work runs now: a marked callback's own, until it ran the event loop, which can run other work inside it (a continuation of the test that it resolved, Bun 1.4.5); else the work its async context names. */
@@ -197,6 +208,24 @@ function createMarks(testWindow: Readonly<BunTestWindow>): Omit<
     ])
     runAs(run, work, runCallback)
   }
+  /** Makes a function with the callback's `length` that runs the callback in the async context of the work that makes it, with only the marks' value set to unmarked: what the callback reads of the learner's own stores stays as Bun gives it without Codebook. */
+  const inCallersContext = (callback: AnyFunction): AnyFunction => {
+    const callersContext = runInContext('unmarked', takeContext)
+    const runInCallersContext = function (
+      this: unknown,
+      ...callArguments: unknown[]
+    ): unknown {
+      let result: unknown
+      // The callback's result is assigned and returned afterwards, so no call down to it is in tail position ({@link replaceTimerFunction}).
+      callersContext(() => {
+        result = apply(callback, this, callArguments)
+      })
+      return result
+    }
+    // Bun 1.4.5 reads from a callback's length whether it waits for a done call: a callback with a done parameter gets it, passed through.
+    defineProperty(runInCallersContext, 'length', { value: callback.length })
+    return runInCallersContext
+  }
   const mark: CallbackMarker = (callback) => {
     if (isStopped) return callback
     const owner = ownerOfWork()
@@ -218,11 +247,18 @@ function createMarks(testWindow: Readonly<BunTestWindow>): Omit<
       const work = isStopped
         ? undefined
         : firesAs(testWindow, entry, isOwnerKnown)
-      if (work !== undefined) runMarked(work, runCallback)
-      // The test's own callback fires inside another timer's work when that work runs the event loop (Bun's `expect(promise).resolves`), and a callback that another timer's work set can fire once no test runs: both drop only the marks' value.
-      else if (!isStopped && ownerOfWork() !== 'own')
-        runAs(undefined, 'unmarked', runCallback)
-      else result = apply(callback, this, callbackArguments)
+      /** Whether it fires while no test runs: a test that Bun begins before it returned begins inside it ({@link beginsInOtherWork}). */
+      const firesOutsideTests = !isStopped && !testWindow.insideTest
+      if (firesOutsideTests) callbacksFiredOutsideTests += 1
+      try {
+        if (work !== undefined) runMarked(work, runCallback)
+        // The test's own callback fires inside another timer's work when that work runs the event loop (Bun's `expect(promise).resolves`), and a callback that another timer's work set can fire once no test runs: both drop only the marks' value.
+        else if (!isStopped && ownerOfWork() !== 'own')
+          runAs(undefined, 'unmarked', runCallback)
+        else result = apply(callback, this, callbackArguments)
+      } finally {
+        if (firesOutsideTests) callbacksFiredOutsideTests -= 1
+      }
       return result
     }
   }
@@ -230,11 +266,26 @@ function createMarks(testWindow: Readonly<BunTestWindow>): Omit<
     mark,
     isOtherTimersWork: () => ownerOfWork() !== 'own',
     isOwnerUnknown: () => ownerOfWork() === 'unknown',
-    runUnmarked: (work): void => {
-      // Bun misreads a callback registered in any async context, and the marks' is one wherever they ran work, also outside their mark (Bun 1.4.5).
-      if (running !== undefined || getStore() !== undefined)
-        runInNoContext(work)
-      else work()
+    beginsInOtherWork: () =>
+      callbacksFiredOutsideTests > 0 || ownerOfWork() !== 'own',
+    runInNoContext: (work): void => {
+      runInNoContext(work)
+    },
+    registerOutsideMarks: (registration, register): void => {
+      const [callback, ...rest] = registration
+      // Where the marks never ran work, the async context is the learner's alone, which Bun reads as without Codebook; a registration without a function is refused by Bun in its own words.
+      if (
+        typeof callback !== 'function' ||
+        (running === undefined && getStore() === undefined)
+      )
+        register(registration)
+      else {
+        // Bun misreads a callback registered in any async context, and the marks' is one wherever they ran work, also outside their mark (Bun 1.4.5): taken where the test registers it, run where Bun reads it right.
+        const registered = inCallersContext(callback)
+        runInNoContext(() => {
+          register([registered, ...rest])
+        })
+      }
     },
     stopMarking: (): void => {
       isStopped = true
@@ -289,8 +340,8 @@ function replaceTimerFunction(
  *
  * Why it exists: the cited test's window says when a test runs, not which work runs. A timer that the test file set while it loaded, or that a hook set outside the window, can fire while the test runs, and its pause must not count as the test's (Cycle 0157, crf#08).
  * How it tells: each callback keeps the entry of the test that set it, or none. A callback that fires while a test runs, with another entry than that test's, runs in an async context, which follows it past its awaits and into the timers it sets, and as the marked callback that runs now, which covers code it runs in a context bound earlier. The running test's own callbacks run in no marked context, and neither does a callback that fires while no test runs: those that another timer's work set run with only the marks' value dropped, so the learner's own `AsyncLocalStorage` values stay as Bun keeps them without Codebook.
- * What it cannot tell: once a marked callback ran the event loop (Bun's `expect(promise).resolves`), the work inside it may be another's, such as the test's continuation that the callback resolved, so that work, and a timer it sets, reads as unknown instead of as another timer's (/gstack-ship pass 1, Codex structured review).
- * What a context costs: work in it keeps it for what it opens or registers (a server's handlers, a socket's events), and Bun misreads how many parameters a test, a hook or an `onTestFinished` callback takes when it is registered in one, and never ends it (Bun 1.4.5). So nothing is marked while the file registers its tests or a hook prepares them, and the bootstrap registers `onTestFinished` callbacks outside the marks' context.
+ * What it cannot tell: once a marked callback ran the event loop (Bun's `expect(promise).resolves`), the work inside it may be another's, such as the test's continuation that the callback resolved, so that work, and a timer it sets, reads as unknown instead of as another timer's (/gstack-ship pass 1, Codex structured review). Nor can it tell a test that Bun begins inside a callback that fired while no test ran, once that callback ran the event loop, from the callback's work: such a callback is counted while it runs, and the bootstrap asks the count as the test begins (/gstack-ship pass 2, Codex structured review).
+ * What a context costs: work in it keeps it for what it opens or registers (a server's handlers, a socket's events), and Bun misreads how many parameters a test, a hook or an `onTestFinished` callback takes when it is registered in one, and never ends a callback without a done parameter (Bun 1.4.5). So nothing is marked while the file registers its tests or a hook prepares them, and the bootstrap registers its own hooks in no context, and an `onTestFinished` callback that the test registers where the marks ran work in none either, through a function that runs it in the context the test registered it in.
  * Not told apart: a promise continuation that began before the test, and an I/O or event callback, which run as without Codebook.
  * Called once, at preload, by the bootstrap's `keepTestWindow`, before Bun loads the test file.
  *
