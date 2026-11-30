@@ -55,7 +55,7 @@ export type PreparedBunTestLaunch = {
  * Why it exists: Bun reads the working folder's `bunfig.toml` (its test preload and options) once, when it starts, so the last look at it has to come right before; one saved after the launch's first look, while Bun is looked up again or the output terminal opens, would otherwise set the test up differently than the plan the run keeps.
  * Called by {@link verifyBunTestPlan} among the launch's checks, before Bun is looked up again, and by the owned Node test run ({@link OwnedNodeTestRun}) once more right before it starts Bun, after that lookup and the output terminal's wait, with the run's cancellation and attach budget.
  * @param launch - The repository's real root, the planned working folder (real, and repository-relative in `execution` beside `workingFolderHasBunfig`), the content identity of its `bunfig.toml` the plan read, and the real test file the walk starts from.
- * @param signal - Ends the read of the working folder's `bunfig.toml` when it fires ({@link findBunTestWorkingFolder}); none by default.
+ * @param signal - Ends the walk's looks for a `package.json` and a `bunfig.toml` and the read of the working folder's `bunfig.toml` when it fires ({@link findBunTestWorkingFolder}); none by default.
  * @throws An `INVALID_CONFIGURATION` {@link StudyError} with the changed-plan sentence ({@link nodeTestPlanChangedText}) naming the test file and what changed: the nearest `package.json` now in another folder, or a `bunfig.toml` that appeared, is gone or has other content; the signal's reason when it fired while the `bunfig.toml` was read.
  * @example
  * await verifyBunTestWorkingFolder(launch, signal) // resolves while the working folder and its bunfig.toml are as planned

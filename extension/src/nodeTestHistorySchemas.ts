@@ -142,7 +142,7 @@ export const nodeTestHistorySealSchema = z.strictObject({
   status: z.enum(['complete', 'partial']),
   endedAt: z.iso.datetime(),
   reason: z.string().max(1_024).optional(),
-  // Only a partial Bun test history (header 3) with a stop holds it: its test report could not confirm that exactly the cited test ran, so no stop is the cited test's observation; `reason` is the report's sentence.
+  // Only a partial Bun test history (header 3) with a stop holds it: Codebook could not attribute its stops to the cited test (its test report could not confirm that exactly the cited test ran, or the run withdrew the attribution at a pause), so no stop is the cited test's observation; `reason` names why.
   unattributedStops: z
     .strictObject({ reason: z.string().min(1).max(1_024) })
     .optional(),

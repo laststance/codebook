@@ -37,7 +37,7 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
   /** The journal sequence of each stop entry confirmed, in stop order, and of the result entry. */
   readonly stopSequences: number[] = []
   resultSequence?: number
-  /** The report's sentence once {@link NodeTestHistoryWriter.markStopsUnattributed} named one: the run's test report could not confirm that exactly the cited test ran, so the seal attributes the stops to no test. */
+  /** The report's sentence once {@link NodeTestHistoryWriter.markStopsUnattributed} named one: Codebook could not attribute the run's stops to the cited test (its test report could not confirm that exactly the cited test ran, or the run withdrew the attribution for good at a pause), so the seal attributes the stops to no test. */
   unattributedStopsReason?: string
 
   constructor(private readonly header: NodeTestHistoryHeader) {}
