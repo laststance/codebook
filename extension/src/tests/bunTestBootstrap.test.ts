@@ -143,6 +143,19 @@ async function evaluate(inspector: Cdp, expression: string): Promise<unknown> {
   return answer.result.value
 }
 
+/**
+ * Sends the hold's release of a Bun test that then runs to its end without waiting for the release's answer, which the test's exit can beat.
+ *
+ * Why it exists: once released, Bun runs the test to its end and exits, and under load the exit can come before its inspector sends the release's answer; the connection then closes with the request still pending (`CDP disconnected`, 13 of 48 stress runs at concurrency 12, Cycle 0156 final-range pass). The owned test's result, which every caller awaits next, shows that the release took effect: a held test never exits, so that wait fails at its bound.
+ * Called by the tests of this file that release the hold and await the owned test's result next.
+ * @param request - The release, already sent.
+ * @example letTestRunToItsEnd(evaluate(connected, bunTestHoldReleaseExpression(launch.holdToken)))
+ */
+function letTestRunToItsEnd(request: Promise<unknown>): void {
+  // The answer may never come; the result wait that follows decides.
+  request.catch(() => undefined)
+}
+
 // protects=the test bootstrap leaves a Bun program that is no `bun test` run to run on: there Bun offers `bun:test` but refuses its hooks with a throw ("Cannot use beforeAll() outside of the test runner.", Bun 1.4.5 and 1.4.4), so the bootstrap holds nothing and installs no hold, and the program runs to its end once the debugger released the inspector's wait; fails_when=the refusal escapes the preload (Bun then ends the process with exit 1 before the program runs), or the bootstrap installs a hold that no test will reach; no_claim=that a Codebook launch preloads the test bootstrap outside `bun test` (the launch always runs `bun test`), and the hold of a real `bun test` (the launch's real-Bun tests release it)
 test(
   'a Bun program run outside bun test with the test bootstrap preloaded runs to its end once released, and nothing is held',
@@ -282,7 +295,9 @@ test(
       'the Bun test hold',
       BUN_STEP_TIMEOUT_MS,
     )
-    await evaluate(connected, bunTestHoldReleaseExpression(launch.holdToken))
+    letTestRunToItsEnd(
+      evaluate(connected, bunTestHoldReleaseExpression(launch.holdToken)),
+    )
     const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
     const verdict = await verifyBunTestResult({
       reportFile: launch.report.file,
@@ -382,9 +397,11 @@ test(
       'the Bun test hold',
       BUN_STEP_TIMEOUT_MS,
     )
-    await evaluate(
-      connected,
-      bunTestHoldReleaseExpression(launch.holdToken, entriesFile),
+    letTestRunToItsEnd(
+      evaluate(
+        connected,
+        bunTestHoldReleaseExpression(launch.holdToken, entriesFile),
+      ),
     )
     const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
     const verdict = await verifyBunTestResult({
@@ -486,7 +503,9 @@ test(
       'the Bun test hold',
       BUN_STEP_TIMEOUT_MS,
     )
-    await evaluate(connected, bunTestHoldReleaseExpression(launch.holdToken))
+    letTestRunToItsEnd(
+      evaluate(connected, bunTestHoldReleaseExpression(launch.holdToken)),
+    )
     const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
     const printed = result.output
       .split('\n')

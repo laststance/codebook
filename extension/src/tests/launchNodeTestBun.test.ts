@@ -208,6 +208,19 @@ async function evaluate(inspector: Cdp, expression: string): Promise<unknown> {
 }
 
 /**
+ * Sends the request that lets a held or paused Bun test run to its end (the hold's release, or the last resume) without waiting for its answer, which the test's exit can beat.
+ *
+ * Why it exists: once nothing holds the test any longer, Bun runs it to its end and exits, and under load the exit can come before its inspector sends the request's answer; the connection then closes with the request still pending (`CDP disconnected`, 13 of 36 stress runs at concurrency 12, Cycle 0156 final-range pass). The owned test's result, which every caller awaits next, shows that the request took effect: a test still held or paused never exits, so that wait fails at its bound.
+ * Called by each test of this file right before it awaits the owned test's result.
+ * @param request - The request, already sent.
+ * @example letTestRunToItsEnd(inspector.request('Debugger.resume', {}))
+ */
+function letTestRunToItsEnd(request: Promise<unknown>): void {
+  // The answer may never come; the result wait that follows decides.
+  request.catch(() => undefined)
+}
+
+/**
  * Waits until the test bootstrap's hold reports reached, as the run does before it arms its first stop.
  * @param inspector - The connection.
  * @param token - The run's hold token.
@@ -279,7 +292,7 @@ test(
     )
     const separator = await valueOn(inspector, frame, 'separator')
     const wordCount = await valueOn(inspector, frame, 'words.length')
-    await inspector.request('Debugger.resume', {})
+    letTestRunToItsEnd(inspector.request('Debugger.resume', {}))
     const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
     const verdict = await verifyBunTestResult({
       reportFile: launch.report.file,
@@ -333,7 +346,9 @@ test(
 
     // Act
     await holdReached(inspector, launch.holdToken)
-    await evaluate(inspector, bunTestHoldReleaseExpression(launch.holdToken))
+    letTestRunToItsEnd(
+      evaluate(inspector, bunTestHoldReleaseExpression(launch.holdToken)),
+    )
     const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
     const verdict = await verifyBunTestResult({
       reportFile: launch.report.file,
@@ -391,7 +406,7 @@ test(
     const testWindow = bunTestWindowOf(
       await evaluate(inspector, bunTestWindowExpression(launch.holdToken)),
     )
-    await inspector.request('Debugger.resume', {})
+    letTestRunToItsEnd(inspector.request('Debugger.resume', {}))
     const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
     const verdict = await verifyBunTestResult({
       reportFile: launch.report.file,
@@ -437,7 +452,9 @@ test(
       url: join(root, 'src', 'slug.ts'),
       lineNumber: 0,
     })
-    await evaluate(inspector, bunTestHoldReleaseExpression(launch.holdToken))
+    letTestRunToItsEnd(
+      evaluate(inspector, bunTestHoldReleaseExpression(launch.holdToken)),
+    )
     // A paused test never exits, so its exit shows that no pause came.
     const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
 
@@ -471,7 +488,9 @@ test(
     await holdReached(inspector, launch.holdToken)
 
     // Act
-    await evaluate(inspector, bunTestHoldReleaseExpression(launch.holdToken))
+    letTestRunToItsEnd(
+      evaluate(inspector, bunTestHoldReleaseExpression(launch.holdToken)),
+    )
     const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
     const verdict = await verifyBunTestResult({
       reportFile: launch.report.file,
@@ -553,7 +572,7 @@ test(
       'the pause in the library',
       BUN_STEP_TIMEOUT_MS,
     )
-    await inspector.request('Debugger.resume', {})
+    letTestRunToItsEnd(inspector.request('Debugger.resume', {}))
     const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
     const counts = await Promise.all(
       [countFileOfTheRefusedRelease, countFileOfTheRelease].map((file) =>
