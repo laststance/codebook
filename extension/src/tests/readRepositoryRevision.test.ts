@@ -21,6 +21,13 @@ async function fakeGit(directory: string, body: string): Promise<string> {
   return path
 }
 
+/**
+ * The bound that the tests of what Git is asked give the read, so that their verdict never depends on how fast a loaded machine starts Git.
+ * Why: under the gate's coverage run, Git (the stand-in script too) took longer than the production 500 ms bound to start, so the read gave up before Git wrote its call and the test read no call (102 of 300 stressed runs at 48 processes); the bound itself is the first test's subject, with its own 150 ms.
+ * Read by the optional-locks and fsmonitor tests below.
+ */
+const LOAD_PROOF_READ_BOUND_MS = 10_000
+
 // protects=a slow Git costs a server history its revision (read as unknown and dirty), never the history's start; fails_when=the read waits for Git past its own bound; no_claim=the 2 s start bound
 test('a revision read that Git answers too slowly returns an unknown dirty revision within its bound', async () => {
   // Arrange
@@ -44,7 +51,7 @@ test('a revision read that Git answers too slowly returns an unknown dirty revis
   }
 })
 
-// protects=the revision read never takes Git's optional index lock, so a concurrent commit is not broken by the status; fails_when=status runs without --no-optional-locks or GIT_OPTIONAL_LOCKS=0; no_claim=a real Git
+// protects=the revision read never takes Git's optional index lock, so a concurrent commit is not broken by the status; fails_when=status runs without --no-optional-locks or GIT_OPTIONAL_LOCKS=0; no_claim=a real Git, or the read's production bound (the first test's subject)
 test('the revision read runs Git without optional locks', async () => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-revision-'))
@@ -52,7 +59,10 @@ test('the revision read runs Git without optional locks', async () => {
     const command = await fakeGit(directory, 'echo abc123')
 
     // Act
-    const revision = await readRepositoryRevision(directory, { command })
+    const revision = await readRepositoryRevision(directory, {
+      boundMs: LOAD_PROOF_READ_BOUND_MS,
+      command,
+    })
     const calls = (await readFile(join(directory, 'calls.log'), 'utf8'))
       .trim()
       .split('\n')
@@ -69,7 +79,7 @@ test('the revision read runs Git without optional locks', async () => {
   }
 })
 
-// protects=a repository's own core.fsmonitor hook never runs when the header's revision is read; fails_when=the status runs without core.fsmonitor=false; no_claim=other Git subcommands elsewhere in the product
+// protects=a repository's own core.fsmonitor hook never runs when the header's revision is read; fails_when=the status runs without core.fsmonitor=false; no_claim=other Git subcommands elsewhere in the product, or the read's production bound (the first test's subject)
 test('the revision read does not start the repository fsmonitor hook and still returns the commit', async () => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-revision-'))
@@ -107,7 +117,9 @@ test('the revision read does not start the repository fsmonitor hook and still r
     run('config', 'core.fsmonitor', hook)
 
     // Act
-    const revision = await readRepositoryRevision(directory)
+    const revision = await readRepositoryRevision(directory, {
+      boundMs: LOAD_PROOF_READ_BOUND_MS,
+    })
 
     // Assert
     assert.deepEqual(revision, { revision: commit, dirty: false })
