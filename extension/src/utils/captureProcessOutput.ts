@@ -8,6 +8,7 @@ import {
 } from '../constants'
 import { NANOSECONDS_PER_MILLISECOND } from '../runtimeSupport/constants'
 
+import { createFixedValueMaskStage } from './createFixedValueMaskStage'
 import { createInspectorLineStage } from './createInspectorLineStage'
 import type { InspectorLineStage } from './createInspectorLineStage'
 import { createKnownValueMaskStage } from './createKnownValueMaskStage'
@@ -46,6 +47,8 @@ export type ProcessOutputOptions = {
   scheduleRootRelease?: RootHoldTimer['schedule']
   /** The run's known secret values; when given, every channel masks them statefully after the roots are hidden and before anything is redacted, cut, delivered or kept, so a value split over two chunks is still masked. Read at call time; absent, output is unchanged. */
   knownValues?: KnownValueMask
+  /** Values the launch handed the process itself, fixed for the run: a Bun launch's hold token, which a `Bun.spawn` child or a `Worker` the test starts still finds in its environment. When given, every channel masks each one exactly ({@link createFixedValueMaskStage}), also where a write boundary splits it, before the inspector filter, the roots, the known values and the redactor see the text; only an ending that may still begin one waits, for the channel's next text or its end. The raw announcement and `onRawText` see the text as written. */
+  fixedValues?: readonly string[]
   /** Sees each channel's decoded text exactly as the process wrote it, before roots are hidden or values masked; only for a caller that reads a fixed notice of the runtime itself (the API's debugger-disconnect line) and publishes none of it. */
   onRawText?: (channel: ProcessOutputEvent['channel'], text: string) => void
   /** When set, standard error leaves the inspector's own lines out ({@link createInspectorLineStage}: the live debugger's `ws://` address, the help line, `Debugger attached.`) before roots are hidden and before anything is redacted, cut, delivered or kept, also where a chunk boundary splits one and where one begins after text another writer left on its line without a line feed, which stays; the raw announcement keeps them for the attach. Absent, standard error is unchanged. */
@@ -97,7 +100,7 @@ export type ProcessOutputCapture = {
 
 /**
  * Captures an owned process's stdout and stderr: each channel is decoded as UTF-8 and redacted statefully ({@link createOutputRedactor}) before anything is cut, then kept as a bounded tail and handed over as stamped events of at most {@link PROCESS_OUTPUT_EVENT_LIMIT_CHARS} characters, in arrival order.
- * With `knownValues`, a mask stage between the root hiding and the redactor masks the run's secret values ({@link createKnownValueMaskStage}); with `dropInspectorLines`, standard error leaves the inspector's own lines out before the root hiding ({@link createInspectorLineStage}).
+ * With `knownValues`, a mask stage between the root hiding and the redactor masks the run's secret values ({@link createKnownValueMaskStage}); with `dropInspectorLines`, standard error leaves the inspector's own lines out before the root hiding ({@link createInspectorLineStage}); with `fixedValues`, each channel masks those values before any other stage sees its text ({@link createFixedValueMaskStage}).
  * The raw start of the output is kept apart, only to read the inspector's announcement.
  * Called by {@link watchOwnedProcess} for the test or server an owned launcher spawned.
  * @param child - The spawned process's output streams.
@@ -174,6 +177,10 @@ export function captureProcessOutput(
   }
   // Per channel, what releases or drops that channel's held known-value text; filled below.
   const heldControls: Array<{ release(): void; drop(): void }> = []
+  // One set for both channels; each channel holds its own unfinished ending.
+  const fixedValues = options.fixedValues
+    ? new Set(options.fixedValues)
+    : undefined
   for (const [channel, stream] of [
     ['stdout', child.stdout],
     ['stderr', child.stderr],
@@ -208,8 +215,12 @@ export function captureProcessOutput(
           },
         })
       : undefined
-    // For a caller that asks, the inspector's own lines leave standard error before any other stage sees its text.
+    // For a caller that asks, the inspector's own lines leave standard error before the root stage, the mask and the redactor see its text.
     const inspectorStage = inspectorLineStageFor(channel, options)
+    // The launch's fixed values are masked before any other stage sees the text, so no event and no kept tail ever holds one.
+    const fixedValueStage = fixedValues
+      ? createFixedValueMaskStage(fixedValues)
+      : undefined
     /** Passes text the inspector filter let through on to the root stage, the mask and the redactor. */
     const acceptShown = (shown: string): void => {
       // Roots are hidden over a held tail first, then known values are masked, so the secret redactor and the event split only ever see hidden, masked text.
@@ -225,7 +236,8 @@ export function captureProcessOutput(
         announcement = Buffer.from(announcement + text)
           .subarray(0, PROCESS_OUTPUT_LIMIT_BYTES)
           .toString('utf8')
-      acceptShown(inspectorStage ? inspectorStage.write(text) : text)
+      const masked = fixedValueStage ? fixedValueStage.write(text) : text
+      acceptShown(inspectorStage ? inspectorStage.write(masked) : masked)
     }
     if (maskStage)
       heldControls.push({
@@ -243,6 +255,12 @@ export function captureProcessOutput(
       if (channelEnded) return
       channelEnded = true
       accept(decoder.end())
+      // A fixed value's start that the fixed-value mask held can no longer be completed: it goes on as written, through the inspector filter like any text.
+      const fixedTail = fixedValueStage ? fixedValueStage.end() : ''
+      if (fixedTail)
+        acceptShown(
+          inspectorStage ? inspectorStage.write(fixedTail) : fixedTail,
+        )
       // The end of the unfinished last line the inspector filter held goes on like any text it let through (without the whole inspector line it may be), before the root stage's own end.
       if (inspectorStage) acceptShown(inspectorStage.end())
       // What the root stage held back for a possible root is released, hidden, before the redactor's own end.

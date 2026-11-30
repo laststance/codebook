@@ -120,7 +120,7 @@ async function vitestTestCommand(
 }
 
 /**
- * Builds the process of a `bun test` launch: the learner's Bun with the sealed arguments in the working folder, as the package's own `bun test` runs from it, with the run's hold token beside the fixed test environment; the token never reaches the journal.
+ * Builds the process of a `bun test` launch: the learner's Bun with the sealed arguments in the working folder, as the package's own `bun test` runs from it, with the run's hold token beside the fixed test environment; the token never reaches the journal, and {@link launchNodeTest} masks it in the test's output.
  * @param launch - The sealed `bun test` command.
  * @returns The process; it names no inspector port, because the bootstrap opens the inspector on a free one.
  * @example bunTestCommand(launch) // => { program: '/Users/learner/.bun/bin/bun', args: ['test', '--no-install', …], cwd: '/repo/packages/app', environment: { CI: 'true', NODE_ENV: 'test', CODEBOOK_BUN_TEST_HOLD: '0f3c…', … }, … }
@@ -289,7 +289,7 @@ async function drainExitedTestOutput(
 
 /**
  * Starts exactly the sealed test file in an owned process group, before native debugger attachment: a Vitest file in its Vitest root, or a `bun test` file in its working folder. Called by the Node test runtime ({@link OwnedNodeTestRun}) after source verification.
- * Its output, on both runners, reaches `onOutput`, `output()` and the result with the launch's private roots hidden and without the inspector's own lines (the live debugger's `ws://` address among them); the attach still reads the endpoint from the raw announcement.
+ * Its output, on both runners, reaches `onOutput`, `output()` and the result with the launch's private roots hidden and without the inspector's own lines (the live debugger's `ws://` address among them), and a Bun launch's hold token reads `[masked]` there ({@link createFixedValueMaskStage}); the attach still reads the endpoint from the raw announcement.
  * @param launch - Checked program and argv, the folder it runs in, the plan's facts the start journals and the private roots its output must not carry: a Vitest launch, or a Bun launch with its hold token.
  * @param node - External Node executable; a Bun launch runs the learner's Bun instead.
  * @param record - Bounded process event sink.
@@ -328,6 +328,10 @@ export async function launchNodeTest(
     // The inspector's address names the live debugger's endpoint: the attach reads it from the raw announcement, and no event or kept output carries it.
     dropInspectorLines: true,
     ...(launch.privateRoots ? { privateRoots: launch.privateRoots } : {}),
+    // A Bun launch's hold token, which a `Bun.spawn` child or a Worker the test starts still finds in its environment, reaches no event and no kept output.
+    ...(launch.runner === 'bun-test'
+      ? { fixedValues: [launch.holdToken] }
+      : {}),
   })
   // The exit event tells the test's end; `exit` (the close) also waits for the output pipes, which only the drain reads to their end.
   const { exit, exitEvent, exitFact, failure, capture } = watched

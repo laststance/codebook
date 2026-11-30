@@ -14,12 +14,12 @@ import {
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
-/** A stand-in for `bun test`: it opens an inspector on a port of its own choosing, announces it as the test bootstrap does, and prints the folder it runs in and the hold token it was given. */
+/** A stand-in for `bun test`: it opens an inspector on a port of its own choosing, announces it as the test bootstrap does, and prints the folder it runs in and, as `hold`, the hold token it was given. */
 const STAND_IN_BUN = [
   "const inspector = require('node:inspector')",
   "inspector.open(0, '127.0.0.1')",
   'process.stderr.write(`Debugger listening on ${inspector.url()}\\n`)',
-  'process.stdout.write(JSON.stringify({ cwd: process.cwd(), token: process.env.CODEBOOK_BUN_TEST_HOLD ?? null }) + "\\n")',
+  'process.stdout.write(JSON.stringify({ cwd: process.cwd(), hold: process.env.CODEBOOK_BUN_TEST_HOLD ?? null }) + "\\n")',
   'setInterval(() => {}, 1000)',
   '',
 ].join('\n')
@@ -27,8 +27,8 @@ const STAND_IN_BUN = [
 /** The hold token the launch hands the stand-in. */
 const HOLD_ID = '0f3c'.repeat(8)
 
-// protects=the launch of a bun-test run: it starts the sealed program and arguments (the learner's Bun, never the editor's Node) in the package's working folder, hands the test bootstrap the run's hold token in the process's environment, accepts the inspector port the bootstrap chose (Bun's bootstrap binds a free port itself), and journals the runner, the folder and the Bun release without the token; fails_when=the Bun command runs under Node or in the Vitest root, the token is missing from the environment (the bootstrap then holds nothing, and the run waits for a hold that never comes), a Vitest-style reserved port refuses Bun's own port as foreign, or the token reaches the journal; no_claim=Bun itself (the real-Bun tests launch it), and the Vitest launch (launchNodeTest.test.ts)
-test('a bun-test launch starts its program in the working folder with the hold token, accepts the announced port and journals no token', async (t) => {
+// Value: protects=the launch of a bun-test run: it starts the sealed program and arguments (the learner's Bun, never the editor's Node) in the package's working folder, hands the test bootstrap the run's hold token in the process's environment, accepts the inspector port the bootstrap chose (Bun's bootstrap binds a free port itself), journals the runner, the folder and the Bun release without the token, and shows the token the running stand-in prints from its environment only as [masked]; fails_when=the Bun command runs under Node or in the Vitest root, the token is missing from the environment (the stand-in then prints null, and the run waits for a hold that never comes), a Vitest-style reserved port refuses Bun's own port as foreign, or the token reaches the journal or the output; why_new=changed in Cycle 0156 /gstack-ship final-range CodeRabbit pass (crf#45): it read the live token back from the output to prove the environment held it, which is the leak; the output masks exactly that token now, so [masked] in its place proves the environment held exactly the token; seam=none; no_claim=Bun itself (the real-Bun tests launch it), and the Vitest launch (launchNodeTest.test.ts)
+test('a bun-test launch starts its program in the working folder with the hold token, accepts the announced port, and journals and shows no token', async (t) => {
   // Arrange
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-bun-test-command-')),
@@ -70,7 +70,7 @@ test('a bun-test launch starts its program in the working folder with the hold t
   assert.match(endpoint, /^ws:\/\/127\.0\.0\.1:[1-9]\d*\/[a-f\d-]{36}$/)
   assert.deepEqual(JSON.parse(printed), {
     cwd: workingFolder,
-    token: HOLD_ID,
+    hold: '[masked]',
   })
   assert.deepEqual(journal[0], {
     type: 'node-test.started',
@@ -230,4 +230,68 @@ test('a bun-test test’s inspector lines reach no output event and no kept outp
     '(fail) slug > keeps the separator it is given',
     'error: expect(received).toBe(expected)',
   ])
+})
+
+// Value: protects=a bun-test run's hold token, which a process the test starts with `Bun.spawn` (no `env`) or a Worker still finds in its environment, reaches no output event (the history and the chat) and no kept output: a child's line on stdout that prints it, and a stderr line that a write boundary splits inside it, both read [masked]; fails_when=the capture masks only secret-shaped text and the private roots, so the live token reaches the durable history, output() and the result, or a token split over two writes leaks whole or in part; why_new=Cycle 0156 /gstack-ship final-range CodeRabbit pass (crf#45): no launch test printed the token from a child; seam=none; no_claim=Bun's own spawn and Worker environments (a Node stand-in prints the token as such a child would), a token printed in another form (encoded, or in pieces that other text separates)
+test('a bun-test test whose child prints the run’s hold token publishes and keeps it as [masked] on both channels, also split over two writes', async (t) => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-bun-test-hold-token-')),
+  )
+  t.after(() => removeTestFolder(root))
+  const program = join(root, 'stand-in-bun.cjs')
+  await writeFile(
+    program,
+    [
+      "const token = process.env.CODEBOOK_BUN_TEST_HOLD ?? 'no hold token'",
+      "process.stdout.write('env: CODEBOOK_BUN_TEST_HOLD=' + token + '\\n')",
+      "process.stderr.write('hold ' + token.slice(0, 8))",
+      "setTimeout(() => process.stderr.write(token.slice(8) + ' seen\\n'), 100)",
+      '',
+    ].join('\n'),
+  )
+  const launch = {
+    runner: 'bun-test' as const,
+    workingFolder: root,
+    execution: {
+      runner: 'bun-test' as const,
+      workingFolder: '.',
+      workingFolderHasBunfig: false,
+      bunVersion: '1.4.5',
+    },
+    program: process.execPath,
+    args: [program],
+    holdToken: HOLD_ID,
+  }
+  const published: NodeTestOutputEvent[] = []
+  const owned = await launchNodeTest(
+    launch,
+    '/editor/has/no/node/here',
+    () => undefined,
+    (event) => {
+      published.push(event)
+    },
+  )
+  t.after(() => owned.close())
+
+  // Act
+  const result = await owned.result(AbortSignal.timeout(10_000))
+
+  // Assert
+  assert.equal(
+    published
+      .filter((event) => event.channel === 'stdout')
+      .map((event) => event.text)
+      .join(''),
+    'env: CODEBOOK_BUN_TEST_HOLD=[masked]\n',
+  )
+  assert.equal(
+    published
+      .filter((event) => event.channel === 'stderr')
+      .map((event) => event.text)
+      .join(''),
+    'hold [masked] seen\n',
+  )
+  assert.equal(result.output.includes(HOLD_ID), false)
+  assert.equal(owned.output().includes(HOLD_ID), false)
 })
