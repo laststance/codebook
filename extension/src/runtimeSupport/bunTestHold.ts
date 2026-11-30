@@ -41,19 +41,31 @@ export function bunTestHoldReachedExpression(token: string): string {
 }
 
 /**
- * The expression a run evaluates in the test process to release its Bun test's hold, once the first declared stop is armed; it names the file the bootstrap writes how many tests Bun entered into once the tests ended, which tells the run whether Bun ran the cited test again after a stop (its `retry` or `repeats` option), since Bun's report shows only the last attempt.
+ * The expression a run evaluates in the test process to release its Bun test's hold, once the first declared stop is armed; it names the file the bootstrap writes how many tests Bun entered into once the tests ended, which tells the run whether Bun ran the cited test again after a stop (its `retry` or `repeats` option), since Bun's report shows only the last attempt, and the folder the run found the test process in once the hold was reached, which it compares with the folder the process runs in now before it releases anything.
+ * Why the folder is compared here: the hold keeps the tests waiting, not the program, so a timer of the loaded file can call `process.chdir()` after the run's read at the hold, while the first stop is armed or a pause holds the test; compared in the evaluation that releases, no code of the test runs between the comparison and the release (crf#07).
  * Called by the node-test run after the first stop verified, and by the real-Bun tests.
  * @param token - The run's hold token.
  * @param entriesFile - The file for that count, in the run's private report folder; without it the bootstrap writes no count.
- * @returns An expression that releases the hold and evaluates to `true`, or to `false` when the process holds no such hold.
- * @example bunTestHoldReleaseExpression('0f3c…', '/tmp/codebook-bun-test-report-x/tests-entered') // => '(() => { const hold = globalThis["__codebookBunTestHold_0f3c…"]; … hold.release("/tmp/codebook-bun-test-report-x/tests-entered"); return true })()'
+ * @param workingFolder - What the test process's `process.cwd()` named once the hold was reached, as the run confirmed it; the run always names it, and without it the release compares no folder (the real-Bun tests of the hold's other parts).
+ * @returns An expression that evaluates to:
+ * - `true` once it released the hold;
+ * - `false` when the process holds no such hold;
+ * - the folder the process runs in now when that is not `workingFolder`, having released nothing.
+ * @example
+ * bunTestHoldReleaseExpression('0f3c…', '/tmp/codebook-bun-test-report-x/tests-entered', '/repo/packages/app') // => '(() => { const hold = globalThis["__codebookBunTestHold_0f3c…"]; … if (workingFolder !== "/repo/packages/app") return workingFolder; hold.release("/tmp/codebook-bun-test-report-x/tests-entered"); return true })()'
  */
 export function bunTestHoldReleaseExpression(
   token: string,
   entriesFile?: string,
+  workingFolder?: string,
 ): string {
   const namedFile = entriesFile === undefined ? '' : JSON.stringify(entriesFile)
-  return `(() => { const hold = globalThis[${JSON.stringify(bunTestHoldGlobalName(token))}]; if (hold === undefined) return false; hold.release(${namedFile}); return true })()`
+  // A release that names the folder releases nothing in another one, in the same evaluation, so no code of the test can move the process in between.
+  const folderCheck =
+    workingFolder === undefined
+      ? ''
+      : ` const workingFolder = process.cwd(); if (workingFolder !== ${JSON.stringify(workingFolder)}) return workingFolder;`
+  return `(() => { const hold = globalThis[${JSON.stringify(bunTestHoldGlobalName(token))}]; if (hold === undefined) return false;${folderCheck} hold.release(${namedFile}); return true })()`
 }
 
 /**

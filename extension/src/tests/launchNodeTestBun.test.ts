@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -490,5 +490,85 @@ test(
     )
     assert.equal(verdict, 'passed')
     assert.equal(isProcessGroupGone(owned.processGroup!), true)
+  },
+)
+
+// Value: protects=extension/src/runtimeSupport/bunTestHold.ts:release-folder-check (crf#07) on a real Bun 1.4.5: a release that names the folder the test process ran in once its hold was reached releases nothing once the process moved to another folder (process.chdir() in a timer of the loaded file), and answers that folder, so the count file it named is never written, while a release that names the folder the process runs in releases the tests, which pass; fails_when=the release frees the tests whatever folder the process runs in, so a test that a timer moved after the run's read at the hold runs with other relative paths than the run's manifest names; why_new=the release compared no folder before crf#07; seam=none; no_claim=js-debug's forwarding of the evaluation, or the run's refusal (the run's harness test in ownedNodeTestRunBun shows it)
+test(
+  'a release that names the folder a real Bun test ran in at its hold leaves the tests held once the process moved, and answers the folder it moved to',
+  { timeout: BUN_TEST_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { root, configuration } = await bunFixture(
+      t,
+      ['slug', 'joins lowercase words'],
+      6,
+    )
+    const { owned, inspector, launch, pauses } = await startBunTest(
+      t,
+      root,
+      configuration,
+    )
+    await holdReached(inspector, launch.holdToken)
+    const folderAtHold = String(await evaluate(inspector, 'process.cwd()'))
+    // The released test pauses in the library, so its process is still there for every later step, also after a release that should have released nothing.
+    await inspector.request('Debugger.setBreakpointByUrl', {
+      url: join(root, 'src', 'slug.ts'),
+      lineNumber: 5,
+    })
+    const countFileOfTheRefusedRelease = join(
+      launch.report.directory,
+      'tests-entered-of-the-refused-release',
+    )
+    const countFileOfTheRelease = join(
+      launch.report.directory,
+      'tests-entered-of-the-release',
+    )
+    // A timer the loaded file set moves the process into its test folder once the run read the folder at the hold.
+    await evaluate(
+      inspector,
+      `process.chdir(${JSON.stringify(join(root, 'test'))})`,
+    )
+
+    // Act
+    const refused = await evaluate(
+      inspector,
+      bunTestHoldReleaseExpression(
+        launch.holdToken,
+        countFileOfTheRefusedRelease,
+        folderAtHold,
+      ),
+    )
+    await evaluate(inspector, `process.chdir(${JSON.stringify(folderAtHold)})`)
+    const released = await evaluate(
+      inspector,
+      bunTestHoldReleaseExpression(
+        launch.holdToken,
+        countFileOfTheRelease,
+        folderAtHold,
+      ),
+    )
+    await waitUntil(
+      () => pauses[0],
+      'the pause in the library',
+      BUN_STEP_TIMEOUT_MS,
+    )
+    await inspector.request('Debugger.resume', {})
+    const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
+    const counts = await Promise.all(
+      [countFileOfTheRefusedRelease, countFileOfTheRelease].map((file) =>
+        readFile(file, 'utf8').catch(() => 'never written'),
+      ),
+    )
+
+    // Assert
+    assert.equal(folderAtHold, root)
+    assert.equal(refused, join(root, 'test'))
+    assert.equal(released, true)
+    assert.deepEqual(counts, ['never written', '1'])
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal },
+      { exitCode: 0, signal: null },
+    )
   },
 )

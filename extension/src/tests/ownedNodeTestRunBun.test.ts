@@ -154,6 +154,8 @@ type BunRunSteps = {
   firstStackReadFails?: boolean
   /** The binding reads the test process's identity through the product's ownership check and finds it in its working folder, but once the test reached the hold the process answers that it runs in this folder, written from the repository's root, which the harness creates: its file awaited an initialization that let the debugger bind, then called process.chdir() before it finished loading. */
   changesFolderAfterBind?: string
+  /** Once the run's read at the hold found the test process in its working folder, a timer the test file set while it loaded calls process.chdir() into this folder, written from the repository's root, which the harness creates, while the run arms the first stop: the release's own read of the folder finds the process there. */
+  changesFolderWhileArming?: string
   /** The continuation from the first stop lets the test process exit with this code before it reaches the second stop ({@link SECOND_STOP}): its session ends with it. */
   exitsBeforeSecondStop?: number
   /** Each read of Bun's report waits until the test lets it end ({@link bunRunHarness}'s `finishReportRead`), and reads the report on disk then: a report folder removed meanwhile reads as no report, as Bun's reader answers a missing report file. */
@@ -245,6 +247,15 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       ? answeredFolder
       : resolve(directory, steps.changesFolderAfterBind)
   await mkdir(folderAtHold, { recursive: true })
+  /** The folder a timer of the test file moves the test process into while the run arms the first stop ({@link BunRunSteps.changesFolderWhileArming}), created so its real path can be read. */
+  const folderWhileArming =
+    steps.changesFolderWhileArming === undefined
+      ? undefined
+      : resolve(directory, steps.changesFolderWhileArming)
+  if (folderWhileArming !== undefined)
+    await mkdir(folderWhileArming, { recursive: true })
+  /** The folder the test process runs in from the hold on: {@link folderAtHold}, until a timer of the test file moves it while the first stop is armed. */
+  let folderNow = folderAtHold
   const testTitles = ['slug', 'joins lowercase words']
   const source = { ...STOP, column: steps.declaredColumn ?? STOP.column }
   // Where the test pauses for each declared stop: the debugger binds and pauses at column 3 of the stop's line.
@@ -328,6 +339,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   let heldPausesLeft = (steps.heldPauses ?? 1) - 1
   /** Each folder the run's reads of the test process's working folder were answered with, in order. */
   const folderReads: string[] = []
+  /** Each folder a release of the run found the test process in instead of the one it named, so it released nothing, in order. */
+  const refusedReleases: string[] = []
   /** A held read of Bun's report ({@link BunRunSteps.holdsReportRead}): begun once the run asks for the report, ended once the test lets it. */
   const reportReadBegun = defer<void>()
   const reportReadMayEnd = defer<void>()
@@ -792,7 +805,7 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     if (!calls.includes('hold-reached')) calls.push('hold-reached')
     return true
   }
-  /** Answers one `Runtime.evaluate` over the CDP connection: the read of the cited test's window as the test bootstrap keeps it, and the read of the working folder with {@link folderAtHold}; for the hold, a pause the learner makes while the file loads begins at the run's first read of the hold and may hold that read's answer back. */
+  /** Answers one `Runtime.evaluate` over the CDP connection: the read of the cited test's window as the test bootstrap keeps it, the release of the hold, which compares the folder it names with {@link folderNow} first, and the read of the working folder with {@link folderNow}; for the hold, a pause the learner makes while the file loads begins at the run's first read of the hold and may hold that read's answer back. */
   const answerEvaluate = async (expression: string): Promise<unknown> => {
     // The run's read of the cited test's window, at a pause.
     if (expression.includes('.testWindow')) {
@@ -814,16 +827,29 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       windowReads.push(value)
       return { result: { type: 'object', value } }
     }
+    // The run's release of the hold, evaluated as the test bootstrap's expression is: one that names a folder releases nothing while the test process runs in another, and answers that folder.
+    if (expression.includes('.release(')) {
+      const namedFolder = /workingFolder !== ("(?:[^"\\]|\\.)*")/.exec(
+        expression,
+      )?.[1]
+      if (
+        namedFolder !== undefined &&
+        String(JSON.parse(namedFolder)) !== folderNow
+      ) {
+        refusedReleases.push(folderNow)
+        return { result: { type: 'string', value: folderNow } }
+      }
+      return { result: { type: 'boolean', value: evaluateInTest(expression) } }
+    }
     // The run's read of the test process's working folder, once it reached the hold.
     if (expression.includes('process.cwd()')) {
-      folderReads.push(folderAtHold)
-      return { result: { type: 'string', value: folderAtHold } }
+      folderReads.push(folderNow)
+      return { result: { type: 'string', value: folderNow } }
     }
-    const isRelease = expression.includes('.release(')
     // A test process whose reads of the hold get no answer while it runs.
-    if (steps.holdReadsUnanswered && !isRelease) return new Promise(() => {})
+    if (steps.holdReadsUnanswered) return new Promise(() => {})
     const value = evaluateInTest(expression)
-    if (steps.learnerPausesWhileLoading && loadPause === 'none' && !isRelease) {
+    if (steps.learnerPausesWhileLoading && loadPause === 'none') {
       pauseWhileLoading()
       // A paused test answers this read only once the learner continued.
       if (steps.learnerPausesWhileLoading.holdsBackRead)
@@ -965,6 +991,9 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         typeIntoCitedSource(steps.typedWhileArming)
       if (armIndex === 0 && steps.learnerPausesWhileArming !== undefined)
         pauseWhileArming(steps.learnerPausesWhileArming.continuesAfterMs)
+      // A timer of the test file moves the test process to another folder while the first stop is armed, when a step says so.
+      if (armIndex === 0 && folderWhileArming !== undefined)
+        folderNow = folderWhileArming
       // The debugger verifies the breakpoint once the loaded script is mapped, unless it never does.
       if (
         steps.bindsAfterMs === undefined ||
@@ -1306,6 +1335,7 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
     learnerContinueAwaitingAnswer,
     debuggerWithdrawsBinding,
     folderReads,
+    refusedReleases,
     /** Settles once a held read of Bun's report began ({@link BunRunSteps.holdsReportRead}). */
     reportReadBegun: reportReadBegun.promise,
     /** Lets a held read of Bun's report end. */
@@ -4308,6 +4338,31 @@ test('a Bun test whose process changed its working folder after the debugger bou
     join(harness.directory, 'packages', 'app', 'test', 'fixtures'),
   ])
   assert.equal(harness.calls.includes('arm'), false)
+  assert.equal(harness.calls.includes('release'), false)
+  assert.equal(harness.calls.includes('close'), true)
+})
+
+// Value: protects=extension/src/ownedNodeTestRun.ts:828:release-folder-check (crf#07): a Bun test whose process a timer of its loaded file moves to another folder after the hold's read of the folder, while the first stop is armed, is refused at the release with the folder sentence naming that folder, and its tests are never released, since the release compares the folder in the evaluation that releases them; fails_when=the release frees the tests without reading the folder again, so the test runs in another folder than the run's manifest names, with other relative paths; why_new=the folder tests move the process before the binding's read or before the hold's read, none after the hold's read and before the release; seam=none; no_claim=what a real Bun's process.cwd() answers once process.chdir() ran (the real-Bun release test in launchNodeTestBun shows it)
+test('a Bun test whose process a timer moves to another folder while its first stop is armed is refused at the release, naming that folder, and its tests are never released', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    changesFolderWhileArming: 'packages/app/test/fixtures',
+  })
+
+  // Act
+  const failure = await within(rejectionOf(harness.run.prepare()), 5_000)
+
+  // Assert
+  assert.equal(
+    messageOf(failure),
+    "The Bun test's process changed its working folder while the test file loaded (process.chdir() in the test file, in a module it imports or in a bunfig.toml preload): it runs in packages/app/test/fixtures instead of its working folder packages/app, so Codebook cannot confirm that the debugger belongs to this run and did not run the test. Cite a test that keeps its working folder while its file loads, and start it with a new key.",
+  )
+  assert.deepEqual(harness.folderReads, [harness.workingFolder])
+  assert.deepEqual(harness.refusedReleases, [
+    join(harness.directory, 'packages', 'app', 'test', 'fixtures'),
+  ])
+  assert.equal(harness.calls.includes('arm'), true)
   assert.equal(harness.calls.includes('release'), false)
   assert.equal(harness.calls.includes('close'), true)
 })

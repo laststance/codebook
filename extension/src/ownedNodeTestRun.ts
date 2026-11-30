@@ -82,6 +82,7 @@ import {
 import { prepareNodeTestLaunch } from './utils/prepareNodeTestLaunch'
 import type { PreparedNodeTestLaunch } from './utils/prepareNodeTestLaunch'
 import { readBunTestEntries } from './utils/readBunTestEntries'
+import { realOrSame } from './utils/realOrSame'
 import { releaseVitestListings } from './utils/releaseVitestListings'
 import { repositoryPosixPath } from './utils/repositoryPosixPath'
 import type { CauseRoots } from './utils/sanitizeCause'
@@ -684,7 +685,7 @@ export class OwnedNodeTestRun {
 
   /**
    * Words the refusal of a Bun test whose process, as its binding read it, runs in another folder than the working folder it was started in ({@link bunTestFolderChangedText}): a folder of the repository by its repository path, any other only as outside the repository, since its path can name the learner's home.
-   * Called by {@link attachOwned} when the binding of a Bun test reads such a folder, and by {@link assertBunTestFolderAtHold} when the folder read once the test reached the hold is another.
+   * Called by {@link attachOwned} when the binding of a Bun test reads such a folder, by {@link assertBunTestFolderAtHold} when the folder read once the test reached the hold is another, and by {@link prepareFirstBunStop} when the release found the process in another folder than that read, and released nothing.
    * @param launch - The sealed `bun test` command: the repository's real root and the working folder.
    * @param seenFolder - The real folder the test process runs in.
    * @returns The error to throw.
@@ -766,19 +767,19 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Lets a Bun test run to its first declared stop once its file has loaded: waits until the test bootstrap's hold reports reached with the test process still in its working folder ({@link waitForBunHold}), arms the first stop and waits until the debugger verifies it ({@link armDeclaredStop}), waits out a pause that began meanwhile, resuming one the run's own breakpoint alone made outside the cited test and leaving any other to the learner, who is told of it once ({@link examineHoldPause}), compares the test file Bun loaded with its `testHash` once more once no pause holds the test, again after any pause that began meanwhile ({@link verifyBunTestFile}), checks once more that the debugger still verifies the stop ({@link assertNextStopArmed}) and that the cited sources open in the editor hold the cited text, releases the hold and captures the stop.
+   * Lets a Bun test run to its first declared stop once its file has loaded: waits until the test bootstrap's hold reports reached with the test process still in its working folder ({@link waitForBunHold}), arms the first stop and waits until the debugger verifies it ({@link armDeclaredStop}), waits out a pause that began meanwhile, resuming one the run's own breakpoint alone made outside the cited test and leaving any other to the learner, who is told of it once ({@link examineHoldPause}), compares the test file Bun loaded with its `testHash` once more once no pause holds the test, again after any pause that began meanwhile ({@link verifyBunTestFile}), checks once more that the debugger still verifies the stop ({@link assertNextStopArmed}) and that the cited sources open in the editor hold the cited text, releases the hold in the evaluation that compares the test process's folder with the one the hold's read confirmed, so a process a timer moved meanwhile is refused with its tests still held (crf#07), and captures the stop.
    *
    * Why it exists: Bun offers no entry pause like Vitest's `--inspect-brk`, and a stop armed before Bun loads its file can silently never pause (Cycle 0156 probe: "Breakpoint for given location already exists"). The hold runs after the file and the library code it imports loaded, before the first test, so the stop binds once, at its mapped place; the hold is released only while it is verified, and only on the test file the history names.
    * Called by {@link prepareOwned} for an `adapter: "bun-test"` run, once the debugger is bound. The arming gets its own budget once the hold is reached, however long the test file took to load, as the Bun server route's late arming does; a learner's pause before the release has none, since only the learner continues it.
    * @param launch - The sealed `bun test` command, with the run's hold token.
    * @returns The first declared stop, captured at its native pause.
-   * @throws The hold's or the release's failure, the refusal of a test process that runs in another folder once the hold is reached ({@link bunTestFolderChangedText}), the refusal of a stop bound elsewhere or not at all, also when the debugger no longer verifies it right before the release ({@link unboundBunStopText}), a changed plan's `INVALID_CONFIGURATION` {@link StudyError} before the release for a test file saved with other content or whose cited path leads elsewhere since the check right before Bun started, also one saved while a pause held the test, the session's end or the run's cancellation while a pause holds the test before the release, the failed continuation of a pause the run's own breakpoint made before the release, a `SOURCE_CHANGED` {@link StudyError} before the release while the editor holds other text for a cited source than the article cites, or the capture's failure.
+   * @throws The hold's or the release's failure, the refusal of a test process that runs in another folder once the hold is reached or at the release, which then releases nothing ({@link bunTestFolderChangedText}), the refusal of a stop bound elsewhere or not at all, also when the debugger no longer verifies it right before the release ({@link unboundBunStopText}), a changed plan's `INVALID_CONFIGURATION` {@link StudyError} before the release for a test file saved with other content or whose cited path leads elsewhere since the check right before Bun started, also one saved while a pause held the test, the session's end or the run's cancellation while a pause holds the test before the release, the failed continuation of a pause the run's own breakpoint made before the release, a `SOURCE_CHANGED` {@link StudyError} before the release while the editor holds other text for a cited source than the article cites, or the capture's failure.
    * @example await this.prepareFirstBunStop(launch) // => { index: 0, frame: { line: 3, column: 3, … }, … }
    */
   private async prepareFirstBunStop(
     launch: PreparedBunTestLaunch,
   ): Promise<NodeTestSourceStop> {
-    const loadPauses = await this.waitForBunHold(launch)
+    const { loadPauses, workingFolder } = await this.waitForBunHold(launch)
     this.record('node-test.bun-hold-reached', {
       elapsedMs: this.owned!.elapsedMs(),
     })
@@ -829,9 +830,13 @@ export class OwnedNodeTestRun {
       bunTestHoldReleaseExpression(
         launch.holdToken,
         bunTestEntriesFileOf(launch),
+        workingFolder,
       ),
       'the release of the Bun test hold',
     )
+    // A test process that a timer of the loaded file moved to another folder since the hold's read keeps its tests held: the release compared the folder before it released anything (crf#07).
+    if (typeof released === 'string')
+      throw this.bunFolderChangedRefusal(launch, await realOrSame(released))
     if (released !== true)
       throw new Error(
         'The Bun test bootstrap holds no hold of this run, so the test could not be released to its first declared stop.',
@@ -847,17 +852,17 @@ export class OwnedNodeTestRun {
    * Only time the test could run counts against the budget: the session's running clock ({@link PausedSessions.runningClockMs}) stands still from each pause (the learner's own breakpoint in code that runs while the file loads) to its resume. A paused test is asked nothing, and a read of the hold or of the folder that a pause overtakes is not waited for ({@link evaluateUnlessPaused}); only the learner continues such a pause, which the run reports once ({@link reportLoadPause}), and both are read again afterwards.
    * Called by {@link prepareFirstBunStop}.
    * @param launch - The sealed `bun test` command: the run's hold token and its working folder.
-   * @returns The pauses it reported as the learner's, which the caller's wait before the release does not report again.
+   * @returns The pauses it reported as the learner's, which the caller's wait before the release does not report again, and the folder the test process's `process.cwd()` named once the hold was reached, as the check confirmed it, which the release compares again (crf#07).
    * @throws When the test's session ends (the process exited before the hold, for instance when its file failed to load), the run is cancelled, a read of the hold or of the folder gets no answer within the active bound while the test runs, the test runs {@link NODE_TEST_ATTACH_TIMEOUT_MS} without reaching the hold, or its process runs in another folder than its working folder once it reached the hold ({@link bunTestFolderChangedText}).
-   * @example await this.waitForBunHold(launch) // => Set(0) {} once the hold reports reached and the test process still runs in packages/app
+   * @example await this.waitForBunHold(launch) // => { loadPauses: Set(0) {}, workingFolder: '/repo/packages/app' } once the hold reports reached and the test process still runs in packages/app
    */
   private async waitForBunHold(
     launch: PreparedBunTestLaunch,
-  ): Promise<Set<NativePause>> {
+  ): Promise<{ loadPauses: Set<NativePause>; workingFolder: string }> {
     const sessionId = this.bound!.session.id
     const startedMs = this.pausedSessions.runningClockMs(sessionId)
     const reportedPauses = new Set<NativePause>()
-    await waitUntil(
+    const workingFolder = await waitUntil(
       async () => {
         this.assertActive(sessionId)
         // Only time the test could run counts.
@@ -869,28 +874,27 @@ export class OwnedNodeTestRun {
         // A paused test is asked nothing: the learner continues it.
         if (this.pausedSessions.has(sessionId)) {
           await this.reportLoadPause(sessionId, reportedPauses)
-          return false
+          return undefined
         }
         const answer = await this.evaluateUnlessPaused(
           bunTestHoldReachedExpression(launch.holdToken),
           'the Bun test hold',
         )
-        if (answer?.value !== true) return false
+        if (answer?.value !== true) return undefined
         // The file has loaded: a process.chdir() it ran after the debugger bound (behind an awaited initialization) is refused now, before any stop is armed.
         const folder = await this.evaluateUnlessPaused(
           BUN_TEST_WORKING_FOLDER_EXPRESSION,
           "the Bun test's working folder",
         )
         // A read a pause overtook is asked again, with the hold, once the learner continued.
-        if (folder === undefined) return false
-        await this.assertBunTestFolderAtHold(launch, folder.value)
-        return true
+        if (folder === undefined) return undefined
+        return this.assertBunTestFolderAtHold(launch, folder.value)
       },
       'the Bun test hold',
       Number.POSITIVE_INFINITY,
       this.abort.signal,
     )
-    return reportedPauses
+    return { loadPauses: reportedPauses, workingFolder }
   }
 
   /**
@@ -900,13 +904,16 @@ export class OwnedNodeTestRun {
    * Called by {@link waitForBunHold} once the hold reports reached, before any stop is armed.
    * @param launch - The sealed `bun test` command.
    * @param answeredFolder - What the test process's `process.cwd()` evaluated to.
+   * @returns The folder as the process named it, confirmed, which the release compares with the folder the process runs in then ({@link bunTestHoldReleaseExpression}).
    * @throws The folder refusal ({@link bunTestFolderChangedText}) for another folder than the real working folder the binding confirmed; an `Error` when the process named no folder.
-   * @example await this.assertBunTestFolderAtHold(launch, '/repo/packages/app/test/fixtures') // throws "The Bun test's process changed its working folder … it runs in packages/app/test/fixtures instead of its working folder packages/app, …"
+   * @example
+   * await this.assertBunTestFolderAtHold(launch, '/repo/packages/app') // => '/repo/packages/app'
+   * await this.assertBunTestFolderAtHold(launch, '/repo/packages/app/test/fixtures') // throws "The Bun test's process changed its working folder … it runs in packages/app/test/fixtures instead of its working folder packages/app, …"
    */
   private async assertBunTestFolderAtHold(
     launch: PreparedBunTestLaunch,
     answeredFolder: unknown,
-  ): Promise<void> {
+  ): Promise<string> {
     // An evaluation that threw names no folder the run could confirm.
     if (typeof answeredFolder !== 'string')
       throw new Error(
@@ -918,6 +925,7 @@ export class OwnedNodeTestRun {
     )
     if (seenFolder !== this.bound!.identity.workspace)
       throw this.bunFolderChangedRefusal(launch, seenFolder)
+    return answeredFolder
   }
 
   /**
