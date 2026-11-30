@@ -278,6 +278,20 @@ test('the node-test help lists a full Saved Study Limit under PREREQUISITE_MISSI
   assert.doesNotMatch(configurationClause, /Saved Study Limit/)
 })
 
+// Value: protects=F2-K (Cycle 0157 /gstack-ship pass 1): the node-test help tells the agent, where it reads the final continuation, that a refusal of it after the test process ended is taken for an accepted one for a Vitest test as for a Bun test, that the run events show node-test.final-continue-refused, and that a refusal while the process still runs 2 seconds later fails the run; fails_when=the help says nothing of the refused final continuation (the agent then cannot tell why a passing test's events show a refusal) or names it for Bun alone; why_new=the run journals the accepted refusal now, and the help said nothing of it; seam=none; no_claim=that the run behaves this way (the ownedNodeTestRun and ownedNodeTestRunBun tests show it)
+test('the node-test help says a final continuation refused after the test process ended is taken for an accepted one, for Vitest and Bun, and names its event', async () => {
+  // Arrange / Act
+  const { body } = await servedNodeTestHelp()
+  const sequence: string = body.sequence.join('\n')
+
+  // Assert
+  assert.ok(
+    sequence.includes(
+      "The final continuation runs the actual test and returns its exit code and bounded output. A test that ends right after its last stop can let its process exit before the debugger answers that final continuation, a Vitest test as a Bun test: a refusal of it once the test process has ended is taken for an accepted one, the result is read from the test runner's report, and the run events show node-test.final-continue-refused; a refusal while the process still runs 2 seconds later fails the run.",
+    ),
+  )
+})
+
 // Value: protects=the owner's rule that learning content is the question's own: no development-target test title in the served help or the codebook_start input schema; fails_when=an example quotes a title of the development target; why_new=the help and the schema quoted the dashboard's invoice test titles (owner, 2026-10-21; AC8); seam=none; no_claim=JSDoc examples, which nothing serves
 test('no development-target test title appears in the node-test help or the codebook_start input schema', async () => {
   // Arrange

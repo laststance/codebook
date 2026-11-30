@@ -112,7 +112,7 @@ type NativePause = {
   reason: string
   afterClientResume: boolean
   hitBreakpointIds?: number[]
-  /** Whether the latest request to run on before it was the learner's step (any but a plain Continue, the only one Codebook sends): the adapter names the breakpoint a step lands on as its reason, so the reason does not tell. */
+  /** Whether it follows the learner's step ({@link OwnedNodeTestRun.followsLearnerStep}): the latest request to run on that the adapter accepted before it was a step (any but a plain Continue, the only one Codebook sends), or a step still waited for the adapter's answer; the adapter names the breakpoint a step lands on as its reason, so the reason does not tell. */
   afterLearnerStep: boolean
   /** A Bun run: the learner's enabled source breakpoints that can pause (none of the run's own, no logpoint) on a declared stop's line, as the editor listed them when the pause arrived, so a pause that names no hit id is not taken for the declared stop where one of them could have made it, also after the learner removed it while the stack was read. */
   learnerBreakpoints?: LearnerBreakpointPlace[]
@@ -214,8 +214,13 @@ export class OwnedNodeTestRun {
   private readonly pausedSessions = new PausedSessions()
   /** Sessions whose client sent a resume or step request after their latest `stopped` event. */
   private readonly clientResumes = new Set<string>()
-  /** Sessions whose latest resume or step request was the learner's step ({@link NativePause.afterLearnerStep}). */
+  /** Sessions whose latest resume or step request that the adapter accepted was the learner's step ({@link NativePause.afterLearnerStep}); a request the adapter refused changes nothing ({@link settleRunOnRequest}). */
   private readonly steppedSessions = new Set<string>()
+  /** Each owned session's resume and step requests that wait for the adapter's answer, by sequence number, each with whether it is the learner's step: {@link settleRunOnRequest} applies an accepted one to {@link steppedSessions}, and a pause that arrives while a step waits follows that step ({@link followsLearnerStep}). */
+  private readonly unansweredRunOnRequests = new Map<
+    string,
+    Map<number, boolean>
+  >()
   private readonly name = `codebook node test ${this.id}`
   private readonly tracker: vscode.Disposable
   private readonly termination: vscode.Disposable
@@ -233,7 +238,7 @@ export class OwnedNodeTestRun {
   private reachedStopIndex?: number
   /** The indexes of the declared stops a Bun test paused at outside the cited test ({@link stopInsideCitedTest}, and before the hold's release {@link classifyHoldPause}); {@link bunEarlyExitText} names that when the test then ends before the stop. */
   private readonly stopsPausedOutsideTest = new Set<number>()
-  /** The pause of the run's own first-stop breakpoint that held a Bun test when its hold was released ({@link prepareFirstBunStop}): it is outside the cited test whatever its window answers, and {@link captureStop} resumes it. */
+  /** The pause of the run's own first-stop breakpoint that held a Bun test when its hold was released ({@link prepareFirstBunStop}): it is outside the cited test whatever its window answers, and {@link captureStop} resumes it, which journals its `node-test.stop-outside-test` ({@link stopInsideCitedTest}). */
   private releasedAtPause?: NativePause
   /** The native pause event behind {@link acceptedStop}; a client resume or a different later pause revokes its continuation authority, while a same-frame stack refresh inherits it. */
   private acceptedPause?: NativePause
@@ -314,10 +319,7 @@ export class OwnedNodeTestRun {
             if (RESUME_COMMANDS.has(request.command)) {
               this.pausedSessions.requestResume(session.id, request.seq)
               this.clientResumes.add(session.id)
-              // Codebook only ever sends a plain Continue, so any other request to run on is the learner's.
-              if (request.command === 'continue')
-                this.steppedSessions.delete(session.id)
-              else this.steppedSessions.add(session.id)
+              this.noteRunOnRequest(session.id, request)
             }
           },
           onDidSendMessage: (message): void => {
@@ -330,6 +332,8 @@ export class OwnedNodeTestRun {
                 response.request_seq,
                 response.success === true,
               )
+              // Nor does such a request change whether the next pause follows the learner's step.
+              this.settleRunOnRequest(session.id, response)
             }
             // The adapter's later news about the owned breakpoint (a pending one it verifies) is read before the editor drops its column.
             this.forwardBreakpointNews(session, message)
@@ -356,6 +360,7 @@ export class OwnedNodeTestRun {
       this.pausedSessions.resume(session.id)
       this.clientResumes.delete(session.id)
       this.steppedSessions.delete(session.id)
+      this.unansweredRunOnRequests.delete(session.id)
       codebookStopLedger.forget(session.id)
       if (this.active.delete(session.id))
         this.record('node-test.session-terminated', { sessionId: session.id })
@@ -383,7 +388,7 @@ export class OwnedNodeTestRun {
       threadId: body.threadId!,
       reason: body.reason,
       afterClientResume: this.clientResumes.delete(session.id),
-      afterLearnerStep: this.steppedSessions.has(session.id),
+      afterLearnerStep: this.followsLearnerStep(session.id),
       hitBreakpointIds,
       ...(this.runsOnBun
         ? { learnerBreakpoints: this.learnerBreakpointsNow() }
@@ -403,6 +408,61 @@ export class OwnedNodeTestRun {
       this.journalPauseRecords()
       this.pendingPauseRecords = { pause, records: [arrival] }
     } else this.record(arrival.type, arrival.detail)
+  }
+
+  /**
+   * Notes a resume or step request the editor sent to an owned session, with whether it is the learner's step, until the adapter answers it ({@link settleRunOnRequest}): Codebook only ever sends a plain Continue, so any other request to run on is the learner's.
+   * Why it exists: only the adapter's answer tells whether a request ran the test on, so a request alone must not change whether the next pause follows the learner's step: a Continue refused while the learner's accepted step still ran, or the learner's step refused while the thread ran, made the run resume the learner's pause or hold its own (Cycle 0157 /gstack-ship pass 1).
+   * Called by the tracker of every owned session for each request to run on ({@link RESUME_COMMANDS}).
+   * @param sessionId - The session the request was sent to.
+   * @param request - The request: its sequence number, which the adapter's answer names, and its command.
+   * @example this.noteRunOnRequest('owned-bun-session', { seq: 90, command: 'next' }) // the learner's Step Over, waiting for its answer
+   */
+  private noteRunOnRequest(
+    sessionId: string,
+    request: Pick<DebugProtocol.Request, 'seq' | 'command'>,
+  ): void {
+    const unanswered =
+      this.unansweredRunOnRequests.get(sessionId) ?? new Map<number, boolean>()
+    unanswered.set(request.seq, request.command !== 'continue')
+    this.unansweredRunOnRequests.set(sessionId, unanswered)
+  }
+
+  /**
+   * Settles a resume or step request with the adapter's answer: an accepted step makes the session's later pauses follow the learner's step, an accepted Continue ends that, and a refused request changes nothing, as if it had not been sent.
+   * Called by the tracker of every owned session for each response, also one to any other request, which changes nothing.
+   * @param sessionId - The session that answered.
+   * @param response - The adapter's answer: the sequence number of the request it answers and whether it succeeded.
+   * @example this.settleRunOnRequest('owned-bun-session', { request_seq: 91, success: false }) // a Continue refused while the learner's step ran: the step still counts
+   */
+  private settleRunOnRequest(
+    sessionId: string,
+    response: Pick<DebugProtocol.Response, 'request_seq' | 'success'>,
+  ): void {
+    const unanswered = this.unansweredRunOnRequests.get(sessionId)
+    const isLearnerStep = unanswered?.get(response.request_seq)
+    // An answer to any other request changes nothing.
+    if (!unanswered || isLearnerStep === undefined) return
+    unanswered.delete(response.request_seq)
+    // A refused request left the test where it was.
+    if (!response.success) return
+    if (isLearnerStep) this.steppedSessions.add(sessionId)
+    else this.steppedSessions.delete(sessionId)
+  }
+
+  /**
+   * Tells whether a pause that a session reports now follows the learner's step ({@link NativePause.afterLearnerStep}): the latest resume or step request the adapter accepted was a step, or a step still waits for its answer, which an adapter may send after the pause the step led to (fail closed: the pause stays the learner's).
+   * Called by {@link onStopped} for each pause.
+   * @param sessionId - The session that paused.
+   * @returns `true` from the adapter's acceptance of the learner's step until it accepts a Continue, and while a step of the learner waits for its answer; `false` otherwise.
+   * @example this.followsLearnerStep('owned-bun-session') // => true after the learner's accepted Step Over, though a Continue sent while it ran was refused
+   */
+  private followsLearnerStep(sessionId: string): boolean {
+    const unanswered = this.unansweredRunOnRequests.get(sessionId)
+    return (
+      this.steppedSessions.has(sessionId) ||
+      [...(unanswered?.values() ?? [])].includes(true)
+    )
   }
 
   /**
@@ -1004,12 +1064,12 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Tells apart one pause of a Bun test once it reached the hold and before its release. A pause at the first declared stop's place ({@link checkFrameAtBoundColumn}) is outside the cited test, since the hold keeps every test waiting, and is handled as such a pause in a `beforeAll` hook is ({@link stopInsideCitedTest}): journaled as `node-test.stop-outside-test` with no test entered, kept as a stop that paused only outside the cited test for the early-exit explanation ({@link bunEarlyExitText}), and left to the learner as `node-test.learner-paused` when a breakpoint or step of the learner can have made it too ({@link isOwnedBreakpointPauseAlone}). Any other pause is the learner's, reported as `node-test.learner-paused` ({@link recordLearnerPause}).
+   * Tells apart one pause of a Bun test once it reached the hold and before its release. A pause at the first declared stop's place ({@link checkFrameAtBoundColumn}) is outside the cited test, since the hold keeps every test waiting, and is handled as such a pause in a `beforeAll` hook is ({@link stopInsideCitedTest}): kept as a stop that paused only outside the cited test for the early-exit explanation ({@link bunEarlyExitText}), and, when a breakpoint or step of the learner can have made it too ({@link isOwnedBreakpointPauseAlone}), journaled as `node-test.stop-outside-test` with no test entered and not resumed, and left to the learner as `node-test.learner-paused`. One the run's own breakpoint alone made is journaled only once Codebook continues it after the release, or finds it continued by the learner ({@link stopInsideCitedTest}): the test file's hash, the stop's binding and the editor's text are compared after this look, and a refusal there sends no Continue. Any other pause is the learner's, reported as `node-test.learner-paused` ({@link recordLearnerPause}).
    *
-   * Why it exists: the first stop is armed while the hold keeps the tests waiting, not the program, so a timer or callback the loaded file set can run the stop's line before the release; taken for the learner's, such a pause held the run for good while it waited for a Continue, also with no breakpoint of the learner at all (Cycle 0156 /gstack-ship pass 2, outside voice).
+   * Why it exists: the first stop is armed while the hold keeps the tests waiting, not the program, so a timer or callback the loaded file set can run the stop's line before the release; taken for the learner's, such a pause held the run for good while it waited for a Continue, also with no breakpoint of the learner at all (Cycle 0156 /gstack-ship pass 2, outside voice). Journaled as resumed at this look, such a pause read `resumed: true` in a run whose release a changed test file then refused, with no Continue sent, and a second record when the learner continued it first (Cycle 0157 /gstack-ship pass 1).
    * Called by {@link ownHoldPause} for each pause, until a read of its stack tells it apart.
    * @param pause - The pause.
-   * @returns `true` when the run's own breakpoint alone made it, so Codebook may release the test at it and resume it; `false` for a pause the learner continues; `undefined` when its stack could not be read (continued meanwhile, or a read the adapter failed or did not answer in time), which records nothing and the next look reads again while the pause holds the test.
+   * @returns `true` when the run's own breakpoint alone made it, so Codebook may release the test at it and resume it, which journals nothing yet; `false` for a pause the learner continues; `undefined` when its stack could not be read (continued meanwhile, or a read the adapter failed or did not answer in time), which records nothing and the next look reads again while the pause holds the test.
    * @example await this.classifyHoldPause(pause) // => true for a pause at slug.ts:3:3 that names only the run's own breakpoint
    */
   private async classifyHoldPause(
@@ -1032,32 +1092,36 @@ export class OwnedNodeTestRun {
     const isOwn = this.isOwnedBreakpointPauseAlone(pause, selected)
     // The hold keeps every test waiting, so the pause is outside the cited test and Bun has entered no test yet.
     this.stopsPausedOutsideTest.add(0)
+    // A pause the run's own breakpoint alone made is journaled once Codebook continues it, after the checks before the release ({@link stopInsideCitedTest}), which can still refuse the run.
+    if (isOwn) return true
+    // A pause a breakpoint or step of the learner made too stays theirs to continue.
     this.recordStopOutsideTest({
       index: 0,
       testsEntered: HELD_BUN_TEST_WINDOW.testsEntered,
-      resumed: isOwn,
+      resumed: false,
     })
-    // A pause a breakpoint or step of the learner made too stays theirs to continue.
-    if (!isOwn) this.recordLearnerPause(0, pause, checkedFrame.frame)
-    return isOwn
+    this.recordLearnerPause(0, pause, checkedFrame.frame)
+    return false
   }
 
   /**
-   * Reads the top frame of a pause before a Bun test's first stop, which names the pause's place, for a look at a pause that may have ended meanwhile.
-   * Called by {@link reportLoadPause} and {@link classifyHoldPause} at each look at a pause until a read names its place.
+   * Reads the top frames of a pause, which name the pause's place, for a look at a pause that may have ended meanwhile.
+   * Called by {@link reportLoadPause} and {@link classifyHoldPause} at each look at a pause before a Bun test's first stop until a read names its place, and by {@link checkedWithCallers} for the callers of a pause away from the declared source.
    * @param pause - The pause.
-   * @returns The adapter's answer, with the top frame; `undefined` when the stack could not be read: the pause was continued meanwhile, the adapter failed the read or did not answer within the active bound (the caller reads it again at its next look while it holds the test), or the run was cancelled, which ends the caller's wait at its next look.
+   * @param levels - How many frames to read from the top: the top frame alone unless a caller asks for more.
+   * @returns The adapter's answer, with those frames; `undefined` when the stack could not be read: the pause was continued meanwhile, the adapter failed the read or did not answer within the active bound (the caller reads it again at its next look while it holds the test), or the run was cancelled, which ends the caller's wait at its next look.
    * @example await this.pausedStackOf(pause) // => { stackFrames: [{ id: 1, name: 'lower', line: 2, column: 3, source: { path: '/repo/packages/app/src/lower.ts' } }] }
    */
   private async pausedStackOf(
     pause: NativePause,
+    levels = 1,
   ): Promise<DebugProtocol.StackTraceResponse['body'] | undefined> {
     try {
       return (await awaitResponse(
         this.bound!.session.customRequest('stackTrace', {
           threadId: pause.threadId,
           startFrame: 0,
-          levels: 1,
+          levels,
         }),
         'the paused stack',
         this.abort.signal,
@@ -1711,7 +1775,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Examines a pause of the owned session at its first look, the only look that captures: reads its paused frame, checks it against the declared stop at the column the debugger bound it at ({@link checkFrameAtBoundColumn}) and journals `node-test.frame-checked` (on Bun with the pause's other records, once it is told apart: {@link recordOfPause}). A pause at the stop's place is the stop unless it is a Bun pause outside the cited test ({@link stopInsideCitedTest}); any other pause is the learner's, journaled once as `node-test.learner-paused` and never resumed here.
+   * Examines a pause of the owned session at its first look, the only look that captures: reads its paused frame, checks it against the declared stop at the column the debugger bound it at ({@link checkFrameAtBoundColumn}) and journals `node-test.frame-checked` (on Bun with the pause's other records, once it is told apart: {@link recordOfPause}), whose observed frame, for a pause whose top frame lies outside the declared source, is the declared source's frame among its callers ({@link checkedWithCallers}). A pause at the stop's place is the stop unless it is a Bun pause outside the cited test ({@link stopInsideCitedTest}); any other pause is the learner's, journaled once as `node-test.learner-paused` and never resumed here.
    * Called by {@link captureStop} each time a new pause holds the test while it waits for a declared stop.
    * @param index - The declared stop being awaited.
    * @param selected - The declared stop.
@@ -1737,11 +1801,16 @@ export class OwnedNodeTestRun {
       'the paused stack',
       this.abort.signal,
     )) as DebugProtocol.StackTraceResponse['body']
-    const checkedFrame = this.checkFrameAtBoundColumn(
+    const atTop = this.checkFrameAtBoundColumn(
       trace.stackFrames,
       selected,
       pause,
     )
+    // A pause whose top frame lies outside the declared source (the learner's) reads its callers too, for its record alone.
+    const checkedFrame =
+      atTop.observedFrame === undefined
+        ? await this.checkedWithCallers(selected, pause, atTop)
+        : atTop
     // Kept with the pause's arrival while its records wait until it is told apart.
     this.recordOfPause(pause, 'node-test.frame-checked', {
       index,
@@ -1775,12 +1844,34 @@ export class OwnedNodeTestRun {
   }
 
   /**
+   * Checks the callers of a pause whose top frame lies outside the declared source against the declared stop, for that pause's `node-test.frame-checked` record: its frames up to {@link NODE_REPLAY_DEBUG_MAX_FRAMES} name the declared source's frame that called the paused code, which the look at the top frame alone cannot.
+   * Why it exists: the look at a pause reads only its top frame, which is all a pause at the declared stop's place needs (40 resumed pauses of a hook then took 2.8 s instead of 20.9 s), but a learner's pause in a function the declared source calls then journaled `sameSource: false` and no observed line (Cycle 0157 /gstack-ship pass 1); the extra read costs only a pause that holds the test until the learner continues it.
+   * Called by {@link examinePause} for a pause whose top frame lies outside the declared source.
+   * @param selected - The declared stop.
+   * @param pause - The pause.
+   * @param atTop - The check of the pause's top frame alone.
+   * @returns The check of the pause's frames, whose observed frame is the first one in the declared source; `atTop` when they could not be read, or when the pause no longer held the test once they were read (they may then be a later pause's).
+   * @example await this.checkedWithCallers(selected, pause, atTop) // => { status: 'unrelated', observedFrame: { name: 'slugify', line: 3, column: 17, … } } for the learner's pause in lower(), which slugify calls
+   */
+  private async checkedWithCallers(
+    selected: PreparedOwnedTestLaunch['stops'][number],
+    pause: NativePause,
+    atTop: ReturnType<typeof selectCheckedNodeFrame>,
+  ): Promise<ReturnType<typeof selectCheckedNodeFrame>> {
+    const stack = await this.pausedStackOf(pause, NODE_REPLAY_DEBUG_MAX_FRAMES)
+    // A failed read, or one answered once the learner continued the pause, keeps the top frame's check.
+    return stack && this.isCurrentPause(pause)
+      ? this.checkFrameAtBoundColumn(stack.stackFrames, selected, pause)
+      : atTop
+  }
+
+  /**
    * Decides whether a pause at the declared stop's place is the cited test's observation, for {@link captureStop}: every Vitest pause there is; a Bun pause is only inside the cited test's window, which the test bootstrap keeps from Bun's `beforeEach` to its `afterEach` and reads as closed in the work of a timer that the running test did not set ({@link bunTestWindowExpression}).
    *
    * Why it exists: on Bun a `beforeAll` or `afterAll` hook of the test file, or of a describe, can run the declared line while Bun's report still shows that the cited test passed; captured there, the hook's values would be replayed as the test's (Cycle 0156 /gstack-ship pass 1, outside voice). So would those of a timer that the test file set while it loaded and that fires while the test runs (Cycle 0157, crf#08).
    * A Bun pause outside the window is not captured and is journaled as `node-test.stop-outside-test`: Codebook resumes it when its own breakpoint alone can have made it ({@link isOwnedBreakpointPauseAlone}), and leaves one that a breakpoint or step of the learner made too to the learner, as `node-test.learner-paused`; {@link bunEarlyExitText} names it when the test then ends before the stop. A window that cannot be read ({@link readBunTestWindow}) keeps the pause as the stop, but the run then attributes its stops to no test for good ({@link refusedUnconfirmedWindow}, /gstack-ship pass 2): Bun's report shows which test ran, never where a pause came from. A window read after Bun entered a second test withdraws them until Bun's report is read ({@link refusedAfterSecondTest}), whether the pause is inside the window or not. Either withdrawal is journaled for the history as soon as it stands ({@link withdrawAtPause}), also when no stop is captured after it (/gstack-ship pass 3).
    * Codebook resumes only a pause that is still current right before its Continue ({@link isCurrentPause}): the learner can continue it while its stack and window are read, and reach a pause of their own on its thread, which a Continue with that thread would resume. A pause that is no longer current is left as it is (`resumed: false`), and the next look examines the pause that replaced it, or this one again once the adapter refused a resume or step of it that waited for its answer ({@link lookAgainWhileResumeAwaited}). Its window's answer may then describe that later pause (the learner continued a hook's pause and the test reached this stop inside the cited test while the window was read), so for a pause that is no longer current once its window was read the answer neither makes it the stop nor changes the run's attribution, a read that ran out of time included; only a window read closed while Bun had entered at most one test still journals it as outside the cited test, not resumed.
-   * The pause a Bun test was released at ({@link releasedAtPause}) is outside the cited test whatever its window answers, since it began while the hold kept every test waiting.
+   * The pause a Bun test was released at ({@link releasedAtPause}) is outside the cited test whatever its window answers, since it began while the hold kept every test waiting; its `node-test.stop-outside-test` is journaled here, once, when Codebook continues it (or finds it continued by the learner), not when the hold's wait told it apart ({@link classifyHoldPause}).
    * Called by {@link captureStop} at the first look at each pause whose frame matched the stop, the only look that captures, so a pause it refuses is never captured later.
    * @param index - The declared stop being awaited.
    * @param candidate - The pause at the stop's place, with its matched frame.
@@ -1996,7 +2087,7 @@ export class OwnedNodeTestRun {
   /**
    * Journals a Bun pause outside the cited test as `node-test.stop-outside-test`, once for each record it makes: the stop, the tests Bun had entered and whether Codebook resumed the pause.
    * Why it exists: a hook that runs the declared line in a loop pauses there again and again with the same record, and a record of each pause would spend the run's events (the service keeps a run's first 10,000) and push the learner's later events out of what the agent reads (Cycle 0156 /gstack-ship pass 2, red team).
-   * Called by {@link stopInsideCitedTest} for each Bun pause outside the cited test, and by {@link classifyHoldPause} for a pause at the first stop's place before the hold's release.
+   * Called by {@link stopInsideCitedTest} for each Bun pause outside the cited test (the pause the test was released at included), and by {@link classifyHoldPause} for a pause at the first stop's place before the hold's release that a breakpoint or step of the learner made too.
    * @param outsidePause - The record: the stop's index, the tests Bun had entered and whether Codebook resumed the pause.
    * @returns `true` when it journaled the record now; `false` for a repeat of a record journaled already, whose pause the caller lets keep no records of its own when Codebook resumes it ({@link forgetPauseRecords}).
    * @example
@@ -2186,13 +2277,13 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Sends the final Continue. A Continue the adapter refused although the test process ended is taken for an accepted one: a test that ends right after its last stop can let Bun exit before its debugger answers the resume, and js-debug then refuses the Continue ("Unable to resume", about 7 of 100 runs of a short test on Bun 1.4.5), although the test ran to its end and Bun wrote its report (Cycle 0157, review round).
+   * Sends the final Continue. A Continue the adapter refused although the test process ended is taken for an accepted one, for a Vitest run as for a Bun run, and journaled as `node-test.final-continue-refused` with the adapter's words: a test that ends right after its last stop can let its process exit before the debugger answers the resume, and js-debug then refuses the Continue ("Unable to resume", about 7 of 100 runs of a short test on Bun 1.4.5), although the test ran to its end and wrote its report (Cycle 0157, review round; the event: /gstack-ship pass 1).
    * Called by {@link completeOwned}. A release waits for this continuation before it removes the report, so an unanswered Continue must not outlive the run's cancellation.
    * @param session - The bound session, paused at the accepted stop.
    * @param owned - The test process.
    * @param threadId - The thread the accepted stop paused.
    * @throws The refusal, or the end of the wait for its answer, while the test process still runs {@link NODE_TEST_EXIT_GRACE_MS} later; the run's cancellation.
-   * @example await this.resumeToEnd(bound.session, owned, stop.threadId) // resolves once the adapter accepted the Continue, or refused it because the process ended
+   * @example await this.resumeToEnd(bound.session, owned, stop.threadId) // resolves once the adapter accepted the Continue, or refused it because the process ended (journaled with reason 'Unable to resume')
    */
   private async resumeToEnd(
     session: vscode.DebugSession,
@@ -2212,6 +2303,11 @@ export class OwnedNodeTestRun {
         !(await owned.waitForExit(NODE_TEST_EXIT_GRACE_MS))
       )
         throw error
+      // The run's events keep the refusal it took for an accepted Continue.
+      this.record('node-test.final-continue-refused', {
+        reason: thrownMessage(error),
+        elapsedMs: owned.elapsedMs(),
+      })
     }
   }
 

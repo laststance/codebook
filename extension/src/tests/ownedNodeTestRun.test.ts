@@ -64,6 +64,7 @@ const LEARNER_BREAKPOINT_ID = 12
  * @param options.stopFailures - How many first stops of a debug session the editor rejects, each with "the debug adapter did not answer the terminate request (stop <n>)", as when the adapter does not answer; the later ones resolve.
  * @param options.testProgram - The text of a program the run's real launcher starts in place of Vitest (`node <program> run theme.test.ts --inspect-brk=<port>` in the checkout), so the run's output is the program's own; without it the launcher is a stand-in that starts nothing.
  * @param options.privateRoots - The private roots the run is given, as the service gives its own; without them the run hides the checkout and the home folder.
+ * @param options.finalContinueRefusedAfterExit - The test process exits before the adapter answers Codebook's final continuation, which the adapter then refuses ("Unable to resume"), as js-debug answers once the process it resumes is gone.
  *
  * @example
  * ```ts
@@ -111,10 +112,12 @@ async function nodeRunHarness({
   childStartDelayMs = 0,
   testProgram,
   privateRoots,
+  finalContinueRefusedAfterExit = false,
 }: {
   declaredStops?: number
   testProgram?: string
   privateRoots?: CauseRoots
+  finalContinueRefusedAfterExit?: boolean
   /** How long after js-debug's root session the target child session starts; the root is announced first, as in the real tree. */
   childStartDelayMs?: number
   observedLine?: number
@@ -433,6 +436,11 @@ async function nodeRunHarness({
         // Each continuation before a declared stop reaches the line again; the final one lets the test finish.
         if (++continued <= declaredStops)
           queueMicrotask(() => stopped('breakpoint', [OWNED_BREAKPOINT_ID]))
+        // The test process exits before the adapter answers the final one, which the adapter then refuses, when a test says so.
+        else if (finalContinueRefusedAfterExit) {
+          testExited = true
+          throw new Error('Unable to resume')
+        }
         return {}
       }
       if (command === 'stackTrace')
@@ -1564,6 +1572,44 @@ test("a finished run is checked against the cited test in Vitest's report before
         ['theme', 'loads the dark theme'],
       ],
     ])
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
+// Value: protects=F2-K (Cycle 0157 /gstack-ship pass 1, native adversarial Low): a Vitest test whose process exits before the adapter answers Codebook's final Continue, which the adapter then refuses, is recorded with its result as a Bun test is, and the run's events keep that refusal as node-test.final-continue-refused with the adapter's words; fails_when=the run swallows the refusal for a Vitest run without any record (the README then describes the behavior only for Bun), or fails a test that ran to its end; why_new=the run takes a refused final Continue for an accepted one for every runner since Cycle 0157's review round, and only the Bun harness refused one; seam=none; no_claim=how often a real Vitest worker exits before js-debug answers its Continue
+test('a Vitest test whose final Continue the adapter refuses because the process already ended is recorded with its result, and its events show the refusal', async () => {
+  // Arrange
+  const harness = await nodeRunHarness({ finalContinueRefusedAfterExit: true })
+  try {
+    await harness.run.prepare()
+
+    // Act
+    const result = await harness.run.complete()
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal },
+      { exitCode: 0, signal: null },
+    )
+    assert.equal(harness.verified.length, 1)
+    // Event details are created inside the loaded module's context, so compare their JSON form.
+    assert.deepEqual(
+      JSON.parse(
+        JSON.stringify(
+          harness.events.filter(
+            (event) => event.type === 'node-test.final-continue-refused',
+          ),
+        ),
+      ),
+      [
+        {
+          type: 'node-test.final-continue-refused',
+          detail: { reason: 'Unable to resume', elapsedMs: 10 },
+        },
+      ],
+    )
   } finally {
     await harness.run.stop()
     await harness.cleanup()
