@@ -12,6 +12,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { bindOwnedNodeTestDebugSession } from '../utils/bindOwnedNodeTestDebugSession'
 import { causeRootsFor } from '../utils/causeRootsFor'
+import { isProcessGone } from '../utils/isProcessGone'
 import { isProcessGroupGone } from '../utils/isProcessGroupGone'
 import {
   launchNodeTest,
@@ -1225,4 +1226,35 @@ test('a stop after a process outlived the exit cleanup’s SIGKILL sends that gr
   } finally {
     killMock.mock.restore()
   }
+})
+
+// Value: protects=a stop that lands after an owned test exited, while the cleanup at that exit still ends a helper the test left in its process group, cancels the result at once, as a stop before the exit does, so the stopped run reports no result, and the release still ends that helper; fails_when=the result waits for the output drain and the group's cleanup without the run's cancellation, so a stop after the exit is ignored and the stopped run gets the test's exit code and output once the cleanup ended; why_new=Cycle 0156 /gstack-ship final-range CodeRabbit pass (crf#41): every result test let the exit cleanup end, and none stopped the run after the exit; seam=none; no_claim=how the run and the chat word a stopped final continuation (ownedNodeTestRun and service tests), a stop in the same instant the cleanup ends
+test('a stop after an owned test exited, while the exit cleanup still ends its helper, cancels the result at once and the release still ends the helper', async (t) => {
+  // Arrange
+  const owned = await launchStandInTest(t, RUNNER_WITH_SIGTERM_IGNORING_HELPER)
+  const stop = new AbortController()
+  const resulting = owned.result(stop.signal).then(
+    () => ({ outcome: 'a result', helperRunning: undefined }),
+    (error: Error) => ({
+      outcome: error.message,
+      helperRunning: !isProcessGroupGone(owned.processGroup!),
+    }),
+  )
+  await waitUntil(
+    () => isProcessGone(owned.pid!),
+    'the test process to exit while its helper runs',
+    PROMPT_EXIT_BUDGET_MS,
+  )
+
+  // Act
+  stop.abort()
+  const stopped = await resulting
+  await owned.close()
+
+  // Assert
+  assert.deepEqual(stopped, {
+    outcome: 'Cancelled owned Node test result',
+    helperRunning: true,
+  })
+  assert.equal(isProcessGroupGone(owned.processGroup!), true)
 })

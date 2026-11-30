@@ -350,9 +350,10 @@ export async function launchNodeTest(
     /**
      * Waits for the launched test command's actual exit, then seals its output result once the output drained ({@link drainExitedTestOutput}) and what is left of its process group ended ({@link endExitedTestGroup}); the final continuation's result, which the run reads its test report after.
      * The exit is the process's `exit` event, not its `close`: a helper the test started that still holds the output pipes holds neither the exit nor the result. Whatever the test left in its process group is ended before the result comes, whether or not it holds those pipes, and a result never comes while the cleanup at the exit could not confirm that the group ended.
+     * The run's cancellation ends the wait at any point, also after the exit while the output drains and that cleanup runs; the drain and the cleanup go on for the release (`close`).
      * @param signal - The run's cancellation.
      * @returns The exit code or signal and the bounded, redacted output tail.
-     * @throws When the run is cancelled, the run deadline passes before the exit, the output capture failed, or a process the test started outlived the exit cleanup's SIGTERM and SIGKILL (the error names the process group).
+     * @throws `Cancelled owned Node test result` when the run is cancelled, before or after the exit; a timeout when the run deadline passes before the exit, or again before the exited test's output drained; the output capture's failure; or, when a process the test started outlived the exit cleanup's SIGTERM and SIGKILL, an error naming the process group.
      * @example const result = await testRun.result(signal) // => { exitCode: 0, signal: null, output: ' 1 pass\n' }
      */
     async result(signal: AbortSignal): Promise<{
@@ -367,9 +368,15 @@ export async function launchNodeTest(
         signal,
         REPOSITORY_RUN_TIMEOUT_MS,
       )
-      await drainExitedTestOutput(child, exit, capture, group?.endedAtExit)
-      // Also when both pipes closed at the exit: a server the test left in its group with its output ignored still holds its port.
-      const groupEnded = await group?.endedAtExit
+      // The group's cleanup is awaited also when both pipes closed at the exit: a server the test left in its group with its output ignored still holds its port. A cancellation during the drain or that cleanup rejects as one before the exit does; both go on for the release, which still ends what the test left.
+      const groupEnded = await awaitResponse(
+        drainExitedTestOutput(child, exit, capture, group?.endedAtExit).then(
+          () => group?.endedAtExit,
+        ),
+        'owned Node test result',
+        signal,
+        REPOSITORY_RUN_TIMEOUT_MS,
+      )
       const captureFailure = failure()
       if (captureFailure) throw captureFailure
       // A process the test started may still hold a port or change test state: the run reports it instead of a result.
