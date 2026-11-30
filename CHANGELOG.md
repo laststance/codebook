@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.2.152.0] - 2026-11-30 (development candidate)
+
+Cycle 0156 ([Issue #392](https://github.com/laststance/codebook/issues/392)), a feature cycle. **A library test that runs on Bun's test runner now runs live: the chat declares `adapter: "bun-test"`, and Codebook pauses the test in the native debugger, reads the declared values, continues to Bun's own result and saves a Test replay (MCP API 1.47, bundled skill 1.0.106).**
+
+### Added
+
+- A `node-test` configuration can declare `adapter: "bun-test"` (MCP API 1.47). Codebook runs the cited test with `bun test` in its working folder, the nearest folder at or above the test that holds a `package.json`, and holds the test until the first declared stop is armed. The test then pauses at each declared stop in the native debugger. Its result comes from Bun's JUnit report, which must show exactly the cited test, once, in the cited file. A `bun-test` start needs Bun 1.4.4 or later and no external Node.
+- When Bun wrote no test report and the working folder holds a `bunfig.toml`, the refusal adds that a junit path under `[test.reporter]` makes Bun write its report to that path instead, which Codebook does not read.
+- A pause at a declared stop counts only while the cited test runs. Codebook resumes a pause that its own breakpoint alone made in a `beforeAll` or `afterAll` hook, and the run's events show `node-test.stop-outside-test` with the stop's `index`, `testsEntered` and `resumed`. A pause that your own breakpoint or step made too stays yours.
+- When Bun's report shows that the cited test failed while Bun exited with code 0, the result reads `Test failed · exit code 0`, and the run's `node-test.result` event holds `reportStatus` `failed` beside `exitCode` `0`.
+- `codebook_status` reports `bunTest` (`ready`, `missing`, `version`) for `node-test`, and the profile lists both runners in `adapters`.
+- The Test replay of a `bun-test` run names its runner first (`Bun test · <file> › <titles>`). It is saved with history header version 3, which an older Codebook skips and keeps on disk.
+- The bundled skill (1.0.106) declares `bun-test` for a test whose file imports `bun:test` or whose package's own test script runs `bun test`, and says when a test runs on neither runner instead of answering it from source.
+
+### Changed
+
+- A `vitest-node` start refuses a test file with an import declaration of `bun:test`, even beside `vitest`, with `INVALID_CONFIGURATION`. A `bun-test` start refuses a test file that requires `vitest`, which Bun's test runner cannot load, and accepts an import of `vitest`, which Bun's test runner runs as `bun:test`. A test file that loads the other runner only by calls is refused under neither adapter when it also loads its declared runner, because the check cannot see whether a condition skips those calls.
+- When Bun's report refutes the cited test (for example, a title pattern that also matched another test), the run's stops are attributed to no test. The history seals partial with the report's sentence, `nodeTest.captureMissing` lists `stop-attribution`, and saving an explanation that cites such a stop is refused.
+- The same withdrawal comes earlier from a pause at a declared stop after Bun has started a second test. It holds for good from a pause whose test window Codebook could not read, and when the cited test ran again through its `retry` or `repeats` option after a stop. While the stops are attributed to no test, the run's `finalOutcome` reads `partial`, never `demonstrated`, even when the test passed.
+- A `bun-test` start is refused in a native Windows window, before Codebook looks for Bun (`PREREQUISITE_MISSING`). The working folder, its `bunfig.toml` and the test file are compared once more right before Bun starts, and a change is refused as a changed plan (`INVALID_CONFIGURATION`).
+- The test output that the chat reads and that the test replay keeps leaves out the inspector's own lines (`Debugger listening on ws://…` with the live debugger's loopback address, its help line, `Debugger attached.`), also one that follows text left on its line without a line feed, for a Vitest test and a Bun test alike. A Bun test's output also reads `[masked]` where it shows the private token Codebook hands Bun's test bootstrap for the run. A test's result comes once what is left of its process group has ended, also a server the test left running in the background with its output ignored.
+
 ## [0.2.151.0] - 2026-11-29 (development candidate)
 
 Cycle 0155 ([Issue #388](https://github.com/laststance/codebook/issues/388)), a bug-fix cycle. **A server run explains a stop as its request's only when the stop ran in that request's own async context, and a Chrome extension run no longer loses its service worker at the start.**
