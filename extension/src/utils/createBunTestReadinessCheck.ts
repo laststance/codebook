@@ -255,11 +255,8 @@ export function createBunTestReadinessCheck(
     }
     return check
   }
-  return async (searchPath, home) => {
-    // A system that cannot run a Bun test is named at once, and no Bun is asked there.
-    if (platformGaps.length > 0)
-      return { ready: false, missing: [...platformGaps] }
-    const question = JSON.stringify([searchPath ?? '', home])
+  /** Gives the check a call of this question waits for: the running one, or a new one that takes its place once its shared time is over (or when none runs). Called by every readiness call below. */
+  const checkFor = (question: string, home: string): RunningCheck => {
     const current = running?.question === question ? running : undefined
     let check = current
     // One check at a time: a call made while one runs for the same question waits for it, its file read and its lookup included, until that check has read a Bun's file past its shared time; a new check then takes its place, so a read that never returns holds off the next probe for one reuse time at most.
@@ -271,6 +268,13 @@ export function createBunTestReadinessCheck(
       if (current !== undefined) current.replacedBy = check
       running = check
     }
+    return check
+  }
+  return async (searchPath, home) => {
+    // A system that cannot run a Bun test is named at once, and no Bun is asked there.
+    if (platformGaps.length > 0)
+      return { ready: false, missing: [...platformGaps] }
+    const check = checkFor(JSON.stringify([searchPath ?? '', home]), home)
     // One wait bounds the whole call, so a slow file read and a slow probe never add up.
     const readiness = await waitWithin(check.readiness, {
       timeoutMs: waitMs,
