@@ -1651,7 +1651,7 @@ export class OwnedNodeTestRun {
     )) as DebugProtocol.StackTraceResponse['body']
     assertCurrent()
     const debuggerSnapshot = await captureReplayDebugSnapshot({
-      stack: withoutBunTestBootstrapFrames(trace),
+      stack: withoutBunTestBootstrapFrames(trace, this.plan.runner),
       verifiedSource: {
         name: selected.source.path,
         text: sourceBytes.toString('utf8'),
