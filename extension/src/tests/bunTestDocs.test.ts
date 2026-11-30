@@ -83,7 +83,7 @@ test('the README says a Bun pause at a declared stop counts only while the cited
   assert.deepEqual(missing, [])
 })
 
-// Value: protects=p1/outside-voice#3 in the README: a run saved or stopped at a pause read after Bun started a second test has its stops attributed to no test before Bun's report, with the run's own sentence, until the report confirms the cited test, while a pause of the first test Bun entered keeps them citable; fails_when=the README still says every run saved before its report keeps its stops citable (a learner then claims a second test's stop as the cited test's), or drops the retry and repeats case the report tells apart; why_new=the run now withdraws the stops' attribution at such a pause; seam=none; why_new=Cycle 0156 /gstack-ship pass 3 (p3/adversarial-native#1): a confirming report ends that withdrawal only when every stop paused in the test's last attempt, so the sentence names that and points to Limits; seam=none; no_claim=that the run and the seal behave this way (ownedNodeTestRunBun and nodeTestBunReportRefusal tests)
+// Value: protects=p1/outside-voice#3 in the README: a run saved or stopped at a pause read after Bun started a second test has its stops attributed to no test before Bun's report, with the run's own sentence, until the report confirms the cited test, while a pause of the first test Bun entered keeps them citable; fails_when=the README still says every run saved before its report keeps its stops citable (a learner then claims a second test's stop as the cited test's), or drops the retry and repeats case the report tells apart; why_new=the run now withdraws the stops' attribution at such a pause; seam=none; why_new=Cycle 0156 /gstack-ship pass 3 (p3/adversarial-native#1): a confirming report ends that withdrawal only when every stop paused in the test's last attempt, so the sentence names that and points to Limits; seam=none; why_new=Cycle 0156 /gstack-ship final-range pass (crf#21): the confirming report ends the withdrawal only when Codebook could also read how many times Bun ran the cited test, so the sentence names that; seam=none; no_claim=that the run and the seal behave this way (ownedNodeTestRunBun and nodeTestBunReportRefusal tests)
 test('the README says a pause after Bun started a second test withdraws the stops’ attribution before Bun’s report', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -92,7 +92,7 @@ test('the README says a pause after Bun started a second test withdraws the stop
   const missing = [
     'and, before the report, from a pause at a declared stop after Bun has started a second test, caught at run time once that test starts',
     'or the cited test ran again through its `retry` or `repeats` option, so a run saved or stopped at such a pause has its stops attributed to no test too',
-    "`Bun had entered <N> tests of <testFile> when declared stop <K> paused (…)`, until Bun's report, once read, confirms the cited test and every stop paused in its last attempt (see Limits).",
+    "`Bun had entered <N> tests of <testFile> when declared stop <K> paused (…)`, until Bun's report, once read, confirms the cited test, Codebook could read how many times Bun ran it and every stop paused in its last attempt (see Limits).",
     'Otherwise only a report that was read and refused does this: a run saved or stopped at a pause of the first test Bun entered',
   ].filter((phrase) => !section.includes(phrase))
   // Assert
