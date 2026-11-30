@@ -1405,13 +1405,14 @@ test(
   },
 )
 
-// Value: protects=the call stack of a pause in the cited test's own body on a real bun test: the test sets a timer, waits for its own timer, for another timer's work and for a timer that other work set, and calls the library after each, and no frame of Codebook's bootstrap shows below any of those pauses; fails_when=a replaced timer function, the test's own callback or the calls down to another timer's callback run in tail position, whose dropped frame Bun's debugger then shows below the test's later, unrelated calls; no_claim=a pause inside a timer's callback, which the bootstrap runs, so its frame shows there and is left out of the replay (withoutBunTestBootstrapFrames.test.ts).
+// Value: protects=the call stack of a pause in the cited test's own body on a real bun test: the test registers an onTestFinished callback, sets a timer, waits for its own timer, for another timer's work and for a timer that other work set, and calls the library after each, and no frame of Codebook's bootstrap shows below any of those pauses; fails_when=the onTestFinished registration, a replaced timer function, the test's own callback or the calls down to another timer's callback run in tail position, whose dropped frame Bun's debugger then shows below the test's later, unrelated calls; why_changed=F1-T (/gstack-ship pass 1, red team): the bootstrap's onTestFinished registration ran in tail position, so its frame showed below the test's next pause; seam=none; no_claim=a pause inside a timer's callback, which the bootstrap runs, so its frame shows there and is left out of the replay (withoutBunTestBootstrapFrames.test.ts).
 test(
   'a pause in the cited test’s own body after timers ran shows no frame of the test bootstrap',
   { timeout: BUN_CASE_TIMEOUT_MS },
   async (t) => {
     // Arrange
     const testText = [
+      "import { onTestFinished } from 'bun:test'",
       ...FIXTURE_HEAD,
       'let chainedWorkRan: () => void = () => undefined',
       'const chainedWorkDone = new Promise<void>((resolve) => {',
@@ -1425,6 +1426,8 @@ test(
       '}, 5)',
       '',
       "test('cited', async () => {",
+      '  onTestFinished(() => undefined)',
+      "  touch('after onTestFinished')",
       '  setTimeout(() => undefined, 5)',
       "  touch('after the timer was set')",
       '  await new Promise<void>((resolve) => {',
@@ -1455,6 +1458,7 @@ test(
         bootstrapFrames,
       })),
       [
+        { origin: 'after onTestFinished', bootstrapFrames: 0 },
         { origin: 'after the timer was set', bootstrapFrames: 0 },
         { origin: 'after its own timer', bootstrapFrames: 0 },
         { origin: 'after another timer', bootstrapFrames: 0 },
@@ -1464,5 +1468,247 @@ test(
         },
       ],
     )
+  },
+)
+
+// Value: protects=F1-A (/gstack-ship pass 1) on a real bun test: a poller that the test file starts while it loads, inside its own AsyncLocalStorage context, reads that context in every poll while the cited test runs and after it, so the file's afterAll check passes as it does without Codebook; fails_when=the marks run a callback that another timer's work set, once no test runs, in the context the bootstrap loaded in (AsyncLocalStorage.snapshot), which empties every store of the test process, so the polls after the test read null and the learner's passing file fails only under Codebook; why_new=no real-Bun case read a learner's store; seam=none; no_claim=a store that the test sets itself inside another timer's work.
+test(
+  'a load-time poller keeps the learner’s AsyncLocalStorage value while the cited test runs and after it',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const testText = [
+      "import { afterAll } from 'bun:test'",
+      "import { AsyncLocalStorage } from 'node:async_hooks'",
+      ...FIXTURE_HEAD,
+      'const tenant = new AsyncLocalStorage<string>()',
+      'const seen: unknown[] = []',
+      'let pollerStopped: () => void = () => undefined',
+      'const pollerDone = new Promise<void>((resolve) => {',
+      '  pollerStopped = resolve',
+      '})',
+      "tenant.run('acme', () => {",
+      '  const poll = (): void => {',
+      '    if (citedTestRuns()) seen.push(tenant.getStore() ?? null)',
+      '    if (seen.length === 2) outsideWorkRan()',
+      '    if (seen.length < 6) setTimeout(poll, 5)',
+      '    else pollerStopped()',
+      '  }',
+      '  setTimeout(poll, 5)',
+      '})',
+      'afterAll(async () => {',
+      '  await pollerDone',
+      "  expect(seen).toEqual(['acme', 'acme', 'acme', 'acme', 'acme', 'acme'])",
+      '})',
+      '',
+      "test('cited', async () => {",
+      "  Reflect.set(globalThis, 'citedTestRuns', true)",
+      '  await outsideWorkDone',
+      "  expect(touch('cited test')).toBe(10)",
+      '})',
+      '',
+    ].join('\n')
+
+    // Act
+    const { result, pauses, failures } = await pausesOfCitedTest(t, testText)
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal, failures },
+      { exitCode: 0, signal: null, failures: [] },
+      result.output,
+    )
+    assert.deepEqual(originsAndWindows(pauses), [
+      { origin: 'cited test', window: INSIDE_CITED_TEST },
+    ])
+  },
+)
+
+// Value: protects=F1-B (/gstack-ship pass 1) on a real bun test: a load-time timer resolves what the cited test awaits and then runs the event loop (expect(promise).resolves), so Bun runs the test's continuation inside that timer's callback; its pause, and the pause of a timer the continuation sets there, read no window instead of outside the test, so the run captures the stop (attributed to no test) instead of resuming the test's own work as another timer's; fails_when=the marks read the callback's mark there, so the run resumes the test's stop as outside the cited test and can end saying the test never reached it; why_new=no case ran the test's own continuation inside another timer's event loop; seam=none; no_claim=that such a pause is the test's (the marks cannot tell), and the run's withdrawal sentence (ownedNodeTestRunBun.test.ts).
+test(
+  'the cited test’s continuation that another timer’s callback runs inside its event loop reads no window, and so does a timer it sets there',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const testText = [
+      ...FIXTURE_HEAD,
+      'const poll = setInterval(() => {',
+      '  if (!citedTestRuns()) return',
+      '  clearInterval(poll)',
+      '  outsideWorkRan()',
+      '  expect(Bun.sleep(35)).resolves.toBeUndefined()',
+      '}, 5)',
+      '',
+      "test('cited', async () => {",
+      "  Reflect.set(globalThis, 'citedTestRuns', true)",
+      '  await outsideWorkDone',
+      "  touch('continuation inside the timer')",
+      '  await new Promise<void>((resolve) => {',
+      '    setTimeout(() => {',
+      "      touch('timer set there')",
+      '      resolve()',
+      '    }, 60)',
+      '  })',
+      '})',
+      '',
+    ].join('\n')
+
+    // Act
+    const { result, pauses, failures } = await pausesOfCitedTest(t, testText)
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal, failures },
+      { exitCode: 0, signal: null, failures: [] },
+      result.output,
+    )
+    assert.deepEqual(originsAndWindows(pauses), [
+      { origin: 'continuation inside the timer', window: null },
+      { origin: 'timer set there', window: null },
+    ])
+  },
+)
+
+// Value: protects=the cited test's own timer that fires inside another timer's event loop runs outside the marks' context altogether when it registers an onTestFinished callback, so the test ends, and its pause reads inside the test; fails_when=the marks clear only their value there (AsyncLocalStorage exit), which leaves an async context in which Bun 1.4.5 takes the callback for one with a done parameter that is never called, so the learner's passing test fails only under Codebook (F1-A's fix as first proposed, /gstack-ship pass 1); why_new=the marks now run such a callback in the learner's own context; seam=none; no_claim=an onTestFinished callback that the learner registers inside their own AsyncLocalStorage context, which Bun never ends without Codebook either.
+test(
+  'an onTestFinished callback that the cited test’s own timer registers inside another timer’s event loop lets the test end',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const testText = [
+      "import { onTestFinished, setDefaultTimeout } from 'bun:test'",
+      ...FIXTURE_HEAD,
+      '// A callback Bun waits for would otherwise hold the case for Codebook’s whole --timeout.',
+      'setDefaultTimeout(5_000)',
+      'const poll = setInterval(() => {',
+      '  if (!citedTestRuns()) return',
+      '  clearInterval(poll)',
+      '  expect(Bun.sleep(40)).resolves.toBeUndefined()',
+      '  outsideWorkRan()',
+      '}, 5)',
+      '',
+      "test('cited', async () => {",
+      '  setTimeout(() => {',
+      '    onTestFinished(() => undefined)',
+      "    touch('own timer')",
+      '  }, 15)',
+      "  Reflect.set(globalThis, 'citedTestRuns', true)",
+      '  await outsideWorkDone',
+      '})',
+      '',
+    ].join('\n')
+
+    // Act
+    const { result, pauses, failures } = await pausesOfCitedTest(t, testText)
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal, failures },
+      { exitCode: 0, signal: null, failures: [] },
+      result.output,
+    )
+    assert.deepEqual(originsAndWindows(pauses), [
+      { origin: 'own timer', window: INSIDE_CITED_TEST },
+    ])
+  },
+)
+
+// Value: protects=F1-E (/gstack-ship pass 1, outside voice) on a real bun test: a bunfig.toml test preload that imports bun:test with an import declaration hands the test file Bun's own onTestFinished, so the bootstrap stops the marks once the test file loaded and keeps no window: the cited test that registers an onTestFinished callback in another timer's work ends, and its pause reads no window, from which the run withdraws its stops' attribution; fails_when=the marks stay on, so that callback is registered in their async context, Bun waits for a done call that never comes, and the learner's passing test fails only under Codebook; why_new=the bootstrap compares the test file's import of bun:test with its replacements; seam=none; no_claim=a preload that reads bun:test with require, which keeps the window (bunTestBootstrap.test.ts), and the withdrawal's sentence (ownedNodeTestRunBun.test.ts).
+test(
+  'a bunfig.toml preload that imports bun:test leaves no window, and the cited test that registers an onTestFinished callback in another timer’s work ends',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const testText = [
+      "import { EventEmitter } from 'node:events'",
+      "import { onTestFinished, setDefaultTimeout } from 'bun:test'",
+      ...FIXTURE_HEAD,
+      '// A callback Bun waits for would otherwise hold the case for Codebook’s whole --timeout.',
+      'setDefaultTimeout(5_000)',
+      'const bus = new EventEmitter()',
+      'beforeAll(() => {',
+      '  const poll = setInterval(() => {',
+      '    if (!citedTestRuns()) return',
+      '    clearInterval(poll)',
+      "    bus.emit('tick')",
+      '    outsideWorkRan()',
+      '  }, 5)',
+      '})',
+      '',
+      "test('cited', async () => {",
+      "  bus.once('tick', () => onTestFinished(() => undefined))",
+      "  Reflect.set(globalThis, 'citedTestRuns', true)",
+      '  await outsideWorkDone',
+      "  expect(touch('cited test')).toBe(10)",
+      '})',
+      '',
+    ].join('\n')
+
+    // Act
+    const { result, pauses, failures } = await pausesOfCitedTest(t, testText, {
+      bunfigPreload: "import { expect } from 'bun:test'\nvoid expect\n",
+    })
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal, failures },
+      { exitCode: 0, signal: null, failures: [] },
+      result.output,
+    )
+    assert.deepEqual(originsAndWindows(pauses), [
+      { origin: 'cited test', window: null },
+    ])
+  },
+)
+
+// Value: protects=F1-E (/gstack-ship pass 1, structured review) on a real bun test: a bunfig.toml test preload that made bun:test's onTestFinished a property nobody can replace leaves the bootstrap without the marks and without a window: the cited test that registers an onTestFinished callback in another timer's work ends, and its pause reads no window; fails_when=the bootstrap ignores the refused replacement and keeps marking, so that callback is registered in the marks' async context and the learner's passing test fails only under Codebook; why_new=the bootstrap checks each replacement of bun:test's functions; seam=none; no_claim=the withdrawal's sentence (ownedNodeTestRunBun.test.ts).
+test(
+  'a bunfig.toml preload that made onTestFinished irreplaceable leaves no window, and the cited test that registers an onTestFinished callback in another timer’s work ends',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const testText = [
+      "import { EventEmitter } from 'node:events'",
+      "import { onTestFinished, setDefaultTimeout } from 'bun:test'",
+      ...FIXTURE_HEAD,
+      '// A callback Bun waits for would otherwise hold the case for Codebook’s whole --timeout.',
+      'setDefaultTimeout(5_000)',
+      'const bus = new EventEmitter()',
+      'beforeAll(() => {',
+      '  const poll = setInterval(() => {',
+      '    if (!citedTestRuns()) return',
+      '    clearInterval(poll)',
+      "    bus.emit('tick')",
+      '    outsideWorkRan()',
+      '  }, 5)',
+      '})',
+      '',
+      "test('cited', async () => {",
+      "  bus.once('tick', () => onTestFinished(() => undefined))",
+      "  Reflect.set(globalThis, 'citedTestRuns', true)",
+      '  await outsideWorkDone',
+      "  expect(touch('cited test')).toBe(10)",
+      '})',
+      '',
+    ].join('\n')
+
+    // Act
+    const { result, pauses, failures } = await pausesOfCitedTest(t, testText, {
+      bunfigPreload: [
+        "const bunTest = require('bun:test')",
+        "Object.defineProperty(bunTest, 'onTestFinished', { value: bunTest.onTestFinished, writable: false })",
+        '',
+      ].join('\n'),
+    })
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal, failures },
+      { exitCode: 0, signal: null, failures: [] },
+      result.output,
+    )
+    assert.deepEqual(originsAndWindows(pauses), [
+      { origin: 'cited test', window: null },
+    ])
   },
 )

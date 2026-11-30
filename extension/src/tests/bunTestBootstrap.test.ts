@@ -92,13 +92,13 @@ const PRELOADED_ORDER_TEST_TEXT = [
 ].join('\n')
 
 /**
- * The text of a learner's `bunfig.toml` test preload that prints the cited test's window as the test bootstrap keeps it, in its own global `beforeEach` and `afterEach`, and installs that printer for the test file.
+ * The text of a learner's `bunfig.toml` test preload that prints the cited test's window as the test bootstrap keeps it, in its own global `beforeEach` and `afterEach`, and installs that printer for the test file. It reads `bun:test` with `require`: a preload that imports it with an import declaration hands the test file Bun's own functions, and the bootstrap then keeps no window.
  * @param holdName - The global the run's hold lives under ({@link bunTestHoldGlobalName}).
  * @returns The preload's text.
  */
 function windowPrintingPreloadText(holdName: string): string {
   return [
-    "import { afterEach, beforeEach } from 'bun:test'",
+    "const { afterEach, beforeEach } = require('bun:test')",
     '',
     `const holdName = ${JSON.stringify(holdName)}`,
     'function printWindow(place: string): void {',
@@ -111,7 +111,7 @@ function windowPrintingPreloadText(holdName: string): string {
   ].join('\n')
 }
 
-/** The fixture test file: one test that passes, whose `afterEach` hook then fails; an `afterAll` hook of the file prints the cited test's window as the test bootstrap keeps it. */
+/** The fixture test file: one test that passes, whose `afterEach` hook then fails; an `afterAll` hook of the file prints the cited test's window as the run reads it at a pause there. */
 const FAILING_AFTER_EACH_TEST_TEXT = [
   "import { afterAll, afterEach, expect, test } from 'bun:test'",
   '',
@@ -120,7 +120,7 @@ const FAILING_AFTER_EACH_TEST_TEXT = [
   ')',
   'const printWindow = (place: string): void => {',
   "  const hold = Reflect.get(globalThis, holdName ?? '')",
-  '  console.log(`window at ${place}: ${JSON.stringify(hold?.testWindow ?? null)}`)',
+  '  console.log(`window at ${place}: ${JSON.stringify(hold?.testWindow?.read() ?? null)}`)',
   '}',
   'afterEach(() => {',
   "  throw new Error('the hook fails')",
@@ -448,9 +448,9 @@ test(
   },
 )
 
-// Value: protects=a window that a failing afterEach hook left open is never vouched for on a real bun test (OCR delegate 1, finding 6): Bun skips the preload's afterEach after the file's own threw, so the file's afterAll runs in an open window and a pause there reads as the test's; the bootstrap then writes no count, from which the run attributes no stop of it to the test; fails_when=the count is written although the window never closed, so an afterAll hook's pause becomes the test's stop; no_claim=a run saved at that pause, before Bun's report is read (owner decision O10 of Cycle 0156), and the run's sentence (ownedNodeTestRunBun.test.ts).
+// Value: protects=a window that a failing afterEach hook left open is never vouched for on a real bun test (OCR delegate 1, finding 6; F1-C of /gstack-ship pass 1): Bun skips the preload's afterEach, and the test's onTestFinished callbacks, after the file's own afterEach threw, so the guard that the bootstrap registered before the file's afterAll closes the window: the window that a pause in that afterAll reads, and that a Save at such a pause keeps, is outside the cited test, and the bootstrap writes no count, from which the run attributes no stop to the test once the tests ended; fails_when=the file's afterAll still reads inside the cited test (a run saved at a pause there, before Bun's report is read, keeps the hook's values citable as the test's), or the count is written although the window stayed open past the test; why_changed=F1-C: the window read inside the cited test in that afterAll; seam=none; no_claim=the run's Save at such a pause and its sentence (ownedNodeTestRunBun.test.ts).
 test(
-  'a bun:test test whose afterEach hook fails leaves no attempt count in the file the release named',
+  'a bun:test test whose afterEach hook fails reads outside the cited test in the file’s afterAll and leaves no attempt count in the file the release named',
   { timeout: BUN_CASE_TIMEOUT_MS },
   async (t) => {
     // Arrange
@@ -539,13 +539,13 @@ test(
     )
     assert.match(
       result.output,
-      /window at file afterAll: \{"insideTest":true,"testsEntered":1\}/,
+      /window at file afterAll: \{"insideTest":false,"testsEntered":1\}/,
     )
     assert.equal(written, 'no count written')
   },
 )
 
-// Value: protects=p3/red-team#2's rule as a real `bun test` runs it: a working folder's bunfig.toml test preload loads before the test bootstrap, so its own global beforeEach runs before the bootstrap opens the cited test's window and its afterEach inside it, while the test file's beforeEach, the test body and the file's afterEach run inside, which the help, the README and the early-exit sentence state; fails_when=Bun runs the hooks in another order, so the places those texts name as outside the cited test are no longer the outside places; why_new=no test ran the bootstrap beside a bunfig.toml test preload (a guard of Bun's order, green on the reviewed head, not a red test: the texts' tests are the red ones); seam=none; no_claim=a declared stop in such a hook (the run's harness tests resume a pause outside the window), and Bun releases other than 1.4.5
+// Value: protects=p3/red-team#2's rule as a real `bun test` runs it: a working folder's bunfig.toml test preload loads before the test bootstrap, so its own global beforeEach runs before the bootstrap opens the cited test's window and its afterEach inside it, while the test file's beforeEach, the test body and the file's afterEach run inside, which the help, the README and the early-exit sentence state; fails_when=Bun runs the hooks in another order, so the places those texts name as outside the cited test are no longer the outside places; why_new=no test ran the bootstrap beside a bunfig.toml test preload (a guard of Bun's order, green on the reviewed head, not a red test: the texts' tests are the red ones); why_changed=F1-E (/gstack-ship pass 1): the preload reads bun:test with require, since one that imports it with an import declaration hands the test file Bun's own functions, and the bootstrap then keeps no window (bunTestOutsideWork.test.ts); seam=none; no_claim=a declared stop in such a hook (the run's harness tests resume a pause outside the window), and Bun releases other than 1.4.5
 test(
   'a bunfig.toml test preload’s beforeEach runs before the cited test’s window opens and its afterEach inside it',
   { timeout: BUN_CASE_TIMEOUT_MS },
