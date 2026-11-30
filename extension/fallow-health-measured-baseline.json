@@ -109,10 +109,7 @@
       }
     },
     "src/ownedNodeTestRun.ts": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
+      "crap_moderate": {
         "count": 1
       }
     },
@@ -518,33 +515,32 @@
     "src/resources.ts:complexity",
     "src/utils/assertStudyCheckpoint.ts:high impact",
     "src/utils/projectConfiguredStudy.ts:complexity",
-    "src/studyWorkspace.ts:complexity",
     "src/recordingStore.ts:complexity",
     "src/utils/decodeConfiguredStudy.ts:high impact",
     "src/learningLibrary.ts:hidden coupling",
-    "skills/codebook/render-wiki.mjs:high impact",
+    "src/studyWorkspace.ts:complexity",
     "src/recordingSchemas.ts:dead code",
-    "src/ownedNodeTestRun.ts:complexity",
-    "src/playbackController.ts:complexity",
+    "skills/codebook/render-wiki.mjs:high impact",
     "src/utils/projectRecording.ts:high impact",
+    "src/playbackController.ts:complexity",
+    "src/server.ts:complexity",
     "src/utils/configuredDomExpression.ts:complexity",
     "src/configuredBrowserRun.ts:complexity",
-    "src/extension.ts:complexity",
-    "src/server.ts:complexity",
     "src/runtimeSupport/utils/installWebviewFocus.ts:high impact",
-    "src/repositoryReader.ts:complexity",
-    "src/utils/readRecordingResource.ts:complexity",
+    "src/extension.ts:complexity",
     "src/ownedRepositoryBreakpoint.ts:complexity",
+    "src/utils/readRecordingResource.ts:complexity",
+    "src/repositoryReader.ts:complexity",
     "skills/codebook/publish-wiki.mjs:high impact",
-    "src/cursorSkillDeployment.ts:complexity",
     "skills/codebook/render-wiki-diagrams.mjs:complexity",
-    "src/runtimeSupport/hostBrowser.ts:complexity",
+    "src/cursorSkillDeployment.ts:complexity",
     "src/utils/validateRepositoryBook.ts:complexity",
+    "src/runtimeSupport/hostBrowser.ts:complexity",
     "src/studyWorkspace/presentationState.ts:complexity",
     "src/studyWorkspace/presentationGuards.ts:complexity",
     "src/ui/repositoryHtml.ts:complexity",
-    "src/replayDebugger.ts:hidden coupling",
     "src/replayDebugAdapter.ts:complexity",
+    "src/replayDebugger.ts:hidden coupling",
     "src/studyWorkspace/replayOpening.ts:complexity"
   ],
   "file_lines_categories": true
