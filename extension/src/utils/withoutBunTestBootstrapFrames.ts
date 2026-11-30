@@ -7,8 +7,11 @@ import { BUN_TEST_BOOTSTRAP } from '../bunTestBootstrapPath'
 
 import type { NodeTestRunPlan } from './planNodeTestExecution'
 
-/** The prefix js-debug names the runtime's own files with. */
-const RUNTIME_SOURCE_PREFIX = '<node_internals>/'
+/** The path js-debug names the runtime's `node:async_hooks` module by, in which the bootstrap runs a marked callback's async context; Bun 1.4.5 announces the module to the debugger because the bootstrap loads it after the debugger attached. */
+const ASYNC_CONTEXT_SOURCE = '<node_internals>/async_hooks'
+
+/** The names js-debug gives the async context's `AsyncLocalStorage.prototype.run` (js-debug 1.140.1 on Bun 1.4.5): with the class of the store it runs on in the paused part of a stack, bare in an async part. */
+const ASYNC_CONTEXT_FRAME_NAME = /^(?:AsyncLocalStorage\.)?run$/
 
 /** The spellings of each test bootstrap whose real path was resolved, by the path the launch preloads it with ({@link bootstrapSpellingsOf}). */
 const spellingsByBootstrap = new Map<string, ReadonlySet<string>>()
@@ -25,25 +28,60 @@ function isLabel(frame: DebugProtocol.StackFrame | undefined): boolean {
 }
 
 /**
- * Tells whether a frame of a paused stack runs one of the runtime's own files.
- * Called by {@link withoutBunTestBootstrapFrames}.
- * @param frame - The frame.
+ * Tells whether a frame of a paused stack runs `AsyncLocalStorage.prototype.run` of the runtime's `node:async_hooks`, as the async context of a marked callback does; the learner's own stores run the same function.
+ * Called by {@link isWrappingFrame}, which tells the bootstrap's context from the learner's by where the frame stands.
+ * @param frame - A frame, or nothing above the stack's top.
  * @returns `true` for such a frame.
- * @example isRuntimeFrame({ id: 5, name: 'run', line: 145, column: 1, source: { path: '<node_internals>/async_hooks' } }) // => true
+ * @example isAsyncContextFrame({ id: 5, name: 'AsyncLocalStorage.run', line: 144, column: 29, source: { path: '<node_internals>/async_hooks' } }) // => true
  */
-function isRuntimeFrame(frame: DebugProtocol.StackFrame): boolean {
-  return Boolean(frame.source?.path?.startsWith(RUNTIME_SOURCE_PREFIX))
+function isAsyncContextFrame(
+  frame: DebugProtocol.StackFrame | undefined,
+): boolean {
+  return (
+    frame?.source?.path === ASYNC_CONTEXT_SOURCE &&
+    ASYNC_CONTEXT_FRAME_NAME.test(frame.name)
+  )
 }
 
 /**
  * Tells whether a frame of a paused stack runs the engine's native code: it names no source.
- * Called by {@link withoutBunTestBootstrapFrames}.
+ * Called by {@link isWrappingFrame}.
  * @param frame - The frame.
  * @returns `true` for such a frame, and `false` for a label.
  * @example isNativeFrame({ id: 5, name: 'setTimeout', line: 1, column: 1 }) // => true
  */
 function isNativeFrame(frame: DebugProtocol.StackFrame): boolean {
   return !frame.source?.path && !isLabel(frame)
+}
+
+/**
+ * Tells whether a frame of a paused Bun stack is one that only the test bootstrap's wrapping makes, judged by the two frames above it (its callees), as the debugger answered them.
+ *
+ * Those frames are the bootstrap's own; the nameless native frame of a replaced timer function's proxy, right below the bootstrap's frame that the proxy calls; and the async context a marked callback runs in: the runtime's `AsyncLocalStorage.prototype.run` right below the bootstrap's frame it runs, and the nameless native frame of the bound function that calls it, right below that one (an async part shows no bound function's frame). Every other frame stays, a frame of the runtime's files that the learner's callback runs included, also right above a frame of the bootstrap's: an emitter's `emit`, the learner's own `AsyncLocalStorage.run`, the function `AsyncResource.bind` made (js-debug 1.140.1 on Bun 1.4.5, Cycle 0157 /gstack-ship pass 2).
+ * Called by {@link withoutBunTestBootstrapFrames} for each frame of a Bun stack.
+ * @param frame - The frame judged.
+ * @param above - The frame right above it, which it called; nothing at the stack's top.
+ * @param twoAbove - The frame above that one; nothing near the stack's top.
+ * @param isBootstrapFrame - Tells whether a frame runs in the test bootstrap.
+ * @returns `true` for a frame that only the bootstrap's wrapping makes.
+ * @example isWrappingFrame(boundRunFrame, asyncContextRunFrame, runCallbackFrame, isBootstrapFrame) // => true
+ */
+function isWrappingFrame(
+  frame: DebugProtocol.StackFrame,
+  above: DebugProtocol.StackFrame | undefined,
+  twoAbove: DebugProtocol.StackFrame | undefined,
+  isBootstrapFrame: (frame: DebugProtocol.StackFrame | undefined) => boolean,
+): boolean {
+  if (isBootstrapFrame(frame)) return true
+  // Right below a frame of the bootstrap's: the proxy that called its timer function, or the async context that runs its callback.
+  if (isBootstrapFrame(above))
+    return isNativeFrame(frame) || isAsyncContextFrame(frame)
+  // The bound function that calls that async context.
+  return (
+    isNativeFrame(frame) &&
+    isAsyncContextFrame(above) &&
+    isBootstrapFrame(twoAbove)
+  )
 }
 
 /**
@@ -87,22 +125,30 @@ function bootstrapSpellingsOf(bootstrap: string): ReadonlySet<string> {
 
 /**
  * Tells whether the filter leaves out every frame of the async part that a label begins: the frames after the label, up to the next label or the stack's end.
- * A part that held no frame keeps its label: a stack cut at the levels the run asks for can end in a label whose frames were not fetched.
+ * A part that held no frame keeps its label: a stack cut at the levels the run asks for can end in a label whose frames were not fetched. So does the last part of such a cut stack, whose frames go on past those fetched: the frames after the label that the filter leaves out are then only the start of its part.
  * Called by {@link withoutBunTestBootstrapFrames} for each label of a Bun stack.
  * @param frames - The stack's frames, as the debugger answered them.
  * @param isFrameLeftOut - Whether the filter leaves out each of those frames.
  * @param labelIndex - Where the label stands among them.
- * @returns `true` when the part held frames and the filter leaves out every one of them; `false` otherwise.
- * @example isEmptiedPart([slugify, asyncLabel, runTimerCallback], [false, false, true], 1) // => true
+ * @param isCut - Whether the debugger has more frames than it answered (a `totalFrames` above the frames' count).
+ * @returns `true` when the part held frames, the debugger answered it whole, and the filter leaves out every one of them; `false` otherwise.
+ * @example
+ * ```ts
+ * isEmptiedPart([slugify, asyncLabel, runTimerCallback], [false, false, true], 1, false) // => true
+ * isEmptiedPart([slugify, asyncLabel, runTimerCallback], [false, false, true], 1, true) // => false
+ * ```
  */
 function isEmptiedPart(
   frames: readonly DebugProtocol.StackFrame[],
   isFrameLeftOut: readonly boolean[],
   labelIndex: number,
+  isCut: boolean,
 ): boolean {
   const nextLabelIndex = frames.findIndex(
     (frame, index) => index > labelIndex && isLabel(frame),
   )
+  // The last part of a cut stack goes on past the frames fetched: the frames after its label are not all of it.
+  if (nextLabelIndex === -1 && isCut) return false
   const part = isFrameLeftOut.slice(
     labelIndex + 1,
     nextLabelIndex === -1 ? frames.length : nextLabelIndex,
@@ -113,9 +159,10 @@ function isEmptiedPart(
 /**
  * Leaves the frames of Codebook's test bootstrap out of a paused Bun test's stack, with the frames of the engine's and the runtime's that only its wrapping makes, and the label of an async part that held only such frames.
  *
- * Why it exists: the bootstrap runs the timer callbacks of the test process ({@link markOtherTimersWork}), so a stop that the test reaches through its own timer has the bootstrap's frames between the test's. The editor greys them out as skipped ({@link bunTestAttachOptions}); a replay's Call Stack shows every recorded frame alike, so they are not recorded. Bun shows the proxy of a replaced timer function as a nameless frame right below the bootstrap's, and the async context a callback runs in as a frame of `node:async_hooks` beside it. A frame's path is compared with the bootstrap's spellings as written ({@link bootstrapSpellingsOf}), so the filter reads no file per frame. A stop of another runner (Vitest) has none of these frames: its stack is returned as the debugger answered it, without a look at the file system.
+ * Why it exists: the bootstrap runs the timer callbacks of the test process ({@link markOtherTimersWork}), so a stop that the test reaches through its own timer has the bootstrap's frames between the test's. The editor greys them out as skipped ({@link bunTestAttachOptions}); a replay's Call Stack shows every recorded frame alike, so they are not recorded. Bun shows the proxy of a replaced timer function as a nameless frame right below the bootstrap's, and the async context a marked callback runs in as the runtime's `AsyncLocalStorage.prototype.run` right below the bootstrap's frame it runs, with the nameless frame of its bound function below it ({@link isWrappingFrame}); a frame of the runtime's files that the learner's callback runs stays. A frame's path is compared with the bootstrap's spellings as written ({@link bootstrapSpellingsOf}), so the filter reads no file per frame. A stop of another runner (Vitest) has none of these frames: its stack is returned as the debugger answered it, without a look at the file system.
+ * The stack is the one the run asks for from its top frame; when the debugger has more frames than it answered (`totalFrames` above their count), the label of its last async part stays, whose frames go on past those answered ({@link isEmptiedPart}).
  * Called by {@link OwnedNodeTestRun} when it captures a stop's frames for the replay.
- * @param stack - The paused thread's stack, as the debugger answered it.
+ * @param stack - The paused thread's stack from its top frame, as the debugger answered it.
  * @param runner - The runner of the run's plan ({@link NodeTestRunPlan}); only a `bun-test` run preloads the bootstrap.
  * @param bootstrap - The test bootstrap the launch preloads ({@link BUN_TEST_BOOTSTRAP}).
  * @returns
@@ -141,23 +188,22 @@ export function withoutBunTestBootstrapFrames(
   ): boolean =>
     Boolean(frame?.source?.path) &&
     bootstrapSpellings.has(comparablePath(frame?.source?.path ?? ''))
-  // Each frame is judged beside its neighbours as the debugger answered them.
-  const isFrameLeftOut = stack.stackFrames.map((frame, index, frames) => {
-    const isBelowBootstrap = isBootstrapFrame(frames[index - 1])
-    const isBesideBootstrap =
-      isBelowBootstrap || isBootstrapFrame(frames[index + 1])
-    return (
-      isBootstrapFrame(frame) ||
-      // The proxy of a replaced timer function.
-      (isNativeFrame(frame) && isBelowBootstrap) ||
-      // The async context a callback runs in.
-      (isRuntimeFrame(frame) && isBesideBootstrap)
-    )
-  })
+  // Each frame is judged by the frames above it as the debugger answered them.
+  const isFrameLeftOut = stack.stackFrames.map((frame, index, frames) =>
+    isWrappingFrame(
+      frame,
+      frames[index - 1],
+      frames[index - 2],
+      isBootstrapFrame,
+    ),
+  )
+  const isCut =
+    stack.totalFrames !== undefined &&
+    stack.totalFrames > stack.stackFrames.length
   const stackFrames = stack.stackFrames.filter((frame, index, frames) =>
     // A label names where an async part of the stack begins; one whose part held only frames left out goes with them.
     isLabel(frame)
-      ? !isEmptiedPart(frames, isFrameLeftOut, index)
+      ? !isEmptiedPart(frames, isFrameLeftOut, index, isCut)
       : !isFrameLeftOut[index],
   )
   const leftOutCount = stack.stackFrames.length - stackFrames.length

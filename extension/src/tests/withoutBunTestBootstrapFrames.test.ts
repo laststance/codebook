@@ -104,7 +104,7 @@ test('the engine’s frame right below a frame of the test bootstrap is left out
   assert.equal(recorded.totalFrames, 6)
 })
 
-// Value: protects=the replay's Call Stack of a stop that the test reaches after another timer's callback settled the promise it waits for: the async context that callback runs in shows as a frame of the runtime's own files below the bootstrap's, and is left out with it, and an async part whose frames are all left out loses its label; fails_when=Codebook's wrapping leaves a run frame of node_internals/async_hooks, or two labels in a row, in the replay; no_claim=which frames Bun shows (the headless debugger runs of Cycle 0157).
+// Value: protects=the replay's Call Stack of a stop whose async parts pass through a callback that the bootstrap ran in its async context: that context shows, in an async part, as the runtime's run of node_internals/async_hooks right below the bootstrap's runCallback, and is left out with the bootstrap's frames, and an async part whose frames are all left out loses its label; fails_when=Codebook's wrapping leaves a run frame of node_internals/async_hooks, or two labels in a row, in the replay; why_changed=Cycle 0157 /gstack-ship pass 2 (C2): the async part is the one js-debug 1.140.1 answered on Bun 1.4.5 for the current bootstrap, whose context frame stands right below its runCallback (an async part shows no bound function's frame), in place of a frame of the learner's above it, which the filter now keeps; seam=none; no_claim=a stack of another Bun or js-debug.
 test('the async context’s frame and an emptied async part’s label are left out of a paused Bun stack with the bootstrap’s', () => {
   // Arrange
   const labelOf = (id: number): DebugProtocol.StackFrame => ({
@@ -117,13 +117,17 @@ test('the async context’s frame and an emptied async part’s label are left o
       labelOf(2),
       frameOf(3, 'runTimerCallback', BOOTSTRAP),
       labelOf(4),
-      frameOf(5, '<anonymous>', '/repo/test/slug.test.ts'),
-      // Bun drops the frame of the bootstrap's tail call, so the context's frame stands above the next one.
-      frameOf(6, 'run', '<node_internals>/async_hooks'),
-      frameOf(7, 'runFlagged', BOOTSTRAP),
-      frameOf(8, 'run', '<node_internals>/async_hooks'),
-      labelOf(9),
-      frameOf(10, 'setInterval'),
+      frameOf(5, 'setTimeout'),
+      frameOf(6, '<anonymous>', BOOTSTRAP),
+      frameOf(7, '<anonymous>'),
+      frameOf(8, 'pollTheQueue', '/repo/test/slug.test.ts'),
+      frameOf(9, 'runCallback', BOOTSTRAP),
+      frameOf(10, 'run', '<node_internals>/async_hooks'),
+      frameOf(11, 'runAs', BOOTSTRAP),
+      frameOf(12, 'runMarked', BOOTSTRAP),
+      frameOf(13, 'runTimerCallback', BOOTSTRAP),
+      labelOf(14),
+      frameOf(15, 'setInterval'),
     ],
   }
 
@@ -133,7 +137,14 @@ test('the async context’s frame and an emptied async part’s label are left o
   // Assert
   assert.deepEqual(
     recorded.stackFrames.map(({ id, name }) => `${id} ${name}`),
-    ['1 slugify', '4 async', '5 <anonymous>', '9 async', '10 setInterval'],
+    [
+      '1 slugify',
+      '4 async',
+      '5 setTimeout',
+      '8 pollTheQueue',
+      '14 async',
+      '15 setInterval',
+    ],
   )
 })
 
@@ -380,4 +391,182 @@ test('the label that ends a paused Bun stack cut before its async part’s frame
     [1, 3, 4],
   )
   assert.equal(recorded.totalFrames, 39)
+})
+
+// Value: protects=the replay of a Bun stop whose stack the debugger answered cut right after a frame of the test bootstrap keeps the label of the async part that frame begins, and counts the frames that part still has: the cut stack is recorded as the whole one is, up to the cut (Cycle 0157 /gstack-ship pass 2, C1); fails_when=the label goes with the bootstrap's frame although frames of the test follow it unfetched (totalFrames names them), so the replay loses where that async part begins and its total falls below the whole stack's (2 instead of 3); why_new=the label rule judged the last fetched part as whole; seam=none; no_claim=where the run's levels cut a real stack (32 levels, ownedNodeTestRunBun.test.ts).
+test('a Bun stack cut right after the test bootstrap’s frame keeps the label of the async part that goes on past it', () => {
+  // Arrange
+  const stackFrames: DebugProtocol.StackFrame[] = [
+    frameOf(1, 'slugify', '/repo/src/slug.ts'),
+    { ...frameOf(2, 'async'), presentationHint: 'label' },
+    frameOf(3, 'runTimerCallback', BOOTSTRAP),
+    frameOf(4, 'caller', '/repo/test/slug.test.ts'),
+  ]
+
+  // Act
+  const cutAfterTheBootstrap = withoutBunTestBootstrapFrames(
+    { stackFrames: stackFrames.slice(0, 3), totalFrames: 4 },
+    'bun-test',
+    BOOTSTRAP,
+  )
+  const whole = withoutBunTestBootstrapFrames(
+    { stackFrames, totalFrames: 4 },
+    'bun-test',
+    BOOTSTRAP,
+  )
+
+  // Assert
+  assert.deepEqual(
+    {
+      ids: cutAfterTheBootstrap.stackFrames.map(({ id }) => id),
+      totalFrames: cutAfterTheBootstrap.totalFrames,
+    },
+    { ids: [1, 2], totalFrames: 3 },
+  )
+  assert.deepEqual(
+    {
+      ids: whole.stackFrames.map(({ id }) => id),
+      totalFrames: whole.totalFrames,
+    },
+    { ids: [1, 2, 4], totalFrames: 3 },
+  )
+})
+
+// Value: protects=the replay's Call Stack of a Bun stop that the test's own timer reached through an EventEmitter's bound emit keeps that emit, a frame of the runtime's node_internals/events, right above the test bootstrap's frame that ran it, so the replay shows how the listener was reached (Cycle 0157 /gstack-ship pass 2, C2); fails_when=every frame of the runtime's files beside a frame of the bootstrap is left out, so the listener reads as called by nothing; why_new=the filter left out any runtime frame next to the bootstrap's; seam=none; no_claim=that js-debug names node:events by a path: in the pass 2 probe (js-debug 1.140.1, Bun 1.4.5) it named emit without one, Bun having loaded the module before the debugger attached (the next test holds runtime frames the probe saw named).
+test('the emit of the learner’s EventEmitter that the test bootstrap ran stays in a paused Bun stack', () => {
+  // Arrange
+  const stack: DebugProtocol.StackTraceResponse['body'] = {
+    stackFrames: [
+      frameOf(1, 'touch', '/repo/src/lib.ts'),
+      frameOf(2, 'ownListener', '/repo/test/bus.test.ts'),
+      frameOf(3, 'emit', '<node_internals>/events'),
+      frameOf(4, 'runTimerCallback', BOOTSTRAP),
+      { ...frameOf(5, 'async'), presentationHint: 'label' },
+      frameOf(6, 'setTimeout'),
+      frameOf(7, '<anonymous>', BOOTSTRAP),
+      frameOf(8, '<anonymous>'),
+      frameOf(9, '<anonymous>', '/repo/test/bus.test.ts'),
+    ],
+    totalFrames: 9,
+  }
+
+  // Act
+  const recorded = withoutBunTestBootstrapFrames(stack, 'bun-test', BOOTSTRAP)
+
+  // Assert
+  assert.deepEqual(
+    recorded.stackFrames.map(({ id, name }) => `${id} ${name}`),
+    [
+      '1 touch',
+      '2 ownListener',
+      '3 emit',
+      '5 async',
+      '6 setTimeout',
+      '9 <anonymous>',
+    ],
+  )
+  assert.equal(recorded.totalFrames, 6)
+})
+
+// Value: protects=the replay's Call Stack of a Bun stop keeps the runtime's frames that the learner's own timer callbacks ran, as js-debug 1.140.1 answered them on Bun 1.4.5 for the current bootstrap (Cycle 0157 /gstack-ship pass 2 probe, C2): the function AsyncResource.bind made, right above the test bootstrap's frame in the paused part, and the learner's own AsyncLocalStorage run, right above it in an async part, though that run has the name and the file of the bootstrap's own async context; fails_when=a frame of node_internals/async_hooks next to a frame of the bootstrap is left out wherever it stands, or by its name and file alone, so the replay hides the learner's AsyncResource or store; why_new=the filter left out every runtime frame next to the bootstrap's; seam=none; no_claim=the frames of another Bun or js-debug.
+test('the learner’s AsyncResource and AsyncLocalStorage frames that ran its timer callbacks stay in a paused Bun stack', () => {
+  // Arrange
+  const labelOf = (id: number): DebugProtocol.StackFrame => ({
+    ...frameOf(id, 'async'),
+    presentationHint: 'label',
+  })
+  const stack: DebugProtocol.StackTraceResponse['body'] = {
+    stackFrames: [
+      frameOf(1, 'touch', '/repo/src/lib.ts'),
+      frameOf(2, 'Timeout.boundToResource', '/repo/test/store.test.ts'),
+      frameOf(
+        3,
+        'AsyncResource.runInAsyncScope',
+        '<node_internals>/async_hooks',
+      ),
+      frameOf(4, '<anonymous>', '<node_internals>/async_hooks'),
+      frameOf(5, 'Timeout.runTimerCallback', BOOTSTRAP),
+      labelOf(6),
+      frameOf(7, 'setTimeout'),
+      frameOf(8, '<anonymous>', BOOTSTRAP),
+      frameOf(9, '<anonymous>'),
+      frameOf(10, 'Promise'),
+      frameOf(11, '<anonymous>', '/repo/test/store.test.ts'),
+      labelOf(12),
+      frameOf(13, 'afterStore', '/repo/test/store.test.ts'),
+      frameOf(14, 'runTimerCallback', BOOTSTRAP),
+      labelOf(15),
+      frameOf(16, 'setTimeout'),
+      frameOf(17, '<anonymous>', BOOTSTRAP),
+      frameOf(18, '<anonymous>'),
+      frameOf(19, 'inStoreThenTimer', '/repo/test/store.test.ts'),
+      frameOf(20, 'run', '<node_internals>/async_hooks'),
+      frameOf(21, 'runTimerCallback', BOOTSTRAP),
+    ],
+    totalFrames: 46,
+  }
+
+  // Act
+  const recorded = withoutBunTestBootstrapFrames(stack, 'bun-test', BOOTSTRAP)
+
+  // Assert
+  assert.deepEqual(
+    recorded.stackFrames.map(({ id, name }) => `${id} ${name}`),
+    [
+      '1 touch',
+      '2 Timeout.boundToResource',
+      '3 AsyncResource.runInAsyncScope',
+      '4 <anonymous>',
+      '6 async',
+      '7 setTimeout',
+      '10 Promise',
+      '11 <anonymous>',
+      '12 async',
+      '13 afterStore',
+      '15 async',
+      '16 setTimeout',
+      '19 inStoreThenTimer',
+      '20 run',
+    ],
+  )
+  assert.equal(recorded.totalFrames, 39)
+})
+
+// Value: protects=the replay's Call Stack of a Bun stop in a callback that the test bootstrap runs in its async context shows none of that context's frames, as js-debug 1.140.1 answered them on Bun 1.4.5 for the current bootstrap (Cycle 0157 /gstack-ship pass 2 probe, C2): the runtime's AsyncLocalStorage.run right below the bootstrap's runCallback, and the nameless frame of the bound function that calls it, go with the bootstrap's frames; fails_when=the bound function's nameless frame stays between the test's callback and the async part's label, a frame that only Codebook's wrapping makes; why_new=the probe showed that frame in every such stack, and the filter kept it; seam=none; no_claim=a stop that the run captures in that context (the test's own callback inside another timer's work, run through the same function): the probe paused in other timers' work, whose pause the run does not capture.
+test('the async context that the test bootstrap runs a callback in leaves no frame in a paused Bun stack', () => {
+  // Arrange
+  const stack: DebugProtocol.StackTraceResponse['body'] = {
+    stackFrames: [
+      frameOf(1, 'touch', '/repo/src/lib.ts'),
+      frameOf(2, 'Timeout.pollTheQueue', '/repo/test/queue.test.ts'),
+      frameOf(3, 'Timeout.runCallback', BOOTSTRAP),
+      frameOf(4, 'AsyncLocalStorage.run', '<node_internals>/async_hooks'),
+      frameOf(5, '<anonymous>'),
+      frameOf(6, 'runAs', BOOTSTRAP),
+      frameOf(7, 'runMarked', BOOTSTRAP),
+      frameOf(8, 'Timeout.runTimerCallback', BOOTSTRAP),
+      { ...frameOf(9, 'async'), presentationHint: 'label' },
+      frameOf(10, 'setInterval'),
+      frameOf(11, '<anonymous>', BOOTSTRAP),
+      frameOf(12, '<anonymous>'),
+      frameOf(13, 'module code', '/repo/test/queue.test.ts'),
+    ],
+    totalFrames: 13,
+  }
+
+  // Act
+  const recorded = withoutBunTestBootstrapFrames(stack, 'bun-test', BOOTSTRAP)
+
+  // Assert
+  assert.deepEqual(
+    recorded.stackFrames.map(({ id, name }) => `${id} ${name}`),
+    [
+      '1 touch',
+      '2 Timeout.pollTheQueue',
+      '9 async',
+      '10 setInterval',
+      '13 module code',
+    ],
+  )
+  assert.equal(recorded.totalFrames, 5)
 })

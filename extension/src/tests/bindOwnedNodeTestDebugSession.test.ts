@@ -189,16 +189,18 @@ test('a run binds its debugger when js-debug answers every proxy request only af
   assert.deepEqual(requests, ['requestCDPProxy', 'requestCDPProxy'])
 })
 
-// Value: protects=a request for the session's inspector proxy that js-debug refuses (an ended session answers its open requests with "canceled") ends the binding's attempt at once with js-debug's own words, so the run's wait asks again or explains the end without waiting out the bound; fails_when=the attempt waits the whole bound for a refused request, or its refusal names the combined failure of the eligible requests ("All promises were rejected") instead of js-debug's words; why_new=Cycle 0157 /gstack-ship pass 1 (F3-F): an attempt now waits on every eligible request, and a refused lone request must still end it as before; seam=none; no_claim=the words a real js-debug or editor gives a refusal.
-test('a proxy request that js-debug refuses ends the binding’s attempt at once with js-debug’s own words', async () => {
+// Value: protects=a request for the session's inspector proxy that js-debug refuses (an ended session answers its open requests with "canceled") ends the binding's attempt at once with js-debug's own words, so the run's wait asks again or explains the end without waiting out the bound: the attempt settles although its bound never passes; fails_when=the attempt waits the whole bound for a refused request before it gives the same refusal, or its refusal names the combined failure of the eligible requests ("All promises were rejected") instead of js-debug's words; why_changed=Cycle 0157 /gstack-ship pass 2 (C3): the bound ran on the real clock, so an attempt that waited it out before refusing passed too, five seconds late; seam=node:test's faked global setTimeout, on which the attempt's bound starts and which never moves (the wait for the answer runs on the real clock); no_claim=the words a real js-debug or editor gives a refusal.
+test('a proxy request that js-debug refuses ends the binding’s attempt at once with js-debug’s own words', async (context) => {
   // Arrange
   const binding = await bindingWithStandIns(5_000)
   const { session, requests } = ownedSession(() =>
     Promise.reject(new Error('canceled')),
   )
+  let refusal: string | undefined
+  context.mock.timers.enable({ apis: ['setTimeout'] })
 
   // Act
-  const refusal = await binding
+  void binding
     .bindOwnedNodeTestDebugSession(
       session,
       RUN_ID,
@@ -208,12 +210,23 @@ test('a proxy request that js-debug refuses ends the binding’s attempt at once
       () => undefined,
     )
     .then(
-      () => 'bound',
-      (error: unknown) => String(error),
+      () => {
+        refusal = 'bound'
+      },
+      (error: unknown) => {
+        refusal = String(error)
+      },
     )
+  // The attempt's bound started on the faked clock, which never moves; the wait for its answer runs on the real one.
+  context.mock.timers.reset()
+  const refusalBeforeTheBound = await waitUntil(
+    () => refusal,
+    'the refused attempt, whose bound never passes',
+    2_000,
+  )
 
   // Assert
-  assert.equal(refusal, 'Error: canceled')
+  assert.equal(refusalBeforeTheBound, 'Error: canceled')
   assert.deepEqual(requests, ['requestCDPProxy'])
   assert.deepEqual(binding.connections, [])
 })
