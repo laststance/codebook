@@ -70,6 +70,11 @@ type RefusalRunSteps = {
   withdrawsWhileAdvancing?: string
   /** The final continuation journals the report's refusal (`refusal`) as `node-test.stops-unattributed` at the result's time, 40 ms, before it answers, as {@link OwnedNodeTestRun} journals it once Bun's report refused the cited test. */
   journalsRefusalAtCompletion?: boolean
+  /** The events the final continuation journals before its result, as {@link OwnedNodeTestRun} journals `node-test.final-continue-refused` when the debugger refused that continuation after the test process had ended. */
+  eventsAtCompletion?: ReadonlyArray<{
+    type: string
+    detail: Record<string, unknown>
+  }>
 }
 
 /**
@@ -210,6 +215,8 @@ async function refusalRunHarness(steps: RefusalRunSteps) {
           reason: steps.refusal,
           elapsedMs: 40,
         })
+      for (const event of steps.eventsAtCompletion ?? [])
+        await journal?.(event.type, event.detail)
       if (steps.resultEvent)
         await journal?.('node-test.result', steps.resultEvent)
       return steps.complete
@@ -1383,6 +1390,55 @@ test('a Bun run’s events list names the stop, the tests entered and the resume
             index: 0,
             reason: "Timed out waiting for the cited test's window",
           },
+        },
+      ],
+    )
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// Value: protects=B5 (Cycle 0157 /gstack-ship pass 2, Codex structured review and the core review, P2): an agent reading a test run's events list (the run resource's eventsUri) reads why the debugger refused the final Continue that the run took for an accepted one, and when, as the run journals node-test.final-continue-refused: the debugger's words with the home folder shown as ~, and elapsedMs as journaled; fails_when=the event reaches the events list as { omitted: true }, so the agent sees that a refusal happened but neither its words nor its time, or the words name the learner's home folder; why_new=the run's harness tests read only the run's raw journal, and the service listed this event without its detail; seam=none; no_claim=when the run journals the event (ownedNodeTestRunBun and ownedNodeTestRun tests), and the words of a real refusal, which js-debug answers as "Unable to resume" without a path (the path here exercises the mask)
+test('a test run’s events list names the debugger’s words, with the home folder masked, and the time of a final Continue refused after the test process ended', async () => {
+  // Arrange
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    eventsAtCompletion: [
+      {
+        type: 'node-test.final-continue-refused',
+        detail: {
+          reason: `Unable to resume: the inspector of ${join(homedir(), 'repo', 'packages', 'app')} closed.`,
+          elapsedMs: 38.5,
+        },
+      },
+    ],
+  })
+  try {
+    const { record } = await run.start()
+
+    // Act
+    const continued = await continueCurrentPause(run.service, record)
+    const resource = await readResource(
+      run.service,
+      run.service.state(record).eventsUri,
+    )
+    if (!('text' in resource))
+      throw new Error('The events list answered no text.')
+    const events: Array<{ type: string; detail?: unknown }> = JSON.parse(
+      resource.text,
+    ).events
+
+    // Assert
+    assert.equal(continued, 'continued')
+    assert.deepEqual(
+      events
+        .filter((event) => event.type === 'node-test.final-continue-refused')
+        .map((event) => event.detail),
+      [
+        {
+          reason:
+            'Unable to resume: the inspector of ~/repo/packages/app closed.',
+          elapsedMs: 38.5,
         },
       ],
     )

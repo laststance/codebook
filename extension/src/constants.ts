@@ -3155,6 +3155,8 @@ export const BUN_TEST_OUTSIDE_TEST_STOP_TEXT =
 export const BUN_TEST_WINDOW_READ_TIMEOUT_MS = 2_000
 /** The most characters of the reason a `node-test.test-window-unconfirmed` event keeps in a run's events list: why a pause's read of the cited test's window got no window (no answer in time, a failed read, or no window in the answer), masked and cut as a run event's text is, as long as a `node-test.debugger-error` message may be. */
 export const BUN_TEST_WINDOW_REASON_LIMIT_CHARS = 1_024
+/** The most characters of the reason a `node-test.final-continue-refused` event keeps in a run's events list: the debugger's words when it refused Codebook's final Continue after the test process had ended, with private roots replaced, masked and cut as a run event's text is, as long as a `node-test.debugger-error` message may be. */
+export const NODE_TEST_FINAL_CONTINUE_REASON_LIMIT_CHARS = 1_024
 /** Largest file read for the count of the tests Bun entered, which the test bootstrap writes once a `bun test` run's tests ended ({@link readBunTestEntries}): the decimal digits of a whole number, at most 16 for any safe integer, so a larger file reads as no count. */
 export const BUN_TEST_ENTRIES_LIMIT_BYTES = 16
 export const NODE_REPLAY_DEBUG_MAX_FRAMES = 8
