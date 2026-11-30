@@ -983,7 +983,6 @@ test('the reader filters a page of more than 1 MB with a select, a noscript and 
     'withServedAddresses',
     pages,
     READER_SCRIPT_TAG,
-    CLOSED_SVG_PAGE_BOUND_RATIO,
   )
 
   // Assert: every page is over 1 MB, and each was filtered within the bound of the time of the ordinary page served in turns with it.
@@ -1018,6 +1017,7 @@ test('the reader filters a page of more than 1 MB with a select, a noscript and 
     'withServedAddresses',
     pages,
     READER_SCRIPT_TAG,
+    CLOSED_SVG_PAGE_BOUND_RATIO,
   )
 
   // Assert: every page is over 1 MB, and each was filtered within the bound of the time of the ordinary page served in turns with it.
