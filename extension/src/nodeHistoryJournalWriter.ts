@@ -165,15 +165,15 @@ async function holdHistoryPublicationLock(
 /**
  * Runs one publication under the history's publication lock, the cross-window half of {@link withHistoryPublicationTurn}, which calls it once this process's earlier publications into the folder settled.
  * @param historyDirectory - The history's folder.
- * @param publish - The publication.
+ * @param publish - The publication, told whether it holds the lock: `false` only for `publish` without it, when another window may be publishing into the folder meanwhile.
  * @param whenLockStaysHeld - What to do when the lock cannot be had ({@link WhenPublicationLockStaysHeld}); also when placing it fails for another reason (a folder that is gone, a full disk).
  * @returns What `publish` returned.
  * @throws {@link StorageLockHeldError} for `refuse` while another window kept the lock for the whole wait, and for `refuse` what placing the lock threw; nothing is published then. What `publish` threw.
- * @example await publishUnderHistoryLock(historyDirectory, () => this.publishSeal(status, reason, journal), 'publish')
+ * @example await publishUnderHistoryLock(historyDirectory, (holdsPublicationLock) => this.publishSeal(status, reason, journal, holdsPublicationLock), 'publish')
  */
 async function publishUnderHistoryLock<Value>(
   historyDirectory: string,
-  publish: () => Promise<Value>,
+  publish: (holdsPublicationLock: boolean) => Promise<Value>,
   whenLockStaysHeld: WhenPublicationLockStaysHeld,
 ): Promise<Value> {
   let release: (() => Promise<void>) | undefined
@@ -188,20 +188,20 @@ async function publishUnderHistoryLock<Value>(
       throw new StorageLockHeldError(
         'Another Codebook window is publishing into this history (its seal, a journal entry or a learning material); nothing was written.',
       )
-    return publish()
+    return publish(false)
   }
   try {
-    return await publish()
+    return await publish(true)
   } finally {
     await release()
   }
 }
 
 /**
- * Runs one publication into a history's folder once the publications of the same folder queued before it in this process have settled, and under the history's publication lock, which orders it against the publications of every other window ({@link publishUnderHistoryLock}): the seal (or the removal of a history that holds nothing to replay), a test history's journal entries other than an output, and a learning material with the citation check it was last checked by take turns, so neither a seal nor an entry that withdraws a stop lands between a material's last check and its rename, in this window or another (F3).
+ * Runs one publication into a history's folder once the publications of the same folder queued before it in this process have settled, and under the history's publication lock, which orders it against the publications of every other window ({@link publishUnderHistoryLock}): the seal (or the removal of a history that holds nothing to replay, made only under the lock), a test history's journal entries other than an output, and a learning material with the citation check it was last checked by take turns, so neither a seal nor an entry that withdraws a stop lands between a material's last check and its rename, in this window or another (F3), unless another window waited out the lock for its seal or entry (the material then checks again after its rename).
  * Called by {@link HistoryJournalWriter.finish} for the seal, by {@link HistoryJournalWriter.append} for an entry that can change what a material may cite, and by {@link NodeHistoryStore.saveLearningMaterial} for the material.
  * @param historyDirectory - The history's folder, named by the same path by the store and by the writer the store made for it.
- * @param publish - The publication; it starts once the earlier ones of the folder settled, also when they failed.
+ * @param publish - The publication; it starts once the earlier ones of the folder settled, also when they failed, and is told whether it holds the publication lock (`false` only for `publish` without it).
  * @param whenLockStaysHeld - What to do when another window keeps the publication lock for the whole {@link HISTORY_PUBLICATION_LOCK_WAIT_MS}: `refuse` for a learning material, `publish` for a seal or an entry ({@link WhenPublicationLockStaysHeld}).
  * @returns What `publish` returned.
  * @throws What `publish` threw, and for `refuse` the {@link StorageLockHeldError} of a lock another window kept; a failed publication does not hold back the next one.
@@ -209,7 +209,7 @@ async function publishUnderHistoryLock<Value>(
  */
 export function withHistoryPublicationTurn<Value>(
   historyDirectory: string,
-  publish: () => Promise<Value>,
+  publish: (holdsPublicationLock: boolean) => Promise<Value>,
   whenLockStaysHeld: WhenPublicationLockStaysHeld,
 ): Promise<Value> {
   const earlier = publicationTurns.get(historyDirectory) ?? Promise.resolve()
@@ -300,11 +300,11 @@ export class HistoryJournalWriter<Types extends HistoryTypes> {
 
   /**
    * Fsyncs and seals the journal; after a failed entry only the verified prefix can be sealed, as partial; called by {@link StudyService.stopRecord}.
-   * The profile's rules decide whether `complete` is honest; a repeated or concurrent call joins the first one, so Save, Stop and a self-exit at once give one seal. The seal is published in the history's publication turn ({@link withHistoryPublicationTurn}), after a learning material whose publication is in flight in this window or another, so it never lands between that material's last citation check and its write; a lock another window keeps for the whole wait holds the seal back no longer.
+   * The profile's rules decide whether `complete` is honest; a repeated or concurrent call joins the first one, so Save, Stop and a self-exit at once give one seal. The seal is published in the history's publication turn ({@link withHistoryPublicationTurn}), after a learning material whose publication is in flight in this window or another, so it never lands between that material's last citation check and its write; a lock another window keeps for the whole wait holds the seal back no longer, and a history that holds nothing to replay is then sealed instead of removed.
    * @param status - `complete` for evidence the caller verified as whole, else `partial`.
    * @param reason - Why a partial history ended.
    * @returns The SHA-256 of the sealed journal, the run's `recording.contextHash`; `undefined` when the writer was abandoned before the call (nothing is sealed, nothing throws).
-   * @throws When the profile refuses `complete`, the journal holds bytes no entry confirmed, the seal cannot be written, or the writer is abandoned while this seal is in flight (a `sealed.json` it already published is removed again).
+   * @throws When the profile refuses `complete`, the journal holds bytes no entry confirmed, the seal cannot be written, or the writer is abandoned while this seal is in flight (a `sealed.json` it already published is removed again, and a history that holds nothing to replay keeps its folder).
    * @example await writer.finish('partial', 'Cancelled by the learner.') // => 'a3f…'
    */
   finish(
@@ -332,7 +332,8 @@ export class HistoryJournalWriter<Types extends HistoryTypes> {
       // What the seal publishes, or the folder it removes, waits for a learning material whose publication is in flight, in this window or another, and holds the next one back (F3); another window's lock holds the seal back for its wait at most.
       return withHistoryPublicationTurn(
         this.directory,
-        () => this.publishSeal(status, reason, journal),
+        (holdsPublicationLock) =>
+          this.publishSeal(status, reason, journal, holdsPublicationLock),
         'publish',
       )
     })().catch((error: unknown) => {
@@ -352,30 +353,41 @@ export class HistoryJournalWriter<Types extends HistoryTypes> {
    * @param status - `complete` or `partial`, as {@link finish} takes it.
    * @param reason - Why a partial history ended.
    * @param journal - The journal's bytes, as the entries confirmed them.
+   * @param holdsPublicationLock - Whether the seal holds the history's publication lock; without it (another window kept the lock for the whole wait) a history that holds nothing to replay is sealed, never removed, because that window may be renaming a learning material into the folder.
    * @returns The SHA-256 of the sealed journal, also for a history removed as empty.
-   * @throws When the seal cannot be written, or the writer was abandoned while it was in flight (a `sealed.json` already published is removed again).
-   * @example await withHistoryPublicationTurn(this.directory, () => this.publishSeal('partial', 'Cancelled by the learner.', journal)) // => 'a3f…'
+   * @throws When the seal cannot be written, or the writer was abandoned while it was in flight (a `sealed.json` already published is removed again, and a history that holds nothing to replay keeps its folder).
+   * @example await withHistoryPublicationTurn(this.directory, (holdsPublicationLock) => this.publishSeal('partial', 'Cancelled by the learner.', journal, holdsPublicationLock)) // => 'a3f…'
    */
   private async publishSeal(
     status: 'complete' | 'partial',
     reason: string | undefined,
     journal: Buffer,
+    holdsPublicationLock: boolean,
   ): Promise<string> {
-    // A history that holds nothing to replay: its folder is removed when it seals, so it is listed nowhere and takes no place of the saved study limit (D6, F85). A folder that cannot be removed is sealed as any other.
+    // A history that holds nothing to replay: its folder is removed when it seals, so it is listed nowhere and takes no place of the saved study limit (D6, F85). A folder that cannot be removed is sealed as any other, and so is one a seal without the lock finds: another window may be renaming a learning material into it.
     if (
+      holdsPublicationLock &&
       this.rules.holdsNothingToReplay(this.entries) &&
       // Learning material or understanding marks saved before the first entry keep the folder, sealed as any other (F274).
-      !(await holdsLearnerFiles(this.directory)) &&
-      (await rm(this.directory, { recursive: true, force: true }).then(
-        () => true,
-        () => false,
-      ))
+      !(await holdsLearnerFiles(this.directory))
     ) {
-      this.sealedHash = sha256(journal)
-      this.removedAsEmpty = true
-      this.closed = true
-      this.reportClosed()
-      return this.sealedHash
+      // An abandon that landed while the seal waited for its turn or looked for learner files: the folder was reported interrupted, so it stays.
+      if (this.abandoned)
+        throw new Error(
+          'Node history seal was abandoned before it was published.',
+        )
+      if (
+        await rm(this.directory, { recursive: true, force: true }).then(
+          () => true,
+          () => false,
+        )
+      ) {
+        this.sealedHash = sha256(journal)
+        this.removedAsEmpty = true
+        this.closed = true
+        this.reportClosed()
+        return this.sealedHash
+      }
     }
     const seal = this.rules.buildSeal({
       studyId: this.header.studyId,
@@ -488,7 +500,7 @@ export class HistoryJournalWriter<Types extends HistoryTypes> {
    * @param input - The entry without its sequence.
    * @param canChangeCitations - `true` for an entry written in the publication turn; {@link NodeTestHistoryWriter} passes it for every entry but an output.
    * @returns Settles when the entry is durable; rejects when it is refused, and the writer then accepts nothing more.
-   * @throws Rejects at the call when the seal began or the writer is closed; later, with the profile's refusal or the I/O failure.
+   * @throws Rejects at the call when the seal began or the writer is closed; later, with the profile's refusal, the I/O failure, or the closed writer's refusal when the writer was abandoned while the entry waited for the publication turn (nothing is written then).
    * @example await this.append({ type: 'output', elapsedMs: 1, channel: 'stdout', text: 'ready' })
    * @example await this.append({ type: 'stop', … }, true) // written once a material's publication in flight ended
    */
@@ -510,7 +522,12 @@ export class HistoryJournalWriter<Types extends HistoryTypes> {
       if (canChangeCitations)
         await withHistoryPublicationTurn(
           this.directory,
-          () => this.appendLine(line, reserve),
+          () => {
+            // A writer abandoned while the entry waited for its turn was reported interrupted, so the entry is refused; a seal's drain without an abandon still writes it.
+            if (this.abandoned)
+              throw new Error('Node history is already sealing or sealed.')
+            return this.appendLine(line, reserve)
+          },
           'publish',
         )
       else await this.appendLine(line, reserve)

@@ -394,7 +394,7 @@ test('a save checked while a Bun run records and held behind another write until
   })
 })
 
-// Value: protects=F3 at the last step of a save: a codebook_explain_node_history save whose last citation read, made under the storage lock while the Bun run still recorded, answered before the refused report's seal landed, and whose material was not yet written when that seal stood, is refused with INVALID_REFERENCE naming the stop and the report, and the replay keeps reading the stored revision 1; fails_when=the material is written after the seal without a check against it (the seal is published outside any turn the save holds), so the store answers revision 2 and replaces the valid revision with one whose step cites a stop no test owns, which the replay refuses to display; why_new=/gstack-ship pass 2 (outside voice, Codex structured review): the test above lands the seal while the save waits for the storage lock, before its last citation read, never between that read and the write; seam=none (the store's read is wrapped only to hold the last read's answer until the seal stands); why_new=Cycle 0156 /gstack-ship final-range pass (crf#32): the refusal now says Codebook could not attribute the stop to the cited test, never that the run's test report could not confirm it, since a run's withdrawal also stands beside a report that confirmed the cited test, so the expected sentence changed; seam=none; no_claim=a seal that another window's writer publishes in that gap (the publication turn the save and the seal share is this window's), and the service's wording of the refusal
+// Value: protects=F3 at the last step of a save: a codebook_explain_node_history save whose last citation read before its publication turn, made while the Bun run still recorded, answered before the refused report's seal landed, and whose material was not yet written when that seal stood, is refused with INVALID_REFERENCE naming the stop and the report, and the replay keeps reading the stored revision 1; fails_when=the material is written after the seal without a check against it (the seal is published outside any turn the save holds, or the turn does not read a history whose seal it did not see), so the store answers revision 2 and replaces the valid revision with one whose step cites a stop no test owns, which the replay refuses to display; why_new=/gstack-ship pass 2 (outside voice, Codex structured review): the test above lands the seal while the save waits for the storage lock, before its last citation read, never between that read and the write; changed in the final-range pass (crf#03): the save no longer reads a recording again under the storage lock, outside its turn, where this window's result and seal could land inside the read, so its last read before the turn is its first, and the read in the turn follows the seal; seam=none (the store's read is wrapped only to hold the answer of the save's first read until the seal stands); why_new=Cycle 0156 /gstack-ship final-range pass (crf#32): the refusal now says Codebook could not attribute the stop to the cited test, never that the run's test report could not confirm it, since a run's withdrawal also stands beside a report that confirmed the cited test, so the expected sentence changed; seam=none; no_claim=a seal that another window's writer publishes in that gap (the publication turn the save and the seal share is this window's), and the service's wording of the refusal
 test('a save whose last citation read answered right before the refused Bun seal landed is refused, and the replay keeps the stored revision', async (context) => {
   // Arrange
   const directory = await learningDirectory(context)
@@ -443,8 +443,8 @@ test('a save whose last citation read answered right before the refused Bun seal
     readCount += 1
     const readNumber = readCount
     const history = await realRead(studyId)
-    // The save reads the history before the storage lock, then once more under it as its last citation read before the write: that answer waits until the seal stands.
-    if (readNumber === 2) {
+    // The save reads the history before the storage lock, its last citation read before its publication turn: that answer waits until the seal stands.
+    if (readNumber === 1) {
       isLastReadAnswerHeld = true
       await sealStands
     }
@@ -468,7 +468,7 @@ test('a save whose last citation read answered right before the refused Bun seal
     )
   await waitUntil(
     () => isLastReadAnswerHeld,
-    'the save’s last citation read before its write',
+    'the save’s last citation read before its publication turn',
   )
   writer.markStopsUnattributed(TWO_TESTS_MATCHED)
   await writer.finish('partial', TWO_TESTS_MATCHED)

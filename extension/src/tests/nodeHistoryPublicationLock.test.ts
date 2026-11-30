@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import fs, { existsSync } from 'node:fs'
 import fsPromises, { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,6 +16,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { currentStorageOwner } from '../utils/currentStorageOwner'
 import { StorageLockHeldError } from '../utils/storageLockHeldError'
+import { systemErrorCode } from '../utils/systemErrorCode'
 
 import { bunTestHistoryHeader } from './utils/bunTestHistoryFixture'
 import { idleChild } from './utils/idleChild'
@@ -611,4 +612,457 @@ test('a seal that another live window keeps from the history’s publication loc
     { status: 'partial', unattributedStops: { reason: TWO_TESTS_MATCHED } },
   )
   assert.equal(lockOwnerPid, otherWindow.pid)
+})
+
+/**
+ * Holds the first look of a history's seal for the learner files its folder keeps (the lstat of its `learning-material.json`) until the test releases it; every other lstat keeps its real speed.
+ * @param context - The test, which restores `lstat` at its end.
+ * @param folder - The history's folder.
+ * @returns Whether the look is held, and its release.
+ */
+function holdLearnerFileLook(context: TestContext, folder: string) {
+  let release!: () => void
+  const mayLook = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const hold = { isHeld: false, release }
+  const materialPath = join(folder, 'learning-material.json')
+  const realLstat = fsPromises.lstat.bind(fsPromises)
+  context.mock.method(
+    fsPromises,
+    'lstat',
+    async (...input: Parameters<typeof fsPromises.lstat>) => {
+      // Only the first look for the history's learning material waits.
+      if (!hold.isHeld && String(input[0]) === materialPath) {
+        hold.isHeld = true
+        await mayLook
+      }
+      return realLstat(...input)
+    },
+  )
+  return hold
+}
+
+/**
+ * Holds the next placement of a history's publication lock (the link that gives the prepared owner record the lock's name) until the test releases it; every other link keeps its real speed.
+ * @param context - The test, which restores `link` at its end.
+ * @returns Whether the placement is held, and its release.
+ */
+function holdPublicationLockPlacement(context: TestContext) {
+  let release!: () => void
+  const mayPlace = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const hold = { isHeld: false, release }
+  const realLink = fsPromises.link.bind(fsPromises)
+  context.mock.method(
+    fsPromises,
+    'link',
+    async (existingPath: string, newPath: string) => {
+      // Only the next placement of a publication lock waits.
+      if (!hold.isHeld && String(newPath).endsWith(PUBLICATION_LOCK_FILE)) {
+        hold.isHeld = true
+        await mayPlace
+      }
+      return realLink(existingPath, newPath)
+    },
+  )
+  return hold
+}
+
+/**
+ * Holds the second look for a history's seal (the lstat of its `sealed.json`) from now on until the test releases it: a read of the history looks for the seal once, right after it read the journal, so the read that follows the first one waits between its journal and its seal. Every other lstat keeps its real speed.
+ * @param context - The test, which restores `lstat` at its end.
+ * @param folder - The history's folder.
+ * @returns Whether the second look is held, and its release.
+ */
+function holdSecondSealLook(context: TestContext, folder: string) {
+  let release!: () => void
+  const mayLook = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const hold = { isHeld: false, release }
+  const sealPath = join(folder, 'sealed.json')
+  let sealLooks = 0
+  const realLstat = fsPromises.lstat.bind(fsPromises)
+  context.mock.method(
+    fsPromises,
+    'lstat',
+    async (...input: Parameters<typeof fsPromises.lstat>) => {
+      // Only the second look for the seal waits; the first read's look answers at once.
+      if (String(input[0]) === sealPath) {
+        sealLooks += 1
+        if (sealLooks === 2) {
+          hold.isHeld = true
+          await mayLook
+        }
+      }
+      return realLstat(...input)
+    },
+  )
+  return hold
+}
+
+/**
+ * Holds the next rename of a learning material into place until the test releases it; every other rename, the seal's included, keeps its real speed.
+ * @param context - The test, which restores `rename` at its end.
+ * @returns Whether the material's rename is held, and its release.
+ */
+function holdMaterialRename(context: TestContext) {
+  let release!: () => void
+  const mayStand = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const hold = { isHeld: false, release }
+  const realRename = fsPromises.rename.bind(fsPromises)
+  context.mock.method(
+    fsPromises,
+    'rename',
+    async (from: string, to: string) => {
+      // Only the next rename of a learning material into place waits.
+      if (!hold.isHeld && String(to).endsWith('learning-material.json')) {
+        hold.isHeld = true
+        await mayStand
+      }
+      return realRename(from, to)
+    },
+  )
+  return hold
+}
+
+/**
+ * Makes every synchronous look at a history journal's size fail from now on, as a busy file system answers it (EMFILE); every other look, and every read of the journal itself, keeps its real answer.
+ * @param context - The test, which restores `lstatSync` at its end.
+ */
+function failJournalSizeLooks(context: TestContext): void {
+  const realLstatSync = fs.lstatSync.bind(fs)
+  context.mock.method(
+    fs,
+    'lstatSync',
+    (...input: Parameters<typeof fs.lstatSync>) => {
+      // Only a journal's size fails to read.
+      if (String(input[0]).endsWith('events.jsonl'))
+        throw Object.assign(new Error('EMFILE: too many open files, lstat'), {
+          code: 'EMFILE',
+        })
+      return realLstatSync(...input)
+    },
+  )
+}
+
+/**
+ * Reads what a save answered: the revision it wrote, or the message it was refused with.
+ * @param save - The save.
+ * @returns The written revision, or the refusal's message.
+ */
+function saveOutcome(
+  save: Promise<{ revision: number }>,
+): Promise<{ savedRevision: number } | { refusal: string }> {
+  return save.then(
+    (material) => ({ savedRevision: material.revision }),
+    (error: unknown) => ({
+      refusal: error instanceof Error ? error.message : String(error),
+    }),
+  )
+}
+
+// Value: protects=the learning another window saves into a history that ends with no entry: a seal that another live editor window keeps from the history's publication lock for the whole wait keeps the empty history's folder and seals it, so the learning material that window renames into the folder once the seal ended is written and kept, and the history counts its place; fails_when=the seal removes the folder of a history that holds nothing to replay without holding the lock, so the recursive removal takes the material another window is renaming into it, or fails that window's save; why_new=final-range CodeRabbit CLI pass (crf#04): the pass 3 tests keep the lock only from the seal of a history with entries, which never removes its folder; seam=none (a real live process is named as the lock's owner; that window's rename is stood in for by writing the material file by hand once the seal ended, as a save leaves it); no_claim=the removal a seal that holds the lock makes (the empty-history tests of nodeTestHistorySummary), and the later removal of such a sealed folder that holds no learner file by the next list or count
+test('the seal of a history with no entry that another live window keeps from the publication lock keeps the folder, so the learning that window saves stays', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const writer = await store.start(twoStopBunHeader())
+  const folder = historyFolder(directory, writer.header.studyId)
+  const otherWindow = await idleChild(context)
+  await writePublicationLockOf(
+    folder,
+    otherWindow.pid!,
+    await realProcessStart(otherWindow.pid!),
+  )
+
+  // Act
+  const sealHash = await writer.finish(
+    'partial',
+    'The learner stopped this run.',
+  )
+  const materialWrite = await writeFile(
+    join(folder, 'learning-material.json'),
+    '{"revision":1}',
+  ).then(
+    () => 'written',
+    (error: unknown) => systemErrorCode(error),
+  )
+  const isSealed = existsSync(join(folder, 'sealed.json'))
+  const capacity = await store.admission()
+
+  // Assert
+  assert.equal(
+    sealHash,
+    'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+  )
+  assert.equal(materialWrite, 'written')
+  assert.equal(isSealed, true)
+  assert.equal(capacity.taken, 1)
+})
+
+// Value: protects=the interrupted history a recorder reports once it abandons a seal it gave up on: a history with no entry whose writer is abandoned while its seal is in the publication turn, here at the seal's look for learner files, keeps its folder and reads interrupted, and the seal answers that it was abandoned; fails_when=the seal's removal of a history that holds nothing to replay still runs after the abandon, so the folder the recorder reported interrupted vanishes and the seal answers the empty journal's hash; why_new=final-range CodeRabbit CLI pass (crf#01): the abandon was checked only on the seal's write, and no test abandoned the seal of a history with no entry; seam=none (the seal's look for the learning material file is held until the abandon ran); no_claim=an abandon that lands while the removal itself runs
+test('a history with no entry whose writer is abandoned during its seal keeps its folder and reads interrupted', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const writer = await store.start(twoStopBunHeader())
+  const { studyId } = writer.header
+  const learnerFileLook = holdLearnerFileLook(
+    context,
+    historyFolder(directory, studyId),
+  )
+
+  // Act
+  const sealing = writer
+    .finish('partial', 'The learner stopped this run.')
+    .then(
+      (sealHash) => ({ sealHash }),
+      (error: unknown) => ({
+        refusal: error instanceof Error ? error.message : String(error),
+      }),
+    )
+  await waitUntil(
+    () => learnerFileLook.isHeld,
+    'the seal’s look for learner files',
+  )
+  await writer.abandon()
+  learnerFileLook.release()
+  const sealed = await sealing
+  const status = await store.read(studyId).then(
+    (history) => history.status,
+    (error: unknown) => systemErrorCode(error),
+  )
+
+  // Assert
+  assert.deepEqual(sealed, {
+    refusal: 'Node history seal was abandoned before it was published.',
+  })
+  assert.equal(status, 'interrupted')
+})
+
+// Value: protects=the interrupted history a recorder reports once it abandons its writer: a stop the writer accepted before the abandon and that still waits for the history's publication turn, here for its publication lock, is refused and never written, so the interrupted history holds only what was written before its writer closed; fails_when=the waiting append writes the stop once its turn comes, so the history read after the abandon shows evidence that arrived after its writer closed; why_new=final-range CodeRabbit CLI pass (crf#05): the closed check runs when the entry's place in the writer's queue comes, before its wait for the turn, and no test abandoned a writer during that wait; seam=none (the placement of the publication lock is held until the abandon ran); no_claim=a seal's drain, which still writes the entries accepted before it (nodeTestHistoryStore tests)
+test('a stop that waits for the publication turn while its writer is abandoned is never written into the interrupted history', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const writer = await store.start(twoStopBunHeader())
+  const { studyId } = writer.header
+  await writer.appendOutput(BUN_FIRST_OUTPUT)
+  const lockPlacement = holdPublicationLockPlacement(context)
+
+  // Act
+  const stopping = writer.appendStop(bunStop(0)).then(
+    () => 'written',
+    (error: unknown) =>
+      error instanceof Error ? error.message : String(error),
+  )
+  await waitUntil(
+    () => lockPlacement.isHeld,
+    'the stop’s placement of the publication lock',
+  )
+  await writer.abandon()
+  lockPlacement.release()
+  const stopOutcome = await stopping
+  const history = await store.read(studyId)
+
+  // Assert
+  assert.equal(stopOutcome, 'Node history is already sealing or sealed.')
+  assert.deepEqual(
+    {
+      status: history.status,
+      sequences: history.entries.map((entry) => entry.sequence),
+    },
+    { status: 'interrupted', sequences: [1] },
+  )
+})
+
+// Value: protects=a valid save of the learning the chat sends while a Bun run records: a codebook_explain_node_history save that cites the run's output, checked while the run recorded, is written as revision 2 when the run appends its result and seals while the save is on its way to its write, and the replay reads it; fails_when=the save reads the recording again under the storage lock outside the publication turn, so the result and the seal land between that read's journal and its look for the seal and the save is refused with "Sealed Node history journal is corrupt." although nothing is corrupt; why_new=final-range CodeRabbit CLI pass (crf#03): pass 1 added that second read, and its tests land a seal only before the read or after it; seam=none (a second look for the seal by the save is held until the result and the seal stand, and the save's end is only observed); no_claim=a seal another window writes without the lock while the turn reads the history (it waits for the lock first)
+test('a save that cites a recording Bun run’s output is written when the run appends its result and seals before the save’s write', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const writer = await store.start(bunTestHistoryHeader(WORKSPACE_KEY))
+  const { studyId } = writer.header
+  await writer.appendOutput(BUN_FIRST_OUTPUT)
+  await writer.appendStop(bunStop(0))
+  await store.saveLearningMaterial(
+    studyId,
+    0,
+    materialCiting({
+      type: 'stop',
+      sequence: 2,
+      sourceHash: REDIRECT_SOURCE_HASH,
+    }),
+  )
+  const secondSealLook = holdSecondSealLook(
+    context,
+    historyFolder(directory, studyId),
+  )
+  let isSaveSettled = false
+
+  // Act
+  const save = saveOutcome(
+    store.saveLearningMaterial(
+      studyId,
+      1,
+      materialCiting({ type: 'output', sequence: 1, channel: 'stdout' }),
+    ),
+  ).finally(() => {
+    isSaveSettled = true
+  })
+  await waitUntil(
+    () => secondSealLook.isHeld || isSaveSettled,
+    'the save’s second look for the seal, or its end',
+  )
+  await writer.appendResult(
+    {
+      exitCode: 0,
+      signal: null,
+      output: '1 pass\n0 fail\nRan 1 test across 1 file.\n',
+    },
+    400,
+  )
+  await writer.finish('partial', 'The learner stopped this run.')
+  secondSealLook.release()
+  const saved = await save
+  const stored = await readStoredMaterial(store, studyId)
+
+  // Assert
+  assert.deepEqual(saved, { savedRevision: 2 })
+  assert.deepEqual(stored, {
+    revision: 2,
+    reference: { type: 'output', sequence: 1, channel: 'stdout' },
+  })
+})
+
+// Value: protects=F3 when a journal's size cannot be read: a codebook_explain_node_history save that cites a Bun run's first stop and reaches its write while this window journals the run's second stop, which carries the run's withdrawal of its stops' attribution, is checked against that stop and refused with INVALID_REFERENCE also when every look at the journal's size fails, and the replay keeps reading the stored revision 1; fails_when=a size that could not be read at the check and again in the turn counts as unchanged, so the save is written without reading the history again and answers revision 2 under a withdrawal that already stands; why_new=final-range CodeRabbit CLI pass (crf#02): every pass 3 test could read the journal's size; seam=every synchronous look at the journal's size fails, as a busy file system answers it (EMFILE), while the journal itself reads; no_claim=a size look that fails only once, and the service's wording of the refusal
+test('a save whose journal size cannot be read is checked against a withdrawing stop journaled before its write and refused', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const writer = await store.start(twoStopBunHeader())
+  const { studyId } = writer.header
+  await writer.appendOutput(BUN_FIRST_OUTPUT)
+  await writer.appendStop(bunStop(0))
+  await store.saveLearningMaterial(
+    studyId,
+    0,
+    materialCiting({ type: 'output', sequence: 1, channel: 'stdout' }),
+  )
+  const append = holdNextJournalAppend(context)
+  const withdrawing = writer.appendStop(bunStop(1, SECOND_TEST_ENTERED))
+  await waitUntil(
+    () => append.isHeld,
+    'the journal append of the withdrawing stop',
+  )
+  failJournalSizeLooks(context)
+  // Observed from here on, the turn's calls are the save's.
+  const publicationTurns = context.mock.method(
+    journalWriterModule,
+    'withHistoryPublicationTurn',
+  )
+
+  // Act
+  const save = store
+    .saveLearningMaterial(
+      studyId,
+      1,
+      materialCiting({
+        type: 'stop',
+        sequence: 2,
+        sourceHash: REDIRECT_SOURCE_HASH,
+      }),
+    )
+    .then(
+      (material) => ({ savedRevision: material.revision }),
+      (error: unknown) => codeAndMessage(error),
+    )
+  await waitUntil(
+    () => publicationTurns.mock.callCount() === 1,
+    'the save’s publication turn',
+  )
+  append.release()
+  await withdrawing
+  const refusal = await save
+  const stored = await readStoredMaterial(store, studyId)
+
+  // Assert
+  assert.deepEqual(refusal, {
+    code: 'INVALID_REFERENCE',
+    message:
+      "codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/redirect.ts:2 that Codebook could not attribute to the cited test (Bun had entered 2 tests of test/core/redirect.test.ts when declared stop 2 paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.",
+  })
+  assert.deepEqual(stored, {
+    revision: 1,
+    reference: { type: 'output', sequence: 1, channel: 'stdout' },
+  })
+})
+
+// Value: protects=F3 across windows when another window waited out the lock: a codebook_explain_node_history save of this window that cites a Bun run's stop, holds the history's publication lock and has passed its last check when the editor window that runs the test publishes the refused report's seal without the lock (it waited the whole wait for it), is checked again after its write and refused with INVALID_REFERENCE naming the stop and the report, and the revision it wrote reads as learning whose stop was withdrawn after its save: the learning-material resource answers revision 2 and lists the step in withdrawnCitations; fails_when=the save answers revision 2 as if its stop were still the cited test's, so the chat is told its learning stands under a withdrawal that landed before its write; why_new=final-range CodeRabbit CLI pass (crf#06): the pass 3 tests let the other window's seal take the lock in turn, never one that waited the whole wait; seam=none (the other window is the writer module loaded with its own copy of the journal writer, sharing only the history's files; this window's rename of its material is held until the other window's seal stands); no_claim=two editor processes (both windows run in this test's process), a seal that lands after the save's check after its write (a withdrawal after a completed save, which the earlier material meets as before), and the service's wording of the refusal
+test('a save whose write another window’s seal lands before without the lock, once it waited out the lock, is refused, and its revision lists the withdrawn step', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const { studyId, writer: otherWindowWriter } =
+    await startOtherWindowHistory(directory)
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  await store.saveLearningMaterial(
+    studyId,
+    0,
+    materialCiting({ type: 'output', sequence: 1, channel: 'stdout' }),
+  )
+  const materialRename = holdMaterialRename(context)
+
+  // Act
+  const save = store
+    .saveLearningMaterial(
+      studyId,
+      1,
+      materialCiting({
+        type: 'stop',
+        sequence: 2,
+        sourceHash: REDIRECT_SOURCE_HASH,
+      }),
+    )
+    .then(
+      (material) => ({ savedRevision: material.revision }),
+      (error: unknown) => codeAndMessage(error),
+    )
+  await waitUntil(
+    () => materialRename.isHeld,
+    'the rename of this window’s material into place',
+  )
+  otherWindowWriter.markStopsUnattributed(TWO_TESTS_MATCHED)
+  await otherWindowWriter.finish('partial', TWO_TESTS_MATCHED)
+  materialRename.release()
+  const refusal = await save
+  const material = await store.readLearningMaterialWithWithdrawals(studyId)
+
+  // Assert
+  assert.deepEqual(refusal, {
+    code: 'INVALID_REFERENCE',
+    message:
+      'codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/redirect.ts:2 that Codebook could not attribute to the cited test (The title pattern matched 2 tests in test/core/redirect.test.ts: ["Redirect","handles redirect with explicit status"], ["Redirect handles","redirect with explicit status"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.',
+  })
+  assert.deepEqual(
+    {
+      revision: material?.revision,
+      withdrawnCitations: material?.withdrawnCitations,
+    },
+    {
+      revision: 2,
+      withdrawnCitations: [
+        {
+          stepId: 'step-one',
+          sequence: 2,
+          reason:
+            'Saved learning step step-one: sequence 2 is a stop at src/redirect.ts:2 that Codebook could not attribute to the cited test (The title pattern matched 2 tests in test/core/redirect.test.ts: ["Redirect","handles redirect with explicit status"], ["Redirect handles","redirect with explicit status"]; Codebook requires exactly the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.',
+        },
+      ],
+    },
+  )
 })
