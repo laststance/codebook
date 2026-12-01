@@ -1408,9 +1408,9 @@ export async function workspaceHarness(
   let modelsNativeTabCloseFocus = false
   /** Whether the fake editor removes the group a disposed pane's tab left empty a moment after that tab closed instead of with it; see `removeEmptiedGroupsLater`. */
   let removesEmptiedGroupsLater = false
-  /** The pane whose `active` flag the fake editor has not cleared yet although another group took the focus; see `holdPaneDeactivation`. */
   /** The active states the panes go on reporting by their view type while the editor has not told them the newly active group; see `activatePaneGroupBeforePanes`. */
   const heldPaneActivity = new Map<string, boolean>()
+  /** The pane whose `active` flag the fake editor has not cleared yet although another group took the focus; see `holdPaneDeactivation`. */
   let heldActivePane: string | undefined
   /** Whether a pane revealed with the keyboard takes it a moment after `reveal()` returned, and whether that late take is being applied now; see `focusRevealedPanesLater`. */
   let focusesRevealedPanesLater = false,
@@ -3946,9 +3946,9 @@ export async function workspaceHarness(
     }
     if (kind === 'codebook.repositoryWiki') answerAsWikiDocument(value)
     // Both hosts initialize optimistic panel flags before the native tab/view-state acknowledgement arrives.
-    const register = (): void => {
+    const register = (column = value.viewColumn ?? 1): void => {
       registered = true
-      const group = nativeGroup(value.viewColumn ?? 1)
+      const group = nativeGroup(column)
       // A pane created without the keyboard in front of the text editor that has it hides that editor: the keyboard falls to the page body (row 694).
       if (options?.preserveFocus && textEditorHasKeyboardIn(group))
         keyboardOnBody = true
@@ -3971,7 +3971,7 @@ export async function workspaceHarness(
       replaceGroupObjects()
     }
     /**
-     * Registers the panel beside the window's only group as VS Code 1.148.0 does while that group is empty and locked: the editor adds a group and reports it with no tab, and the panel's tab and column follow in a later turn (Issue 398 attempt a11: 23 ms later); called at the panel's creation.
+     * Registers the panel beside the window's only group as VS Code 1.148.0 does while that group is empty and locked: the editor adds a group and reports it with no tab, reports the panel's tab in it in a later turn, opened and then shown, and tells the panel its column last (Issue 398 attempt a11: the tab came 23 ms after its group); called at the panel's creation.
      * @example registerBesideLockedOnlyGroup() // a group event for column 2, then the Application's tab in it
      */
     const registerBesideLockedOnlyGroup = (): void => {
@@ -3983,11 +3983,19 @@ export async function workspaceHarness(
           // A panel closed before its tab came leaves the added group to the editor, which removes it.
           if (!panels.has(value)) {
             const standing = currentGroupOf(added)
-            if (standing) removeEmptiedGroup(standing)
+            if (standing && !standing.tabs.length) removeEmptiedGroup(standing)
             return
           }
-          value.viewColumn = 2
-          register()
+          register(added.viewColumn)
+          // The pane still names its first column while the editor reports its tab, opened and then shown.
+          for (const changed of [false, true])
+            for (const listener of tabChangeListeners)
+              listener({
+                opened: changed ? [] : [nativeTab],
+                closed: [],
+                changed: changed ? [nativeTab] : [],
+              })
+          value.viewColumn = added.viewColumn
           value.notifyViewState()
         })
       })

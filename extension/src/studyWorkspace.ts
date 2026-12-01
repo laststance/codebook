@@ -53,6 +53,7 @@ import {
   STOP_OWN_FOCUS_BOUND_MS,
   PAUSED_SOURCE_MOVE_ATTEMPTS,
   PRESENTATION_FOCUS_COMMAND_PROBE_MS,
+  APPLICATION_REGISTRATION_POLL_MS,
   APPLICATION_TAB_KEEP_PROBE_MS,
   PLACEMENT_REFUSED_RECOVERY,
   PRESENTATION_READY_TIMEOUT_MS,
@@ -335,7 +336,6 @@ import { isCurrentRunRememberedWhileClosed } from './utils/isCurrentRunRemembere
 import { isDiffTabOfDocument } from './utils/isDiffTabOfDocument'
 import { isLiveSourceViewUri } from './utils/isLiveSourceViewUri'
 import { isNodeSourceSlotPath } from './utils/isNodeSourceSlotPath'
-import { isPaneActivityRetained } from './utils/isPaneActivityRetained'
 import { isProportionalEditorLayout } from './utils/isProportionalEditorLayout'
 import { isSameEditorLayoutShape } from './utils/isSameEditorLayoutShape'
 import { isShownRefusal } from './utils/isShownRefusal'
@@ -417,6 +417,7 @@ import {
   type ReplayRefusalKey,
 } from './utils/replayRefusals'
 import { retainEditorReadingPosition } from './utils/retainEditorReadingPosition'
+import { retainedPaneActivity } from './utils/retainedPaneActivity'
 import { runStopFilePaths } from './utils/runStopFilePaths'
 import { type LearnersChoice } from './utils/sameLearnersChoiceTarget'
 import { type CauseRoots, sanitizeCause } from './utils/sanitizeCause'
@@ -424,6 +425,7 @@ import { sanitizedStack } from './utils/sanitizedStack'
 import { sanitizeNodeTestHistory } from './utils/sanitizeNodeTestHistory'
 import { savedStudyIdentityLine } from './utils/savedStudyIdentityLine'
 import { selectStudy } from './utils/selectStudy'
+import type { SettledPaneActivities } from './utils/settledPaneActivities'
 import { settledWithin } from './utils/settledWithin'
 import { showPlainNotice } from './utils/showPlainNotice'
 import {
@@ -1054,7 +1056,7 @@ export class StudyWorkspace {
     panel: vscode.WebviewPanel
     column: vscode.ViewColumn | undefined
     registration?: { ready(): boolean; dispose(): void; error?: unknown }
-    /** The window's only group while its lock is off for this registration ({@link createEntryApplication}); {@link settleInitialApp} gives the lock back. */
+    /** The window's only group while its lock is off for this registration ({@link ensureAppInQueue}); {@link settleInitialApp} gives the lock back. */
     unlockedGroup?: symbol
   }
   private contextPanel?: vscode.WebviewPanel
@@ -1071,6 +1073,8 @@ export class StudyWorkspace {
   private heldBackReplay: { openToken: number | undefined } | undefined
   /** The editor's recent group and active text editor changes, for {@link refusePlacement}'s report (F382). */
   private readonly placementEvents = new PlacementEventLog()
+  /** How many view-state reports each owned pane's listener heard; a placement guard asks whether a pane reported after it took another own pane's group for the active one ({@link retainPresentationPlacement}). */
+  private readonly paneViewStateReports = { Application: 0, Study: 0 }
   /** The documents this host itself showed with `showTextDocument`, newest last and bounded, so a guard can tell a text editor or tab that Codebook's own step put in front from the learner's pick ({@link isCodebookOwnFocus}, Cycle 0072 native C72-2). */
   private readonly documentsShownByCodebook: { atMs: number; uri: string }[] =
     []
@@ -4519,8 +4523,8 @@ export class StudyWorkspace {
     const source = focusedSource()
     let appActive = this.app?.active,
       contextActive = this.contextPanel?.active
-    // What the panes report once the editor told them of the own pane whose report was taken for no change; none was yet.
-    let settledPanes: { app: boolean; context: boolean } | undefined
+    // What the panes report once the editor told them of the own pane whose group's change was taken for no change; none was yet.
+    let settledPanes: SettledPaneActivities | undefined
     // The focused group this receipt compares; only a receipt that accepts it follows the editor's own return to the Wiki's group (finding 606).
     let retainedFocus = {
       editor: textEditorFocusState(vscode.window.activeTextEditor),
@@ -4568,6 +4572,16 @@ export class StudyWorkspace {
         settledPanes,
         retainedFocus,
       }))
+      appActive = retainedPaneActivity(
+        appActive,
+        settledPanes?.Application,
+        this.paneViewStateReports.Application,
+      )
+      contextActive = retainedPaneActivity(
+        contextActive,
+        settledPanes?.Study,
+        this.paneViewStateReports.Study,
+      )
       retainedFocus = adoptWikiGroupReturn(
         retainedFocus,
         {
@@ -4604,16 +4618,9 @@ export class StudyWorkspace {
               this.webviewCloseRevisions.get(focusedWebview),
           source: isSameSource(),
           appActive:
-            isPaneActivityRetained(
-              this.app?.active,
-              appActive,
-              settledPanes?.app,
-            ) || this.isApplicationInactiveReportNoise(appActive),
-          contextActive: isPaneActivityRetained(
-            this.contextPanel?.active,
-            contextActive,
-            settledPanes?.context,
-          ),
+            appActive === this.app?.active ||
+            this.isApplicationInactiveReportNoise(appActive),
+          contextActive: contextActive === this.contextPanel?.active,
         },
         retainFocus,
       )
@@ -6065,7 +6072,7 @@ export class StudyWorkspace {
       signal?.throwIfAborted()
       this.installReaders()
       // A first entry that is refused before anything was arranged closes the Application pane it created.
-      const createsApp = firstOpen && !this.app
+      let createsApp = firstOpen && !this.app
       if (this.liveComposition || this.summaryComposition)
         await this.prepareApplicationGroup(
           signal,
@@ -6086,7 +6093,7 @@ export class StudyWorkspace {
           // A Live Return (origin presentation) keeps its own handoff and the command order its tests pin.
           forAgent && this.liveComposition && origin === 'study',
         )
-      else await this.createEntryApplication(signal, lifetime)
+      else createsApp = await this.createEntryApplication(signal, firstOpen)
       if (createsApp) unarrangedApp = this.app
       await this.settleInitialApp(signal, lifetime)
       // A learner move after failed entry releases our unfinished placement, even when the same app panel survives.
@@ -14180,10 +14187,8 @@ export class StudyWorkspace {
         identity,
         grid.groups.length + insertedMainGroups,
       )
-      // Decided right before the pane exists: an Open may have made one outside the queue since this transaction began (Cycle 0046 OCR1-7).
-      const paneBefore = this.app
-      const panel = this.ensureApp()
-      if (!paneBefore) createdPanel = panel
+      const { panel, created } = await this.ensureAppInQueue(assertCurrent)
+      if (created) createdPanel = panel
       const groupsRemovedByMove = this.watchGroupLeftByApplication(panel)
       // Move only the owned panel; none of the original groups or their lock states is modified.
       if (panel.viewColumn !== vscode.ViewColumn.One)
@@ -15675,7 +15680,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Locks or unlocks the editor's active group and names the group whose lock changed, which the extension API cannot read otherwise; {@link reserveApplicationGroup} locks with it once, right after {@link assertApplicationLockTarget}, and {@link unlockOnlyEmptyGroup} unlocks with it, in place of the bare command.
+   * Locks or unlocks the editor's active group and names the group whose lock changed, which the extension API cannot read otherwise; {@link reserveApplicationGroup} locks with it once, right after {@link assertApplicationLockTarget}, {@link unlockOnlyEmptyGroup} unlocks with it and {@link relockOnlyGroup} locks with it again, in place of the bare command. In a window with one group an activation of that group reads like a whole tab model ({@link listsEveryTabGroup}); none came with the command in the native takes (Issue 398).
    * The command takes no argument and locks the group the editor names as active when it runs (Cursor 3.23.12 `workbench.desktop.main.js` 11684:15251 with 11678:92962 and 11678:65035; VS Code 1.140.0 987:12723 with 981:147922). A group's lock that changes fires its model's `GROUP_LOCKED` change (kind 3) and nothing else (Cursor 17264:18055, VS Code 705:29187); the editor's tab model service has no case for that kind and sends the extension host a whole new tab model, marking as active the group the editor names at that moment, the group the lock just locked (Cursor 17269:31902 and 17269:31013, VS Code 725:7861 and 725:7244). The extension host replaces every group with it and fires one change that lists every group (Cursor `extensionHostProcess.js` 131:33177), while a group the editor only activates is sent alone (131:33740, from 17269:28251). That model is sent while the command runs, before its answer, and the extension host takes the messages in the order they were sent (48:19868), so it reaches this listener before the command's answer; a group Cursor activates after the lock reaches it only afterwards, whether or not before Codebook reads the tab model (row 650).
    * @param command - The editor's lock or unlock command.
    * @returns
@@ -16285,7 +16290,7 @@ export class StudyWorkspace {
     if (focusCommand) await this.executeEditorCommand(focusCommand)
     assertCurrent()
     if (!(await this.provenLeftoverGroup(marker))) return undefined
-    // The main editor's only group is kept whatever closes it, so the proven leftover stays where it is with its lock: unlocked, Cursor 3.30.14 would close it once the Application's new group comes above it (Cycle 0133 D12). An entry that adds no group above it takes the lock off only while the Application registers there ({@link createEntryApplication}).
+    // The main editor's only group is kept whatever closes it, so the proven leftover stays where it is with its lock: unlocked, Cursor 3.30.14 would close it once the Application's new group comes above it (Cycle 0133 D12). An entry that adds no group above it takes the lock off only while the Application registers there ({@link ensureAppInQueue}).
     if (marker.groupCount === 1)
       return {
         groupCount: 1,
@@ -18368,66 +18373,88 @@ export class StudyWorkspace {
 
   /**
    * Creates the Application of an entry that reserves no group for it; called by {@link open} when neither the Live nor the Summary composition does ({@link prepareApplicationGroup}).
-   * The window's only group can be empty and locked: the Application group an earlier window left is kept like that ({@link retireProvenLeftoverGroup}), and so is a group the learner locked and emptied. The editor opens no webview in such a group, whatever column is named: it adds a group beside it, and reports that group before the pane's tab (VS Code 1.148.0, Issue 398 attempt a11), so every entry was refused as a change the learner made. The lock is off while the pane registers in that group, and {@link settleInitialApp} gives it back, so no lock the learner set is removed.
+   * With another group in the window the pane is created at once. In a window whose only group is empty it is created in the layout queue, because the lock that group may have comes off first ({@link ensureAppInQueue}): a preparation that waited in the queue then finds the pane, and waits for its registration.
    * @param signal - The entry's cancellation.
-   * @param lifetime - The reader's lifetime the entry began in.
+   * @param firstOpen - Whether the entry is the reader's first.
+   * @returns Whether this first entry created the pane, so a refusal closes it; a run's preparation that the queue ran before may have made it instead.
    * @throws The entry's cancellation, its Close, or the pane's failed creation, once the lock is given back.
-   * @example await this.createEntryApplication(signal, lifetime) // the Application registers in column 1 of a window with one empty locked group
+   * @example const createsApp = await this.createEntryApplication(signal, true) // => true: the Application registers in column 1 of a window with one empty locked group
    */
   private async createEntryApplication(
     signal: AbortSignal | undefined,
-    lifetime: number,
-  ): Promise<void> {
-    const unlockedGroup = await this.unlockOnlyEmptyGroup(signal)
-    try {
-      this.assertLifetime(lifetime)
-      signal?.throwIfAborted()
+    firstOpen: boolean,
+  ): Promise<boolean> {
+    if (!this.isOnlyGroupEmpty()) {
+      const created = !this.app
       this.ensureApp()
+      return firstOpen && created
+    }
+    return this.withLayout(signal, async (_lifetime, assertCurrent) => {
+      const { created } = await this.ensureAppInQueue(assertCurrent)
+      return firstOpen && created
+    })
+  }
+
+  /** Says whether the editor would open a new Application in the window's only group, which it does not do while that group is empty and locked; asked by {@link createEntryApplication} and {@link unlockOnlyEmptyGroup}. @returns `true` for a reader without its pane in a window with one group and no tab. @example this.isOnlyGroupEmpty() // => false once the Application's tab registered */
+  private isOnlyGroupEmpty(): boolean {
+    const [group, ...others] = vscode.window.tabGroups.all
+    return !this.app && group?.tabs.length === 0 && !others.length
+  }
+
+  /**
+   * Creates the Application pane inside the layout queue, with the lock of the window's only group off while the pane registers there; called by {@link createEntryApplication} and {@link reserveApplicationGroup}.
+   * An editor opens no webview in its only group while that group is empty and locked, whatever column is named: it adds a group beside it, and reports that group before the pane's tab (VS Code 1.148.0, Issue 398 attempt a11), which the registration check takes for the learner's change. A window comes to that group by a reload with a replay open ({@link retireProvenLeftoverGroup} keeps it), by a lock the learner set, and in Cursor while its Agent chat is no editor part, when a reservation's own new group is the only one left ({@link hasClosedFirstOriginalGroup}). {@link settleInitialApp} gives the lock back.
+   * @param assertCurrent - The transaction's lifetime and cancellation guard.
+   * @returns The pane, and whether this call created it: another caller may have made one outside the queue since the transaction began (Cycle 0046 OCR1-7).
+   * @throws What `assertCurrent` or the pane's creation throws, once the lock is given back.
+   * @example const { panel, created } = await this.ensureAppInQueue(assertCurrent)
+   */
+  private async ensureAppInQueue(
+    assertCurrent: () => void,
+  ): Promise<{ panel: vscode.WebviewPanel; created: boolean }> {
+    const unlockedGroup = await this.unlockOnlyEmptyGroup()
+    try {
+      assertCurrent()
+      const created = !this.app
+      const panel = this.ensureApp()
+      // Without a lock to give back, a registration under way keeps the one it owes.
+      if (unlockedGroup && this.initialAppPlacement)
+        this.initialAppPlacement.unlockedGroup = unlockedGroup
+      return { panel, created }
     } catch (error) {
       await this.relockOnlyGroup(unlockedGroup)
       throw error
     }
-    // Without a lock to give back, a registration under way keeps the one it owes.
-    if (unlockedGroup && this.initialAppPlacement)
-      this.initialAppPlacement.unlockedGroup = unlockedGroup
   }
 
   /**
-   * Takes the lock off the window's only group while that group is empty, for {@link createEntryApplication}; a reader that already has its Application changes nothing.
-   * The extension API cannot read a lock, so the command runs whether or not the group is locked; its report says whether it was ({@link changeActiveEditorGroupLock}).
-   * @param signal - The entry's cancellation, for the layout queue's wait.
-   * @returns The group's identity when its lock came off; `undefined` when the window has another group or a tab, or the group was not locked.
-   * @example const unlockedGroup = await this.unlockOnlyEmptyGroup(signal) // => undefined in a window whose only group was not locked
+   * Takes the lock off the window's only group while that group is empty, for {@link ensureAppInQueue}; a window with another group or a tab changes nothing.
+   * The extension API cannot read a lock, so the command runs whether or not the group is locked; its report says whether it was ({@link changeActiveEditorGroupLock}). In a window with one group an activation of that group reads like a lock's change, so one layout read comes first: what the editor sent before it has arrived by its answer. An editor that refuses the command leaves the group as it is.
+   * @returns The group's identity when its lock came off; `undefined` otherwise.
+   * @example const unlockedGroup = await this.unlockOnlyEmptyGroup() // => undefined in a window whose only group was not locked
    */
-  private async unlockOnlyEmptyGroup(
-    signal: AbortSignal | undefined,
-  ): Promise<symbol | undefined> {
-    const isOnlyGroupEmpty = (): boolean =>
-      !this.app &&
-      vscode.window.tabGroups.all.length === 1 &&
-      vscode.window.tabGroups.all[0]?.tabs.length === 0
-    // With another group in the window the editor opens the pane in the column it names, whatever its lock.
-    if (!isOnlyGroupEmpty()) return undefined
-    return this.withLayout(signal, async () => {
-      // An earlier transaction of the queue may have added a group, whose lock the command would reach.
-      if (!isOnlyGroupEmpty()) return undefined
-      const { reported, identity } = await this.changeActiveEditorGroupLock(
-        'workbench.action.unlockEditorGroup',
-      )
-      return reported ? identity : undefined
-    })
+  private async unlockOnlyEmptyGroup(): Promise<symbol | undefined> {
+    if (!this.isOnlyGroupEmpty()) return undefined
+    await this.executeEditorCommand('vscode.getEditorLayout')
+    // Read again: the editor may have told another group meanwhile, whose lock the command would reach.
+    if (!this.isOnlyGroupEmpty()) return undefined
+    const lock = await this.changeActiveEditorGroupLock(
+      'workbench.action.unlockEditorGroup',
+    ).catch(() => undefined)
+    return lock?.reported ? lock.identity : undefined
   }
 
   /**
-   * Gives the window's only group its lock back once the Application's registration ended ({@link settleInitialApp}) or never began ({@link createEntryApplication}).
+   * Gives the window's only group its lock back once the Application's registration ended ({@link settleInitialApp}) or never began ({@link ensureAppInQueue}).
+   * A group the learner opened meanwhile keeps the lock off: the lock command names no group and could lock that one. When it did (the group opened while the command was on its way), the lock comes off it again.
    * @param unlockedGroup - The identity {@link unlockOnlyEmptyGroup} answered; `undefined` changes nothing.
+   * @returns Once the lock is back, or stays off; a lock the editor refuses to set again ends no entry whose Application stands in that group.
    * @example await this.relockOnlyGroup(unlockedGroup) // the Application stands in the locked group
    */
   private async relockOnlyGroup(
     unlockedGroup: symbol | undefined,
   ): Promise<void> {
     const [group, ...others] = vscode.window.tabGroups.all
-    // The lock command names no group: beside another group it could lock that one, so the lock stays off.
     if (
       unlockedGroup === undefined ||
       group === undefined ||
@@ -18435,15 +18462,27 @@ export class StudyWorkspace {
       this.editorGroupIdentities.get(group) !== unlockedGroup
     )
       return
-    // A lock the editor refuses to set again ends no entry whose Application stands in that group.
-    await this.executeEditorCommand('workbench.action.lockEditorGroup').then(
-      () => undefined,
-      () => undefined,
+    const lock = await this.changeActiveEditorGroupLock(
+      'workbench.action.lockEditorGroup',
+    ).catch(() => undefined)
+    const isMisdirected =
+      lock?.reported === true && lock.identity !== unlockedGroup
+    // The unlock names no group either: it runs only while the group the lock reached is the active one.
+    if (
+      isMisdirected &&
+      this.editorGroupIdentities.get(vscode.window.tabGroups.activeTabGroup) ===
+        lock.identity
     )
+      await this.executeEditorCommand(
+        'workbench.action.unlockEditorGroup',
+      ).then(
+        () => undefined,
+        () => undefined,
+      )
   }
 
   /**
-   * Drains owned app creation for {@link open} before passive layout reads, retaining cancellation and learner-change checks, and gives the window's only group the lock back that was off meanwhile ({@link createEntryApplication}).
+   * Drains owned app creation for {@link open} before passive layout reads, retaining cancellation and learner-change checks, and gives the window's only group the lock back that was off meanwhile ({@link ensureAppInQueue}).
    * @param signal - The caller's cancellation.
    * @param lifetime - The reader's lifetime the caller began in.
    * @throws The registration's refusal, its bound, the cancellation or a Close.
@@ -18460,6 +18499,9 @@ export class StudyWorkspace {
       await this.relockOnlyGroup(placement?.unlockedGroup)
       if (placement) placement.unlockedGroup = undefined
     }
+    // A Close or a cancellation may have come while the lock went back.
+    this.assertLifetime(lifetime)
+    signal?.throwIfAborted()
   }
 
   /**
@@ -18489,6 +18531,7 @@ export class StudyWorkspace {
       'new application native registration',
       PRESENTATION_READY_TIMEOUT_MS,
       signal,
+      APPLICATION_REGISTRATION_POLL_MS,
     )
     this.assertLifetime(lifetime)
     signal?.throwIfAborted()
@@ -21892,7 +21935,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Notes one view-state report of an owned pane for the refusal report: whether it is active and visible and the column the editor gives it; called by the view-state listeners of {@link bindApplicationPanel} and {@link bindContextPanel}.
+   * Notes one view-state report of an owned pane for the refusal report (whether it is active and visible and the column the editor gives it) and counts it for the placement guards ({@link paneViewStateReports}); called by the view-state listeners of {@link bindApplicationPanel} and {@link bindContextPanel}.
    * @param name - Which pane reported.
    * @param panel - The pane.
    * @example this.notePlacementViewState('Application', panel) // records 'Application view state active=true visible=true column=1'
@@ -21901,6 +21944,7 @@ export class StudyWorkspace {
     name: 'Application' | 'Study',
     panel: vscode.WebviewPanel,
   ): void {
+    this.paneViewStateReports[name]++
     // A pane the editor disposed meanwhile throws from its getters; a note never fails the listener.
     try {
       this.placementEvents.record(

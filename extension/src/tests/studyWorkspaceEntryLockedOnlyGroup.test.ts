@@ -8,7 +8,7 @@ import { test } from 'node:test'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
-import { workspaceHarness } from './studyWorkspaceHarness'
+import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
 
 /** The harness a test drives. */
 type Harness = Awaited<ReturnType<typeof workspaceHarness>>
@@ -49,6 +49,23 @@ async function windowWithOneLockedGroup(): Promise<Harness> {
   harness.useNativeLayout({ orientation: 0, groups: [{}] })
   harness.leaveEmptyLockedGroup(1)
   return harness
+}
+
+/**
+ * Tells when the next entry asked for its Application: it then stands in the layout queue, or its pane is registering.
+ * @param harness - The workspace harness.
+ * @returns Settles once the entry asked.
+ * @example await entryAskedForApplication(harness)
+ */
+function entryAskedForApplication(harness: Harness): Promise<void> {
+  return new Promise((resolve) => {
+    const create = harness.reader['createEntryApplication'].bind(harness.reader)
+    harness.reader['createEntryApplication'] = (...rest) => {
+      const creating = create(...rest)
+      resolve()
+      return creating
+    }
+  })
 }
 
 /** The Study an entry from one locked group arranges: the Application keeps its place in the locked group. */
@@ -270,10 +287,550 @@ test('an entry cancelled while the lock comes off opens no Application and puts 
     assert.deepEqual(arrangedGroups(harness), [
       { column: 1, locked: true, tabs: [], shown: undefined },
     ])
-    assert.equal(harness.panelColumn('codebook.scopedBrowser'), undefined)
+    assert.equal(harness.peakPanels(), 0)
   } finally {
     unlocking.release()
     await opening.catch(() => undefined)
+    await harness.close()
+  }
+})
+
+for (const { ended, peakPanels, openAndEnd } of [
+  {
+    ended: 'a Close while the lock comes off',
+    peakPanels: 0,
+    openAndEnd: async (harness: Harness): Promise<void> => {
+      const unlocking = harness.holdNextCommand(
+        'workbench.action.unlockEditorGroup',
+      )
+      const rejected = assert.rejects(harness.reader.open())
+      await unlocking.started
+      const closing = harness.reader.close()
+      unlocking.release()
+      await closing
+      await rejected
+    },
+  },
+  {
+    ended: 'a Close while the Application registers',
+    peakPanels: 1,
+    openAndEnd: async (harness: Harness): Promise<void> => {
+      harness.delayPanelRegistration('codebook.scopedBrowser')
+      const rejected = assert.rejects(harness.reader.open())
+      await waitUntil(
+        () => harness.panelColumn('codebook.scopedBrowser') !== undefined,
+        'pending native application',
+        1_000,
+      )
+      await harness.reader.close()
+      await rejected
+    },
+  },
+  {
+    ended: 'a cancellation while the Application registers',
+    peakPanels: 1,
+    openAndEnd: async (harness: Harness): Promise<void> => {
+      harness.delayPanelRegistration('codebook.scopedBrowser')
+      const cancellation = new AbortController()
+      const rejected = assert.rejects(
+        harness.reader.open(cancellation.signal),
+        { name: 'AbortError' },
+      )
+      await waitUntil(
+        () => harness.panelColumn('codebook.scopedBrowser') !== undefined,
+        'pending native application',
+        1_000,
+      )
+      cancellation.abort()
+      await rejected
+    },
+  },
+  {
+    ended: 'a failed creation of the Application',
+    peakPanels: 0,
+    openAndEnd: async (harness: Harness): Promise<void> => {
+      harness.failNextPanelCreation('codebook.scopedBrowser')
+      await assert.rejects(
+        harness.reader.open(),
+        /Injected native panel creation failure/,
+      )
+    },
+  },
+])
+  // Value: protects=however the registration ends, the only group is left as it was: empty, with its lock and no Application; fails_when=the lock is given back only after a success or a refusal, or a pane appears after a Close; no_claim=an end in a window that has another group by then, whose lock stays off
+  test(`${ended} leaves the only group empty and locked`, async () => {
+    // Arrange
+    const harness = await windowWithOneLockedGroup()
+    try {
+      // Act
+      await openAndEnd(harness)
+
+      // Assert
+      assert.deepEqual(arrangedGroups(harness), [
+        { column: 1, locked: true, tabs: [], shown: undefined },
+      ])
+      assert.equal(harness.panelColumn('codebook.scopedBrowser'), undefined)
+      assert.equal(harness.peakPanels(), peakPanels)
+    } finally {
+      await harness.close()
+    }
+  })
+
+// Value: protects=the lock of a group that came while the entry waited its turn in the layout queue stays; fails_when=the entry takes a lock off without looking at the window again once its turn came; no_claim=a group that comes while the unlock command itself runs
+test('a locked group that came while the entry waited its turn keeps its lock', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  let endEarlierTransaction = (): void => {}
+  const earlierTransaction = new Promise<void>((resolve) => {
+    endEarlierTransaction = resolve
+  })
+  const earlier = harness.reader['withLayout'](
+    undefined,
+    () => earlierTransaction,
+  )
+  try {
+    const asked = entryAskedForApplication(harness)
+    const opening = harness.reader.open()
+    await asked
+
+    // Act
+    harness.focusEmptyGroup(2)
+    harness.lockGroupAsLearner(2)
+    endEarlierTransaction()
+    await earlier
+    await opening
+
+    // Assert
+    assert.equal(
+      harness.commands.includes('workbench.action.unlockEditorGroup'),
+      false,
+    )
+    assert.equal(
+      arrangedGroups(harness).find(({ column }) => column === 2)?.locked,
+      true,
+    )
+  } finally {
+    endEarlierTransaction()
+    await harness.close()
+  }
+})
+
+// Value: protects=the lock of a group the learner opens while the entry reads the layout, right before it takes a lock off, stays; fails_when=the unlock is sent after that read without looking at the window again; no_claim=a group that opens while the unlock command itself runs
+test('a group the learner opens and locks while the layout is read keeps its lock', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  const create = harness.reader['createEntryApplication'].bind(harness.reader)
+  const layoutRead = new Promise<ReturnType<typeof harness.holdNextCommand>>(
+    (resolve) => {
+      harness.reader['createEntryApplication'] = (...rest) => {
+        // The entry's next layout read is the one before its unlock.
+        resolve(harness.holdNextCommand('vscode.getEditorLayout'))
+        return create(...rest)
+      }
+    },
+  )
+  const opening = harness.reader.open()
+  const held = await layoutRead
+  try {
+    await held.started
+
+    // Act
+    harness.focusEmptyGroup(2)
+    harness.lockGroupAsLearner(2)
+    held.release()
+    await opening
+
+    // Assert
+    assert.equal(
+      harness.commands.includes('workbench.action.unlockEditorGroup'),
+      false,
+    )
+    assert.equal(
+      arrangedGroups(harness).find(({ column }) => column === 2)?.locked,
+      true,
+    )
+  } finally {
+    held.release()
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's new only group gets no lock when the group whose lock came off was closed meanwhile; fails_when=the lock goes back to whichever group is the only one then; no_claim=a group opened beside the first one, which the entry leaves alone too
+test('the learner’s new only group is not locked when the group whose lock came off was closed', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  const registerPanel = harness.delayPanelRegistration('codebook.scopedBrowser')
+  const opening = harness.reader.open()
+  const rejected = assert.rejects(
+    opening,
+    /Native panes or learner focus changed while the new application registered/,
+  )
+  try {
+    await waitUntil(
+      () => harness.panelColumn('codebook.scopedBrowser') !== undefined,
+      'pending native application',
+      1_000,
+    )
+    const [unlockedGroup] = harness.groups
+    assert.ok(unlockedGroup)
+
+    // Act
+    harness.focusEmptyGroup(2)
+    await harness.editor.window.tabGroups.close(unlockedGroup)
+    await rejected
+
+    // Assert
+    assert.deepEqual(arrangedGroups(harness), [
+      { column: 1, locked: false, tabs: [], shown: undefined },
+    ])
+    assert.equal(
+      harness.commands.includes('workbench.action.lockEditorGroup'),
+      false,
+    )
+  } finally {
+    registerPanel()
+    await harness.close()
+  }
+})
+
+// Value: protects=an editor that refuses to set the lock again keeps the Study it opened; fails_when=the entry ends with the command's refusal although its Application stands in the group; no_claim=that the lock comes back in such an editor
+test('an editor that refuses to set the lock again keeps the Study', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  harness.failNextCommand('workbench.action.lockEditorGroup')
+  try {
+    // Act
+    await harness.reader.open()
+
+    // Assert
+    assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+    assert.deepEqual(
+      arrangedGroups(harness).map(({ tabs }) => tabs),
+      [
+        ['codebook · Application'],
+        ['Captured-overview.mts'],
+        ['codebook · Study'],
+      ],
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=an open Study whose every editor the learner closed, and then the other groups, opens again in the locked group that is left; fails_when=only a reader's first entry takes the lock off; no_claim=a Study whose groups the learner left standing
+test('Open Study Workspace arranges the Study again after the learner closed every editor and group of it', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  try {
+    await harness.reader.open()
+    for (const tab of harness.groups.flatMap((group) => [...group.tabs]))
+      harness.closeTabByHand(tab)
+    for (const group of harness.groups
+      .filter(({ viewColumn }) => viewColumn > 1)
+      .toReversed())
+      await harness.editor.window.tabGroups.close(group)
+    assert.deepEqual(arrangedGroups(harness), [
+      { column: 1, locked: true, tabs: [], shown: undefined },
+    ])
+
+    // Act
+    await harness.reader.open()
+
+    // Assert
+    assert.deepEqual(arrangedGroups(harness), ARRANGED_STUDY)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the lock of an only group that holds the learner's file stays untouched: the editor opens the Application there; fails_when=the entry takes the lock off a group that is not empty; no_claim=the editor's own placement, which the native checks of Issue 398 cover
+test('the lock of an only group that holds the learner’s file is not taken off', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  harness.focusMutableDraft('learner-notes.ts', 1)
+  try {
+    // Act
+    await harness.reader.open()
+
+    // Assert
+    assert.deepEqual(
+      harness.commands.filter((command) => command.endsWith('lockEditorGroup')),
+      [],
+    )
+    assert.equal(
+      arrangedGroups(harness).find(({ tabs }) =>
+        tabs.includes('learner-notes.ts'),
+      )?.locked,
+      true,
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+for (const { state, locked } of [
+  { state: 'locked', locked: true },
+  { state: 'not locked', locked: false },
+] as const)
+  // Value: protects=a run whose view is asked for while the entry's lock command is on its way waits for the entry's pane and uses it: both succeed and the group's lock is as it was; fails_when=the layout queue is released between the unlock and the pane's creation, so the run's preparation starts first, its New Group Above reads as the learner's change and the Open is refused (review finding of Cycle 0158), in a window whose only group was never locked too; no_claim=a run whose preparation starts before the entry
+  test(`a run whose view is asked for while the lock comes off and the entry both succeed in a window whose only empty group is ${state}`, async () => {
+    // Arrange
+    const harness = await workspaceHarness(false)
+    harness.useNativeLayout({ orientation: 0, groups: [{}] })
+    if (locked) harness.leaveEmptyLockedGroup(1)
+    else harness.leaveEmptyGroup(1)
+    const registerPanel = harness.delayPanelRegistration(
+      'codebook.scopedBrowser',
+    )
+    const unlocking = harness.holdNextCommand(
+      'workbench.action.unlockEditorGroup',
+    )
+    try {
+      const opening = harness.reader.open()
+      await unlocking.started
+      const viewing = harness.reader.presentation.createViewport(
+        'mcp-run',
+        () => {},
+        () => {},
+        'normal',
+      )
+
+      // Act
+      unlocking.release()
+      await waitUntil(
+        () => harness.panelColumn('codebook.scopedBrowser') !== undefined,
+        'pending native application',
+        1_000,
+      )
+      registerPanel()
+      await opening
+      await viewing
+
+      // Assert: the run's view has its own locked group above the group the entry began in, whose lock is as it was.
+      assert.deepEqual(arrangedGroups(harness), [
+        {
+          column: 1,
+          locked: true,
+          tabs: ['codebook · Application mcp-run'],
+          shown: 'codebook · Application mcp-run',
+        },
+        {
+          column: 2,
+          locked,
+          tabs: ['Captured-overview.mts'],
+          shown: 'Captured-overview.mts',
+        },
+        {
+          column: 3,
+          locked: false,
+          tabs: ['codebook · Study'],
+          shown: 'codebook · Study',
+        },
+      ])
+      assert.equal(harness.counts().panels, 2)
+      assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+    } finally {
+      unlocking.release()
+      registerPanel()
+      await harness.close()
+    }
+  })
+
+// Value: protects=the Application of a run that the layout queue ran before an Open stays when that Open's request is cancelled; fails_when=the Open counts the pane it found after its wait as the pane it created and closes it; no_claim=an Open that created the pane itself, whose refusal closes it
+test('an Open cancelled after it waited for a run keeps the run’s Application', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  harness.leaveEmptyGroup(1)
+  const inserting = harness.holdNextCommand('workbench.action.newGroupAbove')
+  const preparing = harness.reader['prepareApplicationGroup'](
+    undefined,
+    undefined,
+    false,
+    undefined,
+    true,
+  )
+  const cancellation = new AbortController()
+  const settle = harness.reader['settleInitialApp'].bind(harness.reader)
+  harness.reader['settleInitialApp'] = async (
+    signal,
+    lifetime,
+  ): Promise<void> => {
+    await settle(signal, lifetime)
+    // The request is cancelled once the Open's own wait for the pane ended.
+    if (signal === cancellation.signal)
+      cancellation.abort(new Error('the request was cancelled'))
+  }
+  try {
+    await inserting.started
+    const asked = entryAskedForApplication(harness)
+    const opening = harness.reader.open(cancellation.signal)
+    const rejected = assert.rejects(opening, /the request was cancelled/)
+    await asked
+
+    // Act
+    inserting.release()
+    const preparedPane = await preparing
+    await rejected
+
+    // Assert
+    assert.equal(harness.reader['app'], preparedPane)
+    assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
+  } finally {
+    inserting.release()
+    await harness.close()
+  }
+})
+
+// Value: protects=a Close that ends while the lock goes back ends the entry there: no Study groups are added and no record of them is written; fails_when=the closed reader's entry goes on to its arrangement, leaving empty groups and a record of them; no_claim=a Close before the pane registered, which the registration's wait notices
+test('a Close that ends while the lock goes back leaves the one group and no record', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  const locking = harness.holdNextCommand('workbench.action.lockEditorGroup')
+  const opening = harness.reader.open()
+  const rejected = assert.rejects(opening)
+  try {
+    await locking.started
+
+    // Act
+    await harness.reader.close()
+    locking.release()
+    await rejected
+
+    // Assert
+    assert.deepEqual(arrangedGroups(harness), [
+      { column: 1, locked: true, tabs: [], shown: undefined },
+    ])
+    assert.equal(
+      harness.applicationGroupMarkers.get('codebook.applicationGroup.v1'),
+      undefined,
+    )
+  } finally {
+    locking.release()
+    await harness.close()
+  }
+})
+
+// Value: protects=a group the learner opens while the lock goes back does not keep a lock: the lock command names no group and can reach that one; fails_when=the entry sends the bare command and never looks which group it locked; no_claim=that the first group's lock comes back in that case
+test('a group the learner opens while the lock goes back is not left locked', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  const locking = harness.holdNextCommand('workbench.action.lockEditorGroup')
+  const opening = harness.reader.open().catch(() => undefined)
+  try {
+    await locking.started
+
+    // Act
+    const learnersGroup = harness.focusEmptyGroup(2)
+    locking.release()
+    await opening
+
+    // Assert
+    assert.equal(Boolean(learnersGroup.locked), false)
+  } finally {
+    locking.release()
+    await harness.close()
+  }
+})
+
+// Value: protects=an editor that refuses the unlock command opens the Study in an only group that was not locked; fails_when=the entry ends with the command's refusal although the group needed no unlock; no_claim=a locked only group in such an editor, whose registration is refused
+test('an editor that refuses the unlock still opens the Study in an only group that is not locked', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  harness.leaveEmptyGroup(1)
+  harness.failNextCommand('workbench.action.unlockEditorGroup')
+  try {
+    // Act
+    await harness.reader.open()
+
+    // Assert
+    assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=an only group that was never locked stays unlocked when the editor's report of its activation was still on its way: with one group that report lists every group, as a lock's change does; fails_when=the entry takes the report for the lock's change and locks the group at the end; no_claim=a report that comes while the unlock command itself runs, which no native take shows
+test('a late report of the only group’s activation is not taken for its lock', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  harness.leaveEmptyGroup(1)
+  const execute = harness.editor.commands.executeCommand
+  let isReportPending = true
+  harness.editor.commands.executeCommand = function (
+    this: unknown,
+    name: string,
+    ...rest: unknown[]
+  ) {
+    // The report reaches the extension host with the next command's answer.
+    if (isReportPending && !harness.reader['app']) {
+      isReportPending = false
+      harness.leaveEmptyGroup(1)
+    }
+    return execute.call(this, name, ...rest)
+  }
+  try {
+    // Act
+    await harness.reader.open()
+
+    // Assert
+    assert.equal(isReportPending, false)
+    assert.equal(
+      arrangedGroups(harness).some((group) => group.locked),
+      false,
+    )
+  } finally {
+    harness.editor.commands.executeCommand = execute
+    await harness.close()
+  }
+})
+
+/**
+ * Makes a Cursor window whose Agent chat is no editor part (a view in the side bar, or closed), with one group that the learner emptied by closing its only file: Cursor closes that group as soon as another is added above it.
+ * @returns The harness, with its reader's own timer stopped.
+ * @example const harness = await cursorWindowWithOneEmptiedGroup()
+ */
+async function cursorWindowWithOneEmptiedGroup(): Promise<Harness> {
+  const harness = await workspaceHarness()
+  readerSeams(harness).stopOwnTimer()
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  const file = harness.focusMutableDraft('popup.js', 1)
+  harness.useHostAppName('Cursor')
+  harness.closeEmptiedGroupAtInsertion()
+  // Every tab of the one group closes, the fixture's own too.
+  for (const tab of harness.groups.flatMap((group) => [...group.tabs]))
+    if (tab !== file.tab) harness.closeTabByHand(tab)
+  harness.closeTabByHand(file.tab)
+  return harness
+}
+
+// Value: protects=a run's view opens at the first attempt in Cursor while its Agent chat is no editor part and the only group was emptied: Cursor closes that group as Codebook adds the Application's above it, so the new group, which Codebook locks, is the window's only one; fails_when=the Application is created in that locked only group, so the editor adds a group beside it and the run is refused with the registration's sentence; no_claim=Cursor's own close of an emptied group, which closeEmptiedGroupAtInsertion models
+test('a run’s view opens in Cursor when its own new group is the only group left', async () => {
+  // Arrange
+  const harness = await cursorWindowWithOneEmptiedGroup()
+  try {
+    // Act
+    await harness.reader.presentation.createViewport(
+      'owned-run',
+      () => {},
+      () => {},
+      'normal',
+    )
+
+    // Assert: the view stands in its locked group.
+    const viewGroup = harness.groups.find((group) =>
+      group.tabs.some(
+        (tab) =>
+          tab.input instanceof harness.editor.TabInputWebview &&
+          tab.input.viewType.endsWith('codebook.scopedBrowser'),
+      ),
+    )
+    assert.ok(viewGroup)
+    assert.equal(viewGroup.viewColumn, 1)
+    assert.equal(Boolean(viewGroup.locked), true)
+  } finally {
     await harness.close()
   }
 })

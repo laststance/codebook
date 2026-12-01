@@ -3,6 +3,8 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+
 import {
   takeUnreportedListenerErrors,
   workspaceHarness,
@@ -270,6 +272,57 @@ test('the fake Cursor treats the group of the file the learner selected as the m
 
     // Assert
     assert.equal(harness.lastActiveMainColumn(), 2)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the fake editor opening a webview as VS Code 1.148.0 does in a window whose only group is empty and locked (Issue 398 attempt a11): it adds a group beside that one, which keeps the focus, reports the group before the webview's tab and tells the webview its column last, so an entry that leaves the lock on is refused in a test too; fails_when=the fake opens the webview in the locked group, or reports its tab with the group; no_claim=the delays between the reports, and Cursor and Devin Desktop, whose takes hold no such opening
+test('the fake editor opens a webview beside the only group while that group is empty and locked', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{}] })
+    harness.leaveEmptyLockedGroup(1)
+    const reports: string[] = []
+    const arranged = (): string =>
+      harness.groups
+        .map(
+          (group) =>
+            `${group.viewColumn}${group.locked ? ' locked' : ''} [${group.tabs.map((tab) => tab.label).join()}]`,
+        )
+        .join(', ')
+    const { tabGroups } = harness.editor.window
+    tabGroups.onDidChangeTabGroups((event) => {
+      for (const group of event.opened)
+        reports.push(`group ${group.viewColumn} opened: ${arranged()}`)
+    })
+    tabGroups.onDidChangeTabs((event) => {
+      for (const tab of event.opened)
+        reports.push(`${tab.label} opened: ${arranged()}`)
+      for (const tab of event.changed)
+        reports.push(`${tab.label} shown, panel column ${panel.viewColumn}`)
+    })
+
+    // Act
+    const panel = harness.editor.window.createWebviewPanel(
+      'codebook.scopedBrowser',
+      'codebook · Application',
+      { viewColumn: 1, preserveFocus: true },
+    )
+    await waitUntil(
+      () => panel.viewColumn === 2,
+      'the panel beside the locked group',
+      1_000,
+    )
+
+    // Assert
+    assert.deepEqual(reports, [
+      'group 2 opened: 1 locked [], 2 []',
+      'codebook · Application opened: 1 locked [], 2 [codebook · Application]',
+      'codebook · Application shown, panel column 1',
+    ])
+    assert.equal(tabGroups.activeTabGroup.viewColumn, 1)
   } finally {
     await harness.close()
   }

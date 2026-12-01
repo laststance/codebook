@@ -141,6 +141,7 @@ export interface PresentationGuardsHost {
   readonly contextPanel: StudyWorkspace['contextPanel']
   readonly returningPreparationFocus: StudyWorkspace['returningPreparationFocus']
   readonly placementEvents: StudyWorkspace['placementEvents']
+  readonly paneViewStateReports: StudyWorkspace['paneViewStateReports']
   readonly pendingHistory: StudyWorkspace['pendingHistory']
   readonly assertPresentationIdle: StudyWorkspace['assertPresentationIdle']
   readonly tabIdentity: StudyWorkspace['tabIdentity']
@@ -500,6 +501,9 @@ export function createPresentationGuardsHost(
     },
     get placementEvents() {
       return workspace['placementEvents']
+    },
+    get paneViewStateReports() {
+      return workspace['paneViewStateReports']
     },
     get pendingHistory() {
       return workspace['pendingHistory']

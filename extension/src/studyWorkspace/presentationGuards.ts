@@ -43,6 +43,10 @@ import {
   type LearnersChoice,
   sameLearnersChoiceTarget,
 } from '../utils/sameLearnersChoiceTarget'
+import {
+  settledPaneActivities,
+  type SettledPaneActivities,
+} from '../utils/settledPaneActivities'
 import { tabWithoutEditorObstacle } from '../utils/tabWithoutEditorObstacle'
 import { textEditorFocusState } from '../utils/textEditorFocusState'
 
@@ -2509,7 +2513,7 @@ export class PresentationGuards {
 
   /**
    * Moves the focus baseline of a placement guard to another own pane when the editor's active group moved from one of Codebook's own panes to another own pane without a change of the learner's text editor; asked by the guard of {@link retainPresentationPlacement} each time it asserts, where Cursor 3.27.22 names the Application's group active again moments after the Study pane took the focus in an entry ({@link open}).
-   * The editor sends that group's change before the panes' own reports, and the guard asserts in between (Cursor 3.32.24, Issue 398 Task 4), so the new baseline also names what the panes report then.
+   * Cursor 3.32.24 sends that group's change before the panes' own reports, and the guard asserts in between (Issue 398 Task 4). So the new baseline there also names what each pane reports once it was told ({@link SettledPaneActivity}); an update that only rebuilt the group object, and any other editor, adds none.
    * @param accepts - Whether the guard began in an entry's arrangement with the focus in an own pane.
    * @param active - The group the editor names active now.
    * @param baseline - What the guard compared against so far.
@@ -2520,6 +2524,7 @@ export class PresentationGuards {
     Baseline extends {
       nativeGroup: vscode.TabGroup
       focusedGroup: unknown
+      settledPanes?: SettledPaneActivities
       retainedFocus: { editor: string; group: unknown }
     },
   >(accepts: boolean, active: vscode.TabGroup, baseline: Baseline): Baseline {
@@ -2548,17 +2553,20 @@ export class PresentationGuards {
       ),
       appActive: this.host.app?.active,
       contextActive: this.host.contextPanel?.active,
-      settledPanes: {
-        app: this.host.isCodebookPaneInput(input, 'codebook.scopedBrowser'),
-        context: this.host.isCodebookPaneInput(input, 'codebook.studyContext'),
-      },
+      settledPanes:
+        this.host.isCursorHost() && group !== baseline.focusedGroup
+          ? settledPaneActivities(
+              this.host.isCodebookPaneInput(input, 'codebook.scopedBrowser'),
+              this.host.paneViewStateReports,
+            )
+          : baseline.settledPanes,
       retainedFocus: { ...baseline.retainedFocus, group },
     }
   }
 
   /**
    * Says whether the Application's own active report flipped from active to inactive as the editor's noise and not as the learner's input; asked by the guard of {@link retainPresentationPlacement} for its `appActive` comparison, in every host and for every presentation, entry and return.
-   * Cursor 3.27.22 reports the Application inactive while its group is still the active one and nothing else changed, moments after Codebook itself moved panes or focus (Cycle 0072 native C72-2, candidate ddc14faa attempt 2: +13 ms after the guard armed, Codebook's effects none since arming). The same state follows a learner's click into the Agent chat, which Cursor does not name as the active group, so the report alone cannot tell them apart: only a flip that comes within {@link OWN_EFFECT_NOISE_WINDOW_MS} of Codebook's own newest native effect counts as noise. The opposite flip (inactive to active) is the learner's click into the Application and stays compared, as does the Study pane's report.
+   * Cursor 3.27.22 reports the Application inactive while its group is still the active one and nothing else changed, moments after Codebook itself moved panes or focus (Cycle 0072 native C72-2, candidate ddc14faa attempt 2: +13 ms after the guard armed, Codebook's effects none since arming). The same state follows a learner's click into the Agent chat, which Cursor does not name as the active group, so the report alone cannot tell them apart: only a flip that comes within {@link OWN_EFFECT_NOISE_WINDOW_MS} of Codebook's own newest native effect counts as noise. The opposite flip (inactive to active) is the learner's click into the Application and stays compared, as does the Study pane's report; only the pane's own report that follows an adopted group's change in Cursor is expected ({@link adoptOwnPaneFocusReport}).
    * @param armedActive - The Application's active report when the guard armed.
    * @returns `true` for an active-to-inactive flip while the active group still shows this reader's Application in front, soon after an effect of Codebook's own; `false` otherwise.
    * @example this.isApplicationInactiveReportNoise(true) // => true 20 ms after Codebook revealed the Application and Cursor reported it inactive
