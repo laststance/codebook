@@ -1598,7 +1598,7 @@ export class OwnedNodeTestRun {
    * and the time the test spends held there, also while a Continue of it waits for the adapter's answer ({@link PausedSessions.remainsPaused}: the adapter can still refuse it), does not count against the stop budget. Called by {@link prepareOwned} and {@link advance}.
    * A Bun pause at the stop's place counts only inside the cited test ({@link stopInsideCitedTest}); one outside it is not captured, and the stop is awaited on. One that a resume or step of it, waiting for the adapter's answer, kept from being judged is looked at again once the adapter refused that request ({@link LOOK_AT_PAUSE_AGAIN}).
    * Each time a new pause holds the test it is examined at once ({@link examinePause}), without waiting for the next poll, and a look at a pause that is not the stop counts against no budget, nor does the wait until the next look: a hook that runs the declared line in a loop neither waits a poll interval at each of its pauses nor spends the stop's budget (Cycle 0156 /gstack-ship pass 2, red team). On Bun a pause's records wait until it is told apart ({@link pendingPauseRecords}), so a pause Codebook resumes as a repeat of a journaled outside-test record spends none of the run's events either (p3/red-team#1).
-   * A required fact the debugger cannot read fails nothing: the stop is accepted with the facts that could be read and names the missing one among its debugger limitations, and the service refuses the continuation that reached it (Cycle 0052 task 5).
+   * A required fact the debugger cannot read fails nothing: the stop is accepted with the facts that could be read and names the missing one among its debugger limitations, and the service refuses the continuation that reached it (Cycle 0052 task 5). Nor does a call stack the adapter refuses to read while the stop's pause holds the test: the replay keeps the top frame the look checked, as a truncated stack ({@link stopStackOf}).
    *
    * @param index - Declared stop to capture.
    * @param fromIndex - First native pause that can belong to this stop.
@@ -1741,22 +1741,9 @@ export class OwnedNodeTestRun {
       elapsedMs: this.owned?.elapsedMs() ?? 0,
     })
     // Asked for only once the pause is the stop: js-debug answers a stack that reaches a frame of Bun's own code about half a second later, which each look at a pause outside the cited test would cost.
-    const trace = (await awaitResponse(
-      bound.session.customRequest('stackTrace', {
-        threadId: target.stop.threadId,
-        startFrame: 0,
-        levels: NODE_TEST_STACK_LEVELS,
-      }),
-      "the stop's call stack",
-      signal,
-    )) as DebugProtocol.StackTraceResponse['body']
-    assertCurrent()
+    const stack = await this.stopStackOf(target, signal, assertCurrent)
     const debuggerSnapshot = await captureReplayDebugSnapshot({
-      stack: withoutBunTestBootstrapFrames(
-        trace,
-        this.plan.runner,
-        NODE_TEST_STACK_LEVELS,
-      ),
+      stack,
       verifiedSource: {
         name: selected.source.path,
         text: sourceBytes.toString('utf8'),
@@ -1816,18 +1803,68 @@ export class OwnedNodeTestRun {
   }
 
   /**
+   * Reads the call stack that a declared stop's replay records ({@link captureReplayDebugSnapshot}): its frames up to {@link NODE_TEST_STACK_LEVELS} from the top, without the test bootstrap's ({@link withoutBunTestBootstrapFrames}). When the adapter refuses that read, or does not answer it within the active bound, while the stop's pause still holds the test as captured ({@link isCurrentPause}) and the capture goes on, the stop keeps the top frame its look checked, with a total one frame above it, so the replay says "Call stack is truncated.".
+   * Why it exists: the look at a pause reads its top frame alone, and the stop's frames are read only once the pause is the stop (Cycle 0157 review round); a refused read then ended the capture after the stop's source and declared values were checked, where the stack that the look had read sufficed before (Cycle 0157 /gstack-ship pass 3, final-range CLI pass).
+   * Called by {@link captureStop} once the stop's source and declared values were read and checked.
+   * @param target - The stop's pause, with the top frame its look checked.
+   * @param signal - The capture's own budget, with the run's cancellation.
+   * @param assertCurrent - Throws once the stop's pause no longer holds the test as captured, or its session ended.
+   * @returns
+   * - The debugger's answer, without the test bootstrap's frames
+   * - After a refused or unanswered read: the checked top frame alone, with a `totalFrames` of 2
+   * @throws The read's failure once the run was cancelled, the capture's budget ran out or the pause no longer holds the test as captured; `assertCurrent`'s failure for an answer that came once the pause changed.
+   * @example
+   * await this.stopStackOf(target, signal, assertCurrent) // => { stackFrames: [slugify, joinsLowercaseWords] }
+   * await this.stopStackOf(target, signal, assertCurrent) // => { stackFrames: [slugify], totalFrames: 2 } once the adapter refused the read while the stop still holds the test
+   */
+  private async stopStackOf(
+    target: StopCandidate,
+    signal: AbortSignal,
+    assertCurrent: () => void,
+  ): Promise<DebugProtocol.StackTraceResponse['body']> {
+    let trace: DebugProtocol.StackTraceResponse['body']
+    try {
+      trace = (await awaitResponse(
+        this.bound!.session.customRequest('stackTrace', {
+          threadId: target.stop.threadId,
+          startFrame: 0,
+          levels: NODE_TEST_STACK_LEVELS,
+        }),
+        "the stop's call stack",
+        signal,
+      )) as DebugProtocol.StackTraceResponse['body']
+    } catch (error) {
+      // A cancelled run, a capture whose budget ran out, or a pause that no longer holds the test as captured ends the capture with the read's failure, as before.
+      if (signal.aborted || !this.isCurrentPause(target.stop)) throw error
+      const checkedFrames = [target.frame]
+      // The frames below the checked one went unread: a total above the frames kept makes the replay say that its call stack is truncated.
+      return {
+        stackFrames: checkedFrames,
+        totalFrames: checkedFrames.length + 1,
+      }
+    }
+    assertCurrent()
+    return withoutBunTestBootstrapFrames(
+      trace,
+      this.plan.runner,
+      NODE_TEST_STACK_LEVELS,
+    )
+  }
+
+  /**
    * Examines a pause of the owned session at its first look, the only look that captures: reads its paused frame, checks it against the declared stop at the column the debugger bound it at ({@link checkFrameAtBoundColumn}) and journals `node-test.frame-checked` (on Bun with the pause's other records, once it is told apart: {@link recordOfPause}), whose observed frame, for a pause whose top frame lies outside the declared source, is the declared source's frame among its callers ({@link checkedWithCallers}). A pause at the stop's place is the stop unless it is a Bun pause outside the cited test ({@link stopInsideCitedTest}); any other pause is the learner's, journaled once as `node-test.learner-paused` and never resumed here.
    * Called by {@link captureStop} each time a new pause holds the test while it waits for a declared stop.
    * @param index - The declared stop being awaited.
    * @param selected - The declared stop.
    * @param pause - The pause, current and not looked at before.
-   * @returns The stop candidate when the pause is the declared stop; `undefined` when it is not (the learner's pause, or a Bun pause outside the cited test, which Codebook resumed or left to the learner), and when it no longer held the test once its stack was read; {@link LOOK_AT_PAUSE_AGAIN} for a pause that a resume or step of it, waiting for its answer, kept from being judged once its stack was read, or, at a Bun stop's place, once its window was read ({@link stopInsideCitedTest}).
+   * @returns The stop candidate when the pause is the declared stop; `undefined` when it is not (the learner's pause, or a Bun pause outside the cited test, which Codebook resumed or left to the learner), and when it no longer held the test once its stack, or its callers, were read; {@link LOOK_AT_PAUSE_AGAIN} for a pause that a resume or step of it, waiting for its answer, kept from being judged once its stack or its callers were read, or, at a Bun stop's place, once its window was read ({@link stopInsideCitedTest}).
    * @throws When the owned breakpoint paused elsewhere in the declared source, the stack of a pause that still holds the test cannot be read, or the continuation of a pause outside the cited test fails.
    * @example
    * await this.examinePause(0, selected, pause) // => { stop: pause, frame: { line: 3, column: 3, … } } at the declared stop
    * await this.examinePause(0, selected, pause) // => undefined for the learner's breakpoint at src/lower.ts:2:3, journaled as node-test.learner-paused
    * await this.examinePause(0, selected, pause) // => 'look-at-pause-again' at the declared stop while the learner's Continue of it waited for its answer
    * await this.examinePause(0, selected, pause) // => undefined, with no record, once the learner continued the pause and the adapter refused its stack read
+   * await this.examinePause(0, selected, pause) // => undefined, with no record, once the learner continued their pause at src/lower.ts:2:3 while its callers were read
    */
   private async examinePause(
     index: number,
@@ -1847,6 +1884,8 @@ export class OwnedNodeTestRun {
       atTop.observedFrame === undefined
         ? await this.checkedWithCallers(selected, pause, atTop)
         : atTop
+    // The learner continued the pause while its callers were read: the next look examines the current pause, or this one again once the adapter refused a resume of it that waited for its answer.
+    if (!checkedFrame) return this.lookAgainWhileResumeAwaited(pause)
     // Kept with the pause's arrival while its records wait until it is told apart.
     this.recordOfPause(pause, 'node-test.frame-checked', {
       index,
@@ -1912,22 +1951,26 @@ export class OwnedNodeTestRun {
 
   /**
    * Checks the callers of a pause whose top frame lies outside the declared source against the declared stop, for that pause's `node-test.frame-checked` record: its frames up to {@link NODE_REPLAY_DEBUG_MAX_FRAMES} name the declared source's frame that called the paused code, which the look at the top frame alone cannot.
-   * Why it exists: the look at a pause reads only its top frame, which is all a pause at the declared stop's place needs (40 resumed pauses of a hook then took 2.8 s instead of 20.9 s), but a learner's pause in a function the declared source calls then journaled `sameSource: false` and no observed line (Cycle 0157 /gstack-ship pass 1); the extra read costs only a pause that holds the test until the learner continues it.
+   * Why it exists: the look at a pause reads only its top frame, which is all a pause at the declared stop's place needs (40 resumed pauses of a hook then took 2.8 s instead of 20.9 s), but a learner's pause in a function the declared source calls then journaled `sameSource: false` and no observed line (Cycle 0157 /gstack-ship pass 1); the extra read costs only a pause that holds the test until the learner continues it. The learner can continue the pause while its callers are read: its top frame's check then describes a pause that no longer holds the test, which the look reported as the learner's to continue (Cycle 0157 /gstack-ship pass 3, final-range CLI pass).
    * Called by {@link examinePause} for a pause whose top frame lies outside the declared source.
    * @param selected - The declared stop.
    * @param pause - The pause.
    * @param atTop - The check of the pause's top frame alone.
-   * @returns The check of the pause's frames, whose observed frame is the first one in the declared source; `atTop` when they could not be read, or when the pause no longer held the test once they were read (they may then be a later pause's).
-   * @example await this.checkedWithCallers(selected, pause, atTop) // => { status: 'unrelated', observedFrame: { name: 'slugify', line: 3, column: 17, … } } for the learner's pause in lower(), which slugify calls
+   * @returns The check of the pause's frames, whose observed frame is the first one in the declared source; `atTop` when they could not be read while the pause still holds the test as read; `undefined` once the pause no longer holds the test as read ({@link isCurrentPause}), whether the read was answered (the frames may then be a later pause's) or failed.
+   * @example
+   * await this.checkedWithCallers(selected, pause, atTop) // => { status: 'unrelated', observedFrame: { name: 'slugify', line: 3, column: 17, … } } for the learner's pause in lower(), which slugify calls
+   * await this.checkedWithCallers(selected, pause, atTop) // => undefined once the learner continued that pause while its callers were read
    */
   private async checkedWithCallers(
     selected: PreparedOwnedTestLaunch['stops'][number],
     pause: NativePause,
     atTop: ReturnType<typeof selectCheckedNodeFrame>,
-  ): Promise<ReturnType<typeof selectCheckedNodeFrame>> {
+  ): Promise<ReturnType<typeof selectCheckedNodeFrame> | undefined> {
     const stack = await this.pausedStackOf(pause, NODE_REPLAY_DEBUG_MAX_FRAMES)
-    // A failed read, or one answered once the learner continued the pause, keeps the top frame's check.
-    return stack && this.isCurrentPause(pause)
+    // The learner continued the pause while its callers were read: an answer may describe a later pause, and the top frame's check one that no longer holds the test.
+    if (!this.isCurrentPause(pause)) return undefined
+    // A failed read of a pause that still holds the test keeps the top frame's check.
+    return stack
       ? this.checkFrameAtBoundColumn(stack.stackFrames, selected, pause)
       : atTop
   }
@@ -2220,7 +2263,7 @@ export class OwnedNodeTestRun {
 
   /**
    * Tells whether a pause still holds its session as Codebook read it: it is the session's latest `stopped` event, no resume or step of it waits for the adapter's answer or was accepted, no `continued` event came, and the session did not end ({@link PausedSessions.has}).
-   * Why it exists: a pause is judged across awaited reads (its stack, a Bun test's window), during which the learner can continue it and reach another pause on the same thread, which a Continue sent with that thread would resume. Called by {@link stopInsideCitedTest} once a Bun pause's window was read, before the answer makes the stop or changes the run's attribution, and right before it resumes a pause outside the cited test, by {@link resumeReleasedAtPause} right before its Continue, by {@link currentPauseTop} once a look's stack read ended, and by {@link ownHoldPause} and {@link checkedWithCallers}.
+   * Why it exists: a pause is judged across awaited reads (its stack, a Bun test's window), during which the learner can continue it and reach another pause on the same thread, which a Continue sent with that thread would resume. Called by {@link stopInsideCitedTest} once a Bun pause's window was read, before the answer makes the stop or changes the run's attribution, and right before it resumes a pause outside the cited test, by {@link resumeReleasedAtPause} right before its Continue, by {@link currentPauseTop} once a look's stack read ended, by {@link stopStackOf} once the read of a stop's call stack failed, and by {@link ownHoldPause} and {@link checkedWithCallers}.
    * @param pause - The pause that was read.
    * @returns `true` while the pause is current, also again once the adapter refused a resume of it; `false` once a later pause of its session arrived, while a resume or step of it waits for its answer, once one was accepted or a `continued` event came, and once its session ended.
    * @example this.isCurrentPause(pause) // => false once the learner continued the pause and their own breakpoint paused the thread again
@@ -2236,7 +2279,7 @@ export class OwnedNodeTestRun {
   /**
    * Tells the wait for a declared stop whether to look again at a pause that was no longer current once its stack, or a Bun pause's test window, was read ({@link isCurrentPause}): yes while the pause still holds the test and a resume or step of it waits for the adapter's answer, which the adapter may refuse, leaving the test paused where it was; no once a newer pause replaced it, or its pause or session ended.
    * Why it exists: the wait looks at each pause once, so a pause it passed over while the learner's Continue of it waited for its answer held the test with nobody looking at it once the adapter refused that Continue: a declared stop never captured, or a hook's pause neither resumed nor reported (crf#11).
-   * Called by {@link stopInsideCitedTest} for a pause that was not current once its window was read, by {@link examinePause} for one that was not current once its stack was read, and by {@link resumeReleasedAtPause}.
+   * Called by {@link stopInsideCitedTest} for a pause that was not current once its window was read, by {@link examinePause} for one that was not current once its stack, or its callers, were read, and by {@link resumeReleasedAtPause}.
    * @param pause - The pause that was read.
    * @returns {@link LOOK_AT_PAUSE_AGAIN} while a resume or step of the pause waits for its answer; `undefined` for a pause that no longer holds the test.
    * @example this.lookAgainWhileResumeAwaited(pause) // => 'look-at-pause-again' while the learner's Continue of the pause waits for the adapter's answer
