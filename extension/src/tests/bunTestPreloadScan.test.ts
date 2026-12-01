@@ -670,6 +670,73 @@ test(
   },
 )
 
+/** The spellings of an import attribute that names Bun's ts loader for a text file with comments around its colon, each as the preload's text: Bun 1.4.5 runs the text file as TypeScript through each (probed). The last stands after 20,000 comment lines that end in `type`, each of which starts an attempt of the loader check. */
+const COMMENTED_CODE_LOADER_SPELLINGS = [
+  {
+    spelling: 'a block comment before the quoted loader',
+    preload: "import './setup.txt' with { type: /* loader override */ 'ts' }\n",
+  },
+  {
+    spelling: 'a block comment before the colon',
+    preload: "import './setup.txt' with { type /* a */ : 'ts' }\n",
+  },
+  {
+    spelling: 'line comments on either side of the colon',
+    preload:
+      "import './setup.txt' with {\n  type // the key\n  : // the loader\n  'ts'\n}\n",
+  },
+  {
+    spelling: 'a block comment, after 20,000 comment lines that end in type',
+    preload: `${'// returns the value of the given type\n'.repeat(20_000)}import './setup.txt' with { type: /* note */ 'ts' }\n`,
+  },
+] as const
+
+// Value: protects=final-range CodeRabbit CLI item 5 on a real bun test: a bunfig.toml test preload imports a text file through an import attribute that names Bun's ts loader with a comment beside its colon, so Bun runs the file as TypeScript (the afterAll it keeps is a function, which the cited test checks), and the bootstrap still reads it, finds bun:test there and keeps no window, and the hold says why, also after 20,000 comment lines that end in type; fails_when=the loader check allows only whitespace around the colon, so the text file counts as data and is never read, and the window stays beside a preload that keeps Bun's own afterAll (the cited test's pause reads inside, 6150b718), or the check reads comments without bound, so Bun's regular-expression engine gives up on the 20,000 lines and answers no match (about 3.6 s, probed), with the same open window; why_new=no case named a code loader with a comment around the colon; seam=none; no_claim=a loader named under a computed value, a comment longer than 256 characters or a fifth comment on one side of the colon (which the check does not read), and a bunfig.toml loader setting (the next test)
+for (const { spelling, preload } of COMMENTED_CODE_LOADER_SPELLINGS) {
+  test(
+    `a text file that a preload runs as code through an import attribute with ${spelling} is read, and its bun:test leaves no window`,
+    { timeout: BUN_CASE_TIMEOUT_MS },
+    async (t) => {
+      // Arrange
+      const testText = [
+        ...FIXTURE_HEAD,
+        "test('cited', () => {",
+        "  expect(typeof Reflect.get(globalThis, 'kept')).toBe('function')",
+        "  expect(touch('cited test')).toBe(10)",
+        '})',
+        '',
+      ].join('\n')
+
+      // Act
+      const { result, pauses, failures } = await pausesBesidePreload(
+        t,
+        testText,
+        {
+          preload,
+          files: {
+            'setup.txt':
+              "const { afterAll }: { afterAll: unknown } = require('bun:test')\nReflect.set(globalThis, 'kept', afterAll)\n",
+          },
+        },
+      )
+
+      // Assert
+      assert.deepEqual(
+        { exitCode: result.exitCode, signal: result.signal, failures },
+        { exitCode: 0, signal: null, failures: [] },
+        result.output,
+      )
+      assert.deepEqual(pauses, [
+        {
+          origin: 'cited test',
+          window: { absence: NAMES_BUN_TEST },
+          absence: NAMES_BUN_TEST,
+        },
+      ])
+    },
+  )
+}
+
 // Value: protects=S2's limit through bunfig.toml on a real bun test: the working folder's bunfig.toml maps .txt to Bun's js loader, so a text file that the preload requires runs as code (Bun 1.4.5, probed), and the bootstrap still reads it, finds bun:test there and keeps no window, and the hold says why; fails_when=the scan leaves out every file with a text extension whatever bunfig.toml says, so the window stays beside a preload that keeps Bun's own afterAll in such a file; why_new=S2 leaves out the files Bun loads as data (a guard of that rule's limit, green on 387d9270, which reads every file); seam=none; no_claim=a global .bunfig.toml, whose loader setting bun test ignores (probed)
 test(
   'a text file that the working folder’s bunfig.toml runs as code is read, and its bun:test leaves no window',

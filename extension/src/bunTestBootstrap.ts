@@ -66,9 +66,22 @@ const DATA_MODULE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.node',
 ])
 
-/** Names one of Bun's code loaders where an import attribute or a plugin picks how Bun loads a file (`with { type: 'ts' }`, a plugin's `loader: 'js'`), which runs a file of {@link DATA_MODULE_EXTENSIONS} as code (Bun 1.4.5, probed for `js`, `jsx`, `ts`, `tsx`, `mjs`, `cjs`, `mts` and `cts`). */
-const CODE_LOADER_NAMING =
-  /\b(?:type|loader)['"`]?\s*:\s*['"`](?:[cm]?[jt]s|[jt]sx)['"`]/
+/** The most comments the loader check ({@link CODE_LOADER_NAMING}) reads on one side of the colon: a fifth ends the match, where a key and its loader stand a comment or two apart at most in practice, and the bound keeps the check linear ({@link LOADER_NAMING_GAP}). */
+const LOADER_GAP_COMMENTS_LIMIT = 4
+
+/** The most characters of one comment that the loader check ({@link CODE_LOADER_NAMING}) reads: a longer comment ends the match, and the bound keeps the check linear ({@link LOADER_NAMING_GAP}). */
+const LOADER_GAP_COMMENT_LIMIT_CHARS = 256
+
+/**
+ * What the loader check ({@link CODE_LOADER_NAMING}) reads on each side of the colon, as a pattern's source: whitespace and line breaks around up to {@link LOADER_GAP_COMMENTS_LIMIT} comments of up to {@link LOADER_GAP_COMMENT_LIMIT_CHARS} characters each, block comments (`/* … *\/`) and line comments with the line break that ends them (`// …`).
+ * Each piece matches in one way only (a block comment ends at its first `*\/`, a line comment takes its whole line), and the two limits bound what one attempt reads, so the check stays linear. Why bounded: Bun's regular-expression engine gives up a match that takes too many steps and answers no match, so a gap of any length let a long run of comments whose lines end in `type` hide a later loader naming (20,000 such lines hid it after 3.6 s); the whitespace after the last comment stays outside the counted group, where megabytes of spaces made the engine give up too (Bun 1.4.5, probed; final-range CodeRabbit CLI pass).
+ */
+const LOADER_NAMING_GAP = String.raw`(?:\s*(?:/\*(?=[\s\S]{0,${LOADER_GAP_COMMENT_LIMIT_CHARS}}?\*/)[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\n\r\u2028\u2029]{0,${LOADER_GAP_COMMENT_LIMIT_CHARS}}[\n\r\u2028\u2029])){0,${LOADER_GAP_COMMENTS_LIMIT}}\s*`
+
+/** Names one of Bun's code loaders where an import attribute or a plugin picks how Bun loads a file (`with { type: 'ts' }`, a plugin's `loader: 'js'`), which runs a file of {@link DATA_MODULE_EXTENSIONS} as code (Bun 1.4.5, probed for `js`, `jsx`, `ts`, `tsx`, `mjs`, `cjs`, `mts` and `cts`). Comments may stand on either side of the colon ({@link LOADER_NAMING_GAP}): Bun reads `with { type: /* note *\/ 'ts' }`, `with { type /* note *\/ : 'ts' }` and a line comment on either side as that loader too (Bun 1.4.5, probed; final-range CodeRabbit CLI pass), which a check that allowed only whitespace there missed. The quotes are single, double or backtick (`\x60`). */
+const CODE_LOADER_NAMING = new RegExp(
+  String.raw`\b(?:type|loader)['"\x60]?${LOADER_NAMING_GAP}:${LOADER_NAMING_GAP}['"\x60](?:[cm]?[jt]s|[jt]sx)['"\x60]`,
+)
 
 /** The configuration file `bun test` reads its loader setting from: the working folder's, where Codebook runs it; a parent folder's and a global `.bunfig.toml` leave its loaders as they are (Bun 1.4.5, probed). */
 const BUNFIG_FILE_NAME = 'bunfig.toml'

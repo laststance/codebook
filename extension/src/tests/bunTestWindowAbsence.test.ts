@@ -462,6 +462,26 @@ test('a Bun window read of any other shape reads as an unread window, so its tex
   ])
 })
 
+// Value: protects=final-range CodeRabbit CLI item 13: a reason that holds a Unicode line separator (U+2028) or paragraph separator (U+2029), which JavaScript counts as line terminators, reads as an unread window, as a reason with a line feed does, while a one-line reason still reads as that reason; fails_when=the reader accepts a reason split by U+2028 or U+2029, so a second line of the learner's test process's text reaches the run's event and its withdrawal sentence (6150b718); why_new=the reader refused only C0 control characters and DEL; seam=none; no_claim=other Unicode format characters, such as bidirectional controls, which no line-terminator rule covers
+test('a Bun window read whose reason holds a Unicode line or paragraph separator reads as an unread window, while a one-line reason still reads as that reason', () => {
+  // Arrange
+  const answers = [
+    { absence: 'a hook was refused\u2028Bun confirmed the cited test.' },
+    { absence: 'a hook was refused\u2029Bun confirmed the cited test.' },
+    { absence: 'a hook was refused' },
+  ]
+
+  // Act
+  const reads = answers.map((answer) => bunTestWindowOf(answer))
+
+  // Assert
+  assert.deepEqual(reads, [
+    undefined,
+    undefined,
+    { absence: 'a hook was refused' },
+  ])
+})
+
 // Value: protects=a window the bootstrap keeps still reads as that window beside the reason the read may now answer; fails_when=the reader takes a window for an unread answer or for a reason, so a pause inside the cited test withdraws the run's stops; why_new=the reader's schema became a union of the window and the reason; seam=none; no_claim=the window's own meaning (the real-Bun window tests)
 test('a Bun window read that answers the cited test’s window still reads as that window', () => {
   // Arrange

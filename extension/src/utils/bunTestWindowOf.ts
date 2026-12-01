@@ -9,13 +9,13 @@ const bunTestWindowSchema = z.strictObject({
   testsEntered: z.number().int().nonnegative(),
 })
 
-/** Why the test bootstrap keeps no window, as the read answers it ({@link bunTestWindowExpression}), exactly: one line of text without control characters, no longer than a `node-test.test-window-unconfirmed` event's reason ({@link BUN_TEST_WINDOW_REASON_LIMIT_CHARS}), nothing else. Its words are bounded, never compared with the bootstrap's reasons ({@link BunTestWindowAbsence}), whose wording may change. */
+/** Why the test bootstrap keeps no window, as the read answers it ({@link bunTestWindowExpression}), exactly: one line of text without control characters or the line and paragraph separators U+2028 and U+2029, which JavaScript reads as line breaks too (final-range CodeRabbit CLI pass), no longer than a `node-test.test-window-unconfirmed` event's reason ({@link BUN_TEST_WINDOW_REASON_LIMIT_CHARS}), nothing else. Its words are bounded, never compared with the bootstrap's reasons ({@link BunTestWindowAbsence}), whose wording may change. */
 const bunTestWindowAbsenceSchema = z.strictObject({
   absence: z
     .string()
     .min(1)
     .max(BUN_TEST_WINDOW_REASON_LIMIT_CHARS)
-    .regex(/^[^\x00-\x1f\x7f]+$/),
+    .regex(/^[^\x00-\x1f\x7f\u2028\u2029]+$/),
 })
 
 /** Every answer of the read that the run acts on: the window, or the bootstrap's reason for keeping none. */
@@ -35,10 +35,11 @@ type BunTestWindowAbsenceAnswer = z.infer<typeof bunTestWindowAbsenceSchema>
  * @returns
  * - the window, for `{ insideTest, testsEntered }` with a boolean and a whole count
  * - the bootstrap's reason, for `{ absence }` with one line of text up to {@link BUN_TEST_WINDOW_REASON_LIMIT_CHARS} characters (the bootstrap keeps no window)
- * - `undefined` for `null` (the process holds no hold of the run, or cannot tell the paused work from another timer's) or any other answer: another field, a longer or multi-line reason, or a reason that is no text
+ * - `undefined` for `null` (the process holds no hold of the run, or cannot tell the paused work from another timer's) or any other answer: another field, a longer or multi-line reason (a line feed, a carriage return, U+2028 or U+2029 in it), or a reason that is no text
  * @example
  * bunTestWindowOf({ insideTest: false, testsEntered: 1 }) // => { insideTest: false, testsEntered: 1 }
  * bunTestWindowOf({ absence: 'a hook was refused' }) // => { absence: 'a hook was refused' }
+ * bunTestWindowOf({ absence: 'a hook was refused\u2028Bun confirmed the cited test.' }) // => undefined
  * bunTestWindowOf({ absence: 42 }) // => undefined
  * bunTestWindowOf(null) // => undefined
  */

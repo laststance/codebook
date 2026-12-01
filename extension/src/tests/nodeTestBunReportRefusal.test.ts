@@ -1398,7 +1398,7 @@ test('a Bun run’s events list names the stop, the tests entered and the resume
   }
 })
 
-// Value: protects=B5 (Cycle 0157 /gstack-ship pass 2, Codex structured review and the core review, P2): an agent reading a test run's events list (the run resource's eventsUri) reads why the debugger refused the final Continue that the run took for an accepted one, and when, as the run journals node-test.final-continue-refused: the debugger's words with the home folder shown as ~, and elapsedMs as journaled; fails_when=the event reaches the events list as { omitted: true }, so the agent sees that a refusal happened but neither its words nor its time, or the words name the learner's home folder; why_new=the run's harness tests read only the run's raw journal, and the service listed this event without its detail; seam=none; no_claim=when the run journals the event (ownedNodeTestRunBun and ownedNodeTestRun tests), and the words of a real refusal, which js-debug answers as "Unable to resume" without a path (the path here exercises the mask)
+// Value: protects=B5 (Cycle 0157 /gstack-ship pass 2, Codex structured review and the core review, P2): an agent reading a test run's events list (the run resource's eventsUri) reads why the debugger refused the final Continue that the run took for an accepted one, and when, as the run journals node-test.final-continue-refused: the debugger's words with the home folder shown as ~, and elapsedMs as journaled; fails_when=the event reaches the events list as { omitted: true }, so the agent sees that a refusal happened but neither its words nor its time, or the words name the learner's home folder; why_new=the run's harness tests read only the run's raw journal, and the service listed this event without its detail; why_changed=final-range CodeRabbit CLI item 12: the expected words name the path after ~ with the platform's separators (join), since the mask replaces only the home folder, so the test also holds on Windows, where the rest of the path keeps its backslashes; seam=none; no_claim=when the run journals the event (ownedNodeTestRunBun and ownedNodeTestRun tests), and the words of a real refusal, which js-debug answers as "Unable to resume" without a path (the path here exercises the mask)
 test('a test run’s events list names the debugger’s words, with the home folder masked, and the time of a final Continue refused after the test process ended', async () => {
   // Arrange
   const run = await refusalRunHarness({
@@ -1436,8 +1436,7 @@ test('a test run’s events list names the debugger’s words, with the home fol
         .map((event) => event.detail),
       [
         {
-          reason:
-            'Unable to resume: the inspector of ~/repo/packages/app closed.',
+          reason: `Unable to resume: the inspector of ${join('~', 'repo', 'packages', 'app')} closed.`,
           elapsedMs: 38.5,
         },
       ],

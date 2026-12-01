@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -448,7 +455,7 @@ test(
   },
 )
 
-// Value: protects=a window that a failing afterEach hook left open is never vouched for on a real bun test (OCR delegate 1, finding 6; F1-C of /gstack-ship pass 1): Bun skips the preload's afterEach, and the test's onTestFinished callbacks, after the file's own afterEach threw, so the guard that the bootstrap registered before the file's afterAll closes the window: the window that a pause in that afterAll reads, and that a Save at such a pause keeps, is outside the cited test, and the bootstrap writes no count, from which the run attributes no stop to the test once the tests ended; fails_when=the file's afterAll still reads inside the cited test (a run saved at a pause there, before Bun's report is read, keeps the hook's values citable as the test's), or the count is written although the window stayed open past the test; why_changed=F1-C: the window read inside the cited test in that afterAll; seam=none; no_claim=the run's Save at such a pause and its sentence (ownedNodeTestRunBun.test.ts).
+// Value: protects=a window that a failing afterEach hook left open is never vouched for on a real bun test (OCR delegate 1, finding 6; F1-C of /gstack-ship pass 1): Bun skips the preload's afterEach, and the test's onTestFinished callbacks, after the file's own afterEach threw, so the guard that the bootstrap registered before the file's afterAll closes the window: the window that a pause in that afterAll reads, and that a Save at such a pause keeps, is outside the cited test, and the bootstrap writes no count, from which the run attributes no stop to the test once the tests ended; fails_when=the file's afterAll still reads inside the cited test (a run saved at a pause there, before Bun's report is read, keeps the hook's values citable as the test's), or anything stands at the count's path (the count written although the window stayed open past the test, or a folder there, which lstat finds where a failed read of the file counted as no count written); why_changed=F1-C: the window read inside the cited test in that afterAll; why_changed=final-range CodeRabbit CLI item 6: the count's absence is asserted with lstat and ENOENT, so no entry at that path, a folder included, passes for a missing count; seam=none; no_claim=the run's Save at such a pause and its sentence (ownedNodeTestRunBun.test.ts).
 test(
   'a bun:test test whose afterEach hook fails reads outside the cited test in the file’s afterAll and leaves no attempt count in the file the release named',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -528,9 +535,6 @@ test(
       ),
     )
     const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
-    const written = await readFile(entriesFile, 'utf8').catch(
-      () => 'no count written',
-    )
 
     // Assert
     assert.deepEqual(
@@ -541,7 +545,7 @@ test(
       result.output,
       /window at file afterAll: \{"insideTest":false,"testsEntered":1\}/,
     )
-    assert.equal(written, 'no count written')
+    await assert.rejects(lstat(entriesFile), { code: 'ENOENT' })
   },
 )
 
