@@ -290,8 +290,16 @@ test(
       result.output,
     )
     assert.deepEqual(pauses, [
-      { origin: 'cited test', window: null, absence: NAMES_BUN_JEST },
-      { origin: 'kept afterAll', window: null, absence: NAMES_BUN_JEST },
+      {
+        origin: 'cited test',
+        window: { absence: NAMES_BUN_JEST },
+        absence: NAMES_BUN_JEST,
+      },
+      {
+        origin: 'kept afterAll',
+        window: { absence: NAMES_BUN_JEST },
+        absence: NAMES_BUN_JEST,
+      },
     ])
   },
 )
@@ -346,8 +354,16 @@ test(
       result.output,
     )
     assert.deepEqual(pauses, [
-      { origin: 'load-time timer', window: null, absence: NAMES_BUN_JEST },
-      { origin: 'cited test', window: null, absence: NAMES_BUN_JEST },
+      {
+        origin: 'load-time timer',
+        window: { absence: NAMES_BUN_JEST },
+        absence: NAMES_BUN_JEST,
+      },
+      {
+        origin: 'cited test',
+        window: { absence: NAMES_BUN_JEST },
+        absence: NAMES_BUN_JEST,
+      },
     ])
   },
 )
@@ -399,7 +415,11 @@ for (const { spelling, preload } of OTHER_JEST_SPELLINGS) {
         result.output,
       )
       assert.deepEqual(pauses, [
-        { origin: 'cited test', window: null, absence: NAMES_BUN_JEST },
+        {
+          origin: 'cited test',
+          window: { absence: NAMES_BUN_JEST },
+          absence: NAMES_BUN_JEST,
+        },
       ])
     },
   )
@@ -442,7 +462,11 @@ test(
       result.output,
     )
     assert.deepEqual(pauses, [
-      { origin: 'cited test', window: null, absence: NAMES_BUN_JEST },
+      {
+        origin: 'cited test',
+        window: { absence: NAMES_BUN_JEST },
+        absence: NAMES_BUN_JEST,
+      },
     ])
   },
 )
@@ -637,7 +661,11 @@ test(
       result.output,
     )
     assert.deepEqual(pauses, [
-      { origin: 'cited test', window: null, absence: NAMES_BUN_TEST },
+      {
+        origin: 'cited test',
+        window: { absence: NAMES_BUN_TEST },
+        absence: NAMES_BUN_TEST,
+      },
     ])
   },
 )
@@ -671,7 +699,11 @@ test(
       result.output,
     )
     assert.deepEqual(pauses, [
-      { origin: 'cited test', window: null, absence: NAMES_BUN_TEST },
+      {
+        origin: 'cited test',
+        window: { absence: NAMES_BUN_TEST },
+        absence: NAMES_BUN_TEST,
+      },
     ])
   },
 )
@@ -709,7 +741,11 @@ test(
       result.output,
     )
     assert.deepEqual(pauses, [
-      { origin: 'cited test', window: null, absence: CANNOT_BE_READ },
+      {
+        origin: 'cited test',
+        window: { absence: CANNOT_BE_READ },
+        absence: CANNOT_BE_READ,
+      },
     ])
   },
 )
@@ -746,7 +782,11 @@ test(
       result.output,
     )
     assert.deepEqual(pauses, [
-      { origin: 'cited test', window: null, absence: CANNOT_BE_READ },
+      {
+        origin: 'cited test',
+        window: { absence: CANNOT_BE_READ },
+        absence: CANNOT_BE_READ,
+      },
     ])
   },
 )
