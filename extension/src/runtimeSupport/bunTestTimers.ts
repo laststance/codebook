@@ -56,11 +56,13 @@ export type OtherTimersMarks = {
   beginsInOtherWork: () => boolean
   /** Runs work in no async context at all, the context the bootstrap loaded in: Bun 1.4.5 reads how many parameters a hook or callback registered there takes, which it misreads in any other. */
   runInNoContext: (work: () => void) => void
-  /** Registers a callback of the test (an `onTestFinished` callback) as Bun reads it without Codebook: with the registration it is given, where the marks never ran work; else in no async context, through a function with the callback's `length` that runs it in the async context of the work that registers it, with the marks' value set to unmarked. */
+  /** Registers a callback of the test (an `onTestFinished` callback) as Bun reads it without Codebook: with the registration it is given, where the marks never ran work; else apart, in no async context, through a function with the callback's `length` that runs it in the async context of the work that registers it, with the marks' value set to unmarked. A registration apart that Bun accepted is noted ({@link OtherTimersMarks.hasRegisteredApart}). */
   registerOutsideMarks: (
     registration: unknown[],
     register: (registration: unknown[]) => void,
   ) => void
+  /** Tells, once the tests ended (the bootstrap's `afterAll`), whether {@link OtherTimersMarks.registerOutsideMarks} registered a callback apart that Bun accepted: Bun ends such a callback also without a `done` call, where Bun alone, reading it in the context the test registered it in, could wait for one and time the test out (Bun 1.4.5), and the marks' context cannot be told from the learner's own there, so the result Bun's report shows is unconfirmed (/gstack-ship pass 3, Codex structured review). */
+  hasRegisteredApart: () => boolean
   /** Stops the marks for good: each timer function an owner still holds as replaced gets its original back, and a callback marked before runs as without the marks. */
   stop: () => void
 }
@@ -174,6 +176,8 @@ function createMarks(testWindow: Readonly<BunTestWindow>): Omit<
   let callbacksFiredOutsideTests = 0
   /** Whether the marks stopped for good. */
   let isStopped = false
+  /** Whether a callback of the test was registered apart and Bun accepted it ({@link OtherTimersMarks.hasRegisteredApart}); never unset, since Bun keeps that registration. */
+  let hasRegisteredCallbackApart = false
   /** Tells whose work runs now: a marked callback's own, until it ran the event loop, which can run other work inside it (a continuation of the test that it resolved, Bun 1.4.5); else the work its async context names. */
   const ownerOfWork = (): MarkedWork | 'own' => {
     if (running !== undefined)
@@ -285,8 +289,11 @@ function createMarks(testWindow: Readonly<BunTestWindow>): Omit<
         runInNoContext(() => {
           register([registered, ...rest])
         })
+        // Noted only once Bun accepted it: a registration Bun refused (outside a test, for example) ends nothing differently.
+        hasRegisteredCallbackApart = true
       }
     },
+    hasRegisteredApart: () => hasRegisteredCallbackApart,
     stopMarking: (): void => {
       isStopped = true
     },

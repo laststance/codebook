@@ -35,6 +35,7 @@ import {
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { NodeTestRuntime } from './runtime'
 import {
+  BUN_TEST_CALLBACK_APART_MARKER,
   bunTestHoldReachedExpression,
   bunTestHoldReleaseExpression,
   bunTestWindowExpression,
@@ -49,6 +50,7 @@ import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceD
 import { bindOwnedNodeTestDebugSession } from './utils/bindOwnedNodeTestDebugSession'
 import { boundElsewhereRefusalText } from './utils/boundElsewhereRefusalText'
 import { bunTestAttachOptions } from './utils/bunTestAttachOptions'
+import { bunTestCallbackApartText } from './utils/bunTestCallbackApartText'
 import { bunTestFolderChangedText } from './utils/bunTestFolderChangedText'
 import { bunTestRanAgainText } from './utils/bunTestRanAgainText'
 import { bunTestWindowOf } from './utils/bunTestWindowOf'
@@ -2494,12 +2496,14 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Words why no stop of a Bun run is attributed to the cited test although Bun's report confirmed it: Bun ran the test more than once (its `retry` or `repeats` option), or the count of its attempts, which the test bootstrap writes once the tests ended, could not be read.
-   * Why it exists: Bun reruns a retried test in the same process and reports one test case with its last attempt's result. A replay of an earlier attempt's values beside that result would claim a run that never happened (Cycle 0156 /gstack-ship pass 3, native adversarial review), and what an earlier attempt left behind can reach a stop in the last attempt, where nothing tells it from that attempt's own work (Cycle 0157, review round).
+   * Words why no stop of a Bun run is attributed to the cited test although Bun's report confirmed it: Bun ran the test more than once (its `retry` or `repeats` option), the count of its attempts, which the test bootstrap writes once the tests ended, could not be read, or the bootstrap wrote its marker of an `onTestFinished` callback it registered apart instead ({@link BUN_TEST_CALLBACK_APART_MARKER}).
+   * Why it exists: Bun reruns a retried test in the same process and reports one test case with its last attempt's result. A replay of an earlier attempt's values beside that result would claim a run that never happened (Cycle 0156 /gstack-ship pass 3, native adversarial review), and what an earlier attempt left behind can reach a stop in the last attempt, where nothing tells it from that attempt's own work (Cycle 0157, review round). Bun ends a callback registered apart where Bun alone could wait for its `done` and time the test out, so the report's pass may be no result Bun alone gives (Cycle 0157 /gstack-ship pass 3, Codex structured review).
    * Called by {@link verifyResult} once Bun's report confirmed the cited test.
    * @param launch - The sealed `bun test` command, whose private report folder holds the count.
-   * @returns The sentence ({@link bunTestRanAgainText}); `undefined` when Bun ran the test once, and when no stop paused with its window read inside the cited test (an unread window withdrew the run's stops already).
-   * @example await this.bunTestRanAgainRefusal(launch) // => "Bun ran the cited test of test/slug.test.ts 2 times (…), …" after a retry
+   * @returns The sentence: {@link bunTestCallbackApartText} for the marker, else {@link bunTestRanAgainText}; `undefined` when Bun ran the test once, and when no stop paused with its window read inside the cited test (an unread window withdrew the run's stops already).
+   * @example
+   * await this.bunTestRanAgainRefusal(launch) // => "Bun ran the cited test of test/slug.test.ts 2 times (…), …" after a retry
+   * await this.bunTestRanAgainRefusal(launch) // => "Codebook registered an onTestFinished callback that the cited test of test/slug.test.ts registered in another timer's work, … (…), …" beside the marker
    */
   private async bunTestRanAgainRefusal(
     launch: PreparedBunTestLaunch,
@@ -2507,6 +2511,9 @@ export class OwnedNodeTestRun {
     // No stop paused with its window read inside the cited test, so there is none to withdraw (an unread window withdrew the run's stops already).
     if (this.capturedStopAttempts.length === 0) return undefined
     const counted = await readBunTestEntries(bunTestEntriesFileOf(launch))
+    // The bootstrap registered a callback of the test apart: the report's result is unconfirmed whatever the attempts.
+    if (counted === BUN_TEST_CALLBACK_APART_MARKER)
+      return bunTestCallbackApartText(this.configuration.testFile)
     // A count below a stop's attempt is no count of this run's attempts.
     const attempts = this.capturedStopAttempts.every(
       (attempt) => counted !== undefined && attempt <= counted,

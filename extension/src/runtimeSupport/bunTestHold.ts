@@ -3,6 +3,9 @@
 /** The environment variable an `adapter: "bun-test"` launch names its hold token in. The bootstrap reads it once and removes it from `process.env`, so the test's code and a child started through `node:child_process` no longer see it; `Bun.spawn` or `Bun.spawnSync` without `env`, and a global `Worker`, still do, since Bun hands them the environment it started with (Bun 1.4.5). */
 export const BUN_TEST_HOLD_TOKEN_VARIABLE = 'CODEBOOK_BUN_TEST_HOLD'
 
+/** What the bootstrap's `afterAll` writes into the count's file instead of the count once the marks registered an `onTestFinished` callback of the test apart (`registerOutsideMarks` in `bunTestTimers.ts`): Bun then ends that callback where Bun alone could wait for its `done` and time the test out, so the run cannot confirm the result Bun's report shows. No whole number, so no count reads as it, and within the count's 16 bytes. */
+export const BUN_TEST_CALLBACK_APART_MARKER = 'callback-apart'
+
 /** What the bootstrap keeps of the cited test's window: whether a test runs now (from the preload's `beforeEach` to its `afterEach`), and how many tests Bun entered so far, a count its `afterAll` also writes into the file the run's release named once the tests ended. */
 export type BunTestWindow = {
   insideTest: boolean
