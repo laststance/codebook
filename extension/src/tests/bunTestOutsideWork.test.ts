@@ -1420,7 +1420,7 @@ test(
   },
 )
 
-// Value: protects=the run never attributes a pause it could not tell apart on a real bun test: a bunfig.toml test preload that made setTimeout a property nobody can replace leaves the test bootstrap without the marks, so it keeps no window, says why on the hold, and a pause of the cited test reads none, from which the run withdraws its stops' attribution; fails_when=the bootstrap keeps a window without the marks, so a load-time timer's pause counts as the cited test's again; why_changed=/gstack-ship pass 2 (red team, informational): the hold records why it keeps no window; seam=none; no_claim=the withdrawal's sentence and journal (ownedNodeTestRunBun.test.ts).
+// Value: protects=the run never attributes a pause it could not tell apart on a real bun test: a bunfig.toml test preload that made setTimeout a property nobody can replace leaves the test bootstrap without the marks, so it keeps no window, says why on the hold, and a pause of the cited test reads none, from which the run withdraws its stops' attribution; fails_when=the bootstrap keeps a window without the marks, so a load-time timer's pause counts as the cited test's again; why_changed=/gstack-ship pass 2 (red team, informational): the hold records why it keeps no window; why_changed=/gstack-ship pass 3 (A1): the window read answers the hold's reason while no window is kept, so the pause reads { absence } with it instead of null; seam=none; no_claim=the withdrawal's sentence and journal (ownedNodeTestRunBun.test.ts).
 test(
   'a pause reads no window when a bunfig.toml preload made a timer function irreplaceable',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -1449,14 +1449,14 @@ test(
     assert.deepEqual(originsWindowsAndAbsences(pauses), [
       {
         origin: 'cited test',
-        window: null,
+        window: { absence: 'a timer function could not be replaced' },
         absence: 'a timer function could not be replaced',
       },
     ])
   },
 )
 
-// Value: protects=a test process whose bunfig.toml preload deleted a timer function still runs its test on a real bun test (OCR delegate 3, finding 5): Bun then cannot make its node:timers, the bootstrap keeps no window, says why on the hold, and the pause reads none, from which the run withdraws its stops' attribution; fails_when=the bootstrap ends with that error before the tests start, and the learner reads that Bun wrote no report; why_changed=/gstack-ship pass 2 (red team, informational): the hold records why it keeps no window; seam=none; no_claim=the withdrawal's sentence (ownedNodeTestRunBun.test.ts).
+// Value: protects=a test process whose bunfig.toml preload deleted a timer function still runs its test on a real bun test (OCR delegate 3, finding 5): Bun then cannot make its node:timers, the bootstrap keeps no window, says why on the hold, and the pause reads none, from which the run withdraws its stops' attribution; fails_when=the bootstrap ends with that error before the tests start, and the learner reads that Bun wrote no report; why_changed=/gstack-ship pass 2 (red team, informational): the hold records why it keeps no window; why_changed=/gstack-ship pass 3 (A1): the window read answers the hold's reason while no window is kept, so the pause reads { absence } with it instead of null; seam=none; no_claim=the withdrawal's sentence (ownedNodeTestRunBun.test.ts).
 test(
   'a pause reads no window when a bunfig.toml preload deleted a timer function',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -1484,7 +1484,7 @@ test(
     assert.deepEqual(originsWindowsAndAbsences(pauses), [
       {
         origin: 'cited test',
-        window: null,
+        window: { absence: 'a timer function could not be replaced' },
         absence: 'a timer function could not be replaced',
       },
     ])
@@ -1699,7 +1699,7 @@ test(
   },
 )
 
-// Value: protects=F1-E (/gstack-ship pass 1, outside voice) on a real bun test: a bunfig.toml test preload that imports bun:test with an import declaration hands the test file Bun's own onTestFinished, so the bootstrap keeps no window and says why on the hold: the cited test that registers an onTestFinished callback in another timer's work ends, and its pause reads no window, from which the run withdraws its stops' attribution; fails_when=the marks stay on, so that callback is registered in their async context, Bun waits for a done call that never comes, and the learner's passing test fails only under Codebook; why_new=the bootstrap compares the test file's import of bun:test with its replacements; why_changed=A3 (/gstack-ship pass 2): the bootstrap now finds bun:test named in a module that ran before it and keeps no window from the preload on, before it marks anything; seam=none; no_claim=a preload that reads bun:test with require (the A3 tests below), and the withdrawal's sentence (ownedNodeTestRunBun.test.ts).
+// Value: protects=F1-E (/gstack-ship pass 1, outside voice) on a real bun test: a bunfig.toml test preload that imports bun:test with an import declaration hands the test file Bun's own onTestFinished, so the bootstrap keeps no window and says why on the hold: the cited test that registers an onTestFinished callback in another timer's work ends, and its pause reads no window, from which the run withdraws its stops' attribution; fails_when=the marks stay on, so that callback is registered in their async context, Bun waits for a done call that never comes, and the learner's passing test fails only under Codebook; why_new=the bootstrap compares the test file's import of bun:test with its replacements; why_changed=A3 (/gstack-ship pass 2): the bootstrap now finds bun:test named in a module that ran before it and keeps no window from the preload on, before it marks anything; why_changed=/gstack-ship pass 3 (A1): the window read answers the hold's reason while no window is kept, so the pause reads { absence } with it instead of null; seam=none; no_claim=a preload that reads bun:test with require (the A3 tests below), and the withdrawal's sentence (ownedNodeTestRunBun.test.ts).
 test(
   'a bunfig.toml preload that imports bun:test leaves no window, and the cited test that registers an onTestFinished callback in another timer’s work ends',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -1744,14 +1744,16 @@ test(
     assert.deepEqual(originsWindowsAndAbsences(pauses), [
       {
         origin: 'cited test',
-        window: null,
+        window: {
+          absence: 'a module loaded before the bootstrap names bun:test',
+        },
         absence: 'a module loaded before the bootstrap names bun:test',
       },
     ])
   },
 )
 
-// Value: protects=F1-E (/gstack-ship pass 1, structured review) on a real bun test: a bunfig.toml test preload that made bun:test's onTestFinished a property nobody can replace leaves the bootstrap without the marks and without a window, and the hold says why: the cited test that registers an onTestFinished callback in another timer's work ends, and its pause reads no window; fails_when=the bootstrap ignores the refused replacement and keeps marking, so that callback is registered in the marks' async context and the learner's passing test fails only under Codebook; why_new=the bootstrap checks each replacement of bun:test's functions; why_changed=A3 (/gstack-ship pass 2): a preload that names bun:test now leaves no window before any replacement is tried, so this preload reads the module under a computed name, which the bootstrap's look at earlier modules cannot see, to reach the refused replacement; seam=none; no_claim=the withdrawal's sentence (ownedNodeTestRunBun.test.ts).
+// Value: protects=F1-E (/gstack-ship pass 1, structured review) on a real bun test: a bunfig.toml test preload that made bun:test's onTestFinished a property nobody can replace leaves the bootstrap without the marks and without a window, and the hold says why: the cited test that registers an onTestFinished callback in another timer's work ends, and its pause reads no window; fails_when=the bootstrap ignores the refused replacement and keeps marking, so that callback is registered in the marks' async context and the learner's passing test fails only under Codebook; why_new=the bootstrap checks each replacement of bun:test's functions; why_changed=A3 (/gstack-ship pass 2): a preload that names bun:test now leaves no window before any replacement is tried, so this preload reads the module under a computed name, which the bootstrap's look at earlier modules cannot see, to reach the refused replacement; why_changed=/gstack-ship pass 3 (A1): the window read answers the hold's reason while no window is kept, so the pause reads { absence } with it instead of null; seam=none; no_claim=the withdrawal's sentence (ownedNodeTestRunBun.test.ts).
 test(
   'a bunfig.toml preload that made onTestFinished irreplaceable leaves no window, and the cited test that registers an onTestFinished callback in another timer’s work ends',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -1800,7 +1802,7 @@ test(
     assert.deepEqual(originsWindowsAndAbsences(pauses), [
       {
         origin: 'cited test',
-        window: null,
+        window: { absence: 'a bun:test function could not be replaced' },
         absence: 'a bun:test function could not be replaced',
       },
     ])
@@ -1990,7 +1992,7 @@ test(
   },
 )
 
-// Value: protects=A3 (/gstack-ship pass 2, Codex outside voice and structured review) on a real bun test: a bunfig.toml test preload that took Bun's own onTestFinished with require('bun:test') and keeps it for a helper leaves no window, and the hold says why: the cited test that registers a callback through that helper from its own timer, while another timer's callback runs the event loop, ends, and its pause reads no window; fails_when=the bootstrap keeps the window and marks the work, so the helper registers the callback in the marks' async context, where Bun 1.4.5 waits for a done call that never comes, and the learner's passing test times out only under Codebook (9ade2276); why_new=the bootstrap's check of the test file's imports cannot see a function a preload took with require; seam=none; no_claim=a preload that reads bun:test under a computed name, which the bootstrap's look at earlier modules cannot see, and the withdrawal's sentence (ownedNodeTestRunBun.test.ts).
+// Value: protects=A3 (/gstack-ship pass 2, Codex outside voice and structured review) on a real bun test: a bunfig.toml test preload that took Bun's own onTestFinished with require('bun:test') and keeps it for a helper leaves no window, and the hold says why: the cited test that registers a callback through that helper from its own timer, while another timer's callback runs the event loop, ends, and its pause reads no window; fails_when=the bootstrap keeps the window and marks the work, so the helper registers the callback in the marks' async context, where Bun 1.4.5 waits for a done call that never comes, and the learner's passing test times out only under Codebook (9ade2276); why_new=the bootstrap's check of the test file's imports cannot see a function a preload took with require; why_changed=/gstack-ship pass 3 (A1): the window read answers the hold's reason while no window is kept, so the pause reads { absence } with it instead of null; seam=none; no_claim=a preload that reads bun:test under a computed name, which the bootstrap's look at earlier modules cannot see, and the withdrawal's sentence (ownedNodeTestRunBun.test.ts).
 test(
   'a bunfig.toml preload that keeps Bun’s own onTestFinished from require leaves no window, and the cited test that registers a callback through it ends',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -2038,14 +2040,16 @@ test(
     assert.deepEqual(originsWindowsAndAbsences(pauses), [
       {
         origin: 'own timer',
-        window: null,
+        window: {
+          absence: 'a module loaded before the bootstrap names bun:test',
+        },
         absence: 'a module loaded before the bootstrap names bun:test',
       },
     ])
   },
 )
 
-// Value: protects=A3 (/gstack-ship pass 2, Codex structured review) on a real bun test: a module that a bunfig.toml test preload loads took Bun's own afterAll with require('bun:test'), and the test file registers its afterAll hook through it; after the file's afterEach hook fails, a pause in that afterAll reads no window instead of inside the cited test; fails_when=the bootstrap keeps the window, so the hook registered through Bun's own afterAll has no guard and its pause reads inside the cited test, citable as the test's at a Save (9ade2276); why_new=no case registered a hook through a function a preload kept; seam=none; no_claim=what the run does after the failed afterEach (ownedNodeTestRunBun.test.ts).
+// Value: protects=A3 (/gstack-ship pass 2, Codex structured review) on a real bun test: a module that a bunfig.toml test preload loads took Bun's own afterAll with require('bun:test'), and the test file registers its afterAll hook through it; after the file's afterEach hook fails, a pause in that afterAll reads no window instead of inside the cited test; fails_when=the bootstrap keeps the window, so the hook registered through Bun's own afterAll has no guard and its pause reads inside the cited test, citable as the test's at a Save (9ade2276); why_new=no case registered a hook through a function a preload kept; why_changed=/gstack-ship pass 3 (A1): the window read answers the hold's reason while no window is kept, so each pause reads { absence } with it instead of null; seam=none; no_claim=what the run does after the failed afterEach (ownedNodeTestRunBun.test.ts).
 test(
   'a hook registered through Bun’s own afterAll that a preload’s module kept reads no window after a failed afterEach',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -2088,12 +2092,16 @@ test(
     assert.deepEqual(originsWindowsAndAbsences(pauses), [
       {
         origin: 'cited test',
-        window: null,
+        window: {
+          absence: 'a module loaded before the bootstrap names bun:test',
+        },
         absence: 'a module loaded before the bootstrap names bun:test',
       },
       {
         origin: 'kept afterAll',
-        window: null,
+        window: {
+          absence: 'a module loaded before the bootstrap names bun:test',
+        },
         absence: 'a module loaded before the bootstrap names bun:test',
       },
     ])
@@ -2147,7 +2155,7 @@ test(
   },
 )
 
-// Value: protects=A3's other half on a real bun test: a bunfig.toml test preload that uses Bun's test functions as globals without naming bun:test (afterEach, as Testing Library's cleanup does) makes Bun import bun:test for it before the bootstrap, so the test file gets Bun's own functions: the bootstrap keeps no window and says why on the hold, and the cited test that registers an onTestFinished callback in another timer's work ends; fails_when=the bootstrap keeps the window because no earlier module names bun:test, so that callback is registered in the marks' context and the learner's passing test times out only under Codebook; why_new=the README now names this case; seam=none; no_claim=the withdrawal's sentence (ownedNodeTestRunBun.test.ts).
+// Value: protects=A3's other half on a real bun test: a bunfig.toml test preload that uses Bun's test functions as globals without naming bun:test (afterEach, as Testing Library's cleanup does) makes Bun import bun:test for it before the bootstrap, so the test file gets Bun's own functions: the bootstrap keeps no window and says why on the hold, and the cited test that registers an onTestFinished callback in another timer's work ends; fails_when=the bootstrap keeps the window because no earlier module names bun:test, so that callback is registered in the marks' context and the learner's passing test times out only under Codebook; why_new=the README now names this case; why_changed=/gstack-ship pass 3 (A1): the window read answers the hold's reason while no window is kept, so the pause reads { absence } with it instead of null; seam=none; no_claim=the withdrawal's sentence (ownedNodeTestRunBun.test.ts).
 test(
   'a bunfig.toml preload that uses Bun’s test functions as globals leaves no window, and the cited test that registers an onTestFinished callback in another timer’s work ends',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -2192,7 +2200,7 @@ test(
     assert.deepEqual(originsWindowsAndAbsences(pauses), [
       {
         origin: 'cited test',
-        window: null,
+        window: { absence: 'bun:test imported before the bootstrap' },
         absence: 'bun:test imported before the bootstrap',
       },
     ])

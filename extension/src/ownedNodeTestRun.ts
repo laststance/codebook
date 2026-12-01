@@ -259,6 +259,8 @@ export class OwnedNodeTestRun {
     []
   /** The sentence a Bun run keeps from a pause at a declared stop whose test window it could not read ({@link unconfirmedBunTestWindowText}): Bun's report shows which test ran, never where a pause came from, so, unlike {@link refusedAfterSecondTest}, no report clears it ({@link reportRefusal}). */
   private refusedUnconfirmedWindow?: string
+  /** Why the test bootstrap kept no window of the cited test, as the latest read of the window answered it ({@link readBunTestWindow}): {@link withdrawAtPause} names it in {@link refusedUnconfirmedWindow}, so the learner reads that cause (a `bunfig.toml` test preload that names `bun:test`, for example) rather than only a hook or a timer; `undefined` after a read that found a window, failed, or got any other answer. */
+  private windowAbsenceReason?: string
   /** The final continuation while it waits for the process and reads Vitest's report; the release removes the report only once it settled (EN5). */
   private completing?: Promise<unknown>
   /** The read of Bun's report after the test ended before a declared stop ({@link bunEarlyExitText}); the release removes the report only once it settled, as it waits for {@link completing}. */
@@ -2070,6 +2072,7 @@ export class OwnedNodeTestRun {
       this.refusedUnconfirmedWindow = unconfirmedBunTestWindowText(
         this.configuration.testFile,
         index + 1,
+        this.windowAbsenceReason,
       )
       this.journalStopsUnattributed(
         this.refusedUnconfirmedWindow,
@@ -2094,18 +2097,22 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Reads the cited test's window at a Bun test's pause: one read of the test bootstrap's window ({@link bunTestWindowExpression}) through the bound session's CDP connection, as the hold is read, within {@link BUN_TEST_WINDOW_READ_TIMEOUT_MS}; a window it cannot read is journaled as `node-test.test-window-unconfirmed` with why.
+   * Reads the cited test's window at a Bun test's pause: one read of the test bootstrap's window ({@link bunTestWindowExpression}) through the bound session's CDP connection, as the hold is read, within {@link BUN_TEST_WINDOW_READ_TIMEOUT_MS}; a window it cannot read is journaled as `node-test.test-window-unconfirmed` with why: the read's failure, the bootstrap's own reason when it keeps no window (kept for {@link withdrawAtPause} as {@link windowAbsenceReason}), or that it answered no window.
    * Called by {@link stopInsideCitedTest} for each Bun pause at a declared stop's place.
    * @param index - The declared stop being awaited.
    * @param holdToken - The run's hold token.
-   * @returns The window ({@link bunTestWindowOf}); `undefined` when the read got no answer in time, failed, or was answered with no window.
+   * @returns The window ({@link bunTestWindowOf}); `undefined` when the read got no answer in time, failed, was answered with the bootstrap's reason for keeping none, or with no window.
    * @throws When the run is cancelled.
-   * @example await this.readBunTestWindow(0, launch.holdToken) // => { insideTest: false, testsEntered: 1 } at a pause in an afterAll hook
+   * @example
+   * await this.readBunTestWindow(0, launch.holdToken) // => { insideTest: false, testsEntered: 1 } at a pause in an afterAll hook
+   * await this.readBunTestWindow(0, launch.holdToken) // => undefined, journaling "The test bootstrap kept no test window: a hook was refused." beside a bootstrap that answered that reason
    */
   private async readBunTestWindow(
     index: number,
     holdToken: string,
   ): Promise<BunTestWindow | undefined> {
+    // Each read answers anew, so a withdrawal names only the reason of the read right before it.
+    this.windowAbsenceReason = undefined
     let answer: unknown
     try {
       answer = await this.evaluateInTest(
@@ -2123,13 +2130,19 @@ export class OwnedNodeTestRun {
       })
       return undefined
     }
-    const testWindow = bunTestWindowOf(answer)
-    if (testWindow === undefined)
-      this.record('node-test.test-window-unconfirmed', {
-        index,
-        reason: 'The test bootstrap answered no test window.',
-      })
-    return testWindow
+    const read = bunTestWindowOf(answer)
+    // A window the bootstrap keeps is the pause's answer.
+    if (read !== undefined && !('absence' in read)) return read
+    // A bootstrap that kept no window gives its reason, which the event and the withdrawal name; any other answer gives none.
+    this.windowAbsenceReason = read?.absence
+    this.record('node-test.test-window-unconfirmed', {
+      index,
+      reason:
+        read === undefined
+          ? 'The test bootstrap answered no test window.'
+          : `The test bootstrap kept no test window: ${read.absence}.`,
+    })
+    return undefined
   }
 
   /**

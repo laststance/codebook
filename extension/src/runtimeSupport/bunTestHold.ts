@@ -34,7 +34,7 @@ export type BunTestWindowAbsence =
   | 'a hook was refused'
   | 'a bun:test function could not be replaced'
 
-/** What the bootstrap keeps one run's hold as: whether the test reached it, the release the debugger calls (with the file the bootstrap writes how many tests Bun entered into once the tests ended), the cited test's window, and, while it keeps none, why ({@link BunTestWindowAbsence}); the run reads the window only ({@link bunTestWindowExpression}), and the reason is there for a reader of the hold. */
+/** What the bootstrap keeps one run's hold as: whether the test reached it, the release the debugger calls (with the file the bootstrap writes how many tests Bun entered into once the tests ended), the cited test's window, and, while it keeps none, why ({@link BunTestWindowAbsence}); the run reads the window, or, while none is kept, that reason ({@link bunTestWindowExpression}), which it names in its `node-test.test-window-unconfirmed` event and in the sentence that attributes its stops to no test. */
 export type BunTestHold = {
   reached: boolean
   release: (entriesFile?: string) => void
@@ -95,12 +95,16 @@ export function bunTestHoldReleaseExpression(
 }
 
 /**
- * The expression a run evaluates at a Bun test's pause on a declared stop to learn whether the paused work is the cited test's: the preload's `beforeEach` opens the window and counts the test Bun entered, its `afterEach` closes it, and work of a timer that the running test did not set reads as outside it. It calls only the bootstrap's own read of the window, so the paused test runs nothing of its own.
- * Called by the node-test run for each pause at a declared stop's place, before it captures the stop.
+ * The expression a run evaluates at a Bun test's pause on a declared stop to learn whether the paused work is the cited test's: the preload's `beforeEach` opens the window and counts the test Bun entered, its `afterEach` closes it, and work of a timer that the running test did not set reads as outside it. It calls only the bootstrap's own read of the window, or reads the reason the hold records while the bootstrap keeps none, so the paused test runs nothing of its own.
+ * Why the reason: the run names it when it then attributes no stop to the cited test, so a learner whose `bunfig.toml` test preload names `bun:test` learns that the preload is the cause, not a hook or a timer (/gstack-ship pass 3, red team). A kept window is read first, so its answer never turns into a reason.
+ * Called by the node-test run for each pause at a declared stop's place, before it captures the stop, and by the real-Bun tests.
  * @param token - The run's hold token.
- * @returns An expression that evaluates to `{ insideTest, testsEntered }`, or to `null` when the process keeps no window of the run (no hold, or one of the reasons of {@link BunTestWindowAbsence}, which the hold records beside it) or cannot tell the paused work from another timer's.
- * @example bunTestWindowExpression('0f3c…') // => 'globalThis["__codebookBunTestHold_0f3c…"]?.testWindow?.read() ?? null'
+ * @returns An expression that evaluates to:
+ * - `{ insideTest, testsEntered }` while the bootstrap keeps the window and can tell the paused work apart;
+ * - `{ absence }` with the hold's reason ({@link BunTestWindowAbsence}) while it keeps no window;
+ * - `null` while it keeps the window but cannot tell the paused work from another timer's, or when the process holds no hold of the run.
+ * @example bunTestWindowExpression('0f3c…') // => '(() => { const hold = globalThis["__codebookBunTestHold_0f3c…"]; if (hold?.testWindow !== undefined) return hold.testWindow.read() ?? null; const absence = hold?.testWindowAbsence; return typeof absence === "string" ? { absence } : null })()'
  */
 export function bunTestWindowExpression(token: string): string {
-  return `globalThis[${JSON.stringify(bunTestHoldGlobalName(token))}]?.testWindow?.read() ?? null`
+  return `(() => { const hold = globalThis[${JSON.stringify(bunTestHoldGlobalName(token))}]; if (hold?.testWindow !== undefined) return hold.testWindow.read() ?? null; const absence = hold?.testWindowAbsence; return typeof absence === "string" ? { absence } : null })()`
 }
