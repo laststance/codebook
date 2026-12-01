@@ -3244,7 +3244,12 @@ export async function workspaceHarness(
     const emit = (message: unknown): void => {
       for (const listener of messageListeners) listener(message)
     }
-    let registered = delayedPanelKind !== kind
+    // VS Code opens a webview panel beside the window's only group while that group is empty and locked, whatever column the panel names (1.148.0, Issue 398 attempt a11).
+    const opensBesideLockedOnlyGroup =
+      groups.length === 1 &&
+      !groups[0]?.tabs.length &&
+      Boolean(groups[0]?.locked)
+    let registered = delayedPanelKind !== kind && !opensBesideLockedOnlyGroup
     const disposed: (() => void)[] = [],
       viewChanged: (() => void)[] = []
     // Native webviews create only one missing group, even when a later column was requested.
@@ -3961,7 +3966,30 @@ export async function workspaceHarness(
       returnHiddenEditorArea()
       replaceGroupObjects()
     }
+    /**
+     * Registers the panel beside the window's only group as VS Code 1.148.0 does while that group is empty and locked: the editor adds a group and reports it with no tab, and the panel's tab and column follow in a later turn (Issue 398 attempt a11: 23 ms later); called at the panel's creation.
+     * @example registerBesideLockedOnlyGroup() // a group event for column 2, then the Application's tab in it
+     */
+    const registerBesideLockedOnlyGroup = (): void => {
+      setImmediate(() => {
+        // A panel closed meanwhile opens no group.
+        if (!panels.has(value)) return
+        const added = nativeGroup(2)
+        setImmediate(() => {
+          // A panel closed before its tab came leaves the added group to the editor, which removes it.
+          if (!panels.has(value)) {
+            const standing = currentGroupOf(added)
+            if (standing) removeEmptiedGroup(standing)
+            return
+          }
+          value.viewColumn = 2
+          register()
+          value.notifyViewState()
+        })
+      })
+    }
     if (registered) register()
+    else if (opensBesideLockedOnlyGroup) registerBesideLockedOnlyGroup()
     else {
       delayedPanelKind = undefined
       registerDelayedPanel = register

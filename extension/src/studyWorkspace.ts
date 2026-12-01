@@ -1053,6 +1053,8 @@ export class StudyWorkspace {
     panel: vscode.WebviewPanel
     column: vscode.ViewColumn | undefined
     registration?: { ready(): boolean; dispose(): void; error?: unknown }
+    /** The window's only group while its lock is off for this registration ({@link createEntryApplication}); {@link settleInitialApp} gives the lock back. */
+    unlockedGroup?: symbol
   }
   private contextPanel?: vscode.WebviewPanel
   private liveComposition = false
@@ -6072,7 +6074,7 @@ export class StudyWorkspace {
           // A Live Return (origin presentation) keeps its own handoff and the command order its tests pin.
           forAgent && this.liveComposition && origin === 'study',
         )
-      else this.ensureApp()
+      else await this.createEntryApplication(signal, lifetime)
       if (createsApp) unarrangedApp = this.app
       await this.settleInitialApp(signal, lifetime)
       // A learner move after failed entry releases our unfinished placement, even when the same app panel survives.
@@ -14149,7 +14151,9 @@ export class StudyWorkspace {
       allocated = identity
       assertCurrent()
       this.assertApplicationLockTarget(group, originals, hasClosedFirstOriginal)
-      const lockReport = await this.lockActiveEditorGroup()
+      const lockReport = await this.changeActiveEditorGroupLock(
+        'workbench.action.lockEditorGroup',
+      )
       assertCurrent()
       // Cursor can activate the group that held the keyboard again before the lock reaches it (row 644), or only after it (row 650).
       const lockTookKeyboard = await this.keepLockOnApplicationGroup(
@@ -15659,14 +15663,18 @@ export class StudyWorkspace {
   }
 
   /**
-   * Locks the editor's active group for {@link reserveApplicationGroup} and names the group the lock changed, which the extension API cannot read otherwise; called once, right after {@link assertApplicationLockTarget}, in place of a bare `workbench.action.lockEditorGroup`.
+   * Locks or unlocks the editor's active group and names the group whose lock changed, which the extension API cannot read otherwise; {@link reserveApplicationGroup} locks with it once, right after {@link assertApplicationLockTarget}, and {@link unlockOnlyEmptyGroup} unlocks with it, in place of the bare command.
    * The command takes no argument and locks the group the editor names as active when it runs (Cursor 3.23.12 `workbench.desktop.main.js` 11684:15251 with 11678:92962 and 11678:65035; VS Code 1.140.0 987:12723 with 981:147922). A group's lock that changes fires its model's `GROUP_LOCKED` change (kind 3) and nothing else (Cursor 17264:18055, VS Code 705:29187); the editor's tab model service has no case for that kind and sends the extension host a whole new tab model, marking as active the group the editor names at that moment, the group the lock just locked (Cursor 17269:31902 and 17269:31013, VS Code 725:7861 and 725:7244). The extension host replaces every group with it and fires one change that lists every group (Cursor `extensionHostProcess.js` 131:33177), while a group the editor only activates is sent alone (131:33740, from 17269:28251). That model is sent while the command runs, before its answer, and the extension host takes the messages in the order they were sent (48:19868), so it reaches this listener before the command's answer; a group Cursor activates after the lock reaches it only afterwards, whether or not before Codebook reads the tab model (row 650).
+   * @param command - The editor's lock or unlock command.
    * @returns
-   * - `reported: true` with the identity of the group the first whole tab model during the command names as active, the group the lock changed; the identity is `undefined` for a group Codebook does not know.
-   * - `reported: false` when no whole tab model arrived: the lock changed no group, because the group it reached was locked already (a learner's lock, an earlier window's leftover).
-   * @example const lockReport = await this.lockActiveEditorGroup() // => { reported: true, identity: applicationGroupIdentity } when the lock reached the new Application group
+   * - `reported: true` with the identity of the group the first whole tab model during the command names as active, the group whose lock changed; the identity is `undefined` for a group Codebook does not know.
+   * - `reported: false` when no whole tab model arrived: the command changed no group, because the group it reached was locked already (a learner's lock, an earlier window's leftover), or unlocked already.
+   * @example const lockReport = await this.changeActiveEditorGroupLock('workbench.action.lockEditorGroup') // => { reported: true, identity: applicationGroupIdentity } when the lock reached the new Application group
    */
-  private async lockActiveEditorGroup(): Promise<{
+  private async changeActiveEditorGroupLock(
+    command:
+      'workbench.action.lockEditorGroup' | 'workbench.action.unlockEditorGroup',
+  ): Promise<{
     reported: boolean
     identity: symbol | undefined
   }> {
@@ -15689,7 +15697,7 @@ export class StudyWorkspace {
       }
     })
     try {
-      await this.executeEditorCommand('workbench.action.lockEditorGroup')
+      await this.executeEditorCommand(command)
     } finally {
       listener.dispose()
     }
@@ -15697,10 +15705,10 @@ export class StudyWorkspace {
   }
 
   /**
-   * Moves the lock of {@link reserveApplicationGroup} onto the new Application group when it reached another group; called right after {@link lockActiveEditorGroup}, which names the group the lock changed.
-   * Cursor can activate the group that held the keyboard before the insertion (the first group, whose Application pane the reservation focused) again before the lock reaches the editor: the lock then locks that group (C57 round 1b: the learner's first group stayed locked through Close, the Application's group stood unlocked; Cycle 0046 row 644). Cursor can also activate it only after the lock reached the new group, and the tab model then names that group as the lock answers although its lock is the learner's own or none (row 650). So only the group whose lock {@link lockActiveEditorGroup} shows changed is unlocked again, and only while it holds a learner's tab (an earlier window's leftover keeps its own lock, row 591), whichever group the editor names as active by then ({@link unlockLearnerGroupTheLockChanged}, row 668); a lock the learner had set is never removed. Whenever the new group was not the one locked, it is focused, at column 1, and locked.
+   * Moves the lock of {@link reserveApplicationGroup} onto the new Application group when it reached another group; called right after {@link changeActiveEditorGroupLock}, which names the group the lock changed.
+   * Cursor can activate the group that held the keyboard before the insertion (the first group, whose Application pane the reservation focused) again before the lock reaches the editor: the lock then locks that group (C57 round 1b: the learner's first group stayed locked through Close, the Application's group stood unlocked; Cycle 0046 row 644). Cursor can also activate it only after the lock reached the new group, and the tab model then names that group as the lock answers although its lock is the learner's own or none (row 650). So only the group whose lock {@link changeActiveEditorGroupLock} shows changed is unlocked again, and only while it holds a learner's tab (an earlier window's leftover keeps its own lock, row 591), whichever group the editor names as active by then ({@link unlockLearnerGroupTheLockChanged}, row 668); a lock the learner had set is never removed. Whenever the new group was not the one locked, it is focused, at column 1, and locked.
    * @param identity - The new Application group's identity ({@link newApplicationGroup}).
-   * @param lockReport - What {@link lockActiveEditorGroup} answered for the reservation's lock.
+   * @param lockReport - What {@link changeActiveEditorGroupLock} answered for the reservation's lock.
    * @param assertCurrent - The preparation's lifetime and cancellation guard.
    * @returns `true` when the new group had to be focused, which took the keyboard; `false` when the lock reached it.
    * @throws When the new group is not the active one after its focus.
@@ -15708,7 +15716,9 @@ export class StudyWorkspace {
    */
   private async keepLockOnApplicationGroup(
     identity: symbol,
-    lockReport: Awaited<ReturnType<StudyWorkspace['lockActiveEditorGroup']>>,
+    lockReport: Awaited<
+      ReturnType<StudyWorkspace['changeActiveEditorGroupLock']>
+    >,
     assertCurrent: () => void,
   ): Promise<boolean> {
     // The lock's own tab model names the new group: the lock reached it, whatever the editor names afterwards (row 650).
@@ -15734,7 +15744,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Takes the reservation's lock off the learner's group it reached instead of the new Application group, whichever group the editor names as active by then; called by {@link keepLockOnApplicationGroup} once {@link lockActiveEditorGroup} has shown which group the lock changed.
+   * Takes the reservation's lock off the learner's group it reached instead of the new Application group, whichever group the editor names as active by then; called by {@link keepLockOnApplicationGroup} once {@link changeActiveEditorGroupLock} has shown which group the lock changed.
    * `workbench.action.unlockEditorGroup` takes no argument and unlocks the group the editor names as active (VS Code 1.140.0 `workbench.desktop.main.js` 987:13191, Cursor 3.23.12 11684:15730, through the same helper as the lock), so a group that is no longer the active one, because the learner or the editor activated another group after the lock answered, is focused first by its column's numbered command; the unlock then runs only while that group is the active one. The caller focuses and locks the new group right after (row 668).
    * @param changed - The identity of the group the lock changed.
    * @param assertCurrent - The preparation's lifetime and cancellation guard.
@@ -18344,8 +18354,109 @@ export class StudyWorkspace {
     }
   }
 
-  /** Drains owned app creation for {@link open} before passive layout reads, retaining cancellation and learner-change checks. @example await this.settleInitialApp(signal, lifetime) */
+  /**
+   * Creates the Application of an entry that reserves no group for it; called by {@link open} when neither the Live nor the Summary composition does ({@link prepareApplicationGroup}).
+   * The window's only group can be empty and locked: the Application group an earlier window left is kept like that ({@link retireProvenLeftoverGroup}), and so is a group the learner locked and emptied. The editor opens no webview in such a group, whatever column is named: it adds a group beside it, and reports that group before the pane's tab (VS Code 1.148.0, Issue 398 attempt a11), so every entry was refused as a change the learner made. The lock is off while the pane registers in that group, and {@link settleInitialApp} gives it back, so no lock the learner set is removed.
+   * @param signal - The entry's cancellation.
+   * @param lifetime - The reader's lifetime the entry began in.
+   * @throws The entry's cancellation, its Close, or the pane's failed creation, once the lock is given back.
+   * @example await this.createEntryApplication(signal, lifetime) // the Application registers in column 1 of a window with one empty locked group
+   */
+  private async createEntryApplication(
+    signal: AbortSignal | undefined,
+    lifetime: number,
+  ): Promise<void> {
+    const unlockedGroup = await this.unlockOnlyEmptyGroup(signal)
+    try {
+      this.assertLifetime(lifetime)
+      signal?.throwIfAborted()
+      this.ensureApp()
+    } catch (error) {
+      await this.relockOnlyGroup(unlockedGroup)
+      throw error
+    }
+    if (this.initialAppPlacement)
+      this.initialAppPlacement.unlockedGroup = unlockedGroup
+  }
+
+  /**
+   * Takes the lock off the window's only group while that group is empty, for {@link createEntryApplication}; a reader that already has its Application changes nothing.
+   * The extension API cannot read a lock, so the command runs whether or not the group is locked; its report says whether it was ({@link changeActiveEditorGroupLock}).
+   * @param signal - The entry's cancellation, for the layout queue's wait.
+   * @returns The group's identity when its lock came off; `undefined` when the window has another group or a tab, or the group was not locked.
+   * @example const unlockedGroup = await this.unlockOnlyEmptyGroup(signal) // => undefined in a window whose only group was not locked
+   */
+  private async unlockOnlyEmptyGroup(
+    signal: AbortSignal | undefined,
+  ): Promise<symbol | undefined> {
+    const isOnlyGroupEmpty = (): boolean =>
+      !this.app &&
+      vscode.window.tabGroups.all.length === 1 &&
+      vscode.window.tabGroups.all[0]?.tabs.length === 0
+    // With another group in the window the editor opens the pane in the column it names, whatever its lock.
+    if (!isOnlyGroupEmpty()) return undefined
+    return this.withLayout(signal, async () => {
+      // An earlier transaction of the queue may have added a group, whose lock the command would reach.
+      if (!isOnlyGroupEmpty()) return undefined
+      const { reported, identity } = await this.changeActiveEditorGroupLock(
+        'workbench.action.unlockEditorGroup',
+      )
+      return reported ? identity : undefined
+    })
+  }
+
+  /**
+   * Gives the window's only group its lock back once the Application's registration ended ({@link settleInitialApp}) or never began ({@link createEntryApplication}).
+   * @param unlockedGroup - The identity {@link unlockOnlyEmptyGroup} answered; `undefined` changes nothing.
+   * @example await this.relockOnlyGroup(unlockedGroup) // the Application stands in the locked group
+   */
+  private async relockOnlyGroup(
+    unlockedGroup: symbol | undefined,
+  ): Promise<void> {
+    const [group, ...others] = vscode.window.tabGroups.all
+    // The lock command names no group: beside another group it could lock that one, so the lock stays off.
+    if (
+      unlockedGroup === undefined ||
+      group === undefined ||
+      others.length ||
+      this.editorGroupIdentities.get(group) !== unlockedGroup
+    )
+      return
+    // A lock the editor refuses to set again ends no entry whose Application stands in that group.
+    await this.executeEditorCommand('workbench.action.lockEditorGroup').then(
+      () => undefined,
+      () => undefined,
+    )
+  }
+
+  /**
+   * Drains owned app creation for {@link open} before passive layout reads, retaining cancellation and learner-change checks, and gives the window's only group the lock back that was off meanwhile ({@link createEntryApplication}).
+   * @param signal - The caller's cancellation.
+   * @param lifetime - The reader's lifetime the caller began in.
+   * @throws The registration's refusal, its bound, the cancellation or a Close.
+   * @example await this.settleInitialApp(signal, lifetime)
+   */
   private async settleInitialApp(
+    signal: AbortSignal | undefined,
+    lifetime: number,
+  ): Promise<void> {
+    const placement = this.initialAppPlacement
+    try {
+      await this.waitForAppRegistration(signal, lifetime)
+    } finally {
+      await this.relockOnlyGroup(placement?.unlockedGroup)
+      if (placement) placement.unlockedGroup = undefined
+    }
+  }
+
+  /**
+   * Waits until the editor registered the Application {@link ensureApp} created; the wait of {@link settleInitialApp}.
+   * @param signal - The caller's cancellation.
+   * @param lifetime - The reader's lifetime the caller began in.
+   * @throws The registration's refusal, its bound, the cancellation or a Close.
+   * @example await this.waitForAppRegistration(signal, lifetime)
+   */
+  private async waitForAppRegistration(
     signal: AbortSignal | undefined,
     lifetime: number,
   ): Promise<void> {
