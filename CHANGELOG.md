@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.153.0] - 2026-12-01 (development candidate)
+
+Cycle 0157 ([Issue #396](https://github.com/laststance/codebook/issues/396)), a bug-fix cycle. **A stop of a test on Bun's test runner is the cited test's only when the test's own work paused there: the work of a timer that the test file set while it loaded, or that a `beforeAll` hook set, no longer counts as the test's when it runs while the test runs.**
+
+### Fixed
+
+- **A pause at a declared stop in the work of a timer that the running Bun test did not set is not the test's observation,** such as a timer that the test file set while it loaded or that a `beforeAll` hook set, also when that work runs while the test runs. Codebook resumes the pause, and the run's events show `node-test.stop-outside-test`. A callback of `setTimeout`, `setInterval` or `setImmediate` (also of `node:timers`) counts by who set it, past its `await`s and in the timers it sets in turn. A timer that the cited test, its `beforeEach` or its `afterEach` set stays the test's.
+- **Codebook cannot tell other work that began before the test apart** (a promise that was already being waited for, an I/O or event callback) and counts it as the test's when it runs while the test runs; the README's Limits list these kinds. When the window cannot tell the test's work from another timer's, the run's stops are attributed to no test, and the history seals partial even when the test passed.
+- **When Bun ran the cited test more than once through its `retry` or `repeats` option, the run's stops are attributed to no test for good,** also when the last attempt passed, because work of an earlier attempt can run on in a later one. So are they after an `afterEach` hook of the file failed, which keeps the test's window open until the file's next `beforeAll` or `afterAll` hook.
+- **A timer that the test file set while it loaded no longer keeps the test held when it reaches the first stop's line before the test is released:** Codebook releases the test at that pause and resumes it, as outside the test.
+- **A test that ends right after its last stop, a Vitest test as a Bun test, reads its result when its process exits before the debugger answers Codebook's final Continue:** the run's events show `node-test.final-continue-refused` with the debugger's words as its `reason` (private paths hidden) and its `elapsedMs`, and only a refusal while the test process still runs 2 seconds later fails the run.
+
+### Changed
+
+- **Beside a `bunfig.toml` test preload that names `bun:test`, takes Bun's `jest` under any name (`const { jest: api } = Bun`, `import { jest } from 'bun'`), loads a module that cannot be read, or uses Bun's test functions as globals, a Bun run's stops are attributed to no test:** the preload runs before Codebook's test bootstrap and could keep Bun's own functions. A preload that only registers happy-dom's globals keeps the window, and a file that Bun loads as data (a `package.json`, TOML, YAML, text) is not read unless a loader setting can run it as code.
+- **When Codebook's test bootstrap keeps no test window, the run's `node-test.test-window-unconfirmed` event and its sentence name the bootstrap's own cause,** such as a preload that names `bun:test`.
+- The native debugger's Call Stack of a Bun test can show the test bootstrap's frames between the test's own, greyed out as skipped; the Test replay's Call Stack leaves them out.
+- **An `onTestFinished` callback that a Bun test registers in another timer's work is registered outside the test's async context, so Bun ends it also without `done`, where Bun alone could fail the test by its timeout; the run then attributes no stop to the cited test and names that cause.**
+
 ## [0.2.152.0] - 2026-11-30 (development candidate)
 
 Cycle 0156 ([Issue #392](https://github.com/laststance/codebook/issues/392)), a feature cycle. **A library test that runs on Bun's test runner now runs live: the chat declares `adapter: "bun-test"`, and Codebook pauses the test in the native debugger, reads the declared values, continues to Bun's own result and saves a Test replay (MCP API 1.47, bundled skill 1.0.106).**
