@@ -1561,6 +1561,47 @@ test('Open Study Workspace in Cursor right after a reload is not refused when th
   }
 })
 
+// Value: protects=Open Study Workspace in Cursor 3.32.24 when the editor names the Application's group active while the main grid is read, with the tab-group event first and the panes' own reports after it (Issue 398 Task 4, a window reloaded with a replay open: refused with "Failed checks: app active, context active"): the entry confirms its layout; fails_when=the placement guard takes the panes' states of the moment between those messages as the baseline, so their later reports read as the learner's change; no_claim=what makes Cursor name the Application's group, the real Cursor's answer (native Cursor trial)
+test('Open Study Workspace is not refused when the panes report their active states after the group event that names the Application’s group', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+  harness.addSeparateEditorPart()
+  harness.leaveEmptyGroup(1)
+  harness.focusMutableDraft('cards.tsx', 2)
+  let waitedForFocus = false,
+    reportInjected = false
+  const retainPlacement = harness.reader['retainPresentationPlacement'].bind(
+    harness.reader,
+  )
+  harness.reader['retainPresentationPlacement'] = (
+    callSite,
+    ...rest
+  ): (() => void) => {
+    const assertRetained = retainPlacement(callSite, ...rest)
+    if (callSite === 'open/assertPlacement') waitedForFocus = true
+    if (waitedForFocus && callSite === 'readMainEditorGrid/assertInitial') {
+      waitedForFocus = false
+      queueMicrotask(() => {
+        reportInjected = true
+        // The group event reaches the guard before the panes report, and the layout read answers after both.
+        harness.activatePaneGroupBeforePanes('codebook.scopedBrowser')()
+      })
+    }
+    return assertRetained
+  }
+  try {
+    // Act
+    await harness.reader.open()
+
+    // Assert
+    assert.equal(reportInjected, true)
+    assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=Codebook: Arrange Study Workspace after an Open Study Workspace that the learner's own click refused (native C72-2, 01:14:40 and 01:15:32: the command answered "A presentation change or reader close is pending. Read its state before another control." twice, 80 s apart, until Close and Open recovered it): a learner who clicks one of their text tabs while the entry reads the main grid keeps that focus, the entry reports the learner's change, and the next Arrange answers instead of finding a presentation change still pending; fails_when=the refused entry leaves its presentation transition or operation pending, so every later control is refused with the pending sentence; why_new=Cycle 0072 task 2 follow-up (the refusal path of the entry); seam=addSeparateEditorPart, leaveEmptyGroup, focusMutableDraft (the learner's click during the read), the wrapped placement guard, the reader's open and action; no_claim=that the native pending sentence is reproduced here (it is not: the fake editor leaves nothing pending after this refusal, so this test guards the path and does not fail on the earlier code), the real Cursor's answer (native Cursor trial)
 test('Arrange Study Workspace answers after an Open Study Workspace was refused by the learner clicking a text tab during the main-grid read', async () => {
   // Arrange

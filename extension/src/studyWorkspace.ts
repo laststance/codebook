@@ -335,6 +335,7 @@ import { isCurrentRunRememberedWhileClosed } from './utils/isCurrentRunRemembere
 import { isDiffTabOfDocument } from './utils/isDiffTabOfDocument'
 import { isLiveSourceViewUri } from './utils/isLiveSourceViewUri'
 import { isNodeSourceSlotPath } from './utils/isNodeSourceSlotPath'
+import { isPaneActivityRetained } from './utils/isPaneActivityRetained'
 import { isProportionalEditorLayout } from './utils/isProportionalEditorLayout'
 import { isSameEditorLayoutShape } from './utils/isSameEditorLayoutShape'
 import { isShownRefusal } from './utils/isShownRefusal'
@@ -4518,6 +4519,8 @@ export class StudyWorkspace {
     const source = focusedSource()
     let appActive = this.app?.active,
       contextActive = this.contextPanel?.active
+    // What the panes report once the editor told them of the own pane whose report was taken for no change; none was yet.
+    let settledPanes: { app: boolean; context: boolean } | undefined
     // The focused group this receipt compares; only a receipt that accepts it follows the editor's own return to the Wiki's group (finding 606).
     let retainedFocus = {
       editor: textEditorFocusState(vscode.window.activeTextEditor),
@@ -4552,6 +4555,7 @@ export class StudyWorkspace {
         focusedWebviewCloseRevision,
         appActive,
         contextActive,
+        settledPanes,
         retainedFocus,
       } = this.adoptOwnPaneFocusReport(acceptsOwnPaneReport, active, {
         nativeGroup,
@@ -4561,6 +4565,7 @@ export class StudyWorkspace {
         focusedWebviewCloseRevision,
         appActive,
         contextActive,
+        settledPanes,
         retainedFocus,
       }))
       retainedFocus = adoptWikiGroupReturn(
@@ -4599,9 +4604,16 @@ export class StudyWorkspace {
               this.webviewCloseRevisions.get(focusedWebview),
           source: isSameSource(),
           appActive:
-            appActive === this.app?.active ||
-            this.isApplicationInactiveReportNoise(appActive),
-          contextActive: contextActive === this.contextPanel?.active,
+            isPaneActivityRetained(
+              this.app?.active,
+              appActive,
+              settledPanes?.app,
+            ) || this.isApplicationInactiveReportNoise(appActive),
+          contextActive: isPaneActivityRetained(
+            this.contextPanel?.active,
+            contextActive,
+            settledPanes?.context,
+          ),
         },
         retainFocus,
       )

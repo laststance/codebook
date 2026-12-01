@@ -1409,6 +1409,8 @@ export async function workspaceHarness(
   /** Whether the fake editor removes the group a disposed pane's tab left empty a moment after that tab closed instead of with it; see `removeEmptiedGroupsLater`. */
   let removesEmptiedGroupsLater = false
   /** The pane whose `active` flag the fake editor has not cleared yet although another group took the focus; see `holdPaneDeactivation`. */
+  /** The active states the panes go on reporting by their view type while the editor has not told them the newly active group; see `activatePaneGroupBeforePanes`. */
+  const heldPaneActivity = new Map<string, boolean>()
   let heldActivePane: string | undefined
   /** Whether a pane revealed with the keyboard takes it a moment after `reveal()` returned, and whether that late take is being applied now; see `focusRevealedPanesLater`. */
   let focusesRevealedPanesLater = false,
@@ -3469,6 +3471,8 @@ export async function workspaceHarness(
         }
       },
       get active() {
+        const held = heldPaneActivity.get(kind)
+        if (held !== undefined) return held
         return (
           !registered ||
           heldActivePane === kind ||
@@ -6526,6 +6530,29 @@ export async function workspaceHarness(
       leaveChatForMainEditor()
       // The group event names the active group again, ending any stale name.
       changedGroups({ opened: [], closed: [], changed: [group] })
+    },
+    /**
+     * Makes the editor name a Codebook pane's group the active one as an extension host hears it: the tab-group event first, while every pane still reports the active state it had, and the panes' own reports afterwards (Cursor 3.32.24, Issue 398 Task 4: the three messages came within one millisecond).
+     * @param kind - The view type of the pane whose group becomes the active one.
+     * @returns Lets every pane report its active state in the new group, with its view-state notice.
+     * @example const reportPanes = harness.activatePaneGroupBeforePanes('codebook.scopedBrowser')
+     */
+    activatePaneGroupBeforePanes(kind: string): () => void {
+      const pane = [...panels].find((candidate) => candidate.kind === kind)
+      assert.ok(pane)
+      const group = groups.find((candidate) =>
+        candidate.tabs.includes(pane.nativeTab),
+      )
+      assert.ok(group)
+      // Read before the group changes: each pane's report follows the active group otherwise.
+      for (const panel of panels) heldPaneActivity.set(panel.kind, panel.active)
+      group.activeTab = pane.nativeTab
+      activeTabGroup = group
+      changedGroups({ opened: [], closed: [], changed: [group] })
+      return (): void => {
+        heldPaneActivity.clear()
+        for (const panel of panels) panel.notifyViewState()
+      }
     },
     /**
      * Models Cursor 3.27.22 naming the Agent chat's group as the active tab group while a Codebook pane holds the keyboard: the pane's group is the one the editor's commands act on and the pane reports itself active, but `tabGroups.activeTabGroup` keeps naming the chat's group. Needs {@link addSeparateEditorPart}.

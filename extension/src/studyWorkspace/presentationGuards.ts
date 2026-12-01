@@ -2509,6 +2509,7 @@ export class PresentationGuards {
 
   /**
    * Moves the focus baseline of a placement guard to another own pane when the editor's active group moved from one of Codebook's own panes to another own pane without a change of the learner's text editor; asked by the guard of {@link retainPresentationPlacement} each time it asserts, where Cursor 3.27.22 names the Application's group active again moments after the Study pane took the focus in an entry ({@link open}).
+   * The editor sends that group's change before the panes' own reports, and the guard asserts in between (Cursor 3.32.24, Issue 398 Task 4), so the new baseline also names what the panes report then.
    * @param accepts - Whether the guard began in an entry's arrangement with the focus in an own pane.
    * @param active - The group the editor names active now.
    * @param baseline - What the guard compared against so far.
@@ -2547,6 +2548,10 @@ export class PresentationGuards {
       ),
       appActive: this.host.app?.active,
       contextActive: this.host.contextPanel?.active,
+      settledPanes: {
+        app: this.host.isCodebookPaneInput(input, 'codebook.scopedBrowser'),
+        context: this.host.isCodebookPaneInput(input, 'codebook.studyContext'),
+      },
       retainedFocus: { ...baseline.retainedFocus, group },
     }
   }
