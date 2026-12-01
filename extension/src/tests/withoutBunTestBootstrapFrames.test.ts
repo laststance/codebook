@@ -54,7 +54,12 @@ test('a paused Bun stack is recorded without the test bootstrap’s frames, and 
   }
 
   // Act
-  const recorded = withoutBunTestBootstrapFrames(stack, 'bun-test', BOOTSTRAP)
+  const recorded = withoutBunTestBootstrapFrames(
+    stack,
+    'bun-test',
+    32,
+    BOOTSTRAP,
+  )
 
   // Assert
   assert.deepEqual(
@@ -87,7 +92,12 @@ test('the engine’s frame right below a frame of the test bootstrap is left out
   }
 
   // Act
-  const recorded = withoutBunTestBootstrapFrames(stack, 'bun-test', BOOTSTRAP)
+  const recorded = withoutBunTestBootstrapFrames(
+    stack,
+    'bun-test',
+    32,
+    BOOTSTRAP,
+  )
 
   // Assert
   assert.deepEqual(
@@ -132,7 +142,12 @@ test('the async context’s frame and an emptied async part’s label are left o
   }
 
   // Act
-  const recorded = withoutBunTestBootstrapFrames(stack, 'bun-test', BOOTSTRAP)
+  const recorded = withoutBunTestBootstrapFrames(
+    stack,
+    'bun-test',
+    32,
+    BOOTSTRAP,
+  )
 
   // Assert
   assert.deepEqual(
@@ -167,7 +182,12 @@ test('a paused Bun stack without the test bootstrap’s frames is recorded uncha
   }
 
   // Act
-  const recorded = withoutBunTestBootstrapFrames(stack, 'bun-test', BOOTSTRAP)
+  const recorded = withoutBunTestBootstrapFrames(
+    stack,
+    'bun-test',
+    32,
+    BOOTSTRAP,
+  )
 
   // Assert
   assert.deepEqual(
@@ -190,7 +210,12 @@ test('a paused Bun stack that names no total is recorded without one', () => {
   }
 
   // Act
-  const recorded = withoutBunTestBootstrapFrames(stack, 'bun-test', BOOTSTRAP)
+  const recorded = withoutBunTestBootstrapFrames(
+    stack,
+    'bun-test',
+    32,
+    BOOTSTRAP,
+  )
 
   // Assert
   assert.deepEqual(recorded, {
@@ -219,6 +244,7 @@ test('a Bun stack that only the test bootstrap’s frames make longer than a rep
       stack: withoutBunTestBootstrapFrames(
         { stackFrames, totalFrames },
         'bun-test',
+        32,
         BOOTSTRAP,
       ),
       verifiedSource: {
@@ -269,6 +295,7 @@ test('a frame that names the test bootstrap by its real path is left out when th
       totalFrames: 2,
     },
     'bun-test',
+    32,
     join(folder, 'linked', 'bunTestBootstrap.js'),
   )
 
@@ -302,8 +329,18 @@ test('a paused Bun stack is filtered without a file read per frame, and the test
   const realPathReads = context.mock.method(fs.realpathSync, 'native')
 
   // Act
-  const firstStop = withoutBunTestBootstrapFrames(stack, 'bun-test', bootstrap)
-  const secondStop = withoutBunTestBootstrapFrames(stack, 'bun-test', bootstrap)
+  const firstStop = withoutBunTestBootstrapFrames(
+    stack,
+    'bun-test',
+    32,
+    bootstrap,
+  )
+  const secondStop = withoutBunTestBootstrapFrames(
+    stack,
+    'bun-test',
+    32,
+    bootstrap,
+  )
 
   // Assert
   assert.deepEqual(
@@ -333,11 +370,13 @@ test('a Vitest stop’s stack is recorded as the debugger answered it, without a
   const namedVitest = withoutBunTestBootstrapFrames(
     stack,
     'vitest-node',
+    32,
     BOOTSTRAP,
   )
   const unnamedVitest = withoutBunTestBootstrapFrames(
     stack,
     undefined,
+    32,
     BOOTSTRAP,
   )
 
@@ -360,7 +399,12 @@ test('the label of a last async part that held only the test bootstrap’s frame
   }
 
   // Act
-  const recorded = withoutBunTestBootstrapFrames(stack, 'bun-test', BOOTSTRAP)
+  const recorded = withoutBunTestBootstrapFrames(
+    stack,
+    'bun-test',
+    32,
+    BOOTSTRAP,
+  )
 
   // Assert
   assert.deepEqual(recorded, {
@@ -383,7 +427,12 @@ test('the label that ends a paused Bun stack cut before its async part’s frame
   }
 
   // Act
-  const recorded = withoutBunTestBootstrapFrames(stack, 'bun-test', BOOTSTRAP)
+  const recorded = withoutBunTestBootstrapFrames(
+    stack,
+    'bun-test',
+    32,
+    BOOTSTRAP,
+  )
 
   // Assert
   assert.deepEqual(
@@ -407,11 +456,13 @@ test('a Bun stack cut right after the test bootstrap’s frame keeps the label o
   const cutAfterTheBootstrap = withoutBunTestBootstrapFrames(
     { stackFrames: stackFrames.slice(0, 3), totalFrames: 4 },
     'bun-test',
+    32,
     BOOTSTRAP,
   )
   const whole = withoutBunTestBootstrapFrames(
     { stackFrames, totalFrames: 4 },
     'bun-test',
+    32,
     BOOTSTRAP,
   )
 
@@ -451,7 +502,12 @@ test('the emit of the learner’s EventEmitter that the test bootstrap ran stays
   }
 
   // Act
-  const recorded = withoutBunTestBootstrapFrames(stack, 'bun-test', BOOTSTRAP)
+  const recorded = withoutBunTestBootstrapFrames(
+    stack,
+    'bun-test',
+    32,
+    BOOTSTRAP,
+  )
 
   // Assert
   assert.deepEqual(
@@ -507,7 +563,12 @@ test('the learner’s AsyncResource and AsyncLocalStorage frames that ran its ti
   }
 
   // Act
-  const recorded = withoutBunTestBootstrapFrames(stack, 'bun-test', BOOTSTRAP)
+  const recorded = withoutBunTestBootstrapFrames(
+    stack,
+    'bun-test',
+    32,
+    BOOTSTRAP,
+  )
 
   // Assert
   assert.deepEqual(
@@ -555,7 +616,12 @@ test('the async context that the test bootstrap runs a callback in leaves no fra
   }
 
   // Act
-  const recorded = withoutBunTestBootstrapFrames(stack, 'bun-test', BOOTSTRAP)
+  const recorded = withoutBunTestBootstrapFrames(
+    stack,
+    'bun-test',
+    32,
+    BOOTSTRAP,
+  )
 
   // Assert
   assert.deepEqual(
@@ -569,4 +635,129 @@ test('the async context that the test bootstrap runs a callback in leaves no fra
     ],
   )
   assert.equal(recorded.totalFrames, 5)
+})
+
+// Value: protects=the replay's Call Stack of a Bun stop whose stack the debugger answered as a full page (as many frames as the run asked for) without naming a total keeps the label of the last async part, whose frames may go on past the page, and a total above the frames kept, as a larger total makes it, while the same page answered to a request for more frames is whole (Cycle 0157 /gstack-ship pass 3, K1); fails_when=the missing total reads as the stack's end, so the label goes with the test bootstrap's frame after it and no total is returned, although DAP lets more frames follow a full page; why_new=the filter judged a stack cut only by a total above its frames, which DAP lets an answer leave out; seam=none; no_claim=that js-debug leaves the total out (js-debug 1.140.1 names one), or what the next page holds.
+test('a paused Bun stack that fills the page the run asked for without a total keeps its last async part’s label and counts frames past the page', () => {
+  // Arrange
+  const labelOf = (id: number): DebugProtocol.StackFrame => ({
+    ...frameOf(id, 'async'),
+    presentationHint: 'label',
+  })
+  // Fourteen async parts that hold only the test bootstrap's frame, ids 3 to 30: with the four frames around them, 32 frames.
+  const bootstrapParts = Array.from({ length: 14 }, (_, part) => [
+    labelOf(3 + 2 * part),
+    frameOf(4 + 2 * part, 'runTimerCallback', BOOTSTRAP),
+  ]).flat()
+  const page: DebugProtocol.StackTraceResponse['body'] = {
+    stackFrames: [
+      frameOf(1, 'slugify', '/repo/src/slug.ts'),
+      frameOf(2, 'runTimerCallback', BOOTSTRAP),
+      ...bootstrapParts,
+      labelOf(31),
+      frameOf(32, 'runTimerCallback', BOOTSTRAP),
+    ],
+  }
+
+  // Act
+  const fullPage = withoutBunTestBootstrapFrames(
+    page,
+    'bun-test',
+    32,
+    BOOTSTRAP,
+  )
+  const shorterThanAsked = withoutBunTestBootstrapFrames(
+    page,
+    'bun-test',
+    33,
+    BOOTSTRAP,
+  )
+
+  // Assert
+  assert.deepEqual(
+    {
+      ids: fullPage.stackFrames.map(({ id }) => id),
+      totalFrames: fullPage.totalFrames,
+    },
+    { ids: [1, 31], totalFrames: 3 },
+  )
+  assert.deepEqual(shorterThanAsked, {
+    stackFrames: [frameOf(1, 'slugify', '/repo/src/slug.ts')],
+  })
+})
+
+// Value: protects=the replay of a Bun stop whose debugger answered a full page without a total says "Call stack is truncated.", as an unfiltered page of 32 frames always did (more than the 8 a replay keeps), while the same page answered to a request for more frames does not (Cycle 0157 /gstack-ship pass 3, K1); fails_when=the filter shrinks the frame count of a page that may go on to the frames it keeps, so the replay reads a stack whose unread frames may follow as whole; why_new=the filter kept 1 frame of such a page and returned no total, so the snapshot's rule saw a whole stack; seam=none; no_claim=the levels the run asks for (ownedNodeTestRun.ts passes the NODE_TEST_STACK_LEVELS it asks for).
+test('the replay of a paused Bun stack that fills the page the run asked for without a total says its call stack is truncated', async () => {
+  // Arrange
+  const sourceText = 'export const slugify = (title: string) => title'
+  const labelOf = (id: number): DebugProtocol.StackFrame => ({
+    ...frameOf(id, 'async'),
+    presentationHint: 'label',
+  })
+  // Fourteen async parts that hold only the test bootstrap's frame, ids 3 to 30: with the four frames around them, 32 frames.
+  const bootstrapParts = Array.from({ length: 14 }, (_, part) => [
+    labelOf(3 + 2 * part),
+    frameOf(4 + 2 * part, 'runTimerCallback', BOOTSTRAP),
+  ]).flat()
+  const page: DebugProtocol.StackTraceResponse['body'] = {
+    stackFrames: [
+      frameOf(1, 'slugify', '/repo/src/slug.ts'),
+      frameOf(2, 'runTimerCallback', BOOTSTRAP),
+      ...bootstrapParts,
+      labelOf(31),
+      frameOf(32, 'runTimerCallback', BOOTSTRAP),
+    ],
+  }
+  const capture = (levels: number) =>
+    captureReplayDebugSnapshot({
+      stack: withoutBunTestBootstrapFrames(page, 'bun-test', levels, BOOTSTRAP),
+      verifiedSource: {
+        name: 'src/slug.ts',
+        text: sourceText,
+        hash: sha256(sourceText),
+        line: 1,
+      },
+      request: async () => ({ scopes: [] }),
+      assertCurrent: () => undefined,
+      limits: { timeoutMs: 5_000, maxFrames: 8, maxVariables: 8, maxDepth: 1 },
+    })
+
+  // Act
+  const fullPage = await capture(32)
+  const shorterThanAsked = await capture(33)
+
+  // Assert
+  assert.deepEqual(
+    [fullPage.frames.map(({ name }) => name), fullPage.limitations],
+    [['slugify', 'async'], ['Call stack is truncated.']],
+  )
+  assert.deepEqual(
+    [
+      shorterThanAsked.frames.map(({ name }) => name),
+      shorterThanAsked.limitations,
+    ],
+    [['slugify'], []],
+  )
+})
+
+// Value: protects=a Vitest stop's stack that fills the page the run asked for without a total is still recorded as the debugger answered it, with no total made up; fails_when=the full-page rule of Bun stacks also gives a Vitest stack a total, or a copy of it; why_new=the filter now reads the levels the run asked for; seam=none; no_claim=the snapshot's own truncation of such a stack (32 frames, more than the 8 a replay keeps).
+test('a Vitest stop’s stack that fills the page the run asked for without a total is recorded as the debugger answered it', () => {
+  // Arrange
+  const stack: DebugProtocol.StackTraceResponse['body'] = {
+    stackFrames: Array.from({ length: 32 }, (_, index) =>
+      frameOf(index + 1, 'walk', '/repo/src/tree.ts'),
+    ),
+  }
+
+  // Act
+  const recorded = withoutBunTestBootstrapFrames(
+    stack,
+    'vitest-node',
+    32,
+    BOOTSTRAP,
+  )
+
+  // Assert
+  assert.equal(recorded, stack)
+  assert.equal(recorded.totalFrames, undefined)
 })

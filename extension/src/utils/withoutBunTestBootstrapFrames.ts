@@ -130,7 +130,7 @@ function bootstrapSpellingsOf(bootstrap: string): ReadonlySet<string> {
  * @param frames - The stack's frames, as the debugger answered them.
  * @param isFrameLeftOut - Whether the filter leaves out each of those frames.
  * @param labelIndex - Where the label stands among them.
- * @param isCut - Whether the debugger has more frames than it answered (a `totalFrames` above the frames' count).
+ * @param isCut - Whether the debugger may have more frames than it answered ({@link totalFramesOf}): a `totalFrames` above the frames' count, or none on a page as long as the levels the run asked for.
  * @returns `true` when the part held frames, the debugger answered it whole, and the filter leaves out every one of them; `false` otherwise.
  * @example
  * ```ts
@@ -157,27 +157,60 @@ function isEmptiedPart(
 }
 
 /**
+ * Gives how many frames a paused stack has, as far as the debugger's answer tells: the `totalFrames` it named, or, when it named none, one more than the frames of a page as long as the levels the run asked for.
+ *
+ * DAP lets a `stackTrace` answer leave `totalFrames` out; only an answer with fewer frames than were asked for then shows the stack's end, and one that holds as many may have more past them. Counting one frame more for such a page keeps the label of its last async part ({@link isEmptiedPart}) and leaves the total above the frames kept, so the replay says "Call stack is truncated." ({@link captureReplayDebugSnapshot}), as a larger `totalFrames` makes them; the next page is not asked for, which would cost a round trip at every stop.
+ * Called by {@link withoutBunTestBootstrapFrames} for a Bun stop.
+ * @param stack - The paused thread's stack from its top frame, as the debugger answered it.
+ * @param levels - How many frames the run asked the debugger for: the positive `levels` of its `stackTrace` request.
+ * @returns
+ * - The `totalFrames` the debugger named
+ * - Without one, for a page as long as the levels asked for: one more than its frames
+ * - Without one, for a shorter page: `undefined`, the stack being whole
+ * @example
+ * ```ts
+ * totalFramesOf({ stackFrames: thirtyTwoFrames }, 32) // => 33
+ * totalFramesOf({ stackFrames: [slugify, testBody] }, 32) // => undefined
+ * totalFramesOf({ stackFrames: [slugify, testBody], totalFrames: 40 }, 32) // => 40
+ * ```
+ */
+function totalFramesOf(
+  stack: DebugProtocol.StackTraceResponse['body'],
+  levels: number,
+): number | undefined {
+  if (stack.totalFrames !== undefined) return stack.totalFrames
+  // Without a total, a page that holds as many frames as were asked for may have more past them.
+  return stack.stackFrames.length >= levels
+    ? stack.stackFrames.length + 1
+    : undefined
+}
+
+/**
  * Leaves the frames of Codebook's test bootstrap out of a paused Bun test's stack, with the frames of the engine's and the runtime's that only its wrapping makes, and the label of an async part that held only such frames.
  *
  * Why it exists: the bootstrap runs the timer callbacks of the test process ({@link markOtherTimersWork}), so a stop that the test reaches through its own timer has the bootstrap's frames between the test's. The editor greys them out as skipped ({@link bunTestAttachOptions}); a replay's Call Stack shows every recorded frame alike, so they are not recorded. Bun shows the proxy of a replaced timer function as a nameless frame right below the bootstrap's, and the async context a marked callback runs in as the runtime's `AsyncLocalStorage.prototype.run` right below the bootstrap's frame it runs, with the nameless frame of its bound function below it ({@link isWrappingFrame}); a frame of the runtime's files that the learner's callback runs stays. A frame's path is compared with the bootstrap's spellings as written ({@link bootstrapSpellingsOf}), so the filter reads no file per frame. A stop of another runner (Vitest) has none of these frames: its stack is returned as the debugger answered it, without a look at the file system.
- * The stack is the one the run asks for from its top frame; when the debugger has more frames than it answered (`totalFrames` above their count), the label of its last async part stays, whose frames go on past those answered ({@link isEmptiedPart}).
+ * The stack is the page the run asks for from its top frame; when the debugger may have more frames than it answered (a `totalFrames` above their count, or none on a page as long as the levels asked for, {@link totalFramesOf}), the label of its last async part stays, whose frames go on past those answered ({@link isEmptiedPart}), and the total returned stays above the frames kept, so the replay says that the stack is truncated.
  * Called by {@link OwnedNodeTestRun} when it captures a stop's frames for the replay.
  * @param stack - The paused thread's stack from its top frame, as the debugger answered it.
  * @param runner - The runner of the run's plan ({@link NodeTestRunPlan}); only a `bun-test` run preloads the bootstrap.
+ * @param levels - How many frames the run asked the debugger for: the `levels` of the `stackTrace` request that `stack` answers ({@link NODE_TEST_STACK_LEVELS}).
  * @param bootstrap - The test bootstrap the launch preloads ({@link BUN_TEST_BOOTSTRAP}).
  * @returns
- * - For a Bun stop: the stack without those frames, and `totalFrames` (when the debugger named one) without their count
+ * - For a Bun stop: the stack without those frames, and a total without their count, when the debugger named one or answered as many frames as asked for ({@link totalFramesOf})
  * - For a stop of another runner: the given stack itself
  * @example
  * ```ts
- * withoutBunTestBootstrapFrames({ stackFrames: [slugify, runTimerCallback, testBody], totalFrames: 3 }, 'bun-test')
+ * withoutBunTestBootstrapFrames({ stackFrames: [slugify, runTimerCallback, testBody], totalFrames: 3 }, 'bun-test', 32)
  * // => { stackFrames: [slugify, testBody], totalFrames: 2 }
- * withoutBunTestBootstrapFrames(vitestStack, 'vitest-node') // => vitestStack
+ * withoutBunTestBootstrapFrames({ stackFrames: [slugify, runTimerCallback] }, 'bun-test', 2)
+ * // => { stackFrames: [slugify], totalFrames: 2 }
+ * withoutBunTestBootstrapFrames(vitestStack, 'vitest-node', 32) // => vitestStack
  * ```
  */
 export function withoutBunTestBootstrapFrames(
   stack: DebugProtocol.StackTraceResponse['body'],
   runner: NodeTestRunPlan['runner'],
+  levels: number,
   bootstrap: string = BUN_TEST_BOOTSTRAP,
 ): DebugProtocol.StackTraceResponse['body'] {
   // Only a Bun test runs with the bootstrap: another runner's stack is recorded as answered, without a look at the file system.
@@ -197,9 +230,9 @@ export function withoutBunTestBootstrapFrames(
       isBootstrapFrame,
     ),
   )
+  const totalFrames = totalFramesOf(stack, levels)
   const isCut =
-    stack.totalFrames !== undefined &&
-    stack.totalFrames > stack.stackFrames.length
+    totalFrames !== undefined && totalFrames > stack.stackFrames.length
   const stackFrames = stack.stackFrames.filter((frame, index, frames) =>
     // A label names where an async part of the stack begins; one whose part held only frames left out goes with them.
     isLabel(frame)
@@ -207,7 +240,7 @@ export function withoutBunTestBootstrapFrames(
       : !isFrameLeftOut[index],
   )
   const leftOutCount = stack.stackFrames.length - stackFrames.length
-  return stack.totalFrames === undefined
+  return totalFrames === undefined
     ? { stackFrames }
-    : { stackFrames, totalFrames: stack.totalFrames - leftOutCount }
+    : { stackFrames, totalFrames: totalFrames - leftOutCount }
 }
