@@ -435,7 +435,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.152'
+export const EXTENSION_VERSION = '0.2.153'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -2254,6 +2254,8 @@ export const PRINTABLE_VITEST_VERSION =
   /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:[-+][0-9A-Za-z.-]{1,64})?$/
 /** Wait for the owned test process to report its exit after its debugger session ended early. */
 export const NODE_TEST_EXIT_GRACE_MS = 2_000
+/** How long one attempt of an owned process's binding waits for an answer to the session's `requestCDPProxy` before its caller's wait asks again; js-debug answers in milliseconds. js-debug leaves a request unanswered that reaches a session before its target is attached, as a poll of the binding can, so the binding asks again soon instead of after {@link ACTIVE_TIMEOUT_MS}. The bound ends the attempt, not the request: a request whose bound passed stays eligible, so a busy js-debug's late answer still binds the session at a later attempt, within the caller's attach budget ({@link NODE_TEST_ATTACH_TIMEOUT_MS}). Read by {@link bindOwnedNodeTestDebugSession}. */
+export const DEBUG_PROXY_ANSWER_TIMEOUT_MS = 2_000
 /** Wait of a look at whether the owned test process exited while its debugger attaches: none, an exit already observed answers at once. */
 export const NODE_TEST_EXIT_PROBE_MS = 0
 /** How long, after an owned test exited, what is left of its process group may run by itself before it gets SIGTERM, and its output pipes may stay open before their reading waits for that group's end ({@link launchNodeTest}): pipes still open one such wait after the group ended, or after Codebook gave up on it, are no longer read, so neither the result nor the release waits on them. */
@@ -3146,16 +3148,20 @@ export const BUN_SCOPES_NOT_SAVED_LIMITATION =
 /** Why a declared stop of an `adapter: "bun-test"` run may never be reached although the test ran: the run's early-exit explanation and `codebook://help/node-test` say it. */
 export const BUN_TEST_LOAD_TIME_STOP_TEXT =
   'On Bun, Codebook arms a declared stop once the test file has loaded, so a line that runs only while a file loads (module top level, describe callbacks, bunfig.toml preloads) is never reached: declare a line the test itself runs.'
-/** Why a declared stop of an `adapter: "bun-test"` run that paused only outside the cited test (in a `beforeAll` or `afterAll` hook, or in the `beforeEach` of a `bunfig.toml` test preload, which Bun runs before the test bootstrap's window opens, for example) was never reached: the run's early-exit explanation, in place of {@link BUN_TEST_LOAD_TIME_STOP_TEXT}, and `codebook://help/node-test` say it. */
+/** Why a declared stop of an `adapter: "bun-test"` run that paused only outside the cited test (in a `beforeAll` or `afterAll` hook, in the `beforeEach` of a `bunfig.toml` test preload, which Bun runs before the test bootstrap's window opens, or in the work of a timer that the running test did not set, for example) was never reached: the run's early-exit explanation, in place of {@link BUN_TEST_LOAD_TIME_STOP_TEXT}, and `codebook://help/node-test` say it. */
 export const BUN_TEST_OUTSIDE_TEST_STOP_TEXT =
-  "On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, or in a beforeEach hook of a bunfig.toml test preload, for example), so no such pause was kept as the test's observation: declare a line the test itself runs."
+  "On Bun, a declared stop counts only while the cited test runs, from the test file's beforeEach hooks to its afterEach hooks, a bunfig.toml test preload's afterEach hooks included and its beforeEach hooks not; this stop paused only outside it (in a beforeAll or afterAll hook of the test file or of a describe, in a beforeEach hook of a bunfig.toml test preload, or in the work of a timer that the running test did not set, for example), so no such pause was kept as the test's observation: declare a line the test itself runs."
 /** How long a Bun test's pause at a declared stop waits for the read of the cited test's window ({@link bunTestWindowExpression}); the read takes milliseconds on a paused test, and one that does not answer in time keeps the pause as the stop with the run's stops attributed to no test ({@link unconfirmedBunTestWindowText}). */
 export const BUN_TEST_WINDOW_READ_TIMEOUT_MS = 2_000
-/** The most characters of the reason a `node-test.test-window-unconfirmed` event keeps in a run's events list: why a pause's read of the cited test's window got no window (no answer in time, a failed read, or no window in the answer), masked and cut as a run event's text is, as long as a `node-test.debugger-error` message may be. */
+/** The most characters of the reason a `node-test.test-window-unconfirmed` event keeps in a run's events list: why a pause's read of the cited test's window got no window (no answer in time, a failed read, the test bootstrap's reason for keeping none, or no window in the answer), masked and cut as a run event's text is, as long as a `node-test.debugger-error` message may be. A bootstrap reason longer than this reads as no answer ({@link bunTestWindowOf}), so the test process cannot carry a longer text into the run's withdrawal sentence. */
 export const BUN_TEST_WINDOW_REASON_LIMIT_CHARS = 1_024
+/** The most characters of the reason a `node-test.final-continue-refused` event keeps in a run's events list: the debugger's words when it refused Codebook's final Continue after the test process had ended, with private roots replaced, masked and cut as a run event's text is, as long as a `node-test.debugger-error` message may be. */
+export const NODE_TEST_FINAL_CONTINUE_REASON_LIMIT_CHARS = 1_024
 /** Largest file read for the count of the tests Bun entered, which the test bootstrap writes once a `bun test` run's tests ended ({@link readBunTestEntries}): the decimal digits of a whole number, at most 16 for any safe integer, so a larger file reads as no count. */
 export const BUN_TEST_ENTRIES_LIMIT_BYTES = 16
 export const NODE_REPLAY_DEBUG_MAX_FRAMES = 8
+/** How many frames of a stop's stack a node-test run asks the debugger for: those a replay keeps ({@link NODE_REPLAY_DEBUG_MAX_FRAMES}), and three times as many for the frames that {@link withoutBunTestBootstrapFrames} leaves out of a Bun stop's. A chain of timers can show more of those than of the test's own (Bun 1.4.5). */
+export const NODE_TEST_STACK_LEVELS = 4 * NODE_REPLAY_DEBUG_MAX_FRAMES
 export const NODE_REPLAY_DEBUG_MAX_VARIABLES = 64
 export const NODE_REPLAY_DEBUG_MAX_DEPTH = 2
 export const REPOSITORY_ENTRY_PATH_LIMIT_CHARS = 2_048

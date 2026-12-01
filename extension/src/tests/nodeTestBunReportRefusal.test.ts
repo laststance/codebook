@@ -70,6 +70,11 @@ type RefusalRunSteps = {
   withdrawsWhileAdvancing?: string
   /** The final continuation journals the report's refusal (`refusal`) as `node-test.stops-unattributed` at the result's time, 40 ms, before it answers, as {@link OwnedNodeTestRun} journals it once Bun's report refused the cited test. */
   journalsRefusalAtCompletion?: boolean
+  /** The events the final continuation journals before its result, as {@link OwnedNodeTestRun} journals `node-test.final-continue-refused` when the debugger refused that continuation after the test process had ended. */
+  eventsAtCompletion?: ReadonlyArray<{
+    type: string
+    detail: Record<string, unknown>
+  }>
 }
 
 /**
@@ -210,6 +215,8 @@ async function refusalRunHarness(steps: RefusalRunSteps) {
           reason: steps.refusal,
           elapsedMs: 40,
         })
+      for (const event of steps.eventsAtCompletion ?? [])
+        await journal?.(event.type, event.detail)
       if (steps.resultEvent)
         await journal?.('node-test.result', steps.resultEvent)
       return steps.complete
@@ -692,7 +699,7 @@ test('learning saved at a Bun run’s first stop is named in withdrawnCitations 
 test('a Bun run whose stop paused with its test window unread seals partial with its stops attributed to no test although its report confirms the cited test passed', async () => {
   // Arrange
   const unreadWindow =
-    "Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
+    "Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook, or the work of a timer that the running test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
   const run = await refusalRunHarness({
     adapter: 'bun-test',
     withdrawsAtStop: { stop: 0, reason: unreadWindow, keptAfterReport: true },
@@ -730,7 +737,7 @@ test('a Bun run whose stop paused with its test window unread seals partial with
 test('a step citing a stop of a passing Bun run whose test window was unread is named as a stop Codebook could not attribute to the cited test, never as one its report could not confirm', async () => {
   // Arrange
   const unreadWindow =
-    "Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
+    "Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook, or the work of a timer that the running test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
   const run = await refusalRunHarness({
     adapter: 'bun-test',
     stops: 2,
@@ -780,12 +787,12 @@ test('a step citing a stop of a passing Bun run whose test window was unread is 
         stepId: 'step-one',
         sequence: 2,
         reason:
-          "Saved learning step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.",
+          "Saved learning step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook, or the work of a timer that the running test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference.",
       },
     ])
     assert.deepEqual(explained, {
       code: 'INVALID_REFERENCE',
-      message: `codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference. (history codebook://node-history/${studyId})`,
+      message: `codebook_explain_node_history refused step step-one: sequence 2 is a stop at src/theme.ts:1 that Codebook could not attribute to the cited test (Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 2 paused (a beforeAll or afterAll hook, or the work of a timer that the running test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test), so the stop is attributed to no test and no step may cite it. Cite an output or the result instead, or give the step evidence unknown and no reference. (history codebook://node-history/${studyId})`,
     })
   } finally {
     await run.harness.close()
@@ -796,7 +803,7 @@ test('a step citing a stop of a passing Bun run whose test window was unread is 
 test('a passing Bun run whose stops are attributed to no test reads partial in finalOutcome, never demonstrated, while its test reads passed', async () => {
   // Arrange
   const unreadWindow =
-    "Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
+    "Codebook could not read whether the cited test of src/theme.test.ts was running when declared stop 1 paused (a beforeAll or afterAll hook, or the work of a timer that the running test did not set, may have run the stop's line, which Bun's report cannot show), so no stop of the run can be attributed to the cited test; Codebook requires a pause inside the cited test."
   const run = await refusalRunHarness({
     adapter: 'bun-test',
     withdrawsAtStop: { stop: 0, reason: unreadWindow, keptAfterReport: true },
@@ -1383,6 +1390,54 @@ test('a Bun run’s events list names the stop, the tests entered and the resume
             index: 0,
             reason: "Timed out waiting for the cited test's window",
           },
+        },
+      ],
+    )
+  } finally {
+    await run.harness.close()
+  }
+})
+
+// Value: protects=B5 (Cycle 0157 /gstack-ship pass 2, Codex structured review and the core review, P2): an agent reading a test run's events list (the run resource's eventsUri) reads why the debugger refused the final Continue that the run took for an accepted one, and when, as the run journals node-test.final-continue-refused: the debugger's words with the home folder shown as ~, and elapsedMs as journaled; fails_when=the event reaches the events list as { omitted: true }, so the agent sees that a refusal happened but neither its words nor its time, or the words name the learner's home folder; why_new=the run's harness tests read only the run's raw journal, and the service listed this event without its detail; why_changed=final-range CodeRabbit CLI item 12: the expected words name the path after ~ with the platform's separators (join), since the mask replaces only the home folder, so the test also holds on Windows, where the rest of the path keeps its backslashes; seam=none; no_claim=when the run journals the event (ownedNodeTestRunBun and ownedNodeTestRun tests), and the words of a real refusal, which js-debug answers as "Unable to resume" without a path (the path here exercises the mask)
+test('a test run’s events list names the debugger’s words, with the home folder masked, and the time of a final Continue refused after the test process ended', async () => {
+  // Arrange
+  const run = await refusalRunHarness({
+    adapter: 'bun-test',
+    eventsAtCompletion: [
+      {
+        type: 'node-test.final-continue-refused',
+        detail: {
+          reason: `Unable to resume: the inspector of ${join(homedir(), 'repo', 'packages', 'app')} closed.`,
+          elapsedMs: 38.5,
+        },
+      },
+    ],
+  })
+  try {
+    const { record } = await run.start()
+
+    // Act
+    const continued = await continueCurrentPause(run.service, record)
+    const resource = await readResource(
+      run.service,
+      run.service.state(record).eventsUri,
+    )
+    if (!('text' in resource))
+      throw new Error('The events list answered no text.')
+    const events: Array<{ type: string; detail?: unknown }> = JSON.parse(
+      resource.text,
+    ).events
+
+    // Assert
+    assert.equal(continued, 'continued')
+    assert.deepEqual(
+      events
+        .filter((event) => event.type === 'node-test.final-continue-refused')
+        .map((event) => event.detail),
+      [
+        {
+          reason: `Unable to resume: the inspector of ${join('~', 'repo', 'packages', 'app')} closed.`,
+          elapsedMs: 38.5,
         },
       ],
     )

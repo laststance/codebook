@@ -1,10 +1,10 @@
 {
   "mode": "measured-istanbul",
   "description": "Budget of the measured health gate (scripts/checkHealth.mjs): the Fallow health findings of the source at sourceRevision, scored with that source's own complete c8 coverage. The checker never writes it; retake it only as AGENTS.md describes.",
-  "sourceRevision": "1869be71da4f429726195d0c8c701818f65543c6",
+  "sourceRevision": "1108c3e743175cdb2fb97f1fbbfec850f268a313",
   "baseline": {
     "file": "fallow-health-measured-baseline.json",
-    "sha256": "19da3ffdc224d64486cfc79e90561bc0d935432bd4801727943fc4e0b3a11446"
+    "sha256": "cecb6d67dd6dbed250f883f46c37a172103db48a92c68292b96117f6440e51a4"
   },
   "limits": {
     "maxCyclomatic": 20,
@@ -15,7 +15,7 @@
     "node": "24.22.1",
     "c8": "12.0.0",
     "v8ToIstanbul": "9.3.0",
-    "fallow": "3.50.0"
+    "fallow": "3.51.0"
   },
   "settings": {
     ".node-version": "d9f318747a126ce2247661af67852b185def7789492eabfad7bba322be087c33",
@@ -23,17 +23,17 @@
     "extension/.fallowrc.json": "7c2907e9d27ac566ab9cf6ce70b4c86cdac85daa22f091e6efc9748bb2a8171c"
   },
   "referenceRun": {
-    "recordedOn": "2026-11-29",
-    "tests": 15694,
-    "passed": 15676,
+    "recordedOn": "2026-11-30",
+    "tests": 16197,
+    "passed": 16179,
     "failed": 0,
     "cancelled": 0,
     "skipped": 10,
     "todo": 8,
-    "coverageFiles": 1494,
-    "coverageSha256": "395d7f480c771a84b50f3dc0d2c5b2f95120c9017cd76ee21a56e70171570450",
-    "suiteLogSha256": "9e60d0c9582b98a7db4f8f366f371dfa2f7a9bca7f3d9496ac1e150d5817dcd4",
-    "baselineEntries": 209
+    "coverageFiles": 1537,
+    "coverageSha256": "f38f8709c1fd1733d0c29b469b1a0bca010763ae135944a8f91bba2564b71e58",
+    "suiteLogSha256": "ea7ed4a80d64007f21c352fa3f219787f5a42d7e0625f5dbf95b954e93f0d2b2",
+    "baselineEntries": 208
   },
   "droppedFixedFindings": [
     {
@@ -128,6 +128,25 @@
         }
       },
       "reason": "The retake for Fallow 3.47.0 on ae225748 finds one high complexity finding of extension.ts fewer than the baseline taken on e513fa74, and its high CRAP finding is now moderate: Cycles 0147 and 0148 changed and covered that file's code, so the high complexity finding is fixed and dropped. The same coverage scored with Fallow 3.46.0 gives the same 209 entries, so the drop comes from the source, not from the Fallow update. The 37 refactoring targets are unchanged."
+    },
+    {
+      "on": "2026-11-30",
+      "cycle": "0157",
+      "file": "src/ownedNodeTestRun.ts",
+      "before": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "after": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "reason": "The retake for Fallow 3.51.0 on 1108c3e7 finds the critical complexity and critical CRAP findings of ownedNodeTestRun.ts fixed: Cycles 0156 and 0157 moved the Bun run's checks into helpers, and what remains is one moderate CRAP finding of the stop wait's poll callback (target, cyclomatic 11, a static estimate because coverage matches no callback), which the static baseline already lists. The same coverage scored with Fallow 3.50.0 gives the same 208 entries, so the drop comes from the source, not from the Fallow update. The refactoring targets go from 37 to 36 (src/ownedNodeTestRun.ts:complexity left)."
     }
   ]
 }

@@ -19,8 +19,9 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { before, test, type TestContext } from 'node:test'
-import { promisify } from 'node:util'
+import { inspect, promisify } from 'node:util'
 
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import {
   probeBrowserAddress,
   type BrowserAddressProbeInput,
@@ -688,7 +689,7 @@ async function stuckChrome(
   return { script, pidFile }
 }
 
-// Value: protects=O2-2 a Stop during Chrome's start ends the check at once instead of polling for the debugging port to the bound; fails_when=an abort while Chrome is still starting waits for the 20 s bound, or leaves the process or the profile folder behind; no_claim=the length of a real Chrome's start
+// Value: protects=O2-2 a Stop during Chrome's start ends the check at once instead of polling for the debugging port to the bound; fails_when=an abort while Chrome is still starting waits for the 20 s bound, or leaves the process or the profile folder behind, or the probe ends before its stand-in for Chrome runs (one that cannot run writes no pid), which fails with the probe's outcome; why_changed=/gstack-ship pass 3, final-range CodeRabbit CLI (item 11): the pid wait ignored a probe that had ended, and reported the stand-in's readiness timeout instead of the probe's outcome; seam=a shell script that records its pid and sleeps stands in for Chrome; no_claim=the length of a real Chrome's start
 test('probe returns within seconds when the run is cancelled while Chrome is still starting and leaves no process or folder', async (context) => {
   // Arrange
   if (process.platform === 'win32') return context.skip('POSIX wrapper script')
@@ -696,18 +697,37 @@ test('probe returns within seconds when the run is cancelled while Chrome is sti
   const foldersBefore = await probeFolders()
   const controller = new AbortController()
   const reason = new Error('stopped by the test')
-  const startedAt = Date.now()
 
   // Act
-  const pending = probeBrowserAddress(inputOf(script, 1), controller.signal)
-  setTimeout(() => controller.abort(reason), 300)
-  const outcome = await pending.then(
-    () => undefined,
+  const pending = probeBrowserAddress(
+    inputOf(script, 1),
+    controller.signal,
+  ).then(
+    (result: BrowserAddressProbeResult) => result,
     (error: unknown) => error,
   )
-  const elapsedMs = Date.now() - startedAt
+  /** What the probe settled with, once it settled: a stand-in that cannot run writes no pid, and the probe then ends on its own. */
+  const probeSettlements: unknown[] = []
+  void pending.then((settlement) => probeSettlements.push(settlement))
+  // The stand-in wrote its pid, so it runs and Chrome's start goes on; a busy machine takes longer to run it. A probe that settled meanwhile ends the wait as well, and fails below with its outcome instead of waiting for a pid that never comes.
+  await waitUntil(
+    async () =>
+      probeSettlements.length > 0 ||
+      (await readFile(pidFile, 'utf8').catch(() => '')).trim() !== '',
+    'the stand-in for Chrome to run, or the probe to end',
+  )
+  const settledBeforeTheAbort = [...probeSettlements]
+  const abortedAt = Date.now()
+  controller.abort(reason)
+  const outcome = await pending
+  const elapsedMs = Date.now() - abortedAt
 
   // Assert
+  assert.deepEqual(
+    settledBeforeTheAbort,
+    [],
+    `the probe ended before its stand-in for Chrome ran: ${inspect(settledBeforeTheAbort)}`,
+  )
   assert.equal(outcome, reason)
   // gstack-timing-ok: the bound is the contract; before the fix the abort waited for the probe's bound (20 s), and killing the stand-in takes milliseconds, so 3 s leaves a wide margin under load
   assert.ok(elapsedMs < 3_000, `took ${elapsedMs} ms`)

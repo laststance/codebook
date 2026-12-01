@@ -27,6 +27,7 @@ import {
   API_VERSION,
   BUN_TEST_API,
   BUN_TEST_WINDOW_REASON_LIMIT_CHARS,
+  NODE_TEST_FINAL_CONTINUE_REASON_LIMIT_CHARS,
   CHROME_EXTENSION_FAILED_STATE_CODES,
   CHROME_EXTENSION_PROFILE,
   CHROME_EXTENSION_EXPLAIN_REDIRECT,
@@ -5535,7 +5536,23 @@ export class StudyService {
                                                             BUN_TEST_WINDOW_REASON_LIMIT_CHARS,
                                                           ),
                                                         }
-                                                      : { omitted: true }
+                                                      : // A final Continue the debugger refused once the test process had ended, which the run took for an accepted one: the debugger's words, private roots replaced, and when they came.
+                                                        type ===
+                                                          'node-test.final-continue-refused'
+                                                        ? {
+                                                            reason: boundedText(
+                                                              typeof input.reason ===
+                                                                'string'
+                                                                ? this.sanitizedCause(
+                                                                    input.reason,
+                                                                  )
+                                                                : undefined,
+                                                              NODE_TEST_FINAL_CONTINUE_REASON_LIMIT_CHARS,
+                                                            ),
+                                                            elapsedMs:
+                                                              input.elapsedMs,
+                                                          }
+                                                        : { omitted: true }
             const serialized = JSON.stringify(safe)
             const byteLength = Buffer.byteLength(serialized)
             if (

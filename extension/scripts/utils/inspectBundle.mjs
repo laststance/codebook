@@ -55,7 +55,7 @@ export async function inspectBundle(metafile, repository, capturedInputs) {
       output.imports.some((value) => !isBuiltin(value.path))
     )
       throw new Error('Bun inspector bootstrap contains a non-built-in import.')
-  // The Bun test bootstrap runs inside the learner's `bun test` (`--preload`), where only Node's built-in modules exist; it reads `bun:test` with `process.getBuiltinModule`, never by an import.
+  // The Bun test bootstrap runs inside the learner's `bun test` (`--preload`), where only Node's built-in modules exist; it reads `bun:test` with `process.getBuiltinModule`, and its one `import()` of it, which only compares the test file's functions, names the module through a constant that the bundle leaves unresolved.
   for (const [path, output] of Object.entries(metafile.outputs))
     if (
       basename(path) === 'bunTestBootstrap.js' &&

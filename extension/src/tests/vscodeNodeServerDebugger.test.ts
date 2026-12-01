@@ -129,6 +129,31 @@ test('a node-server run binds its target child within a second of the child star
   }
 })
 
+// Value: protects=a node-server run binds its server's session while js-debug answers every request for the session's inspector proxy only after that request's own bound passed (js-debug busy with large source maps: 2.5 s against the 2 s bound): the attach binds through one connection, to the proxy the first late answer names; fails_when=the late answers are dropped, so the attach asks again at every bound, every answer comes too late again, and the run never starts within its attach budget, or the binding connects more than once; why_new=Cycle 0157 /gstack-ship pass 1 (F3-F, the native adversarial's server route): the node-server route shares the binding whose 2 s bound dropped late answers, and the binding stand-in of the other tests reads no answer; seam=none; no_claim=js-debug's real latency, or a real inspector's identity read.
+test('a node-server run binds its server when js-debug answers every proxy request only after the request’s own bound', async () => {
+  // Arrange
+  const editor = await editorHarness({
+    lateProxyAnswers: { boundMs: 100, answerDelayMs: 125 },
+  })
+  const { debug } = editor.createDebugger(TWO_STOPS)
+  try {
+    // Act
+    const outcome = await debug
+      .attach({ ...ATTACH, signal: AbortSignal.timeout(2_000) })
+      .then(
+        () => 'bound',
+        (error: unknown) => String(error),
+      )
+
+    // Assert
+    assert.equal(outcome, 'bound')
+    assert.deepEqual(editor.proxyConnections, ['ws://127.0.0.1:9229/proxy-1'])
+    assert.deepEqual(editor.rootRequests, [])
+  } finally {
+    await debug.release()
+  }
+})
+
 // protects=several owned breakpoints in one file are armed at once and each is acknowledged under its own id; fails_when=the second stop of a file is dropped, mixed up or armed one at a time; no_claim=VS Code's own batching
 test('two declared stops in one file are armed together and acknowledged under their own ids', async () => {
   // Arrange

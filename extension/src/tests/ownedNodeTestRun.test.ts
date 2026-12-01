@@ -28,6 +28,7 @@ import {
   ROOT_MODE_EXECUTION_PLAN,
 } from './utils/rootModeExecutionPlan'
 import { sourceBreakpointRequest } from './utils/sourceBreakpointRequest'
+import { within } from './utils/within'
 
 /** The adapter's DAP id for Codebook's own breakpoint, as its registration receipt reports it. */
 const OWNED_BREAKPOINT_ID = 7
@@ -64,6 +65,7 @@ const LEARNER_BREAKPOINT_ID = 12
  * @param options.stopFailures - How many first stops of a debug session the editor rejects, each with "the debug adapter did not answer the terminate request (stop <n>)", as when the adapter does not answer; the later ones resolve.
  * @param options.testProgram - The text of a program the run's real launcher starts in place of Vitest (`node <program> run theme.test.ts --inspect-brk=<port>` in the checkout), so the run's output is the program's own; without it the launcher is a stand-in that starts nothing.
  * @param options.privateRoots - The private roots the run is given, as the service gives its own; without them the run hides the checkout and the home folder.
+ * @param options.finalContinueRefusedAfterExit - The test process exits before the adapter answers Codebook's final continuation, which the adapter then refuses ("Unable to resume"), as js-debug answers once the process it resumes is gone.
  *
  * @example
  * ```ts
@@ -111,10 +113,12 @@ async function nodeRunHarness({
   childStartDelayMs = 0,
   testProgram,
   privateRoots,
+  finalContinueRefusedAfterExit = false,
 }: {
   declaredStops?: number
   testProgram?: string
   privateRoots?: CauseRoots
+  finalContinueRefusedAfterExit?: boolean
   /** How long after js-debug's root session the target child session starts; the root is announced first, as in the real tree. */
   childStartDelayMs?: number
   observedLine?: number
@@ -433,6 +437,11 @@ async function nodeRunHarness({
         // Each continuation before a declared stop reaches the line again; the final one lets the test finish.
         if (++continued <= declaredStops)
           queueMicrotask(() => stopped('breakpoint', [OWNED_BREAKPOINT_ID]))
+        // The test process exits before the adapter answers the final one, which the adapter then refuses, when a test says so.
+        else if (finalContinueRefusedAfterExit) {
+          testExited = true
+          throw new Error('Unable to resume')
+        }
         return {}
       }
       if (command === 'stackTrace')
@@ -1564,6 +1573,44 @@ test("a finished run is checked against the cited test in Vitest's report before
         ['theme', 'loads the dark theme'],
       ],
     ])
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
+// Value: protects=F2-K (Cycle 0157 /gstack-ship pass 1, native adversarial Low): a Vitest test whose process exits before the adapter answers Codebook's final Continue, which the adapter then refuses, is recorded with its result as a Bun test is, and the run's events keep that refusal as node-test.final-continue-refused with the adapter's words; fails_when=the run swallows the refusal for a Vitest run without any record (the README then describes the behavior only for Bun), or fails a test that ran to its end; why_new=the run takes a refused final Continue for an accepted one for every runner since Cycle 0157's review round, and only the Bun harness refused one; seam=none; no_claim=how often a real Vitest worker exits before js-debug answers its Continue
+test('a Vitest test whose final Continue the adapter refuses because the process already ended is recorded with its result, and its events show the refusal', async () => {
+  // Arrange
+  const harness = await nodeRunHarness({ finalContinueRefusedAfterExit: true })
+  try {
+    await harness.run.prepare()
+
+    // Act
+    const result = await harness.run.complete()
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal },
+      { exitCode: 0, signal: null },
+    )
+    assert.equal(harness.verified.length, 1)
+    // Event details are created inside the loaded module's context, so compare their JSON form.
+    assert.deepEqual(
+      JSON.parse(
+        JSON.stringify(
+          harness.events.filter(
+            (event) => event.type === 'node-test.final-continue-refused',
+          ),
+        ),
+      ),
+      [
+        {
+          type: 'node-test.final-continue-refused',
+          detail: { reason: 'Unable to resume', elapsedMs: 10 },
+        },
+      ],
+    )
   } finally {
     await harness.run.stop()
     await harness.cleanup()
@@ -2869,9 +2916,9 @@ test('a stop while the debug adapter never answers the final continue ends the r
 
 // Value: protects=a stop while the final continuation re-reads the paused frame of a refreshed pause from an adapter that never answers: the stop ends the run; fails_when=the pause check awaits its stack read without the run's cancellation, so the final continuation and the release wait for good; why_new=the sibling of the final continue's hang (/ship Step 11, Codex P1); seam=the harness adapter holds the stack read after a native stack refresh; no_claim=a real js-debug hang
 test('a stop while the debug adapter never answers the paused-frame read of a refreshed pause ends the run', async () => {
-  // Arrange: the first stack read finds the declared stop; after a native stack refresh the final continuation reads the paused frame again, and the adapter never answers.
+  // Arrange: the first stack read finds the declared stop and the second is its call stack; after a native stack refresh the final continuation reads the paused frame again, and the adapter never answers.
   const harness = await nodeRunHarness({
-    unansweredRequest: { command: 'stackTrace', nth: 2 },
+    unansweredRequest: { command: 'stackTrace', nth: 3 },
   })
   try {
     await harness.run.prepare()
@@ -3030,6 +3077,53 @@ test('a stop while the debug adapter never answers the scopes read of the declar
     // Assert
     assert.equal(outcome, 'stopped')
     assert.match(await preparing, /Cancelled the stop's scopes/)
+  } finally {
+    // Bounded: a stop that waits for the adapter fails the test above instead of hanging the file here.
+    await Promise.race([
+      harness.run.stop(),
+      new Promise((resolve) => setTimeout(resolve, 1_000)),
+    ])
+    await harness.cleanup()
+  }
+})
+
+// Value: protects=Stop while the adapter never answers the declared stop's call-stack read, its own request once the pause is the stop, ends the preparation at once, which rejects with that read's cancellation;
+// fails_when=that stackTrace request awaits without the run's cancellation, so Stop, Save and the next start wait for the 20 s active bound before the run ends, or the preparation never sends that second stack read, or it ends without that read's cancellation;
+// why_new=Cycle 0157 asks for the stop's call stack in its own request after the pause was accepted; the sibling tests hold the 1st and 3rd stack reads; why_changed=/gstack-ship pass 3, final-range CodeRabbit CLI (item 9): both waits are bounded, so a preparation that never sends the second read, or that the Stop leaves waiting, fails its assertion instead of holding the file; seam=none;
+// no_claim=a real js-debug hang, and the Bun run's capture, which makes the same request.
+test('a stop while the debug adapter never answers the call-stack read of the declared stop ends the preparation', async () => {
+  // Arrange: the first stack read finds the declared stop, and the adapter never answers the second, the read of its call stack for the replay.
+  const harness = await nodeRunHarness({
+    unansweredRequest: { command: 'stackTrace', nth: 2 },
+  })
+  try {
+    const preparing = harness.run.prepare().then(
+      () => 'prepared',
+      (error: unknown) => `rejected: ${String(error)}`,
+    )
+    // Bounded: a preparation that never sends the second stack read fails the assertion below instead of holding the file here.
+    const callStackRead = await within(
+      harness.unansweredRequestStarted.then(() => 'sent'),
+      5_000,
+    )
+
+    // Act
+    const outcome = await Promise.race([
+      harness.run.stop().then(() => 'stopped'),
+      new Promise<string>((resolve) =>
+        setTimeout(() => resolve('still waiting for the adapter'), 1_000),
+      ),
+    ])
+    // Bounded: a Stop that leaves the call-stack read waiting fails the assertion below instead of holding the file here.
+    const preparation = await within(preparing, 5_000)
+
+    // Assert
+    assert.equal(callStackRead, 'sent')
+    assert.equal(outcome, 'stopped')
+    assert.equal(
+      preparation,
+      "rejected: Error: Cancelled the stop's call stack",
+    )
   } finally {
     // Bounded: a stop that waits for the adapter fails the test above instead of hanging the file here.
     await Promise.race([

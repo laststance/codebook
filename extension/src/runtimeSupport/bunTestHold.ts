@@ -3,17 +3,43 @@
 /** The environment variable an `adapter: "bun-test"` launch names its hold token in. The bootstrap reads it once and removes it from `process.env`, so the test's code and a child started through `node:child_process` no longer see it; `Bun.spawn` or `Bun.spawnSync` without `env`, and a global `Worker`, still do, since Bun hands them the environment it started with (Bun 1.4.5). */
 export const BUN_TEST_HOLD_TOKEN_VARIABLE = 'CODEBOOK_BUN_TEST_HOLD'
 
+/** What the bootstrap's `afterAll` writes into the count's file instead of the count once the marks registered an `onTestFinished` callback of the test apart (`registerOutsideMarks` in `bunTestTimers.ts`): Bun then ends that callback where Bun alone could wait for its `done` and time the test out, so the run cannot confirm the result Bun's report shows. No whole number, so no count reads as it, and within the count's 16 bytes. */
+export const BUN_TEST_CALLBACK_APART_MARKER = 'callback-apart'
+
 /** What the bootstrap keeps of the cited test's window: whether a test runs now (from the preload's `beforeEach` to its `afterEach`), and how many tests Bun entered so far, a count its `afterAll` also writes into the file the run's release named once the tests ended. */
 export type BunTestWindow = {
   insideTest: boolean
   testsEntered: number
 }
 
-/** What the bootstrap keeps one run's hold as: whether the test reached it, the release the debugger calls (with the file the bootstrap writes how many tests Bun entered into once the tests ended), and the cited test's window, absent when Bun refused the hooks that keep it. */
+/** The cited test's window in the test process: what the bootstrap's hooks keep, and the read of it for the work that runs now. `read` answers `insideTest` false also while the test runs, in work of a timer that the running test did not set (`markOtherTimersWork` in `bunTestTimers.ts`), and `undefined` while a test runs whose own work cannot be told from such work: the running test itself began in it, or inside the callback of a timer that fired before the test once that callback ran the event loop, or the work runs inside another timer's callback after it ran the event loop, or in a timer set there. */
+export type KeptBunTestWindow = BunTestWindow & {
+  read: () => BunTestWindow | undefined
+}
+
+/**
+ * Why the bootstrap keeps no window of the cited test, so the run's reads find none:
+ * - `a module loaded before the bootstrap names bun:test`: a `bunfig.toml` test preload, or a module it loaded, names `bun:test` in its source, so it could have taken Bun's own `onTestFinished`, `beforeAll` or `afterAll` before the bootstrap replaced them;
+ * - `a module loaded before the bootstrap names Bun's jest`: one of those modules names `jest` while one of them names `Bun` or the `bun` module, and Bun's `jest` hands out the same functions under any name the module gives it;
+ * - `a module loaded before the bootstrap cannot be read`: the source of one of those modules, or the list of them, cannot be read, so it may name either;
+ * - `bun:test imported before the bootstrap`: the test file imports Bun's own functions, since code that ran before the bootstrap made Bun's import of `bun:test` (a preload that uses Bun's test functions as globals, for example);
+ * - `a timer function could not be replaced`, `a hook was refused`, `a bun:test function could not be replaced`: what the window needs could not be set up.
+ */
+export type BunTestWindowAbsence =
+  | 'a module loaded before the bootstrap names bun:test'
+  | "a module loaded before the bootstrap names Bun's jest"
+  | 'a module loaded before the bootstrap cannot be read'
+  | 'bun:test imported before the bootstrap'
+  | 'a timer function could not be replaced'
+  | 'a hook was refused'
+  | 'a bun:test function could not be replaced'
+
+/** What the bootstrap keeps one run's hold as: whether the test reached it, the release the debugger calls (with the file the bootstrap writes how many tests Bun entered into once the tests ended), the cited test's window, and, while it keeps none, why ({@link BunTestWindowAbsence}); the run reads the window, or, while none is kept, that reason ({@link bunTestWindowExpression}), which it names in its `node-test.test-window-unconfirmed` event and in the sentence that attributes its stops to no test. */
 export type BunTestHold = {
   reached: boolean
   release: (entriesFile?: string) => void
-  testWindow?: BunTestWindow
+  testWindow?: KeptBunTestWindow
+  testWindowAbsence?: BunTestWindowAbsence
 }
 
 /**
@@ -69,12 +95,16 @@ export function bunTestHoldReleaseExpression(
 }
 
 /**
- * The expression a run evaluates at a Bun test's pause on a declared stop to learn whether the cited test was running when it paused: the preload's `beforeEach` opens the window and counts the test Bun entered, its `afterEach` closes it. It only reads the hold's fields, so the paused test runs nothing of its own.
- * Called by the node-test run for each pause at a declared stop's place, before it captures the stop.
+ * The expression a run evaluates at a Bun test's pause on a declared stop to learn whether the paused work is the cited test's: the preload's `beforeEach` opens the window and counts the test Bun entered, its `afterEach` closes it, and work of a timer that the running test did not set reads as outside it. It calls only the bootstrap's own read of the window, or reads the reason the hold records while the bootstrap keeps none, so the paused test runs nothing of its own.
+ * Why the reason: the run names it when it then attributes no stop to the cited test, so a learner whose `bunfig.toml` test preload names `bun:test` learns that the preload is the cause, not a hook or a timer (/gstack-ship pass 3, red team). A kept window is read first, so its answer never turns into a reason.
+ * Called by the node-test run for each pause at a declared stop's place, before it captures the stop, and by the real-Bun tests.
  * @param token - The run's hold token.
- * @returns An expression that evaluates to `{ insideTest, testsEntered }`, or to `null` when the process keeps no window of the run (no hold, or Bun refused the hooks).
- * @example bunTestWindowExpression('0f3c…') // => '(() => { const testWindow = globalThis["__codebookBunTestHold_0f3c…"]?.testWindow; … })()'
+ * @returns An expression that evaluates to:
+ * - `{ insideTest, testsEntered }` while the bootstrap keeps the window and can tell the paused work apart;
+ * - `{ absence }` with the hold's reason ({@link BunTestWindowAbsence}) while it keeps no window;
+ * - `null` while it keeps the window but cannot tell the paused work from another timer's, or when the process holds no hold of the run.
+ * @example bunTestWindowExpression('0f3c…') // => '(() => { const hold = globalThis["__codebookBunTestHold_0f3c…"]; if (hold?.testWindow !== undefined) return hold.testWindow.read() ?? null; const absence = hold?.testWindowAbsence; return typeof absence === "string" ? { absence } : null })()'
  */
 export function bunTestWindowExpression(token: string): string {
-  return `(() => { const testWindow = globalThis[${JSON.stringify(bunTestHoldGlobalName(token))}]?.testWindow; return testWindow === undefined ? null : { insideTest: testWindow.insideTest, testsEntered: testWindow.testsEntered } })()`
+  return `(() => { const hold = globalThis[${JSON.stringify(bunTestHoldGlobalName(token))}]; if (hold?.testWindow !== undefined) return hold.testWindow.read() ?? null; const absence = hold?.testWindowAbsence; return typeof absence === "string" ? { absence } : null })()`
 }

@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -92,13 +99,13 @@ const PRELOADED_ORDER_TEST_TEXT = [
 ].join('\n')
 
 /**
- * The text of a learner's `bunfig.toml` test preload that prints the cited test's window as the test bootstrap keeps it, in its own global `beforeEach` and `afterEach`, and installs that printer for the test file.
+ * The text of a learner's `bunfig.toml` test preload that prints the cited test's window as the test bootstrap keeps it, in its own global `beforeEach` and `afterEach`, and installs that printer for the test file. It reads `bun:test` under a computed name: a preload that names `bun:test`, or uses its functions as globals, could keep Bun's own functions, and the bootstrap then keeps no window (bunTestOutsideWork.test.ts), so only a name the bootstrap's look at earlier modules cannot see leaves a window beside the preload's hooks, whose order this test guards.
  * @param holdName - The global the run's hold lives under ({@link bunTestHoldGlobalName}).
  * @returns The preload's text.
  */
 function windowPrintingPreloadText(holdName: string): string {
   return [
-    "import { afterEach, beforeEach } from 'bun:test'",
+    "const { afterEach, beforeEach } = process.getBuiltinModule(['bun', 'test'].join(':'))",
     '',
     `const holdName = ${JSON.stringify(holdName)}`,
     'function printWindow(place: string): void {',
@@ -110,6 +117,27 @@ function windowPrintingPreloadText(holdName: string): string {
     '',
   ].join('\n')
 }
+
+/** The fixture test file: one test that passes, whose `afterEach` hook then fails; an `afterAll` hook of the file prints the cited test's window as the run reads it at a pause there. */
+const FAILING_AFTER_EACH_TEST_TEXT = [
+  "import { afterAll, afterEach, expect, test } from 'bun:test'",
+  '',
+  'const holdName = Object.getOwnPropertyNames(globalThis).find((name) =>',
+  "  name.startsWith('__codebookBunTestHold_'),",
+  ')',
+  'const printWindow = (place: string): void => {',
+  "  const hold = Reflect.get(globalThis, holdName ?? '')",
+  '  console.log(`window at ${place}: ${JSON.stringify(hold?.testWindow?.read() ?? null)}`)',
+  '}',
+  'afterEach(() => {',
+  "  throw new Error('the hook fails')",
+  '})',
+  "afterAll(() => printWindow('file afterAll'))",
+  "test('passes, and its afterEach hook fails', () => {",
+  '  expect(1).toBe(1)',
+  '})',
+  '',
+].join('\n')
 
 /** The fixture test file: one test that fails in its first attempt and passes in its second, which its `retry` option runs; an `afterAll` hook of the file runs after both. */
 const RETRIED_TEST_TEXT = [
@@ -427,7 +455,101 @@ test(
   },
 )
 
-// Value: protects=p3/red-team#2's rule as a real `bun test` runs it: a working folder's bunfig.toml test preload loads before the test bootstrap, so its own global beforeEach runs before the bootstrap opens the cited test's window and its afterEach inside it, while the test file's beforeEach, the test body and the file's afterEach run inside, which the help, the README and the early-exit sentence state; fails_when=Bun runs the hooks in another order, so the places those texts name as outside the cited test are no longer the outside places; why_new=no test ran the bootstrap beside a bunfig.toml test preload (a guard of Bun's order, green on the reviewed head, not a red test: the texts' tests are the red ones); seam=none; no_claim=a declared stop in such a hook (the run's harness tests resume a pause outside the window), and Bun releases other than 1.4.5
+// Value: protects=a window that a failing afterEach hook left open is never vouched for on a real bun test (OCR delegate 1, finding 6; F1-C of /gstack-ship pass 1): Bun skips the preload's afterEach, and the test's onTestFinished callbacks, after the file's own afterEach threw, so the guard that the bootstrap registered before the file's afterAll closes the window: the window that a pause in that afterAll reads, and that a Save at such a pause keeps, is outside the cited test, and the bootstrap writes no count, from which the run attributes no stop to the test once the tests ended; fails_when=the file's afterAll still reads inside the cited test (a run saved at a pause there, before Bun's report is read, keeps the hook's values citable as the test's), or anything stands at the count's path (the count written although the window stayed open past the test, or a folder there, which lstat finds where a failed read of the file counted as no count written); why_changed=F1-C: the window read inside the cited test in that afterAll; why_changed=final-range CodeRabbit CLI item 6: the count's absence is asserted with lstat and ENOENT, so no entry at that path, a folder included, passes for a missing count; seam=none; no_claim=the run's Save at such a pause and its sentence (ownedNodeTestRunBun.test.ts).
+test(
+  'a bun:test test whose afterEach hook fails reads outside the cited test in the file’s afterAll and leaves no attempt count in the file the release named',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-bun-test-open-window-')),
+    )
+    t.after(() => removeTestFolder(root))
+    await mkdir(join(root, 'test'))
+    await writeFile(
+      join(root, 'package.json'),
+      '{ "name": "bun-open-window-fixture", "private": true }\n',
+    )
+    await writeFile(
+      join(root, 'test', 'open.test.ts'),
+      FAILING_AFTER_EACH_TEST_TEXT,
+    )
+    const configuration: NodeTestConfiguration = {
+      version: 1,
+      adapter: 'bun-test',
+      book: {
+        bookId: 'open',
+        revision: 1,
+        nodeId: 'open',
+        anchorIndex: 0,
+      },
+      testFile: 'test/open.test.ts',
+      testHash: sha256(FAILING_AFTER_EACH_TEST_TEXT),
+      testTitles: ['passes, and its afterEach hook fails'],
+      source: {
+        path: 'test/open.test.ts',
+        hash: sha256(FAILING_AFTER_EACH_TEST_TEXT),
+        line: 9,
+        column: 5,
+      },
+      inspections: [{ path: 'attempts', mode: 'value', required: true }],
+    }
+    const plan = await planBunTestExecution({
+      root,
+      testFile: join(root, configuration.testFile),
+    })
+    const launch = await prepareBunTestLaunch(root, configuration, plan)
+    const entriesFile = join(launch.report.directory, 'tests-entered')
+    const owned = await launchNodeTest(
+      launch,
+      process.execPath,
+      () => undefined,
+    )
+    let inspector: Cdp | undefined
+    t.after(async () => {
+      inspector?.close()
+      await owned.close().catch(() => undefined)
+      await removeTestFolder(launch.report.directory)
+    })
+
+    // Act
+    const endpoint = await owned.inspectorEndpoint(
+      AbortSignal.timeout(BUN_STEP_TIMEOUT_MS),
+    )
+    const connected = await Cdp.connect(endpoint, () => undefined)
+    inspector = connected
+    await connected.request('Runtime.runIfWaitingForDebugger', undefined)
+    await waitUntil(
+      async () =>
+        (await evaluate(
+          connected,
+          bunTestHoldReachedExpression(launch.holdToken),
+        )) === true,
+      'the Bun test hold',
+      BUN_STEP_TIMEOUT_MS,
+    )
+    letTestRunToItsEnd(
+      evaluate(
+        connected,
+        bunTestHoldReleaseExpression(launch.holdToken, entriesFile),
+      ),
+    )
+    const result = await owned.result(AbortSignal.timeout(BUN_STEP_TIMEOUT_MS))
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: result.exitCode, signal: result.signal },
+      { exitCode: 1, signal: null },
+    )
+    assert.match(
+      result.output,
+      /window at file afterAll: \{"insideTest":false,"testsEntered":1\}/,
+    )
+    await assert.rejects(lstat(entriesFile), { code: 'ENOENT' })
+  },
+)
+
+// Value: protects=p3/red-team#2's rule as a real `bun test` runs it: a working folder's bunfig.toml test preload loads before the test bootstrap, so its own global beforeEach runs before the bootstrap opens the cited test's window and its afterEach inside it, while the test file's beforeEach, the test body and the file's afterEach run inside, which the help, the README and the early-exit sentence state; fails_when=Bun runs the hooks in another order, so the places those texts name as outside the cited test are no longer the outside places; why_new=no test ran the bootstrap beside a bunfig.toml test preload (a guard of Bun's order, green on the reviewed head, not a red test: the texts' tests are the red ones); why_changed=F1-E (/gstack-ship pass 1): the preload reads bun:test with require, since one that imports it with an import declaration hands the test file Bun's own functions, and the bootstrap then keeps no window (bunTestOutsideWork.test.ts); why_changed=A3 (/gstack-ship pass 2): a preload that names bun:test now leaves no window too, so the preload reads it under a computed name; seam=none; no_claim=a declared stop in such a hook (the run's harness tests resume a pause outside the window), and Bun releases other than 1.4.5
 test(
   'a bunfig.toml test preload’s beforeEach runs before the cited test’s window opens and its afterEach inside it',
   { timeout: BUN_CASE_TIMEOUT_MS },
