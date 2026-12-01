@@ -16285,7 +16285,7 @@ export class StudyWorkspace {
     if (focusCommand) await this.executeEditorCommand(focusCommand)
     assertCurrent()
     if (!(await this.provenLeftoverGroup(marker))) return undefined
-    // The main editor's only group is kept whatever closes it, so the proven leftover stays where it is with its lock: unlocked, Cursor 3.30.14 would close it once the Application's new group comes above it (Cycle 0133 D12).
+    // The main editor's only group is kept whatever closes it, so the proven leftover stays where it is with its lock: unlocked, Cursor 3.30.14 would close it once the Application's new group comes above it (Cycle 0133 D12). An entry that adds no group above it takes the lock off only while the Application registers there ({@link createEntryApplication}).
     if (marker.groupCount === 1)
       return {
         groupCount: 1,
@@ -18387,7 +18387,8 @@ export class StudyWorkspace {
       await this.relockOnlyGroup(unlockedGroup)
       throw error
     }
-    if (this.initialAppPlacement)
+    // Without a lock to give back, a registration under way keeps the one it owes.
+    if (unlockedGroup && this.initialAppPlacement)
       this.initialAppPlacement.unlockedGroup = unlockedGroup
   }
 
