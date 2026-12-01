@@ -294,7 +294,42 @@ function createMarks(testWindow: Readonly<BunTestWindow>): Omit<
 }
 
 /**
- * Replaces one timer function of an object by one that marks the callbacks it is given.
+ * Takes, while the bootstrap loads, the check of whether Bun's fake clock holds the timers that one timer function of an owner sets: for `setTimeout` and `setInterval`, `jest.isFakeTimers` of `bun:test`, which reads Bun's fake clock itself, for the global object's timer functions and `node:timers`' alike (Bun 1.4.4 and 1.4.5, also after `vi.useFakeTimers()`); for `setImmediate`, which the clock leaves real, never.
+ *
+ * Why it exists: the `clock` property that Bun's fake timers set does not tell. `jest.useFakeTimers()` sets it on the `setTimeout` that the global object holds then, and `jest.useRealTimers()` deletes it from the one the global object holds then, so a spy on `setTimeout` in between leaves it on Bun's own function while the clock is real again, also once the spy is restored (Bun 1.4.5), and a timer set after it would pass on unmarked (/gstack-ship pass 3, Codex outside voice).
+ * Where `bun:test` has no `jest.isFakeTimers` (Node, where the marks' own tests run), the check reads the `clock` property on the owner's `setTimeout` as it stands when the timer is set, as test libraries look for Bun's fake timers.
+ * Called by {@link replaceTimerFunction} for each timer function it replaces. It reads `bun:test` with `process.getBuiltinModule`, as the bootstrap does, which imports nothing.
+ * @param owner - The object that holds the timer function: the global object or the `node:timers` module.
+ * @param name - The timer function's name.
+ * @returns Tells, each time a timer is set, whether Bun's fake clock holds it now; it calls only functions taken while the bootstrap loads, so a test that spies on `jest.isFakeTimers` counts none of its calls.
+ * @example takeFakeClockCheck(globalThis, 'setTimeout')() // => true after the test's jest.useFakeTimers(), false again after its jest.useRealTimers(), with or without a spy on setTimeout in between; always false for 'setImmediate'
+ */
+function takeFakeClockCheck(
+  owner: object,
+  name: (typeof TIMER_FUNCTION_NAMES)[number],
+): () => boolean {
+  // Bun's fake clock leaves setImmediate real (Bun 1.4.4 and 1.4.5).
+  if (name === 'setImmediate') return () => false
+  const bunTest = process.getBuiltinModule('bun:test')
+  const jest: unknown = bunTest === undefined ? undefined : get(bunTest, 'jest')
+  const isFakeTimers: unknown =
+    typeof jest === 'object' && jest !== null
+      ? get(jest, 'isFakeTimers')
+      : undefined
+  // Bun's own answer, through the function taken now; compared, so the call is in no tail position, whose frame Bun's engine would drop ({@link replaceTimerFunction}).
+  if (typeof isFakeTimers === 'function')
+    return () => apply(isFakeTimers, jest, []) === true
+  return () => {
+    const ownersSetTimeout: unknown = get(owner, 'setTimeout')
+    return (
+      typeof ownersSetTimeout === 'function' &&
+      hasOwn(ownersSetTimeout, 'clock')
+    )
+  }
+}
+
+/**
+ * Replaces one timer function of an object by one that marks the callbacks it is given; a timer that Bun's fake clock holds when it is set is passed on unmarked, since it fires only inside the work that advances the clock.
  * Called by {@link markOtherTimersWork} for each timer function of each owner.
  * @param owner - The object that holds it.
  * @param name - The timer function's name.
@@ -302,7 +337,7 @@ function createMarks(testWindow: Readonly<BunTestWindow>): Omit<
  * @param replacements - The replacement of each timer function replaced so far.
  * @param installed - Collects each replacement the owner now holds, which {@link restoreFunctions} puts back.
  * @returns Whether the owner now holds the replacement.
- * @example replaceTimerFunction(globalThis, 'setTimeout', mark, new Map(), installed) // => true, and globalThis.setTimeout marks its callbacks
+ * @example replaceTimerFunction(globalThis, 'setTimeout', mark, new Map(), installed) // => true, and globalThis.setTimeout marks its callbacks while Bun's fake clock is off
  */
 function replaceTimerFunction(
   owner: object,
@@ -311,12 +346,8 @@ function replaceTimerFunction(
   replacements: Map<unknown, unknown>,
   installed: ReplacedFunction[],
 ): boolean {
-  const ownersSetTimeout: unknown = get(owner, 'setTimeout')
-  /** Whether Bun's fake clock holds the timers this function sets now: it marks `setTimeout` with `clock`, and leaves `setImmediate` real (Bun 1.4.5). */
-  const isFaked = (): boolean =>
-    name !== 'setImmediate' &&
-    typeof ownersSetTimeout === 'function' &&
-    hasOwn(ownersSetTimeout, 'clock')
+  /** Whether Bun's fake clock holds the timer this function sets now, read as it stands each time a timer is set ({@link takeFakeClockCheck}). */
+  const isFaked = takeFakeClockCheck(owner, name)
   const replaced = replaceFunction(
     owner,
     name,

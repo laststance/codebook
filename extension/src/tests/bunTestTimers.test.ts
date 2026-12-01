@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks'
-import { mock, test } from 'node:test'
+import { test } from 'node:test'
 
 import type { BunTestWindow } from '../runtimeSupport/bunTestHold'
 import {
@@ -311,8 +311,8 @@ test('a callback set under Bun’s fake timers is not marked, and a setImmediate
   assert.deepEqual(readings, [false, false, true])
 })
 
-// Value: protects=a test that spies on AsyncLocalStorage or Reflect reaches neither the marks nor the debugger's read of them: getStore and Reflect.apply replaced after the bootstrap loaded answer nothing and are called by neither; fails_when=the marks look the functions up when they need them, so the read at a pause adds a call to the learner's spy, or a mocked getStore makes another timer's work read as the test's; no_claim=the spies of bun:test (bunTestOutsideWork.test.ts).
-test('functions that a test replaces after the bootstrap loaded reach neither the marks nor their read', () => {
+// Value: protects=a test that spies on AsyncLocalStorage or Reflect reaches neither the marks nor the debugger's read of them: getStore and Reflect.apply replaced after the bootstrap loaded answer nothing and are called by neither; fails_when=the marks look the functions up when they need them, so the read at a pause adds a call to the learner's spy, or a mocked getStore makes another timer's work read as the test's; why_changed=/gstack-ship pass 3 (specialist testing, informational, C2): the stubs are the test context's, which the runner restores also when the test throws before its own restore, so no later test of the file runs with Reflect.apply answering undefined; seam=none; no_claim=the spies of bun:test (bunTestOutsideWork.test.ts).
+test('functions that a test replaces after the bootstrap loaded reach neither the marks nor their read', (t) => {
   // Arrange
   const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
   const { timers, fire } = timersOnDemand()
@@ -324,13 +324,13 @@ test('functions that a test replaces after the bootstrap loaded reach neither th
   testWindow.insideTest = true
   testWindow.testsEntered = 1
   const replaced = {
-    getStore: mock.method(
+    getStore: t.mock.method(
       AsyncLocalStorage.prototype,
       'getStore',
       () => undefined,
     ),
-    run: mock.method(AsyncLocalStorage.prototype, 'run', () => undefined),
-    apply: mock.method(Reflect, 'apply', () => undefined),
+    run: t.mock.method(AsyncLocalStorage.prototype, 'run', () => undefined),
+    apply: t.mock.method(Reflect, 'apply', () => undefined),
   }
 
   // Act
@@ -343,7 +343,8 @@ test('functions that a test replaces after the bootstrap loaded reach neither th
   readings.push(marks?.isOtherTimersWork())
   const getStoreCallsOfRead =
     replaced.getStore.mock.callCount() - getStoreCallsBeforeRead
-  mock.restoreAll()
+  // Restored before the assertions as well; a throw above leaves the restore to the runner.
+  t.mock.restoreAll()
 
   // Assert
   assert.deepEqual(readings, [true, false])
