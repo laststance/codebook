@@ -28,6 +28,7 @@ import {
   ROOT_MODE_EXECUTION_PLAN,
 } from './utils/rootModeExecutionPlan'
 import { sourceBreakpointRequest } from './utils/sourceBreakpointRequest'
+import { within } from './utils/within'
 
 /** The adapter's DAP id for Codebook's own breakpoint, as its registration receipt reports it. */
 const OWNED_BREAKPOINT_ID = 7
@@ -3086,9 +3087,9 @@ test('a stop while the debug adapter never answers the scopes read of the declar
   }
 })
 
-// Value: protects=Stop while the adapter never answers the declared stop's call-stack read, its own request once the pause is the stop, ends the preparation at once;
-// fails_when=that stackTrace request awaits without the run's cancellation, so Stop, Save and the next start wait for the 20 s active bound before the run ends;
-// why_new=Cycle 0157 asks for the stop's call stack in its own request after the pause was accepted; the sibling tests hold the 1st and 3rd stack reads; seam=none;
+// Value: protects=Stop while the adapter never answers the declared stop's call-stack read, its own request once the pause is the stop, ends the preparation at once, which rejects with that read's cancellation;
+// fails_when=that stackTrace request awaits without the run's cancellation, so Stop, Save and the next start wait for the 20 s active bound before the run ends, or the preparation never sends that second stack read, or it ends without that read's cancellation;
+// why_new=Cycle 0157 asks for the stop's call stack in its own request after the pause was accepted; the sibling tests hold the 1st and 3rd stack reads; why_changed=/gstack-ship pass 3, final-range CodeRabbit CLI (item 9): both waits are bounded, so a preparation that never sends the second read, or that the Stop leaves waiting, fails its assertion instead of holding the file; seam=none;
 // no_claim=a real js-debug hang, and the Bun run's capture, which makes the same request.
 test('a stop while the debug adapter never answers the call-stack read of the declared stop ends the preparation', async () => {
   // Arrange: the first stack read finds the declared stop, and the adapter never answers the second, the read of its call stack for the replay.
@@ -3098,9 +3099,13 @@ test('a stop while the debug adapter never answers the call-stack read of the de
   try {
     const preparing = harness.run.prepare().then(
       () => 'prepared',
-      (error: unknown) => String(error),
+      (error: unknown) => `rejected: ${String(error)}`,
     )
-    await harness.unansweredRequestStarted
+    // Bounded: a preparation that never sends the second stack read fails the assertion below instead of holding the file here.
+    const callStackRead = await within(
+      harness.unansweredRequestStarted.then(() => 'sent'),
+      5_000,
+    )
 
     // Act
     const outcome = await Promise.race([
@@ -3109,10 +3114,16 @@ test('a stop while the debug adapter never answers the call-stack read of the de
         setTimeout(() => resolve('still waiting for the adapter'), 1_000),
       ),
     ])
+    // Bounded: a Stop that leaves the call-stack read waiting fails the assertion below instead of holding the file here.
+    const preparation = await within(preparing, 5_000)
 
     // Assert
+    assert.equal(callStackRead, 'sent')
     assert.equal(outcome, 'stopped')
-    assert.match(await preparing, /Cancelled the stop's call stack/)
+    assert.equal(
+      preparation,
+      "rejected: Error: Cancelled the stop's call stack",
+    )
   } finally {
     // Bounded: a stop that waits for the adapter fails the test above instead of hanging the file here.
     await Promise.race([

@@ -2274,7 +2274,7 @@ test('a final Continue the adapter refuses while the test process still runs fai
   )
 })
 
-// Value: protects=B4 (Cycle 0157 /gstack-ship pass 2, Codex structured review, P2): a Stop while the run waits for a Bun test's exit after the adapter refused its final Continue journals no node-test.final-continue-refused, since the Stop's release ended the process itself, and the final continuation fails with the adapter's words, without a result; fails_when=the run takes the exit the Stop caused for the test's own end, journals the refusal as one it took for an accepted Continue, and reads a result; why_new=every harness refusal came with a process that had already ended, or that ran on with no Stop; seam=none; no_claim=how soon a real process ends after the Stop's SIGTERM
+// Value: protects=B4 (Cycle 0157 /gstack-ship pass 2, Codex structured review, P2): a Stop while the run waits for a Bun test's exit after the adapter refused its final Continue journals no node-test.final-continue-refused, since the Stop's release ended the process itself, and the final continuation fails with the adapter's words, without a result; fails_when=the run takes the exit the Stop caused for the test's own end, journals the refusal as one it took for an accepted Continue, and reads a result, or the continuation settles before the run begins that exit wait (a refusal rethrown at once), or the wait never begins, so the Stop comes after the continuation and interrupts no wait; why_new=every harness refusal came with a process that had already ended, or that ran on with no Stop; why_changed=/gstack-ship pass 3, final-range CodeRabbit CLI (item 10): the case ignored the bounded wait's 'still waiting', so a continuation that rethrew the refusal at once passed alike; seam=none; no_claim=how soon a real process ends after the Stop's SIGTERM
 test('a Stop while the run waits for a Bun test’s exit after the adapter refused its final Continue journals no accepted refusal, and the continuation fails with the adapter’s words', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
@@ -2285,7 +2285,17 @@ test('a Stop while the run waits for a Bun test’s exit after the adapter refus
   const completion = harness.run.complete()
   // Observed at once, so a continuation that fails before the Stop fails at its assertions below, not as an unhandled rejection.
   completion.catch(() => undefined)
-  await within(harness.exitWaitBegun, 5_000)
+  // Whichever comes first: the run's wait for the exit, which the Stop must interrupt, or the continuation's end without it.
+  const beforeTheStop = await within(
+    Promise.race([
+      harness.exitWaitBegun.then(() => 'the exit wait began'),
+      completion.then(
+        () => 'the continuation completed',
+        () => 'the continuation failed',
+      ),
+    ]),
+    5_000,
+  )
 
   // Act
   await harness.run.stop()
@@ -2298,6 +2308,7 @@ test('a Stop while the run waits for a Bun test’s exit after the adapter refus
   )
 
   // Assert
+  assert.equal(beforeTheStop, 'the exit wait began')
   assert.deepEqual(
     eventsOf(harness.events, 'node-test.final-continue-refused'),
     [],

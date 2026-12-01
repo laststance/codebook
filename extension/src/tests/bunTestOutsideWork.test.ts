@@ -1261,7 +1261,7 @@ test(
   },
 )
 
-// Value: protects=the cited test's own timer stays its work also when it fires inside another timer's callback on a real bun test (OCR delegate 1, finding 10): a load-time timer's callback awaits a promise with expect().resolves, which runs the event loop, and the test's timer fires in it; its pause reads inside the cited test; fails_when=the mark of the callback around it reaches the test's own callback; no_claim=a promise continuation of the test that such a callback drains, which reads outside.
+// Value: protects=the cited test's own timer stays its work also when it fires inside another timer's callback on a real bun test (OCR delegate 1, finding 10): a load-time timer's callback awaits a promise with expect().resolves, which runs the event loop, and the test's timer fires in it, as the flag that callback holds around its wait shows at the pause; its pause reads inside the cited test; fails_when=the mark of the callback around it reaches the test's own callback, or the own timer fires before or after that wait, which reads inside the test without the nested path; why_changed=/gstack-ship pass 3, final-range CodeRabbit CLI (item 8): the window alone read the same for an own timer that fired before the other timer's wait; seam=none; no_claim=a promise continuation of the test that such a callback drains, which reads outside.
 test(
   'a pause in the cited test’s own timer that fires while another timer’s callback runs the event loop reads inside it',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -1269,19 +1269,23 @@ test(
     // Arrange
     const testText = [
       ...FIXTURE_HEAD,
+      '// Whether the other timer’s callback is inside its wait, which runs the event loop: the own timer’s pause names it.',
+      'let otherTimerWaits = false',
       'const poll = setInterval(() => {',
       '  if (!citedTestRuns()) return',
       '  clearInterval(poll)',
       '  const slow = new Promise<string>((resolve) => {',
       "    setTimeout(() => resolve('done'), 40)",
       '  })',
+      '  otherTimerWaits = true',
       "  void expect(slow).resolves.toBe('done')",
+      '  otherTimerWaits = false',
       '  outsideWorkRan()',
       '}, 5)',
       '',
       "test('cited', async () => {",
       '  setTimeout(() => {',
-      "    touch('own timer')",
+      '    touch(`own timer, other timer waiting: ${otherTimerWaits}`)',
       '  }, 20)',
       "  Reflect.set(globalThis, 'citedTestRuns', true)",
       '  await outsideWorkDone',
@@ -1299,7 +1303,10 @@ test(
       result.output,
     )
     assert.deepEqual(originsAndWindows(pauses), [
-      { origin: 'own timer', window: INSIDE_CITED_TEST },
+      {
+        origin: 'own timer, other timer waiting: true',
+        window: INSIDE_CITED_TEST,
+      },
     ])
   },
 )
@@ -1655,7 +1662,7 @@ test(
   },
 )
 
-// Value: protects=the cited test's own timer that fires inside another timer's event loop runs outside the marks' context altogether when it registers an onTestFinished callback, so the test ends, and its pause reads inside the test; fails_when=the marks clear only their value there (AsyncLocalStorage exit), which leaves an async context in which Bun 1.4.5 takes the callback for one with a done parameter that is never called, so the learner's passing test fails only under Codebook (F1-A's fix as first proposed, /gstack-ship pass 1); why_new=the marks now run such a callback in the learner's own context; seam=none; no_claim=an onTestFinished callback that the learner registers inside their own AsyncLocalStorage context, which Bun never ends without Codebook either.
+// Value: protects=the cited test's own timer that fires inside another timer's event loop runs outside the marks' context altogether when it registers an onTestFinished callback, so the test ends, and its pause reads inside the test and names that the other timer's callback was inside its wait then; fails_when=the marks clear only their value there (AsyncLocalStorage exit), which leaves an async context in which Bun 1.4.5 takes the callback for one with a done parameter that is never called, so the learner's passing test fails only under Codebook (F1-A's fix as first proposed, /gstack-ship pass 1), or the own timer registers the callback before or after that wait, outside the nested path; why_new=the marks now run such a callback in the learner's own context; why_changed=/gstack-ship pass 3, final-range CodeRabbit CLI (item 8): an own timer that fired before the other timer's wait registered the callback in the test's own context and passed alike; seam=none; no_claim=an onTestFinished callback that the learner registers inside their own AsyncLocalStorage context, which Bun never ends without Codebook either.
 test(
   'an onTestFinished callback that the cited test’s own timer registers inside another timer’s event loop lets the test end',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -1666,17 +1673,21 @@ test(
       ...FIXTURE_HEAD,
       '// A callback Bun waits for would otherwise hold the case for Codebook’s whole --timeout.',
       'setDefaultTimeout(5_000)',
+      '// Whether the other timer’s callback is inside its wait, which runs the event loop: the own timer’s pause names it.',
+      'let otherTimerWaits = false',
       'const poll = setInterval(() => {',
       '  if (!citedTestRuns()) return',
       '  clearInterval(poll)',
+      '  otherTimerWaits = true',
       '  expect(Bun.sleep(40)).resolves.toBeUndefined()',
+      '  otherTimerWaits = false',
       '  outsideWorkRan()',
       '}, 5)',
       '',
       "test('cited', async () => {",
       '  setTimeout(() => {',
       '    onTestFinished(() => undefined)',
-      "    touch('own timer')",
+      '    touch(`own timer, other timer waiting: ${otherTimerWaits}`)',
       '  }, 15)',
       "  Reflect.set(globalThis, 'citedTestRuns', true)",
       '  await outsideWorkDone',
@@ -1694,7 +1705,10 @@ test(
       result.output,
     )
     assert.deepEqual(originsAndWindows(pauses), [
-      { origin: 'own timer', window: INSIDE_CITED_TEST },
+      {
+        origin: 'own timer, other timer waiting: true',
+        window: INSIDE_CITED_TEST,
+      },
     ])
   },
 )
@@ -1922,7 +1936,7 @@ test(
   },
 )
 
-// Value: protects=A2 (/gstack-ship pass 2, Codex outside voice and structured review) on a real bun test: the cited test's own timer fires inside another timer's event loop and registers onTestFinished callbacks inside the test's AsyncLocalStorage context (one without a done parameter, one with, one async), and each reads that context's value when Bun runs it after the test, and the test ends; fails_when=the bootstrap registers them in the context it loaded in, which empties every store, so they read undefined (9ade2276), or in the marks' context, where Bun 1.4.5 waits for a done the first never calls; why_new=no case read a learner's store in an onTestFinished callback registered where the marks ran work; seam=none; no_claim=plain Bun 1.4.5 never ends the first callback (registered inside a context of the learner's, it waits for a done, probed): Codebook's registration ends it.
+// Value: protects=A2 (/gstack-ship pass 2, Codex outside voice and structured review) on a real bun test: the cited test's own timer fires inside another timer's event loop, as the flag that callback holds around its wait shows at the own timer's pause, and registers onTestFinished callbacks inside the test's AsyncLocalStorage context (one without a done parameter, one with, one async), and each reads that context's value when Bun runs it after the test, and the test ends; fails_when=the bootstrap registers them in the context it loaded in, which empties every store, so they read undefined (9ade2276), or in the marks' context, where Bun 1.4.5 waits for a done the first never calls, or the own timer registers them before or after that wait, outside the nested path; why_new=no case read a learner's store in an onTestFinished callback registered where the marks ran work; why_changed=/gstack-ship pass 3, final-range CodeRabbit CLI (item 8): an own timer that fired before the other timer's wait registered them in the test's own context and passed alike; seam=none; no_claim=plain Bun 1.4.5 never ends the first callback (registered inside a context of the learner's, it waits for a done, probed): Codebook's registration ends it.
 test(
   'onTestFinished callbacks that the cited test’s own timer registers inside another timer’s event loop read the test’s AsyncLocalStorage value',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -1935,10 +1949,14 @@ test(
       '// A callback Bun waits for would otherwise hold the case for Codebook’s whole --timeout.',
       'setDefaultTimeout(5_000)',
       'const tenant = new AsyncLocalStorage<string>()',
+      '// Whether the other timer’s callback is inside its wait, which runs the event loop: the own timer’s pause names it.',
+      'let otherTimerWaits = false',
       'const poll = setInterval(() => {',
       '  if (!citedTestRuns()) return',
       '  clearInterval(poll)',
+      '  otherTimerWaits = true',
       '  expect(Bun.sleep(40)).resolves.toBeUndefined()',
+      '  otherTimerWaits = false',
       '  outsideWorkRan()',
       '}, 5)',
       '',
@@ -1957,7 +1975,7 @@ test(
       '        touch(`async: ${tenant.getStore()}`)',
       '      })',
       '    })',
-      "    touch('own timer')",
+      '    touch(`own timer, other timer waiting: ${otherTimerWaits}`)',
       '  }, 15)',
       "  Reflect.set(globalThis, 'citedTestRuns', true)",
       '  await outsideWorkDone',
@@ -1975,7 +1993,10 @@ test(
       result.output,
     )
     assert.deepEqual(originsAndWindows(pauses), [
-      { origin: 'own timer', window: INSIDE_CITED_TEST },
+      {
+        origin: 'own timer, other timer waiting: true',
+        window: INSIDE_CITED_TEST,
+      },
       {
         origin: 'without done: tenantA',
         window: { insideTest: false, testsEntered: 1 },
