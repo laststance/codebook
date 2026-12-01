@@ -1,7 +1,8 @@
 // Preloaded by Bun for an `adapter: "bun-test"` node-test run (`bun test --no-install --preload <this file> … ./<test file>`, launched by `launchNodeTest`).
 // It must stay free of extension imports: Bun loads it into the learner's test process before the test file. It imports only Node's built-in modules, the inspector preload it shares with the server's bootstrap and the marks of the timers' work, which import only Node's built-in modules, and the hold's names, which import nothing. It reads `bun:test` with `process.getBuiltinModule`; its one `import()` of `bun:test` only compares the functions the test file imports.
 import { readFileSync, writeFileSync } from 'node:fs'
-import { sep } from 'node:path'
+import { isBuiltin } from 'node:module'
+import { extname, join, sep } from 'node:path'
 
 import {
   claimLaunchedProcess,
@@ -33,11 +34,47 @@ const BOOTSTRAP_FILE_NAME = 'bunTestBootstrap.js'
 /** Writes the count of the tests Bun entered; taken from `node:fs` while the bootstrap loads, before the test file runs, so a test file that replaces that module's functions (`mock.module`) does not replace this one. */
 const writeTestsEnteredFile = writeFileSync
 
-/** Reads the bytes of a module that ran before the bootstrap ({@link namesBunTestFunctions}); taken while the bootstrap loads, as the writer above is. */
+/** Reads the text of a module that ran before the bootstrap ({@link readModuleSource}) and of the working folder's `bunfig.toml` ({@link workingFolderNamesLoader}); taken while the bootstrap loads, as the writer above is. */
 const readModuleFile = readFileSync
 
-/** What a module's source names when it can take Bun's own test functions: `bun:test` (an import declaration, `require`, `import()` or `process.getBuiltinModule`) or `Bun.jest`, which hands out the functions that `bun:test` holds when it is called. */
-const BUN_TEST_FUNCTION_SOURCES = ['bun:test', 'Bun.jest'] as const
+/**
+ * What a module's source names when it can take Bun's own test functions:
+ * - `bunTest`: `bun:test` (an import declaration, `require`, `import()` or `process.getBuiltinModule`);
+ * - `jest`: the word `jest`, which names Bun's `jest` under any name the module gives it (`Bun.jest`, `const { jest: getTestApi } = Bun`, `import { jest as getTestApi } from 'bun'`, `require('bun').jest`, a namespace import of `bun`): called, it hands out the functions that `bun:test` holds (Bun 1.4.5, probed);
+ * - `bunObject`: what Bun's `jest` belongs to, the global `Bun` or the `bun` module, named by its specifier in quotes.
+ */
+const BUN_TEST_FUNCTION_SOURCES = {
+  bunTest: /bun:test/,
+  jest: /\bjest\b/,
+  bunObject: /\bBun\b|['"`]bun['"`]/,
+} as const
+
+/** The extensions of the files that Bun runs no JavaScript of, through `require` and `import` alike, while no loader setting picks another loader for them: JSON (`package.json` too), JSONC, JSON5, TOML, YAML, text, Markdown, HTML, CSS, WebAssembly and SQLite files, which it loads as data, and native addons, whose machine code no read of their bytes could judge; such a file that holds JavaScript ran none of it (Bun 1.4.5, probed). A file with another extension, or none, runs as code through `require` (probed), so it is read. */
+const DATA_MODULE_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.json',
+  '.jsonc',
+  '.json5',
+  '.toml',
+  '.yaml',
+  '.yml',
+  '.txt',
+  '.md',
+  '.html',
+  '.css',
+  '.wasm',
+  '.sqlite',
+  '.node',
+])
+
+/** Names one of Bun's code loaders where an import attribute or a plugin picks how Bun loads a file (`with { type: 'ts' }`, a plugin's `loader: 'js'`), which runs a file of {@link DATA_MODULE_EXTENSIONS} as code (Bun 1.4.5, probed for `js`, `jsx`, `ts`, `tsx`, `mjs`, `cjs`, `mts` and `cts`). */
+const CODE_LOADER_NAMING =
+  /\b(?:type|loader)['"`]?\s*:\s*['"`](?:[cm]?[jt]s|[jt]sx)['"`]/
+
+/** The configuration file `bun test` reads its loader setting from: the working folder's, where Codebook runs it; a parent folder's and a global `.bunfig.toml` leave its loaders as they are (Bun 1.4.5, probed). */
+const BUNFIG_FILE_NAME = 'bunfig.toml'
+
+/** Names Bun's loader setting in a `bunfig.toml` (its `[loader]` table, or a dotted or inline `loader` key), with which Bun runs a file of {@link DATA_MODULE_EXTENSIONS} as code (`".txt" = "js"`, Bun 1.4.5, probed). */
+const BUNFIG_LOADER_NAMING = /\bloader\b/
 
 /** Calls a function of the test process; taken while the bootstrap loads, so a test that spies on `Reflect` does not reach it. */
 const callFunction = Reflect.apply
@@ -183,36 +220,138 @@ async function importsReplacedFunctions(
   }
 }
 
+/** What the modules that ran before the bootstrap name between them, of what reaches Bun's own test functions through Bun's `jest` ({@link BUN_TEST_FUNCTION_SOURCES}), and whether one of them names a code loader ({@link CODE_LOADER_NAMING}). */
+type EarlierModulesNames = {
+  jest: boolean
+  bunObject: boolean
+  codeLoader: boolean
+}
+
 /**
- * Tells whether one module's source names what could take Bun's own test functions ({@link BUN_TEST_FUNCTION_SOURCES}).
+ * Tells whether Bun runs no JavaScript of a module's file by its extension ({@link DATA_MODULE_EXTENSIONS}): it loads it as data, or as a native addon, while no loader setting picks another loader for it.
  * Called by {@link couldEarlierModulesHoldBunTestFunctions} for each module that ran before the bootstrap.
  * @param file - The module's file, as Bun's module registry names it.
- * @returns `true` when its bytes hold `bun:test` or `Bun.jest`, or cannot be read (a module made by a plugin, a file removed since); `false` otherwise.
- * @example namesBunTestFunctions('/repo/test/setup.ts') // => true for a file that runs `const { afterAll } = require('bun:test')`
+ * @returns `true` for a JSON, JSONC, JSON5, TOML, YAML, text, Markdown, HTML, CSS, WebAssembly, SQLite or native addon file; `false` for any other, one without an extension included.
+ * @example isDataModule('/repo/package.json') // => true; isDataModule('/repo/test/setup.ts') // => false
  */
-function namesBunTestFunctions(file: string): boolean {
+function isDataModule(file: string): boolean {
+  return DATA_MODULE_EXTENSIONS.has(extname(file))
+}
+
+/**
+ * Reads the text of one module that ran before the bootstrap.
+ * Called by {@link readEarlierModules} for each module it reads.
+ * @param file - The module's file, as Bun's module registry names it.
+ * @returns Its text; `undefined` when it cannot be read (a module made by a plugin, a file removed since).
+ * @example readModuleSource('/repo/test/setup.ts') // => "import { GlobalRegistrator } from '@happy-dom/global-registrator'\n…"
+ */
+function readModuleSource(file: string): string | undefined {
   try {
-    const source = readModuleFile(file)
-    return BUN_TEST_FUNCTION_SOURCES.some((name) => source.includes(name))
+    return readModuleFile(file, 'utf8')
   } catch {
-    // A source that cannot be read may name them.
-    return true
+    return undefined
   }
 }
 
 /**
- * Tells whether code that ran before the bootstrap could have taken `onTestFinished`, `beforeAll` or `afterAll` of `bun:test` before the bootstrap replaced them: a module in Bun's module registry, outside the bootstrap's own folder, whose source names `bun:test` or `Bun.jest`.
- *
- * Why it exists: a working folder's `bunfig.toml` test preload, and every module it loads, runs before the bootstrap (Bun 1.4.5), and a function it takes then (`const { onTestFinished } = require('bun:test')`, kept for a helper) stays Bun's own, which no replacement reaches: called in another timer's work, Bun waits there for a done call that never comes, and a hook registered through it has no guard (/gstack-ship pass 2, Codex outside voice and structured review). Bun's registry lists every such module, the ones a preload imports or requires included (Bun 1.4.5). A preload whose modules name neither, as one that only registers happy-dom's globals, could not have taken them, so the window stays beside it. A preload that uses Bun's test functions as globals without naming `bun:test` makes Bun's import of `bun:test` for it, which the check of the test file's imports finds instead ({@link importsReplacedFunctions}). Code that names the module under a computed name (`require(['bun', 'test'].join(':'))`) is not seen.
- * Called once, at preload, by {@link keepTestWindow}, before the bootstrap marks or replaces anything: Bun loads the test file after the preloads, so every module in the registry then that is not the bootstrap's own ran before it.
- * @returns `true` when such a module names `bun:test` or `Bun.jest`, or cannot be read; `false` when none does.
- * @example couldEarlierModulesHoldBunTestFunctions() // => true beside a bunfig.toml test preload that runs `const { onTestFinished } = require('bun:test')`
+ * Reads what some of the modules that ran before the bootstrap name, of what could take Bun's own test functions ({@link BUN_TEST_FUNCTION_SOURCES}).
+ * Called by {@link couldEarlierModulesHoldBunTestFunctions}: once for the modules Bun runs as code, and once for those it loads as data, which it reads only when a loader setting can run them as code.
+ * @param files - The modules' files, as Bun's module registry names them.
+ * @returns
+ * - `'a module loaded before the bootstrap names bun:test'` when one of them names `bun:test`;
+ * - `'a module loaded before the bootstrap cannot be read'` when one of them cannot be read, since it may name it;
+ * - else what they name between them ({@link EarlierModulesNames}).
+ * @example readEarlierModules(['/repo/test/happydom.ts']) // => { jest: false, bunObject: false, codeLoader: false } for a preload that only registers happy-dom's globals
  */
-function couldEarlierModulesHoldBunTestFunctions(): boolean {
-  const ownFolder = `${__dirname}${sep}`
-  return Object.keys(require.cache).some(
-    (file) => !file.startsWith(ownFolder) && namesBunTestFunctions(file),
-  )
+function readEarlierModules(
+  files: readonly string[],
+): BunTestWindowAbsence | EarlierModulesNames {
+  const named: EarlierModulesNames = {
+    jest: false,
+    bunObject: false,
+    codeLoader: false,
+  }
+  for (const file of files) {
+    const source = readModuleSource(file)
+    // A source that cannot be read may name bun:test, or Bun's jest.
+    if (source === undefined)
+      return 'a module loaded before the bootstrap cannot be read'
+    if (BUN_TEST_FUNCTION_SOURCES.bunTest.test(source))
+      return 'a module loaded before the bootstrap names bun:test'
+    named.jest ||= BUN_TEST_FUNCTION_SOURCES.jest.test(source)
+    named.bunObject ||= BUN_TEST_FUNCTION_SOURCES.bunObject.test(source)
+    named.codeLoader ||= CODE_LOADER_NAMING.test(source)
+  }
+  return named
+}
+
+/**
+ * Tells whether the modules read name Bun's `jest` between them: one names the word `jest`, and one, the same or another, names `Bun` or the `bun` module, since a module can hand `Bun` on under another name (`export const runtime = Bun`) to one that calls its `jest`.
+ * Called by {@link couldEarlierModulesHoldBunTestFunctions} once it read the modules that ran before the bootstrap.
+ * @param names - What each read of those modules found ({@link readEarlierModules}).
+ * @returns `"a module loaded before the bootstrap names Bun's jest"` when they name both; `undefined` otherwise.
+ * @example namesBunJestBetween([{ jest: true, bunObject: false, codeLoader: false }, { jest: false, bunObject: true, codeLoader: false }]) // => "a module loaded before the bootstrap names Bun's jest"
+ */
+function namesBunJestBetween(
+  names: readonly EarlierModulesNames[],
+): BunTestWindowAbsence | undefined {
+  const namesJest = names.some(({ jest }) => jest)
+  const namesBunObject = names.some(({ bunObject }) => bunObject)
+  return namesJest && namesBunObject
+    ? "a module loaded before the bootstrap names Bun's jest"
+    : undefined
+}
+
+/**
+ * Tells whether the working folder's `bunfig.toml` names Bun's loader setting ({@link BUNFIG_LOADER_NAMING}), with which Bun runs a file it loads as data otherwise as code.
+ * Called by {@link couldEarlierModulesHoldBunTestFunctions}, once, when no module that ran before the bootstrap names a code loader.
+ * @returns `true` when it names one, or is there and cannot be read; `false` when it names none, or the folder holds none.
+ * @example workingFolderNamesLoader() // => false beside a bunfig.toml that holds only `[test]\npreload = ["./happydom.ts"]`
+ */
+function workingFolderNamesLoader(): boolean {
+  try {
+    return BUNFIG_LOADER_NAMING.test(
+      readModuleFile(join(process.cwd(), BUNFIG_FILE_NAME), 'utf8'),
+    )
+  } catch (error) {
+    // A bunfig.toml that is there but cannot be read may name one.
+    return !(error instanceof Error && Reflect.get(error, 'code') === 'ENOENT')
+  }
+}
+
+/**
+ * Tells why code that ran before the bootstrap could have taken `onTestFinished`, `beforeAll` or `afterAll` of `bun:test` before the bootstrap replaced them, from the modules in Bun's module registry outside the bootstrap's own folder and Bun's own modules: one names `bun:test`; one names `jest` while one names `Bun` or the `bun` module; or one, or the registry's list of them, cannot be read.
+ *
+ * Why it exists: a working folder's `bunfig.toml` test preload, and every module it loads, runs before the bootstrap (Bun 1.4.5), and a function it takes then (`const { onTestFinished } = require('bun:test')`, kept for a helper) stays Bun's own, which no replacement reaches: called in another timer's work, Bun waits there for a done call that never comes, and a hook registered through it has no guard (/gstack-ship pass 2, Codex outside voice and structured review). Bun's `jest` hands out the same functions under any name a module gives it (`const { jest: getTestApi } = Bun`, `import { jest } from 'bun'`), so the word `jest` counts beside `Bun` or the `bun` module, also when another module of the registry names the object, as one that hands `Bun` on under another name (Bun 1.4.5, probed; /gstack-ship pass 3, Codex structured review and outside voice). Bun's registry lists every such module, the ones a preload imports or requires included (Bun 1.4.5). It lists Bun's own modules too, by a bare name that `node:module`'s `isBuiltin` knows, such as the `ws` that Bun gives happy-dom in place of the package (Bun 1.4.5, probed): they hold Bun's code, not the learner's, and no file to read, so they are left out, where a module that cannot be read would leave no window beside every happy-dom preload (/gstack-ship pass 3, probed with happy-dom 21.0.4). A preload whose modules name none of these, as one that only registers happy-dom's globals, could not have taken them, so the window stays beside it. A preload that uses Bun's test functions as globals without naming `bun:test` makes Bun's import of `bun:test` for it, which the check of the test file's imports finds instead ({@link importsReplacedFunctions}).
+ * A file that Bun loads as data ({@link isDataModule}: a `package.json` with a script named `bun:test`, a large JSON fixture) runs no code, so it is neither read nor matched (/gstack-ship pass 3, Codex outside voice and structured review), unless a loader setting can run it as code: a module that names a code loader ({@link CODE_LOADER_NAMING}), or the working folder's `bunfig.toml` that names one ({@link workingFolderNamesLoader}); then it is read as the others are.
+ * Not seen: code that names `bun:test`, `Bun`, the `bun` module, `jest` or a loader under a computed name (`require(['bun', 'test'].join(':'))`, `Bun['je' + 'st']`), code that a module runs from a string or a file it reads (`eval`, `node:vm`), a native addon's machine code, and a plugin's module that takes the name of one of Bun's own (`build.module('ws', …)`).
+ * Called once, at preload, by {@link keepTestWindow}, before the bootstrap marks or replaces anything: Bun loads the test file after the preloads, so every module in the registry then that is not the bootstrap's own ran before it.
+ * @returns Why such a module could have taken them ({@link BunTestWindowAbsence}): it names `bun:test`, it names Bun's `jest`, or it cannot be read, also when the registry cannot be listed (/gstack-ship pass 3, native adversarial review); `undefined` when none could.
+ * @example couldEarlierModulesHoldBunTestFunctions() // => "a module loaded before the bootstrap names Bun's jest" beside a bunfig.toml test preload that runs `const { jest: getTestApi } = Bun`; undefined beside one that only registers happy-dom's globals
+ */
+function couldEarlierModulesHoldBunTestFunctions():
+  BunTestWindowAbsence | undefined {
+  try {
+    const ownFolder = `${__dirname}${sep}`
+    // Bun's own modules, such as the ws it gives happy-dom in place of the package, are listed by their bare name and hold no file.
+    const files = Object.keys(require.cache).filter(
+      (file) => !file.startsWith(ownFolder) && !isBuiltin(file),
+    )
+    const codeNames = readEarlierModules(
+      files.filter((file) => !isDataModule(file)),
+    )
+    if (typeof codeNames === 'string') return codeNames
+    // A file that Bun loads as data runs as code where a loader setting says so, so it is read then too.
+    const canRunDataAsCode = codeNames.codeLoader || workingFolderNamesLoader()
+    const dataNames = readEarlierModules(
+      canRunDataAsCode ? files.filter(isDataModule) : [],
+    )
+    if (typeof dataNames === 'string') return dataNames
+    return namesBunJestBetween([codeNames, dataNames])
+  } catch {
+    // A registry that cannot be listed (a preload made Object.keys throw on it) may hold such a module.
+    return 'a module loaded before the bootstrap cannot be read'
+  }
 }
 
 /**
@@ -226,7 +365,7 @@ function couldEarlierModulesHoldBunTestFunctions(): boolean {
  *
  * @param bunTest - The `bun:test` module, `undefined` outside Bun.
  * @param entriesFile - Gives the file the run's release named for the count; `undefined` while the hold was not released with one, and then no count is written.
- * @returns The window the hooks keep, with the check of the test file's imports ({@link TestWindowKeeper}); else why none is kept ({@link BunTestWindowAbsence}): a module that ran before the bootstrap names `bun:test`, a timer function could not be replaced, Bun refused one of the hooks, or one of the three functions of `bun:test` could not be replaced, so the run reads no window and attributes no stop of the run to the cited test.
+ * @returns The window the hooks keep, with the check of the test file's imports ({@link TestWindowKeeper}); else why none is kept ({@link BunTestWindowAbsence}): a module that ran before the bootstrap names `bun:test` or Bun's `jest`, or cannot be read, a timer function could not be replaced, Bun refused one of the hooks, or one of the three functions of `bun:test` could not be replaced, so the run reads no window and attributes no stop of the run to the cited test.
  * @example
  * ```ts
  * keepTestWindow(bunTest, () => entriesFile) // => { testWindow: { insideTest: false, testsEntered: 0, read }, confirmImports }; the window reads { insideTest: true, testsEntered: 1 } while the first test runs; the release's file holds '2' once a test that ran twice ended
@@ -239,8 +378,8 @@ function keepTestWindow(
   entriesFile: () => string | undefined,
 ): TestWindowKeeper | BunTestWindowAbsence {
   // Asked before anything is marked or replaced: a function such a module took stays Bun's own, which no replacement reaches.
-  if (couldEarlierModulesHoldBunTestFunctions())
-    return 'a module loaded before the bootstrap names bun:test'
+  const earlierModulesAbsence = couldEarlierModulesHoldBunTestFunctions()
+  if (earlierModulesAbsence !== undefined) return earlierModulesAbsence
   const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
   const marks = markOtherTimersWork(testWindow)
   // Without the marks a pause in another timer's work would read as the cited test's, so no window is kept.

@@ -19,12 +19,16 @@ export type KeptBunTestWindow = BunTestWindow & {
 
 /**
  * Why the bootstrap keeps no window of the cited test, so the run's reads find none:
- * - `a module loaded before the bootstrap names bun:test`: a `bunfig.toml` test preload, or a module it loaded, names `bun:test` or `Bun.jest` in its source (or its source cannot be read), so it could have taken Bun's own `onTestFinished`, `beforeAll` or `afterAll` before the bootstrap replaced them;
+ * - `a module loaded before the bootstrap names bun:test`: a `bunfig.toml` test preload, or a module it loaded, names `bun:test` in its source, so it could have taken Bun's own `onTestFinished`, `beforeAll` or `afterAll` before the bootstrap replaced them;
+ * - `a module loaded before the bootstrap names Bun's jest`: one of those modules names `jest` while one of them names `Bun` or the `bun` module, and Bun's `jest` hands out the same functions under any name the module gives it;
+ * - `a module loaded before the bootstrap cannot be read`: the source of one of those modules, or the list of them, cannot be read, so it may name either;
  * - `bun:test imported before the bootstrap`: the test file imports Bun's own functions, since code that ran before the bootstrap made Bun's import of `bun:test` (a preload that uses Bun's test functions as globals, for example);
  * - `a timer function could not be replaced`, `a hook was refused`, `a bun:test function could not be replaced`: what the window needs could not be set up.
  */
 export type BunTestWindowAbsence =
   | 'a module loaded before the bootstrap names bun:test'
+  | "a module loaded before the bootstrap names Bun's jest"
+  | 'a module loaded before the bootstrap cannot be read'
   | 'bun:test imported before the bootstrap'
   | 'a timer function could not be replaced'
   | 'a hook was refused'
