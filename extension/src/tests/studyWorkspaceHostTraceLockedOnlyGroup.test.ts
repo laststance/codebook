@@ -1,7 +1,7 @@
 /**
- * Replays host takes of Codebook: Open Study Workspace in a window reloaded while a replay was open (Cycle 0158, Issue 398). The editor restored the replay's two groups empty, the upper one (the Application's) with its lock, and the take's one mark, `open-study`, precedes the command.
+ * Replays host takes of Codebook: Open Study Workspace in a window that an earlier window of Codebook left with empty groups, the Application's with its lock (Cycle 0158, Issue 398): after a reload with a replay open, and after a restart with the Study open.
  *
- * The entry closes the lower leftover as its record proves, takes the upper group's lock off while the Application registers in it, and puts the lock back. The takes were recorded on the fix's build, so their order is the editor's own for those commands; the fake editor opens the Application beside a locked only group as VS Code does, so the windows fail without the fix.
+ * The one mark of each take, `open-study`, precedes the command. The entry closes the leftovers its record proves and keeps the Application's group. Where that group is the window's only one (VS Code and Devin Desktop, whose chat is a view), the entry takes its lock off while the Application registers in it and puts it back. The takes were recorded on the fix's build, so their order is the editor's own for those commands; the fake editor opens the Application beside a locked only group as VS Code does, so those windows fail without the fix. Beside Cursor's Agent part, which is a group of its own, the editor opens the Application in the locked group, and the windows guard that.
  *
  * As in the other host trace tests, the replay makes the fake follow each delivered event's recorded snapshot: only the groups, tabs, layout and the two alignment counts are evidence.
  */
@@ -20,7 +20,12 @@ import {
 } from './utils/hostTraceReplay'
 
 /** What the harness's fixture adds that the native takes did not have. */
-const FIXTURE_ONLY_TABS = ['article-source.ts', 'codebook · Repository Wiki']
+const OPTIONS = {
+  dropTabLabels: ['article-source.ts', 'codebook · Repository Wiki'],
+}
+
+/** The harness a window test drives. */
+type Harness = Awaited<ReturnType<typeof workspaceHarness>>
 
 /**
  * Reads the one window of a committed take from the source tree, because the compiled test runs from `dist`.
@@ -49,54 +54,111 @@ function openStudyWindow(fileName: string): HostTraceWindow {
   )
 }
 
-/** The takes of the editors whose chat is a view, so that the window's only editor group is the replay's upper one once the lower closed. */
+/**
+ * Makes the harness over one window of a take, with the replay in the `with-operation` delivery and bypassed.
+ * @param window - The window to replay.
+ * @returns The harness, ready for its start state to be built.
+ */
+async function harnessForWindow(window: HostTraceWindow): Promise<Harness> {
+  const harness = await workspaceHarness(false, false, undefined, {
+    hostOrder: window.trace,
+    hostOrderDelivery: 'with-operation',
+  })
+  harness.hostOrder!.bypass(true)
+  return harness
+}
+
+/**
+ * Leaves the window as the earlier window of Codebook did: every group of its layout empty, the Application's locked, and a record that names the other groups' columns, and the Application's too when a replay had it.
+ * @param harness - The harness, laid out with that layout.
+ * @param layout - The layout the earlier window confirmed.
+ * @param columns - The columns its record names.
+ * @param groupCount - How many groups the layout has.
+ */
+function leaveEarlierWindowsGroups(
+  harness: Harness,
+  layout: unknown,
+  columns: readonly number[],
+  groupCount: number,
+): void {
+  harness.applicationGroupMarkers.set('codebook.applicationGroup.v1', {
+    version: 2,
+    writer: 'the window before the reload',
+    columns,
+    groupCount,
+    layout,
+  })
+  harness.leaveEmptyLockedGroup(1)
+  for (let column = 2; column <= groupCount; column++)
+    harness.leaveEmptyGroup(column)
+}
+
+/** The takes of the editors whose chat is a view, so that the Application's group is the window's only one once the leftovers closed. */
 const VIEW_CHAT_TAKES = [
   {
+    left: 'a replay',
     host: 'VS Code 1.148.0 with the chat open',
     fileName: 'vscode-replay-reload-chat-open-vscode-1.148.0.jsonl',
-    rows: [342, 343],
+    layout: { orientation: 1, groups: [{ size: 342 }, { size: 343 }] },
+    columns: [1, 2],
+    groupCount: 2,
+    unmatched: 0,
   },
   {
+    left: 'the Study',
+    host: 'VS Code 1.148.0 with the chat closed',
+    fileName: 'vscode-study-restart-chat-closed-vscode-1.148.0.jsonl',
+    layout: {
+      orientation: 0,
+      groups: [
+        { size: 859, groups: [{ size: 343 }, { size: 342 }] },
+        { size: 703 },
+      ],
+    },
+    columns: [2, 3],
+    groupCount: 3,
+    unmatched: 1,
+  },
+  {
+    left: 'a replay',
     host: 'Devin Desktop 3.15.14 (API 1.141.2) with the Devin panel closed',
     fileName: 'devin-replay-reload-chat-closed-devin-1.141.2.jsonl',
-    rows: [344, 344],
+    layout: { orientation: 1, groups: [{ size: 344 }, { size: 344 }] },
+    columns: [1, 2],
+    groupCount: 2,
+    unmatched: 0,
   },
   {
+    left: 'a replay',
     host: 'Devin Desktop 3.15.14 (API 1.141.2) with the Devin panel open',
     fileName: 'devin-replay-reload-chat-open-devin-1.141.2.jsonl',
-    rows: [344, 344],
+    layout: { orientation: 1, groups: [{ size: 344 }, { size: 344 }] },
+    columns: [1, 2],
+    groupCount: 2,
+    unmatched: 0,
   },
 ] as const
 
-for (const { host, fileName, rows } of VIEW_CHAT_TAKES)
-  // Value: protects=the Study arranges itself, in the order the host reported, in a window reloaded while a replay was open; fails_when=the start state differs from the take's, the entry is refused (as v0.2.153.0 refused it), or the groups, tabs or layout at the end differ from the take's; no_claim=the editor's own placement of a webview, which the native checks of Issue 398 cover
-  test(`Open Study Workspace after a reload with a replay open ends as the take of ${host} did`, async () => {
+for (const take of VIEW_CHAT_TAKES)
+  // Value: protects=the Study arranges itself, in the order the host reported, in a window an earlier window left with empty groups and the Application's locked; fails_when=the start state differs from the take's, the entry is refused (as v0.2.153.0 refused it), or the groups, tabs or layout at the end differ from the take's; no_claim=the editor's own placement of a webview, which the native checks of Issue 398 cover
+  test(`Open Study Workspace in a window that was left with ${take.left} open ends as the take of ${take.host} did`, async () => {
     // Arrange
-    const window = openStudyWindow(fileName)
-    const harness = await workspaceHarness(false, false, undefined, {
-      hostOrder: window.trace,
-      hostOrderDelivery: 'with-operation',
-    })
+    const window = openStudyWindow(take.fileName)
+    const harness = await harnessForWindow(window)
     const replay = harness.hostOrder!
-    const options = { dropTabLabels: FIXTURE_ONLY_TABS }
     try {
-      replay.bypass(true)
-      const layout = { orientation: 1, groups: rows.map((size) => ({ size })) }
-      harness.useNativeLayout(layout)
-      harness.applicationGroupMarkers.set('codebook.applicationGroup.v1', {
-        version: 2,
-        writer: 'the window before the reload',
-        columns: [1, 2],
-        groupCount: 2,
-        layout,
-      })
-      harness.leaveEmptyLockedGroup(1)
-      harness.leaveEmptyGroup(2)
-      harness.activateEditorGroup(2)
+      harness.useNativeLayout(take.layout)
+      leaveEarlierWindowsGroups(
+        harness,
+        take.layout,
+        take.columns,
+        take.groupCount,
+      )
+      harness.activateEditorGroup(take.groupCount)
       replay.bypass(false)
       assert.deepEqual(
-        replay.roleNormalizedState(options),
-        roleNormalize(startSnapshot(window), options),
+        replay.roleNormalizedState(OPTIONS),
+        roleNormalize(startSnapshot(window), OPTIONS),
         'the harness state at the window start must equal the take at its open-study mark',
       )
 
@@ -104,14 +166,101 @@ for (const { host, fileName, rows } of VIEW_CHAT_TAKES)
       await harness.reader.open()
       await replay.settled()
       await replay.deliverTrailing()
-      const result = replay.windowResult(options)
+      const result = replay.windowResult(OPTIONS)
 
       // Assert
       assert.deepEqual(result.fakeState, result.traceState)
-      assert.equal(result.unmatchedModelBursts, 0)
+      assert.equal(result.unmatchedModelBursts, take.unmatched)
       assert.equal(result.unreachedTraceBursts, 1)
       assert.equal(harness.reader.presentationState().layoutConfirmed, true)
     } finally {
       await harness.close()
     }
   })
+
+// Value: protects=the Study arranges itself in Cursor with the Agent chat closed, whose Agent part stays as an empty group, in a window reloaded while a replay was open; fails_when=the start state differs from the take's, the entry is refused, or the groups, tabs or layout at the end differ from the take's; no_claim=the editor's own placement of a webview, which the native checks of Issue 398 cover
+test('Open Study Workspace in a window that was left with a replay open ends as the take of Cursor 3.32.24 with the Agent chat closed did', async () => {
+  // Arrange
+  const window = openStudyWindow(
+    'cursor-replay-reload-chat-closed-cursor-3.32.24.jsonl',
+  )
+  const harness = await harnessForWindow(window)
+  const replay = harness.hostOrder!
+  const layout = { orientation: 1, groups: [{ size: 339 }, { size: 339 }] }
+  try {
+    harness.useNativeLayout(layout)
+    const agentPart = harness.addSeparateEditorPart()
+    leaveEarlierWindowsGroups(harness, layout, [1, 2], 2)
+    agentPart.closeChatTab()
+    harness.activateEditorGroup(2)
+    replay.bypass(false)
+    assert.deepEqual(
+      replay.roleNormalizedState(OPTIONS),
+      roleNormalize(startSnapshot(window), OPTIONS),
+      'the harness state at the window start must equal the take at its open-study mark',
+    )
+
+    // Act
+    await harness.reader.open()
+    await replay.settled()
+    await replay.deliverTrailing()
+    const result = replay.windowResult(OPTIONS)
+
+    // Assert
+    assert.deepEqual(result.fakeState, result.traceState)
+    assert.equal(result.unmatchedModelBursts, 2)
+    assert.equal(result.unreachedTraceBursts, 1)
+    assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the Study arranges itself in Cursor beside an open Agent chat that has the keyboard, in a window reloaded while a replay was open; fails_when=the groups at the start or the main editor's groups at the end differ from the take's, or the entry is refused; no_claim=the layout, which the take read for the chat's own part while the chat had the keyboard
+test('Open Study Workspace in a window that was left with a replay open ends as the take of Cursor 3.32.24 with the Agent chat open did', async () => {
+  // Arrange
+  const window = openStudyWindow(
+    'cursor-replay-reload-chat-open-cursor-3.32.24.jsonl',
+  )
+  const harness = await harnessForWindow(window)
+  const replay = harness.hostOrder!
+  const layout = { orientation: 1, groups: [{ size: 339 }, { size: 339 }] }
+  try {
+    harness.useNativeLayout(layout)
+    const agentPart = harness.addSeparateEditorPart()
+    leaveEarlierWindowsGroups(harness, layout, [1, 2], 2)
+    agentPart.focusTab()
+    replay.bypass(false)
+    assert.deepEqual(
+      replay.roleNormalizedState(OPTIONS).groups,
+      roleNormalize(startSnapshot(window), OPTIONS).groups,
+      'the harness groups at the window start must equal the take at its open-study mark',
+    )
+
+    // Act
+    await harness.reader.open()
+    // Read before the rest of the take comes: its last layout read answered for the chat's own part.
+    const arrangedLayout = harness.editorLayout()
+    await replay.settled()
+    await replay.deliverTrailing()
+    const result = replay.windowResult(OPTIONS)
+
+    // Assert: the main editor's three groups; the fourth is the Agent part's.
+    assert.deepEqual(
+      result.fakeState.groups.slice(0, 3),
+      result.traceState?.groups.slice(0, 3),
+    )
+    assert.deepEqual(arrangedLayout, {
+      orientation: 0,
+      groups: [
+        { size: 496, groups: [{ size: 339 }, { size: 339 }] },
+        { size: 405 },
+      ],
+    })
+    assert.equal(result.unmatchedModelBursts, 3)
+    assert.equal(result.unreachedTraceBursts, 1)
+    assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+  } finally {
+    await harness.close()
+  }
+})
