@@ -3945,8 +3945,16 @@ export async function workspaceHarness(
       },
     }
     if (kind === 'codebook.repositoryWiki') answerAsWikiDocument(value)
-    // Both hosts initialize optimistic panel flags before the native tab/view-state acknowledgement arrives.
-    const register = (column = value.viewColumn ?? 1): void => {
+    /**
+     * Registers the panel's tab as the tab its column's group shows; both hosts initialize optimistic panel flags before the native tab/view-state acknowledgement arrives. Called at the panel's creation, by a delayed registration and by {@link registerBesideLockedOnlyGroup}.
+     * @param column - The view column whose group receives the tab.
+     * @param reportsOpenedTab - Whether this call reports the new tab opened in an editor that replaces its group objects; `false` for a caller that reports the tab itself, so the tab is reported opened once.
+     * @example register(added.viewColumn, false) // the caller reports the tab opened and then shown
+     */
+    const register = (
+      column = value.viewColumn ?? 1,
+      reportsOpenedTab = true,
+    ): void => {
       registered = true
       const group = nativeGroup(column)
       // A pane created without the keyboard in front of the text editor that has it hides that editor: the keyboard falls to the page body (row 694).
@@ -3959,8 +3967,8 @@ export async function workspaceHarness(
       }
       if (!group.tabs.includes(nativeTab)) {
         insertAfterShownTab(group, nativeTab)
-        // Cursor reports the opened tab before it reports it as the tab its group shows (obs15 P1: "opened", then "changed").
-        if (replacesGroupObjectsOnTabChanges)
+        // Cursor reports the opened tab before it reports it as the tab its group shows (obs15 P1: "opened", then "changed"); a caller that reports the tab itself owns that report.
+        if (replacesGroupObjectsOnTabChanges && reportsOpenedTab)
           for (const listener of tabChangeListeners)
             listener({ opened: [nativeTab], closed: [], changed: [] })
       }
@@ -3986,8 +3994,8 @@ export async function workspaceHarness(
             if (standing && !standing.tabs.length) removeEmptiedGroup(standing)
             return
           }
-          register(added.viewColumn)
-          // The pane still names its first column while the editor reports its tab, opened and then shown.
+          register(added.viewColumn, false)
+          // The pane still names its first column while the editor reports its tab, opened and then shown: the tab's only reports, also in an editor that replaces its group objects.
           for (const changed of [false, true])
             for (const listener of tabChangeListeners)
               listener({

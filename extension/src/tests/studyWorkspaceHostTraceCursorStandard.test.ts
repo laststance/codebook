@@ -11,6 +11,8 @@
  * A window whose replay diverges is a `todo` test with its full intended body and its first divergence named; none is weakened.
  *
  * The final-state equality of these tests is not independent evidence for the active group and front tabs: the replay makes the fake follow each delivered event's recorded snapshot (`applyActiveState`), so only the groups, tabs, layout and the two alignment counts are evidence; the active flags are compared as a consistency check.
+ *
+ * Every window runs under the editor name its take recorded: the harness's `vscode.env.appName` is the header's `host` (Cursor), so the Study goes through its Cursor branches.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -96,7 +98,7 @@ function takeWindow(
 /**
  * Builds a harness whose fake Cursor replays `window`, with the Agent chat's editor part closed (an empty second group) the way the chat-closed take starts.
  * @param window - The window to replay.
- * @returns The harness, with the replay still bypassed.
+ * @returns The harness, with the replay still bypassed; its `vscode.env.appName` reads the take header's `host`.
  */
 async function chatClosedHarness(window: HostTraceWindow) {
   const harness = await workspaceHarness(false, false, undefined, {
@@ -105,6 +107,9 @@ async function chatClosedHarness(window: HostTraceWindow) {
   })
   // A setup step that throws must not leave the harness open for the next test.
   try {
+    // The recorder wrote `vscode.env.appName` as the header's host, and the Study takes Cursor's own branches only under that name.
+    harness.useHostAppName(window.trace.header.host)
+    assert.equal(harness.editor.env.appName, 'Cursor')
     harness.hostOrder!.bypass(true)
     harness.useNativeLayout({ orientation: 1, groups: [{ size: 678 }] })
     harness.addSeparateEditorPart()
@@ -144,7 +149,7 @@ async function arrangedStudyHarness(window: HostTraceWindow) {
 /**
  * Builds the Study workspace of {@link arrangedStudyHarness} over a saved recording, so the Study pane's Recording has a recording to open; the recording's own setup runs while the replay is bypassed from the harness's creation.
  * @param window - The window to replay.
- * @returns The recorded harness with the replay switched on again.
+ * @returns The recorded harness with the replay switched on again; its `vscode.env.appName` reads the take header's `host`.
  */
 async function recordedArrangedStudyHarness(window: HostTraceWindow) {
   const harness = await recordedReaderHarness(false, false, 1, undefined, {
@@ -153,6 +158,8 @@ async function recordedArrangedStudyHarness(window: HostTraceWindow) {
     startBypassed: true,
   })
   try {
+    harness.useHostAppName(window.trace.header.host)
+    assert.equal(harness.editor.env.appName, 'Cursor')
     // The recording's own setup closed the reader; the take starts with the learner's one group and the chat part closed.
     await harness.reader.close()
     harness.useNativeLayout({ orientation: 1, groups: [{ size: 678 }] })
@@ -440,6 +447,8 @@ test("the window state the harness builds for Reload Window with the Agent chat 
   })
   const replay = harness.hostOrder!
   try {
+    harness.useHostAppName(window.trace.header.host)
+    assert.equal(harness.editor.env.appName, 'Cursor')
     replay.bypass(true)
     harness.useNativeLayout({ orientation: 0, groups: [{}] })
     const chat = harness.addSeparateEditorPart()

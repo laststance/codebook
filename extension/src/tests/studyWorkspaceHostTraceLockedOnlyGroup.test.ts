@@ -3,7 +3,9 @@
  *
  * The one mark of each take, `open-study`, precedes the command. The entry closes the leftovers its record proves and keeps the Application's group. Where that group is the window's only one (VS Code and Devin Desktop, whose chat is a view), the entry takes its lock off while the Application registers in it and puts it back. The takes were recorded on the fix's build, so their order is the editor's own for those commands; the fake editor opens the Application beside a locked only group as VS Code does, so those windows fail without the fix. Beside Cursor's Agent part, which is a group of its own, the editor opens the Application in the locked group, and the windows guard that.
  *
- * As in the other host trace tests, the replay makes the fake follow each delivered event's recorded snapshot: only the groups, the tabs, the two alignment counts and the layout and lock read before the take's rest is delivered are evidence.
+ * As in the other host trace tests, the replay makes the fake follow each delivered event's recorded snapshot: only the groups, the tabs, the two alignment counts and the layout, lock, active group and front tabs read before the take's rest is delivered are evidence. The rest of every take is one report, the editor naming the Study's group active, which the fake does not send for its own reveal; the active group read before it is the one the entry's own focus left.
+ *
+ * Each window runs in the editor its take names: the harness's `vscode.env.appName` is the header's `host`, which the recorder took from that name, so the Cursor windows go through the Study's Cursor branches.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -55,15 +57,17 @@ function openStudyWindow(fileName: string): HostTraceWindow {
 }
 
 /**
- * Makes the harness over one window of a take, with the replay in the `with-operation` delivery and bypassed.
+ * Makes the harness over one window of a take, with the replay in the `with-operation` delivery and bypassed, in the editor the take was recorded in.
  * @param window - The window to replay.
- * @returns The harness, ready for its start state to be built.
+ * @returns The harness, ready for its start state to be built; its `vscode.env.appName` reads the take header's `host`.
  */
 async function harnessForWindow(window: HostTraceWindow): Promise<Harness> {
   const harness = await workspaceHarness(false, false, undefined, {
     hostOrder: window.trace,
     hostOrderDelivery: 'with-operation',
   })
+  // The recorder wrote `vscode.env.appName` as the header's host, and the Study takes Cursor's own branches only under that name.
+  harness.useHostAppName(window.trace.header.host)
   harness.hostOrder!.bypass(true)
   return harness
 }
@@ -98,6 +102,7 @@ const VIEW_CHAT_TAKES = [
   {
     left: 'a replay',
     host: 'VS Code 1.148.0 with the chat open',
+    appName: 'Visual Studio Code',
     fileName: 'vscode-replay-reload-chat-open-vscode-1.148.0.jsonl',
     layout: { orientation: 1, groups: [{ size: 342 }, { size: 343 }] },
     columns: [1, 2],
@@ -114,6 +119,7 @@ const VIEW_CHAT_TAKES = [
   {
     left: 'the Study',
     host: 'VS Code 1.148.0 with the chat closed',
+    appName: 'Visual Studio Code',
     fileName: 'vscode-study-restart-chat-closed-vscode-1.148.0.jsonl',
     layout: {
       orientation: 0,
@@ -136,6 +142,7 @@ const VIEW_CHAT_TAKES = [
   {
     left: 'a replay',
     host: 'Devin Desktop 3.15.14 (API 1.141.2) with the Devin panel closed',
+    appName: 'Devin',
     fileName: 'devin-replay-reload-chat-closed-devin-1.141.2.jsonl',
     layout: { orientation: 1, groups: [{ size: 344 }, { size: 344 }] },
     columns: [1, 2],
@@ -152,6 +159,7 @@ const VIEW_CHAT_TAKES = [
   {
     left: 'a replay',
     host: 'Devin Desktop 3.15.14 (API 1.141.2) with the Devin panel open',
+    appName: 'Devin',
     fileName: 'devin-replay-reload-chat-open-devin-1.141.2.jsonl',
     layout: { orientation: 1, groups: [{ size: 344 }, { size: 344 }] },
     columns: [1, 2],
@@ -168,13 +176,14 @@ const VIEW_CHAT_TAKES = [
 ] as const
 
 for (const take of VIEW_CHAT_TAKES)
-  // Value: protects=the Study arranges itself, in the order the host reported, in a window an earlier window left with empty groups and the Application's locked; fails_when=the start state differs from the take's, the entry is refused (as v0.2.153.0 refused it), the layout the entry applied or the Application's lock is another, or the groups or tabs at the end differ from the take's; no_claim=the editor's own placement of a webview, which the native checks of Issue 398 cover
+  // Value: protects=the Study arranges itself, in the order the host reported and under the editor name the take recorded, in a window an earlier window left with empty groups and the Application's locked; fails_when=the start state differs from the take's, the entry is refused (as v0.2.153.0 refused it), the layout the entry applied, the Application's lock, the active group or a front tab it left is another, or the groups or tabs at the end differ from the take's; no_claim=the editor's own placement of a webview, which the native checks of Issue 398 cover, and Devin Desktop's own branches, which the Study does not have (it tells Cursor from the other editors only)
   test(`Open Study Workspace in a window that was left with ${take.left} open ends as the take of ${take.host} did`, async () => {
     // Arrange
     const window = openStudyWindow(take.fileName)
     const harness = await harnessForWindow(window)
     const replay = harness.hostOrder!
     try {
+      assert.equal(harness.editor.env.appName, take.appName)
       harness.useNativeLayout(take.layout)
       leaveEarlierWindowsGroups(
         harness,
@@ -193,17 +202,27 @@ for (const take of VIEW_CHAT_TAKES)
       // Act
       await harness.reader.open()
       await replay.settled()
-      // Read before the rest of the take comes, which sets the fake to the take's own end.
+      // Read before the rest of the take comes, which sets the fake to the take's own end, its active group and front tabs among them.
       const arrangedLayout = harness.editorLayout(),
         lockedColumns = harness.groups
           .filter((group) => group.locked)
-          .map((group) => group.viewColumn)
+          .map((group) => group.viewColumn),
+        arrangedGroups = replay.roleNormalizedState(OPTIONS).groups
       await replay.deliverTrailing()
       const result = replay.windowResult(OPTIONS)
 
       // Assert
       assert.deepEqual(arrangedLayout, take.arranged)
       assert.deepEqual(lockedColumns, [1])
+      assert.deepEqual(arrangedGroups, [
+        { tabs: ['application'], frontTab: 'application', isActive: false },
+        {
+          tabs: ['captured-source'],
+          frontTab: 'captured-source',
+          isActive: false,
+        },
+        { tabs: ['study'], frontTab: 'study', isActive: true },
+      ])
       assert.deepEqual(result.fakeState, result.traceState)
       assert.equal(result.unmatchedModelBursts, take.unmatched)
       assert.equal(result.unreachedTraceBursts, 1)
@@ -213,7 +232,7 @@ for (const take of VIEW_CHAT_TAKES)
     }
   })
 
-// Value: protects=the Study arranges itself in Cursor with the Agent chat closed, whose Agent part stays as an empty group, in a window reloaded while a replay was open; fails_when=the start state differs from the take's, the entry is refused, or the groups, tabs or layout at the end differ from the take's; no_claim=the editor's own placement of a webview, which the native checks of Issue 398 cover
+// Value: protects=the Study arranges itself in Cursor, through its Cursor branches, with the Agent chat closed, whose Agent part stays as an empty group, in a window reloaded while a replay was open; fails_when=the start state differs from the take's, the harness does not name the editor Cursor, the entry is refused, the layout, the active group or a front tab the entry left differs from the take's, or the groups or tabs at the end differ from the take's; no_claim=the editor's own placement of a webview, which the native checks of Issue 398 cover
 test('Open Study Workspace in a window that was left with a replay open ends as the take of Cursor 3.32.24 with the Agent chat closed did', async () => {
   // Arrange
   const window = openStudyWindow(
@@ -223,6 +242,7 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
   const replay = harness.hostOrder!
   const layout = { orientation: 1, groups: [{ size: 339 }, { size: 339 }] }
   try {
+    assert.equal(harness.editor.env.appName, 'Cursor')
     harness.useNativeLayout(layout)
     const agentPart = harness.addSeparateEditorPart()
     leaveEarlierWindowsGroups(harness, layout, [1, 2], 2)
@@ -238,8 +258,9 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
     // Act
     await harness.reader.open()
     await replay.settled()
-    // Read before the rest of the take comes, which sets the fake to the take's own end.
-    const arrangedLayout = harness.editorLayout()
+    // Read before the rest of the take comes, which sets the fake to the take's own end, its active group and front tabs among them.
+    const arrangedLayout = harness.editorLayout(),
+      arrangedGroups = replay.roleNormalizedState(OPTIONS).groups
     await replay.deliverTrailing()
     const result = replay.windowResult(OPTIONS)
 
@@ -251,6 +272,17 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
         { size: 751 },
       ],
     })
+    // The fourth group is the Agent part's, empty with the chat closed.
+    assert.deepEqual(arrangedGroups, [
+      { tabs: ['application'], frontTab: 'application', isActive: false },
+      {
+        tabs: ['captured-source'],
+        frontTab: 'captured-source',
+        isActive: false,
+      },
+      { tabs: ['study'], frontTab: 'study', isActive: true },
+      { tabs: [], frontTab: undefined, isActive: false },
+    ])
     assert.deepEqual(result.fakeState, result.traceState)
     assert.equal(result.unmatchedModelBursts, 2)
     assert.equal(result.unreachedTraceBursts, 1)
@@ -260,7 +292,7 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
   }
 })
 
-// Value: protects=the Study arranges itself in Cursor beside an open Agent chat that has the keyboard, in a window reloaded while a replay was open; fails_when=the groups at the start or the main editor's groups at the end differ from the take's, or the entry is refused; no_claim=the layout, which the take read for the chat's own part while the chat had the keyboard
+// Value: protects=the Study arranges itself in Cursor, through its Cursor branches, beside an open Agent chat that has the keyboard, in a window reloaded while a replay was open; fails_when=the groups at the start differ from the take's, the harness does not name the editor Cursor, the entry is refused, the active group or a front tab the entry left in the main editor differs from the take's, or the main editor's groups at the end differ from the take's; no_claim=the layout, which the take read for the chat's own part while the chat had the keyboard, and the Agent part's own group, whose sanitized chat tab the fake names otherwise
 test('Open Study Workspace in a window that was left with a replay open ends as the take of Cursor 3.32.24 with the Agent chat open did', async () => {
   // Arrange
   const window = openStudyWindow(
@@ -270,6 +302,7 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
   const replay = harness.hostOrder!
   const layout = { orientation: 1, groups: [{ size: 339 }, { size: 339 }] }
   try {
+    assert.equal(harness.editor.env.appName, 'Cursor')
     harness.useNativeLayout(layout)
     const agentPart = harness.addSeparateEditorPart()
     leaveEarlierWindowsGroups(harness, layout, [1, 2], 2)
@@ -287,10 +320,21 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
     // Read before the rest of the take comes: its last layout read answered for the chat's own part.
     const arrangedLayout = harness.editorLayout()
     await replay.settled()
+    // Read before the rest of the take comes too, which sets the fake's active group and front tabs to the take's own end.
+    const arrangedGroups = replay.roleNormalizedState(OPTIONS).groups
     await replay.deliverTrailing()
     const result = replay.windowResult(OPTIONS)
 
     // Assert: the main editor's three groups; the fourth is the Agent part's.
+    assert.deepEqual(arrangedGroups.slice(0, 3), [
+      { tabs: ['application'], frontTab: 'application', isActive: false },
+      {
+        tabs: ['captured-source'],
+        frontTab: 'captured-source',
+        isActive: false,
+      },
+      { tabs: ['study'], frontTab: 'study', isActive: true },
+    ])
     assert.deepEqual(
       result.fakeState.groups.slice(0, 3),
       result.traceState?.groups.slice(0, 3),

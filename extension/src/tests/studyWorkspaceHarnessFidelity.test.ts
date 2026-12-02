@@ -327,3 +327,45 @@ test('the fake editor opens a webview beside the only group while that group is 
     await harness.close()
   }
 })
+
+// Value: protects=the fake editor reporting a webview it opens beside the window's only empty locked group as opened once, also while it replaces every group object at each tab change (replaceGroupObjectsOnTabChanges, Cursor's model), so a listener that counts the editor's registrations meets one pane; fails_when=both the registration and the report of the tab in the new group report the tab opened, so a listener hears it opened twice; no_claim=that an editor replacing its group objects opens a webview beside a locked only group (VS Code 1.148.0 does and keeps its group objects; beside Cursor's Agent part the window has no only group)
+test('the fake editor that replaces its group objects reports a webview opened beside the only empty locked group once', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{}] })
+    harness.leaveEmptyLockedGroup(1)
+    harness.replaceGroupObjectsOnTabChanges()
+    const reports: string[] = []
+    const { tabGroups } = harness.editor.window
+    tabGroups.onDidChangeTabGroups((event) => {
+      for (const group of event.opened)
+        reports.push(`group ${group.viewColumn} opened`)
+    })
+    tabGroups.onDidChangeTabs((event) => {
+      for (const tab of event.opened) reports.push(`${tab.label} opened`)
+      for (const tab of event.changed) reports.push(`${tab.label} shown`)
+    })
+
+    // Act
+    const panel = harness.editor.window.createWebviewPanel(
+      'codebook.scopedBrowser',
+      'codebook · Application',
+      { viewColumn: 1, preserveFocus: true },
+    )
+    await waitUntil(
+      () => panel.viewColumn === 2,
+      'the panel beside the locked group',
+      1_000,
+    )
+
+    // Assert
+    assert.deepEqual(reports, [
+      'group 2 opened',
+      'codebook · Application opened',
+      'codebook · Application shown',
+    ])
+  } finally {
+    await harness.close()
+  }
+})

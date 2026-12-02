@@ -125,15 +125,17 @@ async function openSavedStudy(
 }
 
 /**
- * Makes the harness over one window of the take, with the replay in the `with-operation` delivery and bypassed.
+ * Makes the harness over one window of the take, with the replay in the `with-operation` delivery and bypassed, in the editor the take was recorded in.
  * @param window - The window to replay.
- * @returns The harness, ready for its start state to be built.
+ * @returns The harness, ready for its start state to be built; its `vscode.env.appName` reads the take header's `host`.
  */
 async function harnessForWindow(window: HostTraceWindow): Promise<Harness> {
   const harness = await workspaceHarness(false, false, undefined, {
     hostOrder: window.trace,
     hostOrderDelivery: 'with-operation',
   })
+  // The recorder wrote `vscode.env.appName` as the header's host; the Study tells Cursor from the other editors by that name.
+  harness.useHostAppName(window.trace.header.host)
   harness.hostOrder!.bypass(true)
   return harness
 }
@@ -154,7 +156,7 @@ async function buildStudyAtArrange(harness: Harness) {
 /**
  * Makes the harness over one window of the take with a saved recording (Recorded application and captured source), with the replay in the `with-operation` delivery and bypassed from the start so the recording's own setup consumes no trace event.
  * @param window - The window to replay.
- * @returns The recorded harness, its replay bypassed and its Study not yet open.
+ * @returns The recorded harness, its replay bypassed and its Study not yet open; its `vscode.env.appName` reads the take header's `host`.
  */
 async function recordedHarnessForWindow(window: HostTraceWindow) {
   const harness = await recordedReaderHarness(false, false, 1, undefined, {
@@ -162,6 +164,7 @@ async function recordedHarnessForWindow(window: HostTraceWindow) {
     hostOrderDelivery: 'with-operation',
     startBypassed: true,
   })
+  harness.useHostAppName(window.trace.header.host)
   // The recording's own setup closed the reader; the take starts with the learner's one group.
   await harness.reader.close()
   return harness
@@ -182,7 +185,7 @@ async function buildRecordedStudyAtArrange(
 }
 
 /**
- * Asserts the harness's state equals the take's at the window's start.
+ * Asserts the harness's state equals the take's at the window's start, in the editor the take was recorded in.
  * @param harness - The harness with its replay switched on.
  * @param start - The recorded state at the start mark.
  * @param markLabel - The mark's name, for the failure message.
@@ -192,6 +195,7 @@ function assertStartState(
   start: HostStateRecord,
   markLabel: string,
 ): void {
+  assert.equal(harness.editor.env.appName, 'Visual Studio Code')
   const options = { dropTabLabels: FIXTURE_ONLY_TABS }
   assert.deepEqual(
     harness.hostOrder!.roleNormalizedState(options),
@@ -391,6 +395,7 @@ test("the window state the harness builds for Reload Window with the Study open 
   })
   const replay = harness.hostOrder!
   try {
+    harness.useHostAppName(cut.trace.header.host)
     await harness.reader.close()
     // The take's state at the mark: the recording open (Recorded application in column 1, index.ts and the captured source in column 2).
     await buildRecordedStudyAtArrange(harness)
