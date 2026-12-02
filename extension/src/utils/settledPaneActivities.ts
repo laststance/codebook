@@ -7,9 +7,9 @@ export type SettledPaneActivities = Record<
 >
 
 /**
- * Names what the Application and the Study pane report once the editor told them that one of them is the active pane; called by {@link PresentationGuards.adoptOwnPaneFocusReport} when a placement guard takes such a group's change for no change of the learner's.
+ * Names what the Application and the Study pane report once the editor told them that one of them is the active pane; called by {@link PresentationGuards.settledPanesOfOwnHandoff} when a placement guard takes such a group's change, a handoff between the two right after Codebook's own step, for no change of the learner's.
  * @param isApplication - Whether the Application is the pane the newly active group shows; the Study pane otherwise.
- * @param reports - How many view-state reports each pane has sent by now.
+ * @param reports - How many changes of its active state each pane has reported by now.
  * @returns The active state each pane will report, with its count of reports at this moment.
  * @example settledPaneActivities(true, { Application: 4, Study: 7 }) // => { Application: { active: true, reports: 4 }, Study: { active: false, reports: 7 } }
  */

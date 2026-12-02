@@ -1075,8 +1075,13 @@ export class StudyWorkspace {
   private heldBackReplay: { openToken: number | undefined } | undefined
   /** The editor's recent group and active text editor changes, for {@link refusePlacement}'s report (F382). */
   private readonly placementEvents = new PlacementEventLog()
-  /** How many view-state reports each owned pane's listener heard; a placement guard asks whether a pane reported after it took another own pane's group for the active one ({@link retainPresentationPlacement}). */
+  /** How many times the current pane of each owned kind reported a change of its active state ({@link notePlacementViewState}); a placement guard asks whether a pane reported after it took another own pane's group for the active one ({@link retainPresentationPlacement}). */
   private readonly paneViewStateReports = { Application: 0, Study: 0 }
+  /** The active state each owned pane reported last, seeded when {@link bindApplicationPanel} or {@link bindContextPanel} binds it, so {@link notePlacementViewState} counts in {@link paneViewStateReports} only a report that changes it. */
+  private readonly paneReportedActivity = new WeakMap<
+    vscode.WebviewPanel,
+    boolean
+  >()
   /** The documents this host itself showed with `showTextDocument`, newest last and bounded, so a guard can tell a text editor or tab that Codebook's own step put in front from the learner's pick ({@link isCodebookOwnFocus}, Cycle 0072 native C72-2). */
   private readonly documentsShownByCodebook: { atMs: number; uri: string }[] =
     []
@@ -18287,6 +18292,8 @@ export class StudyWorkspace {
       if (this.recordingActive) this.playback?.hide()
     })
     let visible = panel.visible
+    // A new pane starts from the state it has now: only a later change of it counts as its report.
+    this.paneReportedActivity.set(panel, panel.active)
     panel.onDidChangeViewState(() => {
       this.notePlacementViewState('Application', panel)
       if (this.app !== panel) return
@@ -18652,6 +18659,8 @@ export class StudyWorkspace {
       this.contextPanel = undefined
       this.clearPendingContextCreation()
     })
+    // A new pane starts from the state it has now: only a later change of it counts as its report.
+    this.paneReportedActivity.set(panel, panel.active)
     panel.onDidChangeViewState(() => {
       this.notePlacementViewState('Study', panel)
       if (this.contextPanel !== panel) return
@@ -21986,22 +21995,32 @@ export class StudyWorkspace {
   }
 
   /**
-   * Notes one view-state report of an owned pane for the refusal report (whether it is active and visible and the column the editor gives it) and counts it for the placement guards ({@link paneViewStateReports}); called by the view-state listeners of {@link bindApplicationPanel} and {@link bindContextPanel}.
+   * Notes one view-state report of an owned pane for the refusal report (whether it is active and visible and the column the editor gives it), and counts it for the placement guards when it is the current pane's report of a changed active state ({@link paneViewStateReports}); called by the view-state listeners of {@link bindApplicationPanel} and {@link bindContextPanel}.
+   * A retired pane's report, and one that changed only the pane's visibility or column, tell a guard nothing about the report it waits for, so they would switch it to the state it expects before the pane was told ({@link retainedPaneActivity}).
    * @param name - Which pane reported.
    * @param panel - The pane.
-   * @example this.notePlacementViewState('Application', panel) // records 'Application view state active=true visible=true column=1'
+   * @example this.notePlacementViewState('Application', panel) // records 'Application view state active=true visible=true column=1', and counts it when the Application reported itself inactive before
    */
   private notePlacementViewState(
     name: 'Application' | 'Study',
     panel: vscode.WebviewPanel,
   ): void {
-    this.paneViewStateReports[name]++
     // A pane the editor disposed meanwhile throws from its getters; a note never fails the listener.
     try {
+      const isActive = panel.active
       this.placementEvents.record(
         performance.now(),
-        `${name} view state active=${panel.active} visible=${panel.visible} column=${panel.viewColumn ?? 'none'}`,
+        `${name} view state active=${isActive} visible=${panel.visible} column=${panel.viewColumn ?? 'none'}`,
       )
+      const currentPane = name === 'Application' ? this.app : this.contextPanel
+      // Only the current pane's change of its active state counts.
+      if (
+        currentPane !== panel ||
+        this.paneReportedActivity.get(panel) === isActive
+      )
+        return
+      this.paneReportedActivity.set(panel, isActive)
+      this.paneViewStateReports[name]++
     } catch {
       this.placementEvents.record(
         performance.now(),

@@ -2513,7 +2513,7 @@ export class PresentationGuards {
 
   /**
    * Moves the focus baseline of a placement guard to another own pane when the editor's active group moved from one of Codebook's own panes to another own pane without a change of the learner's text editor; asked by the guard of {@link retainPresentationPlacement} each time it asserts, where Cursor 3.27.22 names the Application's group active again moments after the Study pane took the focus in an entry ({@link open}).
-   * Cursor 3.32.24 sends that group's change before the panes' own reports, and the guard asserts in between (Issue 398 Task 4). So the new baseline there also names what each pane reports once it was told ({@link SettledPaneActivity}); an update that only rebuilt the group object, and any other editor, adds none.
+   * Cursor 3.32.24 sends that group's change before the panes' own reports, and the guard asserts in between (Issue 398 Task 4). So the new baseline there also names what each pane reports once it was told ({@link SettledPaneActivity}), but only for a change that hands the focus from one own pane to the other right after Codebook's own step ({@link settledPanesOfOwnHandoff}); an update that only rebuilt the group object keeps what the baseline named, and any other change, or any other editor, names none.
    * @param accepts - Whether the guard began in an entry's arrangement with the focus in an own pane.
    * @param active - The group the editor names active now.
    * @param baseline - What the guard compared against so far.
@@ -2553,35 +2553,70 @@ export class PresentationGuards {
       ),
       appActive: this.host.app?.active,
       contextActive: this.host.contextPanel?.active,
+      // A rebuilt object of the same group is no new change: the reports the baseline waits for are still owed.
       settledPanes:
-        this.host.isCursorHost() && group !== baseline.focusedGroup
-          ? settledPaneActivities(
-              this.host.isCodebookPaneInput(input, 'codebook.scopedBrowser'),
-              this.host.paneViewStateReports,
-            )
-          : baseline.settledPanes,
+        group === baseline.focusedGroup
+          ? baseline.settledPanes
+          : this.settledPanesOfOwnHandoff(input),
       retainedFocus: { ...baseline.retainedFocus, group },
     }
   }
 
   /**
+   * Names what the panes report once the editor told them of an adopted change of the active group, when that change hands the focus from one of Codebook's own panes to the other as Codebook's own step; asked by {@link adoptOwnPaneFocusReport} for a change to another group.
+   * Cursor 3.32.24 sends such a change before the panes' own reports (Issue 398 Task 4). It is a handoff only while the pane the focus leaves still reports itself active, read from the pane now and not from the guard's baseline, which a pane's report does not update, and only within {@link OWN_EFFECT_NOISE_WINDOW_MS} of Codebook's own newest native effect. With the keyboard in the Agent chat both panes report inactive, and the learner's click from the Study pane into the Application long after Codebook's last effect sends the same messages as the handoff; both stay compared with what the panes reported before.
+   * @param input - The webview input of the tab the newly active group shows, one of {@link STUDY_PANE_KINDS}.
+   * @returns What each pane will report, with its count of reports now ({@link settledPaneActivities}); `undefined` for any other change and in any other editor.
+   * @example this.settledPanesOfOwnHandoff(applicationInput) // => { Application: { active: true, reports: 4 }, Study: { active: false, reports: 7 } } 20 ms after Codebook revealed the Study pane, which still reports itself active
+   */
+  private settledPanesOfOwnHandoff(
+    input: vscode.TabInputWebview,
+  ): SettledPaneActivities | undefined {
+    const isApplication = this.host.isCodebookPaneInput(
+      input,
+      'codebook.scopedBrowser',
+    )
+    // The pane the focus leaves sends its own report after the group's: until then it still reports itself active.
+    const isLeavingPaneActive =
+      (isApplication
+        ? this.host.contextPanel?.active
+        : this.host.app?.active) === true
+    return this.host.isCursorHost() &&
+      isLeavingPaneActive &&
+      this.followsOwnEffect()
+      ? settledPaneActivities(isApplication, this.host.paneViewStateReports)
+      : undefined
+  }
+
+  /**
+   * Says whether Codebook's own newest native effect ({@link noteNativeEffect}) came within {@link OWN_EFFECT_NOISE_WINDOW_MS}, so an editor report now can still answer it; asked by {@link isApplicationInactiveReportNoise} and {@link settledPanesOfOwnHandoff}.
+   * @returns `true` within that window after the newest effect; `false` later, and while Codebook issued none.
+   * @example this.followsOwnEffect() // => true 20 ms after Codebook revealed the Application
+   */
+  private followsOwnEffect(): boolean {
+    const latestEffectMs = this.host.placementEffects.latestAtMs()
+    return (
+      latestEffectMs !== undefined &&
+      performance.now() - latestEffectMs <= OWN_EFFECT_NOISE_WINDOW_MS
+    )
+  }
+
+  /**
    * Says whether the Application's own active report flipped from active to inactive as the editor's noise and not as the learner's input; asked by the guard of {@link retainPresentationPlacement} for its `appActive` comparison, in every host and for every presentation, entry and return.
-   * Cursor 3.27.22 reports the Application inactive while its group is still the active one and nothing else changed, moments after Codebook itself moved panes or focus (Cycle 0072 native C72-2, candidate ddc14faa attempt 2: +13 ms after the guard armed, Codebook's effects none since arming). The same state follows a learner's click into the Agent chat, which Cursor does not name as the active group, so the report alone cannot tell them apart: only a flip that comes within {@link OWN_EFFECT_NOISE_WINDOW_MS} of Codebook's own newest native effect counts as noise. The opposite flip (inactive to active) is the learner's click into the Application and stays compared, as does the Study pane's report; only the pane's own report that follows an adopted group's change in Cursor is expected ({@link adoptOwnPaneFocusReport}).
+   * Cursor 3.27.22 reports the Application inactive while its group is still the active one and nothing else changed, moments after Codebook itself moved panes or focus (Cycle 0072 native C72-2, candidate ddc14faa attempt 2: +13 ms after the guard armed, Codebook's effects none since arming). The same state follows a learner's click into the Agent chat, which Cursor does not name as the active group, so the report alone cannot tell them apart: only a flip that comes within {@link OWN_EFFECT_NOISE_WINDOW_MS} of Codebook's own newest native effect counts as noise. The opposite flip (inactive to active) is the learner's click into the Application and stays compared, as does the Study pane's report; only the pane's own report that follows an adopted handoff between the own panes in Cursor is expected ({@link settledPanesOfOwnHandoff}).
    * @param armedActive - The Application's active report when the guard armed.
    * @returns `true` for an active-to-inactive flip while the active group still shows this reader's Application in front, soon after an effect of Codebook's own; `false` otherwise.
    * @example this.isApplicationInactiveReportNoise(true) // => true 20 ms after Codebook revealed the Application and Cursor reported it inactive
    */
   isApplicationInactiveReportNoise(armedActive: boolean | undefined): boolean {
-    const front = vscode.window.tabGroups.activeTabGroup.activeTab,
-      latestEffectMs = this.host.placementEffects.latestAtMs()
+    const front = vscode.window.tabGroups.activeTabGroup.activeTab
     return Boolean(
       armedActive === true &&
       this.host.app?.active === false &&
       front &&
       this.host.isCodebookPaneInput(front.input, 'codebook.scopedBrowser') &&
       this.host.isOwnPaneOrSourceTab(front) &&
-      latestEffectMs !== undefined &&
-      performance.now() - latestEffectMs <= OWN_EFFECT_NOISE_WINDOW_MS,
+      this.followsOwnEffect(),
     )
   }
 
