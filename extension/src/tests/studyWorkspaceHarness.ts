@@ -911,6 +911,10 @@ export async function workspaceHarness(
       changed: typeof groups
     }) => void
   >()
+  /** The groups a group event left active, most recent first, each once, as the objects of that moment; kept only in the model of {@link activatesRecentGroupAtActiveRemoval}, and {@link mostRecentlyActiveGroupBesides} follows them through Cursor's rebuilds. */
+  const recentlyActiveGroups: (typeof groups)[number][] = []
+  /** Whether the fake editor activates the main editor's most recently active other group before it removes the active group, as the editors' `doRemoveEmptyGroup` does (`this.getGroups(1)[1]`, then `doSetGroupActive`, before `removeView`; static read of `workbench.desktop.main.js`: VS Code 1.148.0 1388:112752, Cursor 3.33.7 16703:61195). Cursor 3.32.25 reported that activation and the text editor in front of that group 15 ms before the removal (Issue 398, the `cursor-replay-reload-*-cursor-3.32.25` takes). On in a trace replay, whose host order a window test asserts; elsewhere the first group that remains takes the activity, as before. */
+  const activatesRecentGroupAtActiveRemoval = Boolean(options.hostOrder)
   /**
    * Tells the group listeners of a group event; the event names the active group again, so a stale name ends, unless the event is the rebuild Cursor answers a document shown in the main editor with (see `replaceGroupObjects`).
    * @param event - The groups the event opened, closed and changed.
@@ -926,6 +930,15 @@ export async function workspaceHarness(
     keptStaleName?: (typeof groups)[number],
   ): void => {
     staleNamedGroup = keptStaleName
+    // The group the event leaves active becomes the most recently active one, the order the editor keeps of its groups.
+    if (
+      activatesRecentGroupAtActiveRemoval &&
+      recentlyActiveGroups[0] !== activeTabGroup
+    ) {
+      const earlierPlace = recentlyActiveGroups.indexOf(activeTabGroup)
+      if (earlierPlace > 0) recentlyActiveGroups.splice(earlierPlace, 1)
+      recentlyActiveGroups.unshift(activeTabGroup)
+    }
     for (const listener of groupChangeListeners) listener(event)
   }
   const textDocumentChangeListeners = new Set<
@@ -2738,6 +2751,28 @@ export async function workspaceHarness(
     return unlocked.viewColumn
   }
   /**
+   * Names the main editor's group that a group event named active most recently, besides the active group about to be removed; asked by {@link removeEmptiedGroup} in the model of {@link activatesRecentGroupAtActiveRemoval}. Cursor's chat part is another editor part, whose groups VS Code's removal never activates.
+   * @param removed - The active group the editor is about to remove.
+   * @returns The most recently active other group of the main editor, followed through the object rebuilds of Cursor's model; `undefined` when no other main group was named active.
+   * @example mostRecentlyActiveGroupBesides(emptied) // => the learner's source group, which the entry left for the leftover group it retires
+   */
+  function mostRecentlyActiveGroupBesides(
+    removed: (typeof groups)[number],
+  ): (typeof groups)[number] | undefined {
+    const liveGroups = [
+      ...new Set(
+        recentlyActiveGroups
+          .map(currentGroupOf)
+          .filter((group) => group !== undefined),
+      ),
+    ]
+    // The entries become the live objects, newest first, so replaced and removed groups do not pile up.
+    recentlyActiveGroups.splice(0, recentlyActiveGroups.length, ...liveGroups)
+    return liveGroups.find(
+      (group) => group !== removed && group !== separateEditorPart?.group,
+    )
+  }
+  /**
    * Removes an emptied native group for {@link closeTabs} and pane disposal, modelling the host's editor-part focus restoration.
    * @param emptied - The current group whose last tab closed.
    * @param preserveFocus - Whether the close suppresses native restoration after the grid contracts.
@@ -2752,6 +2787,20 @@ export async function workspaceHarness(
       .toSorted((left, right) => left.viewColumn - right.viewColumn)
     // The editor keeps its last group even when it is empty.
     if (main.length < 2 || !groups.includes(emptied)) return
+    // In the model of `activatesRecentGroupAtActiveRemoval`, the removal of the active group first activates the main editor's most recently active other group.
+    const nextActiveGroup =
+      activatesRecentGroupAtActiveRemoval && activeTabGroup === emptied
+        ? mostRecentlyActiveGroupBesides(emptied)
+        : undefined
+    if (nextActiveGroup) {
+      const editorBeforeActivation = focusedSourceEditor()
+      activeTabGroup = nextActiveGroup
+      changedGroups({ opened: [], closed: [], changed: [nextActiveGroup] })
+      // The editor reports the active text editor only when the group it activated shows another one: two empty groups report none.
+      const editorAfterActivation = focusedSourceEditor()
+      if (editorAfterActivation !== editorBeforeActivation)
+        activeTextEditorChanged(editorAfterActivation)
+    }
     // Cursor rebuilds its editor grid when a group closes, and the text editor that had the keyboard loses it to the page body. A page of the editor that is no text editor (its Settings) lies in the same grid and is modelled the same way; no trace shows that case yet.
     if (
       losesKeyboardWhenGroupCloses &&
