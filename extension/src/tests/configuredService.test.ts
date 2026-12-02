@@ -2522,7 +2522,7 @@ test('the inspection of a stop the debugger moved to the next line says which li
   const facts = JSON.parse(JSON.parse(inspection.text).content)
   assert.equal(
     facts.place,
-    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger bound the breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
+    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
   )
   assert.equal(JSON.stringify(facts.declaredSource), '{"line":1,"column":1}')
   assert.equal(JSON.stringify(facts.requestedSource), '{"line":1,"column":1}')
@@ -2545,7 +2545,7 @@ test('the run resource lists the observation of a moved stop with the sentence t
   assert.ok('text' in resource)
   assert.equal(
     JSON.parse(resource.text).observations[0].place,
-    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger bound the breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
+    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
   )
 })
 

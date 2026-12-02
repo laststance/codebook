@@ -3084,7 +3084,7 @@ test('a server stop whose binding is first known at its pause and lies past a li
   assert.ok('text' in inspection)
   assert.equal(
     JSON.parse(JSON.parse(inspection.text).content).place,
-    'src/mode.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger bound the breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner. Line 1 can pause at column 1; declare that column to stop there.',
+    'src/mode.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner. Line 1 can pause at column 1; declare that column to stop there.',
   )
   assert.equal(harness.run.view().failures.length, 0)
 })

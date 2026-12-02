@@ -56,7 +56,7 @@ test('a later stop the debugger moved to the next line is described with its own
   // Assert
   assert.equal(
     JSON.stringify(place),
-    '{"path":"src/mode.ts","configurationPath":"configuration.additionalStops[1].source","declaredLine":22,"declaredColumn":3,"boundLine":23,"boundColumn":5,"isMoved":true,"place":"src/mode.ts: this stop paused on line 23, column 5. You declared line 22 (configuration.additionalStops[1].source); the debugger bound the breakpoint on line 23. Name line 23 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner."}',
+    '{"path":"src/mode.ts","configurationPath":"configuration.additionalStops[1].source","declaredLine":22,"declaredColumn":3,"boundLine":23,"boundColumn":5,"isMoved":true,"place":"src/mode.ts: this stop paused on line 23, column 5. You declared line 22 (configuration.additionalStops[1].source); the debugger paused at its breakpoint on line 23. Name line 23 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner."}',
   )
   assert.equal(
     JSON.stringify(explanationPlace(place)),
@@ -158,11 +158,11 @@ test('a moved stop whose requested line can pause is told which column to declar
   // Assert
   assert.equal(
     requestedOnDeclaredLine.place,
-    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger bound the breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner. Line 1 can pause at column 3; declare that column to stop there.',
+    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner. Line 1 can pause at column 3; declare that column to stop there.',
   )
   assert.equal(
     requestedAfterDeclaredLine.place,
-    'src/theme.ts: this stop paused on line 3, column 1. You declared line 1 (configuration.source); Codebook requested the breakpoint on line 2 and the debugger bound it on line 3. Name line 3 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner. Line 2 can pause at column 5; declare line 2 at that column to stop there.',
+    'src/theme.ts: this stop paused on line 3, column 1. You declared line 1 (configuration.source); Codebook requested the breakpoint on line 2 and the debugger paused at it on line 3. Name line 3 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner. Line 2 can pause at column 5; declare line 2 at that column to stop there.',
   )
   assert.equal(
     JSON.stringify(requestedOnDeclaredLine.pausable),

@@ -719,7 +719,7 @@ test('the saved learning resource of a stop the debugger moved to the next line 
       .observations[0]
     assert.equal(
       observation.place,
-      'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger bound the breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
+      'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
     )
     assert.equal(
       JSON.stringify(observation.declaredSource),
@@ -809,7 +809,7 @@ test('the saved learning resource of a stop requested on another line than decla
   }
 })
 
-// Value: protects=a reader of a saved study learning that Codebook, not the debugger, put a stop on the line after the one declared (the line declares the binding the stop requires, or has no mapped position); fails_when=the saved place says the debugger bound the breakpoint on the next line, or names the declared line as the place of the pause; why_new=Cycle 0045 N14d-15 (DX-1 a): such a stop is requested after its own declaring line; seam=none
+// Value: protects=a reader of a saved study learning that Codebook, not the debugger, put a stop on the line after the one declared (the line declares the binding the stop requires, or has no mapped position); fails_when=the saved place says only that the debugger paused at its breakpoint on the next line, without Codebook's request, or names the declared line as the place of the pause; why_new=Cycle 0045 N14d-15 (DX-1 a): such a stop is requested after its own declaring line; seam=none
 test('the saved learning resource of a stop Codebook requested after its declared line says Codebook requested the breakpoint on the line it paused on', async () => {
   // Arrange: the stop declared at src/theme.ts 1:1 (`const nextTheme = "dark";`, value:nextTheme required) was requested on line 2, captured at 2:1, and the study is saved.
   const harness = await contextHarness(recordingDiskIo, 2),
@@ -854,7 +854,7 @@ test('the saved learning resource of a stop Codebook requested after its declare
       .observations[0]
     assert.equal(
       observation.place,
-      'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); Codebook requested the breakpoint on line 2 and the debugger bound it on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
+      'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); Codebook requested the breakpoint on line 2 and the debugger paused at it on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
     )
     assert.equal(
       JSON.stringify(observation.declaredSource),

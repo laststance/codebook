@@ -4,10 +4,12 @@ import { test } from 'node:test'
 import { z } from 'zod'
 
 import { SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION } from '../constants'
+import { readResource } from '../resources'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { PackageRelativePath } from '../utils/resolveNextPackage'
 
 import { nativeParticipantsHarness } from './utils/nativeParticipantsHarness'
+import { retainStoppedRun } from './utils/retainStoppedRun'
 
 type NativeParticipantsHarness = Awaited<
   ReturnType<typeof nativeParticipantsHarness>
@@ -2491,6 +2493,60 @@ test('a server stop whose breakpoint the debugger reports on a later line is rec
   assert.deepEqual(journaled(harness, 'breakpoint.frame-column-attributed'), [])
   assert.deepEqual([browser.source.line, browser.source.column], [1, 1])
   assert.equal(harness.run.view().snapshots.length, 2)
+})
+
+// Value: protects=an agent reading the inspection of a server stop recorded at the earlier line it paused on (declared on line 17, the adapter reported the binding on line 22, the pause stood on line 18) being told that the debugger paused at the stop's breakpoint on line 18, and never that it bound the breakpoint there; fails_when=the place sentence says "the debugger bound the breakpoint on line 18", a binding the debugger never returned (it reported line 22), so the learner reads a place the debugger did not give; no_claim=a real js-debug or V8 (the reported place, the pause and the hit ids are scripted as in the case above) and the wording of an agent's own interpretation
+test('the place sentence of a server stop recorded at the earlier line it pauses on says the debugger paused at its breakpoint there and names no binding on that line', async (context) => {
+  // Arrange: as the first case above (declared at 17:3, the adapter reports the breakpoint at 22:24, the runtime pauses at 18:5 and names the stop's own breakpoint), with the stopped run retained by a service that reads its resources.
+  const harness = await nativeParticipantsHarness(
+    context,
+    ['server'],
+    nestedCallsDeclaredAtReturn(),
+  )
+  harness.listPossibleBreakLocations('server', [])
+  await harness.run.prepare()
+  harness.pauseAt('server', 17, 4)
+  harness.bindAt('server', 22, 24)
+  harness.movePausedFrame(18, 5)
+  harness.reportHitBreakpoints([12])
+  harness.run.action('once', 'repository-click')
+  await pauseReady(harness, 'server')
+  await harness.run.stop()
+  const { service, record } = retainStoppedRun(
+    context,
+    harness.run,
+    harness.run.view().artifactDirectory,
+  )
+
+  // Act
+  const inspection = await readResource(
+    service,
+    service.state(record).observations[0]!.inspectionUri,
+  )
+
+  // Assert
+  assert.ok('text' in inspection)
+  const facts = JSON.parse(JSON.parse(inspection.text).content)
+  // The premise: the debugger reported the breakpoint on line 22, and the stop is recorded where it paused, on line 18.
+  assert.deepEqual(
+    journaled(harness, 'breakpoint.frame-place-attributed').map((entry) =>
+      frameAttributionSchema.parse(entry),
+    ),
+    [
+      {
+        frame: { line: 18, column: 5 },
+        bound: { line: 22, column: 24 },
+        hitBreakpointIds: [12],
+        ownedBreakpointId: 12,
+      },
+    ],
+  )
+  assert.deepEqual([facts.source.line, facts.source.column], [18, 5])
+  assert.equal(
+    facts.place,
+    'src/mode.ts: this stop paused on line 18, column 5. You declared line 17 (configuration.source); the debugger paused at its breakpoint on line 18. Name line 18 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
+  )
+  assert.doesNotMatch(facts.place, /bound the breakpoint on line 18/)
 })
 
 // Value: protects=the sequence of the failed VS Code step: a later server stop armed in a module that is already loaded, whose registration the adapter acknowledges at 22:24 under an empty break-location list (the journal's rule entry), whose pause at 18:5 is held because it is not on that bound line and adopted when the wait for the stop's own pause ends, is committed at 18:5 when the pause names the stop's own breakpoint; fails_when=the adopted pause is refused with "DAP frame differs from the bound configured source position (frame …:18:5, bound …:22:24)", as on 1a8dac77, or the stop is committed at 22:24; no_claim=a real js-debug or V8 (the acknowledged place, the empty list, the pause and the hit ids are scripted from that run's journal) and the 3 s wait itself (the harness ends it after one look)
