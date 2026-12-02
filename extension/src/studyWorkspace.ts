@@ -266,6 +266,7 @@ import {
 } from './utils/adaptExtensionReplay'
 import type { ServerReplayPresentation } from './utils/adaptServerReplay'
 import { adoptWikiGroupReturn } from './utils/adoptWikiGroupReturn'
+import { answerWhenSettled } from './utils/answerWhenSettled'
 import { awaitDocumentSettled } from './utils/awaitDocumentSettled'
 import { bookObservationHash } from './utils/bookObservationHash'
 import { canonicalFsPath } from './utils/canonicalFsPath'
@@ -357,6 +358,7 @@ import { nodeSourceSlotName } from './utils/nodeSourceSlotName'
 import { nodeSourceSlotPath } from './utils/nodeSourceSlotPath'
 import { nodeStopSourceMatches } from './utils/nodeStopSourceMatches'
 import { normalizeNativeSourceText } from './utils/normalizeNativeSourceText'
+import { OwnEffectAnswers } from './utils/ownEffectAnswers'
 import { paneKeyboardTimeoutMessage } from './utils/paneKeyboardTimeoutMessage'
 import { parseRecordedStudyGroups } from './utils/parseRecordedStudyGroups'
 import {
@@ -1085,6 +1087,13 @@ export class StudyWorkspace {
     vscode.WebviewPanel,
     boolean
   >()
+  /** The panes {@link bindApplicationPanel} and {@link bindContextPanel} bound that the editor has sent no view-state report of yet ({@link notePlacementViewState}): until then the extension host names a new pane active whatever group has the keyboard, so a placement guard reads such a pane from the tab model ({@link paneActivityForPlacement}, Issue 398 Task 15). */
+  private readonly panesAwaitingFirstReport = new WeakSet<vscode.WebviewPanel>()
+  /** The answers of Codebook's own reveals with the focus that each pane's next view-state report gives ({@link revealPane}, {@link notePlacementViewState}). */
+  private readonly paneFocusAnswers = new WeakMap<
+    vscode.WebviewPanel,
+    ((answeredAtMs: number) => void)[]
+  >()
   /** The documents this host itself showed with `showTextDocument`, newest last and bounded, so a guard can tell a text editor or tab that Codebook's own step put in front from the learner's pick ({@link isCodebookOwnFocus}, Cycle 0072 native C72-2). */
   private readonly documentsShownByCodebook: { atMs: number; uri: string }[] =
     []
@@ -1100,6 +1109,8 @@ export class StudyWorkspace {
   private readonly placementEffects = new PlacementEventLog(
     REFUSAL_REPORT_EFFECTS,
   )
+  /** The same effects from their issue until the editor answered them, for the placement guards' window of Codebook's own effects ({@link PresentationGuards}, Issue 398 Task 21). */
+  private readonly ownEffectAnswers = new OwnEffectAnswers()
   /**
    * The explicit Live intent {@link returnCurrentSelection} records for an open reader, so Open and cold reentry, also after a Close, prepare the chat layout before a runtime starts: the record that was current then, and whether it had stopped. A Close keeps it, and so does a Return that arranged nothing, since the selection either leaves follows the current run in Live; a run that starts after it and the stop of the current run end it ({@link isLiveCompositionRequested}, Cycle 0046 OCR1-8).
    */
@@ -4465,11 +4476,14 @@ export class StudyWorkspace {
     }
   }
 
-  /** Forwards to {@link PresentationGuards.adoptOwnPaneFocusReport}, where this member's body moved (Cycle 0094 task 13). */
+  /** Forwards to {@link PresentationGuards.adoptOwnPaneFocusReport}, where this member's body moved (Cycle 0094 task 13), with the panes' active states as a placement guard reads them now ({@link paneActivityForPlacement}). */
   private adoptOwnPaneFocusReport<
     Baseline extends {
       nativeGroup: vscode.TabGroup
       focusedGroup: unknown
+      appActive: boolean | undefined
+      contextActive: boolean | undefined
+      settledPanes?: SettledPaneActivities
       retainedFocus: { editor: string; group: unknown }
     },
   >(accepts: boolean, active: vscode.TabGroup, baseline: Baseline): Baseline {
@@ -4477,6 +4491,16 @@ export class StudyWorkspace {
       accepts,
       active,
       baseline,
+      {
+        appActive: this.paneActivityForPlacement(
+          this.app,
+          'codebook.scopedBrowser',
+        ),
+        contextActive: this.paneActivityForPlacement(
+          this.contextPanel,
+          'codebook.studyContext',
+        ),
+      },
     )
   }
 
@@ -4525,14 +4549,22 @@ export class StudyWorkspace {
       backgroundSourceColumn === registeringApp.viewColumn &&
       backgroundSourceColumn !== nativeGroup.viewColumn,
     )
+    // A new pane the editor has not reported yet is read from the tab model (Issue 398 Task 15).
+    const appActivity = (): boolean | undefined =>
+        this.paneActivityForPlacement(this.app, 'codebook.scopedBrowser'),
+      contextActivity = (): boolean | undefined =>
+        this.paneActivityForPlacement(
+          this.contextPanel,
+          'codebook.studyContext',
+        )
     // Only owned active webviews make the last-text receipt irrelevant; elsewhere its changes still protect learner focus.
     const focusedSource = () =>
-      this.app?.active || this.contextPanel?.active
+      appActivity() || contextActivity()
         ? undefined
         : vscode.window.activeTextEditor?.document.uri.toString()
     const source = focusedSource()
-    let appActive = this.app?.active,
-      contextActive = this.contextPanel?.active
+    let appActive = appActivity(),
+      contextActive = contextActivity()
     // What the panes report once the editor told them of the own pane whose group's change was taken for no change; none was yet.
     let settledPanes: SettledPaneActivities | undefined
     // The focused group this receipt compares; only a receipt that accepts it follows the editor's own return to the Wiki's group (finding 606).
@@ -4628,9 +4660,9 @@ export class StudyWorkspace {
               this.webviewCloseRevisions.get(focusedWebview),
           source: isSameSource(),
           appActive:
-            appActive === this.app?.active ||
+            appActive === appActivity() ||
             this.isApplicationInactiveReportNoise(appActive),
-          contextActive: contextActive === this.contextPanel?.active,
+          contextActive: contextActive === contextActivity(),
         },
         retainFocus,
       )
@@ -18309,6 +18341,7 @@ export class StudyWorkspace {
     let visible = panel.visible
     // A new pane starts from the state it has now: only a later change of it counts as its report.
     this.paneReportedActivity.set(panel, panel.active)
+    this.panesAwaitingFirstReport.add(panel)
     panel.onDidChangeViewState(() => {
       this.notePlacementViewState('Application', panel)
       if (this.app !== panel) return
@@ -18666,6 +18699,7 @@ export class StudyWorkspace {
     })
     // A new pane starts from the state it has now: only a later change of it counts as its report.
     this.paneReportedActivity.set(panel, panel.active)
+    this.panesAwaitingFirstReport.add(panel)
     panel.onDidChangeViewState(() => {
       this.notePlacementViewState('Study', panel)
       if (this.contextPanel !== panel) return
@@ -22002,6 +22036,7 @@ export class StudyWorkspace {
   /**
    * Notes one view-state report of an owned pane for the refusal report (whether it is active and visible and the column the editor gives it), and counts it for the placement guards when it is the current pane's report of a changed active state ({@link paneViewStateReports}); called by the view-state listeners of {@link bindApplicationPanel} and {@link bindContextPanel}.
    * A retired pane's report, and one that changed only the pane's visibility or column, tell a guard nothing about the report it waits for, so they would switch it to the state it expects before the pane was told ({@link retainedPaneActivity}).
+   * Any report also ends the pane's wait for its first report ({@link panesAwaitingFirstReport}) and answers Codebook's own reveals of the pane with the focus ({@link paneFocusAnswers}).
    * @param name - Which pane reported.
    * @param panel - The pane.
    * @example this.notePlacementViewState('Application', panel) // records 'Application view state active=true visible=true column=1', and counts it when the Application reported itself inactive before
@@ -22010,6 +22045,8 @@ export class StudyWorkspace {
     name: 'Application' | 'Study',
     panel: vscode.WebviewPanel,
   ): void {
+    this.panesAwaitingFirstReport.delete(panel)
+    this.answerPaneFocus(panel)
     // A pane the editor disposed meanwhile throws from its getters; a note never fails the listener.
     try {
       const isActive = panel.active
@@ -22036,15 +22073,60 @@ export class StudyWorkspace {
 
   /**
    * Notes one native effect Codebook itself issues (a reveal, a disposal, an editor command, a shown document), so a refusal's report lists what this host did while its guard waited and a native take can tell an editor report that answers it from a learner's change; called by {@link executeEditorCommand}, {@link showTextDocumentNoted}, {@link revealPane} and {@link disposePane}.
+   * The effect counts for the placement guards' window of Codebook's own effects until the caller gives the editor's answer ({@link ownEffectAnswers}, Issue 398 Task 21).
    * @param what - The effect in words, with its column and `preserveFocus` where it has them.
-   * @example this.noteNativeEffect('reveal Application column 1 preserveFocus true')
+   * @returns The effect's answer, which the caller calls with the time the editor answered it.
+   * @example const answer = this.noteNativeEffect('reveal Application column 1 preserveFocus true')
    */
-  private noteNativeEffect(what: string): void {
-    this.placementEffects.record(performance.now(), what)
+  private noteNativeEffect(what: string): (answeredAtMs: number) => void {
+    const issuedAtMs = performance.now()
+    this.placementEffects.record(issuedAtMs, what)
+    return this.ownEffectAnswers.issue(issuedAtMs)
   }
 
   /**
-   * Runs an editor command and notes it as one of Codebook's own effects; every command this class sends goes through here, instead of `vscode.commands.executeCommand`. The layout read and `setContext` are run the same way but are not noted as effects, because they change nothing ({@link UNNOTED_EDITOR_COMMANDS}).
+   * Gives the answer of every reveal of a pane with the focus that waits for the pane's report; called by {@link notePlacementViewState} at each report of an owned pane.
+   * @param panel - The pane that reported.
+   * @example this.answerPaneFocus(panel) // answers the reveal of the Study pane with the focus issued before
+   */
+  private answerPaneFocus(panel: vscode.WebviewPanel): void {
+    const answers = this.paneFocusAnswers.get(panel)
+    if (!answers) return
+    this.paneFocusAnswers.delete(panel)
+    const answeredAtMs = performance.now()
+    for (const answer of answers) answer(answeredAtMs)
+  }
+
+  /**
+   * Reads whether an owned pane is the editor's active one for a placement guard ({@link retainPresentationPlacement}): the pane's own flag, except while the editor has sent no report of a new pane ({@link panesAwaitingFirstReport}) and the tab model already holds its tab. Until that report the extension host names the new pane active whatever group has the keyboard, so the tab model answers then: the pane is active when its tab is the one the active group shows (Issue 398 Task 15: VS Code 1.148.0 and Cursor 3.32.24 reported the Application an entry had just created inactive 1–8 ms after the grid read's guard armed, which then refused).
+   * @param panel - The pane, or `undefined` while there is none.
+   * @param kind - The pane's view type, which its tab in the tab model carries.
+   * @returns `undefined` without a pane; the tab model's answer while a new pane's tab stands in a group before the editor's first report of it; the pane's flag otherwise.
+   * @example this.paneActivityForPlacement(this.app, 'codebook.scopedBrowser') // => false for a new Application in column 1 while the source in column 2 has the keyboard, before the editor's first report
+   */
+  private paneActivityForPlacement(
+    panel: vscode.WebviewPanel | undefined,
+    kind: (typeof STUDY_PANE_KINDS)[number],
+  ): boolean | undefined {
+    // A pane the editor reported, or one it has not named active, reads as it reports itself.
+    if (!panel?.active || !this.panesAwaitingFirstReport.has(panel))
+      return panel?.active
+    const isPaneTab = (tab: vscode.Tab | undefined): boolean =>
+      Boolean(
+        tab &&
+        this.isCodebookPaneInput(tab.input, kind) &&
+        this.isOwnPaneOrSourceTab(tab),
+      )
+    // A pane whose tab the editor has not registered yet has no front tab to read; it keeps its flag.
+    if (
+      !vscode.window.tabGroups.all.some((group) => group.tabs.some(isPaneTab))
+    )
+      return true
+    return isPaneTab(vscode.window.tabGroups.activeTabGroup.activeTab)
+  }
+
+  /**
+   * Runs an editor command and notes it as one of Codebook's own effects, answered when the command settles; every command this class sends goes through here, instead of `vscode.commands.executeCommand`. The layout read and `setContext` are run the same way but are not noted as effects, because they change nothing ({@link UNNOTED_EDITOR_COMMANDS}).
    * @param command - The command id.
    * @param rest - Its arguments.
    * @returns What the editor's command returns.
@@ -22054,9 +22136,12 @@ export class StudyWorkspace {
     command: string,
     ...rest: unknown[]
   ): Thenable<Result> {
-    if (!UNNOTED_EDITOR_COMMANDS.has(command))
-      this.noteNativeEffect(`command ${command}`)
-    return vscode.commands.executeCommand<Result>(command, ...rest)
+    if (UNNOTED_EDITOR_COMMANDS.has(command))
+      return vscode.commands.executeCommand<Result>(command, ...rest)
+    const answer = this.noteNativeEffect(`command ${command}`)
+    const result = vscode.commands.executeCommand<Result>(command, ...rest)
+    answerWhenSettled(result, answer)
+    return result
   }
 
   /**
@@ -22070,7 +22155,7 @@ export class StudyWorkspace {
     target: vscode.TextDocument | vscode.Uri,
     options?: vscode.TextDocumentShowOptions,
   ): Thenable<vscode.TextEditor> {
-    this.noteNativeEffect(
+    const answer = this.noteNativeEffect(
       `showTextDocument column ${options?.viewColumn ?? 'active'} preserveFocus ${options?.preserveFocus ?? false}`,
     )
     this.documentsShownByCodebook.push({
@@ -22080,14 +22165,16 @@ export class StudyWorkspace {
     if (this.documentsShownByCodebook.length > SHOWN_DOCUMENTS_KEPT)
       this.documentsShownByCodebook.shift()
     // The editor's API takes a document or its uri in one call; its typings declare them as two overloads, which a union does not match.
-    return vscode.window.showTextDocument(
+    const shown = vscode.window.showTextDocument(
       target as vscode.TextDocument,
       options,
     )
+    answerWhenSettled(shown, answer)
+    return shown
   }
 
   /**
-   * Reveals an owned pane and notes it as one of Codebook's own effects, with its column and `preserveFocus`.
+   * Reveals an owned pane and notes it as one of Codebook's own effects, with its column and `preserveFocus`. A reveal that gives the focus to a pane reading inactive is answered by the pane's next view-state report ({@link answerPaneFocus}), which a busy editor may send late; any other reveal is answered at once, since the editor may send no report of it (a pane that has the focus already reports no change).
    * @param panel - The pane; `undefined` reveals nothing, as the optional call it replaces did.
    * @param column - The column to reveal it in; `undefined` keeps the pane's own.
    * @param preserveFocus - Whether the reveal leaves the keyboard where it is.
@@ -22099,20 +22186,29 @@ export class StudyWorkspace {
     preserveFocus: boolean,
   ): void {
     if (!panel) return
-    this.noteNativeEffect(
+    const answer = this.noteNativeEffect(
       `reveal ${describePaneIdentity(panel)} to column ${column ?? 'own'} preserveFocus ${preserveFocus}`,
     )
+    // Only a reveal that makes an inactive pane active is sure to be reported; it is registered first, since a report can come within the reveal.
+    if (preserveFocus || panel.active) answer(performance.now())
+    else
+      this.paneFocusAnswers.set(panel, [
+        ...(this.paneFocusAnswers.get(panel) ?? []),
+        answer,
+      ])
     panel.reveal(column, preserveFocus)
   }
 
   /**
-   * Disposes an owned pane and notes it as one of Codebook's own effects, with the pane's type and column ({@link describePaneIdentity}).
+   * Disposes an owned pane and notes it as one of Codebook's own effects, answered at once, with the pane's type and column ({@link describePaneIdentity}).
    * @param panel - The pane; `undefined` disposes nothing.
    * @example this.disposePane(this.contextPanel)
    */
   private disposePane(panel: vscode.WebviewPanel | undefined): void {
     if (!panel) return
-    this.noteNativeEffect(`dispose ${describePaneIdentity(panel)}`)
+    this.noteNativeEffect(`dispose ${describePaneIdentity(panel)}`)(
+      performance.now(),
+    )
     panel.dispose()
   }
 

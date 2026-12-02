@@ -1410,6 +1410,8 @@ export async function workspaceHarness(
   let removesEmptiedGroupsLater = false
   /** The active states the panes go on reporting by their view type while the editor has not told them the newly active group; see `activatePaneGroupBeforePanes`. */
   const heldPaneActivity = new Map<string, boolean>()
+  /** The view type of the next pane whose first view-state report the fake editor holds back; see `holdNewPaneFirstReport`. */
+  let newPaneFirstReportHeld: string | undefined
   /** The pane whose `active` flag the fake editor has not cleared yet although another group took the focus; see `holdPaneDeactivation`. */
   let heldActivePane: string | undefined
   /** Whether a pane revealed with the keyboard takes it a moment after `reveal()` returned, and whether that late take is being applied now; see `focusRevealedPanesLater`. */
@@ -3252,6 +3254,12 @@ export async function workspaceHarness(
       !groups[0]?.tabs.length &&
       Boolean(groups[0]?.locked)
     let registered = delayedPanelKind !== kind && !opensBesideLockedOnlyGroup
+    // The extension host names a new pane active until the editor's first report of it (Issue 398 Task 15); see `holdNewPaneFirstReport`.
+    let firstReportHeld = newPaneFirstReportHeld === kind
+    if (firstReportHeld) {
+      newPaneFirstReportHeld = undefined
+      heldPaneActivity.set(kind, true)
+    }
     const disposed: (() => void)[] = [],
       viewChanged: (() => void)[] = []
     // Native webviews create only one missing group, even when a later column was requested.
@@ -3827,13 +3835,27 @@ export async function workspaceHarness(
       notifyViewState(): void {
         for (const listener of viewChanged) listener()
       },
+      /**
+       * Sends the first view-state report the fake editor held back since the pane's creation, with the pane's real state; see `holdNewPaneFirstReport`.
+       * @example pane.reportFirstViewState() // the Application reports itself inactive
+       */
+      reportFirstViewState(): void {
+        if (!firstReportHeld) return
+        firstReportHeld = false
+        heldPaneActivity.delete(kind)
+        value.notifyViewState()
+      },
       viewListenerCount: () => viewChanged.length,
       disposeListenerCount: () => disposed.length,
       onDidChangeViewState(callback: () => void) {
-        viewChanged.push(callback)
+        // The editor reports nothing of a pane whose first report it still holds: a reveal that changes nothing it knows sends no report.
+        const listener = (): void => {
+          if (!firstReportHeld) callback()
+        }
+        viewChanged.push(listener)
         return {
           dispose(): void {
-            const index = viewChanged.indexOf(callback)
+            const index = viewChanged.indexOf(listener)
             if (index >= 0) viewChanged.splice(index, 1)
           },
         }
@@ -6568,6 +6590,24 @@ export async function workspaceHarness(
       return (): void => {
         heldPaneActivity.clear()
         for (const panel of panels) panel.notifyViewState()
+      }
+    },
+    /**
+     * Makes the editor answer the next pane of a kind late, as VS Code 1.148.0 and Cursor 3.32.24 answered the Application that the first presentation after a reload created (Issue 398 Task 15): the pane's tab stands in its group at once, the extension host names the pane active from its creation whatever group has the keyboard, and the editor sends no view-state report of it until the test lets it, with the pane's real state then (the native report came 1–8 ms after a placement guard armed).
+     * @param kind - The view type of the pane the reader creates next.
+     * @returns `report`, which sends that pane's first view-state report; it does nothing before the pane exists.
+     * @example
+     * const creation = harness.holdNewPaneFirstReport('codebook.scopedBrowser')
+     * // … the reader creates the Application …
+     * creation.report() // the Application reports itself inactive
+     */
+    holdNewPaneFirstReport(kind: string): { report(): void } {
+      newPaneFirstReportHeld = kind
+      return {
+        report(): void {
+          for (const pane of panels)
+            if (pane.kind === kind) pane.reportFirstViewState()
+        },
       }
     },
     /**
