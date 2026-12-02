@@ -823,6 +823,45 @@ test('an entry page that does not load after the continue ends ENTRY_LOAD_TIMEOU
   assert.match(error.recovery, /ask the learner before another start/)
 })
 
+// Value: protects=Cycle 0158 Task 25 in a Pages run: once the entry page loaded after its getServerSideProps stop was continued, a before condition that never holds ends the run with the before conditions' timeout, which names the condition and its reason, as a Pages run without stops ends; fails_when=the bound armed after the load, which lasts as long as the before wait and starts first, ends the run with NEXT_SETUP_DEADLINE(browser-opened), whose one-retry recovery fails the same way; seam=holdBeforeConditionsWait keeps the wait reading until the run is cancelled, as the real 20 s wait does; no_claim=a real Pages page, its router check after the before conditions, or the real wait's own timing
+test('a before condition that never holds after a Pages entry page loaded fails the run naming that condition, not NEXT_SETUP_DEADLINE', async (context) => {
+  // Arrange
+  const harness = await pagesServerRun(context)
+  const prepared = harness.run.prepare().catch((error: unknown) => error)
+  await armedEntry(harness)
+  harness.server!.hit(
+    hitOnLine(PAGES_SERVER_RETURN_LINE, {
+      fixture: 'get-server-side-props-before-await',
+    }),
+  )
+  const pause = await publishedPause(harness)
+  // The before condition matches two elements, so the wait after the load reads it until a bound ends it.
+  harness.failBeforeWith({ conditionIndex: 0, reason: 'selector-not-unique' })
+  harness.holdBeforeConditionsWait()
+  harness.setDocumentReadyState('complete')
+  const readsBeforeContinue = harness.evaluatedExpressions.length
+  await harness.run.continue('server', pause.pause)
+  await waitUntil(
+    () =>
+      harness.evaluatedExpressions
+        .slice(readsBeforeContinue)
+        .some((expression) => expression.includes('inspectDom')),
+    'the preparation read the before conditions after the load',
+  )
+  // Act: the bound of the rest of the preparation ends while the before wait still reads
+  harness.advance(ACTIVE_TIMEOUT_MS)
+  await waitUntil(
+    () => harness.run.view().failures.length > 0,
+    'the run failed at the bound',
+  )
+  await prepared
+  // Assert
+  assert.equal(
+    harness.run.view().failures[0],
+    'Timed out waiting for configured before conditions: condition 1 (visible) selector-not-unique.',
+  )
+})
+
 // Value: protects=AC 13 getStaticProps after an operation (E0 observed that next dev runs getStaticProps again on a same-route navigation): the stop pauses with operationIndex 1 and names getStaticProps; fails_when=the stop ends not reached, or the pause is labelled entry-load; no_claim=E0's real Next behaviour, which Issue 188 records
 test('a getStaticProps stop after a next/link click pauses with operationIndex 1', async (context) => {
   // Arrange
