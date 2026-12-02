@@ -1462,7 +1462,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     endsAtMs: number
     reason: string | (() => string)
   }
-  /** The URL the main frame last committed, for the unreadable-route rule. */
+  /** The URL the main frame is on: the last document it committed, moved by a client-side navigation in a run with a server stop or a sign-in path. Read by the unreadable-route rule and by {@link entryLoadedDeadlineText}. */
   private mainFrameUrl?: string
   /** The entry route's URL pattern, read once ({@link entryRoutePattern}). */
   private entryPattern?: string
@@ -5417,10 +5417,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Words the expiry of the bound the entry load arms for the rest of the preparation, read when it expires: the before condition that has not held while the before wait runs, else the setup deadline's text.
-   * Why it exists: that bound and the before wait ({@link waitForDom}) both last {@link ACTIVE_TIMEOUT_MS} and the bound starts first, so it always ends a before wait whose conditions never hold; its text alone read `Repository setup deadline exceeded`, whose recovery, a retry, fails the same way (Cycle 0158 Task 25, a `form` selector that matched two forms).
+   * Words the expiry of the bound the entry load arms for the rest of the preparation, read when it expires: the redirect of a Pages page that left its entry path, else the before condition that has not held while the before wait runs, else the setup deadline's text.
+   * Why it exists: that bound and the before wait ({@link waitForDom}) both last {@link ACTIVE_TIMEOUT_MS} and the bound starts first, so it always ends a before wait whose conditions never hold; its text alone read `Repository setup deadline exceeded`, whose recovery, a retry, fails the same way (Cycle 0158 Task 25, a `form` selector that matched two forms). The before wait's own end refuses a Pages page that left its entry path before it names a condition, and the bound skips that end, so the bound judges the path itself, from the URL the main frame is on.
    * Called by {@link loadEntryWithRenderStops} as the reason of that bound.
    * @returns
+   * - A Pages run whose main frame is on another path than the entry path: the `NEXT_ENTRY_REDIRECTED` text ({@link entryRedirectFailureText})
    * - While a before condition has not held: the before conditions' timeout text ({@link conditionTimeoutText})
    * - Otherwise: the setup deadline's text ({@link setupDeadlineText})
    * @example
@@ -5429,6 +5430,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * ```
    */
   private entryLoadedDeadlineText(): string {
+    // Only a Pages run: the end of its before wait checks the path before it names a condition ({@link waitForDom}); an App Router run's does not.
+    const redirected =
+      this.pagesRun && this.mainFrameUrl !== undefined
+        ? this.entryRedirectFailureText(this.mainFrameUrl)
+        : undefined
+    if (redirected !== undefined) return redirected
     const failure = this.lastBeforeFailure
     return failure
       ? this.conditionTimeoutText('before', failure)
@@ -7875,28 +7882,42 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Fails the run with `NEXT_ENTRY_REDIRECTED` when the main frame committed a document of another path than the entry path while the entry load is under way, so a `redirect()` of the entry render ends as the redirect it is, whatever stop a shared layout of the target holds.
-   * In a Pages run the text carries the `pages` variant, so the error keeps `details.router` `pages` and `details.sideEffects` `unknown`: the readiness request, and possibly the entry request, already ran the page's data function.
    * Called by {@link onPageNavigated} for a run in the entry-load phase, after the sign-in landing was judged.
    * @param url - The URL the main frame committed.
    * @returns `true` when the run failed now.
    * @example if (this.refuseEntryLoadRedirect('http://localhost:3000/dashboard/other')) return
    */
   private refuseEntryLoadRedirect(url: string): boolean {
+    const text = this.entryRedirectFailureText(url)
+    if (text === undefined) return false
+    this.fail(text)
+    return true
+  }
+
+  /**
+   * Words the `NEXT_ENTRY_REDIRECTED` failure of a main frame that is on another path than the entry path, so every end of a run that finds the page redirected says the same.
+   * In a Pages run the text carries the `pages` variant, so the error keeps `details.router` `pages` and `details.sideEffects` `unknown`: the readiness request, and possibly the entry request, already ran the page's data function; an App Router run keeps its plain text.
+   * Called by {@link refuseEntryLoadRedirect} for the document the main frame committed during the entry load, and by {@link entryLoadedDeadlineText} for the URL the main frame is on when the bound after the entry load ends a Pages run.
+   * @param url - The URL the main frame is on.
+   * @returns The failure text; `undefined` when the URL is on the entry path (a query does not decide) or names no page.
+   * @example
+   * ```ts
+   * this.entryRedirectFailureText(mainFrameUrl) // => 'NEXT_ENTRY_REDIRECTED(pages): The page left the entry path / for /login once the page loaded (a redirect in the page), so Codebook sent no input or click; the browser Codebook opened is closed with the run.' for a Pages run whose entry path is / and whose main frame is on /login
+   * ```
+   */
+  private entryRedirectFailureText(url: string): string | undefined {
     const entryPath = this.definition.configuration.entryPath ?? '/'
     const left = pathnameLeftFromEntry(url, entryPath)
-    if (left === undefined) return false
+    if (left === undefined) return undefined
     const message = nextEntryLeftMessage(entryPath, left, 'after-load')
     // A Pages redirect keeps the Pages fields through the failure text; an App Router run keeps its plain text.
-    this.fail(
-      this.pagesRun
-        ? formatRefusalFailure(
-            'NEXT_ENTRY_REDIRECTED',
-            message,
-            NEXT_PAGES_FAILURE_VARIANT,
-          )
-        : formatRefusalFailure('NEXT_ENTRY_REDIRECTED', message),
-    )
-    return true
+    return this.pagesRun
+      ? formatRefusalFailure(
+          'NEXT_ENTRY_REDIRECTED',
+          message,
+          NEXT_PAGES_FAILURE_VARIANT,
+        )
+      : formatRefusalFailure('NEXT_ENTRY_REDIRECTED', message)
   }
 
   /**
@@ -12117,7 +12138,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       events.push('Page.frameNavigated')
     }
     // A client-side navigation to a sign-in path commits no new document, so it is watched on its own event.
-    // The same event keeps the main frame's URL current for the route rule of a render hit (D18), also without a sign-in path.
+    // The same event keeps the main frame's URL current for the route rule of a render hit (D18) and for the redirect text of the bound after the entry load ({@link entryLoadedDeadlineText}), also without a sign-in path.
     if (
       name === 'browser' &&
       (this.operationsConfiguration?.signInPaths ||

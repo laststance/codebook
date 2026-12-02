@@ -260,6 +260,40 @@ test('a before condition that never holds after the entry page loaded fails the 
   )
 })
 
+// Value: protects=Cycle 0158 Task 25 outside voice finding 6, the App Router side: once the entry page loaded after its entry-render stop, an App page whose main frame moved to another path on the client while its before condition never holds still ends with the before conditions' timeout, because the end of an App run's before wait checks no path; fails_when=the bound after the load words a redirect for every run, so an App run ends with a plain NEXT_ENTRY_REDIRECTED that its own before wait never gives; seam=landOn within the document moves the main frame's URL, holdBeforeConditionsWait keeps the wait reading until the run is cancelled; no_claim=a real App Router navigation, or the sign-in refusal of a declared sign-in path
+test('a before condition that never holds after the entry page loaded and the page moved to another path still fails the App run naming that condition', async (context) => {
+  // Arrange
+  const harness = await entryRenderHarness(context)
+  const prepared = harness.run.prepare().catch((error: unknown) => error)
+  const pause = await heldEntryPause(harness)
+  harness.failBeforeWith({ conditionIndex: 0, reason: 'not-visible' })
+  harness.holdBeforeConditionsWait()
+  harness.setDocumentReadyState('complete')
+  const readsBeforeContinue = harness.evaluatedExpressions.length
+  await harness.run.continue('server', pause.pause)
+  await waitUntil(
+    () =>
+      harness.evaluatedExpressions
+        .slice(readsBeforeContinue)
+        .some((expression) => expression.includes('inspectDom')),
+    'the preparation read the before conditions after the load',
+  )
+  // The page's own code moves to another path after the load, without a new document.
+  harness.landOn('/login', 'within-document')
+  // Act: the bound of the rest of the preparation ends while the before wait still reads
+  harness.advance(ACTIVE_TIMEOUT_MS)
+  await waitUntil(
+    () => harness.run.view().failures.length > 0,
+    'the run failed at the bound',
+  )
+  await prepared
+  // Assert
+  assert.equal(
+    harness.run.view().failures[0],
+    'Timed out waiting for configured before conditions: condition 1 (visible) not-visible.',
+  )
+})
+
 // Value: protects=P2 of the Codex review: a completed run of no operation, stopped, gets a terminalReference that a chat's learning summary may cite, and the saved study with that summary reopens; fails_when=the entry-load operation (no input acknowledged) leaves terminalReference undefined, explain refuses the reference, or the saved study fails its learning-summary validation; no_claim=a real Next dev server (a stand-in server hits the armed stop)
 test('a completed run with no operation gives a terminal reference that a learning summary cites and the saved study reopens with it', async (context) => {
   // Arrange
