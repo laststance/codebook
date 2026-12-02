@@ -55,6 +55,7 @@ import {
   STOP_OWN_FOCUS_BOUND_MS,
   PAUSED_SOURCE_MOVE_ATTEMPTS,
   PRESENTATION_FOCUS_COMMAND_PROBE_MS,
+  OWN_EFFECT_ANSWER_WAIT_MS,
   APPLICATION_REGISTRATION_POLL_MS,
   APPLICATION_TAB_KEEP_PROBE_MS,
   PLACEMENT_REFUSED_RECOVERY,
@@ -1092,10 +1093,13 @@ export class StudyWorkspace {
   >()
   /** The panes {@link bindApplicationPanel} and {@link bindContextPanel} bound that the editor has sent no view-state report of yet ({@link notePlacementViewState}): until then the extension host names a new pane active whatever group has the keyboard, so a placement guard reads such a pane from the tab model ({@link paneActivityForPlacement}, Issue 398 Task 15). */
   private readonly panesAwaitingFirstReport = new WeakSet<vscode.WebviewPanel>()
-  /** The answers of Codebook's own reveals with the focus that each pane's next view-state report gives ({@link revealPane}, {@link notePlacementViewState}). */
+  /**
+   * The answers of Codebook's own reveals with the focus that wait for their pane to report itself active, each with the time Codebook issued the reveal ({@link revealPane}). The pane's report of itself as active answers them ({@link notePlacementViewState}), and so does its disposal, since it reports nothing more then ({@link answerPaneFocus}); a report of it as inactive, which a reveal that brings it to the front sends first, leaves them waiting.
+   * {@link revealPane} drops the entries whose answer wait ({@link OWN_EFFECT_ANSWER_WAIT_MS}) is over, which answer nothing any more ({@link OwnEffectAnswers.issue}), so reveals the editor never answers do not pile up for the pane's lifetime.
+   */
   private readonly paneFocusAnswers = new WeakMap<
     vscode.WebviewPanel,
-    ((answeredAtMs: number) => void)[]
+    { issuedAtMs: number; answer: (answeredAtMs: number) => void }[]
   >()
   /** The documents this host itself showed with `showTextDocument`, newest last and bounded, so a guard can tell a text editor or tab that Codebook's own step put in front from the learner's pick ({@link isCodebookOwnFocus}, Cycle 0072 native C72-2). */
   private readonly documentsShownByCodebook: { atMs: number; uri: string }[] =
@@ -18329,6 +18333,8 @@ export class StudyWorkspace {
       this.receiveApplicationMessage(panel, message),
     )
     panel.onDidDispose(() => {
+      // A closed pane reports nothing more, so the reveals that waited for its report are answered now.
+      this.answerPaneFocus(panel)
       if (this.app !== panel) return
       this.presentationTransition?.cancellation.abort(
         new StudyError(
@@ -18741,6 +18747,8 @@ export class StudyWorkspace {
     this.lastPublished = undefined
     this.lastRendered = undefined
     panel.onDidDispose(() => {
+      // A closed pane reports nothing more, so the reveals that waited for its report are answered now.
+      this.answerPaneFocus(panel)
       if (this.contextPanel !== panel) return
       this.presentationTransition?.cancellation.abort(
         new Error('The current explanation pane was closed.'),
@@ -22087,20 +22095,21 @@ export class StudyWorkspace {
   /**
    * Notes one view-state report of an owned pane for the refusal report (whether it is active and visible and the column the editor gives it), and counts it for the placement guards when it is the current pane's report of a changed active state ({@link paneViewStateReports}); called by the view-state listeners of {@link bindApplicationPanel} and {@link bindContextPanel}.
    * A retired pane's report, and one that changed only the pane's visibility or column, tell a guard nothing about the report it waits for, so they would switch it to the state it expects before the pane was told ({@link retainedPaneActivity}).
-   * Any report also ends the pane's wait for its first report ({@link panesAwaitingFirstReport}) and answers Codebook's own reveals of the pane with the focus ({@link paneFocusAnswers}).
+   * Any report also ends the pane's wait for its first report ({@link panesAwaitingFirstReport}). Only a report of the pane as active, or one that reaches a pane the editor disposed, answers Codebook's own reveals of the pane with the focus ({@link paneFocusAnswers}): a reveal that brings the pane to the front can first report it as visible and inactive, and the report that gives it the keyboard may follow later, so a report of it as inactive leaves those reveals waiting, up to the answer wait ({@link OWN_EFFECT_ANSWER_WAIT_MS}).
    * @param name - Which pane reported.
    * @param panel - The pane.
-   * @example this.notePlacementViewState('Application', panel) // records 'Application view state active=true visible=true column=1', and counts it when the Application reported itself inactive before
+   * @example this.notePlacementViewState('Application', panel) // records 'Application view state active=true visible=true column=1', answers the reveals of the Application with the focus, and counts the report when the Application reported itself inactive before
    */
   private notePlacementViewState(
     name: 'Application' | 'Study',
     panel: vscode.WebviewPanel,
   ): void {
     this.panesAwaitingFirstReport.delete(panel)
-    this.answerPaneFocus(panel)
     // A pane the editor disposed meanwhile throws from its getters; a note never fails the listener.
     try {
       const isActive = panel.active
+      // A report of the pane as inactive leaves the reveals that give it the keyboard waiting for the report that follows.
+      if (isActive) this.answerPaneFocus(panel)
       this.placementEvents.record(
         performance.now(),
         `${name} view state active=${isActive} visible=${panel.visible} column=${panel.viewColumn ?? 'none'}`,
@@ -22115,6 +22124,8 @@ export class StudyWorkspace {
       this.paneReportedActivity.set(panel, isActive)
       this.paneViewStateReports[name]++
     } catch {
+      // A disposed pane reports nothing more, so the reveals that waited for it are answered at once.
+      this.answerPaneFocus(panel)
       this.placementEvents.record(
         performance.now(),
         `${name} view state of a disposed pane`,
@@ -22136,16 +22147,16 @@ export class StudyWorkspace {
   }
 
   /**
-   * Gives the answer of every reveal of a pane with the focus that waits for the pane's report; called by {@link notePlacementViewState} at each report of an owned pane.
-   * @param panel - The pane that reported.
+   * Gives the answer of every reveal of a pane with the focus that waits for the pane to report itself active; called by {@link notePlacementViewState} at a report of the pane as active and at one of a pane it can no longer read, and by the dispose listeners of {@link bindApplicationPanel} and {@link bindContextPanel}, since a disposed pane reports nothing more.
+   * @param panel - The pane that reported itself active, or that the editor disposed.
    * @example this.answerPaneFocus(panel) // answers the reveal of the Study pane with the focus issued before
    */
   private answerPaneFocus(panel: vscode.WebviewPanel): void {
-    const answers = this.paneFocusAnswers.get(panel)
-    if (!answers) return
+    const waiting = this.paneFocusAnswers.get(panel)
+    if (!waiting) return
     this.paneFocusAnswers.delete(panel)
     const answeredAtMs = performance.now()
-    for (const answer of answers) answer(answeredAtMs)
+    for (const { answer } of waiting) answer(answeredAtMs)
   }
 
   /**
@@ -22225,7 +22236,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Reveals an owned pane and notes it as one of Codebook's own effects, with its column and `preserveFocus`. A reveal that gives the focus to a pane reading inactive is answered by the pane's next view-state report ({@link answerPaneFocus}), which a busy editor may send late; any other reveal is answered at once, since the editor may send no report of it (a pane that has the focus already reports no change).
+   * Reveals an owned pane and notes it as one of Codebook's own effects, with its column and `preserveFocus`. A reveal that gives the focus to a pane reading inactive is answered by the pane's report of itself as active ({@link answerPaneFocus}), which a busy editor may send late and after a report of the pane as only visible; any other reveal is answered at once, since the editor may send no report of it (a pane that has the focus already reports no change).
    * @param panel - The pane; `undefined` reveals nothing, as the optional call it replaces did.
    * @param column - The column to reveal it in; `undefined` keeps the pane's own.
    * @param preserveFocus - Whether the reveal leaves the keyboard where it is.
@@ -22242,11 +22253,17 @@ export class StudyWorkspace {
     )
     // Only a reveal that makes an inactive pane active is sure to be reported; it is registered first, since a report can come within the reveal.
     if (preserveFocus || panel.active) answer(performance.now())
-    else
+    else {
+      const issuedAtMs = performance.now()
       this.paneFocusAnswers.set(panel, [
-        ...(this.paneFocusAnswers.get(panel) ?? []),
-        answer,
+        // An earlier reveal's answer past its wait answers nothing any more ({@link OwnEffectAnswers.issue}), so it is dropped, and reveals the pane never reports do not pile up for its lifetime.
+        ...(this.paneFocusAnswers.get(panel) ?? []).filter(
+          (waiting) =>
+            issuedAtMs - waiting.issuedAtMs <= OWN_EFFECT_ANSWER_WAIT_MS,
+        ),
+        { issuedAtMs, answer },
       ])
+    }
     panel.reveal(column, preserveFocus)
   }
 

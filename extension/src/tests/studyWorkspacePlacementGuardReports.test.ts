@@ -2,7 +2,7 @@
  * Placement guards against the editor's own late reports and the learner's clicks (Cycle 0158, Issue 398):
  * - Task 15: the first view-state report of an Application the entry created comes after a guard armed (VS Code 1.148.0 and Cursor 3.32.24, 1–8 ms after arming).
  * - Task 20: a learner's click from the Study pane into the Application, long after Codebook's last own effect, that the panes already reported when the guard asserts.
- * - Task 21: Codebook's own handoff that a busy editor reports long after Codebook issued the step but before it answered it.
+ * - Task 21: Codebook's own handoff that a busy editor reports long after Codebook issued the step but before it answered it; a reveal with the focus is answered by the pane's report of itself as active, not by one of it as only visible, and a pane the editor closed answers it at once (pass 3, outside voice finding 5).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -376,6 +376,147 @@ test('a placement guard of an entry in Cursor takes the Application’s report o
   } finally {
     context.mock.restoreAll()
     harness.reader['acceptingOwnPaneFocusReports'] = 0
+    await harness.close()
+  }
+})
+
+// Value: protects=an entry in Cursor takes the Application's report of itself active after Codebook's own reveal with the focus, sent 1,800 ms after the reveal, as no learner change, although the pane reported only that it is visible 100 ms after the reveal (pass 3, outside voice finding 5); fails_when=the pane's first report of any state answers the reveal, so the 1,500 ms window runs from the visibility report and the activation report 1,700 ms later reads as a click: the entry refuses with "Failed checks: app active, context active" and no learner input; why_new=the 1,600 ms reveal test sends the activation as the pane's only report, so no test tells a report of a pane that is not active from the report that gives it the keyboard; seam=none; no_claim=the real Cursor's timing (the fake editor sends both reports late, a native Cursor trial covers it)
+test('a placement guard of an entry in Cursor takes the Application’s report of itself active after Codebook’s own reveal with the focus that a busy editor sends 1,800 ms after the reveal, 1,700 ms after the pane reported only that it is visible', async (context) => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.useHostAppName('Cursor')
+  harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+  harness.addSeparateEditorPart()
+  harness.leaveEmptyGroup(1)
+  harness.focusMutableDraft('cards.tsx', 2)
+  try {
+    // The entry leaves the keyboard in the Study pane, so the Application reads inactive.
+    await harness.reader.open()
+    const application = harness.reader['app']
+    assert.ok(application)
+    const applicationReports = harness
+      .nativePanels()
+      .find((panel) => panel.kind === 'codebook.scopedBrowser')
+    assert.ok(applicationReports)
+    // The busy editor sends no report of the reveal until the two reports below.
+    context.mock.method(application, 'reveal', () => undefined)
+    const revealedAtMs = performance.now()
+    harness.reader['revealPane'](application, undefined, false)
+    harness.reader['acceptingOwnPaneFocusReports']++
+    const assertRetained = harness.reader['retainPresentationPlacement'](
+      'readMainEditorGrid/assertInitial',
+    )
+    let nowMs = revealedAtMs + 100
+    context.mock.method(performance, 'now', () => nowMs)
+
+    // Act
+    // The pane comes to the front of its group and reports that it is visible, not yet active.
+    applicationReports.notifyViewState()
+    // 1,800 ms after the reveal Cursor names the Application's group, the guard asserts, and the panes report after it.
+    nowMs = revealedAtMs + 1_800
+    const reportPanes = harness.activatePaneGroupBeforePanes(
+      'codebook.scopedBrowser',
+    )
+    assertRetained()
+    reportPanes()
+
+    // Assert
+    assert.doesNotThrow(assertRetained)
+  } finally {
+    context.mock.restoreAll()
+    harness.reader['acceptingOwnPaneFocusReports'] = 0
+    await harness.close()
+  }
+})
+
+// Value: protects=Codebook's own reveal with the focus of a pane reading inactive is answered by the pane's report of itself as active and by no report before it: after a report that the pane is only visible the reveal still waits (editor reports 2,900 ms after the reveal still pass for Codebook's own step), and 1,500 ms after the report that it is active the allowance ends (pass 3, outside voice finding 5); fails_when=the pane's first report of any state answers the reveal, so the allowance ends 1,500 ms after the visibility report, or the report that it is active answers nothing, so the allowance stays open for the whole 5 s answer wait and an editor report 2,600 ms after the reveal passes; why_new=the guard tests above show the allowance at one moment each, and none follows one reveal through a visibility report and the activation report after it; seam=the reader's own-effect record (ownEffectAnswers), which the placement guards ask; no_claim=which reports the real editors send for a reveal (native trials cover it)
+test('Codebook’s own reveal with the focus keeps excusing editor reports through the pane’s report that it is only visible, and stops 1,500 ms after the pane’s report that it is active', async (context) => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.useHostAppName('Cursor')
+  harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+  harness.addSeparateEditorPart()
+  harness.leaveEmptyGroup(1)
+  harness.focusMutableDraft('cards.tsx', 2)
+  try {
+    // The entry leaves the keyboard in the Study pane, so the Application reads inactive.
+    await harness.reader.open()
+    const application = harness.reader['app']
+    assert.ok(application)
+    const applicationReports = harness
+      .nativePanels()
+      .find((panel) => panel.kind === 'codebook.scopedBrowser')
+    assert.ok(applicationReports)
+    // The busy editor sends no report of the reveal until the two reports below, and the clock is the test's.
+    context.mock.method(application, 'reveal', () => undefined)
+    const revealedAtMs = performance.now()
+    let nowMs = revealedAtMs
+    context.mock.method(performance, 'now', () => nowMs)
+    harness.reader['revealPane'](application, undefined, false)
+    const ownEffects = harness.reader['ownEffectAnswers']
+
+    // Act
+    // 100 ms after the reveal the pane reports that it is visible, not yet active.
+    nowMs = revealedAtMs + 100
+    applicationReports.notifyViewState()
+    // Read before the activation report: does a report 2,900 ms after the reveal still count as Codebook's?
+    const followsAfterVisibility = ownEffects.follows(revealedAtMs + 2_900)
+    // 1,000 ms after the reveal the pane reports that it is active.
+    nowMs = revealedAtMs + 1_000
+    harness.activatePaneByHand('codebook.scopedBrowser')
+
+    // Assert
+    // The reveal still waited after the report that the pane is visible. Reports up to 2,500 ms, 1,500 ms after the report that it is active, count as Codebook's; later ones do not.
+    assert.deepEqual(
+      [
+        followsAfterVisibility,
+        ownEffects.follows(revealedAtMs + 2_400),
+        ownEffects.follows(revealedAtMs + 2_600),
+      ],
+      [true, true, false],
+    )
+  } finally {
+    context.mock.restoreAll()
+    await harness.close()
+  }
+})
+
+// Value: protects=Codebook's own reveal with the focus of a pane the editor then closed stops excusing editor reports 1,500 ms after the close, and not at the end of the 5 s answer wait: a closed pane reports nothing more, so nothing can answer the reveal (pass 3, outside voice finding 5); fails_when=the reveal waits for a report the closed pane never sends, so an editor report 2,000 ms after the reveal still passes for Codebook's own step and a learner's click then goes unrefused; why_new=every reveal test above ends with a report of the pane, and none closes a pane that waits for one; seam=the reader's own-effect record (ownEffectAnswers), which the placement guards ask; no_claim=which reports the editor sends after a pane closes (a native Cursor trial covers it)
+test('Codebook’s own reveal with the focus of a pane the editor closed before it reported stops excusing editor reports 2,000 ms after the reveal', async (context) => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.useHostAppName('Cursor')
+  harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+  harness.addSeparateEditorPart()
+  harness.leaveEmptyGroup(1)
+  harness.focusMutableDraft('cards.tsx', 2)
+  try {
+    // The entry leaves the keyboard in the Study pane, so the Application reads inactive.
+    await harness.reader.open()
+    const application = harness.reader['app']
+    assert.ok(application)
+    // The busy editor sends no report of the reveal, and the clock stands still, so the reveal and the close share one instant.
+    context.mock.method(application, 'reveal', () => undefined)
+    const revealedAtMs = performance.now()
+    context.mock.method(performance, 'now', () => revealedAtMs)
+    harness.reader['revealPane'](application, undefined, false)
+
+    // Act
+    // The editor closes the Application before it reports itself active.
+    application.dispose()
+
+    // Assert
+    // Reports 1,000 ms after the close still count as Codebook's; reports 2,000 ms after it no longer do.
+    const ownEffects = harness.reader['ownEffectAnswers']
+    assert.deepEqual(
+      [
+        ownEffects.follows(revealedAtMs + 1_000),
+        ownEffects.follows(revealedAtMs + 2_000),
+      ],
+      [true, false],
+    )
+  } finally {
+    context.mock.restoreAll()
     await harness.close()
   }
 })
