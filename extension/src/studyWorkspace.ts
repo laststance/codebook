@@ -20,6 +20,7 @@ import {
   APPLICATION_GROUP_MARKER_KEY,
   APPLICATION_GROUP_MAY_HAVE_KEYBOARD_MESSAGE,
   APPLICATION_GROUP_TOOK_KEYBOARD_MESSAGE,
+  APPLICATION_LOCK_NOT_GIVEN_BACK_LINE,
   APPLICATION_PANE_CLOSED_MESSAGE,
   APPLICATION_PANE_TITLE,
   APPLICATION_REGISTRATION_REFUSAL_MESSAGE,
@@ -1065,6 +1066,8 @@ export class StudyWorkspace {
     unlockedGroup?: symbol
     /** The one return of that lock, which every caller of {@link settleInitialApp} waits for: a second lock command could undo the learner's unlock that came after the first. */
     relock?: Promise<void>
+    /** How many callers of {@link settleInitialApp} wait for this registration now; one of them gives the lock back, so a Close reports a lock as not given back only while none waits ({@link noteLockOwedAtClose}). */
+    waiters: number
   }
   private contextPanel?: vscode.WebviewPanel
   private liveComposition = false
@@ -7687,6 +7690,7 @@ export class StudyWorkspace {
       this.contextPanel = undefined
       this.disposePane(applicationPanel)
       this.app = undefined
+      this.noteLockOwedAtClose()
       this.initialAppPlacement = undefined
       // A refused or late close of the Application's group is told and ends nothing: the cleanup below still runs (Cycle 0046 OCR1-4).
       await this.releaseApplicationGroup().catch((error: unknown) =>
@@ -18190,6 +18194,7 @@ export class StudyWorkspace {
     this.initialAppPlacement = {
       panel,
       column: panel.viewColumn,
+      waiters: 0,
       registration: {
         dispose: (): void => {
           for (const change of changes) change.dispose()
@@ -18442,7 +18447,7 @@ export class StudyWorkspace {
    * @param signal - The entry's cancellation.
    * @param firstOpen - Whether the entry is the reader's first.
    * @returns Whether this first entry created the pane, so a refusal closes it; a run's preparation that the queue ran before may have made it instead.
-   * @throws The entry's cancellation, its Close, the pane's failed creation, once the lock is given back, or the refusal of a group that came while the lock came off ({@link unlockOnlyEmptyGroup}).
+   * @throws The entry's cancellation, its Close, the pane's failed creation, once the lock is given back, or the refusal of a tab or a group that came while the lock came off ({@link unlockOnlyEmptyGroup}).
    * @example const createsApp = await this.createEntryApplication(signal, true) // => true: the Application registers in column 1 of a window with one empty locked group
    */
   private async createEntryApplication(
@@ -18478,7 +18483,7 @@ export class StudyWorkspace {
    * An editor opens no webview in its only group while that group is empty and locked, whatever column is named: it adds a group beside it, and reports that group before the pane's tab (VS Code 1.148.0, Issue 398 attempt a11), which the registration check takes for the learner's change. A window comes to that group by a reload with a replay open ({@link retireProvenLeftoverGroup} keeps it), by a lock the learner set, and in Cursor while its Agent chat is no editor part, when a reservation's own new group is the only one left ({@link hasClosedFirstOriginalGroup}). {@link settleInitialApp} gives the lock back.
    * @param assertCurrent - The transaction's lifetime and cancellation guard.
    * @returns The pane, and whether this call created it: another caller may have made one outside the queue since the transaction began (Cycle 0046 OCR1-7).
-   * @throws The unlock's refusal when a group came meanwhile ({@link unlockOnlyEmptyGroup}), and what `assertCurrent` or the pane's creation throws, once the lock is given back.
+   * @throws The unlock's refusal when a tab or a group came meanwhile ({@link unlockOnlyEmptyGroup}), before the pane exists, and what `assertCurrent` or the pane's creation throws, once the lock is given back.
    * @example const { panel, created } = await this.ensureAppInQueue(assertCurrent)
    */
   private async ensureAppInQueue(
@@ -18502,8 +18507,9 @@ export class StudyWorkspace {
   /**
    * Takes the lock off the window's only group while that group is empty and the Application would open in it, for {@link ensureAppInQueue}; a window with another group or a tab changes nothing.
    * The extension API cannot read a lock, so the command runs whether or not the group is locked; its report says whether it was ({@link changeActiveEditorGroupLock}). In a window with one group an activation of that group reads like a lock's change, so one layout read comes first: what the editor sent before it, as when the cold start closed a leftover group, has arrived by its answer. Afterwards only the learner changes the window, and the command, which names no group, reaches the group the editor names as active when it runs. A tab model that came with a tab or a group the learner opened meanwhile names no lock ({@link changeActiveEditorGroupLock} skips it), so a report that names the only group is that group's own lock, also when the learner's tab stands in it by then. A report that names another group changes no further lock: the unlock may have reached a lock the learner set on a group opened meanwhile, or the model came with that group's index or label, and a lock command, which names no group either, could reach yet another group (Cycle 0158 review, pass 2); the entry refuses then, as for a group the learner opens while the Application registers (decision O14 of Issue 398). An editor that refuses the command leaves the group as it is.
+   * A tab or a group the learner opens while the command runs is a change of the layout the entry began with, as one that comes while the pane registers, and the pane is not created over it: the window is read once more after the command answered, and the entry refuses with the lock given back as {@link ensureAppInQueue} gives it back when its pane fails ({@link relockOnlyGroup}), so only when the report named the only group and only while that group is still the only one. With no confirmed report (none came, as an unlock of a group that was not locked sends none, or one was skipped for the change that came with it) the entry refuses with no lock command.
    * @returns The only group's identity when the report of the unlock names it; `undefined` when no report came.
-   * @throws {@link APPLICATION_REGISTRATION_REFUSAL_MESSAGE} when the report names another group.
+   * @throws {@link APPLICATION_REGISTRATION_REFUSAL_MESSAGE} when the report names another group, or when a tab or a group came while the command ran (the lock is given back first).
    * @example const unlockedGroup = await this.unlockOnlyEmptyGroup() // => undefined in a window whose only group was not locked
    */
   private async unlockOnlyEmptyGroup(): Promise<symbol | undefined> {
@@ -18517,16 +18523,24 @@ export class StudyWorkspace {
     const lock = await this.changeActiveEditorGroupLock(
       'workbench.action.unlockEditorGroup',
       true,
-    ).catch(() => undefined)
-    if (!lock?.reported) return undefined
+    ).catch((error: unknown) =>
+      this.noteRejectedLockCommand('workbench.action.unlockEditorGroup', error),
+    )
     // A report of another group: a group came meanwhile, so no further lock changes and the entry refuses.
-    if (lock.identity !== onlyGroupIdentity)
+    if (lock?.reported && lock.identity !== onlyGroupIdentity)
       throw new Error(APPLICATION_REGISTRATION_REFUSAL_MESSAGE)
-    return onlyGroupIdentity
+    // Only a report that names the only group shows that its lock came off, so only then a lock is owed.
+    const unlockedGroup = lock?.reported ? onlyGroupIdentity : undefined
+    // A tab or group that came while the command ran is the learner's change, which ensureApp() would take for the starting layout: refuse before any pane exists, with the lock given back as the failure of the pane gives it back.
+    if (!this.opensApplicationInOnlyEmptyGroup()) {
+      await this.relockOnlyGroup(unlockedGroup)
+      throw new Error(APPLICATION_REGISTRATION_REFUSAL_MESSAGE)
+    }
+    return unlockedGroup
   }
 
   /**
-   * Gives the window's only group its lock back once the Application's registration ended ({@link settleInitialApp}) or never began ({@link ensureAppInQueue}).
+   * Gives the window's only group its lock back once the Application's registration ended ({@link settleInitialApp}) or never began ({@link ensureAppInQueue}, {@link unlockOnlyEmptyGroup}).
    * A group the learner opened meanwhile keeps the lock off: the lock command names no group and could lock that one. When it did (the group opened while the command was on its way), the lock comes off it again.
    * @param unlockedGroup - The identity {@link unlockOnlyEmptyGroup} answered; `undefined` changes nothing.
    * @returns Once the lock is back, or stays off; a lock the editor refuses to set again ends no entry whose Application stands in that group.
@@ -18546,7 +18560,9 @@ export class StudyWorkspace {
     const lock = await this.changeActiveEditorGroupLock(
       'workbench.action.lockEditorGroup',
       true,
-    ).catch(() => undefined)
+    ).catch((error: unknown) =>
+      this.noteRejectedLockCommand('workbench.action.lockEditorGroup', error),
+    )
     // The lock names no group either: one it set on another group comes off that group again.
     if (lock?.reported && lock.identity !== unlockedGroup)
       await this.unlockWhileActive(lock.identity)
@@ -18568,8 +18584,41 @@ export class StudyWorkspace {
       return
     await this.executeEditorCommand('workbench.action.unlockEditorGroup').then(
       () => undefined,
-      () => undefined,
+      (error: unknown) =>
+        this.noteRejectedLockCommand(
+          'workbench.action.unlockEditorGroup',
+          error,
+        ),
     )
+  }
+
+  /**
+   * Writes one Output › Codebook line for an editor lock command that the editor rejected: the entry goes on without it, so the group keeps the lock it had, and the line is the only trace of a lock left on or off; called by {@link unlockOnlyEmptyGroup}, {@link relockOnlyGroup} and {@link unlockWhileActive}, which take its answer in place of a swallowed rejection.
+   * The line names the command and the editor's message, with the private roots replaced ({@link sanitizeCause}).
+   * @param command - The lock command the editor rejected.
+   * @param error - What the rejection threw.
+   * @returns `undefined`, the answer of a lock command that changed nothing.
+   * @example this.noteRejectedLockCommand('workbench.action.lockEditorGroup', new Error('Native layout command failed')) // writes 'Editor group lock: workbench.action.lockEditorGroup was rejected: Native layout command failed'
+   */
+  private noteRejectedLockCommand(
+    command: Parameters<StudyWorkspace['changeActiveEditorGroupLock']>[0],
+    error: unknown,
+  ): undefined {
+    this.diagnostics?.info?.(
+      `Editor group lock: ${command} was rejected: ${sanitizeCause(error, this.privateRoots())}`,
+    )
+    return undefined
+  }
+
+  /**
+   * Writes one Output › Codebook line ({@link APPLICATION_LOCK_NOT_GIVEN_BACK_LINE}) when a Close finds the lock of the window's only group still off for the Application's registration and no caller of {@link settleInitialApp} is left to give it back; called by {@link close} right before it drops the placement.
+   * A caller that still waits for the registration gives the lock back as soon as it sees the Close, so a lock it owes is not reported; the one reported is a lock nobody returns, as when a run's preparation ended between {@link ensureAppInQueue} and its wait.
+   * @example this.noteLockOwedAtClose() // writes the line once for a placement that owes its lock with no waiting caller; nothing for one whose waiting caller returns it
+   */
+  private noteLockOwedAtClose(): void {
+    const placement = this.initialAppPlacement
+    if (placement?.unlockedGroup !== undefined && placement.waiters === 0)
+      this.diagnostics?.info?.(APPLICATION_LOCK_NOT_GIVEN_BACK_LINE)
   }
 
   /**
@@ -18584,9 +18633,11 @@ export class StudyWorkspace {
     lifetime: number,
   ): Promise<void> {
     const placement = this.initialAppPlacement
+    if (placement) placement.waiters++
     try {
       await this.waitForAppRegistration(signal, lifetime)
     } finally {
+      if (placement) placement.waiters--
       // The first caller back takes the lock the registration owes and gives it back; every other caller waits for that same return.
       if (placement?.unlockedGroup !== undefined) {
         const unlockedGroup = placement.unlockedGroup

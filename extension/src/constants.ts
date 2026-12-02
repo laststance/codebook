@@ -681,9 +681,12 @@ export type ReaderErrorKind = (typeof READER_ERROR_KINDS)[number]['kind']
 /** What the reader says when the learner follows the current run after its Application pane was closed: the pane's closure released the run's viewport and ended the run, so nothing can be shown for it until a new run opens the pane again. */
 export const APPLICATION_PANE_CLOSED_MESSAGE =
   'The Application pane of the current run was closed, which ended that run. Ask your agent for a new run to see the application again.'
-/** What {@link StudyWorkspace} refuses an entry with when the learner opened a file or a group, or moved the focus, while its new Application pane registered, or a group while the lock of the window's only group came off for it: the arrangement stays as the learner left it. */
+/** What {@link StudyWorkspace} refuses an entry with when the learner opened a file or a group, or moved the focus, while its new Application pane registered, or a file or a group while the lock of the window's only group came off for it: the arrangement stays as the learner left it. */
 export const APPLICATION_REGISTRATION_REFUSAL_MESSAGE =
   'Native panes or learner focus changed while the new application registered; the arrangement was preserved.'
+/** The Output › Codebook line {@link StudyWorkspace} writes when a Close ends the reader while the lock it took off the window's only group for the Application's registration is still owed and no entry is left to give it back: the group stays unlocked. */
+export const APPLICATION_LOCK_NOT_GIVEN_BACK_LINE =
+  'Editor group lock: the Study workspace closed before the lock of the first editor group, taken off for the Application, was given back'
 /** What the reader says when {@link StudyWorkspace}'s arrangement leaves the learner's editor groups as they are: the grid holds more groups than the Study layout describes, so applying that layout would merge a group into its neighbour. */
 export const EDITOR_GROUPS_PRESERVED_MESSAGE =
   'Existing editor groups were preserved. Use the focus commands or arrange the Codebook panes manually.'
