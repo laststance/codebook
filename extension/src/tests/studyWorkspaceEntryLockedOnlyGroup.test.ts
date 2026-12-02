@@ -733,6 +733,122 @@ test('a group the learner opens while the lock goes back is not left locked', as
   }
 })
 
+// Value: protects=a learner lock set after Application registration but before relock stays on the only group; fails_when=a no-report relock is mistaken for a misdirected lock and unlocks that group; why_new=existing relock tests cover refusal and misdirection, not a no-change report; seam=none; no_claim=the native timing of a learner command inside the 10 ms poll
+test('a learner lock set after the Application registered stays on the only group', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  const registerPanel = harness.delayPanelRegistration('codebook.scopedBrowser')
+  const opening = harness.reader.open()
+  try {
+    await waitUntil(
+      () => harness.panelColumn('codebook.scopedBrowser') !== undefined,
+      'pending native application',
+      1_000,
+    )
+
+    // Act
+    registerPanel()
+    harness.lockGroupAsLearner(1)
+    await opening
+
+    // Assert
+    assert.deepEqual(arrangedGroups(harness), ARRANGED_STUDY)
+  } finally {
+    registerPanel()
+    await harness.close()
+  }
+})
+
+// Value: protects=cancellation after registration while the only group's lock is being restored stops the entry with the lock restored; fails_when=the post-relock cancellation check is removed and Study panes are arranged; why_new=Close during relock is covered, cancellation is not; seam=none; no_claim=the UI that sends the cancellation
+test('a cancellation while the lock goes back leaves the only group empty and locked', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  const locking = harness.holdNextCommand('workbench.action.lockEditorGroup')
+  const cancellation = new AbortController()
+  const opening = harness.reader.open(cancellation.signal)
+  const rejected = assert.rejects(opening, /the request was cancelled/)
+  try {
+    await locking.started
+
+    // Act
+    cancellation.abort(new Error('the request was cancelled'))
+    locking.release()
+    await rejected
+
+    // Assert
+    assert.deepEqual(arrangedGroups(harness), [
+      { column: 1, locked: true, tabs: [], shown: undefined },
+    ])
+    assert.equal(
+      harness.applicationGroupMarkers.get('codebook.applicationGroup.v1'),
+      undefined,
+    )
+  } finally {
+    locking.release()
+    await harness.close()
+  }
+})
+
+// Value: protects=an entry whose corrective unlock is refused still finishes with its registered Application; fails_when=the corrective unlock's refusal rejects the entry; why_new=misdirected relock and relock refusal are covered, corrective refusal is not; seam=none; no_claim=whether a later command can unlock the learner's group
+test('an editor that refuses the corrective unlock keeps the Study', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  const locking = harness.holdNextCommand('workbench.action.lockEditorGroup')
+  const opening = harness.reader.open()
+  try {
+    await locking.started
+    const learnersGroup = harness.focusEmptyGroup(2)
+    harness.failNextCommand('workbench.action.unlockEditorGroup')
+
+    // Act
+    locking.release()
+    await opening
+
+    // Assert
+    assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+    assert.equal(Boolean(learnersGroup.locked), true)
+  } finally {
+    locking.release()
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's current group when a misdirected relock lands in a group that is no longer active; fails_when=the targetless corrective unlock runs anyway and acts on the learner's current group; why_new=the corrective tests cover a target still active or a refused command, not activation moving on; seam=none; no_claim=whether the mislocked earlier group can be recovered without stealing focus
+test('the learner’s current group is left alone when a misdirected relock lands behind it', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  const locking = harness.holdNextCommand('workbench.action.lockEditorGroup')
+  const opening = harness.reader.open()
+  try {
+    await locking.started
+    harness.focusEmptyGroup(2)
+    harness.focusEmptyGroup(3)
+    const current = harness.focusMutableDraft('current.ts', 3)
+    harness.activateEditorGroup(2)
+    harness.activateGroupOfTabAfterNextLock(current.tab)
+    const unlocksBefore = harness.commands.filter(
+      (command) => command === 'workbench.action.unlockEditorGroup',
+    ).length
+
+    // Act
+    locking.release()
+    await opening
+
+    // Assert
+    assert.equal(harness.editor.window.tabGroups.activeTabGroup.viewColumn, 3)
+    assert.equal(
+      harness.commands.filter(
+        (command) => command === 'workbench.action.unlockEditorGroup',
+      ).length,
+      unlocksBefore,
+    )
+    assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+  } finally {
+    locking.release()
+    await harness.close()
+  }
+})
+
 // Value: protects=an editor that refuses the unlock command opens the Study in an only group that was not locked; fails_when=the entry ends with the command's refusal although the group needed no unlock; no_claim=a locked only group in such an editor, whose registration is refused
 test('an editor that refuses the unlock still opens the Study in an only group that is not locked', async () => {
   // Arrange
