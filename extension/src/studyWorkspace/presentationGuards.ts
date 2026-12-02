@@ -2513,7 +2513,7 @@ export class PresentationGuards {
 
   /**
    * Moves the focus baseline of a placement guard to another own pane when the editor's active group moved from one of Codebook's own panes to another own pane without a change of the learner's text editor; asked by the guard of {@link retainPresentationPlacement} each time it asserts, where Cursor 3.27.22 names the Application's group active again moments after the Study pane took the focus in an entry ({@link open}).
-   * Cursor 3.32.24 sends that group's change before the panes' own reports, and the guard asserts in between (Issue 398 Task 4). So the new baseline there also names what each pane reports once it was told ({@link SettledPaneActivity}), but only for a change that hands the focus from one own pane to the other right after Codebook's own step ({@link settledPanesOfOwnHandoff}); an update that only rebuilt the group object keeps what the baseline named, and any other change, or any other editor, names none.
+   * Cursor 3.32.24 and Devin Desktop 3.15.14 send that group's change before the panes' own reports, and the guard asserts in between (Issue 398 Tasks 4 and 22). So the new baseline also names what each pane reports once it was told ({@link SettledPaneActivity}), but only for a change that hands the focus from one own pane to the other right after Codebook's own step ({@link settledPanesOfOwnHandoff}); an update that only rebuilt the group object keeps what the baseline named, and any other change names none.
    * Only a change that follows Codebook's own step ({@link followsOwnEffect}) takes the panes' states of this moment as their answer to it. A change long after it keeps comparing what the panes reported before it ({@link retainedPaneActivity}): the learner's click from one pane into the other may already be in the panes' states when the guard asserts, and copied it would be compared with itself (Issue 398 Task 20).
    * @param accepts - Whether the guard began in an entry's arrangement with the focus in an own pane.
    * @param active - The group the editor names active now.
@@ -2597,9 +2597,9 @@ export class PresentationGuards {
 
   /**
    * Names what the panes report once the editor told them of an adopted change of the active group, when that change hands the focus from one of Codebook's own panes to the other as Codebook's own step; asked by {@link adoptOwnPaneFocusReport} for a change to another group.
-   * Cursor 3.32.24 sends such a change before the panes' own reports (Issue 398 Task 4). It is a handoff only while the pane the focus leaves still reports itself active, read from the pane now and not from the guard's baseline, which a pane's report does not update, and only while the change may still answer Codebook's own step ({@link followsOwnEffect}). With the keyboard in the Agent chat both panes report inactive, and the learner's click from the Study pane into the Application long after Codebook's last effect sends the same messages as the handoff; both stay compared with what the panes reported before.
+   * Cursor 3.32.24 sends such a change before the panes' own reports (Issue 398 Task 4), and so does Devin Desktop 3.15.14, which is built on VS Code 1.141.2, with no input of the learner's (Task 22); so every editor is read this way. It is a handoff only while the pane the focus leaves still reports itself active, read from the pane now and not from the guard's baseline, which a pane's report does not update, and only while the change may still answer Codebook's own step ({@link followsOwnEffect}). With the keyboard in the Agent chat both panes report inactive, and the learner's click from the Study pane into the Application long after Codebook's last effect sends the same messages as the handoff; both stay compared with what the panes reported before.
    * @param input - The webview input of the tab the newly active group shows, one of {@link STUDY_PANE_KINDS}.
-   * @returns What each pane will report, with its count of reports now ({@link settledPaneActivities}); `undefined` for any other change and in any other editor.
+   * @returns What each pane will report, with its count of reports now ({@link settledPaneActivities}); `undefined` for any other change.
    * @example this.settledPanesOfOwnHandoff(applicationInput) // => { Application: { active: true, reports: 4 }, Study: { active: false, reports: 7 } } 20 ms after Codebook revealed the Study pane, which still reports itself active
    */
   private settledPanesOfOwnHandoff(
@@ -2614,9 +2614,7 @@ export class PresentationGuards {
       (isApplication
         ? this.host.contextPanel?.active
         : this.host.app?.active) === true
-    return this.host.isCursorHost() &&
-      isLeavingPaneActive &&
-      this.followsOwnEffect()
+    return isLeavingPaneActive && this.followsOwnEffect()
       ? settledPaneActivities(isApplication, this.host.paneViewStateReports)
       : undefined
   }
@@ -2633,7 +2631,7 @@ export class PresentationGuards {
 
   /**
    * Says whether the Application's own active report flipped from active to inactive as the editor's noise and not as the learner's input; asked by the guard of {@link retainPresentationPlacement} for its `appActive` comparison, in every host and for every presentation, entry and return.
-   * Cursor 3.27.22 reports the Application inactive while its group is still the active one and nothing else changed, moments after Codebook itself moved panes or focus (Cycle 0072 native C72-2, candidate ddc14faa attempt 2: +13 ms after the guard armed, Codebook's effects none since arming). The same state follows a learner's click into the Agent chat, which Cursor does not name as the active group, so the report alone cannot tell them apart: only a flip that may still answer one of Codebook's own native effects ({@link followsOwnEffect}) counts as noise. The opposite flip (inactive to active) is the learner's click into the Application and stays compared, as does the Study pane's report; only the pane's own report that follows an adopted handoff between the own panes in Cursor is expected ({@link settledPanesOfOwnHandoff}).
+   * Cursor 3.27.22 reports the Application inactive while its group is still the active one and nothing else changed, moments after Codebook itself moved panes or focus (Cycle 0072 native C72-2, candidate ddc14faa attempt 2: +13 ms after the guard armed, Codebook's effects none since arming). The same state follows a learner's click into the Agent chat, which Cursor does not name as the active group, so the report alone cannot tell them apart: only a flip that may still answer one of Codebook's own native effects ({@link followsOwnEffect}) counts as noise. The opposite flip (inactive to active) is the learner's click into the Application and stays compared, as does the Study pane's report; only the pane's own report that follows an adopted handoff between the own panes is expected ({@link settledPanesOfOwnHandoff}).
    * @param armedActive - The Application's active report when the guard armed.
    * @returns `true` for an active-to-inactive flip while the active group still shows this reader's Application in front, soon after an effect of Codebook's own; `false` otherwise.
    * @example this.isApplicationInactiveReportNoise(true) // => true 20 ms after Codebook revealed the Application and Cursor reported it inactive

@@ -1613,10 +1613,79 @@ for (const { named, kinds } of [
     }
   })
 
+for (const { host, appName } of [
+  { host: 'Devin Desktop', appName: 'Devin' },
+  { host: 'VS Code', appName: 'Visual Studio Code' },
+] as const)
+  // Value: protects=Open Study Workspace in Devin Desktop 3.15.14 from a window with one empty group, when the editor names the Application's group active while the main grid is read, with the tab-group event first and the panes' own reports after it and no input of the learner's (Issue 398 Task 22, native: refused with "Failed checks: app active, context active", the group's change 39 ms after the guard armed and the panes' reports 1 ms later), and in VS Code, whose editor core Devin Desktop shares: the entry confirms its layout; fails_when=only Cursor expects the panes' reports that follow their group's, so in another editor those reports read as the learner's change and the entry is refused; why_new=Task 4's tests send that order in Cursor only; seam=the fake editor reports only the pane a step reveals, while the extension host's update names every webview, so the test sends the Application's report of the Study pane's focus before the grid read arms (the native refusal's failed checks show the Application had reported itself inactive then); no_claim=what makes the editor name the Application's group, and whether VS Code sends that order (native trials)
+  test(`Open Study Workspace in ${host} is not refused when the panes report their active states after the group event that names the Application’s group`, async () => {
+    // Arrange
+    const harness = await workspaceHarness(false)
+    harness.useHostAppName(appName)
+    harness.useNativeLayout({ orientation: 0, groups: [{}] })
+    harness.leaveEmptyGroup(1)
+    const logged: CodebookDiagnostic[] = []
+    harness.reader.diagnostics = {
+      log: (entry) => logged.push(entry),
+      show: () => undefined,
+    }
+    let waitedForFocus = false,
+      reportInjected = false
+    const retainPlacement = harness.reader['retainPresentationPlacement'].bind(
+      harness.reader,
+    )
+    harness.reader['retainPresentationPlacement'] = (
+      callSite,
+      ...rest
+    ): (() => void) => {
+      const isGridReadAfterFocus =
+        waitedForFocus && callSite === 'readMainEditorGrid/assertInitial'
+      if (isGridReadAfterFocus) {
+        waitedForFocus = false
+        // The editor reported the Application inactive once the Study pane took the focus, before this guard armed.
+        harness
+          .nativePanels()
+          .find((panel) => panel.kind === 'codebook.scopedBrowser')
+          ?.notifyViewState()
+      }
+      const assertRetained = retainPlacement(callSite, ...rest)
+      if (callSite === 'open/assertPlacement') waitedForFocus = true
+      if (isGridReadAfterFocus)
+        queueMicrotask(() => {
+          reportInjected = true
+          // The group event reaches the guard before the panes report, and the layout read answers after both.
+          harness.activatePaneGroupBeforePanes('codebook.scopedBrowser')()
+        })
+      return assertRetained
+    }
+    try {
+      // Act
+      const outcome = await harness.reader.open().then(
+        () => 'arranged',
+        (error: Error) => error.message,
+      )
+
+      // Assert
+      // A refusal's call site and failed checks come first, so a failing run names them.
+      assert.deepEqual(
+        logged
+          .filter((entry) => entry.surface === 'presentation:placement-refused')
+          .map((entry) => entry.cause.split('\n').slice(1, 3)),
+        [],
+      )
+      assert.equal(outcome, 'arranged')
+      assert.equal(reportInjected, true)
+      assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+    } finally {
+      await harness.close()
+    }
+  })
+
 for (const { host, change, names } of [
   {
     host: 'Visual Studio Code',
-    change: 'the panes report after the Application’s group is named',
+    change:
+      'the panes report after the Application’s group is named, long after Codebook’s last own effect',
     names: 'the learner’s click into the Application',
   },
   {
@@ -1625,7 +1694,7 @@ for (const { host, change, names } of [
     names: 'the learner’s click into the Agent chat',
   },
 ] as const)
-  // Value: protects=what an entry still refuses while it measures the grid, beside the report of Cursor's it accepts: in VS Code the same order of messages is the learner's click into the Application, and in Cursor the Agent chat's click, after the panes reported, shows only in the Application's own report, which Cursor 3.27.22 also sends as noise within 1.5 s of Codebook's own effects; fails_when=the pane's report that follows its group's is accepted in every editor, or the state a pane reported before its group's change counts again after that pane reported; no_claim=the real editors' answers (native trials)
+  // Value: protects=what an entry still refuses while it measures the grid, beside the reports it accepts right after Codebook's own step: in VS Code the learner's click into the Application long after Codebook's last own effect, in the order of messages Devin Desktop also sends for Codebook's own step (Issue 398 Task 22), and in Cursor the Agent chat's click, after the panes reported, which shows only in the Application's own report, which Cursor 3.27.22 also sends as noise within 1.5 s of Codebook's own effects; fails_when=the pane's report that follows its group's is accepted at any time, or the state a pane reported before its group's change counts again after that pane reported; no_claim=the real editors' answers (native trials)
   test(`an entry in ${host} refuses ${names} while it measures the grid (${change})`, async (context) => {
     // Arrange
     const harness = await workspaceHarness(false)
@@ -1647,12 +1716,16 @@ for (const { host, change, names } of [
       if (waitedForFocus && callSite === 'readMainEditorGrid/assertInitial') {
         waitedForFocus = false
         queueMicrotask(() => {
+          // Past the time in which the editor's reports of Codebook's own step are accepted.
+          const afterOwnEffectMs = performance.now() + 10_000
+          // In VS Code the learner clicks into the Application that late; in Cursor the Application's group is named right after Codebook's step, and the chat's click comes that late.
+          if (host !== 'Cursor')
+            context.mock.method(performance, 'now', () => afterOwnEffectMs)
           harness.activatePaneGroupBeforePanes('codebook.scopedBrowser')()
-          if (host !== 'Cursor') return
-          // Past the time in which Cursor's own noise is accepted.
-          const afterNoiseMs = performance.now() + 10_000
-          context.mock.method(performance, 'now', () => afterNoiseMs)
-          chat.focus()
+          if (host === 'Cursor') {
+            context.mock.method(performance, 'now', () => afterOwnEffectMs)
+            chat.focus()
+          }
           setImmediate(() => context.mock.restoreAll())
         })
       }

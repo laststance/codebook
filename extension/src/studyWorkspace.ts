@@ -6368,7 +6368,7 @@ export class StudyWorkspace {
         if (pending !== pendingBefore) this.recordingRevealedByEntry = pending
       }
       // Capture ownership after explicit view reveals finish resizing the native workbench.
-      // Cursor names another own pane active moments after the Study pane took the focus;
+      // Cursor and Devin Desktop name another own pane active moments after the Study pane took the focus;
       // arrangeForEntry makes the placement guards take that report as no change of the learner,
       // while a learner's text tab or another group still refuses.
       await this.arrangeForEntry(
