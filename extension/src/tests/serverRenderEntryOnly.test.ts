@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { ACTIVE_TIMEOUT_MS } from '../constants'
 import { LearningLibrary } from '../learningLibrary'
 import { readResource } from '../resources'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -223,6 +224,39 @@ test('a preparation step after the entry page loaded that outlasts 20 s does not
   assert.doesNotMatch(
     harness.run.view().failures[0] ?? '',
     /^ENTRY_LOAD_TIMEOUT/,
+  )
+})
+
+// Value: protects=Cycle 0158 Task 25 (Devin Desktop native check, run e04211c0): once the entry page loaded after its entry-render stops, a before condition that never holds (natively `form`, which matched the edit form and the side navigation's Sign Out form) ends the run with the before conditions' timeout, which names the condition and its reason, so the chat can correct the selector; fails_when=the bound armed after the load, which lasts as long as the before wait and starts first, ends the run with the setup deadline's text (natively `Repository setup deadline exceeded`, which the chat took for a pause held too long); why_new=the harness ended a before wait that did not hold after its first read, so no test let that bound end it; seam=holdBeforeConditionsWait keeps the wait reading until the run is cancelled, as the real 20 s wait does; no_claim=the real wait's own timing, a before condition that holds late, or the setup texts of other adapters
+test('a before condition that never holds after the entry page loaded fails the run naming that condition, not the setup deadline', async (context) => {
+  // Arrange
+  const harness = await entryRenderHarness(context)
+  const prepared = harness.run.prepare().catch((error: unknown) => error)
+  const pause = await heldEntryPause(harness)
+  // The before condition matches two elements, so the wait after the load reads it until a bound ends it.
+  harness.failBeforeWith({ conditionIndex: 0, reason: 'selector-not-unique' })
+  harness.holdBeforeConditionsWait()
+  harness.setDocumentReadyState('complete')
+  const readsBeforeContinue = harness.evaluatedExpressions.length
+  await harness.run.continue('server', pause.pause)
+  await waitUntil(
+    () =>
+      harness.evaluatedExpressions
+        .slice(readsBeforeContinue)
+        .some((expression) => expression.includes('inspectDom')),
+    'the preparation read the before conditions after the load',
+  )
+  // Act: the bound of the rest of the preparation ends while the before wait still reads
+  harness.advance(ACTIVE_TIMEOUT_MS)
+  await waitUntil(
+    () => harness.run.view().failures.length > 0,
+    'the run failed at the bound',
+  )
+  await prepared
+  // Assert
+  assert.equal(
+    harness.run.view().failures[0],
+    'Timed out waiting for configured before conditions: condition 1 (visible) selector-not-unique.',
   )
 })
 

@@ -1085,6 +1085,8 @@ export async function configuredRuntimeHarness(
   let isBindingAnsweredWithoutColumn = false
   // The sentence the wait for the before conditions words its timeout with instead of its own.
   let beforeTimeoutSentence: string | undefined
+  // Whether the wait for before conditions that do not hold keeps reading until the run is cancelled, as the real 20 s wait does when a bound that started before it ends the run first.
+  let isBeforeWaitHeld = false
   // The source lines the adapter verifies a breakpoint on; a request on any other line stays unverified, as a debugger leaves one on a line without a mapped position.
   let verifiableLines: number[] | undefined
   let recordingObserver = (): ViewportRecordingObserver | undefined => undefined
@@ -2847,6 +2849,16 @@ export async function configuredRuntimeHarness(
             // A wait is free to word its timeout; the run must know it by its type.
             if (beforeTimeoutSentence)
               throw new WaitTimeoutError(beforeTimeoutSentence)
+            // The real wait looks for its whole bound; a deadline of the run that started first ends it, so only the run cancelling it ends it here.
+            while (isBeforeWaitHeld) {
+              await new Promise<void>((resolve) => {
+                setImmediate(resolve)
+              })
+              signal?.throwIfAborted()
+              const heldValue = await read()
+              signal?.throwIfAborted()
+              if (heldValue) return heldValue
+            }
             return waitUntil(read, description, 0, signal)
           }
           if (
@@ -3487,6 +3499,10 @@ export async function configuredRuntimeHarness(
     failBeforeWith(failure: BeforeFailure): void {
       ready = false
       beforeFailure = failure
+    },
+    /** Makes the wait for before conditions that do not hold keep reading until the run is cancelled, as the real wait does for its whole 20 s while a deadline of the run that started before it ends the run first; without it that wait ends after its first read. @example harness.holdBeforeConditionsWait() */
+    holdBeforeConditionsWait(): void {
+      isBeforeWaitHeld = true
     },
     /** Makes the wait for before conditions that do not hold end with a timeout of the wait's error type worded as this sentence, instead of the wait's own wording. @example harness.wordBeforeTimeoutAs('The page was not ready in time') */
     wordBeforeTimeoutAs(sentence: string): void {

@@ -1528,6 +1528,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly appLibraryIdentifications = new Set<Promise<void>>()
   /** What the after conditions last answered while they did not hold, so the run's own deadline, which ends the after wait first, can still name the condition and its hint ({@link afterDeadlineReason}). */
   private lastAfterFailure?: ConfiguredDomFailure
+  /** What the before conditions last answered while they did not hold, so the bound the entry load arms for the rest of the preparation, which ends the before wait first, can still name the condition and its hint ({@link entryLoadedDeadlineText}). */
+  private lastBeforeFailure?: ConfiguredDomFailure
   /** What the current operation's own after conditions last answered while they did not hold, for the same reason as {@link lastAfterFailure} ({@link operationAfterDeadlineText}). */
   private lastOperationAfterFailure?: ConfiguredDomFailure
   /** The phases whose text conditions were journaled as held on one of several elements; each phase is journaled once ({@link journalTextReadings}). */
@@ -5410,8 +5412,27 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.entryLoad = undefined
     // The entry page loaded: the rest of the preparation no longer runs under the entry-load bound (its text would name a pause that is over).
     this.progressDeadline(ACTIVE_TIMEOUT_MS, () =>
-      this.setupDeadlineText(this.preparationBudgetMs),
+      this.entryLoadedDeadlineText(),
     )
+  }
+
+  /**
+   * Words the expiry of the bound the entry load arms for the rest of the preparation, read when it expires: the before condition that has not held while the before wait runs, else the setup deadline's text.
+   * Why it exists: that bound and the before wait ({@link waitForDom}) both last {@link ACTIVE_TIMEOUT_MS} and the bound starts first, so it always ends a before wait whose conditions never hold; its text alone read `Repository setup deadline exceeded`, whose recovery, a retry, fails the same way (Cycle 0158 Task 25, a `form` selector that matched two forms).
+   * Called by {@link loadEntryWithRenderStops} as the reason of that bound.
+   * @returns
+   * - While a before condition has not held: the before conditions' timeout text ({@link conditionTimeoutText})
+   * - Otherwise: the setup deadline's text ({@link setupDeadlineText})
+   * @example
+   * ```ts
+   * this.entryLoadedDeadlineText() // 'Timed out waiting for configured before conditions: condition 1 (visible) selector-not-unique.'
+   * ```
+   */
+  private entryLoadedDeadlineText(): string {
+    const failure = this.lastBeforeFailure
+    return failure
+      ? this.conditionTimeoutText('before', failure)
+      : this.setupDeadlineText(this.preparationBudgetMs)
   }
 
   /**
@@ -18371,7 +18392,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       : 'Repository after condition or input acknowledgement timed out'
   }
   /**
-   * Composes the text of DOM conditions that did not hold within their bound, called by {@link waitForDom} and {@link afterDeadlineReason}.
+   * Composes the text of DOM conditions that did not hold within their bound, called by {@link waitForDom}, {@link afterDeadlineReason} and {@link entryLoadedDeadlineText}.
    * @param phase - Whether the conditions guard the input or prove the result.
    * @param failure - What the page answered last.
    * @returns The timeout text naming the condition (or click target), the reason and the hint.
@@ -18557,10 +18578,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       await waitUntil(
         async () => {
           lastResult = await this.readDom(phase)
-          if (phase === 'after')
-            this.lastAfterFailure = lastResult.ready
-              ? undefined
-              : lastResult.failure
+          const failure = lastResult.ready ? undefined : lastResult.failure
+          // Each phase keeps its own last answer for the deadline that may end its wait first.
+          if (phase === 'after') this.lastAfterFailure = failure
+          else this.lastBeforeFailure = failure
           this.assertSelectorsValid(phase, lastResult.failure)
           return lastResult.ready
         },
