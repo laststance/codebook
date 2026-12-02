@@ -18043,6 +18043,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Makes one round trip on a participant's inspector channel, called by {@link continue} before the continuation exists.
    * Events on one channel keep their order, so every pause the participant sent before it answered has been read when this returns.
+   * The page's round trip is `Performance.getMetrics`, a command Chrome sends on the renderer's IO channel. While a document navigation waits for its response, Chrome holds every command for the renderer's main thread, `Runtime.evaluate` included, until the navigation commits. A server stop of the entry render holds that response, so a `Runtime.evaluate` sent before the server's resume was never answered (Cycle 0158 Task 24). Blink sends the page's pending events before each pause loop, so this answer still comes after every pause the page made before it. Node's inspector has no `Performance` domain and holds no command, so the server's round trip stays `Runtime.evaluate`.
    * @param name - The participant whose next stop was armed.
    * @throws What the round trip failed with, after the run was failed with a sentence that says that no resume was sent: this read comes before the resume is requested, so its failure is never an uncertain continuation.
    * @example
@@ -18054,11 +18055,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     try {
       const cdp = this.participants[name].cdp
       if (!cdp) throw new Error('Selected native proxy unavailable')
+      // The page answers a command of its IO channel also while its navigation waits for the server this continuation resumes.
+      const roundTrip: Promise<unknown> =
+        name === 'browser'
+          ? cdp.request('Performance.getMetrics', undefined)
+          : cdp.request('Runtime.evaluate', {
+              expression: 'undefined',
+              returnByValue: true,
+            })
       await awaitResponse(
-        cdp.request('Runtime.evaluate', {
-          expression: 'undefined',
-          returnByValue: true,
-        }),
+        roundTrip,
         'earlier pause delivery',
         this.abort.signal,
       )
