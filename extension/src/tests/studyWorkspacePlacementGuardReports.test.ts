@@ -248,41 +248,50 @@ test('a placement guard of an entry in Cursor takes the panes’ reports of Code
   }
 })
 
-// Value: protects=the learner's click from the Study pane into the Application in Cursor ten seconds after the editor answered Codebook's own last step (a Keep Open command, answered when it settled), with no step of Codebook's outstanding: the guard refuses it (pass 2, outside voice finding 6 control); fails_when=an answered step keeps the handoff's allowance open, so a click long after Codebook's last effect passes for the panes' late reports; no_claim=the real Cursor's timing (native Cursor trial)
-test('a placement guard of an entry in Cursor refuses a click from the Study pane into the Application ten seconds after the editor answered Codebook’s own last step', async (context) => {
-  // Arrange
-  const harness = await workspaceHarness(false)
-  harness.useHostAppName('Cursor')
-  harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
-  harness.addSeparateEditorPart()
-  harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
-  try {
-    // The entry leaves the keyboard in the Study pane, and the editor answers Codebook's own Keep Open command after it.
-    await harness.reader.open()
-    await harness.reader['executeEditorCommand']('workbench.action.keepEditor')
-    harness.reader['acceptingOwnPaneFocusReports']++
-    const assertRetained = harness.reader['retainPresentationPlacement'](
-      'readMainEditorGrid/assertInitial',
-    )
-    const clickAtMs = performance.now() + 10_000
-    context.mock.method(performance, 'now', () => clickAtMs)
+/** When the learner's click comes after the editor answered Codebook's own last step: three seconds are past the noise window of an answer (1,500 ms) but within the wait for an answer (5,000 ms), ten seconds are past both. */
+const CLICKS_AFTER_ANSWER = [
+  { delayMs: 3_000, words: 'three seconds' },
+  { delayMs: 10_000, words: 'ten seconds' },
+] as const
 
-    // Act
-    const reportPanes = harness.activatePaneGroupBeforePanes(
-      'codebook.scopedBrowser',
-    )
-    assertRetained()
-    reportPanes()
+for (const { delayMs, words } of CLICKS_AFTER_ANSWER)
+  // Value: protects=a click from the Study pane into the Application in Cursor, 3 s after the editor answered Codebook's own last step, is refused as the learner's; fails_when=an effect (command, shown document, reveal with the focus) is never answered, so it counts as Codebook's own for the whole 5 s answer wait; why_new=the 10 s click is past every bound and passes with no answer given, so only the 3 s row tells an answered effect from an unanswered one; seam=none; no_claim=the real Cursor's timing (a fake editor stands in for it, a native Cursor trial covers it)
+  test(`a placement guard of an entry in Cursor refuses a click from the Study pane into the Application ${words} after the editor answered Codebook’s own last step`, async (context) => {
+    // Arrange
+    const harness = await workspaceHarness(false)
+    harness.useHostAppName('Cursor')
+    harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+    harness.addSeparateEditorPart()
+    harness.leaveEmptyGroup(1)
+    harness.focusMutableDraft('cards.tsx', 2)
+    try {
+      // The entry leaves the keyboard in the Study pane, and the editor answers Codebook's own Keep Open command after it.
+      await harness.reader.open()
+      await harness.reader['executeEditorCommand'](
+        'workbench.action.keepEditor',
+      )
+      harness.reader['acceptingOwnPaneFocusReports']++
+      const assertRetained = harness.reader['retainPresentationPlacement'](
+        'readMainEditorGrid/assertInitial',
+      )
+      const clickAtMs = performance.now() + delayMs
+      context.mock.method(performance, 'now', () => clickAtMs)
 
-    // Assert
-    assert.throws(assertRetained, PLACEMENT_REFUSAL)
-  } finally {
-    context.mock.restoreAll()
-    harness.reader['acceptingOwnPaneFocusReports'] = 0
-    await harness.close()
-  }
-})
+      // Act
+      const reportPanes = harness.activatePaneGroupBeforePanes(
+        'codebook.scopedBrowser',
+      )
+      assertRetained()
+      reportPanes()
+
+      // Assert
+      assert.throws(assertRetained, PLACEMENT_REFUSAL)
+    } finally {
+      context.mock.restoreAll()
+      harness.reader['acceptingOwnPaneFocusReports'] = 0
+      await harness.close()
+    }
+  })
 
 // Value: protects=the learner's click from the Study pane into the Application in Cursor while Codebook's own focus command has gone unanswered for ten seconds, past the wait for its answer: the guard refuses it (pass 2, outside voice finding 6 control); fails_when=an effect the editor never answers keeps the handoff's allowance open for good, so the learner's click at any later time passes for Codebook's handoff; no_claim=that real commands answer within the wait (OWN_EFFECT_ANSWER_WAIT_MS)
 test('a placement guard of an entry in Cursor refuses a click from the Study pane into the Application once Codebook’s own focus command went unanswered past its wait', async (context) => {
@@ -328,3 +337,102 @@ test('a placement guard of an entry in Cursor refuses a click from the Study pan
     await harness.close()
   }
 })
+
+// Value: protects=an entry in Cursor takes the Application's report of Codebook's own reveal with the focus, sent 1,600 ms later, as no learner change; fails_when=a reveal that gives an inactive pane the focus is answered when issued, so the late report reads as a click and the entry refuses; why_new=the 1,600 ms test holds a command, and no test holds a reveal, whose answer is the pane's own report; seam=none; no_claim=the real Cursor's timing (the fake editor sends the report late, a native Cursor trial covers it)
+test('a placement guard of an entry in Cursor takes the Application’s report of Codebook’s own reveal with the focus that a busy editor sends 1,600 ms after the reveal', async (context) => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.useHostAppName('Cursor')
+  harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+  harness.addSeparateEditorPart()
+  harness.leaveEmptyGroup(1)
+  harness.focusMutableDraft('cards.tsx', 2)
+  try {
+    // The entry leaves the keyboard in the Study pane, so the Application reads inactive.
+    await harness.reader.open()
+    const application = harness.reader['app']
+    assert.ok(application)
+    // The busy editor sends no report of the reveal until the click's own reports.
+    context.mock.method(application, 'reveal', () => undefined)
+    harness.reader['revealPane'](application, undefined, false)
+    harness.reader['acceptingOwnPaneFocusReports']++
+    const assertRetained = harness.reader['retainPresentationPlacement'](
+      'readMainEditorGrid/assertInitial',
+    )
+    // The busy editor reports the reveal's effect 1,600 ms after Codebook issued it.
+    const reportAtMs = performance.now() + 1_600
+    context.mock.method(performance, 'now', () => reportAtMs)
+
+    // Act
+    // Cursor names the Application's group, the guard asserts, and the panes report after it.
+    const reportPanes = harness.activatePaneGroupBeforePanes(
+      'codebook.scopedBrowser',
+    )
+    assertRetained()
+    reportPanes()
+
+    // Assert
+    assert.doesNotThrow(assertRetained)
+  } finally {
+    context.mock.restoreAll()
+    harness.reader['acceptingOwnPaneFocusReports'] = 0
+    await harness.close()
+  }
+})
+
+/** Reveals the editor reports nothing of, so Codebook answers them when it issues them: one that keeps the keyboard, and one of the pane that has the keyboard already. */
+const REVEALS_ANSWERED_WHEN_ISSUED = [
+  {
+    words: 'a reveal of the Application that keeps the keyboard',
+    pane: 'app',
+    preserveFocus: true,
+  },
+  {
+    words:
+      'a reveal with the focus of the Study pane that has the keyboard already',
+    pane: 'contextPanel',
+    preserveFocus: false,
+  },
+] as const
+
+for (const { words, pane, preserveFocus } of REVEALS_ANSWERED_WHEN_ISSUED)
+  // Value: protects=a click from the Study pane into the Application 1,600 ms after a reveal that keeps the keyboard, or of a pane that has it, is refused; fails_when=such a reveal waits for a report the editor never sends, so it counts as Codebook's own for 5 s and the learner's click passes; why_new=the answered-step rows issue commands, documents and a reveal that takes the focus, and none issues a reveal the editor does not report; seam=none; no_claim=what the real Cursor reports of such a reveal (the fake editor sends none, a native Cursor trial covers it)
+  test(`a placement guard of an entry in Cursor refuses a click from the Study pane into the Application 1,600 ms after ${words}`, async (context) => {
+    // Arrange
+    const harness = await workspaceHarness(false)
+    harness.useHostAppName('Cursor')
+    harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+    harness.addSeparateEditorPart()
+    harness.leaveEmptyGroup(1)
+    harness.focusMutableDraft('cards.tsx', 2)
+    try {
+      // The entry leaves the keyboard in the Study pane.
+      await harness.reader.open()
+      const revealed =
+        pane === 'app' ? harness.reader['app'] : harness.reader['contextPanel']
+      assert.ok(revealed)
+      // The editor sends no report of this reveal, which changes nothing it knows.
+      context.mock.method(revealed, 'reveal', () => undefined)
+      harness.reader['revealPane'](revealed, undefined, preserveFocus)
+      harness.reader['acceptingOwnPaneFocusReports']++
+      const assertRetained = harness.reader['retainPresentationPlacement'](
+        'readMainEditorGrid/assertInitial',
+      )
+      const clickAtMs = performance.now() + 1_600
+      context.mock.method(performance, 'now', () => clickAtMs)
+
+      // Act
+      const reportPanes = harness.activatePaneGroupBeforePanes(
+        'codebook.scopedBrowser',
+      )
+      assertRetained()
+      reportPanes()
+
+      // Assert
+      assert.throws(assertRetained, PLACEMENT_REFUSAL)
+    } finally {
+      context.mock.restoreAll()
+      harness.reader['acceptingOwnPaneFocusReports'] = 0
+      await harness.close()
+    }
+  })
