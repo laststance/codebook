@@ -22,6 +22,7 @@ import {
   APPLICATION_GROUP_TOOK_KEYBOARD_MESSAGE,
   APPLICATION_PANE_CLOSED_MESSAGE,
   APPLICATION_PANE_TITLE,
+  APPLICATION_REGISTRATION_REFUSAL_MESSAGE,
   EDITOR_GROUPS_PRESERVED_MESSAGE,
   CHAT_KEYBOARD_RETURNED_MESSAGES,
   CHOICE_RETIRED_ERROR_KINDS,
@@ -313,6 +314,7 @@ import { focusWebview } from './utils/focusWebview'
 import { foreignPreviewObstacle } from './utils/foreignPreviewObstacle'
 import type { CodebookDiagnostic } from './utils/formatCodebookDiagnostic'
 import type { StudyRemovalAvailability } from './utils/fullLibraryMessage'
+import { groupAwaitingPaneTab } from './utils/groupAwaitingPaneTab'
 import { groupCreatedAtColumn } from './utils/groupCreatedAtColumn'
 import { hasChromeExtensionProfile } from './utils/hasChromeExtensionProfile'
 import { hasRowAtMinimumHeight } from './utils/hasRowAtMinimumHeight'
@@ -440,6 +442,7 @@ import { stripNodeHistorySummaryTexts } from './utils/stripNodeHistorySummaryTex
 import { stripTerminalControls } from './utils/stripTerminalControls'
 import { studyEvidenceDirectory } from './utils/studyEvidenceDirectory'
 import { studyRemovalMessages } from './utils/studyRemovalMessages'
+import { tabModelShapeText } from './utils/tabModelShapeText'
 import { textEditorColumn } from './utils/textEditorColumn'
 import { textEditorFocusState } from './utils/textEditorFocusState'
 import { thrownMessage } from './utils/thrownMessage'
@@ -15689,49 +15692,58 @@ export class StudyWorkspace {
   /**
    * Locks or unlocks the editor's active group and names the group whose lock changed, which the extension API cannot read otherwise; {@link reserveApplicationGroup} locks with it once, right after {@link assertApplicationLockTarget}, {@link unlockOnlyEmptyGroup} unlocks with it and {@link relockOnlyGroup} locks with it again, in place of the bare command. In a window with one group an activation of that group reads like a whole tab model ({@link listsEveryTabGroup}), but the editors activate a group only when another one was active (`doSetGroupActive`: VS Code 1.148.0 `workbench.desktop.main.js` 1388:111640, Cursor 3.33.4 16705:59866, Devin Desktop on VS Code 1.141.2 1945:124000), so such a model in a window that still shows one group came with no activation; none came with the command in the native takes (Issue 398).
    * The command takes no argument and locks the group the editor names as active when it runs (Cursor 3.23.12 `workbench.desktop.main.js` 11684:15251 with 11678:92962 and 11678:65035; VS Code 1.140.0 987:12723 with 981:147922). A group's lock that changes fires its model's `GROUP_LOCKED` change (kind 3) and nothing else (Cursor 17264:18055, VS Code 705:29187); the editor's tab model service has no case for that kind and sends the extension host a whole new tab model, marking as active the group the editor names at that moment, the group the lock just locked (Cursor 17269:31902 and 17269:31013, VS Code 725:7861 and 725:7244). The extension host replaces every group with it and fires one change that lists every group (Cursor `extensionHostProcess.js` 131:33177), while a group the editor only activates is sent alone (131:33740, from 17269:28251). That model is sent while the command runs, before its answer, and the extension host takes the messages in the order they were sent (48:19868), so it reaches this listener before the command's answer; a group Cursor activates after the lock reaches it only afterwards, whether or not before Codebook reads the tab model (row 650).
+   * Whole tab models also come with other changes: VS Code sends one for a group's index, label or editor capabilities and an editor's disposal (VS Code 1.148.0 `MainThreadEditorTabs._updateTabsModel`, red team of Cycle 0158 pass 2), and Cursor 3.29.9 one right after its report of each tab it opens (host trace `cursor-standard-chat-closed-cursor-3.29.9`, 7,920–7,922 ms), where VS Code 1.148.0, Devin Desktop and Cursor 3.32.24 report the tab alone (traces `vscode-replay-reload-chat-open-vscode-1.148.0` at 50,477 ms, `devin-replay-reload-chat-open-devin-1.141.2` at 56,926 ms, `cursor-replay-reload-chat-open-cursor-3.32.24` at 58,697 ms). A lock change alters no group or tab ({@link tabModelShapeText}), so with `skipsChangedModels` a whole model counts only when it shows the groups and tabs the tab model showed just before it: at the group change before it, or, outside Cursor, after the tabs the editor reported alone since, as a lock that follows a learner's new tab within the command's round trip. Others came with their change and are skipped, and listening goes on until the command answers. In Cursor a model that shows only the tabs reported since is that report's rebuild, so there a lock change that follows a learner's tab that closely is skipped too: the lock stays as the command left it, and no lock reaches a group it was not meant for.
    * @param command - The editor's lock or unlock command.
+   * @param skipsChangedModels - Whether a whole tab model that came with a change of a group or a tab is skipped, as {@link unlockOnlyEmptyGroup} and {@link relockOnlyGroup} ask (Cycle 0158 review, pass 2); {@link reserveApplicationGroup}'s lock takes the first whole model, as its native rows were verified with (rows 644, 650 and 668).
    * @returns
-   * - `reported: true` with the identity of the group the first whole tab model during the command names as active, the group whose lock changed; the identity is `undefined` for a group Codebook does not know. `groupCount` is the number of groups that model shows, and `onlyGroupEmpty` whether it shows one group with no tab.
-   * - `reported: false` when no whole tab model arrived: the command changed no group, because the group it reached was locked already (a learner's lock, an earlier window's leftover), or unlocked already.
-   * @example const lockReport = await this.changeActiveEditorGroupLock('workbench.action.lockEditorGroup') // => { reported: true, identity: applicationGroupIdentity, groupCount: 3, onlyGroupEmpty: false } when the lock reached the new Application group
+   * - `reported: true` with the identity of the group the first counted whole tab model during the command names as active, the group whose lock changed; the identity is `undefined` for a group Codebook does not know.
+   * - `reported: false` when no such model arrived: the command changed no group, because the group it reached was locked already (a learner's lock, an earlier window's leftover), or unlocked already.
+   * @example const lockReport = await this.changeActiveEditorGroupLock('workbench.action.lockEditorGroup') // => { reported: true, identity: applicationGroupIdentity } when the lock reached the new Application group
    */
   private async changeActiveEditorGroupLock(
     command:
       'workbench.action.lockEditorGroup' | 'workbench.action.unlockEditorGroup',
-  ): Promise<{
-    reported: boolean
-    identity: symbol | undefined
-    groupCount: number
-    onlyGroupEmpty: boolean
-  }> {
-    let report: {
-      reported: boolean
-      identity: symbol | undefined
-      groupCount: number
-      onlyGroupEmpty: boolean
-    } = {
+    skipsChangedModels = false,
+  ): Promise<{ reported: boolean; identity: symbol | undefined }> {
+    let report: { reported: boolean; identity: symbol | undefined } = {
       reported: false,
       identity: undefined,
-      groupCount: 0,
-      onlyGroupEmpty: false,
     }
+    // The tab model at the last group change, and after the tabs the editor reported alone since.
+    let shapeAtGroupChange = tabModelShapeText(vscode.window.tabGroups.all),
+      shapeAfterTabs = shapeAtGroupChange
+    const rebuildsAfterTabReport = this.isCursorHost()
+    const tabListener = vscode.window.tabGroups.onDidChangeTabs(() => {
+      shapeAfterTabs = tabModelShapeText(vscode.window.tabGroups.all)
+    })
     const listener = vscode.window.tabGroups.onDidChangeTabGroups((event) => {
-      const groups = vscode.window.tabGroups.all
-      // Only the first whole tab model counts: a group activated afterwards comes alone, and names no lock.
-      if (report.reported || !listsEveryTabGroup(event, groups)) return
+      const groups = vscode.window.tabGroups.all,
+        shape = tabModelShapeText(groups)
+      // In Cursor a model that shows only the tabs reported since is their rebuild, no change of its own.
+      const isUnchangedModel =
+        shape === shapeAtGroupChange ||
+        (shape === shapeAfterTabs && !rebuildsAfterTabReport)
+      shapeAtGroupChange = shape
+      shapeAfterTabs = shape
+      // Only the first whole tab model counts: a group activated afterwards comes alone, and names no lock; one that came with a change of a group or a tab is that change's.
+      if (
+        report.reported ||
+        !listsEveryTabGroup(event, groups) ||
+        (skipsChangedModels && !isUnchangedModel)
+      )
+        return
       report = {
         reported: true,
         identity: this.editorGroupIdentities.get(
           vscode.window.tabGroups.activeTabGroup,
         ),
-        groupCount: groups.length,
-        onlyGroupEmpty: groups.length === 1 && groups[0]?.tabs.length === 0,
       }
     })
     try {
       await this.executeEditorCommand(command)
     } finally {
       listener.dispose()
+      tabListener.dispose()
     }
     return report
   }
@@ -18007,6 +18019,7 @@ export class StudyWorkspace {
       column: group.viewColumn,
       contents: contents(group),
     }))
+    const appColumn = STUDY_PRESENTATIONS[this.presentationMode].appColumn
     const focusedGroup = vscode.window.tabGroups.activeTabGroup,
       focusedColumn = focusedGroup.viewColumn,
       focusedTab = focusedGroup.activeTab
@@ -18121,7 +18134,7 @@ export class StudyWorkspace {
         'codebook.scopedBrowser',
         APPLICATION_PANE_TITLE,
         {
-          viewColumn: STUDY_PRESENTATIONS[this.presentationMode].appColumn,
+          viewColumn: appColumn,
           preserveFocus: true,
         },
         {
@@ -18157,6 +18170,10 @@ export class StudyWorkspace {
             (group) =>
               !previous.some((entry) => entry.column === group.viewColumn),
           )
+          // Until a group shows the pane's tab, the empty group the editor adds for the pane's own column stands for the pane's (a Living book layout beside one group).
+          const awaitedAppGroup = appGroups.length
+            ? appGroup
+            : groupAwaitingPaneTab(extra, appColumn)
           // Only the newly requested app may add a group; closed/replaced groups and foreign tab changes retire creation ownership.
           const retained =
             !focusedWebviewClosed &&
@@ -18169,13 +18186,13 @@ export class StudyWorkspace {
               ),
             ) &&
             extra.every(
-              (group) => group === appGroup && contents(group) === '[]',
+              (group) => group === awaitedAppGroup && contents(group) === '[]',
             ) &&
             !closedGroups.length &&
             openedGroups.every(
               (group) =>
                 !previous.some((entry) => entry.column === group.viewColumn) &&
-                group.viewColumn === appGroup?.viewColumn,
+                group.viewColumn === awaitedAppGroup?.viewColumn,
             )
           const active = vscode.window.tabGroups.activeTabGroup,
             currentSource =
@@ -18236,9 +18253,7 @@ export class StudyWorkspace {
                     panel.active &&
                     currentSource === undefined)))
           if (!retained || !sameFocus)
-            throw new Error(
-              'Native panes or learner focus changed while the new application registered; the arrangement was preserved.',
-            )
+            throw new Error(APPLICATION_REGISTRATION_REFUSAL_MESSAGE)
           // Wrapper flags are optimistic: await the actual tab, column and text-focus acknowledgement before passive layout guards.
           return Boolean(
             appGroup &&
@@ -18394,7 +18409,7 @@ export class StudyWorkspace {
    * @param signal - The entry's cancellation.
    * @param firstOpen - Whether the entry is the reader's first.
    * @returns Whether this first entry created the pane, so a refusal closes it; a run's preparation that the queue ran before may have made it instead.
-   * @throws The entry's cancellation, its Close, or the pane's failed creation, once the lock is given back.
+   * @throws The entry's cancellation, its Close, the pane's failed creation, once the lock is given back, or the refusal of a group that came while the lock came off ({@link unlockOnlyEmptyGroup}).
    * @example const createsApp = await this.createEntryApplication(signal, true) // => true: the Application registers in column 1 of a window with one empty locked group
    */
   private async createEntryApplication(
@@ -18417,7 +18432,7 @@ export class StudyWorkspace {
     const [group, ...others] = vscode.window.tabGroups.all
     return (
       !this.app &&
-      // A layout that opens the Application in another column (a saved Living book preference) gets a new group from the editor whatever the lock.
+      // A layout that opens the Application in another column (a saved Living book preference) gets a new group from the editor whatever the lock, which the registration waits for ({@link groupAwaitingPaneTab}).
       STUDY_PRESENTATIONS[this.presentationMode].appColumn ===
         vscode.ViewColumn.One &&
       group?.tabs.length === 0 &&
@@ -18430,7 +18445,7 @@ export class StudyWorkspace {
    * An editor opens no webview in its only group while that group is empty and locked, whatever column is named: it adds a group beside it, and reports that group before the pane's tab (VS Code 1.148.0, Issue 398 attempt a11), which the registration check takes for the learner's change. A window comes to that group by a reload with a replay open ({@link retireProvenLeftoverGroup} keeps it), by a lock the learner set, and in Cursor while its Agent chat is no editor part, when a reservation's own new group is the only one left ({@link hasClosedFirstOriginalGroup}). {@link settleInitialApp} gives the lock back.
    * @param assertCurrent - The transaction's lifetime and cancellation guard.
    * @returns The pane, and whether this call created it: another caller may have made one outside the queue since the transaction began (Cycle 0046 OCR1-7).
-   * @throws What `assertCurrent` or the pane's creation throws, once the lock is given back.
+   * @throws The unlock's refusal when a group came meanwhile ({@link unlockOnlyEmptyGroup}), and what `assertCurrent` or the pane's creation throws, once the lock is given back.
    * @example const { panel, created } = await this.ensureAppInQueue(assertCurrent)
    */
   private async ensureAppInQueue(
@@ -18453,8 +18468,9 @@ export class StudyWorkspace {
 
   /**
    * Takes the lock off the window's only group while that group is empty and the Application would open in it, for {@link ensureAppInQueue}; a window with another group or a tab changes nothing.
-   * The extension API cannot read a lock, so the command runs whether or not the group is locked; its report says whether it was ({@link changeActiveEditorGroupLock}). In a window with one group an activation of that group reads like a lock's change, so one layout read comes first: what the editor sent before it, as when the cold start closed a leftover group, has arrived by its answer. Afterwards only the learner changes the window, and the command, which names no group, reaches the group the editor names as active when it runs: a report whose model shows a tab or a second group names no lock this entry owes back, and a second group that the report names gets its lock back at once (Cycle 0158 review, pass 1). An editor that refuses the command leaves the group as it is.
-   * @returns The group's identity when its lock came off; `undefined` otherwise.
+   * The extension API cannot read a lock, so the command runs whether or not the group is locked; its report says whether it was ({@link changeActiveEditorGroupLock}). In a window with one group an activation of that group reads like a lock's change, so one layout read comes first: what the editor sent before it, as when the cold start closed a leftover group, has arrived by its answer. Afterwards only the learner changes the window, and the command, which names no group, reaches the group the editor names as active when it runs. A tab model that came with a tab or a group the learner opened meanwhile names no lock ({@link changeActiveEditorGroupLock} skips it), so a report that names the only group is that group's own lock, also when the learner's tab stands in it by then. A report that names another group changes no further lock: the unlock may have reached a lock the learner set on a group opened meanwhile, or the model came with that group's index or label, and a lock command, which names no group either, could reach yet another group (Cycle 0158 review, pass 2); the entry refuses then, as for a group the learner opens while the Application registers (decision O14 of Issue 398). An editor that refuses the command leaves the group as it is.
+   * @returns The only group's identity when the report of the unlock names it; `undefined` when no report came.
+   * @throws {@link APPLICATION_REGISTRATION_REFUSAL_MESSAGE} when the report names another group.
    * @example const unlockedGroup = await this.unlockOnlyEmptyGroup() // => undefined in a window whose only group was not locked
    */
   private async unlockOnlyEmptyGroup(): Promise<symbol | undefined> {
@@ -18467,17 +18483,13 @@ export class StudyWorkspace {
       onlyGroup && this.editorGroupIdentities.get(onlyGroup)
     const lock = await this.changeActiveEditorGroupLock(
       'workbench.action.unlockEditorGroup',
+      true,
     ).catch(() => undefined)
     if (!lock?.reported) return undefined
-    // Only a model that still shows the one empty group is its lock's: a tab or another group in it came with the learner's change.
-    if (lock.onlyGroupEmpty) return lock.identity
-    // The command names no group: a group the learner opened and locked while it was on its way gets its lock back while it is still the active one.
-    if (lock.groupCount > 1 && lock.identity !== onlyGroupIdentity)
-      await this.changeLockWhileActive(
-        lock.identity,
-        'workbench.action.lockEditorGroup',
-      )
-    return undefined
+    // A report of another group: a group came meanwhile, so no further lock changes and the entry refuses.
+    if (lock.identity !== onlyGroupIdentity)
+      throw new Error(APPLICATION_REGISTRATION_REFUSAL_MESSAGE)
+    return onlyGroupIdentity
   }
 
   /**
@@ -18500,35 +18512,28 @@ export class StudyWorkspace {
       return
     const lock = await this.changeActiveEditorGroupLock(
       'workbench.action.lockEditorGroup',
+      true,
     ).catch(() => undefined)
     // The lock names no group either: one it set on another group comes off that group again.
     if (lock?.reported && lock.identity !== unlockedGroup)
-      await this.changeLockWhileActive(
-        lock.identity,
-        'workbench.action.unlockEditorGroup',
-      )
+      await this.unlockWhileActive(lock.identity)
   }
 
   /**
-   * Undoes a lock command that reached another group than the one it was meant for, while that group is still the active one; called by {@link unlockOnlyEmptyGroup} and {@link relockOnlyGroup} once {@link changeActiveEditorGroupLock} named that group.
-   * The lock commands take no argument and act on the group the editor names as active when they run, so the command that undoes runs only while the group it must reach is that one; a group the learner activated since keeps its lock as it is.
-   * @param identity - The group the misdirected command reached; `undefined` changes nothing.
-   * @param command - The command that undoes it: a lock for a lock that came off, an unlock for one that was set.
+   * Takes off a lock that {@link relockOnlyGroup}'s command set on another group than the one it gives the lock back to, while that group is still the active one; called once {@link changeActiveEditorGroupLock} named that group.
+   * The unlock command takes no argument and acts on the group the editor names as active when it runs, so it runs only while the group it must reach is that one; a group the learner activated since keeps its lock as it is.
+   * @param identity - The group the misdirected relock reached; `undefined` changes nothing.
    * @returns Once the command answered, or at once when that group is no longer the active one; a command the editor refuses changes nothing.
-   * @example await this.changeLockWhileActive(lock.identity, 'workbench.action.lockEditorGroup') // the learner's new group has its lock again
+   * @example await this.unlockWhileActive(lock.identity) // the learner's new group is unlocked again
    */
-  private async changeLockWhileActive(
-    identity: symbol | undefined,
-    command:
-      'workbench.action.lockEditorGroup' | 'workbench.action.unlockEditorGroup',
-  ): Promise<void> {
+  private async unlockWhileActive(identity: symbol | undefined): Promise<void> {
     if (
       identity === undefined ||
       this.editorGroupIdentities.get(vscode.window.tabGroups.activeTabGroup) !==
         identity
     )
       return
-    await this.executeEditorCommand(command).then(
+    await this.executeEditorCommand('workbench.action.unlockEditorGroup').then(
       () => undefined,
       () => undefined,
     )

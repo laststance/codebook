@@ -985,8 +985,117 @@ test('the next Open Study Workspace arranges the Study after a refused entry lef
   }
 })
 
-// Value: protects=the lock of a group the learner opens and locks while the entry's unlock is on its way: the command names no group, so it reaches that group, and the entry gives that group its lock back; fails_when=the entry keeps the misdirected unlock as the lock it owes the only group and gives nothing back once the window has two groups, so the learner's group stays unlocked (review pass 1 of Cycle 0158); no_claim=whether the entry then arranges the Study, or two learner changes within one round trip of the command
-test('a group the learner opens and locks while the unlock is on its way keeps its lock', async () => {
+// Value: protects=no lock command follows an unlock whose report names a group the learner opened and locked while it was on its way: the lock commands name no group, so the entry changes no further lock, keeps the only group's lock as it was and refuses with the registration's sentence (decisions O14 and O17 of Issue 398); fails_when=the entry locks the group the report names while that group is the active one (the corrective lock of pass 1), which a rebuild for that group's index or label names too, or opens the Application anyway; no_claim=the lock the learner set on the new group at that moment, which the unlock may take off (the README states that limit)
+test('an unlock that reaches a group the learner opened and locked meanwhile sends no lock command, and the entry refuses', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  const unlocking = harness.holdNextCommand(
+    'workbench.action.unlockEditorGroup',
+  )
+  const refused = assert.rejects(harness.reader.open(), {
+    message:
+      'Native panes or learner focus changed while the new application registered; the arrangement was preserved.',
+  })
+  try {
+    await unlocking.started
+
+    // Act
+    harness.focusEmptyGroup(2)
+    harness.lockGroupAsLearner(2)
+    unlocking.release()
+    await refused
+
+    // Assert
+    assert.equal(
+      harness.commands.includes('workbench.action.lockEditorGroup'),
+      false,
+    )
+    assert.equal(arrangedGroups(harness)[0]?.locked, true)
+  } finally {
+    unlocking.release()
+    await harness.close()
+  }
+})
+
+// Value: protects=a whole tab model that changes no group or tab while the entry's unlock is on its way, as VS Code 1.148.0 sends for a group's index or label, locks no group even when it names a group the learner opened meanwhile, and the entry refuses with the registration's sentence; fails_when=the entry takes that model for the unlock's lock change of the named group and locks that group, which never had a lock (red team of review pass 2 of Cycle 0158); no_claim=which change of the editor sent the model
+test('a tab model rebuilt with no change while the unlock is on its way locks no group the learner opened', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  const unlocking = harness.holdNextCommand(
+    'workbench.action.unlockEditorGroup',
+  )
+  const refused = assert.rejects(harness.reader.open(), {
+    message:
+      'Native panes or learner focus changed while the new application registered; the arrangement was preserved.',
+  })
+  try {
+    await unlocking.started
+
+    // Act
+    harness.focusEmptyGroup(2)
+    harness.reportUnchangedTabModel()
+    unlocking.release()
+    await refused
+
+    // Assert
+    assert.deepEqual(arrangedGroups(harness), [
+      { column: 1, locked: true, tabs: [], shown: undefined },
+      { column: 2, locked: false, tabs: [], shown: undefined },
+    ])
+    assert.equal(
+      harness.commands.includes('workbench.action.lockEditorGroup'),
+      false,
+    )
+  } finally {
+    unlocking.release()
+    await harness.close()
+  }
+})
+
+// Value: protects=a third group the learner activates once the entry's unlock reached a group the learner locked gets no lock: the entry sends no lock command after an unlock whose report names another group than the only one; fails_when=the entry locks the group the report names while it is the active one, and that command, which names no group, reaches the group the learner activated before it ran (review pass 2 of Cycle 0158, outside voice 4); no_claim=the lock the learner set on the second group, which the unlock may take off (the README states that limit)
+test('a third group the learner activates after the unlock reached a group the learner locked gets no lock', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  const unlocking = harness.holdNextCommand(
+    'workbench.action.unlockEditorGroup',
+  )
+  const opening = harness.reader.open().then(
+    () => undefined,
+    () => undefined,
+  )
+  try {
+    await unlocking.started
+    harness.focusEmptyGroup(2)
+    harness.focusEmptyGroup(3)
+    harness.activateEditorGroup(2)
+    harness.lockGroupAsLearner(2)
+    const locking = harness.holdNextCommand('workbench.action.lockEditorGroup')
+
+    // Act
+    unlocking.release()
+    // A lock command after the unlock is held here, while the second group is still the active one.
+    await Promise.race([locking.started, opening])
+    harness.activateEditorGroup(3)
+    locking.release()
+    await opening
+
+    // Assert
+    assert.equal(
+      arrangedGroups(harness).find(({ column }) => column === 3)?.locked,
+      false,
+    )
+    assert.equal(
+      harness.commands.includes('workbench.action.lockEditorGroup'),
+      false,
+    )
+  } finally {
+    unlocking.release()
+    await harness.close()
+  }
+})
+
+// Value: protects=the only group gets its lock back when the learner opens a file in it while the entry's unlock is on its way: VS Code 1.148.0 reports that tab alone, with no group change (host trace vscode-replay-reload-chat-open-vscode-1.148.0 at 50,477 ms), and the unlock's whole tab model that follows shows it; fails_when=the entry reads that model as none of the only group's lock because it shows a tab, or because no group change came with the tab, and leaves the group unlocked (review pass 2 of Cycle 0158, outside voice 3); no_claim=Cursor's order of reports, which the next test covers
+test('a file the learner opens in the locked only group while the unlock is on its way leaves that group locked again', async () => {
   // Arrange
   const harness = await windowWithOneLockedGroup()
   const unlocking = harness.holdNextCommand(
@@ -997,13 +1106,80 @@ test('a group the learner opens and locks while the unlock is on its way keeps i
     await unlocking.started
 
     // Act
-    const learnersGroup = harness.focusEmptyGroup(2)
-    harness.lockGroupAsLearner(2)
+    harness.openAnnouncedKeptFile('learner-notes.ts', 1)
     unlocking.release()
     await opening
 
     // Assert
-    assert.equal(Boolean(learnersGroup.locked), true)
+    assert.equal(
+      arrangedGroups(harness).find(({ tabs }) =>
+        tabs.includes('learner-notes.ts'),
+      )?.locked,
+      true,
+    )
+  } finally {
+    unlocking.release()
+    await harness.close()
+  }
+})
+
+// Value: protects=the only group gets its lock back when the learner opens a terminal in it while the entry's unlock is on its way, in an editor that follows each tab's report with a whole tab model (Cursor 3.29.9, host trace cursor-standard-chat-closed-cursor-3.29.9): that rebuild is skipped and the lock's own model counts; fails_when=the entry reads the lock's model as none of the only group's lock because it shows the terminal, and leaves the group unlocked (review pass 2 of Cycle 0158, outside voice 3); no_claim=Cursor 3.32.24, whose takes report a tab with no rebuild, where such a lock may stay off (the README states that limit)
+test('a terminal the learner opens in the locked only group while the unlock is on its way leaves that group locked again in Cursor', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  harness.useHostAppName('Cursor')
+  harness.replaceGroupObjectsOnTabChanges()
+  const unlocking = harness.holdNextCommand(
+    'workbench.action.unlockEditorGroup',
+  )
+  const opening = harness.reader.open().catch(() => undefined)
+  try {
+    await unlocking.started
+
+    // Act
+    harness.focusEditorTerminal(1)
+    unlocking.release()
+    await opening
+
+    // Assert
+    assert.equal(
+      arrangedGroups(harness).find(({ tabs }) => tabs.includes('bash'))?.locked,
+      true,
+    )
+  } finally {
+    unlocking.release()
+    await harness.close()
+  }
+})
+
+// Value: protects=a group the learner opens with a terminal while the entry's unlock is on its way stays unlocked in an editor that follows each tab's report with a whole tab model (Cursor 3.29.9), and no lock command follows the unlock; fails_when=the entry takes that rebuild, which names the learner's group, for the unlock's lock change and locks that group (review pass 2 of Cycle 0158, outside voice 2); no_claim=whether the entry then arranges the Study
+test('a terminal the learner opens in a new group while the unlock is on its way leaves that group unlocked in Cursor', async () => {
+  // Arrange
+  const harness = await windowWithOneLockedGroup()
+  harness.useHostAppName('Cursor')
+  harness.replaceGroupObjectsOnTabChanges()
+  const unlocking = harness.holdNextCommand(
+    'workbench.action.unlockEditorGroup',
+  )
+  const opening = harness.reader.open().catch(() => undefined)
+  try {
+    await unlocking.started
+
+    // Act
+    harness.focusEmptyGroup(2)
+    harness.focusEditorTerminal(2)
+    unlocking.release()
+    await opening
+
+    // Assert
+    assert.equal(
+      arrangedGroups(harness).find(({ tabs }) => tabs.includes('bash'))?.locked,
+      false,
+    )
+    assert.equal(
+      harness.commands.includes('workbench.action.lockEditorGroup'),
+      false,
+    )
   } finally {
     unlocking.release()
     await harness.close()
@@ -1100,7 +1276,7 @@ test('an Open and a run that wait for one Application give the only group its lo
   }
 })
 
-// Value: protects=the lock of the only group stays when the reader's saved layout opens the Application in another column (a Living book preference), where the editor adds that column's group whatever the lock; fails_when=the entry takes the lock off a group the Application never opens in, and the second group then keeps the lock from going back (review pass 1 of Cycle 0158); no_claim=the Living book arrangement itself
+// Value: protects=Open Study Workspace with a saved Living book layout in a window whose only group is empty and locked arranges the Living book, and that group keeps its lock: the editor adds the Application's column-two group whatever the lock and reports it before the pane's tab, which the registration waits for; fails_when=the registration takes that empty new group for one the learner opened and refuses the Open with "Native panes or learner focus changed while the new application registered; the arrangement was preserved." (review pass 2 of Cycle 0158, outside voice 1), or the entry takes the lock off a group the Application never opens in (pass 1); no_claim=the editor's own report order, which the native checks of Issue 398 cover
 test('the only group keeps its lock when a saved Living book layout opens the Application beside it', async () => {
   // Arrange
   const harness = await windowWithOneLockedGroup()
@@ -1109,18 +1285,36 @@ test('the only group keeps its lock when a saved Living book layout opens the Ap
     mode: 'living-book',
   })
   const reader = harness.createReader()
-  const [onlyGroup] = harness.groups
-  assert.ok(onlyGroup)
   try {
     // Act
-    await reader.open().catch(() => undefined)
+    await reader.open()
 
     // Assert
+    assert.deepEqual(arrangedGroups(harness), [
+      {
+        column: 1,
+        locked: true,
+        tabs: ['codebook · Study'],
+        shown: 'codebook · Study',
+      },
+      {
+        column: 2,
+        locked: false,
+        tabs: ['codebook · Application'],
+        shown: 'codebook · Application',
+      },
+      {
+        column: 3,
+        locked: false,
+        tabs: ['Captured-overview.mts'],
+        shown: 'Captured-overview.mts',
+      },
+    ])
+    assert.equal(reader.presentationState().layoutConfirmed, true)
     assert.equal(
       harness.commands.includes('workbench.action.unlockEditorGroup'),
       false,
     )
-    assert.equal(Boolean(onlyGroup.locked), true)
   } finally {
     await reader.dispose()
     await harness.close()

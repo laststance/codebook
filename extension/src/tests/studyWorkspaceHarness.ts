@@ -7853,6 +7853,14 @@ export async function workspaceHarness(
       setGroupLock(group, true)
     },
     /**
+     * Reports a whole new tab model that changes no group or tab, naming the active group, as VS Code 1.148.0 sends for a group's index or label change, an editor's capabilities and an editor's disposal: `MainThreadEditorTabs._updateTabsModel` has no case for those kinds and rebuilds the model (red team of Cycle 0158 pass 2). Every group is listed as changed, as for a lock's change (see `setGroupLock`), and Cursor's model gives every group a new object.
+     * @example harness.reportUnchangedTabModel() // one change lists every group; no group or tab opened, closed or moved
+     */
+    reportUnchangedTabModel(): void {
+      if (replacesGroupObjectsOnTabChanges) replaceGroupObjects()
+      else changedGroups({ opened: [], closed: [], changed: [...groups] })
+    },
+    /**
      * Makes the fake editor answer Cursor's Focus Agent (`composer.focusComposer`) before its chat input has the keyboard, which the chat takes a moment later, just before the editor runs the given one of the reader's following commands: Cursor 3.23.12 runs the command without awaiting the chat's opening (`workbench.desktop.main.js` 17914:19364 `n.handleOpenComposer(…)` in an `async run` that returns nothing; 18566:8949 dispatches to `handleOpenComposerEditor` without awaiting it, which awaits `openComposer` before the input is focused, 18566:8204). In C57 rounds c57-cursor-1f and 1f2 an agent's first run after a reload failed right after its Application stood in its new group (Cycle 0046 row 646).
      * @param commandsBeforeFocus - How many of the reader's commands the editor answers after Focus Agent before the chat input has the keyboard; the chat takes it just before the last of them, or at the next turn of the event loop when fewer commands come.
      * @example harness.focusAgentLater(6) // the chat takes the keyboard just before the sixth command after Focus Agent
