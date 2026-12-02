@@ -277,6 +277,44 @@ test('client manifest chunks are read under their names on disk, without a deplo
   ])
 })
 
+// Value: protects=a browser stop is refused when the client reference manifest names a chunk through encoded .. segments (%2E%2E) that decode to a file outside .next/dev, so a module held beside the build is never sealed; fails_when=the decoded entry is read as a build file and the stop is sealed from .next/outside.js; why_new=Cycle 0158 Task 23 decodes every segment of a manifest entry, which turns an encoded .. into a path step the build containment check must still refuse; seam=a development build whose root page manifest names that entry and whose .next/outside.js holds a valid module of the stop; no_claim=a manifest Next itself wrote (this one is built by hand), or the same refusal for a workspace library's stop
+test('a client manifest chunk entry whose encoded .. segments leave .next/dev is refused and the module beside the build is not sealed', async (context) => {
+  // Arrange
+  const { directory, track } = await repositoryHarness(context),
+    path = 'src/selected.tsx',
+    source = 'const answer = 42;\n'
+  await track(path, source)
+  const build = join(directory, '.next/dev'),
+    manifestPath = join(build, 'server/app/page_client-reference-manifest.js'),
+    outsidePath = join(directory, '.next/outside.js')
+  await mkdir(dirname(manifestPath), { recursive: true })
+  const map = JSON.stringify({
+    version: 3,
+    sources: [join(await realpath(directory), path)],
+    sourcesContent: [source],
+    names: [],
+    mappings: 'AAAA',
+  })
+  const script = `${source}//# sourceMappingURL=data:application/json;base64,${Buffer.from(map).toString('base64')}\n//# sourceURL=webpack-internal:///(app-pages-browser)/./${path}\n`
+  // The decoded entry static/chunks/../../../outside.js resolves one folder above the build; the file holds the stop's module, so reading it would seal the stop.
+  await writeFile(outsidePath, `eval(${JSON.stringify(script)});`)
+  await writeFile(
+    manifestPath,
+    `globalThis.__RSC_MANIFEST["/page"]=${JSON.stringify({ clientModules: { [path]: { chunks: ['static/chunks/%2E%2E/%2E%2E/%2E%2E/outside.js'] } } })};`,
+  )
+  // Act
+  const acquisition = readDevelopmentBundle(directory, {
+    path,
+    hash: sha256(source),
+    line: 1,
+    column: 1,
+  })
+  // Assert
+  await assert.rejects(acquisition, {
+    message: 'Declared chunk escapes the selected build',
+  })
+})
+
 test('a large root chunk yields its bounded selected module without executing unrelated bytes', async (context) => {
   // Arrange
   const { directory, track } = await repositoryHarness(context),
