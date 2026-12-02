@@ -51,7 +51,7 @@ test('no committed host trace fixture holds an absolute path, /Users/ or the rec
       })
 
   // Assert
-  assert.equal(fixtureNames.length, 12)
+  assert.equal(fixtureNames.length, 16)
   assert.deepEqual(leaks, [])
 })
 
