@@ -1058,6 +1058,8 @@ export class StudyWorkspace {
     registration?: { ready(): boolean; dispose(): void; error?: unknown }
     /** The window's only group while its lock is off for this registration ({@link ensureAppInQueue}); {@link settleInitialApp} gives the lock back. */
     unlockedGroup?: symbol
+    /** The one return of that lock, which every caller of {@link settleInitialApp} waits for: a second lock command could undo the learner's unlock that came after the first. */
+    relock?: Promise<void>
   }
   private contextPanel?: vscode.WebviewPanel
   private liveComposition = false
@@ -15680,13 +15682,13 @@ export class StudyWorkspace {
   }
 
   /**
-   * Locks or unlocks the editor's active group and names the group whose lock changed, which the extension API cannot read otherwise; {@link reserveApplicationGroup} locks with it once, right after {@link assertApplicationLockTarget}, {@link unlockOnlyEmptyGroup} unlocks with it and {@link relockOnlyGroup} locks with it again, in place of the bare command. In a window with one group an activation of that group reads like a whole tab model ({@link listsEveryTabGroup}); none came with the command in the native takes (Issue 398).
+   * Locks or unlocks the editor's active group and names the group whose lock changed, which the extension API cannot read otherwise; {@link reserveApplicationGroup} locks with it once, right after {@link assertApplicationLockTarget}, {@link unlockOnlyEmptyGroup} unlocks with it and {@link relockOnlyGroup} locks with it again, in place of the bare command. In a window with one group an activation of that group reads like a whole tab model ({@link listsEveryTabGroup}), but the editors activate a group only when another one was active (`doSetGroupActive`: VS Code 1.148.0 `workbench.desktop.main.js` 1388:111640, Cursor 3.33.4 16705:59866, Devin Desktop on VS Code 1.141.2 1945:124000), so such a model in a window that still shows one group came with no activation; none came with the command in the native takes (Issue 398).
    * The command takes no argument and locks the group the editor names as active when it runs (Cursor 3.23.12 `workbench.desktop.main.js` 11684:15251 with 11678:92962 and 11678:65035; VS Code 1.140.0 987:12723 with 981:147922). A group's lock that changes fires its model's `GROUP_LOCKED` change (kind 3) and nothing else (Cursor 17264:18055, VS Code 705:29187); the editor's tab model service has no case for that kind and sends the extension host a whole new tab model, marking as active the group the editor names at that moment, the group the lock just locked (Cursor 17269:31902 and 17269:31013, VS Code 725:7861 and 725:7244). The extension host replaces every group with it and fires one change that lists every group (Cursor `extensionHostProcess.js` 131:33177), while a group the editor only activates is sent alone (131:33740, from 17269:28251). That model is sent while the command runs, before its answer, and the extension host takes the messages in the order they were sent (48:19868), so it reaches this listener before the command's answer; a group Cursor activates after the lock reaches it only afterwards, whether or not before Codebook reads the tab model (row 650).
    * @param command - The editor's lock or unlock command.
    * @returns
-   * - `reported: true` with the identity of the group the first whole tab model during the command names as active, the group whose lock changed; the identity is `undefined` for a group Codebook does not know.
+   * - `reported: true` with the identity of the group the first whole tab model during the command names as active, the group whose lock changed; the identity is `undefined` for a group Codebook does not know. `groupCount` is the number of groups that model shows, and `onlyGroupEmpty` whether it shows one group with no tab.
    * - `reported: false` when no whole tab model arrived: the command changed no group, because the group it reached was locked already (a learner's lock, an earlier window's leftover), or unlocked already.
-   * @example const lockReport = await this.changeActiveEditorGroupLock('workbench.action.lockEditorGroup') // => { reported: true, identity: applicationGroupIdentity } when the lock reached the new Application group
+   * @example const lockReport = await this.changeActiveEditorGroupLock('workbench.action.lockEditorGroup') // => { reported: true, identity: applicationGroupIdentity, groupCount: 3, onlyGroupEmpty: false } when the lock reached the new Application group
    */
   private async changeActiveEditorGroupLock(
     command:
@@ -15694,23 +15696,31 @@ export class StudyWorkspace {
   ): Promise<{
     reported: boolean
     identity: symbol | undefined
+    groupCount: number
+    onlyGroupEmpty: boolean
   }> {
-    let report: { reported: boolean; identity: symbol | undefined } = {
+    let report: {
+      reported: boolean
+      identity: symbol | undefined
+      groupCount: number
+      onlyGroupEmpty: boolean
+    } = {
       reported: false,
       identity: undefined,
+      groupCount: 0,
+      onlyGroupEmpty: false,
     }
     const listener = vscode.window.tabGroups.onDidChangeTabGroups((event) => {
+      const groups = vscode.window.tabGroups.all
       // Only the first whole tab model counts: a group activated afterwards comes alone, and names no lock.
-      if (
-        report.reported ||
-        !listsEveryTabGroup(event, vscode.window.tabGroups.all)
-      )
-        return
+      if (report.reported || !listsEveryTabGroup(event, groups)) return
       report = {
         reported: true,
         identity: this.editorGroupIdentities.get(
           vscode.window.tabGroups.activeTabGroup,
         ),
+        groupCount: groups.length,
+        onlyGroupEmpty: groups.length === 1 && groups[0]?.tabs.length === 0,
       }
     })
     try {
@@ -18384,7 +18394,7 @@ export class StudyWorkspace {
     signal: AbortSignal | undefined,
     firstOpen: boolean,
   ): Promise<boolean> {
-    if (!this.isOnlyGroupEmpty()) {
+    if (!this.opensApplicationInOnlyEmptyGroup()) {
       const created = !this.app
       this.ensureApp()
       return firstOpen && created
@@ -18395,10 +18405,17 @@ export class StudyWorkspace {
     })
   }
 
-  /** Says whether the editor would open a new Application in the window's only group, which it does not do while that group is empty and locked; asked by {@link createEntryApplication} and {@link unlockOnlyEmptyGroup}. @returns `true` for a reader without its pane in a window with one group and no tab. @example this.isOnlyGroupEmpty() // => false once the Application's tab registered */
-  private isOnlyGroupEmpty(): boolean {
+  /** Says whether a new Application would open in the window's only group, which the editor does not do while that group is empty and locked; asked by {@link createEntryApplication} and {@link unlockOnlyEmptyGroup}. @returns `true` for a reader without its pane whose layout opens the Application in column 1, in a window with one group and no tab. @example this.opensApplicationInOnlyEmptyGroup() // => false once the Application's tab registered, and for a reader whose saved layout is the Living book */
+  private opensApplicationInOnlyEmptyGroup(): boolean {
     const [group, ...others] = vscode.window.tabGroups.all
-    return !this.app && group?.tabs.length === 0 && !others.length
+    return (
+      !this.app &&
+      // A layout that opens the Application in another column (a saved Living book preference) gets a new group from the editor whatever the lock.
+      STUDY_PRESENTATIONS[this.presentationMode].appColumn ===
+        vscode.ViewColumn.One &&
+      group?.tabs.length === 0 &&
+      !others.length
+    )
   }
 
   /**
@@ -18428,20 +18445,32 @@ export class StudyWorkspace {
   }
 
   /**
-   * Takes the lock off the window's only group while that group is empty, for {@link ensureAppInQueue}; a window with another group or a tab changes nothing.
-   * The extension API cannot read a lock, so the command runs whether or not the group is locked; its report says whether it was ({@link changeActiveEditorGroupLock}). In a window with one group an activation of that group reads like a lock's change, so one layout read comes first: what the editor sent before it has arrived by its answer. An editor that refuses the command leaves the group as it is.
+   * Takes the lock off the window's only group while that group is empty and the Application would open in it, for {@link ensureAppInQueue}; a window with another group or a tab changes nothing.
+   * The extension API cannot read a lock, so the command runs whether or not the group is locked; its report says whether it was ({@link changeActiveEditorGroupLock}). In a window with one group an activation of that group reads like a lock's change, so one layout read comes first: what the editor sent before it, as when the cold start closed a leftover group, has arrived by its answer. Afterwards only the learner changes the window, and the command, which names no group, reaches the group the editor names as active when it runs: a report whose model shows a tab or a second group names no lock this entry owes back, and a second group that the report names gets its lock back at once (Cycle 0158 review, pass 1). An editor that refuses the command leaves the group as it is.
    * @returns The group's identity when its lock came off; `undefined` otherwise.
    * @example const unlockedGroup = await this.unlockOnlyEmptyGroup() // => undefined in a window whose only group was not locked
    */
   private async unlockOnlyEmptyGroup(): Promise<symbol | undefined> {
-    if (!this.isOnlyGroupEmpty()) return undefined
+    if (!this.opensApplicationInOnlyEmptyGroup()) return undefined
     await this.executeEditorCommand('vscode.getEditorLayout')
     // Read again: the editor may have told another group meanwhile, whose lock the command would reach.
-    if (!this.isOnlyGroupEmpty()) return undefined
+    if (!this.opensApplicationInOnlyEmptyGroup()) return undefined
+    const [onlyGroup] = vscode.window.tabGroups.all
+    const onlyGroupIdentity =
+      onlyGroup && this.editorGroupIdentities.get(onlyGroup)
     const lock = await this.changeActiveEditorGroupLock(
       'workbench.action.unlockEditorGroup',
     ).catch(() => undefined)
-    return lock?.reported ? lock.identity : undefined
+    if (!lock?.reported) return undefined
+    // Only a model that still shows the one empty group is its lock's: a tab or another group in it came with the learner's change.
+    if (lock.onlyGroupEmpty) return lock.identity
+    // The command names no group: a group the learner opened and locked while it was on its way gets its lock back while it is still the active one.
+    if (lock.groupCount > 1 && lock.identity !== onlyGroupIdentity)
+      await this.changeLockWhileActive(
+        lock.identity,
+        'workbench.action.lockEditorGroup',
+      )
+    return undefined
   }
 
   /**
@@ -18465,20 +18494,37 @@ export class StudyWorkspace {
     const lock = await this.changeActiveEditorGroupLock(
       'workbench.action.lockEditorGroup',
     ).catch(() => undefined)
-    const isMisdirected =
-      lock?.reported === true && lock.identity !== unlockedGroup
-    // The unlock names no group either: it runs only while the group the lock reached is the active one.
-    if (
-      isMisdirected &&
-      this.editorGroupIdentities.get(vscode.window.tabGroups.activeTabGroup) ===
-        lock.identity
-    )
-      await this.executeEditorCommand(
+    // The lock names no group either: one it set on another group comes off that group again.
+    if (lock?.reported && lock.identity !== unlockedGroup)
+      await this.changeLockWhileActive(
+        lock.identity,
         'workbench.action.unlockEditorGroup',
-      ).then(
-        () => undefined,
-        () => undefined,
       )
+  }
+
+  /**
+   * Undoes a lock command that reached another group than the one it was meant for, while that group is still the active one; called by {@link unlockOnlyEmptyGroup} and {@link relockOnlyGroup} once {@link changeActiveEditorGroupLock} named that group.
+   * The lock commands take no argument and act on the group the editor names as active when they run, so the command that undoes runs only while the group it must reach is that one; a group the learner activated since keeps its lock as it is.
+   * @param identity - The group the misdirected command reached; `undefined` changes nothing.
+   * @param command - The command that undoes it: a lock for a lock that came off, an unlock for one that was set.
+   * @returns Once the command answered, or at once when that group is no longer the active one; a command the editor refuses changes nothing.
+   * @example await this.changeLockWhileActive(lock.identity, 'workbench.action.lockEditorGroup') // the learner's new group has its lock again
+   */
+  private async changeLockWhileActive(
+    identity: symbol | undefined,
+    command:
+      'workbench.action.lockEditorGroup' | 'workbench.action.unlockEditorGroup',
+  ): Promise<void> {
+    if (
+      identity === undefined ||
+      this.editorGroupIdentities.get(vscode.window.tabGroups.activeTabGroup) !==
+        identity
+    )
+      return
+    await this.executeEditorCommand(command).then(
+      () => undefined,
+      () => undefined,
+    )
   }
 
   /**
@@ -18496,8 +18542,13 @@ export class StudyWorkspace {
     try {
       await this.waitForAppRegistration(signal, lifetime)
     } finally {
-      await this.relockOnlyGroup(placement?.unlockedGroup)
-      if (placement) placement.unlockedGroup = undefined
+      // The first caller back takes the lock the registration owes and gives it back; every other caller waits for that same return.
+      if (placement?.unlockedGroup !== undefined) {
+        const unlockedGroup = placement.unlockedGroup
+        placement.unlockedGroup = undefined
+        placement.relock = this.relockOnlyGroup(unlockedGroup)
+      }
+      await placement?.relock
     }
     // A Close or a cancellation may have come while the lock went back.
     this.assertLifetime(lifetime)
