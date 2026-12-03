@@ -360,6 +360,7 @@ import { nodeSourceSlotName } from './utils/nodeSourceSlotName'
 import { nodeSourceSlotPath } from './utils/nodeSourceSlotPath'
 import { nodeStopSourceMatches } from './utils/nodeStopSourceMatches'
 import { normalizeNativeSourceText } from './utils/normalizeNativeSourceText'
+import { observeWebviewDelivery } from './utils/observeWebviewDelivery'
 import { OwnEffectAnswers } from './utils/ownEffectAnswers'
 import { paneKeyboardTimeoutMessage } from './utils/paneKeyboardTimeoutMessage'
 import { parseRecordedStudyGroups } from './utils/parseRecordedStudyGroups'
@@ -3971,18 +3972,11 @@ export class StudyWorkspace {
     signal: AbortSignal,
   ): Promise<void> {
     signal.throwIfAborted()
-    let delivery: { accepted: boolean } | { error: unknown } | undefined
     // Observe transport completion without awaiting it outside the same cancellable receipt deadline.
-    Promise.resolve(panel.webview.postMessage(message)).then(
-      (accepted) => {
-        delivery = { accepted }
-      },
-      (error) => {
-        delivery = { error }
-      },
-    )
+    const readDelivery = observeWebviewDelivery(panel.webview, message)
     await waitUntil(
       () => {
+        const delivery = readDelivery()
         if (!delivery) return false
         if ('error' in delivery) throw delivery.error
         if (!delivery.accepted)
