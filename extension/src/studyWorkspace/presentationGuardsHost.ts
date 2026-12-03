@@ -120,7 +120,7 @@ export interface PresentationGuardsHost {
   readonly followedSessions: StudyWorkspace['followedSessions']
   readonly service: StudyWorkspace['service']
   learnerChoseEditorAtFrame: StudyWorkspace['learnerChoseEditorAtFrame']
-  readonly placementEffects: StudyWorkspace['placementEffects']
+  readonly ownEffectAnswers: StudyWorkspace['ownEffectAnswers']
   readonly giveKeyboardBackAtPause: StudyWorkspace['giveKeyboardBackAtPause']
   readonly focusReturnCommand: StudyWorkspace['focusReturnCommand']
   learnerWorkedInEditorAtMs: StudyWorkspace['learnerWorkedInEditorAtMs']
@@ -141,6 +141,7 @@ export interface PresentationGuardsHost {
   readonly contextPanel: StudyWorkspace['contextPanel']
   readonly returningPreparationFocus: StudyWorkspace['returningPreparationFocus']
   readonly placementEvents: StudyWorkspace['placementEvents']
+  readonly paneViewStateReports: StudyWorkspace['paneViewStateReports']
   readonly pendingHistory: StudyWorkspace['pendingHistory']
   readonly assertPresentationIdle: StudyWorkspace['assertPresentationIdle']
   readonly tabIdentity: StudyWorkspace['tabIdentity']
@@ -445,8 +446,8 @@ export function createPresentationGuardsHost(
     set learnerChoseEditorAtFrame(value) {
       workspace['learnerChoseEditorAtFrame'] = value
     },
-    get placementEffects() {
-      return workspace['placementEffects']
+    get ownEffectAnswers() {
+      return workspace['ownEffectAnswers']
     },
     giveKeyboardBackAtPause: (...args) =>
       workspace['giveKeyboardBackAtPause'](...args),
@@ -500,6 +501,9 @@ export function createPresentationGuardsHost(
     },
     get placementEvents() {
       return workspace['placementEvents']
+    },
+    get paneViewStateReports() {
+      return workspace['paneViewStateReports']
     },
     get pendingHistory() {
       return workspace['pendingHistory']

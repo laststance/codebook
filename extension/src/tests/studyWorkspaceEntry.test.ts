@@ -1561,6 +1561,382 @@ test('Open Study Workspace in Cursor right after a reload is not refused when th
   }
 })
 
+for (const { named, kinds } of [
+  {
+    named: 'the Application’s group',
+    kinds: ['codebook.scopedBrowser'],
+  },
+  {
+    named: 'the Application’s group and then the Study’s',
+    kinds: ['codebook.scopedBrowser', 'codebook.studyContext'],
+  },
+] as const)
+  // Value: protects=Open Study Workspace in Cursor 3.32.24 when the editor names the Application's group active while the main grid is read, with the tab-group event first and the panes' own reports after it (Issue 398 Task 4, a window reloaded with a replay open: refused with "Failed checks: app active, context active"), and when it then names the Study's group in the same order: the entry confirms its layout; fails_when=the placement guard takes the panes' states of the moment between those messages as the baseline, so their later reports read as the learner's change, or it expects the Application to be the active one whichever group was named; no_claim=what makes Cursor name the Application's group, the real Cursor's answer (native Cursor trial)
+  test(`Open Study Workspace in Cursor is not refused when the panes report their active states after the group event that names ${named}`, async () => {
+    // Arrange
+    const harness = await workspaceHarness(false)
+    harness.useHostAppName('Cursor')
+    harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+    harness.addSeparateEditorPart()
+    harness.leaveEmptyGroup(1)
+    harness.focusMutableDraft('cards.tsx', 2)
+    let waitedForFocus = false,
+      reportInjected = false
+    const retainPlacement = harness.reader['retainPresentationPlacement'].bind(
+      harness.reader,
+    )
+    harness.reader['retainPresentationPlacement'] = (
+      callSite,
+      ...rest
+    ): (() => void) => {
+      const assertRetained = retainPlacement(callSite, ...rest)
+      if (callSite === 'open/assertPlacement') waitedForFocus = true
+      if (waitedForFocus && callSite === 'readMainEditorGrid/assertInitial') {
+        waitedForFocus = false
+        queueMicrotask(() => {
+          reportInjected = true
+          // Each group event reaches the guard before the panes report, and the layout read answers after all of them.
+          for (const kind of kinds) harness.activatePaneGroupBeforePanes(kind)()
+        })
+      }
+      return assertRetained
+    }
+    try {
+      // Act
+      await harness.reader.open()
+
+      // Assert
+      assert.equal(reportInjected, true)
+      assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+    } finally {
+      await harness.close()
+    }
+  })
+
+for (const { host, appName } of [
+  { host: 'Devin Desktop', appName: 'Devin' },
+  { host: 'VS Code', appName: 'Visual Studio Code' },
+] as const)
+  // Value: protects=Open Study Workspace in Devin Desktop 3.15.14 from a window with one empty group, when the editor names the Application's group active while the main grid is read, with the tab-group event first and the panes' own reports after it and no input of the learner's (Issue 398 Task 22, native: refused with "Failed checks: app active, context active", the group's change 39 ms after the guard armed and the panes' reports 1 ms later), and in VS Code, whose editor core Devin Desktop shares: the entry confirms its layout; fails_when=only Cursor expects the panes' reports that follow their group's, so in another editor those reports read as the learner's change and the entry is refused; why_new=Task 4's tests send that order in Cursor only; seam=the fake editor reports only the pane a step reveals, while the extension host's update names every webview, so the test sends the Application's report of the Study pane's focus before the grid read arms (the native refusal's failed checks show the Application had reported itself inactive then); no_claim=what makes the editor name the Application's group, and whether VS Code sends that order (native trials)
+  test(`Open Study Workspace in ${host} is not refused when the panes report their active states after the group event that names the Application’s group`, async () => {
+    // Arrange
+    const harness = await workspaceHarness(false)
+    harness.useHostAppName(appName)
+    harness.useNativeLayout({ orientation: 0, groups: [{}] })
+    harness.leaveEmptyGroup(1)
+    const logged: CodebookDiagnostic[] = []
+    harness.reader.diagnostics = {
+      log: (entry) => logged.push(entry),
+      show: () => undefined,
+    }
+    let waitedForFocus = false,
+      reportInjected = false
+    const retainPlacement = harness.reader['retainPresentationPlacement'].bind(
+      harness.reader,
+    )
+    harness.reader['retainPresentationPlacement'] = (
+      callSite,
+      ...rest
+    ): (() => void) => {
+      const isGridReadAfterFocus =
+        waitedForFocus && callSite === 'readMainEditorGrid/assertInitial'
+      if (isGridReadAfterFocus) {
+        waitedForFocus = false
+        // The editor reported the Application inactive once the Study pane took the focus, before this guard armed.
+        harness
+          .nativePanels()
+          .find((panel) => panel.kind === 'codebook.scopedBrowser')
+          ?.notifyViewState()
+      }
+      const assertRetained = retainPlacement(callSite, ...rest)
+      if (callSite === 'open/assertPlacement') waitedForFocus = true
+      if (isGridReadAfterFocus)
+        queueMicrotask(() => {
+          reportInjected = true
+          // The group event reaches the guard before the panes report, and the layout read answers after both.
+          harness.activatePaneGroupBeforePanes('codebook.scopedBrowser')()
+        })
+      return assertRetained
+    }
+    try {
+      // Act
+      const outcome = await harness.reader.open().then(
+        () => 'arranged',
+        (error: Error) => error.message,
+      )
+
+      // Assert
+      // A refusal's call site and failed checks come first, so a failing run names them.
+      assert.deepEqual(
+        logged
+          .filter((entry) => entry.surface === 'presentation:placement-refused')
+          .map((entry) => entry.cause.split('\n').slice(1, 3)),
+        [],
+      )
+      assert.equal(outcome, 'arranged')
+      assert.equal(reportInjected, true)
+      assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+    } finally {
+      await harness.close()
+    }
+  })
+
+for (const { host, change, names } of [
+  {
+    host: 'Visual Studio Code',
+    change:
+      'the panes report after the Application’s group is named, long after Codebook’s last own effect',
+    names: 'the learner’s click into the Application',
+  },
+  {
+    host: 'Cursor',
+    change: 'the chat takes the keyboard after the panes reported',
+    names: 'the learner’s click into the Agent chat',
+  },
+] as const)
+  // Value: protects=what an entry still refuses while it measures the grid, beside the reports it accepts right after Codebook's own step: in VS Code the learner's click into the Application long after Codebook's last own effect, in the order of messages Devin Desktop also sends for Codebook's own step (Issue 398 Task 22), and in Cursor the Agent chat's click, after the panes reported, which shows only in the Application's own report, which Cursor 3.27.22 also sends as noise within 1.5 s of Codebook's own effects; fails_when=the pane's report that follows its group's is accepted at any time, or the state a pane reported before its group's change counts again after that pane reported; no_claim=the real editors' answers (native trials)
+  test(`an entry in ${host} refuses ${names} while it measures the grid (${change})`, async (context) => {
+    // Arrange
+    const harness = await workspaceHarness(false)
+    harness.useHostAppName(host)
+    harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+    const chat = harness.addSeparateEditorPart()
+    harness.leaveEmptyGroup(1)
+    harness.focusMutableDraft('cards.tsx', 2)
+    let waitedForFocus = false
+    const retainPlacement = harness.reader['retainPresentationPlacement'].bind(
+      harness.reader,
+    )
+    harness.reader['retainPresentationPlacement'] = (
+      callSite,
+      ...rest
+    ): (() => void) => {
+      const assertRetained = retainPlacement(callSite, ...rest)
+      if (callSite === 'open/assertPlacement') waitedForFocus = true
+      if (waitedForFocus && callSite === 'readMainEditorGrid/assertInitial') {
+        waitedForFocus = false
+        queueMicrotask(() => {
+          // Past the time in which the editor's reports of Codebook's own step are accepted.
+          const afterOwnEffectMs = performance.now() + 10_000
+          // In VS Code the learner clicks into the Application that late; in Cursor the Application's group is named right after Codebook's step, and the chat's click comes that late.
+          if (host !== 'Cursor')
+            context.mock.method(performance, 'now', () => afterOwnEffectMs)
+          harness.activatePaneGroupBeforePanes('codebook.scopedBrowser')()
+          if (host === 'Cursor') {
+            context.mock.method(performance, 'now', () => afterOwnEffectMs)
+            chat.focus()
+          }
+          setImmediate(() => context.mock.restoreAll())
+        })
+      }
+      return assertRetained
+    }
+    try {
+      // Act
+      const opening = harness.reader.open()
+
+      // Assert
+      await assert.rejects(
+        opening,
+        /Native pane, group or focus changed while presentation waited; the learner arrangement was preserved\./,
+      )
+    } finally {
+      context.mock.restoreAll()
+      await harness.close()
+    }
+  })
+
+// Value: protects=a learner's click into the pane in front after Cursor only gave every group a new object while an entry's guard stands: nothing was reported, so the click is refused; fails_when=a rebuilt group object counts as a report of another own pane and the pane's later activation is expected; no_claim=when Cursor rebuilds its groups
+test('a placement guard of an entry in Cursor refuses a click into the pane in front after the groups were rebuilt', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.useHostAppName('Cursor')
+  harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+  const chat = harness.addSeparateEditorPart()
+  harness.leaveEmptyGroup(1)
+  harness.focusMutableDraft('cards.tsx', 2)
+  try {
+    await harness.reader.open()
+    harness.replaceGroupObjectsOnTabChanges()
+    harness.activatePaneByHand('codebook.scopedBrowser')
+    // The chat takes the keyboard, and Cursor goes on naming the Application's group.
+    chat.focus()
+    harness.reader['acceptingOwnPaneFocusReports']++
+    const assertRetained = harness.reader['retainPresentationPlacement'](
+      'readMainEditorGrid/assertInitial',
+    )
+    harness.rewrapGroupObjects()
+    assertRetained()
+
+    // Act
+    harness.activatePaneByHand('codebook.scopedBrowser')
+
+    // Assert
+    assert.throws(
+      assertRetained,
+      /Native pane, group or focus changed while presentation waited/,
+    )
+  } finally {
+    harness.reader['acceptingOwnPaneFocusReports'] = 0
+    await harness.close()
+  }
+})
+
+// Value: protects=a learner's click into the Application while an entry in Cursor measures the grid, after Cursor named the Application's group active while the Agent chat had the keyboard and both panes reported themselves inactive: the focus left no pane of Codebook's, so no handoff between its own panes was seen and the guard refuses the click, as it did before it took the panes' late reports (pass 1, outside voice finding 5); fails_when=every adopted change of the active group in Cursor expects the pane of the named group to report itself active next, so the learner's click into the Application passes for that report and the entry arranges over it; no_claim=what makes Cursor name the Application's group while the chat has the keyboard, the real Cursor's answer (native Cursor trial)
+test('a placement guard of an entry in Cursor refuses a click into the Application after Cursor named its group while the Agent chat had the keyboard', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.useHostAppName('Cursor')
+  harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+  const chat = harness.addSeparateEditorPart()
+  harness.leaveEmptyGroup(1)
+  harness.focusMutableDraft('cards.tsx', 2)
+  try {
+    await harness.reader.open()
+    // The chat takes the keyboard: both panes report themselves inactive, and Cursor goes on naming the Study pane's group.
+    chat.focus()
+    harness.reader['acceptingOwnPaneFocusReports']++
+    const assertRetained = harness.reader['retainPresentationPlacement'](
+      'readMainEditorGrid/assertInitial',
+    )
+    // Cursor names the Application's group, and the guard asserts before the panes report.
+    const reportPanes = harness.activatePaneGroupBeforePanes(
+      'codebook.scopedBrowser',
+    )
+    assertRetained()
+
+    // Act
+    harness.activatePaneByHand('codebook.scopedBrowser')
+    reportPanes()
+
+    // Assert
+    assert.throws(
+      assertRetained,
+      /Native pane, group or focus changed while presentation waited; the learner arrangement was preserved\./,
+    )
+  } finally {
+    harness.reader['acceptingOwnPaneFocusReports'] = 0
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's click from the Study pane into the Application while an entry in Cursor measures the grid long after Codebook's last own step: Cursor names the Application's group before the panes report, the same messages as Codebook's own handoff, and the guard refuses the click (pass 1, Codex structured review); fails_when=a handoff between the own panes is taken for Codebook's at any time, so the learner's click passes for the panes' late reports and the entry arranges over it; no_claim=that the window matches Cursor's real timing (OWN_EFFECT_NOISE_WINDOW_MS, native Cursor trial)
+test('a placement guard of an entry in Cursor refuses a click from the Study pane into the Application long after Codebook’s last own effect', async (context) => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.useHostAppName('Cursor')
+  harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+  harness.addSeparateEditorPart()
+  harness.leaveEmptyGroup(1)
+  harness.focusMutableDraft('cards.tsx', 2)
+  try {
+    // The entry leaves the keyboard in the Study pane.
+    await harness.reader.open()
+    harness.reader['acceptingOwnPaneFocusReports']++
+    const assertRetained = harness.reader['retainPresentationPlacement'](
+      'readMainEditorGrid/assertInitial',
+    )
+    // The learner's click comes ten seconds after the last thing Codebook did.
+    const clickAtMs = performance.now() + 10_000
+    context.mock.method(performance, 'now', () => clickAtMs)
+
+    // Act
+    // Cursor names the Application's group, the guard asserts, and the panes report after it.
+    const reportPanes = harness.activatePaneGroupBeforePanes(
+      'codebook.scopedBrowser',
+    )
+    assertRetained()
+    reportPanes()
+
+    // Assert
+    assert.throws(
+      assertRetained,
+      /Native pane, group or focus changed while presentation waited; the learner arrangement was preserved\./,
+    )
+  } finally {
+    context.mock.restoreAll()
+    harness.reader['acceptingOwnPaneFocusReports'] = 0
+    await harness.close()
+  }
+})
+
+// Value: protects=Codebook's own handoff from the Study pane to the Application in Cursor when a report of the Study pane that leaves its active state as it was (a change of its column or visibility) comes between the group event and the pane's own report: the guard goes on comparing the state the Study pane reported before (pass 1, adversarial native finding 3); fails_when=every view-state report counts as the pane's report of the group's change, so the guard expects the Study pane inactive before it was told and refuses the entry with "Failed checks: context active"; no_claim=which reports Cursor sends between those messages (native Cursor trial)
+test('a placement guard of an entry in Cursor keeps comparing the Study pane’s earlier state through its report that leaves the active state as it was', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.useHostAppName('Cursor')
+  harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+  harness.addSeparateEditorPart()
+  harness.leaveEmptyGroup(1)
+  harness.focusMutableDraft('cards.tsx', 2)
+  try {
+    // The entry leaves the keyboard in the Study pane.
+    await harness.reader.open()
+    const study = harness
+      .nativePanels()
+      .find((panel) => panel.kind === 'codebook.studyContext')
+    assert.ok(study)
+    harness.reader['acceptingOwnPaneFocusReports']++
+    const assertRetained = harness.reader['retainPresentationPlacement'](
+      'readMainEditorGrid/assertInitial',
+    )
+    // Cursor names the Application's group right after Codebook's own step, and the guard asserts before the panes report.
+    harness.activatePaneGroupBeforePanes('codebook.scopedBrowser')
+    assertRetained()
+
+    // Act
+    // The Study pane reports again, still active.
+    study.notifyViewState()
+
+    // Assert
+    assert.doesNotThrow(assertRetained)
+  } finally {
+    harness.reader['acceptingOwnPaneFocusReports'] = 0
+    await harness.close()
+  }
+})
+
+// Value: protects=Codebook's own handoff from the Application to the Study pane in Cursor when a report of a Study pane the reader retired comes between the group event and the current Study pane's own report, inactive where that retired pane last reported itself active: the guard goes on comparing the state the current Study pane reported before (pass 1, adversarial native finding 3); fails_when=a retired pane's report counts as the current pane's, so the guard expects the Study pane active before it was told and refuses the entry with "Failed checks: context active"; no_claim=when Cursor sends a retired pane's report (native Cursor trial)
+test('a placement guard of an entry in Cursor keeps comparing the Study pane’s earlier state through a report of a retired Study pane', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.useHostAppName('Cursor')
+  harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+  harness.addSeparateEditorPart()
+  harness.leaveEmptyGroup(1)
+  harness.focusMutableDraft('cards.tsx', 2)
+  try {
+    // The first entry leaves the keyboard in its Study pane, which reports itself active.
+    await harness.reader.open()
+    const retiredStudy = harness
+      .nativePanels()
+      .find((panel) => panel.kind === 'codebook.studyContext')
+    assert.ok(retiredStudy)
+    // Close and Open retire that Study pane, and the new Application has the keyboard.
+    await harness.reader.close()
+    await harness.reader.open()
+    assert.equal(harness.nativePanels().includes(retiredStudy), false)
+    harness.activatePaneByHand('codebook.scopedBrowser')
+    harness.reader['acceptingOwnPaneFocusReports']++
+    const assertRetained = harness.reader['retainPresentationPlacement'](
+      'readMainEditorGrid/assertInitial',
+    )
+    // Cursor names the Study pane's group right after Codebook's own step, and the guard asserts before the panes report.
+    harness.activatePaneGroupBeforePanes('codebook.studyContext')
+    assertRetained()
+
+    // Act
+    // The retired Study pane reports itself inactive, as the current one still does.
+    retiredStudy.notifyViewState()
+
+    // Assert
+    assert.doesNotThrow(assertRetained)
+  } finally {
+    harness.reader['acceptingOwnPaneFocusReports'] = 0
+    await harness.close()
+  }
+})
+
 // Value: protects=Codebook: Arrange Study Workspace after an Open Study Workspace that the learner's own click refused (native C72-2, 01:14:40 and 01:15:32: the command answered "A presentation change or reader close is pending. Read its state before another control." twice, 80 s apart, until Close and Open recovered it): a learner who clicks one of their text tabs while the entry reads the main grid keeps that focus, the entry reports the learner's change, and the next Arrange answers instead of finding a presentation change still pending; fails_when=the refused entry leaves its presentation transition or operation pending, so every later control is refused with the pending sentence; why_new=Cycle 0072 task 2 follow-up (the refusal path of the entry); seam=addSeparateEditorPart, leaveEmptyGroup, focusMutableDraft (the learner's click during the read), the wrapped placement guard, the reader's open and action; no_claim=that the native pending sentence is reproduced here (it is not: the fake editor leaves nothing pending after this refusal, so this test guards the path and does not fail on the earlier code), the real Cursor's answer (native Cursor trial)
 test('Arrange Study Workspace answers after an Open Study Workspace was refused by the learner clicking a text tab during the main-grid read', async () => {
   // Arrange

@@ -1462,7 +1462,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     endsAtMs: number
     reason: string | (() => string)
   }
-  /** The URL the main frame last committed, for the unreadable-route rule. */
+  /** The URL the main frame is on: the last document it committed, moved by a client-side navigation in a run with a server stop or a sign-in path. Read by the unreadable-route rule and by {@link entryLoadedDeadlineText}. */
   private mainFrameUrl?: string
   /** The entry route's URL pattern, read once ({@link entryRoutePattern}). */
   private entryPattern?: string
@@ -1528,6 +1528,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly appLibraryIdentifications = new Set<Promise<void>>()
   /** What the after conditions last answered while they did not hold, so the run's own deadline, which ends the after wait first, can still name the condition and its hint ({@link afterDeadlineReason}). */
   private lastAfterFailure?: ConfiguredDomFailure
+  /** What the before conditions last answered while they did not hold, so the bound the entry load arms for the rest of the preparation, which ends the before wait first, can still name the condition and its hint ({@link entryLoadedDeadlineText}). */
+  private lastBeforeFailure?: ConfiguredDomFailure
   /** What the current operation's own after conditions last answered while they did not hold, for the same reason as {@link lastAfterFailure} ({@link operationAfterDeadlineText}). */
   private lastOperationAfterFailure?: ConfiguredDomFailure
   /** The phases whose text conditions were journaled as held on one of several elements; each phase is journaled once ({@link journalTextReadings}). */
@@ -5410,8 +5412,34 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.entryLoad = undefined
     // The entry page loaded: the rest of the preparation no longer runs under the entry-load bound (its text would name a pause that is over).
     this.progressDeadline(ACTIVE_TIMEOUT_MS, () =>
-      this.setupDeadlineText(this.preparationBudgetMs),
+      this.entryLoadedDeadlineText(),
     )
+  }
+
+  /**
+   * Words the expiry of the bound the entry load arms for the rest of the preparation, read when it expires: the redirect of a Pages page that left its entry path, else the before condition that has not held while the before wait runs, else the setup deadline's text.
+   * Why it exists: that bound and the before wait ({@link waitForDom}) both last {@link ACTIVE_TIMEOUT_MS} and the bound starts first, so it always ends a before wait whose conditions never hold; its text alone read `Repository setup deadline exceeded`, whose recovery, a retry, fails the same way (Cycle 0158 Task 25, a `form` selector that matched two forms). The before wait's own end refuses a Pages page that left its entry path before it names a condition, and the bound skips that end, so the bound judges the path itself, from the URL the main frame is on.
+   * Called by {@link loadEntryWithRenderStops} as the reason of that bound.
+   * @returns
+   * - A Pages run whose main frame is on another path than the entry path: the `NEXT_ENTRY_REDIRECTED` text ({@link entryRedirectFailureText})
+   * - While a before condition has not held: the before conditions' timeout text ({@link conditionTimeoutText})
+   * - Otherwise: the setup deadline's text ({@link setupDeadlineText})
+   * @example
+   * ```ts
+   * this.entryLoadedDeadlineText() // 'Timed out waiting for configured before conditions: condition 1 (visible) selector-not-unique.'
+   * ```
+   */
+  private entryLoadedDeadlineText(): string {
+    // Only a Pages run: the end of its before wait checks the path before it names a condition ({@link waitForDom}); an App Router run's does not.
+    const redirected =
+      this.pagesRun && this.mainFrameUrl !== undefined
+        ? this.entryRedirectFailureText(this.mainFrameUrl)
+        : undefined
+    if (redirected !== undefined) return redirected
+    const failure = this.lastBeforeFailure
+    return failure
+      ? this.conditionTimeoutText('before', failure)
+      : this.setupDeadlineText(this.preparationBudgetMs)
   }
 
   /**
@@ -7854,28 +7882,42 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Fails the run with `NEXT_ENTRY_REDIRECTED` when the main frame committed a document of another path than the entry path while the entry load is under way, so a `redirect()` of the entry render ends as the redirect it is, whatever stop a shared layout of the target holds.
-   * In a Pages run the text carries the `pages` variant, so the error keeps `details.router` `pages` and `details.sideEffects` `unknown`: the readiness request, and possibly the entry request, already ran the page's data function.
    * Called by {@link onPageNavigated} for a run in the entry-load phase, after the sign-in landing was judged.
    * @param url - The URL the main frame committed.
    * @returns `true` when the run failed now.
    * @example if (this.refuseEntryLoadRedirect('http://localhost:3000/dashboard/other')) return
    */
   private refuseEntryLoadRedirect(url: string): boolean {
+    const text = this.entryRedirectFailureText(url)
+    if (text === undefined) return false
+    this.fail(text)
+    return true
+  }
+
+  /**
+   * Words the `NEXT_ENTRY_REDIRECTED` failure of a main frame that is on another path than the entry path, so every end of a run that finds the page redirected says the same.
+   * In a Pages run the text carries the `pages` variant, so the error keeps `details.router` `pages` and `details.sideEffects` `unknown`: the readiness request, and possibly the entry request, already ran the page's data function; an App Router run keeps its plain text.
+   * Called by {@link refuseEntryLoadRedirect} for the document the main frame committed during the entry load, and by {@link entryLoadedDeadlineText} for the URL the main frame is on when the bound after the entry load ends a Pages run.
+   * @param url - The URL the main frame is on.
+   * @returns The failure text; `undefined` when the URL is on the entry path (a query does not decide) or names no page.
+   * @example
+   * ```ts
+   * this.entryRedirectFailureText(mainFrameUrl) // => 'NEXT_ENTRY_REDIRECTED(pages): The page left the entry path / for /login once the page loaded (a redirect in the page), so Codebook sent no input or click; the browser Codebook opened is closed with the run.' for a Pages run whose entry path is / and whose main frame is on /login
+   * ```
+   */
+  private entryRedirectFailureText(url: string): string | undefined {
     const entryPath = this.definition.configuration.entryPath ?? '/'
     const left = pathnameLeftFromEntry(url, entryPath)
-    if (left === undefined) return false
+    if (left === undefined) return undefined
     const message = nextEntryLeftMessage(entryPath, left, 'after-load')
     // A Pages redirect keeps the Pages fields through the failure text; an App Router run keeps its plain text.
-    this.fail(
-      this.pagesRun
-        ? formatRefusalFailure(
-            'NEXT_ENTRY_REDIRECTED',
-            message,
-            NEXT_PAGES_FAILURE_VARIANT,
-          )
-        : formatRefusalFailure('NEXT_ENTRY_REDIRECTED', message),
-    )
-    return true
+    return this.pagesRun
+      ? formatRefusalFailure(
+          'NEXT_ENTRY_REDIRECTED',
+          message,
+          NEXT_PAGES_FAILURE_VARIANT,
+        )
+      : formatRefusalFailure('NEXT_ENTRY_REDIRECTED', message)
   }
 
   /**
@@ -12096,7 +12138,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       events.push('Page.frameNavigated')
     }
     // A client-side navigation to a sign-in path commits no new document, so it is watched on its own event.
-    // The same event keeps the main frame's URL current for the route rule of a render hit (D18), also without a sign-in path.
+    // The same event keeps the main frame's URL current for the route rule of a render hit (D18) and for the redirect text of the bound after the entry load ({@link entryLoadedDeadlineText}), also without a sign-in path.
     if (
       name === 'browser' &&
       (this.operationsConfiguration?.signInPaths ||
@@ -17451,51 +17493,102 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Takes the paused frame's column as a server stop's bound column when the debugger paused the stop's own breakpoint at another column of the bound line, for {@link inspect} before {@link assertFrameAtBoundPosition} judges the frame.
-   * Why it exists: VS Code's debugger can answer a breakpoint at one column of a line (the call's `(`) while the paused frame maps to another (the callee) for the same generated location; the pause is still the stop's own when the `stopped` event names its acknowledged breakpoint. Without that attribution the stop keeps its bound place and the frame check refuses the pause.
+   * Takes the paused frame's place as a server stop's bound place when the debugger paused the stop's own breakpoint elsewhere than the place it reported for that breakpoint, for {@link inspect} before {@link assertFrameAtBoundPosition} judges the frame.
+   * Why it exists: for one generated location the debugger's place of a breakpoint and the paused frame can differ. VS Code can answer a call's breakpoint at its `(` while the frame maps to the callee, another column of the bound line. V8 moves a breakpoint forward in the generated code's order, which nested JSX does not keep, so the frame can also stand on an earlier line, between the declared line and the line the debugger reported. The pause is still the stop's own when the `stopped` event names its acknowledged breakpoint ({@link ownedHitOf}); without the attribution the stop keeps the reported place and the frame check refuses the pause.
    * @param stop - The paused stop, already bound.
    * @param frame - The debugger's top stack frame, if it reported one.
    * @throws The binding failure of {@link bindBoundPlace} when an earlier stop declared on another line of the file is bound at the frame's place.
-   * @example this.attributeFrameColumn(stop, frame) // stop.bound 25:46 becomes 25:28 for a frame at 25:28 when hitBreakpointIds names the stop's breakpoint
+   * @example
+   * this.attributeFramePlace(stop, frame) // stop.bound 25:46 becomes 25:28 for a frame at 25:28 when hitBreakpointIds names the stop's breakpoint
+   * this.attributeFramePlace(stop, frame) // stop.bound 22:24 becomes 18:5 for a stop declared at 17:3 and a frame at 18:5 when hitBreakpointIds names the stop's breakpoint
    */
-  private attributeFrameColumn(
+  private attributeFramePlace(
     stop: PreparedStop,
     frame: DebugProtocol.StackFrame | undefined,
   ): void {
     const bound = stop.bound
     // Only a server stop in its own file qualifies; a library stop already compares by line.
     if (stop.participant !== 'server' || stop.library || !bound) return
+    const attribution = this.frameAttributionOf(stop, frame, bound)
+    const owned = attribution && this.ownedHitOf(stop)
+    // A frame no case attributes, a missing attribution, or ids that name another breakpoint keep the refusal.
+    if (!attribution || !owned) return
+    this.evidence.record(attribution.entry, {
+      participant: stop.participant,
+      path: stop.bundle.sourcePath,
+      frame: attribution.place,
+      bound,
+      ...owned,
+    })
+    // The frame's place is recorded like any binding: an earlier stop declared on another line of the file must not hold it already.
+    this.bindBoundPlace(stop, attribution.place)
+  }
+
+  /**
+   * Names how a server stop's paused frame may take the place of its bound place, for {@link attributeFramePlace}, before the pause's breakpoint ids are read.
+   * @param stop - The paused server stop, already bound.
+   * @param frame - The debugger's top stack frame, if it reported one.
+   * @param bound - Where the debugger reported the stop's breakpoint.
+   * @returns
+   * - `breakpoint.frame-column-attributed` with the frame's place, for a frame in the stop's file on the bound line at another column
+   * - `breakpoint.frame-place-attributed` with the frame's place, for a frame in the stop's file on an earlier line that the stop's rule accepts ({@link PreparedStop.acceptsBoundLine}, which refuses every line before the declared one)
+   * - `undefined` for no frame, a frame at the bound place or in another file, a line after the bound one, and a line the rule refuses
+   * @example
+   * this.frameAttributionOf(stop, frame, { line: 22, column: 24 }) // { entry: 'breakpoint.frame-place-attributed', place: { line: 18, column: 5 } } for a stop declared at 17:3
+   */
+  private frameAttributionOf(
+    stop: PreparedStop,
+    frame: DebugProtocol.StackFrame | undefined,
+    bound: { line: number; column: number },
+  ):
+    | {
+        entry:
+          | 'breakpoint.frame-column-attributed'
+          | 'breakpoint.frame-place-attributed'
+        place: { line: number; column: number }
+      }
+    | undefined {
     // Kept apart: a failed predicate narrows `frame` to never.
-    const reported = frame && { line: frame.line, column: frame.column }
-    if (isFrameAtPosition(frame, stop.bundle.sourcePath, bound)) return
-    // The frame must stay on the bound line of the bound file; another line is never attributed.
+    const place = frame && { line: frame.line, column: frame.column }
+    // Compared at its own place, a frame can differ only by its file: one in another file is never attributed, and one at the bound place needs nothing.
     if (
-      !reported ||
-      !isFrameAtPosition(frame, stop.bundle.sourcePath, bound, {
-        lineOnly: true,
-      })
+      !place ||
+      !isFrameAtPosition(frame, stop.bundle.sourcePath, place) ||
+      this.isBoundAt(stop, place)
     )
-      return
-    const participant = this.participants.server
+      return undefined
+    if (place.line === bound.line)
+      return { entry: 'breakpoint.frame-column-attributed', place }
+    // An earlier line is the stop's place only where its rule accepts it: the rule refuses every line before the declared one, which ran before the stop's statement.
+    return place.line < bound.line && stop.acceptsBoundLine(place.line)
+      ? { entry: 'breakpoint.frame-place-attributed', place }
+      : undefined
+  }
+
+  /**
+   * Reads the stop's own breakpoint among the ids the `stopped` event of its pause named, for {@link attributeFramePlace}: only a pause at the stop's own breakpoint may give the stop the frame's place.
+   * @param stop - The paused stop.
+   * @returns
+   * - The ids the event named and the stop's acknowledged id, when the ids include it
+   * - `undefined` when the stop's breakpoint has no acknowledged id in the selected session, or the event named another breakpoint or none
+   * @example
+   * this.ownedHitOf(stop) // { hitBreakpointIds: [12], ownedBreakpointId: 12 }
+   */
+  private ownedHitOf(
+    stop: PreparedStop,
+  ): { hitBreakpointIds: number[]; ownedBreakpointId: number } | undefined {
+    const participant = this.participants[stop.participant]
     const ownedId =
       participant.selected &&
       stop.breakpoint?.acknowledgedId(participant.selected)
+    const hitBreakpointIds = participant.hitBreakpointIds
     // Missing attribution, or ids that name another breakpoint, keep the refusal.
-    if (
-      ownedId === undefined ||
-      !participant.hitBreakpointIds?.includes(ownedId)
-    )
-      return
-    this.evidence.record('breakpoint.frame-column-attributed', {
-      participant: stop.participant,
-      path: stop.bundle.sourcePath,
-      frame: reported,
-      bound,
-      hitBreakpointIds: [...participant.hitBreakpointIds],
+    if (ownedId === undefined || !hitBreakpointIds?.includes(ownedId))
+      return undefined
+    return {
+      hitBreakpointIds: [...hitBreakpointIds],
       ownedBreakpointId: ownedId,
-    })
-    // The frame's place is recorded like any binding: an earlier stop declared on another line of the file must not hold it already.
-    this.bindBoundPlace(stop, reported)
+    }
   }
 
   /**
@@ -17563,8 +17656,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       callFrame = stopped.event.callFrames[0]!,
       position = stop.source
     // The paused frame must be the position the debugger bound, which may differ from the requested column and, by the stop's rule, from the declared line.
-    // A server stop the debugger paused at another column of its bound line, naming the stop's own breakpoint, is recorded at the frame's column first.
-    this.attributeFrameColumn(stop, frame)
+    // A server stop the debugger paused elsewhere than it reported (another column of the bound line, or an earlier line from the declared line on), naming the stop's own breakpoint, is recorded at the frame's place first.
+    this.attributeFramePlace(stop, frame)
     // A library stop pauses in a built file whose eval map is line-granular, so only file and line are compared; the generated-position checks below stay exact.
     assertFrameAtBoundPosition(
       frame,
@@ -17992,6 +18085,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Makes one round trip on a participant's inspector channel, called by {@link continue} before the continuation exists.
    * Events on one channel keep their order, so every pause the participant sent before it answered has been read when this returns.
+   * The page's round trip is `Performance.getMetrics`, a command Chrome sends on the renderer's IO channel. While a document navigation waits for its response, Chrome holds every command for the renderer's main thread, `Runtime.evaluate` included, until the navigation commits. A server stop of the entry render holds that response, so a `Runtime.evaluate` sent before the server's resume was never answered (Cycle 0158 Task 24). Blink sends the page's pending events before each pause loop, so this answer still comes after every pause the page made before it. Node's inspector has no `Performance` domain and holds no command, so the server's round trip stays `Runtime.evaluate`.
    * @param name - The participant whose next stop was armed.
    * @throws What the round trip failed with, after the run was failed with a sentence that says that no resume was sent: this read comes before the resume is requested, so its failure is never an uncertain continuation.
    * @example
@@ -18003,11 +18097,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     try {
       const cdp = this.participants[name].cdp
       if (!cdp) throw new Error('Selected native proxy unavailable')
+      // The page answers a command of its IO channel also while its navigation waits for the server this continuation resumes.
+      const roundTrip: Promise<unknown> =
+        name === 'browser'
+          ? cdp.request('Performance.getMetrics', undefined)
+          : cdp.request('Runtime.evaluate', {
+              expression: 'undefined',
+              returnByValue: true,
+            })
       await awaitResponse(
-        cdp.request('Runtime.evaluate', {
-          expression: 'undefined',
-          returnByValue: true,
-        }),
+        roundTrip,
         'earlier pause delivery',
         this.abort.signal,
       )
@@ -18314,7 +18413,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       : 'Repository after condition or input acknowledgement timed out'
   }
   /**
-   * Composes the text of DOM conditions that did not hold within their bound, called by {@link waitForDom} and {@link afterDeadlineReason}.
+   * Composes the text of DOM conditions that did not hold within their bound, called by {@link waitForDom}, {@link afterDeadlineReason} and {@link entryLoadedDeadlineText}.
    * @param phase - Whether the conditions guard the input or prove the result.
    * @param failure - What the page answered last.
    * @returns The timeout text naming the condition (or click target), the reason and the hint.
@@ -18500,10 +18599,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       await waitUntil(
         async () => {
           lastResult = await this.readDom(phase)
-          if (phase === 'after')
-            this.lastAfterFailure = lastResult.ready
-              ? undefined
-              : lastResult.failure
+          const failure = lastResult.ready ? undefined : lastResult.failure
+          // Each phase keeps its own last answer for the deadline that may end its wait first.
+          if (phase === 'after') this.lastAfterFailure = failure
+          else this.lastBeforeFailure = failure
           this.assertSelectorsValid(phase, lastResult.failure)
           return lastResult.ready
         },

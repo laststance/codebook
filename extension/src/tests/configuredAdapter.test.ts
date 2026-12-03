@@ -28,8 +28,10 @@ import { configuredDomExpression } from '../utils/configuredDomExpression'
 import { configuredScrollExpression } from '../utils/configuredScrollExpression'
 import { createBundleVerifier } from '../utils/createBundleVerifier'
 import { inspectConfiguredValues } from '../utils/inspectConfiguredValues'
+import { readAppClientChunks } from '../utils/readAppClientChunks'
 import { readDevelopmentBundle } from '../utils/readDevelopmentBundle'
 import { readRepositoryBuildText } from '../utils/readRepositoryBuildText'
+import { resolveNextClientManifest } from '../utils/resolveNextClientManifest'
 import { sameScriptUrl } from '../utils/sameScriptUrl'
 
 import { createConfiguredStudy } from './utils/createConfiguredStudy'
@@ -207,6 +209,110 @@ test('a source from another route reports the root-page mismatch before browser 
         'Selected source src/dashboard/Header.tsx is not in the client code that the launched page (entryPath "/") loads, and a browser stop can only be armed in that code before input; start the run at the page whose component holds the stop (set entryPath to it) or choose a stop in the launched page\'s own components',
     },
   )
+})
+
+// Value: protects=a browser stop in a client component of a dynamic App route is sealed from the chunk Next writes under the route folder's own name ([id]); fails_when=the chunk is read under the client reference manifest's encoded name (%5Bid%5D) and the seal fails with ENOENT, as Devin Desktop's run on the invoice edit page did (Cycle 0158 Task 23); why_new=Next 16 writes each chunk entry of that manifest URI-encoded (encodeURIPath); seam=a development build whose dynamic route's manifest names its chunk encoded; no_claim=a real Next dev server, or a chunk Next serves only from memory
+test('a browser stop on a dynamic App route is sealed from the chunk Next writes under [id]', async (context) => {
+  // Arrange
+  const { directory, track } = await repositoryHarness(context),
+    path = 'app/ui/invoices/edit-form.tsx',
+    source = 'export const editForm = true;\n'
+  await track(path, source)
+  const build = join(directory, '.next/dev'),
+    manifestPath = join(
+      build,
+      'server/app/invoices/[id]/edit/page_client-reference-manifest.js',
+    ),
+    chunkPath = join(build, 'static/chunks/app/invoices/[id]/edit/page.js')
+  await mkdir(dirname(manifestPath), { recursive: true })
+  await mkdir(dirname(chunkPath), { recursive: true })
+  const map = JSON.stringify({
+    version: 3,
+    sources: [join(await realpath(directory), path)],
+    sourcesContent: [source],
+    names: [],
+    mappings: 'AAAA',
+  })
+  const script = `${source}//# sourceMappingURL=data:application/json;base64,${Buffer.from(map).toString('base64')}\n//# sourceURL=webpack-internal:///(app-pages-browser)/./${path}\n`
+  await writeFile(chunkPath, `eval(${JSON.stringify(script)});`)
+  await writeFile(
+    join(build, 'server/app-paths-manifest.json'),
+    JSON.stringify({
+      '/invoices/[id]/edit/page': 'app/invoices/[id]/edit/page.js',
+    }),
+  )
+  await writeFile(
+    manifestPath,
+    `globalThis.__RSC_MANIFEST["/invoices/[id]/edit/page"]=${JSON.stringify({ clientModules: { [path]: { chunks: ['app/invoices/[id]/edit/page', 'static/chunks/app/invoices/%5Bid%5D/edit/page.js'] } } })};`,
+  )
+  // Act
+  const acquired = await readDevelopmentBundle(
+    directory,
+    { path, hash: sha256(source), line: 1, column: 1 },
+    undefined,
+    '/invoices/05294344/edit',
+  )
+  // Assert
+  assert.equal(acquired.bundle.javascript, script)
+  assert.deepEqual(acquired.discovery.candidates, [
+    'static/chunks/app/invoices/[id]/edit/page.js',
+  ])
+})
+
+// Value: protects=every chunk file a client reference manifest names is read under its name on disk: a deployment id's query is dropped and a name an older Next wrote unencoded is kept; fails_when=an entry with ?dpl= is skipped as no .js file, so the stop's chunk is never searched, or a folder name with a lone % is decoded into another name; why_new=Cycle 0158 Task 23 (the manifest's entries are the paths Next serves the chunks at); seam=a build reader that returns the manifest text; no_claim=a real Next build run with a deployment id
+test('client manifest chunks are read under their names on disk, without a deployment query, an unencoded name kept', async () => {
+  // Arrange
+  const manifest = `globalThis.__RSC_MANIFEST["/a/[slug]/page"]=${JSON.stringify({ clientModules: { 'app/a/[slug]/view.tsx': { chunks: ['app/a/[slug]/page', 'static/chunks/app/a/%5Bslug%5D/page.js?dpl=dpl_1', 'static/chunks/app/100%/page.js', 'static/css/app/a/%5Bslug%5D/page.css'] } } })};`
+  const read = async () => manifest
+  const route = resolveNextClientManifest(
+    { '/a/[slug]/page': 'app/a/[slug]/page.js' },
+    '/a/first',
+  )
+  // Act
+  const { candidates } = await readAppClientChunks(read, route)
+  // Assert
+  assert.deepEqual(candidates, [
+    'static/chunks/app/a/[slug]/page.js',
+    'static/chunks/app/100%/page.js',
+  ])
+})
+
+// Value: protects=a browser stop is refused when the client reference manifest names a chunk through encoded .. segments (%2E%2E) that decode to a file outside .next/dev, so a module held beside the build is never sealed; fails_when=the decoded entry is read as a build file and the stop is sealed from .next/outside.js; why_new=Cycle 0158 Task 23 decodes every segment of a manifest entry, which turns an encoded .. into a path step the build containment check must still refuse; seam=a development build whose root page manifest names that entry and whose .next/outside.js holds a valid module of the stop; no_claim=a manifest Next itself wrote (this one is built by hand), or the same refusal for a workspace library's stop
+test('a client manifest chunk entry whose encoded .. segments leave .next/dev is refused and the module beside the build is not sealed', async (context) => {
+  // Arrange
+  const { directory, track } = await repositoryHarness(context),
+    path = 'src/selected.tsx',
+    source = 'const answer = 42;\n'
+  await track(path, source)
+  const build = join(directory, '.next/dev'),
+    manifestPath = join(build, 'server/app/page_client-reference-manifest.js'),
+    outsidePath = join(directory, '.next/outside.js')
+  await mkdir(dirname(manifestPath), { recursive: true })
+  const map = JSON.stringify({
+    version: 3,
+    sources: [join(await realpath(directory), path)],
+    sourcesContent: [source],
+    names: [],
+    mappings: 'AAAA',
+  })
+  const script = `${source}//# sourceMappingURL=data:application/json;base64,${Buffer.from(map).toString('base64')}\n//# sourceURL=webpack-internal:///(app-pages-browser)/./${path}\n`
+  // The decoded entry static/chunks/../../../outside.js resolves one folder above the build; the file holds the stop's module, so reading it would seal the stop.
+  await writeFile(outsidePath, `eval(${JSON.stringify(script)});`)
+  await writeFile(
+    manifestPath,
+    `globalThis.__RSC_MANIFEST["/page"]=${JSON.stringify({ clientModules: { [path]: { chunks: ['static/chunks/%2E%2E/%2E%2E/%2E%2E/outside.js'] } } })};`,
+  )
+  // Act
+  const acquisition = readDevelopmentBundle(directory, {
+    path,
+    hash: sha256(source),
+    line: 1,
+    column: 1,
+  })
+  // Assert
+  await assert.rejects(acquisition, {
+    message: 'Declared chunk escapes the selected build',
+  })
 })
 
 test('a large root chunk yields its bounded selected module without executing unrelated bytes', async (context) => {

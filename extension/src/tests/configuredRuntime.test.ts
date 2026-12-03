@@ -3235,7 +3235,7 @@ test('a stop moved off the line that declares its required binding is journaled 
   assert.equal(JSON.stringify(facts.armed), '{"line":2,"column":1}')
   assert.equal(
     facts.place,
-    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); Codebook requested the breakpoint on line 2 and the debugger bound it on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
+    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); Codebook requested the breakpoint on line 2 and the debugger paused at it on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
   )
 })
 
@@ -4208,7 +4208,7 @@ test('a browser stop adopted after the debugger moved it past a line that can pa
   assert.ok('text' in inspection)
   assert.equal(
     JSON.parse(JSON.parse(inspection.text).content).place,
-    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger bound the breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner. Line 1 can pause at column 1; declare that column to stop there.',
+    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner. Line 1 can pause at column 1; declare that column to stop there.',
   )
   assert.equal(run.view().failures.length, 0)
 })

@@ -911,6 +911,10 @@ export async function workspaceHarness(
       changed: typeof groups
     }) => void
   >()
+  /** The groups a group event left active, most recent first, each once, as the objects of that moment; kept only in the model of {@link activatesRecentGroupAtActiveRemoval}, and {@link mostRecentlyActiveGroupBesides} follows them through Cursor's rebuilds. */
+  const recentlyActiveGroups: (typeof groups)[number][] = []
+  /** Whether the fake editor activates the main editor's most recently active other group before it removes the active group, as the editors' `doRemoveEmptyGroup` does (`this.getGroups(1)[1]`, then `doSetGroupActive`, before `removeView`; static read of `workbench.desktop.main.js`: VS Code 1.148.0 1388:112752, Cursor 3.33.7 16703:61195). Cursor 3.32.25 reported that activation and the text editor in front of that group 15 ms before the removal (Issue 398, the `cursor-replay-reload-*-cursor-3.32.25` takes). On in a trace replay, whose host order a window test asserts; elsewhere the first group that remains takes the activity, as before. */
+  const activatesRecentGroupAtActiveRemoval = Boolean(options.hostOrder)
   /**
    * Tells the group listeners of a group event; the event names the active group again, so a stale name ends, unless the event is the rebuild Cursor answers a document shown in the main editor with (see `replaceGroupObjects`).
    * @param event - The groups the event opened, closed and changed.
@@ -926,6 +930,15 @@ export async function workspaceHarness(
     keptStaleName?: (typeof groups)[number],
   ): void => {
     staleNamedGroup = keptStaleName
+    // The group the event leaves active becomes the most recently active one, the order the editor keeps of its groups.
+    if (
+      activatesRecentGroupAtActiveRemoval &&
+      recentlyActiveGroups[0] !== activeTabGroup
+    ) {
+      const earlierPlace = recentlyActiveGroups.indexOf(activeTabGroup)
+      if (earlierPlace > 0) recentlyActiveGroups.splice(earlierPlace, 1)
+      recentlyActiveGroups.unshift(activeTabGroup)
+    }
     for (const listener of groupChangeListeners) listener(event)
   }
   const textDocumentChangeListeners = new Set<
@@ -1408,6 +1421,10 @@ export async function workspaceHarness(
   let modelsNativeTabCloseFocus = false
   /** Whether the fake editor removes the group a disposed pane's tab left empty a moment after that tab closed instead of with it; see `removeEmptiedGroupsLater`. */
   let removesEmptiedGroupsLater = false
+  /** The active states the panes go on reporting by their view type while the editor has not told them the newly active group; see `activatePaneGroupBeforePanes`. */
+  const heldPaneActivity = new Map<string, boolean>()
+  /** The view type of the next pane whose first view-state report the fake editor holds back; see `holdNewPaneFirstReport`. */
+  let newPaneFirstReportHeld: string | undefined
   /** The pane whose `active` flag the fake editor has not cleared yet although another group took the focus; see `holdPaneDeactivation`. */
   let heldActivePane: string | undefined
   /** Whether a pane revealed with the keyboard takes it a moment after `reveal()` returned, and whether that late take is being applied now; see `focusRevealedPanesLater`. */
@@ -2734,6 +2751,28 @@ export async function workspaceHarness(
     return unlocked.viewColumn
   }
   /**
+   * Names the main editor's group that a group event named active most recently, besides the active group about to be removed; asked by {@link removeEmptiedGroup} in the model of {@link activatesRecentGroupAtActiveRemoval}. Cursor's chat part is another editor part, whose groups VS Code's removal never activates.
+   * @param removed - The active group the editor is about to remove.
+   * @returns The most recently active other group of the main editor, followed through the object rebuilds of Cursor's model; `undefined` when no other main group was named active.
+   * @example mostRecentlyActiveGroupBesides(emptied) // => the learner's source group, which the entry left for the leftover group it retires
+   */
+  function mostRecentlyActiveGroupBesides(
+    removed: (typeof groups)[number],
+  ): (typeof groups)[number] | undefined {
+    const liveGroups = [
+      ...new Set(
+        recentlyActiveGroups
+          .map(currentGroupOf)
+          .filter((group) => group !== undefined),
+      ),
+    ]
+    // The entries become the live objects, newest first, so replaced and removed groups do not pile up.
+    recentlyActiveGroups.splice(0, recentlyActiveGroups.length, ...liveGroups)
+    return liveGroups.find(
+      (group) => group !== removed && group !== separateEditorPart?.group,
+    )
+  }
+  /**
    * Removes an emptied native group for {@link closeTabs} and pane disposal, modelling the host's editor-part focus restoration.
    * @param emptied - The current group whose last tab closed.
    * @param preserveFocus - Whether the close suppresses native restoration after the grid contracts.
@@ -2748,6 +2787,20 @@ export async function workspaceHarness(
       .toSorted((left, right) => left.viewColumn - right.viewColumn)
     // The editor keeps its last group even when it is empty.
     if (main.length < 2 || !groups.includes(emptied)) return
+    // In the model of `activatesRecentGroupAtActiveRemoval`, the removal of the active group first activates the main editor's most recently active other group.
+    const nextActiveGroup =
+      activatesRecentGroupAtActiveRemoval && activeTabGroup === emptied
+        ? mostRecentlyActiveGroupBesides(emptied)
+        : undefined
+    if (nextActiveGroup) {
+      const editorBeforeActivation = focusedSourceEditor()
+      activeTabGroup = nextActiveGroup
+      changedGroups({ opened: [], closed: [], changed: [nextActiveGroup] })
+      // The editor reports the active text editor only when the group it activated shows another one: two empty groups report none.
+      const editorAfterActivation = focusedSourceEditor()
+      if (editorAfterActivation !== editorBeforeActivation)
+        activeTextEditorChanged(editorAfterActivation)
+    }
     // Cursor rebuilds its editor grid when a group closes, and the text editor that had the keyboard loses it to the page body. A page of the editor that is no text editor (its Settings) lies in the same grid and is modelled the same way; no trace shows that case yet.
     if (
       losesKeyboardWhenGroupCloses &&
@@ -3244,7 +3297,18 @@ export async function workspaceHarness(
     const emit = (message: unknown): void => {
       for (const listener of messageListeners) listener(message)
     }
-    let registered = delayedPanelKind !== kind
+    // VS Code opens a webview panel beside the window's only group while that group is empty and locked, whatever column the panel names (1.148.0, Issue 398 attempt a11).
+    const opensBesideLockedOnlyGroup =
+      groups.length === 1 &&
+      !groups[0]?.tabs.length &&
+      Boolean(groups[0]?.locked)
+    let registered = delayedPanelKind !== kind && !opensBesideLockedOnlyGroup
+    // The extension host names a new pane active until the editor's first report of it (Issue 398 Task 15); see `holdNewPaneFirstReport`.
+    let firstReportHeld = newPaneFirstReportHeld === kind
+    if (firstReportHeld) {
+      newPaneFirstReportHeld = undefined
+      heldPaneActivity.set(kind, true)
+    }
     const disposed: (() => void)[] = [],
       viewChanged: (() => void)[] = []
     // Native webviews create only one missing group, even when a later column was requested.
@@ -3464,6 +3528,8 @@ export async function workspaceHarness(
         }
       },
       get active() {
+        const held = heldPaneActivity.get(kind)
+        if (held !== undefined) return held
         return (
           !registered ||
           heldActivePane === kind ||
@@ -3818,13 +3884,27 @@ export async function workspaceHarness(
       notifyViewState(): void {
         for (const listener of viewChanged) listener()
       },
+      /**
+       * Sends the first view-state report the fake editor held back since the pane's creation, with the pane's real state; see `holdNewPaneFirstReport`.
+       * @example pane.reportFirstViewState() // the Application reports itself inactive
+       */
+      reportFirstViewState(): void {
+        if (!firstReportHeld) return
+        firstReportHeld = false
+        heldPaneActivity.delete(kind)
+        value.notifyViewState()
+      },
       viewListenerCount: () => viewChanged.length,
       disposeListenerCount: () => disposed.length,
       onDidChangeViewState(callback: () => void) {
-        viewChanged.push(callback)
+        // The editor reports nothing of a pane whose first report it still holds: a reveal that changes nothing it knows sends no report.
+        const listener = (): void => {
+          if (!firstReportHeld) callback()
+        }
+        viewChanged.push(listener)
         return {
           dispose(): void {
-            const index = viewChanged.indexOf(callback)
+            const index = viewChanged.indexOf(listener)
             if (index >= 0) viewChanged.splice(index, 1)
           },
         }
@@ -3936,10 +4016,18 @@ export async function workspaceHarness(
       },
     }
     if (kind === 'codebook.repositoryWiki') answerAsWikiDocument(value)
-    // Both hosts initialize optimistic panel flags before the native tab/view-state acknowledgement arrives.
-    const register = (): void => {
+    /**
+     * Registers the panel's tab as the tab its column's group shows; both hosts initialize optimistic panel flags before the native tab/view-state acknowledgement arrives. Called at the panel's creation, by a delayed registration and by {@link registerBesideLockedOnlyGroup}.
+     * @param column - The view column whose group receives the tab.
+     * @param reportsOpenedTab - Whether this call reports the new tab opened in an editor that replaces its group objects; `false` for a caller that reports the tab itself, so the tab is reported opened once.
+     * @example register(added.viewColumn, false) // the caller reports the tab opened and then shown
+     */
+    const register = (
+      column = value.viewColumn ?? 1,
+      reportsOpenedTab = true,
+    ): void => {
       registered = true
-      const group = nativeGroup(value.viewColumn ?? 1)
+      const group = nativeGroup(column)
       // A pane created without the keyboard in front of the text editor that has it hides that editor: the keyboard falls to the page body (row 694).
       if (options?.preserveFocus && textEditorHasKeyboardIn(group))
         keyboardOnBody = true
@@ -3950,8 +4038,8 @@ export async function workspaceHarness(
       }
       if (!group.tabs.includes(nativeTab)) {
         insertAfterShownTab(group, nativeTab)
-        // Cursor reports the opened tab before it reports it as the tab its group shows (obs15 P1: "opened", then "changed").
-        if (replacesGroupObjectsOnTabChanges)
+        // Cursor reports the opened tab before it reports it as the tab its group shows (obs15 P1: "opened", then "changed"); a caller that reports the tab itself owns that report.
+        if (replacesGroupObjectsOnTabChanges && reportsOpenedTab)
           for (const listener of tabChangeListeners)
             listener({ opened: [nativeTab], closed: [], changed: [] })
       }
@@ -3961,7 +4049,38 @@ export async function workspaceHarness(
       returnHiddenEditorArea()
       replaceGroupObjects()
     }
+    /**
+     * Registers the panel beside the window's only group as VS Code 1.148.0 does while that group is empty and locked: the editor adds a group and reports it with no tab, reports the panel's tab in it in a later turn, opened and then shown, and tells the panel its column last (Issue 398 attempt a11: the tab came 23 ms after its group); called at the panel's creation.
+     * @example registerBesideLockedOnlyGroup() // a group event for column 2, then the Application's tab in it
+     */
+    const registerBesideLockedOnlyGroup = (): void => {
+      setImmediate(() => {
+        // A panel closed meanwhile opens no group.
+        if (!panels.has(value)) return
+        const added = nativeGroup(2)
+        setImmediate(() => {
+          // A panel closed before its tab came leaves the added group to the editor, which removes it.
+          if (!panels.has(value)) {
+            const standing = currentGroupOf(added)
+            if (standing && !standing.tabs.length) removeEmptiedGroup(standing)
+            return
+          }
+          register(added.viewColumn, false)
+          // The pane still names its first column while the editor reports its tab, opened and then shown: the tab's only reports, also in an editor that replaces its group objects.
+          for (const changed of [false, true])
+            for (const listener of tabChangeListeners)
+              listener({
+                opened: changed ? [] : [nativeTab],
+                closed: [],
+                changed: changed ? [nativeTab] : [],
+              })
+          value.viewColumn = added.viewColumn
+          value.notifyViewState()
+        })
+      })
+    }
     if (registered) register()
+    else if (opensBesideLockedOnlyGroup) registerBesideLockedOnlyGroup()
     else {
       delayedPanelKind = undefined
       registerDelayedPanel = register
@@ -6500,6 +6619,47 @@ export async function workspaceHarness(
       changedGroups({ opened: [], closed: [], changed: [group] })
     },
     /**
+     * Makes the editor name a Codebook pane's group the active one as an extension host hears it: the tab-group event first, while every pane still reports the active state it had, and the panes' own reports afterwards (Cursor 3.32.24, Issue 398 Task 4: the three messages came within one millisecond).
+     * @param kind - The view type of the pane whose group becomes the active one.
+     * @returns Lets every pane report its active state in the new group, with its view-state notice.
+     * @example const reportPanes = harness.activatePaneGroupBeforePanes('codebook.scopedBrowser')
+     */
+    activatePaneGroupBeforePanes(kind: string): () => void {
+      const pane = [...panels].find((candidate) => candidate.kind === kind)
+      assert.ok(pane)
+      const group = groups.find((candidate) =>
+        candidate.tabs.includes(pane.nativeTab),
+      )
+      assert.ok(group)
+      // Read before the group changes: each pane's report follows the active group otherwise.
+      for (const panel of panels) heldPaneActivity.set(panel.kind, panel.active)
+      group.activeTab = pane.nativeTab
+      activeTabGroup = group
+      changedGroups({ opened: [], closed: [], changed: [group] })
+      return (): void => {
+        heldPaneActivity.clear()
+        for (const panel of panels) panel.notifyViewState()
+      }
+    },
+    /**
+     * Makes the editor answer the next pane of a kind late, as VS Code 1.148.0 and Cursor 3.32.24 answered the Application that the first presentation after a reload created (Issue 398 Task 15): the pane's tab stands in its group at once, the extension host names the pane active from its creation whatever group has the keyboard, and the editor sends no view-state report of it until the test lets it, with the pane's real state then (the native report came 1–8 ms after a placement guard armed).
+     * @param kind - The view type of the pane the reader creates next.
+     * @returns `report`, which sends that pane's first view-state report; it does nothing before the pane exists.
+     * @example
+     * const creation = harness.holdNewPaneFirstReport('codebook.scopedBrowser')
+     * // … the reader creates the Application …
+     * creation.report() // the Application reports itself inactive
+     */
+    holdNewPaneFirstReport(kind: string): { report(): void } {
+      newPaneFirstReportHeld = kind
+      return {
+        report(): void {
+          for (const pane of panels)
+            if (pane.kind === kind) pane.reportFirstViewState()
+        },
+      }
+    },
+    /**
      * Models Cursor 3.27.22 naming the Agent chat's group as the active tab group while a Codebook pane holds the keyboard: the pane's group is the one the editor's commands act on and the pane reports itself active, but `tabGroups.activeTabGroup` keeps naming the chat's group. Needs {@link addSeparateEditorPart}.
      * @param kind - The view type of the pane that holds the keyboard.
      * @example harness.nameChatGroupWhilePaneHoldsKeyboard('codebook.scopedBrowser')
@@ -7780,6 +7940,14 @@ export async function workspaceHarness(
       const group = groups.find((candidate) => candidate.viewColumn === column)
       assert.ok(group, 'No group at that column')
       setGroupLock(group, true)
+    },
+    /**
+     * Reports a whole new tab model that changes no group or tab, naming the active group, as VS Code 1.148.0 sends for a group's index or label change, an editor's capabilities and an editor's disposal: `MainThreadEditorTabs._updateTabsModel` has no case for those kinds and rebuilds the model (red team of Cycle 0158 pass 2). Every group is listed as changed, as for a lock's change (see `setGroupLock`), and Cursor's model gives every group a new object.
+     * @example harness.reportUnchangedTabModel() // one change lists every group; no group or tab opened, closed or moved
+     */
+    reportUnchangedTabModel(): void {
+      if (replacesGroupObjectsOnTabChanges) replaceGroupObjects()
+      else changedGroups({ opened: [], closed: [], changed: [...groups] })
     },
     /**
      * Makes the fake editor answer Cursor's Focus Agent (`composer.focusComposer`) before its chat input has the keyboard, which the chat takes a moment later, just before the editor runs the given one of the reader's following commands: Cursor 3.23.12 runs the command without awaiting the chat's opening (`workbench.desktop.main.js` 17914:19364 `n.handleOpenComposer(…)` in an `async run` that returns nothing; 18566:8949 dispatches to `handleOpenComposerEditor` without awaiting it, which awaits `openComposer` before the input is focused, 18566:8204). In C57 rounds c57-cursor-1f and 1f2 an agent's first run after a reload failed right after its Application stood in its new group (Cycle 0046 row 646).

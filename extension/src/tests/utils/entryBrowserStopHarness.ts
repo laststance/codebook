@@ -80,12 +80,15 @@ export async function armedBrowserEntry(
 /**
  * Opens a `next-dev-webpack` run with a server stop on line 1 and a browser stop on line 3, both at the entry load, the server stop first.
  * @param context - The test.
+ * @param control - The run's control; the entry-load control by default.
+ * @param extra - Harness options added to the defaults, such as `holdNavigation` for a page whose navigation waits for the server's response.
  * @returns The configured runtime harness with a scripted server participant.
  * @example const harness = await serverThenBrowserHarness(context)
  */
 export async function serverThenBrowserHarness(
   context: TestContext,
   control: RuntimeControl = entryControl(context),
+  extra: Partial<Parameters<typeof configuredRuntimeHarness>[3]> = {},
 ): Promise<ConfiguredRuntimeHarness> {
   return configuredRuntimeHarness(
     context,
@@ -104,6 +107,7 @@ export async function serverThenBrowserHarness(
         stopOperations: [0, 0],
         stopParticipants: ['server', 'browser'],
       },
+      ...extra,
     },
   )
 }

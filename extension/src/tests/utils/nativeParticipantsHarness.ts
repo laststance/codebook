@@ -663,12 +663,14 @@ export async function nativeParticipantsHarness(
         failedRegistration = true
         acknowledge(bundle('server').sourcePath)
       }
+      // The run reads a participant's earlier pauses with one round trip: `Performance.getMetrics` on the page's channel, the evaluation of `undefined` on the server's.
+      const readsEarlierPauses =
+        name === 'browser'
+          ? method === 'Performance.getMetrics'
+          : method === 'Runtime.evaluate' &&
+            parameters?.expression === 'undefined'
       // The round trip that reads a participant's earlier pauses fails once, as a channel that closed under it does.
-      if (
-        method === 'Runtime.evaluate' &&
-        parameters?.expression === 'undefined' &&
-        earlierPauseReadFailure?.participant === name
-      ) {
+      if (readsEarlierPauses && earlierPauseReadFailure?.participant === name) {
         const { message } = earlierPauseReadFailure
         earlierPauseReadFailure = undefined
         throw new Error(message)
@@ -676,13 +678,14 @@ export async function nativeParticipantsHarness(
       // A round trip on the browser channel delivers the pause the page made before it.
       if (
         name === 'browser' &&
-        method === 'Runtime.evaluate' &&
-        parameters?.expression === 'undefined' &&
+        readsEarlierPauses &&
         earlyBrowserPause === 'pending'
       ) {
         earlyBrowserPause = 'sent'
         emitDeclaredPause('browser')
       }
+      // Chrome answers an empty list while the page's `Performance` domain is not enabled.
+      if (method === 'Performance.getMetrics') return { metrics: [] }
       // The server module loads while the page is read before the input: the adapter announces the module and verifies its pending breakpoints.
       if (
         method === 'Runtime.evaluate' &&

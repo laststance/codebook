@@ -95,7 +95,7 @@ test('a Node test Inspector of the owned process group passes the check of the s
   inspector.close()
 })
 
-// Value: protects=the folder refusal of an Inspector whose process is in the owned process group carries the real folder that process runs in, so a binding that has no entry pause to hold the process (a Bun test) can end at once naming that folder; fails_when=the refusal carries no folder (the binding can then only ask again until its budget passed), carries the folder as reported instead of by its real path, or no longer reads as the refusal of a different repository that the other bindings ask again on; why_new=p1 red team: the check's folder refusal carried nothing a binding could tell from a failed read; final-range crf#34: the reported folder is spelled with a trailing `/.`, so the real-path check holds where tmpdir() is already canonical; seam=none; no_claim=a real Bun test process (the Bun run's harness reads one through this check)
+// Value: protects=the folder refusal of an Inspector whose process is in the owned process group carries the real folder that process runs in, so a binding that has no entry pause to hold the process (a Bun test) can end at once naming that folder; fails_when=the refusal carries no folder (the binding can then only ask again until its budget passed), carries the folder as reported instead of by its real path, or no longer reads as the refusal of a different repository that the other bindings ask again on; why_new=p1 red team: the check's folder refusal carried nothing a binding could tell from a failed read; final-range crf#34: the reported folder is spelled with a trailing `/.`, so the real-path check holds where tmpdir() is already canonical; Issue 398 Task 13: the expected folder was read after the check had started, so under load a refusal that came first failed the test as an unhandled rejection; seam=none; no_claim=a real Bun test process (the Bun run's harness reads one through this check)
 test('an Inspector of the owned process group that runs in another folder is refused with the real folder it runs in', async (context) => {
   // Arrange
   const processGroup = Number(
@@ -107,6 +107,8 @@ test('an Inspector of the owned process group that runs in another folder is ref
     join(tmpdir(), 'codebook-inspector-folder-'),
   )
   context.after(() => removeTestFolder(otherFolder))
+  // Read before the check starts: an await between the check's promise and assert.rejects leaves a fast refusal without a handler, which node:test fails as an unhandled rejection.
+  const otherFolderRealPath = await realpath(otherFolder)
   // Reported with a trailing `/.` (no join, which would drop it): a spelling that is never the real path, also where tmpdir() is canonical.
   const inspector = inspectorOfThisProcess(`${otherFolder}/.`)
   // Act / Assert
@@ -120,7 +122,7 @@ test('an Inspector of the owned process group that runs in another folder is ref
     ),
     {
       message: 'Node test Inspector belongs to a different repository.',
-      workingFolder: await realpath(otherFolder),
+      workingFolder: otherFolderRealPath,
     },
   )
   inspector.close()

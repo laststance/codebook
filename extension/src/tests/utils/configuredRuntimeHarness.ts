@@ -180,6 +180,22 @@ const DEFAULT_PRESS_FOCUS: PressFocusDescription = {
 }
 /** The source of a fixture that gives none: one statement on line 1 and an empty line 2, declared with `var` so that the stop on line 1, which requires value:nextTheme, stays on its declared line. */
 const FIXTURE_SOURCE = 'var nextTheme = "dark";\n'
+/** The commands Chrome sends a page's renderer on its IO channel (`ShouldSendOnIO`, content/browser/devtools/devtools_session.cc): the only renderer commands it answers while a document navigation waits for its response. */
+const CHROME_IO_CHANNEL_METHODS = new Set([
+  'Debugger.getPossibleBreakpoints',
+  'Debugger.getScriptSource',
+  'Debugger.getStackTrace',
+  'Debugger.pause',
+  'Debugger.removeBreakpoint',
+  'Debugger.resume',
+  'Debugger.setBreakpoint',
+  'Debugger.setBreakpointByUrl',
+  'Debugger.setBreakpointsActive',
+  'Emulation.setScriptExecutionDisabled',
+  'Page.crash',
+  'Performance.getMetrics',
+  'Runtime.terminateExecution',
+])
 
 /**
  * Moves the first cited source of a configured study, and the stop declared in it, to another workspace-relative path, keeping its text and hash.
@@ -310,6 +326,10 @@ export async function configuredRuntimeHarness(
      * Keeps the answer of every `Page.navigate` back, and the main frame's commit with it, until a test calls {@link answerNavigation}, as a pause before the response headers does (spike s05-preshell: answer and commit came after the continue). Only for a run opened with `serverRuntime`.
      */
     holdNavigation?: boolean
+    /**
+     * With {@link holdNavigation}: while a `Page.navigate` is held, the page's channel also holds each `Runtime` and `Debugger` command Chrome sends to the renderer's main thread (every one outside {@link CHROME_IO_CHANNEL_METHODS}) until the navigation is answered, as Chrome 154 does while a document navigation waits for its response (Cycle 0158 Task 24).
+     */
+    navigationHoldsRendererCommands?: boolean
     /** The path the main frame lands on after the nth `Page.navigate` of a saved-session run (zero-based), when it differs from `navigationLandsOn`; later navigations use `navigationLandsOn`. */
     navigationLandings?: string[]
     /** Replaces the declared inspections (default: the value of `nextTheme`), so a test can inspect a local such as a `cookies()` result. */
@@ -952,6 +972,11 @@ export async function configuredRuntimeHarness(
     answer: () => void
     reject: (error: Error) => void
   }[] = []
+  /** The page's commands held until the held navigation is answered ({@link navigationHoldsRendererCommands}), oldest first. */
+  const commandsHeldByNavigation: {
+    release: () => void
+    reject: (error: Error) => void
+  }[] = []
   /** The timeout each `Page.navigate` request asked for (`undefined`: the channel's own default). */
   const navigateTimeouts: (number | undefined)[] = []
   let closeAttempts = 0
@@ -1060,6 +1085,8 @@ export async function configuredRuntimeHarness(
   let isBindingAnsweredWithoutColumn = false
   // The sentence the wait for the before conditions words its timeout with instead of its own.
   let beforeTimeoutSentence: string | undefined
+  // Whether the wait for before conditions that do not hold keeps reading until the run is cancelled, as the real 20 s wait does when a bound that started before it ends the run first.
+  let isBeforeWaitHeld = false
   // The source lines the adapter verifies a breakpoint on; a request on any other line stays unverified, as a debugger leaves one on a line without a mapped position.
   let verifiableLines: number[] | undefined
   let recordingObserver = (): ViewportRecordingObserver | undefined => undefined
@@ -1592,6 +1619,8 @@ export async function configuredRuntimeHarness(
       // A request the channel never answered fails with it, as the real channel's pending requests do.
       for (const held of heldNavigations.splice(0))
         held.reject(new Error('CDP disconnected'))
+      for (const held of commandsHeldByNavigation.splice(0))
+        held.reject(new Error('CDP disconnected'))
       onClose()
     },
     async request(
@@ -1612,6 +1641,16 @@ export async function configuredRuntimeHarness(
       timeout?: number,
     ) {
       if (method.startsWith('Input.')) inputRequests.push(method)
+      // Chrome sends the renderer's main thread a command only once the document navigation that waits for its response commits; the commands of the renderer's IO channel are answered meanwhile.
+      if (
+        options.navigationHoldsRendererCommands &&
+        heldNavigations.length > 0 &&
+        /^(?:Runtime|Debugger)\./.test(method) &&
+        !CHROME_IO_CHANNEL_METHODS.has(method)
+      )
+        await new Promise<void>((release, reject) => {
+          commandsHeldByNavigation.push({ release, reject })
+        })
       // The page close the Vite library route asks for: acknowledged, then the page is detached (unless it stays listed).
       if (method === 'Page.close') {
         if (options.firstCloseFailsAfter && pageCloseAttempts++ === 0) {
@@ -1773,6 +1812,38 @@ export async function configuredRuntimeHarness(
         navigateTimeouts.push(timeout)
         if (options.loadingFromNavigation === navigations.length)
           documentReadyState = 'loading'
+        // What follows the entry document's commit: the page's breakpoints bind and its module is parsed.
+        const settleCommittedDocument = (): void => {
+          bound = !rejectBinding
+          // VS Code can surface a bound source stop during hydration when Codebook arms its breakpoint too early.
+          if (
+            stopAtStartupBreakpoint &&
+            breakpoints.some(
+              (breakpoint) => breakpoint.id === 'owned-breakpoint',
+            )
+          ) {
+            run.onEvent(selected, {
+              seq: ++requestSequence,
+              type: 'event',
+              event: 'stopped',
+              body: { threadId: 1, reason: 'breakpoint' },
+            })
+          }
+          // js-debug can resume internal source-map stops without exposing a DAP stop.
+          if (emitPreparationResume) emitCdpPause()
+          // A library module that only the operation loads is not parsed with the page.
+          if (!options.viteLibrary?.lazy)
+            listeners.get('Debugger.scriptParsed')?.({
+              scriptId: 'actual',
+              url: announcedPageUrlOf(bundle.scriptUrl),
+              executionContextId: 1,
+            })
+          if (emitPreparationResume) {
+            listeners.get('Debugger.resumed')?.({})
+            emitCdpPause()
+            listeners.get('Debugger.resumed')?.({})
+          }
+        }
         if (options.holdNavigation && options.serverRuntime) {
           const url = String(parameters?.url)
           return new Promise<object>((resolve, reject) => {
@@ -1787,6 +1858,8 @@ export async function configuredRuntimeHarness(
                     loaderId: `loader-${++navigationCount}`,
                   },
                 })
+                // The held document is parsed once it commits, as an answered navigation's is.
+                settleCommittedDocument()
                 resolve({})
               },
             })
@@ -1828,33 +1901,7 @@ export async function configuredRuntimeHarness(
             frame: { id: 'main', url: String(parameters?.url) },
           })
         }
-        bound = !rejectBinding
-        // VS Code can surface a bound source stop during hydration when Codebook arms its breakpoint too early.
-        if (
-          stopAtStartupBreakpoint &&
-          breakpoints.some((breakpoint) => breakpoint.id === 'owned-breakpoint')
-        ) {
-          run.onEvent(selected, {
-            seq: ++requestSequence,
-            type: 'event',
-            event: 'stopped',
-            body: { threadId: 1, reason: 'breakpoint' },
-          })
-        }
-        // js-debug can resume internal source-map stops without exposing a DAP stop.
-        if (emitPreparationResume) emitCdpPause()
-        // A library module that only the operation loads is not parsed with the page.
-        if (!options.viteLibrary?.lazy)
-          listeners.get('Debugger.scriptParsed')?.({
-            scriptId: 'actual',
-            url: announcedPageUrlOf(bundle.scriptUrl),
-            executionContextId: 1,
-          })
-        if (emitPreparationResume) {
-          listeners.get('Debugger.resumed')?.({})
-          emitCdpPause()
-          listeners.get('Debugger.resumed')?.({})
-        }
+        settleCommittedDocument()
         return {}
       }
       if (method === 'Debugger.getScriptSource')
@@ -1965,6 +2012,8 @@ export async function configuredRuntimeHarness(
         breakLocationRequestTimeoutsMs.push(timeout)
         return answer
       }
+      // Chrome answers an empty list while the page's `Performance` domain is not enabled.
+      if (method === 'Performance.getMetrics') return { metrics: [] }
       throw new Error(`Unexpected CDP request: ${method}`)
     },
     /** The quiet path answers as the journaled one does; only the real Cdp differs in what it journals. */
@@ -2800,6 +2849,16 @@ export async function configuredRuntimeHarness(
             // A wait is free to word its timeout; the run must know it by its type.
             if (beforeTimeoutSentence)
               throw new WaitTimeoutError(beforeTimeoutSentence)
+            // The real wait looks for its whole bound; a deadline of the run that started first ends it, so only the run cancelling it ends it here.
+            while (isBeforeWaitHeld) {
+              await new Promise<void>((resolve) => {
+                setImmediate(resolve)
+              })
+              signal?.throwIfAborted()
+              const heldValue = await read()
+              signal?.throwIfAborted()
+              if (heldValue) return heldValue
+            }
             return waitUntil(read, description, 0, signal)
           }
           if (
@@ -3180,6 +3239,9 @@ export async function configuredRuntimeHarness(
     /** Answers the oldest held `Page.navigate` and commits the main frame's document for it, as the browser does once the response headers arrive. @example harness.answerNavigation() */
     answerNavigation(): void {
       heldNavigations.shift()?.answer()
+      // The commit sends the page the commands it held, in the order they were sent.
+      if (heldNavigations.length === 0)
+        for (const held of commandsHeldByNavigation.splice(0)) held.release()
     },
     /** Commits another main-frame document with a new loader, as a redirect or a script's `location.replace` does, and says the page is now on this path. @example harness.commitMainFrame('/login') */
     commitMainFrame(path: string): void {
@@ -3437,6 +3499,10 @@ export async function configuredRuntimeHarness(
     failBeforeWith(failure: BeforeFailure): void {
       ready = false
       beforeFailure = failure
+    },
+    /** Makes the wait for before conditions that do not hold keep reading until the run is cancelled, as the real wait does for its whole 20 s while a deadline of the run that started before it ends the run first; without it that wait ends after its first read. @example harness.holdBeforeConditionsWait() */
+    holdBeforeConditionsWait(): void {
+      isBeforeWaitHeld = true
     },
     /** Makes the wait for before conditions that do not hold end with a timeout of the wait's error type worded as this sentence, instead of the wait's own wording. @example harness.wordBeforeTimeoutAs('The page was not ready in time') */
     wordBeforeTimeoutAs(sentence: string): void {

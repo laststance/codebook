@@ -435,7 +435,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.153'
+export const EXTENSION_VERSION = '0.2.154'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -681,6 +681,12 @@ export type ReaderErrorKind = (typeof READER_ERROR_KINDS)[number]['kind']
 /** What the reader says when the learner follows the current run after its Application pane was closed: the pane's closure released the run's viewport and ended the run, so nothing can be shown for it until a new run opens the pane again. */
 export const APPLICATION_PANE_CLOSED_MESSAGE =
   'The Application pane of the current run was closed, which ended that run. Ask your agent for a new run to see the application again.'
+/** What {@link StudyWorkspace} refuses an entry with when the learner opened a file or a group, or moved the focus, while its new Application pane registered, or a file or a group while the lock of the window's only group came off for it: the arrangement stays as the learner left it. */
+export const APPLICATION_REGISTRATION_REFUSAL_MESSAGE =
+  'Native panes or learner focus changed while the new application registered; the arrangement was preserved.'
+/** The Output › Codebook line {@link StudyWorkspace} writes when a Close ends the reader while the lock it took off the window's only group for the Application's registration is still owed and no entry is left to give it back: the group stays unlocked. */
+export const APPLICATION_LOCK_NOT_GIVEN_BACK_LINE =
+  'Editor group lock: the Study workspace closed before the lock of the first editor group, taken off for the Application, was given back'
 /** What the reader says when {@link StudyWorkspace}'s arrangement leaves the learner's editor groups as they are: the grid holds more groups than the Study layout describes, so applying that layout would merge a group into its neighbour. */
 export const EDITOR_GROUPS_PRESERVED_MESSAGE =
   'Existing editor groups were preserved. Use the focus commands or arrange the Codebook panes manually.'
@@ -795,6 +801,8 @@ export const APPLICATION_GROUP_MARKER_VERSION = 1
 /** The version of the record under {@link APPLICATION_GROUP_MARKER_KEY} that names two or more groups Codebook created by their `columns` (the Application's group and the Study Context's created group, finding 599); a reader of {@link APPLICATION_GROUP_MARKER_VERSION} alone ignores it, so it never retires one group of the pair on a proof made for the pair. */
 export const STUDY_GROUPS_MARKER_VERSION = 2
 export const PRESENTATION_READY_TIMEOUT_MS = 5_000
+/** How often an entry looks whether the editor registered its Application ({@link StudyWorkspace}): the lock of a window's only group is off until then, so the wait ends soon after the pane's tab came. */
+export const APPLICATION_REGISTRATION_POLL_MS = 10
 /** Bounds the wait for the Application's tab to stop being a preview after Keep Open ({@link StudyWorkspace}): the editor reports the kept tab within milliseconds, and a tab still a preview after this bound is accepted as it is, so a host where Keep Open leaves a webview tab a preview must not stall every run start by {@link PRESENTATION_READY_TIMEOUT_MS}. */
 export const APPLICATION_TAB_KEEP_PROBE_MS = 500
 /** How long the borrow of the main editor's focus waits for any report after `workbench.action.focusFirstEditorGroup` before it reveals the first group's Codebook pane with the focus instead; Cursor 3.27.22 answers that command from the Agent chat in about 9 ms with no event at all, so a report that comes at all comes within this bound (Cycle 0064 task 4). */
@@ -3309,8 +3317,11 @@ export const REFUSAL_REPORT_EFFECTS = 48
 /** The most documents Codebook itself showed that the reader keeps to tell its own shown tabs from the learner's, in documents. */
 export const SHOWN_DOCUMENTS_KEPT = 32
 
-/** How recent Codebook's own native effect must be for a placement guard to take the Application's inactive report as the editor's noise, in ms: Cursor 3.27.22 reports the Application inactive moments after Codebook moved panes or focus (native C72-2 ddc14faa: the report came 13 ms after the guard armed, 20 ms before its refusal). A report outside this window of Codebook's own effects may be the learner's click into the chat, which keeps the Application's group named, and stays compared. The bound is empirical: the native record gives tens of milliseconds, the rest is margin. */
+/** How recent the editor's answer to Codebook's own native effect must be for a placement guard to take the Application's inactive report as the editor's noise, in ms ({@link OWN_EFFECT_ANSWER_WAIT_MS} covers the time before the answer): Cursor 3.27.22 reports the Application inactive moments after Codebook moved panes or focus (native C72-2 ddc14faa: the report came 13 ms after the guard armed, 20 ms before its refusal). A report outside this window of Codebook's own effects may be the learner's click into the chat, which keeps the Application's group named, and stays compared. The bound is empirical: the native record gives tens of milliseconds, the rest is margin. */
 export const OWN_EFFECT_NOISE_WINDOW_MS = 1_500
+
+/** How long a placement guard counts a native effect Codebook itself issued (an editor command, a shown document, a reveal with the focus) as not answered yet, in ms: an editor report that comes before the editor answered such an effect may still be that effect's, however late a busy editor sends it, and {@link OWN_EFFECT_NOISE_WINDOW_MS} runs from the answer (Issue 398 Task 21: a handoff reported 1,600 ms after its command was refused while the window ran from the issue). Past this bound an effect with no answer counts no more, so one the editor never answers (a command it never settles, or a reveal with the focus of a pane that never reports itself active; a pane closed meanwhile answers its reveal at once) leaves no allowance open for the learner's later click. The bound is the wait of a presentation for the editor's own reports ({@link PRESENTATION_READY_TIMEOUT_MS}). */
+export const OWN_EFFECT_ANSWER_WAIT_MS = PRESENTATION_READY_TIMEOUT_MS
 
 /** How long a new Application group's preparation waits for the editor's own report that it activated the group, in ms; Cursor sends it after the command that made the group answered (N55-F4, row 650). It ends at the report, or here when the editor sends none. The bound is empirical, not derived: N56 on candidates `5b39b767` and `02acefaa` opened the Study workspace 13 times in Cursor 3.27.12 and the report always arrived within it, with no refusal; a report that arrives later is read by the guards as a change the learner made and refuses the open with a report naming the late activation. */
 export const LATE_GROUP_ACTIVATION_WAIT_MS = 150

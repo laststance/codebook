@@ -8,6 +8,8 @@
  * Only `arrange` is replayed here; the other two are recorded for the Open Study Workspace window, whose harness fixture still differs from the take (captured source name, chat tab names).
  *
  * The final-state equality of these tests is not independent evidence for the active group and front tabs: the replay makes the fake follow each delivered event's recorded snapshot (`applyActiveState`), so only the groups, tabs, layout and the two alignment counts are evidence; the active flags are compared as a consistency check.
+ *
+ * The window runs under the editor name the take recorded: the harness's `vscode.env.appName` is the header's `host` (Cursor), so the Study goes through its Cursor branches.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -50,6 +52,9 @@ test('the historical fourth-group Arrange window replays in the recorded Cursor 
   })
   try {
     const replay = harness.hostOrder!
+    // The recorder wrote `vscode.env.appName` as the header's host, and the Study takes Cursor's own branches only under that name.
+    harness.useHostAppName(window.trace.header.host)
+    assert.equal(harness.editor.env.appName, 'Cursor')
     replay.bypass(true)
     harness.useNativeLayout({ orientation: 0, groups: [{}] })
     harness.focusMutableDraft('data.ts', 1)
