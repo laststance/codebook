@@ -450,6 +450,10 @@
           "when": "codebook.isDevinDesktop"
         },
         {
+          "command": "codebook.removeManagedClaudeSetup",
+          "when": "codebook.hasClaudeCode"
+        },
+        {
           "command": "codebook.showKeyboardShortcuts"
         },
         {

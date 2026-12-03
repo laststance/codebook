@@ -24,7 +24,6 @@ import {
 import {
   AGENT_STORAGE_DIRECTORY,
   API_VERSION,
-  CLAUDE_CODE_EXTENSION_ID,
   CANCEL_WIKI_RUN_COMMAND,
   CHANGE_WIKI_LOCATION_ACTION,
   CONNECTION_DESCRIPTOR_SUFFIX,
@@ -299,6 +298,7 @@ import {
   type WikiRunInTheWay,
 } from './utils/startWikiRun'
 import { thrownMessage } from './utils/thrownMessage'
+import { trackClaudeCodeExtension } from './utils/trackClaudeCodeExtension'
 import { unreadWikiUpdateEnd } from './utils/unreadWikiUpdateEnd'
 import { waitForWikiPublish } from './utils/waitForWikiPublish'
 import { watchWikiUpdateSigns } from './utils/watchWikiUpdateSigns'
@@ -526,6 +526,12 @@ export function activate(
       .catch(() => undefined)
   }
   setDevinDesktopContext()
+  // The one lookup of the Claude Code extension; it keeps the key the palette reads for its removal command.
+  const claudeCode = trackClaudeCodeExtension(vscode, {
+    isCursorHost,
+    isDevinHost,
+  })
+  context.subscriptions.push(claudeCode)
   /** The editor host as the LLM Wiki code names it ({@link WikiUpdateHost}). */
   const wikiHost: WikiUpdateHost = isCursorHost ? 'cursor' : 'vscode'
   /** The URI scheme of the editor serving this window's Wiki reader. */
@@ -2759,9 +2765,7 @@ export function activate(
   const claudeSetupInput = (): ClaudeCodeSetupInput => ({
     extensionPath: context.extensionPath,
     storageRoot: context.globalStorageUri.fsPath,
-    claudeExtensionPath: vscode.extensions?.getExtension(
-      CLAUDE_CODE_EXTENSION_ID,
-    )?.extensionPath,
+    claudeExtensionPath: claudeCode.current()?.extensionPath,
     resolveNode: () =>
       resolveExternalNodeExecutable(
         vscode.workspace
@@ -2771,7 +2775,7 @@ export function activate(
   })
   /** Sets the Claude Code extension up beside Copilot Chat when this VS Code window has it installed; a refusal is one warning, never a failure of the Copilot setup that ran before. @example await setUpClaudeIfInstalled() */
   const setUpClaudeIfInstalled = async (): Promise<void> => {
-    if (!vscode.extensions?.getExtension(CLAUDE_CODE_EXTENSION_ID)) return
+    if (!claudeCode.current()) return
     try {
       await setUpClaudeCode(claudeSetupInput())
       void showNotice('information', aiChatReadyMessage('claude'))
