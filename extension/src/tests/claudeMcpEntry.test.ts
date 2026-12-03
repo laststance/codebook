@@ -400,9 +400,9 @@ test(
   },
 )
 
-// Value: protects=a record of an older entry (another Node or storage) next to an entry that already equals the wanted one: the record is made to name that entry, so the removal later finds it; fails_when=the record keeps naming the old entry, and the removal refuses an entry Codebook owns
+// Value: protects=an entry the learner changed by hand to the very one Codebook now wants (the record still names the old Node): setup reports it current but leaves the record alone, so the removal refuses the entry as the learner's and keeps it; fails_when=setup rewrites the record to name the changed entry (the removal then deletes a server the learner changed)
 test(
-  'Claude Code setup makes a record of another entry name the entry that already equals its own',
+  'Claude Code setup leaves a record of another entry as it is next to an entry that equals its own, and the removal keeps that entry',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -421,12 +421,22 @@ test(
       paths.storageRoot,
       paths.homeRoot,
     )
+    const recordAfterSetup = JSON.parse(
+      await readFile(paths.receiptPath, 'utf8'),
+    )
+    const removal = await removeClaudeMcpEntry(
+      paths.program,
+      paths.storageRoot,
+      paths.homeRoot,
+    ).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
     // Assert
     assert.equal(change, 'current')
-    assert.deepEqual(
-      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      SPEC,
-    )
+    assert.deepEqual(recordAfterSetup, NEXT_SPEC)
+    assert.equal(removal, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+    assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
   },
 )
 
@@ -650,9 +660,9 @@ test(
   },
 )
 
-// Value: protects=a replacement whose add fails after the old entry went: the record returns to the previous entry, so the learner can retry and the leftover is never taken for the learner's; fails_when=the record is deleted or names the new entry that never stood
+// Value: protects=a replacement whose add fails after the old entry went: no entry stands, so no record stays either (a record of the removed entry would name a server that is gone); fails_when=the old record is written back or the new one stays while the live state holds no entry
 test(
-  'a failed add after a replacement restores the previous record',
+  'a failed add after a replacement leaves no entry and no record',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -663,7 +673,10 @@ test(
       paths.storageRoot,
       paths.homeRoot,
     )
-    await writeFile(paths.state, JSON.stringify({ __failAdd: true }))
+    await writeFile(
+      paths.state,
+      JSON.stringify({ ...(await paths.servers()), __failAdd: true }),
+    )
     // Act
     const message = await ensureClaudeMcpEntry(
       paths.program,
@@ -676,10 +689,8 @@ test(
     )
     // Assert
     assert.match(message, /^Codebook could not run claude mcp add/)
-    assert.deepEqual(
-      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      SPEC,
-    )
+    assert.equal((await paths.servers()).codebook, undefined)
+    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
   },
 )
 
@@ -714,6 +725,41 @@ test(
       SPEC,
     )
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
+  },
+)
+
+// Value: protects=a live entry whose printed block holds the words of the no-such-server answer (here an environment variable's value): a get that succeeded never reads as missing, so the removal refuses the entry and keeps the record; fails_when=the words anywhere in the output read as missing (the removal then clears the record of a live entry and reports it removed)
+test(
+  'Claude Code removal keeps the record of a live entry whose printed block holds the no-such-server text',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const withText = {
+      scope: USER_SCOPE,
+      command: SPEC.command,
+      args: SPEC.args,
+      env: { NOTE: 'No MCP server named "codebook"' },
+    }
+    await writeFile(paths.state, JSON.stringify({ codebook: withText }))
+    await mkdir(join(paths.storageRoot, 'claude-mcp'))
+    await writeFile(paths.receiptPath, JSON.stringify(SPEC))
+    // Act
+    const removal = await removeClaudeMcpEntry(
+      paths.program,
+      paths.storageRoot,
+      paths.homeRoot,
+    ).then(
+      (outcome) => outcome,
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(removal, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+    assert.deepEqual((await paths.servers()).codebook, withText)
+    assert.deepEqual(
+      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
+      SPEC,
+    )
   },
 )
 

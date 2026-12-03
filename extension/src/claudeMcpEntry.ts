@@ -41,7 +41,7 @@ export interface ClaudeMcpEntrySpec {
  * What {@link ensureClaudeMcpEntry} did.
  * - `added`: no entry stood, and Codebook added its own.
  * - `replaced`: an entry Codebook added earlier, for another Node or storage, was replaced.
- * - `current`: the entry already was the one wanted (when no record named it, it stays unrecorded: the learner added it).
+ * - `current`: the entry already was the one wanted; the record stays as it was (when none named it, the learner added or changed the entry, and it stays the learner's).
  */
 type ClaudeMcpEntryChange = 'added' | 'replaced' | 'current'
 
@@ -179,7 +179,7 @@ const ENVIRONMENT_BLOCK_PATTERN =
  * Reads the entry named codebook the way `claude mcp get` prints it, without ever opening Claude Code's shared config file.
  * @param program - The Claude Code program.
  * @param homeRoot - The folder the command runs in.
- * @returns `'missing'` when no such server exists, `'other'` when it lives outside the user scope, is no stdio server (it has no command) or carries an environment variable (Codebook's entry carries none, so such an entry is the learner's), else its command and arguments (the arguments as one joined string, the form `get` prints).
+ * @returns `'missing'` when the command exited non-zero with the no-such-server text (a command that succeeded printed an entry, whose values may hold that text), `'other'` when it lives outside the user scope, is no stdio server (it has no command) or carries an environment variable (Codebook's entry carries none, so such an entry is the learner's), else its command and arguments (the arguments as one joined string, the form `get` prints).
  * @throws A fixed sentence when the command could not run or printed a shape this code does not know.
  * @example await readClaudeMcpEntry('claude', '/home/me') // => { command: '/usr/bin/node', args: ['/ext/dist/claudeMcpBridge.js /private/agent'] }
  */
@@ -187,12 +187,16 @@ async function readClaudeMcpEntry(
   program: string,
   homeRoot: string,
 ): Promise<ClaudeMcpEntrySpec | 'missing' | 'other'> {
-  const { output } = await runClaudeMcp(
+  const { output, failed } = await runClaudeMcp(
     program,
     ['get', CLAUDE_MCP_SERVER_NAME],
     homeRoot,
   )
-  if (output.includes(`No MCP server named "${CLAUDE_MCP_SERVER_NAME}"`))
+  // Only a command that exited non-zero answers "no such server": the block of a live entry may hold that text in a value.
+  if (
+    failed &&
+    output.includes(`No MCP server named "${CLAUDE_MCP_SERVER_NAME}"`)
+  )
     return 'missing'
   // A label's value stays on its own line: `[ \t]` never crosses a line break.
   const field = (label: string): string | undefined =>
@@ -305,16 +309,14 @@ async function removeOwnedEntry(
  * Adds Codebook's entry and keeps the record exactly as the result says: after a failed or killed `add` the entry is read again, because the command may have written it before it failed.
  * @param program - The Claude Code program.
  * @param spec - The entry to add.
- * @param previous - The record before this change, restored when no entry of this change stands.
  * @param storageRoot - Codebook's private storage.
  * @param homeRoot - The folder the command runs in.
- * @throws A fixed sentence when no entry equal to `spec` stands afterwards, with the record restored; {@link CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE} when the look at the entry failed too, with the record kept (the entry may stand, and a second setup settles it).
- * @example await addRecordedEntry('claude', spec, undefined, '/private', '/home/me')
+ * @throws A fixed sentence when no entry equal to `spec` stands afterwards, with the record deleted (an earlier record names an entry that is gone, or none ever stood); {@link CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE} when the look at the entry failed too, with the record kept (the entry may stand, and a second setup settles it).
+ * @example await addRecordedEntry('claude', spec, '/private', '/home/me')
  */
 async function addRecordedEntry(
   program: string,
   spec: ClaudeMcpEntrySpec,
-  previous: ClaudeMcpEntrySpec | undefined,
   storageRoot: string,
   homeRoot: string,
 ): Promise<void> {
@@ -341,20 +343,20 @@ async function addRecordedEntry(
   if (standing === undefined) throw new Error(CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE)
   // The command failed after it wrote the entry: the entry is this change's, and the record stays.
   if (isSameEntry(standing, spec)) return
-  if (previous) await writeReceipt(storageRoot, previous)
-  else await rm(claudeEntryReceiptPath(storageRoot), { force: true })
+  // No entry equal to the spec stands, and an entry the old record named was removed before the add: a record would name an entry that is gone.
+  await rm(claudeEntryReceiptPath(storageRoot), { force: true })
   throw new Error(cliFailedSentence('add'))
 }
 
 /**
  * Makes sure Claude Code's user scope holds the entry `spec` describes, adding it or replacing only an entry Codebook added.
- * Runs only for the setup command, and without a lock of its own: the caller holds the lock of the whole setup ({@link setUpClaudeCode}), because the skill and the launcher change under it too. Ownership is the record: an entry is Codebook's only when its command and arguments equal the record. An entry equal to `spec` is current: with a record (of any entry) the record is made to name it; without a record it stays unrecorded, because an entry the learner added by hand, with the manual command for one, stays the learner's and the removal refuses it. An entry with an environment variable is never equal to Codebook's.
+ * Runs only for the setup command, and without a lock of its own: the caller holds the lock of the whole setup ({@link setUpClaudeCode}), because the skill and the launcher change under it too. Ownership is the record: an entry is Codebook's only when its command and arguments equal the record. An entry equal to `spec` is current and nothing is written: a record that does not name it (none, or one of another entry) stays as it is, because an entry the learner added by hand (with the manual command for one) or changed after Codebook added it stays the learner's and the removal refuses it. An entry with an environment variable is never equal to Codebook's.
  * @param program - The Claude Code program ({@link locateClaudeProgram}).
  * @param spec - The entry this installation wants.
  * @param storageRoot - Codebook's private storage, which holds the record.
  * @param homeRoot - The folder the claude commands run in; tests pass a temporary one.
  * @returns What happened ({@link ClaudeMcpEntryChange}).
- * @throws {@link CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE} for an entry that is the learner's (it stays), {@link CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE} after a failed `add` whose result could not be read, and a fixed sentence when a claude command failed; a failed change leaves the record as it was.
+ * @throws {@link CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE} for an entry that is the learner's (it stays), {@link CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE} after a failed `add` whose result could not be read, and a fixed sentence when a claude command failed; a failed `remove` leaves the record as it was, and a failed `add` that confirms no entry stands leaves no record (the replaced entry is gone).
  * @example await ensureClaudeMcpEntry('claude', spec, '/private') // => 'added'
  */
 export async function ensureClaudeMcpEntry(
@@ -366,20 +368,16 @@ export async function ensureClaudeMcpEntry(
   const receipt = await readReceipt(storageRoot)
   const existing = await readClaudeMcpEntry(program, homeRoot)
   if (existing === 'missing') {
-    await addRecordedEntry(program, spec, receipt, storageRoot, homeRoot)
+    await addRecordedEntry(program, spec, storageRoot, homeRoot)
     return 'added'
   }
-  if (isSameEntry(existing, spec)) {
-    // A record Codebook wrote earlier follows the entry; an entry without one is the learner's and stays so.
-    if (receipt && !isSameEntry(receipt, spec))
-      await writeReceipt(storageRoot, spec)
-    return 'current'
-  }
+  // An entry equal to the spec writes nothing: a record that does not name it stays, so the removal keeps an entry the learner changed.
+  if (isSameEntry(existing, spec)) return 'current'
   // Only the entry the record names is Codebook's to replace.
   if (!isSameEntry(existing, receipt))
     throw new Error(CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)
   await removeOwnedEntry(program, homeRoot)
-  await addRecordedEntry(program, spec, receipt, storageRoot, homeRoot)
+  await addRecordedEntry(program, spec, storageRoot, homeRoot)
   return 'replaced'
 }
 
