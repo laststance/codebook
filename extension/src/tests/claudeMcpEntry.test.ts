@@ -1,8 +1,19 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { constants as openFlags } from 'node:fs'
+import {
+  chmod,
+  mkdtemp,
+  mkdir,
+  open,
+  readFile,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { promisify } from 'node:util'
 
 import {
   CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE,
@@ -11,13 +22,16 @@ import {
   ensureClaudeMcpEntry,
   locateClaudeProgram,
   manualAddCommand,
+  readReceipt,
   removeClaudeMcpEntry,
   type ClaudeMcpEntrySpec,
 } from '../claudeMcpEntry'
 
+import { answeredAtOnce } from './utils/answeredAtOnce'
 import { USER_SCOPE, writeFakeClaude } from './utils/fakeClaudeProgram'
 import { removeTestFolder } from './utils/removeTestFolder'
 
+const executeFile = promisify(execFile)
 const POSIX_ONLY = { skip: process.platform === 'win32' }
 const SPEC: ClaudeMcpEntrySpec = {
   command: '/usr/bin/node',
@@ -400,9 +414,9 @@ test(
   },
 )
 
-// Value: protects=an entry the learner changed by hand to the very one Codebook now wants (the record still names the old Node): setup reports it current but leaves the record alone, so the removal refuses the entry as the learner's and keeps it; fails_when=setup rewrites the record to name the changed entry (the removal then deletes a server the learner changed)
+// Value: protects=an entry the learner changed by hand to the very one Codebook now wants (the record still names the old Node): setup reports it current and deletes the record, which names an entry that is gone (the window-load check of the recorded Node would warn at every load, and running the setup again could not clear it), writes no other record, so the removal refuses the entry as the learner's and keeps it; fails_when=the record of another entry stays, or setup rewrites it to name the changed entry (the removal then deletes a server the learner changed)
 test(
-  'Claude Code setup leaves a record of another entry as it is next to an entry that equals its own, and the removal keeps that entry',
+  'Claude Code setup clears a record of another entry next to an entry that equals its own, and the removal keeps that entry',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -421,8 +435,8 @@ test(
       paths.storageRoot,
       paths.homeRoot,
     )
-    const recordAfterSetup = JSON.parse(
-      await readFile(paths.receiptPath, 'utf8'),
+    const recordAfterSetup = await readFile(paths.receiptPath, 'utf8').catch(
+      (error: NodeJS.ErrnoException) => error.code,
     )
     const removal = await removeClaudeMcpEntry(
       paths.program,
@@ -434,9 +448,141 @@ test(
     )
     // Assert
     assert.equal(change, 'current')
-    assert.deepEqual(recordAfterSetup, NEXT_SPEC)
+    assert.equal(recordAfterSetup, 'ENOENT')
     assert.equal(removal, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
+  },
+)
+
+// Value: protects=a record that equals the entry setup wants staying where it is when the entry is current, so the removal still finds the entry Codebook added; fails_when=the clearing of a record of another entry also clears the record that names the live entry
+test(
+  'Claude Code setup keeps the record of an entry that is current',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await ensureClaudeMcpEntry(
+      paths.program,
+      SPEC,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    // Act
+    const change = await ensureClaudeMcpEntry(
+      paths.program,
+      SPEC,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    // Assert
+    assert.equal(change, 'current')
+    assert.deepEqual(
+      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
+      SPEC,
+    )
+  },
+)
+
+// Value: protects=a learner whose own codebook entry equals the one Codebook describes from a link planted at the record: the removal reads no record through a link, so it refuses the entry as the learner's and keeps it; fails_when=the record is read through a link, so the removal takes the learner's entry for Codebook's and deletes it
+test(
+  'Claude Code removal keeps an entry when the record is a link to a file that describes it',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const own = { scope: USER_SCOPE, command: SPEC.command, args: SPEC.args }
+    await writeFile(paths.state, JSON.stringify({ codebook: own }))
+    const describing = join(paths.directory, 'describes-the-entry.json')
+    await writeFile(describing, JSON.stringify(SPEC))
+    await mkdir(dirname(paths.receiptPath))
+    await symlink(describing, paths.receiptPath)
+    // Act
+    const removal = await removeClaudeMcpEntry(
+      paths.program,
+      paths.storageRoot,
+      paths.homeRoot,
+    ).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(removal, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+    assert.deepEqual((await paths.servers()).codebook, own)
+  },
+)
+
+// Value: protects=the window-load refresh of a window, and every setup and removal queued behind it, from a record that is a named pipe; fails_when=the read opens the pipe and waits for a writer that never comes; no_claim=a pipe that took the path after the open (the handle that was opened is the one that is checked and read)
+test(
+  'the record reads as none when entry.json is a named pipe, and answers at once',
+  {
+    timeout: 30_000,
+    skip:
+      process.platform === 'win32'
+        ? 'Windows has no named pipe in a folder, and no mkfifo to create one'
+        : false,
+  },
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await mkdir(dirname(paths.receiptPath))
+    await executeFile('mkfifo', [paths.receiptPath])
+    try {
+      // Act
+      const record = await answeredAtOnce(
+        readReceipt(paths.storageRoot),
+        'the read of the record',
+      )
+      // Assert
+      assert.equal(record, undefined)
+    } finally {
+      // A read that waits on the pipe would keep this process alive: a writer that opens and closes ends that wait, also when the act was stopped at its time bound.
+      await open(
+        paths.receiptPath,
+        openFlags.O_WRONLY | openFlags.O_NONBLOCK,
+      ).then(
+        (writer) => writer.close(),
+        () => undefined,
+      )
+    }
+  },
+)
+
+// Value: protects=the removal from a `claude mcp get` that failed after it printed an entry: the printed block is no answer, so the learner's entry is not taken for the recorded one and deleted; fails_when=a get that exited non-zero with any text but the no-such-server one is parsed as an entry, so the removal deletes the entry; seam=__getExitsNonZero of the fake program, whose get prints the block of an entry equal to the record and exits 1
+test(
+  'Claude Code removal gives the fixed get sentence and keeps the entry and its record when get fails after it printed an entry',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await ensureClaudeMcpEntry(
+      paths.program,
+      SPEC,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    await writeFile(
+      paths.state,
+      JSON.stringify({ ...(await paths.servers()), __getExitsNonZero: true }),
+    )
+    // Act
+    const removal = await removeClaudeMcpEntry(
+      paths.program,
+      paths.storageRoot,
+      paths.homeRoot,
+    ).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(
+      removal,
+      'Codebook could not run claude mcp get for Claude Code. Run that command yourself to see why, then run Codebook: Set Up AI Chat again.',
+    )
+    assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
+    assert.deepEqual(
+      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
+      SPEC,
+    )
   },
 )
 

@@ -1,11 +1,5 @@
 import { execFile } from 'node:child_process'
-import {
-  access,
-  constants as fileModes,
-  mkdir,
-  readFile,
-  rm,
-} from 'node:fs/promises'
+import { access, constants as fileModes, mkdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -15,11 +9,14 @@ import { z } from 'zod'
 import { claudeMcpFolder } from './claudeMcpLauncher'
 import {
   CLAUDE_CLI_TIMEOUT_MS,
+  CLAUDE_MCP_RECORD_LIMIT_BYTES,
   CLAUDE_MCP_SERVER_NAME,
   CLAUDE_SETUP_CHECK_ENV,
   PRIVATE_DIRECTORY_MODE,
 } from './constants'
 import { atomicPrivateBytes } from './utils/atomicPrivateBytes'
+import { openWithoutFollowing } from './utils/openWithoutFollowing'
+import { readUpToLimit } from './utils/readUpToLimit'
 
 const executeFile = promisify(execFile)
 
@@ -41,7 +38,7 @@ export interface ClaudeMcpEntrySpec {
  * What {@link ensureClaudeMcpEntry} did.
  * - `added`: no entry stood, and Codebook added its own.
  * - `replaced`: an entry Codebook added earlier, for another Node or storage, was replaced.
- * - `current`: the entry already was the one wanted; the record stays as it was (when none named it, the learner added or changed the entry, and it stays the learner's).
+ * - `current`: the entry already was the one wanted; a record that names it stays, and no record is written (when none named it, the learner added or changed the entry, and it stays the learner's; a record of another entry is deleted, because it names an entry that is gone).
  */
 type ClaudeMcpEntryChange = 'added' | 'replaced' | 'current'
 
@@ -180,7 +177,7 @@ const ENVIRONMENT_BLOCK_PATTERN =
  * @param program - The Claude Code program.
  * @param homeRoot - The folder the command runs in.
  * @returns `'missing'` when the command exited non-zero with the no-such-server text (a command that succeeded printed an entry, whose values may hold that text), `'other'` when it lives outside the user scope, is no stdio server (it has no command) or carries an environment variable (Codebook's entry carries none, so such an entry is the learner's), else its command and arguments (the arguments as one joined string, the form `get` prints).
- * @throws A fixed sentence when the command could not run or printed a shape this code does not know.
+ * @throws A fixed sentence when the command could not run, exited non-zero without the no-such-server text (what it printed is not read: the real command exits 0 whenever it prints an entry) or printed a shape this code does not know.
  * @example await readClaudeMcpEntry('claude', '/home/me') // => { command: '/usr/bin/node', args: ['/ext/dist/claudeMcpBridge.js /private/agent'] }
  */
 async function readClaudeMcpEntry(
@@ -192,12 +189,13 @@ async function readClaudeMcpEntry(
     ['get', CLAUDE_MCP_SERVER_NAME],
     homeRoot,
   )
-  // Only a command that exited non-zero answers "no such server": the block of a live entry may hold that text in a value.
-  if (
-    failed &&
-    output.includes(`No MCP server named "${CLAUDE_MCP_SERVER_NAME}"`)
-  )
-    return 'missing'
+  if (failed) {
+    // Only a command that exited non-zero answers "no such server": the block of a live entry may hold that text in a value.
+    if (output.includes(`No MCP server named "${CLAUDE_MCP_SERVER_NAME}"`))
+      return 'missing'
+    // Any other failed command is no answer, whatever it printed (a crash after the print of an entry).
+    throw new Error(cliFailedSentence('get'))
+  }
   // A label's value stays on its own line: `[ \t]` never crosses a line break.
   const field = (label: string): string | undefined =>
     new RegExp(`^[ \\t]*${label}:[ \\t]*(.*)$`, 'm').exec(output)?.[1]?.trim()
@@ -232,21 +230,47 @@ const isSameEntry = (
   entry.args.join(' ') === spec.args.join(' ')
 
 /**
+ * Reads the bytes of the record through one open that follows no link and waits on no pipe, as {@link declaresProjectMcpServer} reads a `.mcp.json`; called by {@link readReceipt}.
+ * A link at the record would let a file the learner points it at name the entry Codebook owns, and a pipe would hold the read, the window-load refresh and every setup and removal queued behind it for ever. The status and the bytes come from the one open file ({@link openWithoutFollowing}, {@link readUpToLimit}), and the handle is closed in every case.
+ * @param path - The record's path ({@link claudeEntryReceiptPath}).
+ * @returns The bytes of a regular file within {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}; `undefined` for a missing file, a link, a pipe, a device, a folder, a larger file and a file that cannot be read.
+ * @example await readRecordBytes('/private/claude-mcp/entry.json') // => <Buffer 7b 22 63 6f …> for a regular file; undefined for a link or a pipe at that path
+ */
+async function readRecordBytes(path: string): Promise<Buffer | undefined> {
+  try {
+    const file = await openWithoutFollowing(path)
+    try {
+      const status = await file.stat()
+      // A pipe, a device or a folder is never read.
+      if (!status.isFile()) return undefined
+      return await readUpToLimit(
+        file,
+        status.size,
+        CLAUDE_MCP_RECORD_LIMIT_BYTES,
+      )
+    } finally {
+      // A handle that cannot be closed changes no answer.
+      await file.close().catch(() => undefined)
+    }
+  } catch {
+    // A record that cannot be opened or read owns nothing.
+    return undefined
+  }
+}
+
+/**
  * Reads the record of the entry Codebook added to Claude Code's user scope.
  * @param storageRoot - Codebook's private storage.
- * @returns The recorded command and arguments, or `undefined` when no record exists or it is not a record of this shape.
+ * @returns The recorded command and arguments, or `undefined` when no record exists, the path holds no regular file (a link, a pipe, a folder), the file is larger than {@link CLAUDE_MCP_RECORD_LIMIT_BYTES} or it is not a record of this shape.
  * @example await readReceipt('/private') // => { command: '/usr/bin/node', args: ['/ext/dist/claudeMcpBridge.js', '/private/agent'] }
  */
 export async function readReceipt(
   storageRoot: string,
 ): Promise<ClaudeMcpEntrySpec | undefined> {
-  const text = await readFile(
-    claudeEntryReceiptPath(storageRoot),
-    'utf8',
-  ).catch(() => undefined)
-  if (text === undefined) return undefined
+  const bytes = await readRecordBytes(claudeEntryReceiptPath(storageRoot))
+  if (bytes === undefined) return undefined
   try {
-    const parsed: unknown = JSON.parse(text)
+    const parsed: unknown = JSON.parse(bytes.toString('utf8'))
     if (
       typeof parsed === 'object' &&
       parsed !== null &&
@@ -350,7 +374,7 @@ async function addRecordedEntry(
 
 /**
  * Makes sure Claude Code's user scope holds the entry `spec` describes, adding it or replacing only an entry Codebook added.
- * Runs only for the setup command, and without a lock of its own: the caller holds the lock of the whole setup ({@link setUpClaudeCode}), because the skill and the launcher change under it too. Ownership is the record: an entry is Codebook's only when its command and arguments equal the record. An entry equal to `spec` is current and nothing is written: a record that does not name it (none, or one of another entry) stays as it is, because an entry the learner added by hand (with the manual command for one) or changed after Codebook added it stays the learner's and the removal refuses it. An entry with an environment variable is never equal to Codebook's.
+ * Runs only for the setup command, and without a lock of its own: the caller holds the lock of the whole setup ({@link setUpClaudeCode}), because the skill and the launcher change under it too. Ownership is the record: an entry is Codebook's only when its command and arguments equal the record. An entry equal to `spec` is current and no entry or record is written: with no record it stays unrecorded, and a record of another entry (it names an entry that is gone) is deleted, because an entry the learner added by hand (with the manual command for one) or changed after Codebook added it stays the learner's and the removal refuses it, and a record that names no live entry would warn at every window load for ever. An entry with an environment variable is never equal to Codebook's.
  * @param program - The Claude Code program ({@link locateClaudeProgram}).
  * @param spec - The entry this installation wants.
  * @param storageRoot - Codebook's private storage, which holds the record.
@@ -371,8 +395,12 @@ export async function ensureClaudeMcpEntry(
     await addRecordedEntry(program, spec, storageRoot, homeRoot)
     return 'added'
   }
-  // An entry equal to the spec writes nothing: a record that does not name it stays, so the removal keeps an entry the learner changed.
-  if (isSameEntry(existing, spec)) return 'current'
+  if (isSameEntry(existing, spec)) {
+    // A record of another entry names an entry that is gone: it goes, and the live entry stays unrecorded, so it is the learner's and the removal keeps it.
+    if (receipt !== undefined && !isSameEntry(receipt, spec))
+      await rm(claudeEntryReceiptPath(storageRoot), { force: true })
+    return 'current'
+  }
   // Only the entry the record names is Codebook's to replace.
   if (!isSameEntry(existing, receipt))
     throw new Error(CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)

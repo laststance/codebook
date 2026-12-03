@@ -535,6 +535,8 @@ export const CLAUDE_CLI_TIMEOUT_MS = 30_000
 export const CLAUDE_SETUP_CHECK_ENV = 'CODEBOOK_CLAUDE_SETUP_CHECK'
 /** The largest `.mcp.json` of an opened project that the Claude Code setup reads to find a `codebook` server declared there; a larger file is skipped unread, because a real one holds a few servers. */
 export const CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES = 1_048_576
+/** The largest record of the entry Codebook added to Claude Code (`claude-mcp/entry.json`: one command and its arguments) that is read; a larger file is no record, because the one Codebook writes is a few hundred bytes. */
+export const CLAUDE_MCP_RECORD_LIMIT_BYTES = 16_384
 /** Longest wait for the receipts check the Devin Desktop bridge runs before it opens a new upstream session after the first one expired. */
 export const DEVIN_BRIDGE_RECONNECT_CHECK_MS = 3_000
 /** How many receipts checks of one bridge may hang past their deadline at once; each check starts three file reads (the descriptor and the two receipts), so one hanging check holds three of libuv's four pool threads. While one hangs, a reconnect request fails at once without starting any read. */

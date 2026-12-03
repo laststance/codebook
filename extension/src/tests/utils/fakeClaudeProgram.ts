@@ -10,7 +10,7 @@ export const USER_SCOPE = 'User config (available in all your projects)'
  * Writes a stand-in for the `claude` program that keeps the user-scope MCP entries in one JSON file and prints what the real `claude mcp get/add/remove` printed (Claude Code 2.1.336): the entry as a block of labelled lines on stdout, every failure on stderr with exit code 1.
  * `get` prints the line `  Environment:` after the `Args:` line, as the real command does, followed by one `    NAME=value` line per variable of the entry's `env` (a name-to-value record); an entry without `env` has no such line.
  * Every call is logged with its verb, its working folder and whether it carried the setup-check variable, so a test can check what ran, where and how.
- * `add` and `remove` refuse a call without `--scope user`. A key in the state file switches a failure on: `__failAdd` (exit 2, nothing written), `__addThenFail` (the entry is written, then exit 2), `__failRemove` (exit 2, nothing removed) and `__failGetAfterAdd` (every `get` after the first `add` call exits 2 with a line of its own, as a command that times out or crashes does).
+ * `add` and `remove` refuse a call without `--scope user`. A key in the state file switches a failure on: `__failAdd` (exit 2, nothing written), `__addThenFail` (the entry is written, then exit 2), `__failRemove` (exit 2, nothing removed), `__failGetAfterAdd` (every `get` after the first `add` call exits 2 with a line of its own, as a command that times out or crashes does) and `__getExitsNonZero` (`get` prints the entry's block, then exits 1, as a command that crashes after its print does).
  * @param directory - A private temporary folder that holds its state and its log.
  * @param program - Where the program file is written; `directory/claude` by default.
  * @returns The program path and the paths of its state and log files.
@@ -43,6 +43,8 @@ if (verb === 'get') {
   }
   const environment = Object.entries(entry.env ?? {}).map(([name, value]) => '\\n    ' + name + '=' + value).join('')
   process.stdout.write(rest[0] + ':\\n  Scope: ' + entry.scope + '\\n  Status: ✘ Failed to connect\\n  Issue: CONNECTION_CLOSED\\n  Type: stdio\\n  Command: ' + entry.command + '\\n  Args: ' + entry.args.join(' ') + '\\n  Environment:' + environment + '\\n\\nTo remove this server, run: claude mcp remove ' + rest[0] + ' -s user\\n')
+  // A command that printed the block and still failed (a crash after the print) gives no answer the setup may read.
+  if (servers.__getExitsNonZero) process.exitCode = 1
 } else if (verb === 'add') {
   if (servers.__failGetAfterAdd) {
     servers.__getBroken = true
