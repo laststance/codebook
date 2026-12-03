@@ -4678,15 +4678,13 @@ export class StudyWorkspace {
             this.isApplicationInactiveReportNoise(appActive),
           contextActive: contextActive === contextActivity(),
         },
-        failedChecks = failedPlacementChecks(checks, retainFocus)
+        // Only the focus moved, to a Study pane's group the editor named active right after the placement's source show: no change of the learner's; the placement gives the source its keyboard back.
+        failedChecks = failedPlacementChecks(
+          checks,
+          retainFocus,
+          acceptsOwnPaneEcho,
+        )
       if (!failedChecks.length) return
-      // Only the focus moved, to a Study pane's group the editor named active right after the placement's source show: the placement gives the source its keyboard back.
-      if (
-        acceptsOwnPaneEcho &&
-        !failedPlacementChecks(checks, false).length &&
-        acceptsOwnPaneEcho()
-      )
-        return
       yieldIfCurrent()
       throw this.refusePlacement(armed, failedChecks)
     }
@@ -5239,19 +5237,24 @@ export class StudyWorkspace {
       let sourceSelectionSnapshot = JSON.stringify(
         vscode.window.activeTextEditor?.selections,
       )
-      const assertSourceFocus = (): void => {
+      // Only a verified logical survivor may replace the focused group's native wrapper.
+      const isSourceFocused = (): boolean => {
         const activeEditor = vscode.window.activeTextEditor
-        // Only a verified logical survivor may replace the focused group's native wrapper.
-        const sameFocus =
+        return (
           activeEditor?.document.uri.toString() === sourceUri.toString() &&
           activeEditor.viewColumn === descriptor.sourceColumn &&
           sourceGroupIdentity !== undefined &&
           this.editorGroupIdentities.get(
             vscode.window.tabGroups.activeTabGroup,
           ) === sourceGroupIdentity
+        )
+      }
+      const assertSourceFocus = (): void => {
+        const sameFocus = isSourceFocused()
         if (
           sameFocus &&
-          JSON.stringify(activeEditor?.selections) === sourceSelectionSnapshot
+          JSON.stringify(vscode.window.activeTextEditor?.selections) ===
+            sourceSelectionSnapshot
         )
           return
         // The editor's echo of the source show is no focus change of the learner's.
@@ -5269,16 +5272,8 @@ export class StudyWorkspace {
       const giveSourceItsKeyboardBack = async (): Promise<void> => {
         if (!tookOwnPaneEcho) return
         tookOwnPaneEcho = false
-        const focused = vscode.window.activeTextEditor
         // The source has the keyboard again of its own accord.
-        if (
-          focused?.document.uri.toString() === sourceUri.toString() &&
-          focused.viewColumn === descriptor.sourceColumn &&
-          this.editorGroupIdentities.get(
-            vscode.window.tabGroups.activeTabGroup,
-          ) === sourceGroupIdentity
-        )
-          return
+        if (isSourceFocused()) return
         await this.showTextDocumentNoted(document, {
           viewColumn: descriptor.sourceColumn,
           preserveFocus: false,
