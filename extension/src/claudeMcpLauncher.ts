@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, rm } from 'node:fs/promises'
+import { access, chmod, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
@@ -7,13 +7,14 @@ import {
   PRIVATE_DIRECTORY_MODE,
 } from './constants'
 import { atomicPrivateBytes } from './utils/atomicPrivateBytes'
+import { openWithoutFollowing } from './utils/openWithoutFollowing'
 
 /** What the launcher writes to stderr, and so what a Claude Code session shows for the `codebook` server, when Codebook is gone from the place the server points at: no path of this machine, and the two ways out. */
 export const CLAUDE_LAUNCHER_GONE_SENTENCE = `Codebook is no longer installed where this MCP server points. Run Codebook: Set Up AI Chat in VS Code, or remove this server with claude mcp remove ${CLAUDE_MCP_SERVER_NAME} --scope user.`
 
 /**
  * The text of the launcher: plain CommonJS with no dependency, so any Node can run it and no Codebook update changes it.
- * It ends at once for the setup check of Codebook's own `claude mcp get` (any value of the variable, the empty one too), says {@link CLAUDE_LAUNCHER_GONE_SENTENCE} and exits 1 when `current.json` is unreadable or names a file that is gone, and otherwise loads that bridge file, which reads the agent folder from the same `process.argv`.
+ * It ends at once for the setup check of Codebook's own `claude mcp get` (any value of the variable, the empty one too), says {@link CLAUDE_LAUNCHER_GONE_SENTENCE} and exits 1 when `current.json` is unreadable or names a file that is gone or that cannot be loaded (also one that vanished or lost its read right after the pointer was read), and otherwise loads that bridge file, which reads the agent folder from the same `process.argv`. An error of the bridge's own code is not caught: a broken bundle never reads as "not installed".
  */
 const LAUNCHER_TEXT = `'use strict'
 // Starts the Claude Code bridge of the Codebook installation that loaded last. Codebook writes this file; do not edit it.
@@ -21,6 +22,18 @@ const fs = require('node:fs')
 const path = require('node:path')
 // claude mcp get starts this server as a health check, not as a chat session.
 if (process.env.${CLAUDE_SETUP_CHECK_ENV} !== undefined) process.exit(0)
+const isReadableFile = (file) => {
+  try {
+    fs.accessSync(file, fs.constants.R_OK)
+    return fs.statSync(file).isFile()
+  } catch {
+    return false
+  }
+}
+const sayGone = () => {
+  process.stderr.write(${JSON.stringify(`${CLAUDE_LAUNCHER_GONE_SENTENCE}\n`)})
+  process.exitCode = 1
+}
 let bridge
 try {
   const named = JSON.parse(
@@ -30,10 +43,18 @@ try {
 } catch {
   // An unreadable pointer or a bridge that is gone reads as one sentence below.
 }
-if (bridge === undefined) {
-  process.stderr.write(${JSON.stringify(`${CLAUDE_LAUNCHER_GONE_SENTENCE}\n`)})
-  process.exitCode = 1
-} else require(bridge)
+if (bridge === undefined) sayGone()
+else {
+  try {
+    require(bridge)
+  } catch (error) {
+    // Only a bridge file that cannot be loaded reads as gone; any other error is the bridge's own and surfaces as it is.
+    const loadFailureCodes = ['MODULE_NOT_FOUND', 'ENOENT', 'EACCES', 'EISDIR']
+    if (!loadFailureCodes.includes(error?.code) || isReadableFile(bridge))
+      throw error
+    sayGone()
+  }
+}
 `
 
 /**
@@ -59,20 +80,47 @@ const claudeBridgePointerPath = (storageRoot: string): string =>
   join(claudeMcpFolder(storageRoot), 'current.json')
 
 /**
- * Makes the launcher and its pointer say what this installation writes, each file only when its bytes differ.
- * Called by the Claude Code setup (also when no `claude` program was found, so the command the learner runs by hand works) and by the refresh at window load, where it is the only change an update of Codebook makes for Claude Code. Each file is replaced in one step, so a Claude Code session that starts meanwhile reads a whole file; the pointer comes first, so the launcher never stands without it.
+ * Tells whether a path holds a file Codebook can trust for its bytes: a regular file with one name that holds exactly the given text, read without following a link; called by {@link placeClaudeLauncher} for the launcher and its pointer.
+ * A link, or a second name (hard link) of a file another account can write, passes a comparison of bytes alone, so the file stands in the place of the program every Claude Code session starts.
+ * @param path - The launcher or its pointer.
+ * @param text - What Codebook writes there.
+ * @returns `true` only for a regular file with one name that holds `text`; `false` for a missing path, a link, any other kind of file, a second name, other bytes or a file that cannot be read.
+ * @example await holdsPlainFileWithText('/storage/claude-mcp/current.json', '{"bridge":"/x.js"}') // => false for a link, true after a plain write
+ */
+async function holdsPlainFileWithText(
+  path: string,
+  text: string,
+): Promise<boolean> {
+  const file = await openWithoutFollowing(path).catch(() => undefined)
+  if (file === undefined) return false
+  try {
+    const status = await file.stat()
+    // The open lets a pipe or a folder through on some systems, and a second name shares its file with a path outside this folder.
+    if (!status.isFile() || status.nlink !== 1) return false
+    return (await file.readFile('utf8')) === text
+  } catch {
+    return false
+  } finally {
+    await file.close().catch(() => undefined)
+  }
+}
+
+/**
+ * Makes the launcher and its pointer say what this installation writes, each file only when it is not already a plain file with those bytes.
+ * Called by the Claude Code setup (also when no `claude` program was found, so the command the learner runs by hand works) and by the refresh at window load, where it is the only change an update of Codebook makes for Claude Code. Each file is replaced in one step, so a Claude Code session that starts meanwhile reads a whole file; the pointer comes first, so the launcher never stands without it. A link or a second name at either path is replaced itself, never its target ({@link holdsPlainFileWithText}), and the folder is made private when it existed with wider rights.
  * @param storageRoot - Codebook's private storage.
  * @param bridgePath - The absolute path of this installation's `dist/claudeMcpBridge.js`.
+ * @throws When the folder's mode cannot be set (Codebook does not own it) or a file cannot be written.
  * @example await placeClaudeLauncher('/storage', '/ext/codebook-0.2.156/dist/claudeMcpBridge.js')
  */
 export async function placeClaudeLauncher(
   storageRoot: string,
   bridgePath: string,
 ): Promise<void> {
-  await mkdir(claudeMcpFolder(storageRoot), {
-    recursive: true,
-    mode: PRIVATE_DIRECTORY_MODE,
-  })
+  const folder = claudeMcpFolder(storageRoot)
+  await mkdir(folder, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  // mkdir leaves a folder that already existed as it was.
+  await chmod(folder, PRIVATE_DIRECTORY_MODE)
   for (const [path, text] of [
     [
       claudeBridgePointerPath(storageRoot),
@@ -80,7 +128,7 @@ export async function placeClaudeLauncher(
     ],
     [claudeLauncherPath(storageRoot), LAUNCHER_TEXT],
   ] as const)
-    if ((await readFile(path, 'utf8').catch(() => undefined)) !== text)
+    if (!(await holdsPlainFileWithText(path, text)))
       await atomicPrivateBytes(path, text)
 }
 

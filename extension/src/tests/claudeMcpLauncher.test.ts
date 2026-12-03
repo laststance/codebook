@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  copyFile,
+  link,
+  lstat,
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -17,6 +29,10 @@ import { CLAUDE_SETUP_CHECK_ENV } from '../constants'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 const POSIX_ONLY = { skip: process.platform === 'win32' }
+// Root reads a file whose mode is 0o000, so the test of an unreadable bridge cannot stand there.
+const POSIX_NON_ROOT_ONLY = {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}
 const GONE_LINE =
   'Codebook is no longer installed where this MCP server points. Run Codebook: Set Up AI Chat in VS Code, or remove this server with claude mcp remove codebook --scope user.\n'
 
@@ -165,5 +181,146 @@ test(
     assert.equal(hadLauncher, true)
     assert.equal(await hasClaudeLauncher(paths.storageRoot), false)
     await assert.rejects(readFile(pointerPath), { code: 'ENOENT' })
+  },
+)
+
+// Value: protects=the program every Claude Code session of the learner starts: a launcher or pointer that is a link to a file another account can write is never trusted for its bytes, the path becomes a plain private file and the outside file is left alone; fails_when=a link whose target has the same bytes stays, so a later edit of the outside file changes what Claude Code runs
+test(
+  'the Claude Code launcher and its pointer replace a link to an outside file with the same bytes by a plain private file',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const launcherPath = claudeLauncherPath(paths.storageRoot),
+      pointerPath = join(paths.storageRoot, 'claude-mcp', 'current.json'),
+      outsideLauncherPath = join(paths.directory, 'outside-launcher.cjs'),
+      outsidePointerPath = join(paths.directory, 'outside-current.json')
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    await copyFile(launcherPath, outsideLauncherPath)
+    await copyFile(pointerPath, outsidePointerPath)
+    await chmod(outsideLauncherPath, 0o666)
+    await chmod(outsidePointerPath, 0o666)
+    const outsideLauncherBefore = await stat(outsideLauncherPath)
+    const outsidePointerBefore = await stat(outsidePointerPath)
+    await rm(launcherPath)
+    await rm(pointerPath)
+    await symlink(outsideLauncherPath, launcherPath)
+    await symlink(outsidePointerPath, pointerPath)
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Assert
+    const launcherAfter = await lstat(launcherPath)
+    const pointerAfter = await lstat(pointerPath)
+    assert.equal(launcherAfter.isFile(), true)
+    assert.equal(pointerAfter.isFile(), true)
+    assert.equal(launcherAfter.mode & 0o777, 0o600)
+    assert.equal(pointerAfter.mode & 0o777, 0o600)
+    assert.equal(
+      await readFile(launcherPath, 'utf8'),
+      await readFile(outsideLauncherPath, 'utf8'),
+    )
+    assert.equal(
+      await readFile(pointerPath, 'utf8'),
+      '{"bridge":"' + paths.bridgePath + '"}',
+    )
+    const outsideLauncherAfter = await stat(outsideLauncherPath)
+    const outsidePointerAfter = await stat(outsidePointerPath)
+    assert.equal(outsideLauncherAfter.ino, outsideLauncherBefore.ino)
+    assert.equal(outsideLauncherAfter.mtimeMs, outsideLauncherBefore.mtimeMs)
+    assert.equal(outsidePointerAfter.ino, outsidePointerBefore.ino)
+    assert.equal(outsidePointerAfter.mtimeMs, outsidePointerBefore.mtimeMs)
+  },
+)
+
+// Value: protects=the same trust for a second name of a file another account can write: a hard link with the same bytes is replaced by a file with one name, and the other name keeps its file; fails_when=a launcher or pointer that shares its file with another name stays because its bytes match
+test(
+  'the Claude Code launcher and its pointer replace a second name of an outside file with the same bytes by a file with one name',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const launcherPath = claudeLauncherPath(paths.storageRoot),
+      pointerPath = join(paths.storageRoot, 'claude-mcp', 'current.json'),
+      outsideLauncherPath = join(paths.directory, 'outside-launcher.cjs'),
+      outsidePointerPath = join(paths.directory, 'outside-current.json')
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    await copyFile(launcherPath, outsideLauncherPath)
+    await copyFile(pointerPath, outsidePointerPath)
+    await rm(launcherPath)
+    await rm(pointerPath)
+    await link(outsideLauncherPath, launcherPath)
+    await link(outsidePointerPath, pointerPath)
+    const outsideLauncherBefore = await stat(outsideLauncherPath)
+    const outsidePointerBefore = await stat(outsidePointerPath)
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Assert
+    const launcherAfter = await stat(launcherPath)
+    const pointerAfter = await stat(pointerPath)
+    assert.equal(launcherAfter.nlink, 1)
+    assert.equal(pointerAfter.nlink, 1)
+    assert.notEqual(launcherAfter.ino, outsideLauncherBefore.ino)
+    assert.notEqual(pointerAfter.ino, outsidePointerBefore.ino)
+    const outsideLauncherAfter = await stat(outsideLauncherPath)
+    const outsidePointerAfter = await stat(outsidePointerPath)
+    assert.equal(outsideLauncherAfter.nlink, 1)
+    assert.equal(outsidePointerAfter.nlink, 1)
+    assert.equal(outsideLauncherAfter.mtimeMs, outsideLauncherBefore.mtimeMs)
+    assert.equal(outsidePointerAfter.mtimeMs, outsidePointerBefore.mtimeMs)
+  },
+)
+
+// Value: protects=the learner's private storage when the folder of the entry already existed with wider rights: placing the launcher makes it owner-only; fails_when=the folder keeps group or other access, so another account can swap the launcher
+test(
+  'placing the Claude Code launcher makes a folder that existed with wider rights private',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp')
+    await mkdir(folderPath, { mode: 0o770 })
+    await chmod(folderPath, 0o770)
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Assert
+    assert.equal((await stat(folderPath)).mode & 0o777, 0o700)
+  },
+)
+
+// Value: protects=a learner whose Codebook installation files cannot be read (an update replaced the install folder, a rights change): the launcher says the fixed sentence with no path and exits 1 instead of printing an uncaught error with local paths; fails_when=a bridge file that exists but cannot be loaded makes Node print its own error and paths
+test(
+  'the Claude Code launcher says Codebook is no longer installed when the bridge its pointer names cannot be read',
+  POSIX_NON_ROOT_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    await chmod(paths.bridgePath, 0o000)
+    // Act
+    const result = await runLauncher(paths.storageRoot, {})
+    // Assert
+    assert.deepEqual(result, { code: 1, stdout: '', stderr: GONE_LINE })
+  },
+)
+
+// Value: protects=a broken bundle staying visible: an error of the bridge's own code (here a module it requires that is missing) surfaces as Node prints it and is never read as "not installed"; fails_when=the launcher turns every error of the bridge into the fixed sentence
+test(
+  'the Claude Code launcher lets a missing module of the bridge itself surface as the error it is',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await writeFile(paths.bridgePath, "require('./a-module-the-bundle-lost')\n")
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Act
+    const result = await runLauncher(paths.storageRoot, {})
+    // Assert
+    assert.equal(result.code, 1)
+    assert.equal(result.stdout, '')
+    assert.match(
+      result.stderr,
+      /Cannot find module '\.\/a-module-the-bundle-lost'/,
+    )
+    assert.ok(!result.stderr.includes(GONE_LINE))
   },
 )
