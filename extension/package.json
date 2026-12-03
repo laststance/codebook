@@ -674,7 +674,7 @@
     "@vscode/debugprotocol": "1.68.0",
     "@vscode/vsce": "4.0.0",
     "c8": "12.0.0",
-    "devtools-protocol": "0.0.1758431",
+    "devtools-protocol": "0.0.1759784",
     "esbuild": "0.28.2",
     "eslint": "10.16.0",
     "eslint-config-ts-prefixer": "5.1.0",
