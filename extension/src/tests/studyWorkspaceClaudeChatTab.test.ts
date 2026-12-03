@@ -1,7 +1,7 @@
 /**
  * The Claude Code extension's chat in VS Code 1.149.0 (Cycle 0160, Issue 402, Task 5).
  *
- * The extension opens its chat in the secondary side bar by default (`claudeCode.preferredLocation: panel`), which adds no editor group: the first `codebook_presentation` of such a window is confirmed. A learner who moves the chat into an editor tab gets a fourth editor group, and the Study refuses it with its fixed sentence about more than three editor groups. The take `vscode-claude-tab-first-presentation-chat-open-vscode-1.149.0.jsonl` (sanitized, recorded in the QA VM) is the evidence of the second case: its start has four groups, the Claude webview (`mainThreadWebview-claudeVSCodePanel`) in the last one.
+ * The extension opens its chat in the secondary side bar by default (`claudeCode.preferredLocation: panel`), which adds no editor group: the first `codebook_presentation` of such a window is confirmed. A learner who moves the chat into an editor tab gets a fourth editor group, and the Study refuses it with its fixed sentence about more than three editor groups. The take `vscode-claude-tab-first-presentation-chat-open-vscode-1.149.0.jsonl` (sanitized, recorded in the QA VM) records the start layout of the second case (four editor groups, the Claude webview `mainThreadWebview-claudeVSCodePanel` as a tab in a group of its own) and the panes that open during the first presentation. It does not record the refusal sentence: that was observed natively (cycle Issue 402, E1 Q4), and the refusal test below builds the take's start layout and asserts the sentence.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

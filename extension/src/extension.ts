@@ -2761,11 +2761,14 @@ export function activate(
     devinSetup = tracked
     return tracked
   }
-  /** What the Claude Code setup reads from this window each time it runs: the install folders, Codebook's private storage and the lookup of the external Node. @example await setUpClaudeCode(claudeSetupInput()) */
+  /** What the Claude Code setup reads from this window each time it runs: the install folders, Codebook's private storage, the opened folders (for a project's own `codebook` server) and the lookup of the external Node. @example await setUpClaudeCode(claudeSetupInput()) */
   const claudeSetupInput = (): ClaudeCodeSetupInput => ({
     extensionPath: context.extensionPath,
     storageRoot: context.globalStorageUri.fsPath,
     claudeExtensionPath: claudeCode.current()?.extensionPath,
+    workspaceFolders: (vscode.workspace.workspaceFolders ?? []).map(
+      (folder) => folder.uri.fsPath,
+    ),
     resolveNode: () =>
       resolveExternalNodeExecutable(
         vscode.workspace
@@ -2773,12 +2776,13 @@ export function activate(
           .get<string>('nodeExecutable', 'node'),
       ),
   })
-  /** Sets the Claude Code extension up beside Copilot Chat when this VS Code window has it installed; a refusal is one warning, never a failure of the Copilot setup that ran before. @example await setUpClaudeIfInstalled() */
+  /** Sets the Claude Code extension up beside Copilot Chat when this VS Code window has it installed; a refusal is one warning, never a failure of the Copilot setup that ran before. A project that declares its own `codebook` server gets one more warning after the ready message. @example await setUpClaudeIfInstalled() */
   const setUpClaudeIfInstalled = async (): Promise<void> => {
     if (!claudeCode.current()) return
     try {
-      await setUpClaudeCode(claudeSetupInput())
+      const { projectServerNotice } = await setUpClaudeCode(claudeSetupInput())
       void showNotice('information', aiChatReadyMessage('claude'))
+      if (projectServerNotice) void showNotice('warning', projectServerNotice)
     } catch (error) {
       void showNotice(
         'warning',
@@ -2790,7 +2794,7 @@ export function activate(
       )
     }
   }
-  /** Brings an earlier Claude Code setup to this installation at window load, because the entry names a path inside the versioned install folder; a window that never ran the setup changes nothing. @example void refreshClaudeSetupAtLoad() */
+  /** Brings an earlier Claude Code setup to this installation at window load: the launcher's pointer follows this installation and the skill is checked, with no `claude` command; a window that never ran the setup changes nothing. @example void refreshClaudeSetupAtLoad() */
   const refreshClaudeSetupAtLoad = async (): Promise<void> => {
     if (isCursorHost || isDevinHost) return
     try {
@@ -5208,7 +5212,7 @@ export function activate(
   repository()
   // A take-back that a reload or a closed window stopped is finished by the next Devin Desktop window that loads, with or without a setup to reconnect.
   void finishOwedDevinTakeBackAtLoad()
-  // An update moves the install folder the Claude Code entry names; a window that never ran the Claude Code setup changes nothing.
+  // An update moves the install folder the Claude Code launcher's pointer names; a window that never ran the Claude Code setup changes nothing.
   void refreshClaudeSetupAtLoad()
   // Settles when the reconnect at activation ended (started the server or decided not to); tests wait on it.
   let reconnectSettled: Promise<void> = Promise.resolve()

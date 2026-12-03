@@ -29,8 +29,8 @@ const REMOVAL_ACTION = 'Remove Claude Code setup'
  * Loads the real activation boundary as one editor window whose Claude Code steps are recorders, so a test reads what the window asked of them and what the learner was told, without touching a user profile.
  * The Copilot Chat setup runs as in the editor with the server, the studies and the readers replaced; the Claude Code extension's folder is `/claude-code` when it is installed.
  * @param context - The test, which deactivates the window and removes its temporary folder afterwards.
- * @param options - `appName` the editor's name (VS Code when left out); `uriScheme` its URI scheme (`devin` makes a Devin Desktop window); `isClaudeCodeInstalled` whether the Claude Code extension is installed; `nodeSetting` the value of `codebook.nodeExecutable`; `setUpFailure` what the Claude Code setup throws.
- * @returns The window's commands and folders, what its Claude Code steps were asked, what the learner was shown, and `answerRemovalWith`, which sets the button the removal's modal question answers (none at first).
+ * @param options - `appName` the editor's name (VS Code when left out); `uriScheme` its URI scheme (`devin` makes a Devin Desktop window); `isClaudeCodeInstalled` whether the Claude Code extension is installed; `nodeSetting` the value of `codebook.nodeExecutable`; `openedFolders` the paths of the folders the window has open; `setUpFailure` what the Claude Code setup throws; `projectServerNotice` the notice the Claude Code setup resolves with.
+ * @returns The window's commands and folders, what its Claude Code steps were asked, what the learner was shown (also in order), and `answerRemovalWith`, which sets the button the removal's modal question answers (none at first).
  * @example const window = await claudeWindow(context, { isClaudeCodeInstalled: true })
  */
 async function claudeWindow(
@@ -40,7 +40,9 @@ async function claudeWindow(
     uriScheme?: string
     isClaudeCodeInstalled?: boolean
     nodeSetting?: string
+    openedFolders?: string[]
     setUpFailure?: Error
+    projectServerNotice?: string
   } = {},
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-claude-window-'))
@@ -55,6 +57,10 @@ async function claudeWindow(
   const setUpCalls: ClaudeCall[] = [],
     refreshCalls: ClaudeCall[] = [],
     removeCalls: ClaudeCall[] = []
+  // The folders each setup was given, apart from the calls so their records stay as they were.
+  const setUpWorkspaceFolders: Array<readonly string[] | undefined> = []
+  // What the learner was shown, in the order it was shown.
+  const shown: string[] = []
   const informations: string[] = [],
     warnings: string[] = [],
     questions: Array<{
@@ -121,6 +127,9 @@ async function claudeWindow(
       onDidChange: () => ({ dispose(): void {} }),
     },
     workspace: {
+      workspaceFolders: options.openedFolders?.map((fsPath) => ({
+        uri: { fsPath },
+      })),
       onDidChangeWorkspaceFolders: () => ({ dispose(): void {} }),
       getConfiguration: () => ({
         get: (name: string, fallback: string) =>
@@ -132,6 +141,7 @@ async function claudeWindow(
     window: {
       showInformationMessage(message: string) {
         informations.push(message)
+        shown.push(`information: ${message}`)
         return Promise.resolve(undefined)
       },
       showWarningMessage(message: string, ...rest: unknown[]) {
@@ -147,6 +157,7 @@ async function claudeWindow(
           return Promise.resolve(removalAnswer)
         }
         warnings.push(message)
+        shown.push(`warning: ${message}`)
         return Promise.resolve(undefined)
       },
     },
@@ -206,7 +217,9 @@ async function claudeWindow(
         claudeRemovalMessage,
         setUpClaudeCode: async (input: ClaudeCodeSetupInput) => {
           await recordCall(setUpCalls, input)
+          setUpWorkspaceFolders.push(input.workspaceFolders)
           if (options.setUpFailure) throw options.setUpFailure
+          return { projectServerNotice: options.projectServerNotice }
         },
         refreshClaudeCode: async (input: ClaudeCodeSetupInput) => {
           await recordCall(refreshCalls, input)
@@ -238,10 +251,12 @@ async function claudeWindow(
     extensionPath,
     storageRoot,
     setUpCalls,
+    setUpWorkspaceFolders,
     refreshCalls,
     removeCalls,
     informations,
     warnings,
+    shown,
     questions,
     /** Lets what the activation started and did not await run to its end. */
     settle: (): Promise<void> => new Promise((done) => setImmediate(done)),
@@ -252,7 +267,7 @@ async function claudeWindow(
   }
 }
 
-// Value: protects=a Codebook update reaching Claude Code: a VS Code window with the Claude Code extension asks for the refresh at load with this installation's folder, its storage, the Claude Code extension's folder and the learner's Node setting, and a Cursor or Devin Desktop window never touches Claude Code; fails_when=activation stops asking (the entry then names the deleted bridge of the old version), swaps the two folders or ignores the Node setting, or a Cursor or Devin Desktop window asks; why_new=claudeCodeSetup.test.ts runs the refresh itself and claudeCodeContext.test.ts asserts only context keys, so nothing ran this wiring; seam=none; no_claim=the refresh's own work (claudeCodeSetup tests; here a stand-in) and a real Claude Code extension
+// Value: protects=a Codebook update reaching Claude Code: a VS Code window with the Claude Code extension asks for the refresh at load with this installation's folder, its storage, the Claude Code extension's folder and the learner's Node setting, and a Cursor or Devin Desktop window never touches Claude Code; fails_when=activation stops asking (the launcher's pointer then names the deleted bridge of the old version), swaps the two folders or ignores the Node setting, or a Cursor or Devin Desktop window asks; why_new=claudeCodeSetup.test.ts runs the refresh itself and claudeCodeContext.test.ts asserts only context keys, so nothing ran this wiring; seam=none; no_claim=the refresh's own work (claudeCodeSetup tests; here a stand-in) and a real Claude Code extension
 test('a VS Code window brings an earlier Claude Code setup to this installation at load, and a Cursor or Devin Desktop window leaves Claude Code alone', async (context) => {
   // Arrange / Act
   const vscodeWindow = await claudeWindow(context, {
@@ -317,6 +332,38 @@ test('Set Up AI Chat in a VS Code window also sets Claude Code up when its exten
   )
   assert.deepEqual(withoutClaudeCode.setUpCalls, [])
   assert.equal(withoutClaudeCode.informations.length, 1)
+})
+
+// Value: protects=a learner whose opened project declares its own codebook MCP server (Claude Code uses it before Codebook's): the window passes its opened folders to the Claude Code setup and shows the setup's notice as one warning after the ready messages, and a window whose setup reports no notice shows none; fails_when=the folders are not passed (the check never runs), the notice is dropped, shown before the ready message, or a warning appears without a notice; why_new=claudeCodeSetup.test.ts asserts what the setup resolves with, not what the window shows; seam=none; no_claim=the .mcp.json check itself (claudeCodeSetup tests; here a stand-in resolves the notice)
+test('Set Up AI Chat shows the project server notice as one warning after the Claude Code ready message', async (context) => {
+  // Arrange
+  const declaring = await claudeWindow(context, {
+    isClaudeCodeInstalled: true,
+    openedFolders: ['/work/app', '/work/library'],
+    projectServerNotice: 'THE NOTICE',
+  })
+  const clean = await claudeWindow(context, { isClaudeCodeInstalled: true })
+  // Act
+  await declaring.commands.get('codebook.setupAiChat')!()
+  await clean.commands.get('codebook.setupAiChat')!()
+  // Assert
+  // The folders come from the extension's own realm; their JSON text compares with a plain value.
+  assert.equal(
+    JSON.stringify(declaring.setUpWorkspaceFolders),
+    '[["/work/app","/work/library"]]',
+  )
+  assert.equal(declaring.shown.length, 3)
+  assert.match(
+    declaring.shown[0] ?? '',
+    /^information: Codebook AI chat is ready for this workspace\./,
+  )
+  assert.match(
+    declaring.shown[1] ?? '',
+    /^information: Codebook skill and MCP server saved for the Claude Code extension\./,
+  )
+  assert.equal(declaring.shown[2], 'warning: THE NOTICE')
+  assert.equal(JSON.stringify(clean.setUpWorkspaceFolders), '[[]]')
+  assert.deepEqual(clean.warnings, [])
 })
 
 // Value: protects=a learner whose Claude Code setup is refused (a skill folder of their own, no external Node): one warning that names the reason and Set Up AI Chat, with the Copilot Chat setup finished and saved and no ready sentence for Claude Code; fails_when=the refusal rejects Set Up AI Chat (the Copilot Chat setup then reads as failed), is swallowed without a warning, or the ready sentence for Claude Code follows it; why_new=claudeCodeSetup.test.ts asserts what setUpClaudeCode throws, not what the window shows; seam=none; no_claim=the refusal's own sentences (claudeCodeSetup tests; here a stand-in throws one)

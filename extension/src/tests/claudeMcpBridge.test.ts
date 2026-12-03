@@ -122,21 +122,20 @@ test(
   },
 )
 
-// Value: protects=`claude mcp get`, which starts the entry's server as a health check: the bridge ends at once with a fixed line instead of waiting 15 seconds for a window, so Codebook's setup never waits 30 seconds on its own question; fails_when=the bridge waits, connects, or exits with another code
+// Value: protects=`claude mcp get`, which starts the entry's server as a health check: the bridge ends at once with a fixed line instead of waiting 15 seconds for a window, so Codebook's setup never waits 30 seconds on its own question, for ANY value of the check variable, the empty string included (the launcher ends the same way); fails_when=the bridge waits, connects, exits with another code, or takes an empty value for an unset variable
 test(
-  'the Claude Code bridge ends at once when Codebook only checks its own setup',
-  { ...POSIX_ONLY, timeout: 20_000 },
+  'the Claude Code bridge ends at once when Codebook only checks its own setup, with any value of the variable',
+  { ...POSIX_ONLY, timeout: 40_000 },
   async (context) => {
     // Arrange
     const { agentDir } = await createFolders(context)
-    // Act
-    const result = await new Promise<{ code: number | null; stderr: string }>(
-      (done) => {
+    const runWithValue = (value: string) =>
+      new Promise<{ code: number | null; stderr: string }>((done) => {
         const child = spawn(
           process.execPath,
           [join(__dirname, '../claudeMcpBridgeEntry.js'), agentDir],
           {
-            env: { PATH: process.env.PATH, [CLAUDE_SETUP_CHECK_ENV]: '1' },
+            env: { PATH: process.env.PATH, [CLAUDE_SETUP_CHECK_ENV]: value },
             timeout: 15_000,
             killSignal: 'SIGKILL',
           },
@@ -146,12 +145,19 @@ test(
           stderr += chunk.toString('utf8')
         })
         child.once('exit', (code) => done({ code, stderr }))
-      },
-    )
+      })
+    // Act
+    const withValue = await runWithValue('1')
+    const withEmptyValue = await runWithValue('')
     // Assert
-    assert.equal(result.code, 1)
+    assert.equal(withValue.code, 1)
     assert.match(
-      result.stderr,
+      withValue.stderr,
+      /this start is Codebook checking its own setup, not a chat session/,
+    )
+    assert.equal(withEmptyValue.code, 1)
+    assert.match(
+      withEmptyValue.stderr,
       /this start is Codebook checking its own setup, not a chat session/,
     )
   },

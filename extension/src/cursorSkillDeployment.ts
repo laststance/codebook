@@ -1957,6 +1957,30 @@ export async function verifyManagedClaudeSkill(
 }
 
 /**
+ * Tells whether the receipt of the Claude Code skill says Codebook has the skill installed, so the refresh at window load checks the skill only when there is one: a removal leaves the receipt with `installed: false`, and checking then would warn about a skill the learner removed on purpose.
+ * @param storageRoot - Codebook's private storage, which holds the `claude-skill` receipt.
+ * @param homeRoot - The home folder whose `.claude/skills/codebook/SKILL.md` is managed.
+ * @returns `true` when the receipt says `installed`; `false` without a receipt and after a removal.
+ * @throws With the sentence of an invalid record, as the reconnect does for a receipt it cannot read.
+ * @example await hasInstalledClaudeSkill('/private', '/home') // => false after Remove Managed Claude Code Setup
+ */
+export function hasInstalledClaudeSkill(
+  storageRoot: string,
+  homeRoot = homedir(),
+): Promise<boolean> {
+  return runForSkillHost('claude', () =>
+    wordingUnopenedFiles(SET_UP_AI_CHAT_COMMAND, async () => {
+      const receipt = await readReceipt(
+        join(storageRoot, currentSkillHost().receiptFolderName, 'receipt.json'),
+        join(skillFolderPath(homeRoot), 'SKILL.md'),
+        SET_UP_AI_CHAT_COMMAND,
+      )
+      return receipt?.installed === true
+    }),
+  )
+}
+
+/**
  * Runs the reconnect of the skill for one host, for {@link verifyManagedCursorSkill} and {@link verifyManagedDevinSkill}.
  * @param host - The editor the reconnect is for.
  * @returns `current` or `updated` ({@link CursorSkillResult}).

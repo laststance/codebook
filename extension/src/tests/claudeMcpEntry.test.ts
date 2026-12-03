@@ -364,89 +364,9 @@ test(
   },
 )
 
-// Value: protects=a refresh at window load costing no claude command while Codebook's own record already names the current entry (each `claude mcp get` starts the bridge and can take 30 s); fails_when=the refresh runs any claude command, or answers anything but current
+// Value: protects=an entry the learner added by hand (the manual command of a setup that found no program, for one): it equals Codebook's entry, so setup reports it current but writes no record, and the removal later refuses it as the learner's; fails_when=setup claims the entry with a record (the removal would then delete a server the learner added), or refuses its own equal entry
 test(
-  'a window-load refresh runs no claude command when the record already names the current entry',
-  POSIX_ONLY,
-  async (context) => {
-    // Arrange
-    const paths = await fixture(context)
-    await ensureClaudeMcpEntry(
-      paths.program,
-      SPEC,
-      paths.storageRoot,
-      paths.homeRoot,
-    )
-    const callsBefore = (await paths.calls()).length
-    // Act
-    const change = await ensureClaudeMcpEntry(
-      paths.program,
-      SPEC,
-      paths.storageRoot,
-      paths.homeRoot,
-      'refresh',
-    )
-    // Assert
-    assert.equal(change, 'current')
-    assert.equal((await paths.calls()).length, callsBefore)
-  },
-)
-
-// Value: protects=the learner's choices at window load: a refresh moves only an entry the record names, keeps an entry the learner edited without a message, and never adds an entry the learner removed; fails_when=a refresh overwrites an edited entry, or re-adds a removed one
-test(
-  'a window-load refresh moves its own entry, keeps an edited one and does not add a removed one',
-  POSIX_ONLY,
-  async (context) => {
-    // Arrange
-    const paths = await fixture(context)
-    await ensureClaudeMcpEntry(
-      paths.program,
-      SPEC,
-      paths.storageRoot,
-      paths.homeRoot,
-    )
-    // Act
-    const moved = await ensureClaudeMcpEntry(
-      paths.program,
-      NEXT_SPEC,
-      paths.storageRoot,
-      paths.homeRoot,
-      'refresh',
-    )
-    const argsAfterMove = (await paths.servers()).codebook?.args
-    const edited = {
-      scope: USER_SCOPE,
-      command: '/usr/bin/node',
-      args: ['/my/own/bridge.js'],
-    }
-    await writeFile(paths.state, JSON.stringify({ codebook: edited }))
-    const kept = await ensureClaudeMcpEntry(
-      paths.program,
-      SPEC,
-      paths.storageRoot,
-      paths.homeRoot,
-      'refresh',
-    )
-    await writeFile(paths.state, '{}')
-    const absent = await ensureClaudeMcpEntry(
-      paths.program,
-      SPEC,
-      paths.storageRoot,
-      paths.homeRoot,
-      'refresh',
-    )
-    // Assert
-    assert.equal(moved, 'replaced')
-    assert.deepEqual(argsAfterMove, NEXT_SPEC.args)
-    assert.equal(kept, 'kept')
-    assert.equal(absent, 'absent')
-    assert.deepEqual(await paths.servers(), {})
-  },
-)
-
-// Value: protects=a lost record: an entry in Claude Code that equals this installation's own entry is adopted (the record is written back) instead of refused; fails_when=the setup refuses its own entry, or leaves no record
-test(
-  'Claude Code setup adopts an unrecorded entry that equals its own',
+  'Claude Code setup reports an unrecorded entry that equals its own as current and writes no record',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -464,11 +384,94 @@ test(
       paths.storageRoot,
       paths.homeRoot,
     )
+    const removal = await removeClaudeMcpEntry(
+      paths.program,
+      paths.storageRoot,
+      paths.homeRoot,
+    ).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(change, 'current')
+    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
+    assert.equal(removal, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+    assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
+  },
+)
+
+// Value: protects=a record of an older entry (another Node or storage) next to an entry that already equals the wanted one: the record is made to name that entry, so the removal later finds it; fails_when=the record keeps naming the old entry, and the removal refuses an entry Codebook owns
+test(
+  'Claude Code setup makes a record of another entry name the entry that already equals its own',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await ensureClaudeMcpEntry(
+      paths.program,
+      SPEC,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    await writeFile(paths.receiptPath, JSON.stringify(NEXT_SPEC))
+    // Act
+    const change = await ensureClaudeMcpEntry(
+      paths.program,
+      SPEC,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
     // Assert
     assert.equal(change, 'current')
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
       SPEC,
+    )
+  },
+)
+
+// Value: protects=an entry that carries an environment variable of the learner's: it is never Codebook's, although its command and arguments equal Codebook's, so setup and removal both keep it and the variable stays; fails_when=setup reports the entry current, replaces it, or removal deletes it (the variable is lost)
+test(
+  'Claude Code setup and removal keep an entry with Codebook command and arguments that carries an environment variable',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const withVariable = {
+      scope: USER_SCOPE,
+      command: SPEC.command,
+      args: SPEC.args,
+      env: { MY_SETTING: 'mine' },
+    }
+    await writeFile(paths.state, JSON.stringify({ codebook: withVariable }))
+    // Even a record that names exactly this command and these arguments does not make the entry with a variable Codebook's.
+    await mkdir(join(paths.storageRoot, 'claude-mcp'))
+    await writeFile(paths.receiptPath, JSON.stringify(SPEC))
+    // Act
+    const setup = await ensureClaudeMcpEntry(
+      paths.program,
+      SPEC,
+      paths.storageRoot,
+      paths.homeRoot,
+    ).then(
+      () => 'installed',
+      (error: Error) => error.message,
+    )
+    const removal = await removeClaudeMcpEntry(
+      paths.program,
+      paths.storageRoot,
+      paths.homeRoot,
+    ).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(setup, CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)
+    assert.equal(removal, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+    assert.deepEqual((await paths.servers()).codebook, withVariable)
+    assert.deepEqual(
+      (await paths.calls()).map((call) => call.verb),
+      ['get', 'get'],
     )
   },
 )
@@ -680,58 +683,19 @@ test(
   },
 )
 
-// Value: protects=two windows running the setup at once: the steps never interleave, so exactly one add runs and the second window finds the entry current; fails_when=two adds run, or the second call fails on the existing entry
+// Value: protects=a failed claude mcp add whose result cannot be read either (the look at the entry afterwards fails or times out): the entry may stand, so the record stays and the learner reads that the result is unknown and that a second setup settles it; fails_when=the record is deleted while the entry stands (a live entry is then unmanaged and its removal refused), or the learner reads the plain failure sentence; why_new=the test of a failed add keeps its look working; seam=__failGetAfterAdd makes every get after the add exit 2; no_claim=a get that really times out after 30 s (a killed command takes the same path)
 test(
-  'two setups that start together add the entry once',
+  'a failed claude mcp add whose look afterwards fails too keeps the record and says the result is unknown',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
-    // Act
-    const changes = await Promise.all([
-      ensureClaudeMcpEntry(
-        paths.program,
-        SPEC,
-        paths.storageRoot,
-        paths.homeRoot,
-      ),
-      ensureClaudeMcpEntry(
-        paths.program,
-        SPEC,
-        paths.storageRoot,
-        paths.homeRoot,
-      ),
-    ])
-    // Assert
-    assert.deepEqual([...changes].sort(), ['added', 'current'])
-    assert.equal(
-      (await paths.calls()).filter((call) => call.verb === 'add').length,
-      1,
-    )
-  },
-)
-
-// Value: protects=a second window meeting the first one at work on Claude Code's entry: a setup and a removal tell the learner to wait, a refresh at load leaves the work to the other window without a message, and no claude command runs beside it; fails_when=a refresh at load throws or reports anything but busy, a setup or removal runs its claude commands while another window holds the lock, or the learner reads another sentence; why_new=two setups that start together covers one process waiting in turn; no test met a lock held by another writer; seam=a lock file of another writer, as the learning storage tests leave one; no_claim=a lock of a window that really runs (the file stands in for it) and its takeover when that window died (the storage lock tests)
-test(
-  'a Claude Code setup or removal that meets another window at work says so, and a refresh at load leaves the work to it',
-  POSIX_ONLY,
-  async (context) => {
-    // Arrange
-    const paths = await fixture(context)
-    await mkdir(join(paths.storageRoot, 'claude-mcp'))
     await writeFile(
-      join(paths.storageRoot, 'claude-mcp', 'writer.lock'),
-      'another writer',
+      paths.state,
+      JSON.stringify({ __addThenFail: true, __failGetAfterAdd: true }),
     )
     // Act
-    const refresh = await ensureClaudeMcpEntry(
-      paths.program,
-      SPEC,
-      paths.storageRoot,
-      paths.homeRoot,
-      'refresh',
-    )
-    const setup = await ensureClaudeMcpEntry(
+    const message = await ensureClaudeMcpEntry(
       paths.program,
       SPEC,
       paths.storageRoot,
@@ -740,21 +704,16 @@ test(
       () => 'added',
       (error: Error) => error.message,
     )
-    const removal = await removeClaudeMcpEntry(
-      paths.program,
-      paths.storageRoot,
-      paths.homeRoot,
-    ).then(
-      () => 'removed',
-      (error: Error) => error.message,
-    )
     // Assert
-    const busySentence =
-      'Another Codebook window is changing the Claude Code setup right now. Wait a moment, then run Codebook: Set Up AI Chat again.'
-    assert.equal(refresh, 'busy')
-    assert.equal(setup, busySentence)
-    assert.equal(removal, busySentence)
-    assert.deepEqual(await paths.calls(), [])
+    assert.equal(
+      message,
+      'Codebook could not tell whether claude mcp add added the codebook server to Claude Code: the command failed, and so did the look at the server afterwards. Run Codebook: Set Up AI Chat again to settle it.',
+    )
+    assert.deepEqual(
+      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
+      SPEC,
+    )
+    assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
   },
 )
 

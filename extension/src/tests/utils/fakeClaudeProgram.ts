@@ -7,9 +7,10 @@ import { CLAUDE_SETUP_CHECK_ENV } from '../../constants'
 export const USER_SCOPE = 'User config (available in all your projects)'
 
 /**
- * Writes a stand-in for the `claude` program that keeps the user-scope MCP entries in one JSON file and prints what the real `claude mcp get/add/remove` printed in the QA VM (Claude Code 2.1.335): the entry as a block of labelled lines on stdout, every failure on stderr with exit code 1.
+ * Writes a stand-in for the `claude` program that keeps the user-scope MCP entries in one JSON file and prints what the real `claude mcp get/add/remove` printed (Claude Code 2.1.336): the entry as a block of labelled lines on stdout, every failure on stderr with exit code 1.
+ * `get` prints the line `  Environment:` after the `Args:` line, as the real command does, followed by one `    NAME=value` line per variable of the entry's `env` (a name-to-value record); an entry without `env` has no such line.
  * Every call is logged with its verb, its working folder and whether it carried the setup-check variable, so a test can check what ran, where and how.
- * `add` and `remove` refuse a call without `--scope user`. A key in the state file switches a failure on: `__failAdd` (exit 2, nothing written), `__addThenFail` (the entry is written, then exit 2) and `__failRemove` (exit 2, nothing removed).
+ * `add` and `remove` refuse a call without `--scope user`. A key in the state file switches a failure on: `__failAdd` (exit 2, nothing written), `__addThenFail` (the entry is written, then exit 2), `__failRemove` (exit 2, nothing removed) and `__failGetAfterAdd` (every `get` after the first `add` call exits 2 with a line of its own, as a command that times out or crashes does).
  * @param directory - A private temporary folder that holds its state and its log.
  * @param program - Where the program file is written; `directory/claude` by default.
  * @returns The program path and the paths of its state and log files.
@@ -31,13 +32,22 @@ const servers = fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')
 const [, , , verb, ...rest] = process.argv
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ verb, cwd: process.cwd(), isSetupCheck: process.env.${CLAUDE_SETUP_CHECK_ENV} === '1' }) + '\\n')
 if (verb === 'get') {
+  if (servers.__getBroken) {
+    process.stderr.write('boom while reading\\n')
+    process.exit(2)
+  }
   const entry = servers[rest[0]]
   if (!entry) {
     process.stderr.write('No MCP server named "' + rest[0] + '". Configured servers: claude.ai Claude Docs\\n')
     process.exit(1)
   }
-  process.stdout.write(rest[0] + ':\\n  Scope: ' + entry.scope + '\\n  Status: ✘ Failed to connect\\n  Issue: CONNECTION_CLOSED\\n  Type: stdio\\n  Command: ' + entry.command + '\\n  Args: ' + entry.args.join(' ') + '\\n  Environment:\\n\\nTo remove this server, run: claude mcp remove ' + rest[0] + ' -s user\\n')
+  const environment = Object.entries(entry.env ?? {}).map(([name, value]) => '\\n    ' + name + '=' + value).join('')
+  process.stdout.write(rest[0] + ':\\n  Scope: ' + entry.scope + '\\n  Status: ✘ Failed to connect\\n  Issue: CONNECTION_CLOSED\\n  Type: stdio\\n  Command: ' + entry.command + '\\n  Args: ' + entry.args.join(' ') + '\\n  Environment:' + environment + '\\n\\nTo remove this server, run: claude mcp remove ' + rest[0] + ' -s user\\n')
 } else if (verb === 'add') {
+  if (servers.__failGetAfterAdd) {
+    servers.__getBroken = true
+    fs.writeFileSync(state, JSON.stringify(servers))
+  }
   // The real command adds to the local scope unless told otherwise: a call without the user scope would write the wrong file.
   if (rest[0] !== '--scope' || rest[1] !== 'user') {
     process.stderr.write('fake claude: add without --scope user\\n')
