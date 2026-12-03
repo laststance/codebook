@@ -233,7 +233,7 @@ const isSameEntry = (
  * @returns The recorded command and arguments, or `undefined` when no record exists or it is not a record of this shape.
  * @example await readReceipt('/private') // => { command: '/usr/bin/node', args: ['/ext/dist/claudeMcpBridge.js', '/private/agent'] }
  */
-async function readReceipt(
+export async function readReceipt(
   storageRoot: string,
 ): Promise<ClaudeMcpEntrySpec | undefined> {
   const text = await readFile(

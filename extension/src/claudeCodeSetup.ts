@@ -1,4 +1,4 @@
-import { access } from 'node:fs/promises'
+import { access, constants as fileModes } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
@@ -6,6 +6,7 @@ import {
   claudeProgramMissingSentence,
   ensureClaudeMcpEntry,
   locateClaudeProgram,
+  readReceipt,
   removeClaudeMcpEntry,
   type ClaudeMcpEntryRemoval,
   type ClaudeMcpEntrySpec,
@@ -54,9 +55,13 @@ export const CLAUDE_WINDOWS_SENTENCE =
 export const CLAUDE_NODE_FAILURE_SENTENCE =
   'Codebook could not find an external Node.js 24 or later for the Claude Code bridge. Set codebook.nodeExecutable to one, then run Codebook: Set Up AI Chat again.'
 
-/** What the learner reads when another window is changing the Claude Code setup at this moment. */
+/** What the learner reads when another window is changing the Claude Code setup at this moment; the setup command and the removal command both end with it, so it names neither. */
 const CLAUDE_SETUP_BUSY_SENTENCE =
-  'Another Codebook window is changing the Claude Code setup right now. Wait a moment, then run Codebook: Set Up AI Chat again.'
+  'Another Codebook window is changing the Claude Code setup right now. Wait a moment, then run the command again.'
+
+/** What the learner reads at window load when the external Node that the recorded Claude Code entry runs on can no longer be started (it was upgraded or removed): no path in it, and the one way out. */
+const CLAUDE_NODE_GONE_SENTENCE =
+  "The Node.js program that Codebook's Claude Code server runs on is no longer there. Run Codebook: Set Up AI Chat again."
 
 /** What the learner reads after a finished setup when an opened project declares its own `codebook` MCP server: Claude Code uses a project's server before the user's one of the same name, so it would not use Codebook's. A local-scope server of that name hides Codebook's too, and no process-free check finds it. */
 export const CLAUDE_PROJECT_SERVER_SENTENCE = `This project's .mcp.json declares an MCP server named ${CLAUDE_MCP_SERVER_NAME}, and Claude Code uses it in this project instead of Codebook's. Rename or remove it in .mcp.json to let Claude Code use Codebook's server.`
@@ -217,10 +222,10 @@ const hasRecord = (path: string): Promise<boolean> =>
 
 /**
  * Brings an earlier Claude Code setup to this installation after an extension update, with no `claude` command and no Node lookup.
- * Called once at activation. The entry names the launcher in Codebook's storage, which an update never moves, so only the launcher's pointer follows this installation, and only when a setup placed a launcher (the learner's own entry that runs it, added by hand, follows too). A window whose storage never ran the setup changes nothing. The skill is checked only while its receipt says it is installed, so a skill the learner removed with the removal command is never reported. The two pieces are independent: the first refusal is thrown once both were tried.
+ * Called once at activation. The entry names the launcher in Codebook's storage, which an update never moves, so only the launcher's pointer follows this installation, and only when a setup placed a launcher (the learner's own entry that runs it, added by hand, follows too). A window whose storage never ran the setup changes nothing. The skill is checked only while its receipt says it is installed, so a skill the learner removed with the removal command is never reported. When the entry's record exists, the Node it names is checked for being startable. The pieces are independent: every piece is tried, and the first failure is thrown once all were tried.
  * @param input - See {@link ClaudeCodeSetupInput}.
- * @returns `'none'` when this storage holds neither a launcher nor an installed skill (or this is Windows), `'refreshed'` after the pieces were checked and brought current.
- * @throws The skill's refusal (an edited or deleted skill is the learner's choice, shown as one warning) or a failure to write the launcher's pointer.
+ * @returns `'none'` when this storage holds neither a launcher nor an installed skill, no piece failed, or this is Windows; `'refreshed'` after the pieces were checked and brought current.
+ * @throws The first failure: the launcher's lock or pointer, the sentence for a recorded Node that is gone ({@link CLAUDE_NODE_GONE_SENTENCE}), or the skill's refusal (an edited or deleted skill is the learner's choice, shown as one warning; a skill record that cannot be read too).
  * @example await refreshClaudeCode(input) // => 'none'
  */
 export function refreshClaudeCode(
@@ -229,33 +234,89 @@ export function refreshClaudeCode(
   return inStepOrder(() => refreshInOrder(input))
 }
 
+/**
+ * Brings the launcher's pointer to this installation, under the lock the setup and the removal hold, when a launcher stands.
+ * Why the lock: a window that read "launcher stands" before another window's removal ended would write the launcher again after the removal took it away, and a `claude-mcp` folder that is a link is refused by the lock, so nothing is written through it. The refresh never waits for another window: a held lock is skipped, since that window writes the current files or removes them.
+ * @param input - See {@link ClaudeCodeSetupInput}.
+ * @returns `true` when a launcher stood (also when another window's hold made this refresh skip it), `false` when none stood, before or inside the lock.
+ * @throws What the lock refuses for another reason than a hold (a `claude-mcp` that is no real folder) and what placing the launcher throws.
+ * @example await refreshLauncher(input) // => false for a storage that never ran the setup
+ */
+async function refreshLauncher(input: ClaudeCodeSetupInput): Promise<boolean> {
+  // The cheap look comes first: a storage that never ran the setup gets no folder and no lock.
+  if (!(await hasClaudeLauncher(input.storageRoot))) return false
+  try {
+    return await withStorageLock(
+      claudeMcpFolder(input.storageRoot),
+      async () => {
+        // A removal of another window may have taken the launcher away since the look above: it stays away.
+        const isStanding = await hasClaudeLauncher(input.storageRoot)
+        if (isStanding)
+          await placeClaudeLauncher(
+            input.storageRoot,
+            claudeBridgePath(input.extensionPath),
+          )
+        return isStanding
+      },
+    )
+  } catch (error) {
+    // Another window at work on the setup is no failure: it writes the current files or removes them.
+    if (error instanceof StorageLockHeldError) return true
+    throw error
+  }
+}
+
+/**
+ * Checks that the external Node recorded for Codebook's Claude Code entry can still be started: an upgrade or removal of a versioned Node (Homebrew, nvm, fnm, volta) leaves the entry with a command that no longer exists, and Claude Code then cannot start the server.
+ * Called by the window-load refresh only; it reads one file and runs no program.
+ * @param storageRoot - Codebook's private storage.
+ * @throws {@link CLAUDE_NODE_GONE_SENTENCE} when the entry's record names a command that cannot be executed; nothing when no record exists.
+ * @example await verifyRecordedNode('/storage') // resolves while /usr/bin/node exists
+ */
+async function verifyRecordedNode(storageRoot: string): Promise<void> {
+  const record = await readReceipt(storageRoot)
+  if (record === undefined) return
+  const isStartable = await access(record.command, fileModes.X_OK).then(
+    () => true,
+    () => false,
+  )
+  if (!isStartable) throw new Error(CLAUDE_NODE_GONE_SENTENCE)
+}
+
+/**
+ * Checks the skill while its receipt says it is installed: a deleted or edited skill is the learner's choice and reads as a warning, an outdated one is updated.
+ * @param input - See {@link ClaudeCodeSetupInput}.
+ * @returns `true` when the skill's receipt says it is installed, else `false`.
+ * @throws The skill's refusal, or the sentence for a receipt that cannot be read.
+ * @example await refreshSkill(input) // => false after the removal command
+ */
+async function refreshSkill(input: ClaudeCodeSetupInput): Promise<boolean> {
+  if (!(await hasInstalledClaudeSkill(input.storageRoot, input.homeRoot)))
+    return false
+  await verifyManagedClaudeSkill(
+    input.extensionPath,
+    input.storageRoot,
+    input.homeRoot,
+  )
+  return true
+}
+
 /** The body of {@link refreshClaudeCode}, run when no other step of this window runs. */
 async function refreshInOrder(
   input: ClaudeCodeSetupInput,
 ): Promise<'none' | 'refreshed'> {
   if ((input.platform ?? process.platform) === 'win32') return 'none'
-  const hasLauncher = await hasClaudeLauncher(input.storageRoot)
-  const hasSkill = await hasInstalledClaudeSkill(
-    input.storageRoot,
-    input.homeRoot,
-  )
-  if (!hasLauncher && !hasSkill) return 'none'
   const failures: unknown[] = []
-  // Each file is replaced in one step, so no lock is taken: windows that load together write the same bytes.
-  if (hasLauncher)
-    await placeClaudeLauncher(
-      input.storageRoot,
-      claudeBridgePath(input.extensionPath),
-    ).catch((error: unknown) => failures.push(error))
-  // The skill is checked, not reinstalled: a deleted or edited skill is the learner's choice and reads as a warning, an outdated one is updated.
-  if (hasSkill)
-    await verifyManagedClaudeSkill(
-      input.extensionPath,
-      input.storageRoot,
-      input.homeRoot,
-    ).catch((error: unknown) => failures.push(error))
+  const collect = (error: unknown): false => {
+    failures.push(error)
+    return false
+  }
+  // Every piece is tried whatever the others did; the launcher comes first, so a failed skill record never leaves the entry pointing at a deleted bridge.
+  const hadLauncher = await refreshLauncher(input).catch(collect)
+  await verifyRecordedNode(input.storageRoot).catch(collect)
+  const hadSkill = await refreshSkill(input).catch(collect)
   if (failures.length > 0) throw failures[0]
-  return 'refreshed'
+  return hadLauncher || hadSkill ? 'refreshed' : 'none'
 }
 
 /** What **Codebook: Remove Managed Claude Code Setup** did: the state of the entry (`unreachable` when Codebook holds a record of it but found no Claude Code program to remove it with) and of the skill. */

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {
   access,
   appendFile,
+  chmod,
   mkdtemp,
   mkdir,
   readFile,
@@ -30,6 +31,7 @@ import {
   CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE,
   claudeEntryReceiptPath,
 } from '../claudeMcpEntry'
+import * as claudeMcpLauncher from '../claudeMcpLauncher'
 import { CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES } from '../constants'
 import * as skillDeployment from '../cursorSkillDeployment'
 
@@ -38,11 +40,12 @@ import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 const POSIX_ONLY = { skip: process.platform === 'win32' }
-const NODE = '/usr/bin/node'
+// The entry's command is a file that exists on every machine that runs these tests: the window-load refresh checks that the recorded Node can still be started.
+const NODE = process.execPath
 const SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nPublish with node {{CODEBOOK_PUBLISHER_PATH}}.\n`
 const NEXT_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first.\n`
 const BUSY_SENTENCE =
-  'Another Codebook window is changing the Claude Code setup right now. Wait a moment, then run Codebook: Set Up AI Chat again.'
+  'Another Codebook window is changing the Claude Code setup right now. Wait a moment, then run the command again.'
 
 /**
  * Makes a Codebook install folder (bundled skill), a Claude Code extension folder that ships the fake program, a private storage and a home folder.
@@ -157,13 +160,16 @@ test(
   },
 )
 
-// Value: protects=a learner whose Claude Code extension ships no program and has none on PATH: the skill and the launcher are still placed and the setup ends with the exact command to run by hand, which names the stable launcher; fails_when=the sentence lacks the launcher path, or the skill or the launcher is missing (the manual command would then start nothing, or break at the next update)
+// Value: protects=a learner whose Claude Code extension ships no program and has none on PATH: the skill and the launcher are still placed and the setup ends with the exact command to run by hand, which names the stable launcher and quotes a path that holds a space; fails_when=the sentence lacks the launcher path, shows a path with a space unquoted (the pasted command splits it), or the skill or the launcher is missing (the manual command would then start nothing, or break at the next update)
 test(
   'Claude Code setup without any Claude program places the skill and the launcher and refuses with the manual command that names the launcher',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
+    // The storage path holds a space, as a Mac user's "Application Support" folder does: the manual command must quote it.
+    const spacedStorageRoot = join(paths.directory, 'storage with space')
+    await mkdir(spacedStorageRoot)
     // not cleanup: this removes the program folder the arrangement ships, so the case 'no program' starts.
     await rm(join(paths.input.claudeExtensionPath ?? '', 'resources'), {
       recursive: true,
@@ -176,7 +182,11 @@ test(
       process.env.PATH = originalPath
     })
     // Act
-    const message = await setUpClaudeCode(paths.input).then(
+    const message = await setUpClaudeCode({
+      ...paths.input,
+      storageRoot: spacedStorageRoot,
+      resolveNode: async () => '/usr/bin/node',
+    }).then(
       () => 'installed',
       (error: Error) => error.message,
     )
@@ -187,14 +197,22 @@ test(
     )
     assert.ok(
       message.endsWith(
-        `\`claude mcp add --scope user codebook -- /usr/bin/node ${join(paths.storageRoot, 'claude-mcp', 'launcher.cjs')} ${join(paths.storageRoot, 'agent')}\` in a terminal.`,
+        `\`claude mcp add --scope user codebook -- /usr/bin/node '${paths.directory}/storage with space/claude-mcp/launcher.cjs' '${paths.directory}/storage with space/agent'\` in a terminal.`,
       ),
     )
     assert.match(await readFile(paths.skillPath, 'utf8'), /Publish with node/)
-    assert.deepEqual(JSON.parse(await readFile(paths.pointerPath, 'utf8')), {
-      bridge: join(paths.extensionPath, 'dist', 'claudeMcpBridge.js'),
-    })
-    assert.ok(await exists(paths.launcherPath))
+    assert.deepEqual(
+      JSON.parse(
+        await readFile(
+          join(spacedStorageRoot, 'claude-mcp', 'current.json'),
+          'utf8',
+        ),
+      ),
+      { bridge: join(paths.extensionPath, 'dist', 'claudeMcpBridge.js') },
+    )
+    assert.ok(
+      await exists(join(spacedStorageRoot, 'claude-mcp', 'launcher.cjs')),
+    )
   },
 )
 
@@ -295,6 +313,7 @@ test(
     await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
     assert.deepEqual(await paths.servers(), {})
     assert.equal(await exists(paths.launcherPath), false)
+    assert.equal(await exists(paths.pointerPath), false)
   },
 )
 
@@ -541,6 +560,219 @@ test(
       bridge: join(updatedExtension, 'dist', 'claudeMcpBridge.js'),
     })
     assert.deepEqual((await paths.servers()).codebook, own)
+  },
+)
+
+/**
+ * Makes an executable file that stands for a versioned external Node (Homebrew, nvm, fnm, volta), so a test can set the entry up with it and then take it away.
+ * @param directory - The test's temporary folder.
+ * @returns The program's path.
+ * @example const node = await versionedNode(paths.directory) // => '<directory>/versioned-node/bin/node'
+ */
+async function versionedNode(directory: string): Promise<string> {
+  const folder = join(directory, 'versioned-node', 'bin')
+  await mkdir(folder, { recursive: true })
+  const program = join(folder, 'node')
+  await writeFile(program, '#!/bin/sh\n')
+  await chmod(program, 0o755)
+  return program
+}
+
+// Value: protects=a learner whose external Node was upgraded or removed after the setup: the window load says that the Node of the Claude Code server is gone, in one sentence with no path, while the launcher's pointer and the skill still follow the update; fails_when=the refresh stays silent (Claude Code cannot start the server and nothing says why), the sentence shows the path, or the pointer or the skill is skipped because the Node is gone; why_new=every other refresh test keeps the entry's Node in place; seam=an executable file removed after the setup; no_claim=the Node that is present but too old (the setup's own lookup judges the version)
+test(
+  'Claude Code refresh says the Node of the entry is gone and still moves the launcher pointer and the skill',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const node = await versionedNode(paths.directory)
+    await setUpClaudeCode({ ...paths.input, resolveNode: async () => node })
+    const updatedExtension = await nextInstall(paths.directory)
+    // not cleanup: this takes the Node away, as an upgrade of a versioned Node does.
+    await rm(node)
+    // Act
+    const message = await refreshClaudeCode({
+      ...paths.input,
+      extensionPath: updatedExtension,
+    }).then(
+      () => 'refreshed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(
+      message,
+      "The Node.js program that Codebook's Claude Code server runs on is no longer there. Run Codebook: Set Up AI Chat again.",
+    )
+    assert.deepEqual(JSON.parse(await readFile(paths.pointerPath, 'utf8')), {
+      bridge: join(updatedExtension, 'dist', 'claudeMcpBridge.js'),
+    })
+    assert.equal(await readFile(paths.skillPath, 'utf8'), NEXT_SKILL)
+  },
+)
+
+// Value: protects=the check of the entry's Node staying silent when there is nothing to report: a recorded Node that can be started, and an entry with no record (the learner's own server, which Codebook does not own) whose command is gone; fails_when=the refresh warns for a Node that runs, or checks the command of an entry Codebook never recorded; why_new=the test above covers the Node that is gone; seam=an executable file in a temporary folder; no_claim=a Node that exists but is no executable file (the check is the system's execute right)
+test(
+  'Claude Code refresh reports no Node failure while the recorded Node can be started or when no record names one',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const node = await versionedNode(paths.directory)
+    await setUpClaudeCode({ ...paths.input, resolveNode: async () => node })
+    // A second storage whose codebook server is the learner's own: setup refuses it and records nothing.
+    const other = await fixture(context)
+    await writeFile(
+      other.state,
+      JSON.stringify({
+        codebook: { scope: USER_SCOPE, command: '/bin/own', args: [] },
+      }),
+    )
+    await setUpClaudeCode({
+      ...other.input,
+      resolveNode: async () => join(other.directory, 'no-such-node'),
+    }).catch(() => undefined)
+    // Act
+    const recordedNode = await refreshClaudeCode(paths.input)
+    const unrecordedNode = await refreshClaudeCode(other.input)
+    // Assert
+    assert.equal(recordedNode, 'refreshed')
+    assert.equal(unrecordedNode, 'refreshed')
+  },
+)
+
+// Value: protects=the launcher refresh at window load not depending on the skill's record: with a skill receipt that cannot be read, the launcher's pointer still names the updated installation (the entry would otherwise lead to a deleted bridge) and the learner reads the sentence of the invalid record; fails_when=the unreadable skill record stops the pointer refresh, or the refresh ends without telling the learner; why_new=the edited skill test above reaches the skill's own refusal, after its record was read; seam=a receipt file that holds no JSON; no_claim=the repair of the record (the sentence names it)
+test(
+  'Claude Code refresh moves the launcher pointer and reports the invalid record when the skill receipt cannot be read',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    await writeFile(
+      join(paths.storageRoot, 'claude-skill', 'receipt.json'),
+      'not json',
+    )
+    const updatedExtension = await nextInstall(paths.directory)
+    // Act
+    const message = await refreshClaudeCode({
+      ...paths.input,
+      extensionPath: updatedExtension,
+    }).then(
+      () => 'refreshed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.match(message, /receipt is invalid; no skill file was changed/)
+    assert.deepEqual(JSON.parse(await readFile(paths.pointerPath, 'utf8')), {
+      bridge: join(updatedExtension, 'dist', 'claudeMcpBridge.js'),
+    })
+  },
+)
+
+// Value: protects=a window load that meets another window at work on the setup: the refresh ends quietly and changes no launcher file, since that window writes the current files or removes them, and it never waits for the lock; fails_when=the refresh writes the pointer or the launcher under another window's lock, or throws the busy sentence at a load (a warning at every start that overlaps a setup); why_new=the refresh took no lock before; seam=a lock file of another writer, as the setup and removal lock test leaves one; no_claim=a lock of a window that really runs
+test(
+  'Claude Code refresh skips the launcher without a failure while another window holds the lock of the setup',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    const launcherBefore = await readFile(paths.launcherPath, 'utf8')
+    const updatedExtension = await nextInstall(paths.directory)
+    await writeFile(paths.lockPath, 'another writer')
+    // Act
+    const result = await refreshClaudeCode({
+      ...paths.input,
+      extensionPath: updatedExtension,
+    })
+    // Assert
+    assert.equal(result, 'refreshed')
+    assert.deepEqual(JSON.parse(await readFile(paths.pointerPath, 'utf8')), {
+      bridge: join(paths.extensionPath, 'dist', 'claudeMcpBridge.js'),
+    })
+    assert.equal(await readFile(paths.launcherPath, 'utf8'), launcherBefore)
+    assert.equal(await readFile(paths.lockPath, 'utf8'), 'another writer')
+  },
+)
+
+// Value: protects=a removal that ends between the refresh's look at the launcher and its write: the launcher and its pointer stay removed, so no entry the learner still has runs a launcher that Codebook took away on purpose; fails_when=the refresh writes the launcher or the pointer after the removal ended (it decided on a look made before the removal); why_new=the test of a refresh after a finished removal never meets one that started before it; seam=the refreshing window parked after its first look at the launcher by a promise, the removal of this window's module; no_claim=two processes (the lock of one process queues them here, the lock file is covered by the test above)
+test(
+  'Claude Code refresh that started before a removal ended writes no launcher after it',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    const updatedExtension = await nextInstall(paths.directory)
+    let markLauncherSeen = (): void => {}
+    const launcherSeen = new Promise<void>((done) => {
+      markLauncherSeen = done
+    })
+    let releaseRefresh = (): void => {}
+    const refreshMayContinue = new Promise<void>((done) => {
+      releaseRefresh = done
+    })
+    let looksAtLauncher = 0
+    const refreshingWindow = await loadWindow({
+      './claudeMcpLauncher': {
+        ...claudeMcpLauncher,
+        hasClaudeLauncher: async (storageRoot: string) => {
+          const isStanding =
+            await claudeMcpLauncher.hasClaudeLauncher(storageRoot)
+          looksAtLauncher += 1
+          // Only the first look is parked: it saw the launcher before the removal.
+          if (looksAtLauncher === 1) {
+            markLauncherSeen()
+            await refreshMayContinue
+          }
+          return isStanding
+        },
+      },
+    })
+    // Act
+    const refresh = refreshingWindow.refreshClaudeCode({
+      ...paths.input,
+      extensionPath: updatedExtension,
+    })
+    await launcherSeen
+    await removeClaudeCodeSetup(paths.input)
+    releaseRefresh()
+    const result = await refresh
+    // Assert
+    assert.equal(result, 'none')
+    assert.equal(await exists(paths.launcherPath), false)
+    assert.equal(await exists(paths.pointerPath), false)
+  },
+)
+
+// Value: protects=Codebook writing through no link: with the claude-mcp folder replaced by a link to a folder that holds a launcher, the refresh refuses with the sentence of the link and changes no file of the folder the link leads to; fails_when=the pointer or the launcher is written through the link; why_new=the refresh took no lock before, and the lock is what refuses a link; seam=a symbolic link in a temporary storage; no_claim=what the setup does for a link (the storage lock tests)
+test(
+  'Claude Code refresh writes nothing through a claude-mcp folder that is a link',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const outside = join(paths.directory, 'outside')
+    await mkdir(outside)
+    await writeFile(join(outside, 'launcher.cjs'), 'a launcher of someone else')
+    await symlink(outside, join(paths.storageRoot, 'claude-mcp'))
+    const updatedExtension = await nextInstall(paths.directory)
+    // Act
+    const message = await refreshClaudeCode({
+      ...paths.input,
+      extensionPath: updatedExtension,
+    }).then(
+      () => 'refreshed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.match(message, /is not a regular directory/)
+    assert.match(message, /That path is a link/)
+    assert.deepEqual(await readdir(outside), ['launcher.cjs'])
+    assert.equal(
+      await readFile(join(outside, 'launcher.cjs'), 'utf8'),
+      'a launcher of someone else',
+    )
   },
 )
 
