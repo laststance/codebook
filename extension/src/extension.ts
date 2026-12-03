@@ -15,8 +15,16 @@ import { URLSearchParams } from 'node:url'
 import * as vscode from 'vscode'
 
 import {
+  refreshClaudeCode,
+  removeClaudeCodeSetup,
+  claudeRemovalMessage,
+  setUpClaudeCode,
+  type ClaudeCodeSetupInput,
+} from './claudeCodeSetup'
+import {
   AGENT_STORAGE_DIRECTORY,
   API_VERSION,
+  CLAUDE_CODE_EXTENSION_ID,
   CANCEL_WIKI_RUN_COMMAND,
   CHANGE_WIKI_LOCATION_ACTION,
   CONNECTION_DESCRIPTOR_SUFFIX,
@@ -2747,10 +2755,74 @@ export function activate(
     devinSetup = tracked
     return tracked
   }
+  /** What the Claude Code setup reads from this window each time it runs: the install folders, Codebook's private storage and the lookup of the external Node. @example await setUpClaudeCode(claudeSetupInput()) */
+  const claudeSetupInput = (): ClaudeCodeSetupInput => ({
+    extensionPath: context.extensionPath,
+    storageRoot: context.globalStorageUri.fsPath,
+    claudeExtensionPath: vscode.extensions?.getExtension(
+      CLAUDE_CODE_EXTENSION_ID,
+    )?.extensionPath,
+    resolveNode: () =>
+      resolveExternalNodeExecutable(
+        vscode.workspace
+          .getConfiguration('codebook')
+          .get<string>('nodeExecutable', 'node'),
+      ),
+  })
+  /** Sets the Claude Code extension up beside Copilot Chat when this VS Code window has it installed; a refusal is one warning, never a failure of the Copilot setup that ran before. @example await setUpClaudeIfInstalled() */
+  const setUpClaudeIfInstalled = async (): Promise<void> => {
+    if (!vscode.extensions?.getExtension(CLAUDE_CODE_EXTENSION_ID)) return
+    try {
+      await setUpClaudeCode(claudeSetupInput())
+      void showNotice('information', aiChatReadyMessage('claude'))
+    } catch (error) {
+      void showNotice(
+        'warning',
+        noticeWithSetupStep(
+          'Codebook could not set up the Claude Code extension',
+          error,
+          `Run ${SET_UP_AI_CHAT_COMMAND} again.`,
+        ),
+      )
+    }
+  }
+  /** Brings an earlier Claude Code setup to this installation at window load, because the entry names a path inside the versioned install folder; a window that never ran the setup changes nothing. @example void refreshClaudeSetupAtLoad() */
+  const refreshClaudeSetupAtLoad = async (): Promise<void> => {
+    if (isCursorHost || isDevinHost) return
+    try {
+      await refreshClaudeCode(claudeSetupInput())
+    } catch (error) {
+      void showNotice(
+        'warning',
+        noticeWithSetupStep(
+          'Codebook could not refresh its Claude Code setup',
+          error,
+          `Run ${SET_UP_AI_CHAT_COMMAND} again.`,
+        ),
+      )
+    }
+  }
+  /** Removes the skill and the MCP entry Codebook placed for the Claude Code extension, after the learner confirmed; Claude Code's files are shared by every session of the user, so the confirmation names that. @example await removeClaudeSetup() */
+  const removeClaudeSetup = async (): Promise<void> => {
+    if (isCursorHost || isDevinHost)
+      throw new Error('This command is available in VS Code only.')
+    const confirmAction = 'Remove Claude Code setup'
+    const choice = await vscode.window.showWarningMessage(
+      'Remove the Codebook skill and MCP server from the Claude Code extension? Every Claude Code session of yours shares them.',
+      { modal: true },
+      confirmAction,
+    )
+    if (choice !== confirmAction) return
+    void showNotice(
+      'information',
+      claudeRemovalMessage(await removeClaudeCodeSetup(claudeSetupInput())),
+    )
+  }
   /** Coalesces overlapping Cursor setup commands so removal can await the whole deployment and saved state. @example await setupAiChat() */
   const setupAiChat = (): Promise<void> => {
     if (isDevinHost) return setupDevinChat()
-    if (!isCursorHost) return performSetupAiChat()
+    if (!isCursorHost)
+      return performSetupAiChat().then(() => setUpClaudeIfInstalled())
     assertCursorSetupAvailable()
     if (cursorSetup) return cursorSetup
     const attempt = performSetupAiChat()
@@ -4647,6 +4719,7 @@ export function activate(
     registerCommand('codebook.stopAgentServer', stopOnRequest),
     registerCommand('codebook.copyAgentConnection', connect),
     registerCommand('codebook.setupAiChat', setupAiChat),
+    registerCommand('codebook.removeManagedClaudeSetup', removeClaudeSetup),
     registerCommand('codebook.removeManagedCursorSkill', async () => {
       if (!isCursorHost)
         throw new Error('This command is available in Cursor only.')
@@ -5131,6 +5204,8 @@ export function activate(
   repository()
   // A take-back that a reload or a closed window stopped is finished by the next Devin Desktop window that loads, with or without a setup to reconnect.
   void finishOwedDevinTakeBackAtLoad()
+  // An update moves the install folder the Claude Code entry names; a window that never ran the Claude Code setup changes nothing.
+  void refreshClaudeSetupAtLoad()
   // Settles when the reconnect at activation ended (started the server or decided not to); tests wait on it.
   let reconnectSettled: Promise<void> = Promise.resolve()
   if (

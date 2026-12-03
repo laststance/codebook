@@ -97,6 +97,10 @@
         "title": "Codebook: Remove Devin Desktop Setup"
       },
       {
+        "command": "codebook.removeManagedClaudeSetup",
+        "title": "Codebook: Remove Managed Claude Code Setup"
+      },
+      {
         "command": "codebook.openStudyWorkspace",
         "title": "Codebook: Open Study Workspace"
       },

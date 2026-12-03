@@ -1,0 +1,278 @@
+import assert from 'node:assert/strict'
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import {
+  claudeEntrySpec,
+  claudeRemovalMessage,
+  refreshClaudeCode,
+  removeClaudeCodeSetup,
+  setUpClaudeCode,
+  type ClaudeCodeSetupInput,
+} from '../claudeCodeSetup'
+import { claudeEntryReceiptPath } from '../claudeMcpEntry'
+
+import { USER_SCOPE, writeFakeClaude } from './utils/fakeClaudeProgram'
+import { removeTestFolder } from './utils/removeTestFolder'
+
+const POSIX_ONLY = { skip: process.platform === 'win32' }
+const NODE = '/usr/bin/node'
+const SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nPublish with node {{CODEBOOK_PUBLISHER_PATH}}.\n`
+const NEXT_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first.\n`
+
+/**
+ * Makes a Codebook install folder (bundled skill), a Claude Code extension folder that ships the fake program, a private storage and a home folder.
+ * @example const paths = await fixture(t) // paths.input is a ClaudeCodeSetupInput
+ */
+async function fixture(context: {
+  after: (callback: () => Promise<void>) => void
+}) {
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-claude-setup-'))
+  context.after(() => removeTestFolder(directory))
+  const extensionPath = join(directory, 'codebook'),
+    claudeExtensionPath = join(directory, 'anthropic.claude-code'),
+    storageRoot = join(directory, 'storage'),
+    homeRoot = join(directory, 'home')
+  await mkdir(join(extensionPath, 'skills', 'codebook'), { recursive: true })
+  await mkdir(join(claudeExtensionPath, 'resources', 'native-binary'), {
+    recursive: true,
+  })
+  await mkdir(storageRoot)
+  await mkdir(homeRoot)
+  await writeFile(join(extensionPath, 'skills', 'codebook', 'SKILL.md'), SKILL)
+  await writeFile(
+    join(extensionPath, 'skills', 'codebook', 'publish-wiki.mjs'),
+    'console.log("p");\n',
+  )
+  const fake = await writeFakeClaude(
+    directory,
+    join(claudeExtensionPath, 'resources', 'native-binary', 'claude'),
+  )
+  const input: ClaudeCodeSetupInput = {
+    extensionPath,
+    storageRoot,
+    claudeExtensionPath,
+    resolveNode: async () => NODE,
+    homeRoot,
+  }
+  const servers = async (): Promise<Record<string, { args: string[] }>> =>
+    JSON.parse(await readFile(fake.state, 'utf8').catch(() => '{}'))
+  return {
+    input,
+    directory,
+    homeRoot,
+    storageRoot,
+    extensionPath,
+    state: fake.state,
+    servers,
+    skillPath: join(homeRoot, '.claude', 'skills', 'codebook', 'SKILL.md'),
+  }
+}
+
+// Value: protects=the one setup command preparing the Claude Code extension: its skill appears as /codebook and its MCP entry names this installation's bridge and the agent folder; fails_when=one of the two is missing, or the entry names another path
+test(
+  'Claude Code setup places the skill and an MCP entry that names this installation bridge and the agent folder',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    // Act
+    await setUpClaudeCode(paths.input)
+    // Assert
+    assert.match(
+      await readFile(paths.skillPath, 'utf8'),
+      /Publish with node .*publish-wiki\.mjs\./,
+    )
+    assert.deepEqual((await paths.servers()).codebook?.args, [
+      join(paths.extensionPath, 'dist', 'claudeMcpBridge.js'),
+      join(paths.storageRoot, 'agent'),
+    ])
+    assert.deepEqual(
+      claudeEntrySpec(paths.extensionPath, paths.storageRoot, NODE).args,
+      (await paths.servers()).codebook?.args,
+    )
+  },
+)
+
+// Value: protects=a learner whose Claude Code extension ships no program and has none on PATH: setup stops with the exact command to run by hand and installs no half of it; fails_when=the sentence lacks the bridge path, or the skill is placed anyway
+test(
+  'Claude Code setup without any Claude program refuses with the manual command and places nothing',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    // not cleanup: this removes the program folder the arrangement ships, so the case 'no program' starts.
+    await rm(join(paths.input.claudeExtensionPath ?? '', 'resources'), {
+      recursive: true,
+    })
+    const originalPath = process.env.PATH
+    const emptyFolder = join(paths.directory, 'empty-path')
+    await mkdir(emptyFolder)
+    process.env.PATH = emptyFolder
+    context.after(async () => {
+      process.env.PATH = originalPath
+    })
+    // Act
+    const message = await setUpClaudeCode(paths.input).then(
+      () => 'installed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.match(message, /^Codebook could not find the Claude Code program/)
+    assert.match(
+      message,
+      /claude mcp add --scope user codebook -- \/usr\/bin\/node .*claudeMcpBridge\.js .*agent$/,
+    )
+    await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
+  },
+)
+
+// Value: protects=a Codebook update reaching Claude Code at window load: the skill is updated to the new bytes and the entry moves to the new install folder, so the next chat does not start a deleted bridge; fails_when=the old entry stays, or the skill stays outdated
+test(
+  'Claude Code refresh at activation moves the entry and the skill to the updated installation',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    const updatedExtension = join(paths.directory, 'codebook-next')
+    await mkdir(join(updatedExtension, 'skills', 'codebook'), {
+      recursive: true,
+    })
+    await writeFile(
+      join(updatedExtension, 'skills', 'codebook', 'SKILL.md'),
+      NEXT_SKILL,
+    )
+    await writeFile(
+      join(updatedExtension, 'skills', 'codebook', 'publish-wiki.mjs'),
+      'console.log("p2");\n',
+    )
+    // Act
+    const result = await refreshClaudeCode({
+      ...paths.input,
+      extensionPath: updatedExtension,
+    })
+    // Assert
+    assert.equal(result, 'refreshed')
+    assert.equal(await readFile(paths.skillPath, 'utf8'), NEXT_SKILL)
+    assert.deepEqual((await paths.servers()).codebook?.args, [
+      join(updatedExtension, 'dist', 'claudeMcpBridge.js'),
+      join(paths.storageRoot, 'agent'),
+    ])
+  },
+)
+
+// Value: protects=a window that never ran the Claude Code setup: activation changes nothing in Claude Code's files, with or without the extension installed; fails_when=activation writes a skill or an entry the learner never asked for
+test(
+  'Claude Code refresh at activation does nothing when this storage never ran the setup',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    // Act
+    const result = await refreshClaudeCode(paths.input)
+    // Assert
+    assert.equal(result, 'none')
+    await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
+    assert.deepEqual(await paths.servers(), {})
+  },
+)
+
+// Value: protects=Claude Code's extension being uninstalled after setup: activation neither fails nor complains, because nothing can be refreshed; fails_when=activation throws or shows an error for a missing program
+test(
+  'Claude Code refresh at activation stays silent when the Claude Code extension is gone',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    const originalPath = process.env.PATH
+    const emptyFolder = join(paths.directory, 'empty-path')
+    await mkdir(emptyFolder)
+    process.env.PATH = emptyFolder
+    context.after(async () => {
+      process.env.PATH = originalPath
+    })
+    // Act
+    const result = await refreshClaudeCode({
+      ...paths.input,
+      claudeExtensionPath: undefined,
+    })
+    // Assert
+    assert.equal(result, 'none')
+  },
+)
+
+// Value: protects=Remove Managed Claude Code Setup returning the learner's Claude Code to how it was: the skill folder, the entry and the record are gone, and another skill and server stay; fails_when=either Codebook piece stays, or a neighbour is deleted
+test(
+  'Claude Code removal takes away the skill, the entry and the record and keeps the learner other files',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    const otherSkill = join(
+      paths.homeRoot,
+      '.claude',
+      'skills',
+      'mine',
+      'SKILL.md',
+    )
+    await mkdir(join(otherSkill, '..'), { recursive: true })
+    await writeFile(otherSkill, 'mine')
+    await writeFile(
+      paths.state,
+      JSON.stringify({
+        ...(await paths.servers()),
+        other: { scope: USER_SCOPE, command: 'x', args: [] },
+      }),
+    )
+    // Act
+    const removed = await removeClaudeCodeSetup(paths.input)
+    // Assert
+    assert.deepEqual(removed, { entry: 'removed', skill: 'removed' })
+    assert.deepEqual(Object.keys(await paths.servers()), ['other'])
+    assert.deepEqual(await readdir(join(paths.homeRoot, '.claude', 'skills')), [
+      'mine',
+    ])
+    await assert.rejects(readFile(claudeEntryReceiptPath(paths.storageRoot)), {
+      code: 'ENOENT',
+    })
+  },
+)
+
+// Value: protects=the learner reading only what Remove Managed Claude Code Setup really took away: nothing, one piece, or both; fails_when=the sentence claims an MCP server removal when only the skill went, or reads as a success when nothing was set up
+test('the Claude Code removal sentence names only the pieces that were removed', () => {
+  // Arrange / Act
+  const nothing = claudeRemovalMessage({
+    entry: 'not-installed',
+    skill: 'not-installed',
+  })
+  const skillOnly = claudeRemovalMessage({
+    entry: 'not-installed',
+    skill: 'removed',
+  })
+  const both = claudeRemovalMessage({ entry: 'removed', skill: 'removed' })
+  // Assert
+  assert.equal(
+    nothing,
+    'Codebook had set up nothing in the Claude Code extension.',
+  )
+  assert.equal(
+    skillOnly,
+    'Codebook removed its skill from the Claude Code extension. A Claude Code chat that is already open keeps the server until you start a new chat.',
+  )
+  assert.equal(
+    both,
+    'Codebook removed its skill and its MCP server from the Claude Code extension. A Claude Code chat that is already open keeps the server until you start a new chat.',
+  )
+})

@@ -12,6 +12,7 @@ export const REQUIRED_PACKAGE_FILES = [
   'dist/extension.js',
   'dist/cursorMcpBridge.js',
   'dist/devinMcpBridge.js',
+  'dist/claudeMcpBridge.js',
   'dist/wikiPageWorker.js',
   'dist/viteLauncher.js',
   'dist/bunInspectorBootstrap.js',

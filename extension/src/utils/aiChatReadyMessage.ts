@@ -4,7 +4,7 @@ import {
 } from '../constants'
 
 /** The editors whose **Codebook: Set Up AI Chat** ends with its own next step. */
-type AiChatHost = 'vscode' | 'cursor' | 'devin'
+type AiChatHost = 'vscode' | 'cursor' | 'devin' | 'claude'
 
 /** What each editor's learner reads when setup has finished. */
 const READY_MESSAGES: Record<AiChatHost, string> = {
@@ -12,6 +12,8 @@ const READY_MESSAGES: Record<AiChatHost, string> = {
     'Codebook AI chat is ready for this workspace. Open a new chat in a Local session and choose /codebook. A Copilot CLI session cannot reach Codebook: if the agent says that no Codebook tool is connected, turn off chat.defaultToCopilotHarness and chat.editor.preferCopilotHarness in Settings and start a Local chat.',
   cursor:
     'Codebook skill and workspace setup saved. Check Cursor Customize > MCPs for Codebook before using /codebook; if absent, close and reopen this work window.',
+  claude:
+    'Codebook skill and MCP server saved for the Claude Code extension. Start a new Claude Code chat in this window, then type /codebook. A chat that was already open does not load the new server.',
   devin:
     "Codebook skill and MCP server saved for Devin Local. Reload this window so Devin Local loads Codebook's MCP server, then type /devin:codebook in a Local session.",
 }

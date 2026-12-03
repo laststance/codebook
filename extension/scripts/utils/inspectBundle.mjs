@@ -34,6 +34,13 @@ export async function inspectBundle(metafile, repository, capturedInputs) {
       output.imports.some((value) => !isBuiltin(value.path))
     )
       throw new Error('Devin MCP bridge contains an editor-only import.')
+  // The standalone Claude Code bridge runs in Node as well, with no editor module.
+  for (const [path, output] of Object.entries(metafile.outputs))
+    if (
+      basename(path) === 'claudeMcpBridge.js' &&
+      output.imports.some((value) => !isBuiltin(value.path))
+    )
+      throw new Error('Claude Code MCP bridge contains an editor-only import.')
   // The Wiki page worker runs on a worker thread, where the extension host's vscode module does not exist either.
   for (const [path, output] of Object.entries(metafile.outputs))
     if (
