@@ -8,6 +8,7 @@ import {
   runClaudeMcpBridge,
 } from '../claudeMcpBridge'
 import { CLAUDE_SETUP_CHECK_ENV } from '../constants'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { startServer } from '../server'
 import { parentPidOf } from '../utils/parentPidOf'
 
@@ -206,3 +207,110 @@ test('the parent process of a process is read from the process listing and is ab
   assert.equal(onWindows, undefined)
   assert.equal(unknown, undefined)
 })
+
+// Value: protects=without CLAUDE_PROJECT_DIR the entry names its window by its working folder and connects; without the agent folder it refuses at once with its line; fails_when=the working-folder fallback is dropped (the session waits 15 s, then fails) or the refusal line changes; why_new=the tests above set CLAUDE_PROJECT_DIR and pass the agent folder; seam=none; no_claim=the not-running sentence (it needs a bridge that waits out 15 s)
+test(
+  'the Claude Code bridge names its window by its working folder without a project folder variable and refuses to start without the agent folder',
+  { ...POSIX_ONLY, timeout: 40_000 },
+  async (context) => {
+    // Arrange
+    const harness = await createHarness(),
+      endpoint = await startServer(harness.service),
+      { agentDir } = await createFolders(context)
+    context.after(async () => {
+      await endpoint.close()
+      await harness.close()
+    })
+    await writeDescriptor(agentDir, 1, harness.directory, process.pid, {
+      ...endpoint.descriptor,
+      instanceId: IDS[1],
+      ...NO_DEVIN_MARK,
+    })
+    // Act
+    // No agent folder: the entry ends at once, before it looks for any window.
+    const withoutAgentFolder = await new Promise<{
+      code: number | null
+      stderr: string
+    }>((done) => {
+      const child = spawn(
+        process.execPath,
+        [join(__dirname, '../claudeMcpBridgeEntry.js')],
+        {
+          env: { PATH: process.env.PATH },
+          timeout: 15_000,
+          killSignal: 'SIGKILL',
+        },
+      )
+      let stderr = ''
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8')
+      })
+      // Waits for close, not exit: the last chunk of stderr can arrive after exit.
+      child.once('close', (code) => done({ code, stderr }))
+    })
+    // No CLAUDE_PROJECT_DIR: the working folder of the session is the window's folder.
+    const child = spawn(
+      process.execPath,
+      [
+        '-e',
+        STAND_IN_FOR_CLAUDE,
+        join(__dirname, '../claudeMcpBridgeEntry.js'),
+        agentDir,
+      ],
+      {
+        cwd: harness.directory,
+        env: { PATH: process.env.PATH },
+        timeout: 30_000,
+        killSignal: 'SIGKILL',
+      },
+    )
+    context.after(() => {
+      child.kill('SIGKILL')
+    })
+    let stdout = '',
+      stderr = ''
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8')
+    })
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8')
+    })
+    const exited = new Promise<number | null>((done) =>
+      child.once('close', (code) => done(code)),
+    )
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'claude-bridge-test', version: '1.0' },
+        },
+      })}\n`,
+    )
+    // Only lines that ended with a line break are whole: the last piece may be half of one.
+    const answer = await waitUntil(
+      () =>
+        stdout
+          .split('\n')
+          .slice(0, -1)
+          .find((line) => line.includes('"id":1,') || line.includes('"id":1}')),
+      'the answer to initialize',
+      30_000,
+    ).catch((error: Error) => {
+      throw new Error(`${error.message}. stdout: ${stdout} stderr: ${stderr}`)
+    })
+    child.stdin.end()
+    const code = await exited
+    // Assert
+    assert.equal(
+      withoutAgentFolder.stderr,
+      'Codebook Claude Code bridge requires the agent folder of this Codebook installation.\n',
+    )
+    assert.equal(withoutAgentFolder.code, 1)
+    assert.match(answer, /"result":/)
+    assert.equal(code, 0)
+  },
+)

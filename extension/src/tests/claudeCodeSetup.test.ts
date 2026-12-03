@@ -485,3 +485,109 @@ test(
     await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
   },
 )
+
+// Value: protects=steps started together in one window run in call order, so a removal follows the setup before it, and a failed step never blocks the next; fails_when=inStepOrder is removed and the entry or skill a setup adds survives the removal; why_new=every other test calls one step at a time; seam=none; no_claim=two windows (the storage lock tests)
+test(
+  'Claude Code steps started together in one window run in call order and a failed step does not block the next',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    // Act
+    // All three steps start before any of them ends: a setup that fails at its Node lookup, a setup, then a removal.
+    const [failedSetup, setup, removal] = await Promise.allSettled([
+      setUpClaudeCode({
+        ...paths.input,
+        resolveNode: async () => {
+          throw new Error('spawn node ENOENT')
+        },
+      }),
+      setUpClaudeCode(paths.input),
+      removeClaudeCodeSetup(paths.input),
+    ])
+    // Assert
+    assert.equal(failedSetup.status, 'rejected')
+    assert.equal(
+      failedSetup.status === 'rejected' ? failedSetup.reason.message : '',
+      CLAUDE_NODE_FAILURE_SENTENCE,
+    )
+    assert.deepEqual(setup, { status: 'fulfilled', value: undefined })
+    // The removal ran after the setup placed both pieces, so it found both to remove.
+    assert.deepEqual(removal, {
+      status: 'fulfilled',
+      value: { entry: 'removed', skill: 'removed' },
+    })
+    assert.deepEqual(await paths.servers(), {})
+    await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
+    await assert.rejects(readFile(claudeEntryReceiptPath(paths.storageRoot)), {
+      code: 'ENOENT',
+    })
+  },
+)
+
+// Value: protects=a window load with no usable external Node: the skill is still updated and the learner reads the one fixed Node sentence, never the lookup's text; fails_when=the refresh skips the skill check, or the failed lookup's text reaches the sentence; why_new=only setup tests the Node failure; the refresh path has none; seam=none; no_claim=a real Node lookup (a stand-in throws)
+test(
+  'Claude Code refresh without a usable external Node still updates the skill and shows the fixed Node sentence',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    const updatedExtension = await nextInstall(paths.directory)
+    // Act
+    const message = await refreshClaudeCode({
+      ...paths.input,
+      extensionPath: updatedExtension,
+      resolveNode: async () => {
+        throw new Error('spawn node ENOENT with secret detail')
+      },
+    }).then(
+      () => 'refreshed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(message, CLAUDE_NODE_FAILURE_SENTENCE)
+    assert.equal(await readFile(paths.skillPath, 'utf8'), NEXT_SKILL)
+    // The entry keeps naming the installation it was set up for: no Node, no new entry.
+    assert.deepEqual((await paths.servers()).codebook?.args, [
+      join(paths.extensionPath, 'dist', 'claudeMcpBridge.js'),
+      join(paths.storageRoot, 'agent'),
+    ])
+  },
+)
+
+// Value: protects=a removal whose claude mcp remove fails: the learner reads the fixed sentence and that the skill was removed; the entry and its record stay together; fails_when=the sentence omits the removed skill, shows the program's text, or the record goes while the entry stands; why_new=the entry layer test checks the record, not the composed sentence; seam=none; no_claim=the real claude program (the fake switches on __failRemove)
+test(
+  'Claude Code removal whose claude mcp remove fails says the skill was removed and keeps the entry with its record',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    await writeFile(
+      paths.state,
+      JSON.stringify({ ...(await paths.servers()), __failRemove: true }),
+    )
+    // Act
+    const message = await removeClaudeCodeSetup(paths.input).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(
+      message,
+      'Codebook could not run claude mcp remove for Claude Code. Run that command yourself to see why, then run Codebook: Set Up AI Chat again. The skill was removed.',
+    )
+    await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
+    assert.deepEqual((await paths.servers()).codebook?.args, [
+      join(paths.extensionPath, 'dist', 'claudeMcpBridge.js'),
+      join(paths.storageRoot, 'agent'),
+    ])
+    assert.deepEqual(
+      JSON.parse(
+        await readFile(claudeEntryReceiptPath(paths.storageRoot), 'utf8'),
+      ),
+      claudeEntrySpec(paths.extensionPath, paths.storageRoot, NODE),
+    )
+  },
+)

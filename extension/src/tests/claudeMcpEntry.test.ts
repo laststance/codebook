@@ -711,6 +711,53 @@ test(
   },
 )
 
+// Value: protects=a second window meeting the first one at work on Claude Code's entry: a setup and a removal tell the learner to wait, a refresh at load leaves the work to the other window without a message, and no claude command runs beside it; fails_when=a refresh at load throws or reports anything but busy, a setup or removal runs its claude commands while another window holds the lock, or the learner reads another sentence; why_new=two setups that start together covers one process waiting in turn; no test met a lock held by another writer; seam=a lock file of another writer, as the learning storage tests leave one; no_claim=a lock of a window that really runs (the file stands in for it) and its takeover when that window died (the storage lock tests)
+test(
+  'a Claude Code setup or removal that meets another window at work says so, and a refresh at load leaves the work to it',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await mkdir(join(paths.storageRoot, 'claude-mcp'))
+    await writeFile(
+      join(paths.storageRoot, 'claude-mcp', 'writer.lock'),
+      'another writer',
+    )
+    // Act
+    const refresh = await ensureClaudeMcpEntry(
+      paths.program,
+      SPEC,
+      paths.storageRoot,
+      paths.homeRoot,
+      'refresh',
+    )
+    const setup = await ensureClaudeMcpEntry(
+      paths.program,
+      SPEC,
+      paths.storageRoot,
+      paths.homeRoot,
+    ).then(
+      () => 'added',
+      (error: Error) => error.message,
+    )
+    const removal = await removeClaudeMcpEntry(
+      paths.program,
+      paths.storageRoot,
+      paths.homeRoot,
+    ).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    const busySentence =
+      'Another Codebook window is changing the Claude Code setup right now. Wait a moment, then run Codebook: Set Up AI Chat again.'
+    assert.equal(refresh, 'busy')
+    assert.equal(setup, busySentence)
+    assert.equal(removal, busySentence)
+    assert.deepEqual(await paths.calls(), [])
+  },
+)
+
 // Value: protects=a codebook server that is no stdio server (it has no command, e.g. an HTTP one): it is the learner's, so setup keeps it and refuses; fails_when=the setup overwrites it or fails on the missing command
 test(
   'Claude Code setup keeps a codebook server that has no command',
@@ -781,6 +828,72 @@ test(
       manualAddCommand(SPEC),
       'claude mcp add --scope user codebook -- /usr/bin/node /ext/codebook-0.2.156/dist/claudeMcpBridge.js /private/agent',
     )
+  },
+)
+
+// Value: protects=finding the Claude program when the extension ships none: a PATH command counts only if it answers --version; a Windows extension ships claude.exe; fails_when=the PATH answer is dropped or accepts a failing command, or the win32 file name changes; why_new=the test above covers the shipped file and the missing case only; seam=none; no_claim=a real Windows host (the platform argument stands in)
+test(
+  'the Claude program is a claude command on PATH that answers --version, and a Windows extension ships claude.exe',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const directory = await mkdtemp(
+      join(tmpdir(), 'codebook-claude-locate-path-'),
+    )
+    context.after(() => removeTestFolder(directory))
+    const workingPathFolder = join(directory, 'working-path'),
+      failingPathFolder = join(directory, 'failing-path'),
+      emptyPathFolder = join(directory, 'empty-path'),
+      windowsExtension = join(directory, 'windows-extension'),
+      posixOnlyExtension = join(directory, 'posix-only-extension')
+    for (const folder of [
+      workingPathFolder,
+      failingPathFolder,
+      emptyPathFolder,
+      join(windowsExtension, 'resources', 'native-binary'),
+      join(posixOnlyExtension, 'resources', 'native-binary'),
+    ])
+      await mkdir(folder, { recursive: true })
+    const programs: Array<[string, string]> = [
+      [join(workingPathFolder, 'claude'), '#!/bin/sh\nexit 0\n'],
+      [join(failingPathFolder, 'claude'), '#!/bin/sh\nexit 1\n'],
+      [
+        join(windowsExtension, 'resources', 'native-binary', 'claude.exe'),
+        '#!/bin/sh\n',
+      ],
+      [
+        join(posixOnlyExtension, 'resources', 'native-binary', 'claude'),
+        '#!/bin/sh\n',
+      ],
+    ]
+    for (const [path, text] of programs) {
+      await writeFile(path, text)
+      await chmod(path, 0o755)
+    }
+    const originalPath = process.env.PATH
+    context.after(async () => {
+      process.env.PATH = originalPath
+    })
+    // Act
+    process.env.PATH = workingPathFolder
+    const onPath = await locateClaudeProgram(undefined)
+    process.env.PATH = failingPathFolder
+    const failingOnPath = await locateClaudeProgram(undefined)
+    // The learner's own PATH must not decide the Windows cases.
+    process.env.PATH = emptyPathFolder
+    const windowsShipped = await locateClaudeProgram(windowsExtension, 'win32')
+    const windowsWithPosixName = await locateClaudeProgram(
+      posixOnlyExtension,
+      'win32',
+    )
+    // Assert
+    assert.equal(onPath, 'claude')
+    assert.equal(failingOnPath, undefined)
+    assert.equal(
+      windowsShipped,
+      join(windowsExtension, 'resources', 'native-binary', 'claude.exe'),
+    )
+    assert.equal(windowsWithPosixName, undefined)
   },
 )
 
