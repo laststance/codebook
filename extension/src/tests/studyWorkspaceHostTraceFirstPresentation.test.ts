@@ -357,12 +357,13 @@ for (const take of CURSOR_TAKES)
             { size: 405 },
           ],
         })
+        // The placement gives the captured source the keyboard, as both takes end.
         assert.deepEqual(arrangedGroups.slice(0, 3), [
-          { tabs: ['application'], frontTab: 'application', isActive: true },
+          { tabs: ['application'], frontTab: 'application', isActive: false },
           {
             tabs: ['captured-source'],
             frontTab: 'captured-source',
-            isActive: false,
+            isActive: true,
           },
           { tabs: ['study'], frontTab: 'study', isActive: false },
         ])

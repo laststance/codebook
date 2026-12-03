@@ -256,7 +256,7 @@ for (const echo of [
     }
   })
 
-// Value: protects=a learner's click into the Study pane's group during the placement, long after the source took the keyboard, still refuses the presentation and keeps the learner's focus; fails_when=any activation of a Study pane's group is taken for the editor's echo of the source show, whenever it comes, so the placement moves the keyboard back over the learner's click; no_claim=the native timing of the echo (OWN_EFFECT_NOISE_WINDOW_MS is empirical), the MCP transport
+// Value: protects=a learner's click into the Study pane's group during the placement, long after the source took the keyboard, still refuses the presentation and keeps the learner's focus; fails_when=any activation of a Study pane's group is taken for the editor's echo of the source show, whenever it comes, so the placement moves the keyboard back over the learner's click; no_claim=the native timing of the echo (SOURCE_SHOW_ECHO_WINDOW_MS is empirical), the MCP transport
 test("the learner's activation of the Study pane's group long after the placement's source took the keyboard still refuses the chat's first presentation", async (context) => {
   // Arrange: the placement holds at its layout command, which comes after the source took the keyboard.
   const harness = await workspaceHarness(false)
@@ -293,6 +293,200 @@ test("the learner's activation of the Study pane's group long after the placemen
   }
 })
 
+/**
+ * Asserts that a presentation refused with the placement's focus sentence.
+ * @param selecting - The presentation's answer.
+ * @example await refusesForTheLearnersFocus(selecting)
+ */
+async function refusesForTheLearnersFocus(
+  selecting: Promise<unknown>,
+): Promise<void> {
+  await assert.rejects(selecting, (error: unknown) => {
+    assert.match(
+      String((error as { causeDetail?: unknown }).causeDetail),
+      /Native focus changed while presentation panes moved; the learner focus was preserved\./,
+    )
+    return true
+  })
+}
+
+// Value: protects=a learner's click into the Study pane's group 300 ms after the placement's source took the keyboard, while the placement still runs, refuses the presentation and keeps the learner's focus; fails_when=an activation that arrives that late is taken for the editor's echo of the source show and the placement moves the keyboard back over the learner's click (Cycle 0159's first echo window, 1.5 s from the show as the guard read it, 65d431c6); why_new=the long-after test above moves the clock 10 s, beyond both windows, so it cannot tell the narrow window from the wide one; seam=none; no_claim=how soon a real learner clicks, the native timing of the echo (SOURCE_SHOW_ECHO_WINDOW_MS is empirical)
+test("the learner's click into the Study pane's group 300 ms after the placement's source took the keyboard still refuses the chat's first presentation", async (context) => {
+  // Arrange: the placement holds at its layout command, which comes after the source took the keyboard.
+  const harness = await workspaceHarness(false)
+  try {
+    const layoutCommand = holdPlacementAtItsLayoutCommand(harness)
+    const selecting = selectStudyAsTheChat(harness)
+    await waitUntil(
+      () => layoutCommand() !== undefined,
+      'the open arranged the Study',
+    )
+    await layoutCommand()!.started
+    const realNow = performance.now.bind(performance)
+    context.mock.method(performance, 'now', () => realNow() + 300)
+
+    // Act
+    harness.activateEditorGroup(3)
+    layoutCommand()!.release()
+
+    // Assert
+    await refusesForTheLearnersFocus(selecting)
+    context.mock.restoreAll()
+    assert.equal(harness.editor.window.tabGroups.activeTabGroup.viewColumn, 3)
+  } finally {
+    context.mock.restoreAll()
+    await harness.close()
+  }
+})
+
+/**
+ * Holds the first `vscode.getEditorLayout` the placement sends after its source show with the keyboard, so a test can let time pass while the editor answers it.
+ * @param harness - The workspace harness, its reader closed.
+ * @returns A reader of the hold, `undefined` until the placement showed the source.
+ * @example const firstReadAfterShow = holdTheFirstLayoutReadAfterTheSourceShow(harness)
+ */
+function holdTheFirstLayoutReadAfterTheSourceShow(
+  harness: Harness,
+): () => ReturnType<Harness['holdNextCommand']> | undefined {
+  let held: ReturnType<Harness['holdNextCommand']> | undefined
+  const show = harness.reader['showTextDocumentNoted'].bind(harness.reader)
+  harness.reader['showTextDocumentNoted'] = async (
+    ...rest
+  ): Promise<Awaited<ReturnType<typeof show>>> => {
+    const editor = await show(...rest)
+    // The open shows the source without the keyboard; the placement's show gives it the keyboard.
+    if (rest[1]?.preserveFocus === false && !held)
+      held = harness.holdNextCommand('vscode.getEditorLayout')
+    return editor
+  }
+  return () => held
+}
+
+// Value: protects=a chat's first presentation is confirmed with the source holding the keyboard when the editor names the Study pane's group active right after the source show but the placement's next layout read answers 1.6 s later; fails_when=the echo's time is read when a guard runs instead of when the activation arrived, so the slow read turns the editor's echo into a learner's change and the placement refuses with "Native pane, group or focus changed while presentation waited" (65d431c6); why_new=every other echo test answers the read at once; seam=none; no_claim=how slow a real editor's layout read is
+test("the chat's first presentation is confirmed with the source holding the keyboard when the editor's echo of the source show arrives at once and the next layout read answers 1.6 s later", async (context) => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    activateGroupAfterThePlacementsSourceShow(harness, 'codebook · Study')
+    const firstReadAfterShow = holdTheFirstLayoutReadAfterTheSourceShow(harness)
+    const selecting = selectStudyAsTheChat(harness)
+    await waitUntil(
+      () => firstReadAfterShow() !== undefined,
+      'the placement showed the source',
+    )
+    await firstReadAfterShow()!.started
+    const realNow = performance.now.bind(performance)
+    context.mock.method(performance, 'now', () => realNow() + 1_600)
+
+    // Act
+    firstReadAfterShow()!.release()
+    const selected = await selecting
+
+    // Assert
+    context.mock.restoreAll()
+    assert.equal(selected.layoutConfirmed, true)
+    assert.deepEqual(keyboardPlace(harness), {
+      editor: 'Captured-overview.mts',
+      editorColumn: 2,
+      activeGroupColumn: 2,
+    })
+    assert.equal(harness.reader.inspect().view?.errors.join(' | '), '')
+  } finally {
+    context.mock.restoreAll()
+    await harness.close()
+  }
+})
+
+// Value: protects=a second activation of the Study pane's group right after the placement gave the source its keyboard back refuses the presentation and leaves the keyboard where the editor put it; fails_when=the keyboard's return takes that second activation for the echo again and the placement confirms the layout with the Study pane holding the keyboard, or shows the source a third time (65d431c6); why_new=the echo tests above send one activation; seam=none; no_claim=whether a real editor ever sends two (a second one is the learner's or an echo the placement cannot tell from one)
+test("an activation of the Study pane's group right after the placement gave the source its keyboard back refuses the chat's first presentation", async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    activateGroupAfterThePlacementsSourceShow(harness, 'codebook · Study')
+    let focusedShows = 0
+    const show = harness.reader['showTextDocumentNoted'].bind(harness.reader)
+    harness.reader['showTextDocumentNoted'] = async (
+      ...rest
+    ): Promise<Awaited<ReturnType<typeof show>>> => {
+      const editor = await show(...rest)
+      // The second show with the keyboard is the one that gives it back after the echo.
+      if (rest[1]?.preserveFocus === false && ++focusedShows === 2)
+        harness.activateEditorGroup(3)
+      return editor
+    }
+
+    // Act
+    const selecting = selectStudyAsTheChat(harness)
+
+    // Assert
+    await refusesForTheLearnersFocus(selecting)
+    assert.equal(focusedShows, 2)
+    assert.equal(harness.editor.window.tabGroups.activeTabGroup.viewColumn, 3)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=an activation of a group whose front tab is the learner's own file, right after the placement's source show, refuses the presentation and leaves the learner's file the keyboard; fails_when=the echo is taken by its time alone, so the placement shows the source over the learner's file and confirms; why_new=every other test inside the echo's time activates a group of the Study's own panes; seam=none; no_claim=how a real learner opens the file (here the Source Control view's Open Changes)
+test("a learner's file that takes the keyboard right after the placement's source show still refuses the chat's first presentation", async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    const layoutCommand = holdPlacementAtItsLayoutCommand(harness)
+    const selecting = selectStudyAsTheChat(harness)
+    await waitUntil(
+      () => layoutCommand() !== undefined,
+      'the open arranged the Study',
+    )
+    await layoutCommand()!.started
+
+    // Act
+    harness.focusDiffEditor('notes.mts', 2)
+    layoutCommand()!.release()
+
+    // Assert
+    await refusesForTheLearnersFocus(selecting)
+    assert.equal(
+      harness.editor.window.activeTextEditor?.document.uri.path
+        .split('/')
+        .at(-1),
+      'notes.mts',
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a chat's first presentation is confirmed with the source holding the keyboard when the editor's echo of the placement's source show arrives only after the placement ended, before the renderer acknowledged; fails_when=no guard asks about an echo that arrives then, so the presentation confirms with the Study pane holding the keyboard (65d431c6), or it refuses; why_new=every other echo test sends the activation while the placement runs; seam=none; no_claim=the native timing (the fake sends the activation as the placement returns)
+test("the chat's first presentation is confirmed with the source holding the keyboard when the editor's echo of the source show arrives after the placement ended", async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    const place = harness.reader['placePresentation'].bind(harness.reader)
+    harness.reader['placePresentation'] = async (
+      ...rest
+    ): Promise<Awaited<ReturnType<typeof place>>> => {
+      const assertSourceFocus = await place(...rest)
+      harness.activateEditorGroup(3)
+      return assertSourceFocus
+    }
+
+    // Act
+    const selected = await selectStudyAsTheChat(harness)
+
+    // Assert
+    assert.equal(selected.layoutConfirmed, true)
+    assert.deepEqual(keyboardPlace(harness), {
+      editor: 'Captured-overview.mts',
+      editorColumn: 2,
+      activeGroupColumn: 2,
+    })
+    assert.equal(harness.reader.inspect().view?.errors.join(' | '), '')
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=a chat's Restore of an open Study, whose placement creates its panes again, is confirmed with the source holding the keyboard when the editor names the Study pane's group active while the panes are created (the VS Code 1.145.2 order at the palette's Arrange); fails_when=the replacement Study pane opens in the group the editor activated, reads as active, never registers, and the placement refuses once the echo's window is over, or the keyboard stays in the pane; no_claim=the native editor's own timing, the palette Arrange's own command path (its host trace window stays todo)
 test("a chat's Restore of an open Study is confirmed with the source holding the keyboard although the editor activates the Study pane's group while the panes are created again", async () => {
   // Arrange
@@ -302,6 +496,41 @@ test("a chat's Restore of an open Study is confirmed with the source holding the
     const studyTab = tabLabelled(harness, 'codebook · Study')
     assert.ok(studyTab)
     harness.activateGroupOfTabBeforeNextPanel(studyTab)
+    const state = harness.reader.presentationState()
+
+    // Act
+    const restored = await harness.reader.changePresentation(
+      {
+        presentationId: state.presentationId,
+        expectedRevision: state.presentationControlRevision,
+        mode: 'study-workspace',
+        action: 'restore',
+      },
+      'agent',
+    )
+
+    // Assert
+    assert.equal(restored.layoutConfirmed, true)
+    assert.deepEqual(keyboardPlace(harness), {
+      editor: 'Captured-overview.mts',
+      editorColumn: 2,
+      activeGroupColumn: 2,
+    })
+    assert.equal(harness.reader.inspect().view?.errors.join(' | '), '')
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a chat's Restore of an open Study is confirmed with the source holding the keyboard when the editor names the Application's group active as the Application's replacement opens there, so the replacement stands in front of the active group; fails_when=the replacement reads as active and never registers as pinned and inactive, because the keyboard goes back to the source only before the next creation, and the placement refuses once the echo's window is over (65d431c6); why_new=the Restore test above activates the Study pane's group, which the Application's replacement does not open in; seam=none; no_claim=the native editor's own timing, whether a real editor activates a group that a pane opens in without the keyboard
+test("a chat's Restore of an open Study is confirmed with the source holding the keyboard although the editor activates the Application's group as its replacement opens there", async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    await harness.reader.open()
+    const applicationTab = tabLabelled(harness, 'codebook · Application')
+    assert.ok(applicationTab)
+    harness.activateGroupOfTabBeforeNextPanel(applicationTab)
     const state = harness.reader.presentationState()
 
     // Act
@@ -477,6 +706,36 @@ test("the chat's first presentation creates the panes again when a file was open
     )
     assert.ok(tabLabelled(harness, 'notes.mts'))
     assert.equal(harness.reader.inspect().view?.errors.join(' | '), '')
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a chat's first presentation refuses, as creating the panes again did, when the window holds a second Application tab behind the one the open arranged (a pane an extension-host restart left), so the learner never gets a confirmed layout that Focus Application then refuses for two tabs; fails_when=the placement keeps the open's panes by their front tabs alone and confirms the layout with both Application tabs in the window (65d431c6); why_new=the other fallback tests change the front tab; seam=none; no_claim=how the second tab got there
+test("the chat's first presentation refuses a second Application tab behind the one its open arranged, as creating the panes again did", async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    changeWindowAfterTheOpen(harness, (applicationTab) => {
+      harness.leaveDeadCodebookPane('codebook.scopedBrowser', 1)
+      const applicationGroup = harness.groups.find((group) =>
+        group.tabs.includes(applicationTab),
+      )
+      assert.ok(applicationGroup)
+      applicationGroup.activeTab = applicationTab
+    })
+
+    // Act
+    const selecting = selectStudyAsTheChat(harness)
+
+    // Assert
+    await assert.rejects(selecting, (error: unknown) => {
+      assert.match(
+        String((error as { causeDetail?: unknown }).causeDetail),
+        /The current presentation tab is not unique\./,
+      )
+      return true
+    })
   } finally {
     await harness.close()
   }

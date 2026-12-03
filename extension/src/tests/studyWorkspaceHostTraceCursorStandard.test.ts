@@ -222,8 +222,8 @@ test('Open Study Workspace and the first Arrange end in the groups and layout of
 
     // Assert
     assert.deepEqual(result.fakeState, result.traceState)
-    // Four model bursts find no covering run and five trace events (the host's own later reports) reach no burst. Since Cycle 0159 the fake's Arrange takes the Application's group, which the fake names active 1 ms after the placement's source show, for the editor's echo and completes, where it refused before; its last two bursts have no counterpart in the take, whose Arrange was refused as pending.
-    assert.equal(result.unmatchedModelBursts, 4)
+    // Two model bursts find no covering run and five trace events (the host's own later reports) reach no burst.
+    assert.equal(result.unmatchedModelBursts, 2)
     assert.equal(result.unreachedTraceBursts, 5)
   } finally {
     await harness.close()
@@ -234,7 +234,7 @@ test('Open Study Workspace and the first Arrange end in the groups and layout of
 test(
   'the first Arrange of the chat-closed take is refused as pending',
   {
-    todo: 'first divergence: the window now replays to the take\'s groups and layout (the test above), but the first Arrange confirms the layout (layoutConfirmed true, no reason) where the take showed "A presentation change or reader close is pending. Read its state before another control." (layoutConfirmed false). Before Cycle 0159 it refused with "Native pane, group or focus changed while presentation waited; the learner arrangement was preserved."; since then the Application\'s group, which the fake names active 1 ms after the placement\'s source show, is taken for the editor\'s echo',
+    todo: 'first divergence: the window now replays to the take\'s groups and layout (the test above), but the first Arrange is refused with "Native pane, group or focus changed while presentation waited; the learner arrangement was preserved." where the take showed "A presentation change or reader close is pending. Read its state before another control." (layoutConfirmed false in both)',
   },
   async () => {
     // Arrange
