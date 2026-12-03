@@ -22,12 +22,14 @@ interface EchoWindow {
   sourceFocused: boolean
   /** Whether showing the source again gives it the keyboard. */
   showGivesKeyboard: boolean
+  /** What happens in the window while the source is shown again, before the show gives it the keyboard. */
+  duringShow?: () => void
 }
 
 /**
  * Makes an echo over a window a test changes, as the placement makes it before its source show.
  * @param window - The window's state when the placement arms the echo.
- * @returns The echo, the record of the source shows it asked for, and `change`, which sets the window and reports the change to the echo at a time in ms.
+ * @returns The echo, the record of the source shows it asked for, `change`, which sets the window and reports the change to the echo at a time in ms, and the window itself.
  * @example const { echo, change } = echoOver({ activeColumn: 1, ownPaneInFront: true, sourceFocused: false, showGivesKeyboard: true })
  */
 function echoOver(window: EchoWindow) {
@@ -36,10 +38,13 @@ function echoOver(window: EchoWindow) {
     sourceColumn: SOURCE_COLUMN,
     activeColumn: () => window.activeColumn,
     isOwnPaneInFront: () => window.ownPaneInFront,
+    isSourceInFront: () =>
+      window.sourceFocused && window.activeColumn === SOURCE_COLUMN,
     isSourceFocused: () =>
       window.sourceFocused && window.activeColumn === SOURCE_COLUMN,
     showSource: async () => {
       shows.push('source shown with the keyboard')
+      window.duringShow?.()
       if (window.showGivesKeyboard) {
         window.activeColumn = SOURCE_COLUMN
         window.sourceFocused = true
@@ -62,7 +67,7 @@ function echoOver(window: EchoWindow) {
     Object.assign(window, next)
     echo.observe(atMs)
   }
-  return { echo, shows, change }
+  return { echo, shows, change, window }
 }
 
 /**
@@ -141,8 +146,8 @@ test('an own pane group activated 300 ms after the source took the keyboard is t
   )
 })
 
-// Value: protects=the echo's arrival time decides, not when a guard asks: a guard that asks 1.6 s later, behind a slow layout read, still takes the echo; fails_when=the time is read when the guard asks (Cycle 0159 pass 1, outside voice); no_claim=the editor's own read times
-test('the echo is taken although a guard asks for it only 1.6 s after it arrived', () => {
+// Value: protects=the echo's arrival time decides, not when a guard asks: with no change between, a guard that asks later (behind a slow layout read) still takes the echo; fails_when=the time is read when the guard asks (Cycle 0159 pass 1, outside voice); no_claim=the editor's own read times, which studyWorkspaceFirstPresentation.test.ts moves 1.6 s ahead
+test('a guard that asks later, with no change since the echo arrived, still takes the echo', () => {
   // Arrange
   const { echo, change } = afterTheSourceShow()
   change(1_008, { activeColumn: 3, ownPaneInFront: true, sourceFocused: false })
@@ -213,6 +218,84 @@ test('another tab than an own pane brought in front of the echo’s group is the
 
   // Assert
   assert.equal(echo.accepts(), false)
+})
+
+// Value: protects=an activation while the source show is pending, before any change reported the source's activation, is the learner's, so a click into a pane during a slow show is never taken for the echo; fails_when=the first such activation is accepted at the show's answer whatever its time (Cycle 0159 pass 3, outside voice, structured review and red team); no_claim=whether an editor echoes a show whose group was already active
+test('an activation while the source show is pending, with no report of the source taking the keyboard, is the learner’s', async () => {
+  // Arrange: the source's group is already the active one, so the show reports no activation.
+  const { echo, change } = echoOver({
+    activeColumn: SOURCE_COLUMN,
+    ownPaneInFront: false,
+    sourceFocused: true,
+    showGivesKeyboard: true,
+  })
+  change(1_800, { activeColumn: 3, ownPaneInFront: true, sourceFocused: false })
+
+  // Act
+  echo.answered(2_000)
+
+  // Assert
+  assert.equal(echo.accepts(), false)
+  await assert.rejects(
+    echo.giveKeyboardBack(),
+    /Native focus changed while presentation panes moved/,
+  )
+})
+
+// Value: protects=the learner's file brought in front of the source's group after the source took the keyboard spoils the echo, so a later echo never covers that file; fails_when=a tab change that keeps the column is ignored and the keyboard's return shows the source over the learner's file (Cycle 0159 pass 3, structured review); no_claim=how the learner brings the file in front
+test('a learner’s file brought in front of the source’s group spoils a later echo', () => {
+  // Arrange
+  const { echo, change } = afterTheSourceShow()
+  change(1_020, { sourceFocused: false })
+
+  // Act
+  change(1_030, { activeColumn: 3, ownPaneInFront: true })
+
+  // Assert
+  assert.equal(echo.accepts(), false)
+})
+
+// Value: protects=after a guard took the echo, the learner's file selected in the source's group refuses the keyboard's return instead of being covered by the source; fails_when=any activation of the source's group counts as the source's return (Cycle 0159 pass 3, outside voice and native adversarial); no_claim=the placement's refusal text beyond the host's sentence
+test('a learner’s file selected in the source’s group after the echo refuses the keyboard’s return', async () => {
+  // Arrange
+  const { echo, shows, change } = afterTheSourceShow()
+  change(1_008, { activeColumn: 3, ownPaneInFront: true, sourceFocused: false })
+  echo.accepts()
+
+  // Act
+  change(1_050, { activeColumn: SOURCE_COLUMN, sourceFocused: false })
+
+  // Assert
+  await assert.rejects(
+    echo.giveKeyboardBack(),
+    /Native focus changed while presentation panes moved/,
+  )
+  assert.deepEqual(shows, [])
+})
+
+// Value: protects=the learner's switch to another pane while the keyboard's return shows the source again refuses, though the show then gives the source the keyboard; fails_when=observation stops before the corrective show and the learner's choice is lost (Cycle 0159 pass 3, structured review); no_claim=whether a real show answers before or after such a switch
+test('the learner’s switch to another pane while the keyboard’s return shows the source refuses', async () => {
+  // Arrange
+  const armed = afterTheSourceShow()
+  armed.change(1_008, {
+    activeColumn: 3,
+    ownPaneInFront: true,
+    sourceFocused: false,
+  })
+  armed.echo.accepts()
+  const window = armed.window
+  window.duringShow = (): void =>
+    armed.change(1_100, { activeColumn: 1, ownPaneInFront: true })
+
+  // Act
+  const returning = armed.echo.giveKeyboardBack()
+
+  // Assert
+  await assert.rejects(
+    returning,
+    /Native focus changed while presentation panes moved/,
+  )
+  assert.deepEqual(armed.shows, ['source shown with the keyboard'])
 })
 
 // Value: protects=after the keyboard went back once, no later activation is the editor's echo; fails_when=a later activation is taken for the echo again and the keyboard moved back over it; no_claim=whether a real editor sends two

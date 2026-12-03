@@ -248,31 +248,37 @@ test(
 )
 
 // Value: protects=Arrange Study Workspace from the command palette in VS Code 1.145.2: Codebook's moves are replayed in the order the host reported them, the role-normalized end state equals the take's (index.ts in front, the captured source's group active) and the Study pane shows no refusal; fails_when=the start state differs from the take's at the arrange mark, the end state differs, a burst or trace event is unaligned beyond the two counts, or the pane shows a refusal; why_new=Cycle 0094 task 12 (VS Code take, window 2); seam=workspaceHarness hostOrder (with-operation), buildStudyAtArrange, the reader's arrange action as a command (not from a pane); no_claim=the take's own refusal ("Native focus changed while presentation panes moved"), which followed the host's activation of the Study group 8 ms after the source took the keyboard (seq 76): the fake reports a selection on the captured source there instead (the 2 unmatched bursts and 10 unreached events), so this window passes on v0.2.154.0 too, and the tests of studyWorkspaceFirstPresentation.test.ts, which send that activation, tell the Cycle 0159 echo handling apart; Cursor's refusal; timing beyond the 2 s gap cap
-test('Arrange Study Workspace from the command palette ends with index.ts in front, as the native take did, and shows no refusal', async () => {
-  // Arrange
-  const window = hostTraceWindow(takeTrace(), 'arrange', 'restore')
-  const harness = await harnessForWindow(window)
-  const replay = harness.hostOrder!
-  try {
-    await buildStudyAtArrange(harness)
-    replay.bypass(false)
-    assertStartState(harness, startSnapshot(window), 'arrange')
+test(
+  'Arrange Study Workspace from the command palette ends with index.ts in front, as the native take did, and shows no refusal',
+  {
+    todo: "the window cannot tell Cycle 0159's echo handling apart: the take's seq 76 (the Study group named active 8 ms after the source took the keyboard) refused the take's Arrange, and the fake reports a selection on the captured source there instead (2 unmatched bursts, 10 unreached events), so the window passes on v0.2.154.0 too. It stays todo until the replay delivers seq 76 while the Arrange runs; studyWorkspaceFirstPresentation.test.ts and sourceShowEcho.test.ts send that activation",
+  },
+  async () => {
+    // Arrange
+    const window = hostTraceWindow(takeTrace(), 'arrange', 'restore')
+    const harness = await harnessForWindow(window)
+    const replay = harness.hostOrder!
+    try {
+      await buildStudyAtArrange(harness)
+      replay.bypass(false)
+      assertStartState(harness, startSnapshot(window), 'arrange')
 
-    // Act
-    await harness.reader.action('arrange')
-    await replay.settled()
-    await replay.deliverTrailing()
-    const result = replay.windowResult({ dropTabLabels: FIXTURE_ONLY_TABS })
+      // Act
+      await harness.reader.action('arrange')
+      await replay.settled()
+      await replay.deliverTrailing()
+      const result = replay.windowResult({ dropTabLabels: FIXTURE_ONLY_TABS })
 
-    // Assert
-    assert.deepEqual(result.fakeState, result.traceState)
-    assert.equal(result.unmatchedModelBursts, 2)
-    assert.equal(result.unreachedTraceBursts, 10)
-    assert.equal(shownRefusals(harness), '')
-  } finally {
-    await harness.close()
-  }
-})
+      // Assert
+      assert.deepEqual(result.fakeState, result.traceState)
+      assert.equal(result.unmatchedModelBursts, 2)
+      assert.equal(result.unreachedTraceBursts, 10)
+      assert.equal(shownRefusals(harness), '')
+    } finally {
+      await harness.close()
+    }
+  },
+)
 
 // Value: protects=the Study pane's Restore after Arrange in VS Code 1.145.2: Restore leaves index.ts in front and the Study group active and the pane shows no refusal (the take: Restore cleared the Arrange's error); fails_when=the start state differs from the take's at the restore mark, Restore is refused or times out, the role-normalized end state differs (Study group not active again, the Application in front), or a refusal stays on the pane; why_new=Cycle 0094 task 12 (VS Code take, window 3); seam=workspaceHarness hostOrder (with-operation), the reader's arrange action pressed from the pane, the learner's index.ts tab handle and activateEditorGroup for the start state; no_claim=that the start state carries the Arrange's refusal text (the harness builds the layout, not the earlier refusal), that the fake reports the host's two trailing reports in the take's order (3 model bursts find no covering run and 2 trace events stay unreached, so the end-state equality rests on the take's recorded active state followed at the end), Cursor
 test('the Study pane Restore after Arrange leaves index.ts in front and the Study group active with no refusal', async () => {

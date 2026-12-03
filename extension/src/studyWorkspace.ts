@@ -3785,15 +3785,20 @@ export class StudyWorkspace {
           assertRetainedPlacement()
         }
         restoreFocusAttempted = true
-        // An echo during the reading restore gets the source its keyboard back before the echo ends; from here on the keyboard stays where the presentation leaves it.
+        // An echo during the reading restore gets the source its keyboard back before the keyboard goes anywhere else.
         await sourceEcho.giveKeyboardBack()
         assertCurrent()
-        sourceEcho.retire()
-        if (!this.keepsKeyboardAfterAgentSelection(agentSelection))
+        // The echo ends before the keyboard goes elsewhere; when the source keeps it, the echo is kept through the confirmation below.
+        if (!this.keepsKeyboardAfterAgentSelection(agentSelection)) {
+          sourceEcho.retire()
           await restoreFocus?.(signal, assertSourceFocus, true)
+        }
         assertCurrent()
         assertRetainedPlacement = this.retainPresentationPlacement(
           'performPresentation/assertRetainedPlacement',
+          true,
+          false,
+          () => sourceEcho.accepts(),
         )
         const receipt = this.layoutReceipt,
           actual = await this.executeEditorCommand<unknown>(
@@ -3830,6 +3835,10 @@ export class StudyWorkspace {
         await this.restoreReadingPose(signal)
         assertCurrent()
         assertRetainedPlacement()
+        // An echo during the confirmation gets the source its keyboard back before the presentation is confirmed.
+        await sourceEcho.giveKeyboardBack()
+        assertCurrent()
+        sourceEcho.retire()
         evidenceConfirmed = true
         this.presentationConfirmed = true
         this.requestedPresentation = undefined
@@ -3912,6 +3921,8 @@ export class StudyWorkspace {
       windowFocus?.dispose()
       for (const release of releaseViewports.splice(0)) release()
       endPlacing?.()
+      // The placement's echo reads no change once the presentation ended, confirmed or not.
+      this.armedSourceShowEcho = undefined
       this.presentationEditorScope = undefined
       this.presentationMovedFocus = false
       this.presentationYieldedToLearner = false
@@ -5016,6 +5027,57 @@ export class StudyWorkspace {
   }
 
   /**
+   * Says whether the Study's panes stand where a presentation mode puts them (the Application, the Study pane and the source in the mode's columns); asked by {@link placePresentation} after it showed the source again for an echo, before it writes or confirms the layout.
+   * @param descriptor - The mode's columns.
+   * @returns `true` when the current panes stand in their columns.
+   * @example this.panesStandAt(STUDY_PRESENTATIONS['study-workspace']) // => false once the learner moved the Study pane into the Application's group
+   */
+  private panesStandAt(
+    descriptor: (typeof STUDY_PRESENTATIONS)[PresentationMode],
+  ): boolean {
+    const panes = this.studyPanePositions()
+    return (
+      panes.app === this.app &&
+      panes.context === this.contextPanel &&
+      panes.appColumn === descriptor.appColumn &&
+      panes.contextColumn === descriptor.contextColumn &&
+      panes.sourceColumn === descriptor.sourceColumn
+    )
+  }
+
+  /**
+   * Waits for a show of the source that a placement issued again, bounded by {@link PRESENTATION_READY_TIMEOUT_MS} and the placement's signal, so a stalled native show cannot hold the placement, nor a Close queued behind it; called by the echo host of {@link placePresentation}.
+   * @param showing - The pending show.
+   * @param signal - The placement's signal.
+   * @throws The wait's timeout when the show did not answer in time, the abort reason when the placement was cancelled, and whatever the show rejected with.
+   * @example await this.showWithinPlacement(this.showTextDocumentNoted(document, options), signal)
+   */
+  private async showWithinPlacement(
+    showing: Thenable<unknown>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    let answer: { failure?: unknown } | undefined
+    void Promise.resolve(showing).then(
+      () => {
+        answer = {}
+      },
+      (failure: unknown) => {
+        answer = { failure }
+      },
+    )
+    await waitUntil(
+      () => {
+        // The show's own failure ends the wait with it.
+        if (answer && 'failure' in answer) throw answer.failure
+        return answer !== undefined
+      },
+      'the source shown again with the keyboard',
+      PRESENTATION_READY_TIMEOUT_MS,
+      signal,
+    )
+  }
+
+  /**
    * Relocates retained native panels/source and certifies the final descriptor after movement; no renderer ACK runs under this lock.
    * @param openedPanes - The Application and Study panes the open of the same presentation call arranged in the mode's destinations ({@link openArrangedPresentation}), `undefined` otherwise: while they still stand there, pinned and in front, they are kept instead of created a second time; the source still takes the keyboard and the layout is confirmed as for any placement.
    * @example await this.placePresentation('living-book', signal, assertCurrent, viewports, retainSourceFocus, undefined)
@@ -5233,19 +5295,29 @@ export class StudyWorkspace {
             this.isOwnPaneOrSourceTab(front),
           )
         },
+        isSourceInFront: () => {
+          const front = vscode.window.tabGroups.activeTabGroup.activeTab
+          return (
+            front?.input instanceof vscode.TabInputText &&
+            front.input.uri.toString() === sourceUri.toString()
+          )
+        },
         isSourceFocused: () => isSourceFocused(),
         showSource: async () => {
-          await this.showTextDocumentNoted(document, {
-            viewColumn: descriptor.sourceColumn,
-            preserveFocus: false,
-            preview: false,
-          })
+          await this.showWithinPlacement(
+            this.showTextDocumentNoted(document, {
+              viewColumn: descriptor.sourceColumn,
+              preserveFocus: false,
+              preview: false,
+            }),
+            signal,
+          )
           assertPlacement()
         },
         assertSourceFocus: () => assertSourceFocus(),
         refuse: () => {
           this.yieldFocusToLearner()
-          throw new Error(
+          throw new PlacementRefusalError(
             'Native focus changed while presentation panes moved; the learner focus was preserved.',
           )
         },
@@ -5320,9 +5392,25 @@ export class StudyWorkspace {
         )
       }
       assertSourceFocus()
-      // Runs before each pane the placement creates, while a created pane waits to register, and after each await that follows.
-      const giveSourceItsKeyboardBack = (): Promise<void> =>
-        sourceEcho.giveKeyboardBack()
+      // Runs before each pane the placement creates and while a created pane waits to register.
+      const giveSourceItsKeyboardBack = async (): Promise<void> => {
+        await sourceEcho.giveKeyboardBack()
+      }
+      // Runs after the pane step and after each await that follows: a pane the learner moved while the source was shown again refuses before the layout is written.
+      const giveSourceItsKeyboardBackInPlace = async (): Promise<void> => {
+        const groups = vscode.window.tabGroups.all.map((group) => ({
+          group,
+          column: group.viewColumn,
+        }))
+        if (!(await sourceEcho.giveKeyboardBack())) return
+        if (
+          !this.sameEditorGroups(groups, vscode.window.tabGroups.all) ||
+          !this.panesStandAt(descriptor)
+        )
+          throw new PlacementRefusalError(
+            'Native panes changed before layout confirmation.',
+          )
+      }
       // A later native failure may restore initiating focus only while this exact source anchor still owns it.
       retainSourceFocus(assertSourceFocus, sourceEcho)
       const ownedContext = context
@@ -5409,7 +5497,7 @@ export class StudyWorkspace {
           viewports,
           giveSourceItsKeyboardBack,
         )
-      await giveSourceItsKeyboardBack()
+      await giveSourceItsKeyboardBackInPlace()
       app = this.app
       context = this.contextPanel
       if (!app || !context)
@@ -5445,7 +5533,7 @@ export class StudyWorkspace {
       assertPlacement()
       assertAfterMove()
       assertSourceFocus()
-      await giveSourceItsKeyboardBack()
+      await giveSourceItsKeyboardBackInPlace()
       // Minimum-size native groups may opt out of proportional expansion; supply actual pixels when both axes are measured.
       await this.executeEditorCommand(
         'vscode.setEditorLayout',
@@ -5455,7 +5543,7 @@ export class StudyWorkspace {
       )
       assertPlacement()
       assertSourceFocus()
-      await giveSourceItsKeyboardBack()
+      await giveSourceItsKeyboardBackInPlace()
       const assertSettling = this.retainPresentationPlacement(
         'placePresentation/assertSettling',
         true,
@@ -5478,7 +5566,7 @@ export class StudyWorkspace {
       )
       assertPlacement()
       assertSourceFocus()
-      await giveSourceItsKeyboardBack()
+      await giveSourceItsKeyboardBackInPlace()
       const assertConfirmed = this.retainPresentationPlacement(
         'placePresentation/assertConfirmed',
         true,
@@ -5498,7 +5586,7 @@ export class StudyWorkspace {
       assertConfirmed()
       if (!app.active && !context.active) assertSourceFocus()
       // An echo during the reading restore or this read leaves the keyboard in a pane: the source gets it back before the layout is confirmed.
-      await giveSourceItsKeyboardBack()
+      await giveSourceItsKeyboardBackInPlace()
       if (
         !isProportionalEditorLayout(descriptor.layout, layout) ||
         !grid.preservesOtherParts(STUDY_EDITOR_GROUP_COUNT)

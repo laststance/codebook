@@ -525,7 +525,7 @@ test("the learner's click into the Study pane's group 300 ms after the source sh
 
 // Value: protects=a caret the learner moves in the source while the keyboard's return shows it again is kept, and the presentation refuses with the selection sentence; fails_when=the return checks only the source's focus and the placement writes its earlier selection over the learner's caret (3ccb521d); why_new=no test moved the caret during the keyboard's return; seam=none; no_claim=whether a real editor answers the show before or after the caret moves
 test("a caret the learner moves while the keyboard's return shows the source again refuses the chat's first presentation and is kept", async () => {
-  // Arrange: the editor's echo comes as the placement's source show answers, so the keyboard goes back at the placement's pane step, right before it restores the source's selections.
+  // Arrange: the editor's echo comes before the placement's source show answers, so the keyboard goes back at the placement's pane step, right before it restores the source's selections.
   const harness = await workspaceHarness(false)
   try {
     let focusedShows = 0
@@ -537,13 +537,12 @@ test("a caret the learner moves while the keyboard's return shows the source aga
       const editor = await show(...rest)
       if (rest[1]?.preserveFocus !== false) return editor
       focusedShows++
-      // The placement's show: the editor names the Study pane's group active before the show answers.
-      if (focusedShows === 1)
-        harness.activateEditorGroup(
-          harness.groups.find((group) =>
-            group.tabs.some((tab) => tab.label === 'codebook · Study'),
-          )!.viewColumn,
-        )
+      // The placement's show: before it answers, the editor reports the source's group taking the keyboard and then names the Study pane's group active, as VS Code 1.145.2 did (seq 72 to 76).
+      if (focusedShows === 1) {
+        harness.activateEditorGroup(1)
+        harness.activateEditorGroup(2)
+        harness.activateEditorGroup(3)
+      }
       // The keyboard's return after the echo: the learner moves the caret.
       if (focusedShows === 2) {
         const position = editor.selections[0]!.active
@@ -716,6 +715,58 @@ test("a chat's Restore of an open Study is confirmed with the source holding the
     })
     assert.equal(harness.reader.inspect().view?.errors.join(' | '), '')
   } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a corrective show of the source that the editor never answers ends the chat's Restore within the placement's bound instead of holding it and every Close behind it; fails_when=the keyboard's return awaits the native show without a deadline (f19c7d76, Cycle 0159 pass 3); why_new=no test held the corrective show; seam=none; no_claim=how long a real editor takes, the refusal's recovery text
+test("a chat's Restore whose corrective show of the source never answers ends at the placement's bound", async (context) => {
+  // Arrange: the editor activates the Application's group as its replacement opens, and then never answers the show that gives the source its keyboard back.
+  const harness = await workspaceHarness(false)
+  try {
+    await harness.reader.open()
+    const applicationTab = tabLabelled(harness, 'codebook · Application')
+    assert.ok(applicationTab)
+    harness.activateGroupOfTabBeforeNextPanel(applicationTab)
+    let focusedShows = 0
+    const show = harness.reader['showTextDocumentNoted'].bind(harness.reader)
+    harness.reader['showTextDocumentNoted'] = (
+      ...rest
+    ): ReturnType<typeof show> => {
+      if (rest[1]?.preserveFocus === false && ++focusedShows === 2) {
+        const realNow = performance.now.bind(performance)
+        // Past the bound once the wait has begun.
+        setTimeout(() => {
+          context.mock.method(performance, 'now', () => realNow() + 6_000)
+        }, 20)
+        return new Promise(() => undefined)
+      }
+      return show(...rest)
+    }
+    const state = harness.reader.presentationState()
+
+    // Act
+    const restoring = harness.reader.changePresentation(
+      {
+        presentationId: state.presentationId,
+        expectedRevision: state.presentationControlRevision,
+        mode: 'study-workspace',
+        action: 'restore',
+      },
+      'agent',
+    )
+
+    // Assert
+    await assert.rejects(restoring, (error: unknown) => {
+      assert.match(
+        String((error as { causeDetail?: unknown }).causeDetail),
+        /the source shown again with the keyboard/,
+      )
+      return true
+    })
+    assert.equal(focusedShows, 2)
+  } finally {
+    context.mock.restoreAll()
     await harness.close()
   }
 })
