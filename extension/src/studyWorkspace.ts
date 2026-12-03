@@ -1090,10 +1090,8 @@ export class StudyWorkspace {
   private heldBackReplay: { openToken: number | undefined } | undefined
   /** The editor's recent group and active text editor changes, for {@link refusePlacement}'s report (F382). */
   private readonly placementEvents = new PlacementEventLog()
-  /** When a group change last reported the active group, from `performance.now()`: a placement's {@link SourceShowEcho} tells the editor's echo of its source show by it; written by {@link notePlacementGroupEvent}. */
-  private activeGroupChangedAtMs: number | undefined
-  /** The group that change reported active, for {@link activeGroupChangedAtMs}. */
-  private activeGroupReported: vscode.TabGroup | undefined
+  /** The echo of the last presentation placement's source show, which reads each group and tab change as it arrives ({@link notePlacementGroupEvent}, {@link notePlacementTabEvent}) until it ends. */
+  private armedSourceShowEcho: SourceShowEcho | undefined
   /** How many times the current pane of each owned kind reported a change of its active state ({@link notePlacementViewState}); a placement guard asks whether a pane reported after it took another own pane's group for the active one ({@link retainPresentationPlacement}). */
   private readonly paneViewStateReports = { Application: 0, Study: 0 }
   /** The active state each owned pane reported last, seeded when {@link bindApplicationPanel} or {@link bindContextPanel} binds it, so {@link notePlacementViewState} counts in {@link paneViewStateReports} only a report that changes it. */
@@ -3725,6 +3723,9 @@ export class StudyWorkspace {
           openedPanes,
         )
         assertCurrent()
+        // An echo that arrived as the placement returned is given back, and an activation of the learner's since the source took the keyboard refuses, before the guard below takes the window as its baseline.
+        await sourceEcho.giveKeyboardBack()
+        assertCurrent()
         if (!this.app?.active && !this.contextPanel?.active) assertSourceFocus()
         // An echo of the placement's source show can still arrive while the renderer acknowledges: the guard takes it for the editor's, and the source gets the keyboard back before the selection check.
         assertRetainedPlacement = this.retainPresentationPlacement(
@@ -3784,7 +3785,9 @@ export class StudyWorkspace {
           assertRetainedPlacement()
         }
         restoreFocusAttempted = true
-        // From here on the keyboard stays where the presentation leaves it: no later activation is the editor's echo of the source show.
+        // An echo during the reading restore gets the source its keyboard back before the echo ends; from here on the keyboard stays where the presentation leaves it.
+        await sourceEcho.giveKeyboardBack()
+        assertCurrent()
         sourceEcho.retire()
         if (!this.keepsKeyboardAfterAgentSelection(agentSelection))
           await restoreFocus?.(signal, assertSourceFocus, true)
@@ -4902,8 +4905,7 @@ export class StudyWorkspace {
         )
         await waitUntil(
           async () => {
-            assertRetained()
-            // An echo that activated the replacement's own group keeps it active, so it registers only once the source has its keyboard back.
+            // An echo that activated a replacement's group keeps that replacement active, which the retained-placement check refuses: the source gets its keyboard back first.
             await beforeCreation?.()
             assertRetained()
             return isRegistered(role, replacement)
@@ -5219,21 +5221,10 @@ export class StudyWorkspace {
         requestedSourcePosition,
         requestedSourcePosition,
       )
-      const sourceShowIssuedAtMs = performance.now()
-      const editor = await this.showTextDocumentNoted(document, {
-        viewColumn: descriptor.sourceColumn,
-        preserveFocus: false,
-        preview: false,
-        selection: requestedSourceSelection,
-      })
-      // VS Code 1.145.2 named the Study pane's group active again 8 ms after a placement's source took the keyboard (Cycle 0094 task 12 take, seq 72 to 76), which refused a chat's first presentation (Cycle 0158 Task 26).
+      // VS Code 1.145.2 named the Study pane's group active again 8 ms after a placement's source took the keyboard (Cycle 0094 task 12 take, seq 72 to 76), which refused a chat's first presentation (Cycle 0158 Task 26). The echo reads each change as it arrives, from before the show.
       const sourceEcho = new SourceShowEcho({
-        issuedAtMs: sourceShowIssuedAtMs,
-        // An active group no group change has reported has no arrival time.
-        activeGroupChangedAtMs: () =>
-          vscode.window.tabGroups.activeTabGroup === this.activeGroupReported
-            ? this.activeGroupChangedAtMs
-            : undefined,
+        sourceColumn: descriptor.sourceColumn,
+        activeColumn: () => vscode.window.tabGroups.activeTabGroup.viewColumn,
         isOwnPaneInFront: () => {
           const front = vscode.window.tabGroups.activeTabGroup.activeTab
           return Boolean(
@@ -5251,6 +5242,7 @@ export class StudyWorkspace {
           })
           assertPlacement()
         },
+        assertSourceFocus: () => assertSourceFocus(),
         refuse: () => {
           this.yieldFocusToLearner()
           throw new Error(
@@ -5258,6 +5250,14 @@ export class StudyWorkspace {
           )
         },
       })
+      this.armedSourceShowEcho = sourceEcho
+      const editor = await this.showTextDocumentNoted(document, {
+        viewColumn: descriptor.sourceColumn,
+        preserveFocus: false,
+        preview: false,
+        selection: requestedSourceSelection,
+      })
+      sourceEcho.answered(performance.now())
       const isOwnPaneEcho = (): boolean => sourceEcho.accepts()
       assertPlacement()
       const matchesRequestedSelection = (
@@ -22238,15 +22238,7 @@ export class StudyWorkspace {
       nowMs,
       `groups opened ${columns(event.opened)} closed ${columns(event.closed)} changed ${columns(event.changed)}`,
     )
-    const activeGroup = vscode.window.tabGroups.activeTabGroup
-    // Both editors report a group's activation as a change that lists that group; its time tells the editor's echo of a placement's source show from a later click.
-    if (
-      event.changed.includes(activeGroup) ||
-      event.opened.includes(activeGroup)
-    ) {
-      this.activeGroupReported = activeGroup
-      this.activeGroupChangedAtMs = nowMs
-    }
+    this.armedSourceShowEcho?.observe(nowMs)
   }
 
   /**
@@ -22261,10 +22253,13 @@ export class StudyWorkspace {
         .slice(0, REFUSAL_REPORT_GROUP_TABS)
         .map((tab) => `"${tab.label}"`)
         .join(',')}]`
+    const nowMs = performance.now()
     this.placementEvents.record(
-      performance.now(),
+      nowMs,
       `tabs opened ${labels(event.opened)} closed ${labels(event.closed)} changed ${labels(event.changed)}`,
     )
+    // A click on a tab of another group can arrive as a tab event before its group event.
+    this.armedSourceShowEcho?.observe(nowMs)
   }
 
   /**
