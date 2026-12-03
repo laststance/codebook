@@ -1614,6 +1614,24 @@ export async function deployDevinSkill(
 }
 
 /**
+ * Installs or updates only a receipted user skill in Claude Code's personal skills when its setup is requested; the same work as {@link deployCursorSkill}, for `~/.claude/skills/codebook/SKILL.md` and the `claude-skill` receipt. Called by the Claude Code setup of **Codebook: Set Up AI Chat**.
+ * That folder is shared by every Claude Code session of the user, so a skill another installation placed stays untouched and the setup refuses with the same sentence as for any skill Codebook does not own.
+ * @param extensionPath - The running installation, whose bundled skill is deployed.
+ * @param storageRoot - Codebook's private storage, which holds the receipt (`claude-skill`) and the storage lock.
+ * @param homeRoot - The home folder whose `.claude/skills/codebook/SKILL.md` is managed; tests pass a temporary one.
+ * @returns What was done ({@link CursorSkillResult}): `installed`, `updated`, `restored` or `current`.
+ * @throws As {@link deployCursorSkill}, with sentences that name Claude Code.
+ * @example await deployClaudeSkill('/ext', '/private', '/home') // => { status: 'installed', path, sha256, version }
+ */
+export async function deployClaudeSkill(
+  extensionPath: string,
+  storageRoot: string,
+  homeRoot = homedir(),
+): Promise<CursorSkillResult> {
+  return deployForHost('claude', extensionPath, storageRoot, homeRoot)
+}
+
+/**
  * Runs the learner's setup of the skill for one host, for {@link deployCursorSkill} and {@link deployDevinSkill}.
  * @param host - The editor the setup is for.
  * @returns What was done ({@link CursorSkillResult}).
@@ -1922,6 +1940,23 @@ export async function verifyManagedDevinSkill(
 }
 
 /**
+ * Checks a prior Claude Code setup before it is relied on again; the same work as {@link verifyManagedCursorSkill}, for the Claude Code skill and its `claude-skill` receipt. Called by the Claude Code setup and by activation.
+ * @param extensionPath - The running installation.
+ * @param storageRoot - Codebook's private storage.
+ * @param homeRoot - The home folder whose `.claude/skills/codebook/SKILL.md` is managed.
+ * @returns `current` for this installation's or a newer window's skill, `updated` after the implicit update.
+ * @throws As {@link verifyManagedCursorSkill}, with sentences that name Claude Code.
+ * @example await verifyManagedClaudeSkill('/ext', '/private', '/home')
+ */
+export async function verifyManagedClaudeSkill(
+  extensionPath: string,
+  storageRoot: string,
+  homeRoot = homedir(),
+): Promise<CursorSkillResult> {
+  return verifyForHost('claude', extensionPath, storageRoot, homeRoot)
+}
+
+/**
  * Runs the reconnect of the skill for one host, for {@link verifyManagedCursorSkill} and {@link verifyManagedDevinSkill}.
  * @param host - The editor the reconnect is for.
  * @returns `current` or `updated` ({@link CursorSkillResult}).
@@ -2126,6 +2161,21 @@ export async function removeManagedDevinSkill(
   homeRoot = homedir(),
 ): Promise<CursorSkillRemoval> {
   return removeForHost('devin', storageRoot, homeRoot)
+}
+
+/**
+ * Removes only the exact receipted Claude Code skill after an explicit user command; the same work as {@link removeManagedCursorSkill}, for the Claude Code skill and its `claude-skill` receipt. Called by **Codebook: Remove Managed Claude Code Setup**.
+ * @param storageRoot - Codebook's private storage, which holds the receipt and the storage lock.
+ * @param homeRoot - The home folder whose `.claude/skills/codebook/SKILL.md` is managed.
+ * @returns How the removal ended ({@link CursorSkillRemoval}): `removed`, `already-removed` or `not-installed`.
+ * @throws As {@link removeManagedCursorSkill}, with sentences that name Claude Code.
+ * @example await removeManagedClaudeSkill('/private', '/home') // => { status: 'removed', path, sha256, version }
+ */
+export async function removeManagedClaudeSkill(
+  storageRoot: string,
+  homeRoot = homedir(),
+): Promise<CursorSkillRemoval> {
+  return removeForHost('claude', storageRoot, homeRoot)
 }
 
 /**
