@@ -175,7 +175,7 @@ async function claudeWindow(
           resourcesReleased: true,
           descriptor: {
             url: `http://127.0.0.1/${service.instanceId}/mcp`,
-            token: `token-${service.instanceId}`,
+            token: 'test-token',
             instanceId: service.instanceId,
             workspace: directory,
             apiVersion: '1.6',
