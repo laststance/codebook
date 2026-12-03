@@ -771,6 +771,53 @@ test("a chat's Restore whose corrective show of the source never answers ends at
   }
 })
 
+// Value: protects=on the agent's path that keeps the keyboard in the captured source, the editor's echo that arrives during the presentation's final confirmation (its reading-pose restore) gets the source its keyboard back and the presentation is confirmed; fails_when=the echo was retired before the confirmation and the strict guard refuses the presentation (f19c7d76), or the keyboard stays in the Study pane; why_new=the other echo tests send the activation before the confirmation; seam=none; no_claim=a pane the learner moves during that return (the receipt check after it), the native timing (the activation's time is set 8 ms after the source show answered)
+test("the chat's first presentation is confirmed with the source holding the keyboard when the editor's echo arrives during the final confirmation", async (context) => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    let sourceShownAtMs: number | undefined
+    const show = harness.reader['showTextDocumentNoted'].bind(harness.reader)
+    harness.reader['showTextDocumentNoted'] = async (
+      ...rest
+    ): Promise<Awaited<ReturnType<typeof show>>> => {
+      const editor = await show(...rest)
+      if (rest[1]?.preserveFocus === false)
+        sourceShownAtMs ??= performance.now()
+      return editor
+    }
+    const restorePose = harness.reader['restoreReadingPose'].bind(
+      harness.reader,
+    )
+    harness.reader['restoreReadingPose'] = async (
+      ...rest
+    ): Promise<Awaited<ReturnType<typeof restorePose>>> => {
+      const restored = await restorePose(...rest)
+      assert.ok(sourceShownAtMs !== undefined)
+      // The editor's echo, 8 ms after the placement's source show answered.
+      context.mock.method(performance, 'now', () => sourceShownAtMs! + 8)
+      harness.activateEditorGroup(3)
+      context.mock.restoreAll()
+      return restored
+    }
+
+    // Act
+    const selected = await selectStudyAsTheChat(harness)
+
+    // Assert
+    assert.equal(selected.layoutConfirmed, true)
+    assert.deepEqual(keyboardPlace(harness), {
+      editor: 'Captured-overview.mts',
+      editorColumn: 2,
+      activeGroupColumn: 2,
+    })
+    assert.equal(harness.reader.inspect().view?.errors.join(' | '), '')
+  } finally {
+    context.mock.restoreAll()
+    await harness.close()
+  }
+})
+
 /**
  * Holds the placement of the chat's first presentation at its `vscode.setEditorLayout` command, once the reader's own open has arranged the Study, so a test can act between the placement's layout steps.
  * @param harness - The workspace harness, its reader closed.

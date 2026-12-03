@@ -3835,9 +3835,20 @@ export class StudyWorkspace {
         await this.restoreReadingPose(signal)
         assertCurrent()
         assertRetainedPlacement()
-        // An echo during the confirmation gets the source its keyboard back before the presentation is confirmed.
-        await sourceEcho.giveKeyboardBack()
+        // An echo during the confirmation gets the source its keyboard back before the presentation is confirmed; a pane or group the learner moved meanwhile refuses.
+        const gaveKeyboardBack = await sourceEcho.giveKeyboardBack()
         assertCurrent()
+        if (
+          gaveKeyboardBack &&
+          (!this.sameEditorGroups(
+            receipt.groups,
+            vscode.window.tabGroups.all,
+          ) ||
+            !this.sameStudyPanePositions(receipt.panes))
+        )
+          throw new PlacementRefusalError(
+            'Native panes changed before layout confirmation.',
+          )
         sourceEcho.retire()
         evidenceConfirmed = true
         this.presentationConfirmed = true
