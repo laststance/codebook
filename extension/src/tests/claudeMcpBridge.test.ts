@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -202,16 +203,78 @@ test('the Claude Code bridge answers a window whose instance does not answer wit
   assert.ok(!String(refusal).includes('fake-test-value'))
 })
 
-// Value: protects=the bridge naming its window from the process tree: the parent of a live process is found, a Windows host and an unknown process get no answer; fails_when=a Windows host runs the POSIX command, or a process that does not exist returns a number
-test('the parent process of a process is read from the process listing and is absent on Windows', async () => {
+// Value: protects=the bridge naming its window from the process tree on macOS and Linux: the parent of a live process is found by the process listing, and a process that does not exist gets no answer; fails_when=the listing is read wrongly (a flag, a path, the output) or a process that does not exist returns a number; no_claim=Windows (the next test), the Linux record (the tests after it)
+test(
+  'the parent process of a live process is read from the process listing and an unknown process has none',
+  POSIX_ONLY,
+  async () => {
+    // Arrange / Act
+    const parent = await parentPidOf(process.pid, 'darwin')
+    const unknown = await parentPidOf(2_147_483_000, 'darwin')
+    // Assert
+    assert.equal(parent, process.ppid)
+    assert.equal(unknown, undefined)
+  },
+)
+
+// Value: protects=a Windows host never running the POSIX listing, so the bridge refuses with its sentence there; fails_when=a Windows host runs the POSIX command or answers a number; why_new=the listing test above cannot run on native Windows, and this refusal must run on every OS
+test('the parent process is absent on Windows on every operating system', async () => {
   // Arrange / Act
-  const parent = await parentPidOf(process.pid, 'darwin')
   const onWindows = await parentPidOf(process.pid, 'win32')
-  const unknown = await parentPidOf(2_147_483_000, 'darwin')
   // Assert
-  assert.equal(parent, process.ppid)
   assert.equal(onWindows, undefined)
-  assert.equal(unknown, undefined)
+})
+
+// Value: protects=the bridge naming its window on a Linux host that has no usable ps (a slim or Alpine container): the parent comes from the kernel's record, counted from the last closing parenthesis because the command name may hold spaces and parentheses; fails_when=the record is read from its start, so a name like "a b) c" shifts the fields, or the record is not read at all; seam=a folder of record files stands in for /proc
+test('the parent process on Linux is read from the kernel record when the command name holds spaces and parentheses', async (context) => {
+  // Arrange
+  const { workspace: processFolder } = await createFolders(context)
+  await mkdir(join(processFolder, '1234'))
+  await writeFile(
+    join(processFolder, '1234', 'stat'),
+    '1234 (a b) c) S 77 1234 1234 0 -1 4194560\n',
+  )
+  // Act
+  const parent = await parentPidOf(1234, 'linux', processFolder)
+  // Assert
+  assert.equal(parent, 77)
+})
+
+// Value: protects=the bridge still naming its window on a Linux host whose record cannot be read (a mount that hides /proc), by asking ps; fails_when=an unreadable record ends the lookup with no answer instead of the listing; seam=an empty folder stands in for /proc, so only ps can know the parent of this test process
+test(
+  'the parent process on Linux falls back to the process listing when the kernel record cannot be read',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { workspace: emptyProcessFolder } = await createFolders(context)
+    // Act
+    const parent = await parentPidOf(process.pid, 'linux', emptyProcessFolder)
+    // Assert
+    assert.equal(parent, process.ppid)
+  },
+)
+
+// Value: protects=a malformed kernel record giving no parent and no crash, so the bridge refuses with its sentence; fails_when=a record with no closing parenthesis, or with no number after the state, throws or returns a number, or sends the lookup on to ps (which would answer for this live process); seam=a folder of record files stands in for /proc
+test('the parent process on Linux is absent when the kernel record is malformed', async (context) => {
+  // Arrange
+  const { workspace: processFolder } = await createFolders(context)
+  await mkdir(join(processFolder, String(process.pid)))
+  const recordPath = join(processFolder, String(process.pid), 'stat')
+  // Act
+  await writeFile(recordPath, `${process.pid} node S 77 1234`)
+  const withoutParenthesis = await parentPidOf(
+    process.pid,
+    'linux',
+    processFolder,
+  )
+  await writeFile(recordPath, `${process.pid} (node) S seventy-seven 1234`)
+  const withoutNumber = await parentPidOf(process.pid, 'linux', processFolder)
+  await writeFile(recordPath, '')
+  const empty = await parentPidOf(process.pid, 'linux', processFolder)
+  // Assert
+  assert.equal(withoutParenthesis, undefined)
+  assert.equal(withoutNumber, undefined)
+  assert.equal(empty, undefined)
 })
 
 // Value: protects=without CLAUDE_PROJECT_DIR the entry names its window by its working folder and connects; without the agent folder it refuses at once with its line; fails_when=the working-folder fallback is dropped (the session waits 15 s, then fails) or the refusal line changes; why_new=the tests above set CLAUDE_PROJECT_DIR and pass the agent folder; seam=none; no_claim=the not-running sentence (it needs a bridge that waits out 15 s)
