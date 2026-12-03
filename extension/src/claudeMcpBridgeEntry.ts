@@ -3,11 +3,17 @@ import {
   CLAUDE_WINDOW_UNKNOWN_SENTENCE,
   runClaudeMcpBridge,
 } from './claudeMcpBridge'
+import { CLAUDE_SETUP_CHECK_ENV } from './constants'
 import { exitAfterBridgeRefusal } from './utils/exitAfterBridgeRefusal'
 import { parentPidOf } from './utils/parentPidOf'
 
 const agentDir = process.argv[2]
-if (!agentDir)
+// `claude mcp get` runs this entry as a health check, not as a chat session: end at once instead of waiting for a window.
+if (process.env[CLAUDE_SETUP_CHECK_ENV])
+  exitAfterBridgeRefusal(
+    'Codebook Claude Code bridge: this start is Codebook checking its own setup, not a chat session.',
+  )
+else if (!agentDir)
   exitAfterBridgeRefusal(
     'Codebook Claude Code bridge requires the agent folder of this Codebook installation.',
   )

@@ -7,6 +7,7 @@ import {
   CLAUDE_CONNECT_FAILED_SENTENCE,
   runClaudeMcpBridge,
 } from '../claudeMcpBridge'
+import { CLAUDE_SETUP_CHECK_ENV } from '../constants'
 import { startServer } from '../server'
 import { parentPidOf } from '../utils/parentPidOf'
 
@@ -77,7 +78,8 @@ test(
     )
     const answerTo = async (id: number): Promise<{ result?: unknown }> => {
       for (let attempt = 0; attempt < 300; attempt += 1) {
-        for (const line of stdout.split('\n'))
+        // Only lines that ended with a line break are whole: the last piece may be half of one.
+        for (const line of stdout.split('\n').slice(0, -1))
           if (line.includes(`"id":${id},`) || line.includes(`"id":${id}}`))
             return JSON.parse(line) as { result?: unknown }
         await new Promise((done) => setTimeout(done, 100))
@@ -116,6 +118,43 @@ test(
     assert.ok(names.includes('codebook_status'))
     assert.ok(names.includes('codebook_presentation'))
     assert.equal(code, 0)
+  },
+)
+
+// Value: protects=`claude mcp get`, which starts the entry's server as a health check: the bridge ends at once with a fixed line instead of waiting 15 seconds for a window, so Codebook's setup never waits 30 seconds on its own question; fails_when=the bridge waits, connects, or exits with another code
+test(
+  'the Claude Code bridge ends at once when Codebook only checks its own setup',
+  { ...POSIX_ONLY, timeout: 20_000 },
+  async (context) => {
+    // Arrange
+    const { agentDir } = await createFolders(context)
+    const startedAt = Date.now()
+    // Act
+    const result = await new Promise<{ code: number | null; stderr: string }>(
+      (done) => {
+        const child = spawn(
+          process.execPath,
+          [join(__dirname, '../claudeMcpBridgeEntry.js'), agentDir],
+          {
+            env: { PATH: process.env.PATH, [CLAUDE_SETUP_CHECK_ENV]: '1' },
+            timeout: 15_000,
+            killSignal: 'SIGKILL',
+          },
+        )
+        let stderr = ''
+        child.stderr.on('data', (chunk: Buffer) => {
+          stderr += chunk.toString('utf8')
+        })
+        child.once('exit', (code) => done({ code, stderr }))
+      },
+    )
+    // Assert
+    assert.equal(result.code, 1)
+    assert.match(
+      result.stderr,
+      /this start is Codebook checking its own setup, not a chat session/,
+    )
+    assert.ok(Date.now() - startedAt < 10_000)
   },
 )
 

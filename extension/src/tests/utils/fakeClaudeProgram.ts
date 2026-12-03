@@ -1,12 +1,15 @@
 import { chmod, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { CLAUDE_SETUP_CHECK_ENV } from '../../constants'
+
 /** The scope line `claude mcp get` prints for an entry in the user scope. */
 export const USER_SCOPE = 'User config (available in all your projects)'
 
 /**
  * Writes a stand-in for the `claude` program that keeps the user-scope MCP entries in one JSON file and prints what the real `claude mcp get/add/remove` printed in the QA VM (Claude Code 2.1.335): the entry as a block of labelled lines on stdout, every failure on stderr with exit code 1.
- * Every call is logged with its working folder, so a test can check what ran and where.
+ * Every call is logged with its verb, its working folder and whether it carried the setup-check variable, so a test can check what ran, where and how.
+ * `add` and `remove` refuse a call without `--scope user`. A key in the state file switches a failure on: `__failAdd` (exit 2, nothing written), `__addThenFail` (the entry is written, then exit 2) and `__failRemove` (exit 2, nothing removed).
  * @param directory - A private temporary folder that holds its state and its log.
  * @param program - Where the program file is written; `directory/claude` by default.
  * @returns The program path and the paths of its state and log files.
@@ -23,9 +26,10 @@ export async function writeFakeClaude(
     `#!${process.execPath}
 const fs = require('node:fs')
 const state = ${JSON.stringify(state)}
+const userScope = ${JSON.stringify(USER_SCOPE)}
 const servers = fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')) : {}
 const [, , , verb, ...rest] = process.argv
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ verb, cwd: process.cwd() }) + '\\n')
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ verb, cwd: process.cwd(), isSetupCheck: process.env.${CLAUDE_SETUP_CHECK_ENV} === '1' }) + '\\n')
 if (verb === 'get') {
   const entry = servers[rest[0]]
   if (!entry) {
@@ -34,20 +38,40 @@ if (verb === 'get') {
   }
   process.stdout.write(rest[0] + ':\\n  Scope: ' + entry.scope + '\\n  Status: ✘ Failed to connect\\n  Issue: CONNECTION_CLOSED\\n  Type: stdio\\n  Command: ' + entry.command + '\\n  Args: ' + entry.args.join(' ') + '\\n  Environment:\\n\\nTo remove this server, run: claude mcp remove ' + rest[0] + ' -s user\\n')
 } else if (verb === 'add') {
+  // The real command adds to the local scope unless told otherwise: a call without the user scope would write the wrong file.
+  if (rest[0] !== '--scope' || rest[1] !== 'user') {
+    process.stderr.write('fake claude: add without --scope user\\n')
+    process.exit(4)
+  }
   const name = rest[2]
   const [command, ...args] = rest.slice(rest.indexOf('--') + 1)
   if (servers.__failAdd) {
     process.stderr.write('boom with a secret detail\\n')
     process.exit(2)
   }
+  if (servers.__addThenFail) {
+    // The real command can write the entry and still fail afterwards (a killed process, a failed second file).
+    servers[name] = { scope: userScope, command, args }
+    fs.writeFileSync(state, JSON.stringify(servers))
+    process.stderr.write('boom after the write\\n')
+    process.exit(2)
+  }
   if (servers[name]) {
     process.stderr.write('MCP server ' + name + ' already exists in user config\\n')
     process.exit(1)
   }
-  servers[name] = { scope: ${JSON.stringify(USER_SCOPE)}, command, args }
+  servers[name] = { scope: userScope, command, args }
   fs.writeFileSync(state, JSON.stringify(servers))
   process.stdout.write('Added stdio MCP server ' + name + ' to user config\\n')
 } else if (verb === 'remove') {
+  if (rest[1] !== '--scope' || rest[2] !== 'user') {
+    process.stderr.write('fake claude: remove without --scope user\\n')
+    process.exit(4)
+  }
+  if (servers.__failRemove) {
+    process.stderr.write('boom while removing\\n')
+    process.exit(2)
+  }
   if (!servers[rest[0]]) {
     process.stderr.write('No MCP server named "' + rest[0] + '" in user scope\\n')
     process.exit(1)

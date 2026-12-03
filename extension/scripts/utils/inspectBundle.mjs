@@ -8,8 +8,8 @@ import { COMPILED_DIRECTORIES } from './packageConstants.mjs'
 /** Inventories actual emitted inputs, bundled dependency notices and native externals before a VSIX can be staged. @example await inspectBundle(metafile, repository, capturedInputs) */
 export async function inspectBundle(metafile, repository, capturedInputs) {
   const outputs = Object.values(metafile.outputs)
-  // Eight entries: the extension host bundle, the Cursor and Devin MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun test bootstrap and the node request-context preload.
-  if (outputs.length < 1 || outputs.length > 8)
+  // Nine entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun test bootstrap and the node request-context preload.
+  if (outputs.length < 1 || outputs.length > 9)
     throw new Error('Unexpected JavaScript bundle count.')
   const imports = outputs.flatMap((output) => output.imports)
   const externals = [...new Set(imports.map((value) => value.path))].sort()

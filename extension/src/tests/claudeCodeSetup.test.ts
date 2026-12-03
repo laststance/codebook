@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  appendFile,
   mkdtemp,
   mkdir,
   readFile,
@@ -12,6 +13,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import {
+  CLAUDE_NODE_FAILURE_SENTENCE,
+  CLAUDE_WINDOWS_SENTENCE,
   claudeEntrySpec,
   claudeRemovalMessage,
   refreshClaudeCode,
@@ -103,9 +106,9 @@ test(
   },
 )
 
-// Value: protects=a learner whose Claude Code extension ships no program and has none on PATH: setup stops with the exact command to run by hand and installs no half of it; fails_when=the sentence lacks the bridge path, or the skill is placed anyway
+// Value: protects=a learner whose Claude Code extension ships no program and has none on PATH: the skill is still placed and the setup ends with the exact command to run by hand; fails_when=the sentence lacks the bridge path, or the skill is missing
 test(
-  'Claude Code setup without any Claude program refuses with the manual command and places nothing',
+  'Claude Code setup without any Claude program places the skill and refuses with the manual command',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -127,12 +130,15 @@ test(
       (error: Error) => error.message,
     )
     // Assert
-    assert.match(message, /^Codebook could not find the Claude Code program/)
     assert.match(
       message,
-      /claude mcp add --scope user codebook -- \/usr\/bin\/node .*claudeMcpBridge\.js .*agent$/,
+      /^Codebook placed its skill but could not find the Claude Code program/,
     )
-    await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
+    assert.match(
+      message,
+      /`claude mcp add --scope user codebook -- \/usr\/bin\/node .*claudeMcpBridge\.js .*agent` in a terminal\.$/,
+    )
+    assert.match(await readFile(paths.skillPath, 'utf8'), /Publish with node/)
   },
 )
 
@@ -208,7 +214,7 @@ test(
       claudeExtensionPath: undefined,
     })
     // Assert
-    assert.equal(result, 'none')
+    assert.equal(result, 'refreshed')
   },
 )
 
@@ -276,3 +282,206 @@ test('the Claude Code removal sentence names only the pieces that were removed',
     'Codebook removed its skill and its MCP server from the Claude Code extension. A Claude Code chat that is already open keeps the server until you start a new chat.',
   )
 })
+
+/**
+ * Makes the Codebook install folder of a later version, which holds the next bundled skill.
+ * @param directory - The test's temporary folder.
+ * @returns The install folder.
+ * @example const next = await nextInstall(paths.directory)
+ */
+async function nextInstall(directory: string): Promise<string> {
+  const updatedExtension = join(directory, 'codebook-next')
+  await mkdir(join(updatedExtension, 'skills', 'codebook'), { recursive: true })
+  await writeFile(
+    join(updatedExtension, 'skills', 'codebook', 'SKILL.md'),
+    NEXT_SKILL,
+  )
+  await writeFile(
+    join(updatedExtension, 'skills', 'codebook', 'publish-wiki.mjs'),
+    'console.log("p2");\n',
+  )
+  return updatedExtension
+}
+
+// Value: protects=Windows learners: the setup stops before it places anything and says why, instead of reporting a ready setup whose bridge can never name its window; fails_when=a skill or an entry is placed on win32, or the sentence differs
+test(
+  'Claude Code setup on Windows stops before it places a skill or an entry',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    // Act
+    const message = await setUpClaudeCode({
+      ...paths.input,
+      platform: 'win32',
+    }).then(
+      () => 'installed',
+      (error: Error) => error.message,
+    )
+    const refreshed = await refreshClaudeCode({
+      ...paths.input,
+      platform: 'win32',
+    })
+    // Assert
+    assert.equal(message, CLAUDE_WINDOWS_SENTENCE)
+    assert.equal(refreshed, 'none')
+    await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
+    assert.deepEqual(await paths.servers(), {})
+  },
+)
+
+// Value: protects=a learner without an external Node.js 24: one fixed sentence that names the setting, with no text of the failed program, and nothing placed; fails_when=the program's own text reaches the sentence, or a skill is placed
+test(
+  'Claude Code setup without an external Node gives one fixed sentence and places nothing',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    // Act
+    const message = await setUpClaudeCode({
+      ...paths.input,
+      resolveNode: async () => {
+        throw new Error('spawn node ENOENT with secret detail')
+      },
+    }).then(
+      () => 'installed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(message, CLAUDE_NODE_FAILURE_SENTENCE)
+    await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
+    assert.deepEqual(await paths.servers(), {})
+  },
+)
+
+// Value: protects=a skill folder of the learner's own: setup refuses at the skill and adds no MCP entry, so nothing is left half installed; fails_when=an entry is added although the skill was refused
+test(
+  'Claude Code setup refuses a skill folder of the learner and adds no MCP entry',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await mkdir(join(paths.homeRoot, '.claude', 'skills', 'codebook'), {
+      recursive: true,
+    })
+    await writeFile(paths.skillPath, 'my own skill')
+    // Act
+    const message = await setUpClaudeCode(paths.input).then(
+      () => 'installed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.match(message, /has no record of having installed that folder/)
+    assert.equal(await readFile(paths.skillPath, 'utf8'), 'my own skill')
+    assert.deepEqual(await paths.servers(), {})
+  },
+)
+
+// Value: protects=the two pieces being independent at window load: a skill the learner edited is reported, and the entry is still moved to the updated install folder; fails_when=the edited skill stops the entry refresh, or the edit is overwritten
+test(
+  'Claude Code refresh moves the entry even when the skill was edited',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    await appendFile(paths.skillPath, '\nmy note\n')
+    const updatedExtension = await nextInstall(paths.directory)
+    // Act
+    const message = await refreshClaudeCode({
+      ...paths.input,
+      extensionPath: updatedExtension,
+    }).then(
+      () => 'refreshed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.match(message, /missing or was changed/)
+    assert.deepEqual((await paths.servers()).codebook?.args, [
+      join(updatedExtension, 'dist', 'claudeMcpBridge.js'),
+      join(paths.storageRoot, 'agent'),
+    ])
+    assert.match(await readFile(paths.skillPath, 'utf8'), /my note/)
+  },
+)
+
+// Value: protects=a setup that placed the skill and then met a server of the learner's: after an update the skill still follows this installation, and the learner's server is kept without a message; fails_when=the skill stays outdated, or the refresh complains about the kept server
+test(
+  'Claude Code refresh updates the skill when only the skill was set up',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const own = { scope: USER_SCOPE, command: '/bin/own', args: [] as string[] }
+    await writeFile(paths.state, JSON.stringify({ codebook: own }))
+    await setUpClaudeCode(paths.input).catch(() => undefined)
+    const updatedExtension = await nextInstall(paths.directory)
+    // Act
+    const result = await refreshClaudeCode({
+      ...paths.input,
+      extensionPath: updatedExtension,
+    })
+    // Assert
+    assert.equal(result, 'refreshed')
+    assert.equal(await readFile(paths.skillPath, 'utf8'), NEXT_SKILL)
+    assert.deepEqual((await paths.servers()).codebook, own)
+  },
+)
+
+// Value: protects=removal that is half refused: an edited skill is kept and reported, and the entry is still removed, with the message saying so; fails_when=the entry stays because the skill refused, or the message hides that the server went
+test(
+  'Claude Code removal removes the entry when the skill refuses, and says so',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    await appendFile(paths.skillPath, '\nmy note\n')
+    // Act
+    const message = await removeClaudeCodeSetup(paths.input).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.match(message, /edited/)
+    assert.match(message, /The MCP server was removed\.$/)
+    assert.deepEqual(await paths.servers(), {})
+    assert.match(await readFile(paths.skillPath, 'utf8'), /my note/)
+  },
+)
+
+// Value: protects=removal after the Claude Code extension went: the skill is removed, the record of the entry stays, and the learner reads the command that removes the server; fails_when=the record is deleted for an entry that stands, or the sentence misses the command
+test(
+  'Claude Code removal without a program removes the skill and names the command for the server',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    const originalPath = process.env.PATH
+    const emptyFolder = join(paths.directory, 'empty-path')
+    await mkdir(emptyFolder)
+    process.env.PATH = emptyFolder
+    context.after(async () => {
+      process.env.PATH = originalPath
+    })
+    // Act
+    const removal = await removeClaudeCodeSetup({
+      ...paths.input,
+      claudeExtensionPath: undefined,
+    })
+    // Assert
+    assert.deepEqual(removal, { entry: 'unreachable', skill: 'removed' })
+    assert.equal(
+      claudeRemovalMessage(removal),
+      'Codebook removed its skill, but could not find the Claude Code program to remove its MCP server. Remove it yourself with claude mcp remove codebook --scope user.',
+    )
+    assert.deepEqual(
+      JSON.parse(
+        await readFile(claudeEntryReceiptPath(paths.storageRoot), 'utf8'),
+      ),
+      claudeEntrySpec(paths.extensionPath, paths.storageRoot, NODE),
+    )
+    await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
+  },
+)

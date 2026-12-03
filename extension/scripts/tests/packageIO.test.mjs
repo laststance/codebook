@@ -631,6 +631,41 @@ test('package inspection rejects a VS Code import in the Devin MCP bridge', asyn
   )
 })
 
+// Value: protects=the build of every VSIX: the nine bundles the build emits (the extension host, the Cursor, Devin and Claude Code bridges, the Wiki page worker, the Vite launcher, the two Bun bootstraps and the request-context preload) pass the bundle count and a tenth is refused; fails_when=a new entry makes inspection throw the count error for the real build, or the bound is removed
+test('package inspection accepts nine JavaScript bundles and refuses ten', async (context) => {
+  // Arrange
+  const fixture = await sourceFixture(context)
+  const bundles = (count) => ({
+    inputs: {},
+    outputs: Object.fromEntries(
+      Array.from({ length: count }, (_, index) => [
+        `dist/bundle${index}.js`,
+        { imports: [] },
+      ]),
+    ),
+  })
+  // Act
+  const nine = await inspectBundle(
+    bundles(9),
+    fixture.repository,
+    new Map(),
+  ).then(
+    () => 'inspected',
+    (error) => error.message,
+  )
+  const ten = await inspectBundle(
+    bundles(10),
+    fixture.repository,
+    new Map(),
+  ).then(
+    () => 'inspected',
+    (error) => error.message,
+  )
+  // Assert
+  assert.doesNotMatch(nine, /Unexpected JavaScript bundle count/)
+  assert.match(ten, /Unexpected JavaScript bundle count/)
+})
+
 // Value: protects=the Claude Code bridge, which runs as a plain Node process with no editor module; fails_when=the guard for dist/claudeMcpBridge.js is removed, so a bundle importing the editor's module or a third-party package ships and crashes at the first Claude Code session
 test('package inspection rejects a VS Code import in the Claude Code MCP bridge', async (context) => {
   // Arrange
