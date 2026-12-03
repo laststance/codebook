@@ -164,15 +164,31 @@ test(
   },
 )
 
-// Value: protects=a Claude Code session never reaching another window's Codebook: a descriptor of the same folder under another extension host, and one of this extension host for another folder, are both refused with the one recovery line; fails_when=the bridge connects to either, or names a descriptor's contents; no_claim=a window that starts a moment later (the selection waits for it, which the Devin selection tests cover)
-test('the Claude Code bridge refuses the descriptors of other windows and names the project folder', async (context) => {
+// Value: protects=a Claude Code session never reaching the Codebook of another VS Code window that has the same folder open: the descriptor is live and names this folder, and only its extension host differs; fails_when=the bridge drops the extension-host check and connects to that window; no_claim=a window that starts a moment later (the selection waits for it, which the Devin selection tests cover)
+test('the Claude Code bridge refuses a live descriptor of the same folder under another extension host', async (context) => {
+  // Arrange
+  const { agentDir, workspace } = await createFolders(context)
+  // The descriptor's owner is this test process, so the liveness check passes and only the extension host differs.
+  await writeDescriptor(agentDir, 1, workspace, process.pid, NO_DEVIN_MARK)
+  // Act
+  const refusal = await runClaudeMcpBridge(agentDir, workspace, process.ppid, {
+    timeoutMs: 600,
+    intervalMs: 50,
+  })
+  // Assert
+  assert.equal(
+    refusal,
+    `Codebook is not running for ${workspace} in this VS Code window. Open this folder in VS Code with Codebook enabled, run Codebook: Set Up AI Chat, then start a new Claude Code session.`,
+  )
+})
+
+// Value: protects=a Claude Code session never reaching the Codebook that this extension host runs for another folder: the descriptor is live and of this extension host, and only its folder differs; fails_when=the bridge drops the folder check and connects to the other folder's instance
+test('the Claude Code bridge refuses a live descriptor of this extension host for another folder', async (context) => {
   // Arrange
   const { agentDir, workspace, otherWorkspace } = await createFolders(context)
-  const hostPid = 4_000_001
-  await writeDescriptor(agentDir, 1, workspace, hostPid + 1, NO_DEVIN_MARK)
-  await writeDescriptor(agentDir, 2, otherWorkspace, hostPid, NO_DEVIN_MARK)
+  await writeDescriptor(agentDir, 1, otherWorkspace, process.pid, NO_DEVIN_MARK)
   // Act
-  const refusal = await runClaudeMcpBridge(agentDir, workspace, hostPid, {
+  const refusal = await runClaudeMcpBridge(agentDir, workspace, process.pid, {
     timeoutMs: 600,
     intervalMs: 50,
   })
