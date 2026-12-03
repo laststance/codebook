@@ -49,22 +49,26 @@ function tabLabelled(harness: Harness, label: string): Tab | undefined {
 /**
  * Makes the fake editor name the Study's group active right before the next webview panel opens, once the reader's own open has arranged the Study: from then on only a second creation of the panes creates a panel, the Application's again.
  * @param harness - The workspace harness, its reader closed.
- * @returns A reader of the Application's tab as the open left it, `undefined` until the open ended.
- * @example const applicationTabAfterOpen = activateStudyGroupAfterTheOpensArrangement(harness)
+ * @returns A reader of the Application's and the Study pane's tabs as the open left them, `undefined` until the open ended.
+ * @example const panesAfterOpen = activateStudyGroupAfterTheOpensArrangement(harness)
  */
 function activateStudyGroupAfterTheOpensArrangement(
   harness: Harness,
-): () => Tab | undefined {
-  let applicationTabAfterOpen: Tab | undefined
+): () => { application: Tab | undefined; study: Tab | undefined } {
+  let panesAfterOpen: { application: Tab | undefined; study: Tab | undefined } =
+    { application: undefined, study: undefined }
   const open = harness.reader['open'].bind(harness.reader)
   harness.reader['open'] = async (...rest): Promise<void> => {
     await open(...rest)
     const studyTab = tabLabelled(harness, 'codebook · Study')
     assert.ok(studyTab, 'the open arranged no Study pane')
-    applicationTabAfterOpen = tabLabelled(harness, 'codebook · Application')
+    panesAfterOpen = {
+      application: tabLabelled(harness, 'codebook · Application'),
+      study: studyTab,
+    }
     harness.activateGroupOfTabBeforeNextPanel(studyTab)
   }
-  return () => applicationTabAfterOpen
+  return () => panesAfterOpen
 }
 
 /**
@@ -95,8 +99,7 @@ test("the chat's first presentation of a cold default Study is confirmed althoug
   // Arrange
   const harness = await workspaceHarness(false)
   try {
-    const applicationTabAfterOpen =
-      activateStudyGroupAfterTheOpensArrangement(harness)
+    const panesAfterOpen = activateStudyGroupAfterTheOpensArrangement(harness)
 
     // Act
     const selected = await selectStudyAsTheChat(harness)
@@ -123,9 +126,14 @@ test("the chat's first presentation of a cold default Study is confirmed althoug
         shown: 'codebook · Study',
       },
     ])
+    // The placement kept both panes the open arranged.
     assert.equal(
       tabLabelled(harness, 'codebook · Application'),
-      applicationTabAfterOpen(),
+      panesAfterOpen().application,
+    )
+    assert.equal(
+      tabLabelled(harness, 'codebook · Study'),
+      panesAfterOpen().study,
     )
     // The open shows the source without the keyboard; the placement gives it the keyboard.
     assert.deepEqual(harness.textDocumentShows(), [
@@ -156,8 +164,7 @@ test("the chat's first presentation after a reload with a replay open is confirm
   harness.leaveEmptyLockedGroup(1)
   harness.leaveEmptyGroup(2)
   try {
-    const applicationTabAfterOpen =
-      activateStudyGroupAfterTheOpensArrangement(harness)
+    const panesAfterOpen = activateStudyGroupAfterTheOpensArrangement(harness)
 
     // Act
     const selected = await selectStudyAsTheChat(harness)
@@ -184,9 +191,14 @@ test("the chat's first presentation after a reload with a replay open is confirm
         shown: 'codebook · Study',
       },
     ])
+    // The placement kept both panes the open arranged.
     assert.equal(
       tabLabelled(harness, 'codebook · Application'),
-      applicationTabAfterOpen(),
+      panesAfterOpen().application,
+    )
+    assert.equal(
+      tabLabelled(harness, 'codebook · Study'),
+      panesAfterOpen().study,
     )
     assert.equal(harness.reader.inspect().view?.errors.join(' | '), '')
   } finally {
@@ -818,6 +830,68 @@ test("the chat's first presentation is confirmed with the source holding the key
   }
 })
 
+// Value: protects=a corrective show of the source that answers only after its Restore gave up and the learner closed the Study leaves no captured-source tab open; fails_when=the late show reopens the captured source after Close and it stays (b8aa8cb0, Cycle 0159 final-range CodeRabbit pass); why_new=the stalled-show test above never lets the show end; seam=none; no_claim=the keyboard the late show takes, the native timing
+test('a corrective show that answers after its Restore gave up and the Study closed leaves no captured source open', async (context) => {
+  // Arrange: the editor activates the Application's group as its replacement opens, then answers the corrective show only when the test lets it.
+  const harness = await workspaceHarness(false)
+  try {
+    await harness.reader.open()
+    const applicationTab = tabLabelled(harness, 'codebook · Application')
+    assert.ok(applicationTab)
+    harness.activateGroupOfTabBeforeNextPanel(applicationTab)
+    let focusedShows = 0
+    let answerTheShow: (() => void) | undefined
+    const show = harness.reader['showTextDocumentNoted'].bind(harness.reader)
+    harness.reader['showTextDocumentNoted'] = (
+      ...rest
+    ): ReturnType<typeof show> => {
+      if (rest[1]?.preserveFocus === false && ++focusedShows === 2) {
+        const realNow = performance.now.bind(performance)
+        // Past the bound once the wait has begun.
+        setTimeout(() => {
+          context.mock.method(performance, 'now', () => realNow() + 6_000)
+        }, 20)
+        return new Promise((resolve, reject) => {
+          answerTheShow = (): void => {
+            show(...rest).then(resolve, reject)
+          }
+        })
+      }
+      return show(...rest)
+    }
+    const state = harness.reader.presentationState()
+    await assert.rejects(
+      harness.reader.changePresentation(
+        {
+          presentationId: state.presentationId,
+          expectedRevision: state.presentationControlRevision,
+          mode: 'study-workspace',
+          action: 'restore',
+        },
+        'agent',
+      ),
+    )
+    context.mock.restoreAll()
+    await harness.reader.close()
+    assert.equal(tabLabelled(harness, 'Captured-overview.mts'), undefined)
+
+    // Act
+    answerTheShow?.()
+    await waitUntil(
+      () => tabLabelled(harness, 'Captured-overview.mts') === undefined,
+      'the late show settled',
+    ).catch(() => undefined)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    // Assert
+    assert.equal(focusedShows, 2)
+    assert.equal(tabLabelled(harness, 'Captured-overview.mts'), undefined)
+  } finally {
+    context.mock.restoreAll()
+    await harness.close()
+  }
+})
+
 /**
  * Holds the placement of the chat's first presentation at its `vscode.setEditorLayout` command, once the reader's own open has arranged the Study, so a test can act between the placement's layout steps.
  * @param harness - The workspace harness, its reader closed.
@@ -965,7 +1039,12 @@ test("the chat's first presentation creates the panes again when a file was open
       arrangedGroups(harness).map((group) => group.shown),
       ['codebook · Application', 'Captured-overview.mts', 'codebook · Study'],
     )
-    assert.ok(tabLabelled(harness, 'notes.mts'))
+    // The learner's file stays in the Application's group, behind the Application created again.
+    assert.ok(
+      arrangedGroups(harness)
+        .find((group) => group.column === 1)
+        ?.tabs.includes('notes.mts'),
+    )
     assert.equal(harness.reader.inspect().view?.errors.join(' | '), '')
   } finally {
     await harness.close()

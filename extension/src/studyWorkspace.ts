@@ -5057,15 +5057,17 @@ export class StudyWorkspace {
   }
 
   /**
-   * Waits for a show of the source that a placement issued again, bounded by {@link PRESENTATION_READY_TIMEOUT_MS} and the placement's signal, so a stalled native show cannot hold the placement, nor a Close queued behind it; called by the echo host of {@link placePresentation}.
+   * Waits for a show of the source that a placement issued again, bounded by {@link PRESENTATION_READY_TIMEOUT_MS} and the placement's signal, so a stalled native show cannot hold the placement, nor a Close queued behind it; called by the echo host of {@link placePresentation}. A show that ends after the wait gave up is settled by {@link settleLateSourceShow}.
    * @param showing - The pending show.
    * @param signal - The placement's signal.
+   * @param sourceUri - The captured source the show opens.
    * @throws The wait's timeout when the show did not answer in time, the abort reason when the placement was cancelled, and whatever the show rejected with.
-   * @example await this.showWithinPlacement(this.showTextDocumentNoted(document, options), signal)
+   * @example await this.showWithinPlacement(this.showTextDocumentNoted(document, options), signal, sourceUri)
    */
   private async showWithinPlacement(
     showing: Thenable<unknown>,
     signal: AbortSignal,
+    sourceUri: vscode.Uri,
   ): Promise<void> {
     let answer: { failure?: unknown } | undefined
     void Promise.resolve(showing).then(
@@ -5076,16 +5078,48 @@ export class StudyWorkspace {
         answer = { failure }
       },
     )
-    await waitUntil(
-      () => {
-        // The show's own failure ends the wait with it.
-        if (answer && 'failure' in answer) throw answer.failure
-        return answer !== undefined
-      },
-      'the source shown again with the keyboard',
-      PRESENTATION_READY_TIMEOUT_MS,
-      signal,
-    )
+    const lifetime = this.lifetime
+    try {
+      await waitUntil(
+        () => {
+          // The show's own failure ends the wait with it.
+          if (answer && 'failure' in answer) throw answer.failure
+          return answer !== undefined
+        },
+        'the source shown again with the keyboard',
+        PRESENTATION_READY_TIMEOUT_MS,
+        signal,
+      )
+    } catch (error) {
+      // The show is still in the editor: whatever it opens when it ends belongs to no presentation.
+      if (answer === undefined)
+        this.settleLateSourceShow(showing, sourceUri, lifetime)
+      throw error
+    }
+  }
+
+  /**
+   * Closes the captured-source tab a placement's show opened after the placement stopped waiting for it, once the show ends, when the Study it belonged to has closed or opened again and no current Study shows that source: a Close during the stalled show must not find the captured source open again afterwards; called by {@link showWithinPlacement}.
+   * @param showing - The show that may still be running.
+   * @param sourceUri - The captured source it opens.
+   * @param lifetime - {@link lifetime} when the show was issued.
+   * @example this.settleLateSourceShow(showing, sourceUri, lifetime)
+   */
+  private settleLateSourceShow(
+    showing: Thenable<unknown>,
+    sourceUri: vscode.Uri,
+    lifetime: number,
+  ): void {
+    const closeOrphan = (): void => {
+      const address = sourceUri.toString()
+      // The Study that issued the show is still open, or a current Study shows that source: the tab is theirs.
+      if (this.lifetime === lifetime || this.sourceUri?.toString() === address)
+        return
+      void this.closeCapturedSourceTabs(
+        (uri) => uri.toString() === address,
+      ).catch(() => undefined)
+    }
+    void Promise.resolve(showing).then(closeOrphan, closeOrphan)
   }
 
   /**
@@ -5322,6 +5356,7 @@ export class StudyWorkspace {
               preview: false,
             }),
             signal,
+            sourceUri,
           )
           assertPlacement()
         },
