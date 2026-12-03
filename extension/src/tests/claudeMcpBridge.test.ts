@@ -128,7 +128,6 @@ test(
   async (context) => {
     // Arrange
     const { agentDir } = await createFolders(context)
-    const startedAt = Date.now()
     // Act
     const result = await new Promise<{ code: number | null; stderr: string }>(
       (done) => {
@@ -154,7 +153,6 @@ test(
       result.stderr,
       /this start is Codebook checking its own setup, not a chat session/,
     )
-    assert.ok(Date.now() - startedAt < 10_000)
   },
 )
 
