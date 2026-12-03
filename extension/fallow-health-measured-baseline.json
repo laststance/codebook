@@ -287,9 +287,6 @@
       "complexity_moderate": {
         "count": 1
       },
-      "crap_high": {
-        "count": 1
-      },
       "crap_moderate": {
         "count": 1
       }
@@ -523,20 +520,19 @@
     "skills/codebook/render-wiki.mjs:high impact",
     "src/utils/projectRecording.ts:high impact",
     "src/playbackController.ts:complexity",
+    "src/extension.ts:complexity",
     "src/server.ts:complexity",
     "src/utils/configuredDomExpression.ts:complexity",
     "src/configuredBrowserRun.ts:complexity",
     "src/runtimeSupport/utils/installWebviewFocus.ts:high impact",
-    "src/extension.ts:complexity",
     "src/ownedRepositoryBreakpoint.ts:complexity",
+    "src/cursorSkillDeployment.ts:complexity",
     "src/utils/readRecordingResource.ts:complexity",
     "src/repositoryReader.ts:complexity",
     "skills/codebook/publish-wiki.mjs:high impact",
     "skills/codebook/render-wiki-diagrams.mjs:complexity",
-    "src/cursorSkillDeployment.ts:complexity",
     "src/utils/validateRepositoryBook.ts:complexity",
     "src/runtimeSupport/hostBrowser.ts:complexity",
-    "src/studyWorkspace/presentationState.ts:complexity",
     "src/studyWorkspace/presentationGuards.ts:complexity",
     "src/ui/repositoryHtml.ts:complexity",
     "src/replayDebugAdapter.ts:complexity",
