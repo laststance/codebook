@@ -8,9 +8,10 @@ import type * as vscode from 'vscode'
  * - `undefined` while the transport has not settled
  * - `{ accepted }` with the transport's answer once it settled
  * - `{ error }` with the rejection once the transport failed
+ * @throws Whatever `webview.postMessage` throws synchronously; only a promise that settles or rejects is reported through the reader.
  * @example
  * const readDelivery = observeWebviewDelivery(panel.webview, { type: 'codebook-focus' })
- * readDelivery() // => undefined, then { accepted: true } once the webview took the message
+ * readDelivery() // => undefined, then { accepted: true } once the webview took the message, { accepted: false } when it refused it, or { error } when the transport failed
  */
 export function observeWebviewDelivery(
   webview: Pick<vscode.Webview, 'postMessage'>,

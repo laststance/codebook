@@ -255,7 +255,7 @@ test(
 test(
   'Arrange Study Workspace from the command palette ends with index.ts in front and shows the focus-changed refusal the native take showed',
   {
-    todo: 'first divergence: after 7 matched events, the fake reported a selection on Captured-index.ts where the take has seq 76 groupsChanged (the Study group active, 3 ms before the Application tab opened again): the focus change that made the host refuse never reaches the workspace, so the pane shows no refusal (2 unmatched bursts, 10 unreached events); the final role-normalized state does equal the take',
+    todo: "first divergence: after 7 matched events, the fake reported a selection on Captured-index.ts where the take has seq 76 groupsChanged (the Study group active, 8 ms after the source took the keyboard and 12 ms before the Application tab opened again): the focus change that made the host refuse never reaches the workspace, so the pane shows no refusal (2 unmatched bursts, 10 unreached events); the final role-normalized state does equal the take. The fake cannot send it there: activateGroupOfTabAfterNextFocusedShow sends it at the reader's next command, which in this flow comes only after the panes were created again, so the Arrange confirms on v0.2.154.0 too. Since Cycle 0159 such an activation right after the source show is taken for the editor's echo (studyWorkspaceFirstPresentation.test.ts), so this take's refusal is no longer the expected outcome",
   },
   async () => {
     // Arrange

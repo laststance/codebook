@@ -150,8 +150,8 @@ export class PresentationReceipts {
   }
 
   /**
-   * Says whether the open of this presentation call already arranged the current mode's panes with a matching layout receipt, so that {@link StudyWorkspace.performPresentation} keeps the panes the open created instead of creating them a second time: creating them again gave an editor's activation of the Study pane's group the moment to make a chat's first `codebook_presentation` of a cold default Study refuse with "Native focus changed while presentation panes moved" (VS Code 1.145.2's order, Cycle 0158 Task 26).
-   * @returns `true` when the open left a Study layout receipt, the panes stand in the mode's destinations and the source is shown; `false` when any of them is missing, so the panes are created again.
+   * Says whether the current mode's panes stand arranged under a matching layout receipt, which {@link StudyWorkspace.performPresentation} asks right after the open of the same presentation call: the placement then keeps the panes the open arranged instead of creating them a second time, which gave an editor's activation of the Study pane's group the moment to make a chat's first `codebook_presentation` of a cold default Study refuse with "Native focus changed while presentation panes moved" (Cycle 0158 Task 26). It reads the arrangement only, not where the panes came from (the open may keep a run's Application).
+   * @returns `true` when a Study layout receipt matches, the panes stand in the mode's destinations and the source is shown; `false` when any of them is missing, so the panes are created again.
    * @example const keepsOpenedPanes = opening && this.openArrangedPresentation()
    */
   openArrangedPresentation(): boolean {

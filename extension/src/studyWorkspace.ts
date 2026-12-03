@@ -56,6 +56,7 @@ import {
   PAUSED_SOURCE_MOVE_ATTEMPTS,
   PRESENTATION_FOCUS_COMMAND_PROBE_MS,
   OWN_EFFECT_ANSWER_WAIT_MS,
+  OWN_EFFECT_NOISE_WINDOW_MS,
   APPLICATION_REGISTRATION_POLL_MS,
   APPLICATION_TAB_KEEP_PROBE_MS,
   PLACEMENT_REFUSED_RECOVERY,
@@ -3566,13 +3567,14 @@ export class StudyWorkspace {
           await this.open(signal, 'presentation', false, requester === 'agent')
         }
         assertCurrent()
+        // This call's own open arranged the panes of the mode the call asks for, read anew at each use.
+        const openedInThisMode = (): boolean =>
+          opening && input.mode === this.presentationMode
         // The open entered a live run or a recording and arranged its two panes: no Study pane exists whose render the transfer below waits for.
         if (
           this.liveComposition ||
           this.summaryComposition ||
-          (opening &&
-            input.mode === this.presentationMode &&
-            this.usesPreparedApplicationLayout())
+          (openedInThisMode() && this.usesPreparedApplicationLayout())
         ) {
           // A recording's source is shown by the recording's own load, which the open only began: the selection waits for it instead of refusing while it is opening. A test replay's summary composition has no recording to wait for.
           if (this.summaryComposition && this.recordingActive) {
@@ -3695,11 +3697,11 @@ export class StudyWorkspace {
           assertCurrent()
         }
         assertRetainedPlacement()
-        // The panes this call's own open just created stand in the mode's destinations under its receipt: the placement keeps them instead of creating them a second time, which gave an editor's activation of the Study pane's group the moment to refuse the chat's first presentation (Cycle 0158 Task 26).
-        const keepsOpenedPanes =
-          opening &&
-          input.mode === this.presentationMode &&
-          this.presentationReceipts.openArrangedPresentation()
+        // The panes this call's own open arranged stand in the mode's destinations under its receipt: the placement keeps them instead of creating them a second time, which gave an editor's activation of the Study pane's group the moment to refuse the chat's first presentation (Cycle 0158 Task 26).
+        const openedPanes =
+          openedInThisMode() && this.openArrangedPresentation()
+            ? { app: this.app, context: this.contextPanel }
+            : undefined
         endPlacing = this.beginPlacing()
         this.presentationConfirmed = false
         assertSourceFocus = await this.placePresentation(
@@ -3710,7 +3712,7 @@ export class StudyWorkspace {
           (captured) => {
             assertSourceFocus = captured
           },
-          keepsOpenedPanes,
+          openedPanes,
         )
         assertCurrent()
         if (!this.app?.active && !this.contextPanel?.active) assertSourceFocus()
@@ -3889,6 +3891,11 @@ export class StudyWorkspace {
       this.presentationPose = undefined
       this.presentationPoseRestored = undefined
     }
+  }
+
+  /** Forwards to {@link PresentationReceipts.openArrangedPresentation}, which {@link performPresentation} asks before {@link placePresentation} (Cycle 0159). */
+  private openArrangedPresentation(): boolean {
+    return this.presentationReceipts.openArrangedPresentation()
   }
 
   /** Forwards to {@link PresentationReceipts.confirmEnteredComposition}, where this member's body moved (Cycle 0094 task 13). */
@@ -4518,11 +4525,12 @@ export class StudyWorkspace {
     return this.presentationGuards.isApplicationInactiveReportNoise(armedActive)
   }
 
-  /** Protects passive awaits in {@link performPresentation} from adopting learner pane/group/focus changes. @param callSite - Short name of the caller and its guard (`method/variable`), printed in a refusal's report so a native take can tell which await refused. @param retainFocus - Compares the focused group, tab and text editor too. @param acceptWikiGroupReturn - Takes the editor's own selection of the Repository Wiki's group beside the identical text editor as no change ({@link isWikiGroupBesideTextEditor}); only the borrow receipt of {@link readMainEditorGrid} asks for it (finding 606). @example const assertRetained = this.retainPresentationPlacement('open/assertPlacement'); */
+  /** Protects passive awaits in {@link performPresentation} from adopting learner pane/group/focus changes. @param callSite - Short name of the caller and its guard (`method/variable`), printed in a refusal's report so a native take can tell which await refused. @param retainFocus - Compares the focused group, tab and text editor too. @param acceptWikiGroupReturn - Takes the editor's own selection of the Repository Wiki's group beside the identical text editor as no change ({@link isWikiGroupBesideTextEditor}); only the borrow receipt of {@link readMainEditorGrid} asks for it (finding 606). @param acceptsOwnPaneEcho - Asked when only focus comparisons failed: `true` takes the change for the editor's own activation of a Study pane's group right after a placement's source show ({@link placePresentation}), no change of the learner's. @example const assertRetained = this.retainPresentationPlacement('open/assertPlacement'); */
   private retainPresentationPlacement(
     callSite: string,
     retainFocus = true,
     acceptWikiGroupReturn = false,
+    acceptsOwnPaneEcho?: () => boolean,
   ): () => void {
     const armed = this.armPlacementReport(
       'retainPresentationPlacement',
@@ -4651,8 +4659,7 @@ export class StudyWorkspace {
         focusedWebview,
       })
       // Each comparison is kept apart, so a refusal's report names the ones that failed.
-      const failedChecks = failedPlacementChecks(
-        {
+      const checks = {
           groups: this.sameEditorGroups(groups, vscode.window.tabGroups.all),
           panePositions: this.sameStudyPanePositions(panes),
           focusGroup:
@@ -4671,9 +4678,15 @@ export class StudyWorkspace {
             this.isApplicationInactiveReportNoise(appActive),
           contextActive: contextActive === contextActivity(),
         },
-        retainFocus,
-      )
+        failedChecks = failedPlacementChecks(checks, retainFocus)
       if (!failedChecks.length) return
+      // Only the focus moved, to a Study pane's group the editor named active right after the placement's source show: the placement gives the source its keyboard back.
+      if (
+        acceptsOwnPaneEcho &&
+        !failedPlacementChecks(checks, false).length &&
+        acceptsOwnPaneEcho()
+      )
+        return
       yieldIfCurrent()
       throw this.refusePlacement(armed, failedChecks)
     }
@@ -4718,12 +4731,17 @@ export class StudyWorkspace {
     )
   }
 
-  /** Creates pinned final-column panes for {@link placePresentation}, adopts drained leases, then retires only their predecessors. @example await this.replacePresentationPanels(mode, signal, assertCurrent, viewports) */
+  /**
+   * Creates pinned final-column panes for {@link placePresentation}, adopts drained leases, then retires only their predecessors.
+   * @param beforeCreation - Runs before each pane is created: the placement gives the source back the keyboard an echo of its source show took, so the new pane does not open in a Study pane's group that holds the keyboard.
+   * @example await this.replacePresentationPanels(mode, signal, assertCurrent, viewports, giveSourceItsKeyboardBack)
+   */
   private async replacePresentationPanels(
     mode: PresentationMode,
     signal: AbortSignal,
     assertCurrent: () => void,
     viewports: readonly BrowserViewport[],
+    beforeCreation?: () => Promise<void>,
   ): Promise<void> {
     const previousApp = this.app,
       previousContext = this.contextPanel,
@@ -4824,6 +4842,8 @@ export class StudyWorkspace {
     }
     try {
       for (const role of roles) {
+        // A pane created while an echo of the source show holds a Study pane's group would open there with the keyboard and never register as pinned and inactive.
+        await beforeCreation?.()
         assertRetained()
         const tabs = vscode.window.tabGroups.all
           .flatMap((group) => group.tabs)
@@ -4969,8 +4989,8 @@ export class StudyWorkspace {
 
   /**
    * Relocates retained native panels/source and certifies the final descriptor after movement; no renderer ACK runs under this lock.
-   * @param keepsOpenedPanes - `true` when the panes were created by the open of the same presentation call and already stand in the mode's destinations ({@link PresentationReceipts.openArrangedPresentation}): they are kept, not created a second time, while the source still takes the keyboard and the layout is confirmed as for any placement.
-   * @example await this.placePresentation('living-book', signal, assertCurrent, viewports, retainSourceFocus, false)
+   * @param openedPanes - The Application and Study panes the open of the same presentation call arranged in the mode's destinations ({@link openArrangedPresentation}), `undefined` otherwise: while they still stand there, pinned and in front, they are kept instead of created a second time; the source still takes the keyboard and the layout is confirmed as for any placement.
+   * @example await this.placePresentation('living-book', signal, assertCurrent, viewports, retainSourceFocus, undefined)
    */
   private async placePresentation(
     mode: PresentationMode,
@@ -4978,7 +4998,12 @@ export class StudyWorkspace {
     assertEvidence: () => void,
     viewports: readonly BrowserViewport[],
     retainSourceFocus: (assertSourceFocus: () => void) => void,
-    keepsOpenedPanes: boolean,
+    openedPanes:
+      | {
+          app: vscode.WebviewPanel | undefined
+          context: vscode.WebviewPanel | undefined
+        }
+      | undefined,
   ): Promise<() => void> {
     const sourceUri = this.sourceUri,
       revision = this.revision
@@ -5171,6 +5196,20 @@ export class StudyWorkspace {
         preview: false,
         selection: requestedSourceSelection,
       })
+      const sourceShownAtMs = performance.now()
+      // Set once a guard below took an activation of a Study pane's group for the editor's echo of this show; the placement then gives the source its keyboard back.
+      let tookOwnPaneEcho = false
+      // VS Code 1.145.2 named the Study pane's group active again 8 ms after a placement's source took the keyboard, with no tab event between (Cycle 0094 task 12 take, seq 72 to 78), which refused a chat's first presentation (Cycle 0158 Task 26). Only such an activation soon after this show is the editor's; a later one stays the learner's.
+      const isOwnPaneEcho = (): boolean => {
+        const front = vscode.window.tabGroups.activeTabGroup.activeTab
+        const echoes =
+          performance.now() - sourceShownAtMs <= OWN_EFFECT_NOISE_WINDOW_MS &&
+          front !== undefined &&
+          this.isCodebookPaneInput(front.input, ...STUDY_PANE_KINDS) &&
+          this.isOwnPaneOrSourceTab(front)
+        if (echoes) tookOwnPaneEcho = true
+        return echoes
+      }
       assertPlacement()
       const matchesRequestedSelection = (
         current: readonly vscode.Selection[],
@@ -5215,6 +5254,8 @@ export class StudyWorkspace {
           JSON.stringify(activeEditor?.selections) === sourceSelectionSnapshot
         )
           return
+        // The editor's echo of the source show is no focus change of the learner's.
+        if (!sameFocus && isOwnPaneEcho()) return
         // Later learner focus or selection ends ownership; do not move again or restore stale reading state.
         this.yieldFocusToLearner()
         throw new Error(
@@ -5224,6 +5265,28 @@ export class StudyWorkspace {
         )
       }
       assertSourceFocus()
+      /** Gives the source back the keyboard an echo of the source show took ({@link isOwnPaneEcho}), as the placement gave it; runs before each pane the placement creates and after each await that follows. */
+      const giveSourceItsKeyboardBack = async (): Promise<void> => {
+        if (!tookOwnPaneEcho) return
+        tookOwnPaneEcho = false
+        const focused = vscode.window.activeTextEditor
+        // The source has the keyboard again of its own accord.
+        if (
+          focused?.document.uri.toString() === sourceUri.toString() &&
+          focused.viewColumn === descriptor.sourceColumn &&
+          this.editorGroupIdentities.get(
+            vscode.window.tabGroups.activeTabGroup,
+          ) === sourceGroupIdentity
+        )
+          return
+        await this.showTextDocumentNoted(document, {
+          viewColumn: descriptor.sourceColumn,
+          preserveFocus: false,
+          preview: false,
+        })
+        assertPlacement()
+        assertSourceFocus()
+      }
       // A later native failure may restore initiating focus only while this exact source anchor still owns it.
       retainSourceFocus(assertSourceFocus)
       const ownedContext = context
@@ -5254,7 +5317,40 @@ export class StudyWorkspace {
           signal,
         )
       }
-      // Panes the same call's open just created are fresh documents in their destinations already; only others are created again.
+      // A pane stands kept while it is the same pane, in its destination, visible, pinned and in front there.
+      const standsKept = (
+        panel: vscode.WebviewPanel | undefined,
+        current: vscode.WebviewPanel | undefined,
+        column: number,
+        kind: string,
+      ): boolean => {
+        const front = vscode.window.tabGroups.all.find(
+          (group) => group.viewColumn === column,
+        )?.activeTab
+        return Boolean(
+          panel &&
+          panel === current &&
+          panel.viewColumn === column &&
+          panel.visible &&
+          front &&
+          !front.isPreview &&
+          this.isCodebookPaneInput(front.input, kind),
+        )
+      }
+      // The panes the same call's open arranged are kept while they still stand there; others are created again.
+      const keepsOpenedPanes =
+        standsKept(
+          openedPanes?.app,
+          this.app,
+          descriptor.appColumn,
+          'codebook.scopedBrowser',
+        ) &&
+        standsKept(
+          openedPanes?.context,
+          this.contextPanel,
+          descriptor.contextColumn,
+          'codebook.studyContext',
+        )
       if (!keepsOpenedPanes)
         await this.replacePresentationPanels(
           mode,
@@ -5265,7 +5361,9 @@ export class StudyWorkspace {
             assertSourceFocus()
           },
           viewports,
+          giveSourceItsKeyboardBack,
         )
+      await giveSourceItsKeyboardBack()
       app = this.app
       context = this.contextPanel
       if (!app || !context)
@@ -5291,6 +5389,9 @@ export class StudyWorkspace {
       )
       const assertAfterMove = this.retainPresentationPlacement(
         'placePresentation/assertAfterMove',
+        true,
+        false,
+        isOwnPaneEcho,
       )
       const measuredLayout = await this.executeEditorCommand<unknown>(
         'vscode.getEditorLayout',
@@ -5298,6 +5399,7 @@ export class StudyWorkspace {
       assertPlacement()
       assertAfterMove()
       assertSourceFocus()
+      await giveSourceItsKeyboardBack()
       // Minimum-size native groups may opt out of proportional expansion; supply actual pixels when both axes are measured.
       await this.executeEditorCommand(
         'vscode.setEditorLayout',
@@ -5307,8 +5409,12 @@ export class StudyWorkspace {
       )
       assertPlacement()
       assertSourceFocus()
+      await giveSourceItsKeyboardBack()
       const assertSettling = this.retainPresentationPlacement(
         'placePresentation/assertSettling',
+        true,
+        false,
+        isOwnPaneEcho,
       )
       await waitUntil(
         async () => {
@@ -5326,8 +5432,12 @@ export class StudyWorkspace {
       )
       assertPlacement()
       assertSourceFocus()
+      await giveSourceItsKeyboardBack()
       const assertConfirmed = this.retainPresentationPlacement(
         'placePresentation/assertConfirmed',
+        true,
+        false,
+        isOwnPaneEcho,
       )
       // Relocation and resizing can replace the native view state; restore a visible anchor only after both settle.
       if (!app.active && !context.active) assertSourceFocus()

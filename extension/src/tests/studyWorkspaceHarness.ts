@@ -1452,6 +1452,10 @@ export async function workspaceHarness(
   let groupActivatedAfterLock: Tab | undefined
   /** The tab whose group the editor names as the active one right before it creates the next webview panel, once; see `activateGroupOfTabBeforeNextPanel`. */
   let groupActivatedBeforeNextPanel: Tab | undefined
+  /** The tab whose group the editor names as the active one after the next text document shown with the keyboard, once; see `activateGroupOfTabAfterNextFocusedShow`. */
+  let groupActivatedAfterFocusedShow: Tab | undefined
+  /** The tab whose group the editor names as the active one right before the next command reaches it: set by a show that took the keyboard while `groupActivatedAfterFocusedShow` was armed. */
+  let groupActivatedAtNextCommand: Tab | undefined
   let reactivatesPreviousGroupAtLayoutRead = false
   let layoutReadsUntilReactivation = 0
   let groupFocusedBeforeInsertion: (typeof groups)[number] | undefined
@@ -1942,7 +1946,7 @@ export async function workspaceHarness(
     activateGroupHoldingTab(tab)
   }
   /**
-   * Names the group that holds a tab as the active one, in one group change that lists it alone, as both editors send a group's activation (Cursor 3.23.12 `workbench.desktop.main.js` 17269:28244, `extensionHostProcess.js` 131:33740); called by {@link activateGroupOfTabOnce} after a lock and by the fake `createWebviewPanel` before a panel (`activateGroupOfTabBeforeNextPanel`).
+   * Names the group that holds a tab as the active one, in one group change that lists it alone, as both editors send a group's activation (Cursor 3.23.12 `workbench.desktop.main.js` 17269:28244, `extensionHostProcess.js` 131:33740); called by {@link activateGroupOfTabOnce} after a lock, by the fake `createWebviewPanel` before a panel (`activateGroupOfTabBeforeNextPanel`) and by the fake `executeCommand` after a show that took the keyboard (`activateGroupOfTabAfterNextFocusedShow`).
    * @param tab - A tab of the group to activate; nothing happens when it is `undefined` or no group holds it any more.
    * @example activateGroupHoldingTab(studyTab) // the Study's group is the active one, and one group change lists it alone
    */
@@ -4656,6 +4660,12 @@ export async function workspaceHarness(
           // Cursor's chat input takes the keyboard of an earlier Focus Agent now, before this command reaches the editor.
           if (commandsUntilAgentFocus > 0 && --commandsUntilAgentFocus === 0)
             focusChatInput()
+          // In the model of `activateGroupOfTabAfterNextFocusedShow`, the group's activation comes before this command reaches the editor.
+          if (groupActivatedAtNextCommand) {
+            const tabOfActivatedGroup = groupActivatedAtNextCommand
+            groupActivatedAtNextCommand = undefined
+            activateGroupHoldingTab(tabOfActivatedGroup)
+          }
           // Both native hosts reject a command they do not register, in these words.
           if (absentHostCommands.has(name))
             throw new Error(`command '${name}' not found`)
@@ -5715,6 +5725,11 @@ export async function workspaceHarness(
           nextSourceDisplay = undefined
           displayed?.(editor)
           lastSourceEditor = editor
+          // In the model of `activateGroupOfTabAfterNextFocusedShow`, the activation comes once this show has answered, before the next command reaches the editor.
+          if (!options?.preserveFocus && groupActivatedAfterFocusedShow) {
+            groupActivatedAtNextCommand = groupActivatedAfterFocusedShow
+            groupActivatedAfterFocusedShow = undefined
+          }
           // The editor answers with the text editor it then reports as the active one, one object for one editor (a Repository Wiki citation compares the two, row 674); the stale-column control keeps its separate wrapper.
           return reportedSourceColumn === undefined ? visible : editor
         },
@@ -7948,12 +7963,20 @@ export async function workspaceHarness(
       groupActivatedAfterLock = tab
     },
     /**
-     * Makes the fake editor name the group that shows a tab as the active one right before it creates the next webview panel, once: VS Code 1.145.2 named the Study's group active 8 ms after the source took the keyboard at the palette's Arrange and 3 ms before the Application's tab opened again (Cycle 0094 task 12 take, seq 76), and the presentation refused with "Native focus changed while presentation panes moved" (Cycle 0158 Task 26).
+     * Makes the fake editor name the group that shows a tab as the active one right before it creates the next webview panel, once: VS Code 1.145.2 named the Study's group active 8 ms after the source took the keyboard at the palette's Arrange and 12 ms before the Application's replacement tab opened (Cycle 0094 task 12 take, seq 72 to 78), and the presentation refused with "Native focus changed while presentation panes moved" (Cycle 0158 Task 26). The fake sends it synchronously, before the panel; {@link activateGroupOfTabAfterNextFocusedShow} models the activation as an answer to the show.
      * @param tab - A tab of the group that becomes the active one.
      * @example harness.activateGroupOfTabBeforeNextPanel(studyTab)
      */
     activateGroupOfTabBeforeNextPanel(tab: Tab): void {
       groupActivatedBeforeNextPanel = tab
+    },
+    /**
+     * Makes the fake editor name the group that shows a tab as the active one after the next text document the reader shows with the keyboard, once: after that show has answered and before the reader's next command reaches the editor. In the VS Code 1.145.2 take of the palette's Arrange (Cycle 0094 task 12, seq 72 to 78) the Study pane's group was named active 8 ms after the source took the keyboard and 12 ms before the Application's replacement tab opened, with no tab event between, so the activation may answer the show rather than the panes' creation ({@link activateGroupOfTabBeforeNextPanel} models the other order).
+     * @param tab - A tab of the group that becomes the active one.
+     * @example harness.activateGroupOfTabAfterNextFocusedShow(studyTab)
+     */
+    activateGroupOfTabAfterNextFocusedShow(tab: Tab): void {
+      groupActivatedAfterFocusedShow = tab
     },
     /**
      * Locks a group as the learner's View: Lock Editor Group does, without moving the keyboard: the editor reports the whole tab model once (see `setGroupLock`), and the extension API cannot read the lock.
