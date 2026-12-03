@@ -841,6 +841,7 @@ test('a corrective show that answers after its Restore gave up and the Study clo
     harness.activateGroupOfTabBeforeNextPanel(applicationTab)
     let focusedShows = 0
     let answerTheShow: (() => void) | undefined
+    let lateShowAnswered = false
     const show = harness.reader['showTextDocumentNoted'].bind(harness.reader)
     harness.reader['showTextDocumentNoted'] = (
       ...rest
@@ -853,7 +854,10 @@ test('a corrective show that answers after its Restore gave up and the Study clo
         }, 20)
         return new Promise((resolve, reject) => {
           answerTheShow = (): void => {
-            show(...rest).then(resolve, reject)
+            show(...rest).then((editor) => {
+              lateShowAnswered = true
+              resolve(editor)
+            }, reject)
           }
         })
       }
@@ -877,15 +881,14 @@ test('a corrective show that answers after its Restore gave up and the Study clo
 
     // Act
     answerTheShow?.()
+    await waitUntil(() => lateShowAnswered, 'the late show answered')
+
+    // Assert: the tab the late show opened is closed again.
+    assert.equal(focusedShows, 2)
     await waitUntil(
       () => tabLabelled(harness, 'Captured-overview.mts') === undefined,
-      'the late show settled',
-    ).catch(() => undefined)
-    await new Promise((resolve) => setTimeout(resolve, 50))
-
-    // Assert
-    assert.equal(focusedShows, 2)
-    assert.equal(tabLabelled(harness, 'Captured-overview.mts'), undefined)
+      'the captured source the late show opened closed',
+    )
   } finally {
     context.mock.restoreAll()
     await harness.close()
