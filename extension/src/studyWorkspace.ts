@@ -3695,6 +3695,11 @@ export class StudyWorkspace {
           assertCurrent()
         }
         assertRetainedPlacement()
+        // The panes this call's own open just created stand in the mode's destinations under its receipt: the placement keeps them instead of creating them a second time, which gave an editor's activation of the Study pane's group the moment to refuse the chat's first presentation (Cycle 0158 Task 26).
+        const keepsOpenedPanes =
+          opening &&
+          input.mode === this.presentationMode &&
+          this.presentationReceipts.openArrangedPresentation()
         endPlacing = this.beginPlacing()
         this.presentationConfirmed = false
         assertSourceFocus = await this.placePresentation(
@@ -3705,6 +3710,7 @@ export class StudyWorkspace {
           (captured) => {
             assertSourceFocus = captured
           },
+          keepsOpenedPanes,
         )
         assertCurrent()
         if (!this.app?.active && !this.contextPanel?.active) assertSourceFocus()
@@ -4961,13 +4967,18 @@ export class StudyWorkspace {
       : tab.label
   }
 
-  /** Relocates retained native panels/source and certifies the final descriptor after movement; no renderer ACK runs under this lock. @example await this.placePresentation('living-book', signal) */
+  /**
+   * Relocates retained native panels/source and certifies the final descriptor after movement; no renderer ACK runs under this lock.
+   * @param keepsOpenedPanes - `true` when the panes were created by the open of the same presentation call and already stand in the mode's destinations ({@link PresentationReceipts.openArrangedPresentation}): they are kept, not created a second time, while the source still takes the keyboard and the layout is confirmed as for any placement.
+   * @example await this.placePresentation('living-book', signal, assertCurrent, viewports, retainSourceFocus, false)
+   */
   private async placePresentation(
     mode: PresentationMode,
     signal: AbortSignal,
     assertEvidence: () => void,
     viewports: readonly BrowserViewport[],
     retainSourceFocus: (assertSourceFocus: () => void) => void,
+    keepsOpenedPanes: boolean,
   ): Promise<() => void> {
     const sourceUri = this.sourceUri,
       revision = this.revision
@@ -5243,16 +5254,18 @@ export class StudyWorkspace {
           signal,
         )
       }
-      await this.replacePresentationPanels(
-        mode,
-        signal,
-        () => {
-          assertPlacement()
-          assertPreviewOwnership()
-          assertSourceFocus()
-        },
-        viewports,
-      )
+      // Panes the same call's open just created are fresh documents in their destinations already; only others are created again.
+      if (!keepsOpenedPanes)
+        await this.replacePresentationPanels(
+          mode,
+          signal,
+          () => {
+            assertPlacement()
+            assertPreviewOwnership()
+            assertSourceFocus()
+          },
+          viewports,
+        )
       app = this.app
       context = this.contextPanel
       if (!app || !context)

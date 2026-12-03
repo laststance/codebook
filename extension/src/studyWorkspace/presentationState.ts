@@ -149,8 +149,27 @@ export class PresentationReceipts {
     )
   }
 
-  /** Projects mode control independently of content/playback revisions; MCP reads never open the reader. @example workspace.presentationState().presentationId */
-  presentationState(): PresentationState {
+  /**
+   * Says whether the open of this presentation call already arranged the current mode's panes with a matching layout receipt, so that {@link StudyWorkspace.performPresentation} keeps the panes the open created instead of creating them a second time: creating them again gave an editor's activation of the Study pane's group the moment to make a chat's first `codebook_presentation` of a cold default Study refuse with "Native focus changed while presentation panes moved" (VS Code 1.145.2's order, Cycle 0158 Task 26).
+   * @returns `true` when the open left a Study layout receipt, the panes stand in the mode's destinations and the source is shown; `false` when any of them is missing, so the panes are created again.
+   * @example const keepsOpenedPanes = opening && this.openArrangedPresentation()
+   */
+  openArrangedPresentation(): boolean {
+    const { matchingColumns, currentSourceReady, matchingLayoutReceipt } =
+      this.arrangementAgainstMode()
+    return matchingColumns && currentSourceReady && matchingLayoutReceipt
+  }
+
+  /**
+   * Reads how the panes stand against the current mode's arrangement, for {@link presentationState}'s `layoutConfirmed` and {@link openArrangedPresentation}, so both apply one rule.
+   * @returns Whether the panes stand in the mode's destinations, whether the source of the composition is shown, and whether the layout receipt is the Study's for these panes.
+   * @example const { matchingColumns } = this.arrangementAgainstMode()
+   */
+  private arrangementAgainstMode(): {
+    matchingColumns: boolean
+    currentSourceReady: boolean
+    matchingLayoutReceipt: boolean
+  } {
     const panes = this.host.studyPanePositions(),
       descriptor = STUDY_PRESENTATIONS[this.host.presentationMode]
     // A stable receipt may describe a learner collision; only the mode's distinct destinations qualify as confirmed.
@@ -168,6 +187,14 @@ export class PresentationReceipts {
       this.host.layoutReceipt?.mode === 'study' &&
       this.host.sameStudyPanePositions(this.host.layoutReceipt.panes),
     )
+    return { matchingColumns, currentSourceReady, matchingLayoutReceipt }
+  }
+
+  /** Projects mode control independently of content/playback revisions; MCP reads never open the reader. @example workspace.presentationState().presentationId */
+  presentationState(): PresentationState {
+    const panes = this.host.studyPanePositions()
+    const { matchingColumns, currentSourceReady, matchingLayoutReceipt } =
+      this.arrangementAgainstMode()
     const layoutConfirmed =
       this.host.presentationConfirmed &&
       currentSourceReady &&

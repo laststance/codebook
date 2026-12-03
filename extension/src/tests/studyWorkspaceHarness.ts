@@ -1450,6 +1450,8 @@ export async function workspaceHarness(
   let reactivatesPreviousGroupBeforeLock = false
   /** The tab whose group the editor names as the active one right after the next lock answered, once; see `activateGroupOfTabAfterNextLock`. */
   let groupActivatedAfterLock: Tab | undefined
+  /** The tab whose group the editor names as the active one right before it creates the next webview panel, once; see `activateGroupOfTabBeforeNextPanel`. */
+  let groupActivatedBeforeNextPanel: Tab | undefined
   let reactivatesPreviousGroupAtLayoutRead = false
   let layoutReadsUntilReactivation = 0
   let groupFocusedBeforeInsertion: (typeof groups)[number] | undefined
@@ -1937,6 +1939,14 @@ export async function workspaceHarness(
   function activateGroupOfTabOnce(): void {
     const tab = groupActivatedAfterLock
     groupActivatedAfterLock = undefined
+    activateGroupHoldingTab(tab)
+  }
+  /**
+   * Names the group that holds a tab as the active one, in one group change that lists it alone, as both editors send a group's activation (Cursor 3.23.12 `workbench.desktop.main.js` 17269:28244, `extensionHostProcess.js` 131:33740); called by {@link activateGroupOfTabOnce} after a lock and by the fake `createWebviewPanel` before a panel (`activateGroupOfTabBeforeNextPanel`).
+   * @param tab - A tab of the group to activate; nothing happens when it is `undefined` or no group holds it any more.
+   * @example activateGroupHoldingTab(studyTab) // the Study's group is the active one, and one group change lists it alone
+   */
+  function activateGroupHoldingTab(tab: Tab | undefined): void {
     if (!tab) return
     const group = groups.find((candidate) => candidate.tabs.includes(tab))
     if (!group) return
@@ -3281,6 +3291,12 @@ export async function workspaceHarness(
     if (failedPanelKind === kind) {
       failedPanelKind = undefined
       throw new Error('Injected native panel creation failure')
+    }
+    // In the model of `activateGroupOfTabBeforeNextPanel`, the editor names another group active once, right before the panel's tab opens.
+    if (groupActivatedBeforeNextPanel) {
+      const tabOfActivatedGroup = groupActivatedBeforeNextPanel
+      groupActivatedBeforeNextPanel = undefined
+      activateGroupHoldingTab(tabOfActivatedGroup)
     }
     // The tab of a webview panel is labelled with the panel's title, as both editors' tab models name it.
     let nativeTab: Tab = {
@@ -7930,6 +7946,14 @@ export async function workspaceHarness(
      */
     activateGroupOfTabAfterNextLock(tab: Tab): void {
       groupActivatedAfterLock = tab
+    },
+    /**
+     * Makes the fake editor name the group that shows a tab as the active one right before it creates the next webview panel, once: VS Code 1.145.2 named the Study's group active 8 ms after the source took the keyboard at the palette's Arrange and 3 ms before the Application's tab opened again (Cycle 0094 task 12 take, seq 76), and the presentation refused with "Native focus changed while presentation panes moved" (Cycle 0158 Task 26).
+     * @param tab - A tab of the group that becomes the active one.
+     * @example harness.activateGroupOfTabBeforeNextPanel(studyTab)
+     */
+    activateGroupOfTabBeforeNextPanel(tab: Tab): void {
+      groupActivatedBeforeNextPanel = tab
     },
     /**
      * Locks a group as the learner's View: Lock Editor Group does, without moving the keyboard: the editor reports the whole tab model once (see `setGroupLock`), and the extension API cannot read the lock.
