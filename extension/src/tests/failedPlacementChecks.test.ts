@@ -93,6 +93,22 @@ test('names nothing when only the focus changed and the guard takes the change f
   assert.deepEqual(failed, [])
 })
 
+// Value: protects=a change of the focus alone that the placement does not take for the editor's echo (the learner's click, long after the source show) still refuses, and the refusal names each failed focus comparison; fails_when=the guard takes every focus-only change for an echo whatever the placement answers, so the placement arranges over the learner's click, or the report names none of the comparisons; why_new=Cycle 0159 pass 2 of the test audit (the echo tests above only answer true, so a guard that never reads the answer passed them); seam=none; no_claim=how the placement tells an echo from a click (its window from the source show)
+test('names each failed focus comparison when only the focus changed and the guard does not take the change for the editor echo', () => {
+  // Arrange
+  const checks: PlacementChecks = {
+    ...ALL_SAME,
+    focusGroup: false,
+    contextActive: false,
+  }
+
+  // Act
+  const failed = failedPlacementChecks(checks, true, () => false)
+
+  // Assert
+  assert.deepEqual(failed, ['focus group', 'context active'])
+})
+
 // Value: protects=a moved pane or a changed group still refuses although the focus also moved to a pane's group soon after the source show; fails_when=the echo also hides a change of the groups or the panes, so the placement arranges over the learner's move; why_new=Cycle 0159 review round (route B); seam=none; no_claim=the guard's own decision
 test('still names the groups and the focus when the groups changed beside a focus the guard would take for an echo', () => {
   // Arrange

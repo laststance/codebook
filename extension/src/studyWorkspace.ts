@@ -5446,6 +5446,8 @@ export class StudyWorkspace {
       assertPlacement()
       assertConfirmed()
       if (!app.active && !context.active) assertSourceFocus()
+      // An echo during the reading restore or this read leaves the keyboard in a pane: the source gets it back before the layout is confirmed.
+      await giveSourceItsKeyboardBack()
       if (
         !isProportionalEditorLayout(descriptor.layout, layout) ||
         !grid.preservesOtherParts(STUDY_EDITOR_GROUP_COUNT)

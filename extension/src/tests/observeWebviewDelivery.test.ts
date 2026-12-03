@@ -63,3 +63,20 @@ test('a failed transport reads as its own error', async () => {
   // Assert
   assert.deepEqual(readDelivery(), { error: transportFailure })
 })
+
+// Value: protects=a webview that throws while the message is posted handing its throw to the caller at once, as the documented contract says, so the caller does not wait for a delivery that never started; fails_when=the throw is swallowed or turned into a delivery the reader reports later, so the caller waits until its deadline and names no cause; no_claim=a fake webview stands in for VS Code's message transport; why_new=Cycle 0159 review round (the synchronous throw of the helper's documented contract); seam=none
+test('a webview that throws while a message is posted hands the throw to the caller', () => {
+  // Arrange
+  const webview = {
+    postMessage: (): Promise<boolean> => {
+      throw new Error('Webview is disposed')
+    },
+  }
+
+  // Act
+  const observing = () =>
+    observeWebviewDelivery(webview, { type: 'codebook-focus' })
+
+  // Assert
+  assert.throws(observing, { message: 'Webview is disposed' })
+})
