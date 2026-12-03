@@ -11,6 +11,7 @@ import {
 import type * as ExtensionModule from '../extension'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
+import { defer } from './utils/defer'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -29,8 +30,8 @@ const REMOVAL_ACTION = 'Remove Claude Code setup'
  * Loads the real activation boundary as one editor window whose Claude Code steps are recorders, so a test reads what the window asked of them and what the learner was told, without touching a user profile.
  * The Copilot Chat setup runs as in the editor with the server, the studies and the readers replaced; the Claude Code extension's folder is `/claude-code` when it is installed.
  * @param context - The test, which deactivates the window and removes its temporary folder afterwards.
- * @param options - `appName` the editor's name (VS Code when left out); `uriScheme` its URI scheme (`devin` makes a Devin Desktop window); `isClaudeCodeInstalled` whether the Claude Code extension is installed; `nodeSetting` the value of `codebook.nodeExecutable`; `openedFolders` the paths of the folders the window has open; `setUpFailure` what the Claude Code setup throws; `projectServerNotice` the notice the Claude Code setup resolves with.
- * @returns The window's commands and folders, what its Claude Code steps were asked, what the learner was shown (also in order), and `answerRemovalWith`, which sets the button the removal's modal question answers (none at first).
+ * @param options - `appName` the editor's name (VS Code when left out); `uriScheme` its URI scheme (`devin` makes a Devin Desktop window); `isClaudeCodeInstalled` whether the Claude Code extension is installed; `nodeSetting` the value of `codebook.nodeExecutable`; `openedFolders` the paths of the folders the window has open; `setUpFailure` what the Claude Code setup throws; `projectServerNotice` the notice the Claude Code setup resolves with; `serverStartHold` holds the Copilot Chat part of Set Up AI Chat at its server start (`reached` is called when it got there, it goes on once `released` settles).
+ * @returns The window's commands and folders, what its Claude Code steps were asked, the order those steps ran in (`claudeSteps`), what the learner was shown (also in order), and `answerRemovalWith`, which sets the button the removal's modal question answers (none at first).
  * @example const window = await claudeWindow(context, { isClaudeCodeInstalled: true })
  */
 async function claudeWindow(
@@ -43,6 +44,7 @@ async function claudeWindow(
     openedFolders?: string[]
     setUpFailure?: Error
     projectServerNotice?: string
+    serverStartHold?: { reached: () => void; released: Promise<void> }
   } = {},
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-claude-window-'))
@@ -57,6 +59,8 @@ async function claudeWindow(
   const setUpCalls: ClaudeCall[] = [],
     refreshCalls: ClaudeCall[] = [],
     removeCalls: ClaudeCall[] = []
+  // The Claude Code steps in the order they ran, one word each.
+  const claudeSteps: Array<'set up' | 'remove'> = []
   // The folders each setup was given, apart from the calls so their records stay as they were.
   const setUpWorkspaceFolders: Array<readonly string[] | undefined> = []
   // What the learner was shown, in the order it was shown.
@@ -181,18 +185,22 @@ async function claudeWindow(
         }),
       },
       './server': {
-        startServer: async (service: Service) => ({
-          listening: true,
-          resourcesReleased: true,
-          descriptor: {
-            url: `http://127.0.0.1/${service.instanceId}/mcp`,
-            token: 'test-token',
-            instanceId: service.instanceId,
-            workspace: directory,
-            apiVersion: '1.6',
-          },
-          close: async (): Promise<void> => {},
-        }),
+        startServer: async (service: Service) => {
+          options.serverStartHold?.reached()
+          await options.serverStartHold?.released
+          return {
+            listening: true,
+            resourcesReleased: true,
+            descriptor: {
+              url: `http://127.0.0.1/${service.instanceId}/mcp`,
+              token: 'test-token',
+              instanceId: service.instanceId,
+              workspace: directory,
+              apiVersion: '1.6',
+            },
+            close: async (): Promise<void> => {},
+          }
+        },
       },
       './studyWorkspace': {
         StudyWorkspace: class {
@@ -217,6 +225,7 @@ async function claudeWindow(
         claudeRemovalMessage,
         setUpClaudeCode: async (input: ClaudeCodeSetupInput) => {
           await recordCall(setUpCalls, input)
+          claudeSteps.push('set up')
           setUpWorkspaceFolders.push(input.workspaceFolders)
           if (options.setUpFailure) throw options.setUpFailure
           return { projectServerNotice: options.projectServerNotice }
@@ -227,6 +236,7 @@ async function claudeWindow(
         },
         removeClaudeCodeSetup: async (input: ClaudeCodeSetupInput) => {
           await recordCall(removeCalls, input)
+          claudeSteps.push('remove')
           return { entry: 'removed', skill: 'removed' }
         },
       },
@@ -254,6 +264,7 @@ async function claudeWindow(
     setUpWorkspaceFolders,
     refreshCalls,
     removeCalls,
+    claudeSteps,
     informations,
     warnings,
     shown,
@@ -445,4 +456,52 @@ test('Remove Managed Claude Code Setup asks first, removes nothing when the ques
   assert.equal(cursorOutcome, 'This command is available in VS Code only.')
   assert.deepEqual(cursorWindow.questions, [])
   assert.deepEqual(cursorWindow.removeCalls, [])
+})
+
+// Value: protects=a learner whose last command was Remove Managed Claude Code Setup ending with Codebook's skill and MCP server not installed: when the removal is confirmed while the Copilot Chat part of Set Up AI Chat still runs, the removal waits for that setup's Claude Code step and then removes, so the last Claude Code step is the removal and its message is the last one shown; fails_when=the removal runs at once (the earlier setup then installs the skill and the entry again after the removal reported them gone), or waits for the setup before the learner confirmed; why_new=the removal test above runs it with no setup in flight, and claudeCodeSetup.test.ts queues steps that already started, so none held the Copilot Chat part open; seam=none; no_claim=the steps' own work (stand-ins here) and two windows (the storage lock tests)
+test('Remove Managed Claude Code Setup confirmed during Set Up AI Chat removes after the setup, so the removal is the last Claude Code step', async (context) => {
+  // Arrange
+  const reachedServerStart = defer<void>()
+  const releasedServerStart = defer<void>()
+  const window = await claudeWindow(context, {
+    isClaudeCodeInstalled: true,
+    serverStartHold: {
+      reached: reachedServerStart.resolve,
+      released: releasedServerStart.promise,
+    },
+  })
+  window.answerRemovalWith(REMOVAL_ACTION)
+  // Act
+  const setup = window.commands.get('codebook.setupAiChat')!()
+  await reachedServerStart.promise
+  const removal = window.commands.get('codebook.removeManagedClaudeSetup')!()
+  await window.settle()
+  const whileCopilotPartHeld = {
+    questions: window.questions.length,
+    claudeSteps: [...window.claudeSteps],
+    shown: [...window.shown],
+  }
+  releasedServerStart.resolve()
+  await Promise.all([setup, removal])
+  // Assert
+  assert.deepEqual(window.claudeSteps, ['set up', 'remove'])
+  assert.equal(window.shown.length, 3)
+  assert.match(
+    window.shown[0] ?? '',
+    /^information: Codebook AI chat is ready for this workspace\./,
+  )
+  assert.match(
+    window.shown[1] ?? '',
+    /^information: Codebook skill and MCP server saved for the Claude Code extension\./,
+  )
+  assert.match(
+    window.shown[2] ?? '',
+    /^information: Codebook removed its skill and its MCP server from the Claude Code extension\./,
+  )
+  // The question was asked and answered while the Copilot Chat part was held, and the removal had not run.
+  assert.deepEqual(whileCopilotPartHeld, {
+    questions: 1,
+    claudeSteps: [],
+    shown: [],
+  })
 })

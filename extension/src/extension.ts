@@ -2810,7 +2810,9 @@ export function activate(
       )
     }
   }
-  /** Removes the skill and the MCP entry Codebook placed for the Claude Code extension, after the learner confirmed; Claude Code's files are shared by every session of the user, so the confirmation names that. @example await removeClaudeSetup() */
+  /** The latest Set Up AI Chat run of this VS Code window, its Copilot Chat part and its Claude Code step; {@link removeClaudeSetup} waits for it after the learner confirmed, so an earlier setup never installs again what the removal took away. */
+  let latestAiChatSetupRun: Promise<void> = Promise.resolve()
+  /** Removes the skill and the MCP entry Codebook placed for the Claude Code extension, after the learner confirmed; Claude Code's files are shared by every session of the user, so the confirmation names that. A Set Up AI Chat run of this window that is still going ends first (whatever its outcome), so the removal is the last step. @example await removeClaudeSetup() */
   const removeClaudeSetup = async (): Promise<void> => {
     if (isCursorHost || isDevinHost)
       throw new Error('This command is available in VS Code only.')
@@ -2821,16 +2823,22 @@ export function activate(
       confirmAction,
     )
     if (choice !== confirmAction) return
+    // An earlier setup queues its Claude Code step only after its Copilot Chat part; its step would then install again what this removal took away.
+    await Promise.allSettled([latestAiChatSetupRun])
     void showNotice(
       'information',
       claudeRemovalMessage(await removeClaudeCodeSetup(claudeSetupInput())),
     )
   }
-  /** Coalesces overlapping Cursor setup commands so removal can await the whole deployment and saved state. @example await setupAiChat() */
+  /** Coalesces overlapping Cursor setup commands so removal can await the whole deployment and saved state; a VS Code window keeps its latest run in {@link latestAiChatSetupRun} for the Claude Code removal. @example await setupAiChat() */
   const setupAiChat = (): Promise<void> => {
     if (isDevinHost) return setupDevinChat()
-    if (!isCursorHost)
-      return performSetupAiChat().then(() => setUpClaudeIfInstalled())
+    if (!isCursorHost) {
+      latestAiChatSetupRun = performSetupAiChat().then(() =>
+        setUpClaudeIfInstalled(),
+      )
+      return latestAiChatSetupRun
+    }
     assertCursorSetupAvailable()
     if (cursorSetup) return cursorSetup
     const attempt = performSetupAiChat()
