@@ -31,7 +31,7 @@ const REMOVAL_ACTION = 'Remove Claude Code setup'
  * The Copilot Chat setup runs as in the editor with the server, the studies and the readers replaced; the Claude Code extension's folder is `/claude-code` when it is installed.
  * @param context - The test, which deactivates the window and removes its temporary folder afterwards.
  * @param options - `appName` the editor's name (VS Code when left out); `uriScheme` its URI scheme (`devin` makes a Devin Desktop window); `isClaudeCodeInstalled` whether the Claude Code extension is installed; `nodeSetting` the value of `codebook.nodeExecutable`; `openedFolders` the paths of the folders the window has open; `setUpFailure` what the Claude Code setup throws; `projectServerNotice` the notice the Claude Code setup resolves with; `serverStartHold` holds the Copilot Chat part of Set Up AI Chat at its server start (`reached` is called when it got there, it goes on once `released` settles).
- * @returns The window's commands and folders, what its Claude Code steps were asked, the order those steps ran in (`claudeSteps`), what the learner was shown (also in order), and `answerRemovalWith`, which sets the button the removal's modal question answers (none at first).
+ * @returns The window's commands and folders, what its Claude Code steps were asked, the order those steps ran in (`claudeSteps`), what the learner was shown (also in order), `answerRemovalWith`, which sets the button the removal's modal question answers (none at first), and `withdrawMcpProviderRegistration`, after which every Set Up AI Chat run that starts ends at once with a failure.
  * @example const window = await claudeWindow(context, { isClaudeCodeInstalled: true })
  */
 async function claudeWindow(
@@ -73,6 +73,10 @@ async function claudeWindow(
       actions: string[]
     }> = []
   let removalAnswer: string | undefined
+  // The editor's MCP provider registration, which a Set Up AI Chat run reads when it starts.
+  const languageModels: {
+    registerMcpServerDefinitionProvider?: () => { dispose(): void }
+  } = { registerMcpServerDefinitionProvider: () => ({ dispose(): void {} }) }
   let instance = 0
   class Emitter {
     event = (): void => {}
@@ -168,9 +172,7 @@ async function claudeWindow(
     EventEmitter: Emitter,
     McpHttpServerDefinition: HttpDefinition,
     Uri: { parse: (value: string) => value },
-    lm: {
-      registerMcpServerDefinitionProvider: () => ({ dispose(): void {} }),
-    },
+    lm: languageModels,
   }
   const loaded = await loadModule<typeof ExtensionModule>(
     resolve(__dirname, '../extension.js'),
@@ -274,6 +276,10 @@ async function claudeWindow(
     /** Sets the button the removal's modal question answers; `undefined` is a dismissed question. */
     answerRemovalWith(answer: string | undefined): void {
       removalAnswer = answer
+    },
+    /** Takes the MCP provider registration away after the window loaded, so a Set Up AI Chat run that starts later fails before its server start. */
+    withdrawMcpProviderRegistration(): void {
+      delete languageModels.registerMcpServerDefinitionProvider
     },
   }
 }
@@ -504,4 +510,41 @@ test('Remove Managed Claude Code Setup confirmed during Set Up AI Chat removes a
     claudeSteps: [],
     shown: [],
   })
+})
+
+// Value: protects=a learner whose last command was Remove Managed Claude Code Setup still ending with Codebook's skill and MCP server not installed when a second Set Up AI Chat run of the window ended early while the first run still runs: the removal waits for every setup run of the window, so the first run's Claude Code step comes before the removal; fails_when=the removal waits for the latest setup run only (the second run's early failure lets it remove at once, and the first run then installs the skill and the entry again after the removal reported them gone); why_new=the test above holds one run, so its latest run was its only run; seam=none; no_claim=the steps' own work (stand-ins here) and two windows (the storage lock tests)
+test('Remove Managed Claude Code Setup confirmed while an earlier Set Up AI Chat still runs and a later one already failed removes after the earlier one', async (context) => {
+  // Arrange
+  const reachedServerStart = defer<void>()
+  const releasedServerStart = defer<void>()
+  const window = await claudeWindow(context, {
+    isClaudeCodeInstalled: true,
+    serverStartHold: {
+      reached: reachedServerStart.resolve,
+      released: releasedServerStart.promise,
+    },
+  })
+  window.answerRemovalWith(REMOVAL_ACTION)
+  // Act
+  const firstSetup = window.commands.get('codebook.setupAiChat')!()
+  await reachedServerStart.promise
+  window.withdrawMcpProviderRegistration()
+  const secondSetupOutcome = await window.commands.get(
+    'codebook.setupAiChat',
+  )!().then(
+    () => 'finished',
+    (error: Error) => error.message,
+  )
+  const removal = window.commands.get('codebook.removeManagedClaudeSetup')!()
+  await window.settle()
+  const whileFirstSetupHeld = [...window.claudeSteps]
+  releasedServerStart.resolve()
+  await Promise.all([firstSetup, removal])
+  // Assert
+  assert.equal(
+    secondSetupOutcome,
+    'This VS Code version cannot register the Codebook MCP provider. Update VS Code.',
+  )
+  assert.deepEqual(whileFirstSetupHeld, [])
+  assert.deepEqual(window.claudeSteps, ['set up', 'remove'])
 })

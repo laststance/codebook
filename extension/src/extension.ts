@@ -2810,9 +2810,9 @@ export function activate(
       )
     }
   }
-  /** The latest Set Up AI Chat run of this VS Code window, its Copilot Chat part and its Claude Code step; {@link removeClaudeSetup} waits for it after the learner confirmed, so an earlier setup never installs again what the removal took away. */
-  let latestAiChatSetupRun: Promise<void> = Promise.resolve()
-  /** Removes the skill and the MCP entry Codebook placed for the Claude Code extension, after the learner confirmed; Claude Code's files are shared by every session of the user, so the confirmation names that. A Set Up AI Chat run of this window that is still going ends first (whatever its outcome), so the removal is the last step. @example await removeClaudeSetup() */
+  /** Settles once every Set Up AI Chat run of this VS Code window so far, its Copilot Chat part and its Claude Code step, has settled, whatever its outcome; never rejects. {@link setupAiChat} extends it with each new run, so a later run that ends early never hides an earlier one that still runs, and {@link removeClaudeSetup} waits for it after the learner confirmed, so no earlier setup installs again what the removal took away. */
+  let allAiChatSetupRunsSettled: Promise<void> = Promise.resolve()
+  /** Removes the skill and the MCP entry Codebook placed for the Claude Code extension, after the learner confirmed; Claude Code's files are shared by every session of the user, so the confirmation names that. Every Set Up AI Chat run of this window that is still going ends first (whatever its outcome), so the removal is the last step. @example await removeClaudeSetup() */
   const removeClaudeSetup = async (): Promise<void> => {
     if (isCursorHost || isDevinHost)
       throw new Error('This command is available in VS Code only.')
@@ -2824,20 +2824,22 @@ export function activate(
     )
     if (choice !== confirmAction) return
     // An earlier setup queues its Claude Code step only after its Copilot Chat part; its step would then install again what this removal took away.
-    await Promise.allSettled([latestAiChatSetupRun])
+    await allAiChatSetupRunsSettled
     void showNotice(
       'information',
       claudeRemovalMessage(await removeClaudeCodeSetup(claudeSetupInput())),
     )
   }
-  /** Coalesces overlapping Cursor setup commands so removal can await the whole deployment and saved state; a VS Code window keeps its latest run in {@link latestAiChatSetupRun} for the Claude Code removal. @example await setupAiChat() */
+  /** Coalesces overlapping Cursor setup commands so removal can await the whole deployment and saved state; a VS Code window adds each run to {@link allAiChatSetupRunsSettled} for the Claude Code removal and returns the run itself to the caller. @example await setupAiChat() */
   const setupAiChat = (): Promise<void> => {
     if (isDevinHost) return setupDevinChat()
     if (!isCursorHost) {
-      latestAiChatSetupRun = performSetupAiChat().then(() =>
-        setUpClaudeIfInstalled(),
-      )
-      return latestAiChatSetupRun
+      const run = performSetupAiChat().then(() => setUpClaudeIfInstalled())
+      allAiChatSetupRunsSettled = Promise.allSettled([
+        allAiChatSetupRunsSettled,
+        run,
+      ]).then(() => undefined)
+      return run
     }
     assertCursorSetupAvailable()
     if (cursorSetup) return cursorSetup
