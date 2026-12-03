@@ -435,7 +435,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.154'
+export const EXTENSION_VERSION = '0.2.155'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -3322,6 +3322,9 @@ export const OWN_EFFECT_NOISE_WINDOW_MS = 1_500
 
 /** How long a placement guard counts a native effect Codebook itself issued (an editor command, a shown document, a reveal with the focus) as not answered yet, in ms: an editor report that comes before the editor answered such an effect may still be that effect's, however late a busy editor sends it, and {@link OWN_EFFECT_NOISE_WINDOW_MS} runs from the answer (Issue 398 Task 21: a handoff reported 1,600 ms after its command was refused while the window ran from the issue). Past this bound an effect with no answer counts no more, so one the editor never answers (a command it never settles, or a reveal with the focus of a pane that never reports itself active; a pane closed meanwhile answers its reveal at once) leaves no allowance open for the learner's later click. The bound is the wait of a presentation for the editor's own reports ({@link PRESENTATION_READY_TIMEOUT_MS}). */
 export const OWN_EFFECT_ANSWER_WAIT_MS = PRESENTATION_READY_TIMEOUT_MS
+
+/** How soon after a placement's source took the keyboard (its group's activation, or the show's answer when no change reported one) the editor must name a group of the Study's own panes active for the placement to take that first activation for the editor's echo of the show and not the learner's click, in ms, measured to when the activation arrived ({@link SourceShowEcho}; Cycle 0159, Cycle 0158 Task 26): VS Code 1.145.2 named the Study pane's group active again 8 ms after the source took the keyboard (Cycle 0094 task 12 take, seq 72 to 76). A learner who clicks into a pane this soon after a show they did not start is unlikely; a click 300 ms in stays the learner's. The rest is margin for a busy extension host. */
+export const SOURCE_SHOW_ECHO_WINDOW_MS = 250
 
 /** How long a new Application group's preparation waits for the editor's own report that it activated the group, in ms; Cursor sends it after the command that made the group answered (N55-F4, row 650). It ends at the report, or here when the editor sends none. The bound is empirical, not derived: N56 on candidates `5b39b767` and `02acefaa` opened the Study workspace 13 times in Cursor 3.27.12 and the report always arrived within it, with no refusal; a report that arrives later is read by the guards as a change the learner made and refuses the open with a report naming the late activation. */
 export const LATE_GROUP_ACTIVATION_WAIT_MS = 150

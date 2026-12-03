@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.155.0] - 2026-12-04 (development candidate)
+
+Cycle 0159 ([Issue #400](https://github.com/laststance/codebook/issues/400)), a bug-fix cycle. **An agent's first `codebook_presentation` after a reload with a saved replay open no longer refuses now and then with `Native focus changed while presentation panes moved; the learner focus was preserved.` when you did nothing.**
+
+### Fixed
+
+- **The editor named the Study pane's or the Application's group active right after Codebook gave the captured source the keyboard, and Codebook took that for your focus change.** Codebook now keeps the panes that the presentation's own Open arranged instead of creating them a second time, takes one such activation that reaches it within 250 ms of giving the captured source the keyboard for the editor's own, in every arrangement of the Study workspace, and gives the captured source the keyboard back. A click of yours into the Study pane or the Application later than that or while the captured source is still being shown, a second such activation, a file of yours brought in front and a caret you move while the captured source gets the keyboard back are still refused.
+
 ## [0.2.154.0] - 2026-12-03 (development candidate)
 
 Cycle 0158 ([Issue #398](https://github.com/laststance/codebook/issues/398)), a bug-fix cycle. **The Study opens in a window whose only editor group is empty and locked, as after a reload with a saved replay open: Codebook: Open Study Workspace and an agent's first `codebook_presentation` no longer refuse every Open of that window until you open a file.**

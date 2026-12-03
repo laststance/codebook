@@ -5,6 +5,8 @@ import type * as vscode from 'vscode'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { webviewFocusReceiptSchema } from '../webviewFocusSchemas'
 
+import { observeWebviewDelivery } from './observeWebviewDelivery'
+
 /** Hands owned-pane focus to its current inner document once; presentation callers supply lifetime/native ownership guards. @example await focusWebview(panel, options) */
 export async function focusWebview(
   panel: Pick<vscode.WebviewPanel, 'visible' | 'reveal' | 'onDidDispose'> & {
@@ -54,18 +56,10 @@ export async function focusWebview(
     assertCurrent()
     if (Date.now() >= expiresAt)
       throw new Error('The presentation focus request expired before delivery.')
-    let delivery: { accepted: boolean } | { error: unknown } | undefined
     // Observe delivery within the same deadline; a rejected or stalled transport must not hold the presentation forever.
-    Promise.resolve(panel.webview.postMessage(message)).then(
-      (accepted) => {
-        delivery = { accepted }
-      },
-      (error) => {
-        delivery = { error }
-      },
-    )
+    const readDelivery = observeWebviewDelivery(panel.webview, message)
     const result = await wait(
-      () => delivery,
+      readDelivery,
       'presentation focus message delivery',
     )
     if ('error' in result) throw result.error
