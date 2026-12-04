@@ -1,10 +1,11 @@
-import { realpath } from 'node:fs/promises'
+import type { BigIntStats } from 'node:fs'
+import { lstat, realpath } from 'node:fs/promises'
 
 import { openWithoutFollowing } from './openWithoutFollowing'
 import { readUpToLimit } from './readUpToLimit'
 import { systemErrorCode } from './systemErrorCode'
 
-/** Why a path that exists gave no bytes: this user may not read it (`no-read-right`), it is no regular file (`not-regular`), it is larger than the limit (`too-large`), or it could not be taken in for another reason, one that vanished after its resolution included (`failed`). */
+/** Why a path that exists gave no bytes: this user may not read it (`no-read-right`), it is no regular file (`not-regular`), it is larger than the limit (`too-large`), or it could not be taken in for another reason, one that vanished after its resolution included, or one whose path led to another file once the bytes were read (`failed`). */
 export type LinkedFileRefusal =
   'no-read-right' | 'not-regular' | 'too-large' | 'failed'
 
@@ -18,6 +19,17 @@ type LinkedFileRead =
   | { status: 'absent' }
   | { status: 'refused'; refusal: LinkedFileRefusal }
   | { status: 'read'; target: string; fileId: string; bytes: Buffer }
+
+/** The `read` answer of {@link LinkedFileRead}, which {@link readResolvedFile} gives and {@link refusalIfRetargeted} checks. */
+type FileRead = Extract<LinkedFileRead, { status: 'read' }>
+
+/**
+ * Names a file by the device and the inode number of its status, the identity every answer of this module carries; called by {@link readResolvedFile} for the open file and by {@link refusalIfRetargeted} for the file the path leads to afterwards, so the two are compared in one spelling.
+ * @param status - A status read with `{ bigint: true }`, because an inode number can be larger than a `number` holds exactly.
+ * @returns `<device>:<inode>` as decimal digits.
+ * @example fileIdOf(await lstat('/data/dotfiles/claude.json', { bigint: true })) // => '16777230:9786241'
+ */
+const fileIdOf = (status: BigIntStats): string => `${status.dev}:${status.ino}`
 
 /**
  * Sorts a failed system call into the reason a caller words, so no caller reads error codes of its own.
@@ -58,7 +70,7 @@ async function readResolvedFile(
     return {
       status: 'read',
       target,
-      fileId: `${status.dev}:${status.ino}`,
+      fileId: fileIdOf(status),
       bytes,
     }
   } finally {
@@ -68,9 +80,33 @@ async function readResolvedFile(
 }
 
 /**
+ * Checks, once the bytes are read, that the path still leads to the file that was read; called by {@link readLinkedFileWithinLimit} before it hands the bytes out.
+ * Why it exists: a dotfiles update can repoint a link at the path, or replace the file it points to, between the first resolution and the end of the read, and the bytes of the file that was opened would then be taken for what the path declares now. The path is resolved again and the file it resolves to is looked at without following a link; both must be the real path and the identity of the file that was read.
+ * @param path - The path as the caller spells it.
+ * @param read - What {@link readResolvedFile} read.
+ * @returns `undefined` when the path still leads to the file that was read; `failed` when it leads to another real path, to another file at the same real path (replaced by a rename), or to nothing; the refusal of {@link refusalOfFailure} when the check itself is refused (a folder that may no longer be entered).
+ * @example await refusalIfRetargeted('/home/me/.mcp.json', { status: 'read', target: '/data/a.json', fileId: '16777230:9786241', bytes }) // => undefined, or 'failed' once the link points at '/data/b.json'
+ */
+async function refusalIfRetargeted(
+  path: string,
+  read: FileRead,
+): Promise<LinkedFileRefusal | undefined> {
+  try {
+    const target = await realpath(path)
+    if (target !== read.target) return 'failed'
+    const status = await lstat(target, { bigint: true })
+    return fileIdOf(status) === read.fileId ? undefined : 'failed'
+  } catch (error) {
+    // Nothing stands at the path any more (`ENOENT` too, because the file was there while it was read), or it cannot be looked at: no answer.
+    return refusalOfFailure(error)
+  }
+}
+
+/**
  * Reads a file of another program through a link at its path, within a size limit, and tells what stands there as a value, never as a throw.
  * Why it exists: Claude Code's configuration file, a `.mcp.json` in the home folder and the managed files of an organization are kept by dotfiles tools as links, and Codebook only reads them (it writes nothing there), so the path is resolved (`realpath`) and the resolved path is opened once without following a link ({@link openWithoutFollowing}), which refuses a link swapped in after the resolution. Status and bytes come from that one open file ({@link readUpToLimit}), so the limit and the returned identity belong to the file that was read.
  * Called by `readClaudeJsonFile` in `claudeMcpEntry.ts`. Only a path that does not resolve because nothing is there (`ENOENT`) is `absent`; a file that vanishes between the resolution and the open is `refused` (`failed`), so a caller never reads a file that was there as one that is not.
+ * The path is resolved again after the read ({@link refusalIfRetargeted}): a path that leads to another file by then (a link repointed, a file replaced, a file gone) is `refused` (`failed`), so the bytes of the old file are never handed out as what the path declares now.
  * @param path - The path as the caller spells it; a link at it is followed for the read.
  * @param limitBytes - The largest size accepted.
  * @returns See {@link LinkedFileRead}.
@@ -89,10 +125,15 @@ export async function readLinkedFileWithinLimit(
       ? { status: 'absent' }
       : { status: 'refused', refusal: refusalOfFailure(error) }
   }
+  let read: LinkedFileRead
   try {
-    return await readResolvedFile(target, limitBytes)
+    read = await readResolvedFile(target, limitBytes)
   } catch (error) {
     // The path resolved, so a failure now (a vanished file included) is no answer and never reads as absent.
     return { status: 'refused', refusal: refusalOfFailure(error) }
   }
+  // A refusal needs no second look: it hands out no bytes.
+  if (read.status !== 'read') return read
+  const refusal = await refusalIfRetargeted(path, read)
+  return refusal === undefined ? read : { status: 'refused', refusal }
 }
