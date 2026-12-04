@@ -16,6 +16,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { promisify } from 'node:util'
 
 import {
   CLAUDE_LAUNCHER_GONE_SENTENCE,
@@ -382,6 +383,38 @@ test(
     const result = await runLauncher(paths.storageRoot, {})
     // Assert
     assert.deepEqual(result, { code: 1, stdout: '', stderr: GONE_LINE })
+  },
+)
+
+// Value: protects=a Claude Code start when the pointer's place holds a pipe or a file far larger than a pointer (another program of the learner wrote into the private storage): the launcher says the fixed sentence and exits 1 at once; fails_when=the launcher reads the pointer by its path, so it waits on a pipe without a writer until the test's bound ends it, or it reads and follows a pointer of any size; no_claim=a pointer that is a link, which the placing replaces (tests above)
+test(
+  'the Claude Code launcher says Codebook is no longer installed when its pointer is a pipe or far larger than a pointer',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const withPipe = await fixture(context)
+    await placeClaudeLauncher(withPipe.storageRoot, withPipe.bridgePath)
+    const pipePointer = join(withPipe.storageRoot, 'claude-mcp', 'current.json')
+    await rm(pipePointer)
+    await promisify(execFile)('mkfifo', [pipePointer])
+    const withLargePointer = await fixture(context)
+    await placeClaudeLauncher(
+      withLargePointer.storageRoot,
+      withLargePointer.bridgePath,
+    )
+    await writeFile(
+      join(withLargePointer.storageRoot, 'claude-mcp', 'current.json'),
+      JSON.stringify({
+        bridge: withLargePointer.bridgePath,
+        padding: 'x'.repeat(16_384),
+      }),
+    )
+    // Act
+    const pipe = await runLauncher(withPipe.storageRoot, {})
+    const large = await runLauncher(withLargePointer.storageRoot, {})
+    // Assert
+    assert.deepEqual(pipe, { code: 1, stdout: '', stderr: GONE_LINE })
+    assert.deepEqual(large, { code: 1, stdout: '', stderr: GONE_LINE })
   },
 )
 

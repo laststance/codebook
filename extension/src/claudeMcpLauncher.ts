@@ -2,6 +2,7 @@ import { access, chmod, mkdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
+  CLAUDE_MCP_RECORD_LIMIT_BYTES,
   CLAUDE_MCP_SERVER_NAME,
   CLAUDE_SETUP_CHECK_ENV,
   PRIVATE_DIRECTORY_MODE,
@@ -14,7 +15,7 @@ export const CLAUDE_LAUNCHER_GONE_SENTENCE = `Codebook is no longer installed wh
 
 /**
  * The text of the launcher: plain CommonJS with no dependency, so any Node can run it and no Codebook update changes it.
- * It ends at once for the setup check of Codebook's own `claude mcp get` (any value of the variable, the empty one too), says {@link CLAUDE_LAUNCHER_GONE_SENTENCE} and exits 1 when `current.json` is unreadable or names a file that is gone or that cannot be loaded (also one that vanished or lost its read right after the pointer was read), and otherwise loads that bridge file, which reads the agent folder from the same `process.argv`. An error of the bridge's own code is not caught: a broken bundle never reads as "not installed".
+ * It ends at once for the setup check of Codebook's own `claude mcp get` (any value of the variable, the empty one too), says {@link CLAUDE_LAUNCHER_GONE_SENTENCE} and exits 1 when `current.json` is unreadable (also no regular file, or larger than {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}) or names a file that is gone or that cannot be loaded (also one that vanished or lost its read right after the pointer was read), and otherwise loads that bridge file, which reads the agent folder from the same `process.argv`. An error of the bridge's own code is not caught: a broken bundle never reads as "not installed".
  */
 const LAUNCHER_TEXT = `'use strict'
 // Starts the Claude Code bridge of the Codebook installation that loaded last. Codebook writes this file; do not edit it.
@@ -34,11 +35,27 @@ const sayGone = () => {
   process.stderr.write(${JSON.stringify(`${CLAUDE_LAUNCHER_GONE_SENTENCE}\n`)})
   process.exitCode = 1
 }
+// One open of a regular file, read with a bound: a pipe or a huge file in the pointer's place must not hold a Claude Code start.
+const readPointer = (file) => {
+  const descriptor = fs.openSync(
+    file,
+    fs.constants.O_RDONLY |
+      (fs.constants.O_NONBLOCK || 0) |
+      (fs.constants.O_NOFOLLOW || 0),
+  )
+  try {
+    const status = fs.fstatSync(descriptor)
+    if (!status.isFile() || status.size > ${CLAUDE_MCP_RECORD_LIMIT_BYTES})
+      return undefined
+    return fs.readFileSync(descriptor, 'utf8')
+  } finally {
+    fs.closeSync(descriptor)
+  }
+}
 let bridge
 try {
-  const named = JSON.parse(
-    fs.readFileSync(path.join(__dirname, 'current.json'), 'utf8'),
-  ).bridge
+  const pointer = readPointer(path.join(__dirname, 'current.json'))
+  const named = pointer === undefined ? undefined : JSON.parse(pointer).bridge
   if (typeof named === 'string' && fs.statSync(named).isFile()) bridge = named
 } catch {
   // An unreadable pointer or a bridge that is gone reads as one sentence below.
@@ -110,6 +127,8 @@ async function holdsPlainFileWithText(
         (status.mode & GROUP_OR_OTHERS_WRITE_BITS) !== 0)
     )
       return false
+    // A file of another size cannot hold the text, so it is not read: a huge file in this place costs no memory.
+    if (status.size !== Buffer.byteLength(text)) return false
     return (await file.readFile('utf8')) === text
   } catch {
     return false
