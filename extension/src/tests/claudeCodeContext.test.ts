@@ -25,13 +25,23 @@ async function activateIn(
   context: { after: (callback: () => Promise<void>) => void },
   isInstalledAtStart = false,
 ) {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-claude-context-')),
+  const createdFolder = await mkdtemp(
+    join(tmpdir(), 'codebook-claude-context-'),
   )
+  let boundary: typeof ExtensionModule | undefined
+  // Registered right after the folder exists: a failing load, a failing activation or a failing deactivation still ends in the folder's removal.
+  context.after(async () => {
+    try {
+      await boundary?.deactivate()
+    } finally {
+      await removeTestFolder(createdFolder)
+    }
+  })
+  const root = await realpath(createdFolder)
   const calls: ContextCalls = []
   const changeListeners: Array<() => void> = []
   let isClaudeCodeInstalled = isInstalledAtStart
-  const boundary = await loadModule<typeof ExtensionModule>(
+  boundary = await loadModule<typeof ExtensionModule>(
     resolve(__dirname, '../extension.js'),
     {
       vscode: {
@@ -77,10 +87,6 @@ async function activateIn(
     globalStorageUri: { fsPath: root },
     subscriptions: [],
     workspaceState: { get: () => undefined, update: async () => {} },
-  })
-  context.after(async () => {
-    await boundary.deactivate()
-    await removeTestFolder(root)
   })
   const settle = (): Promise<void> => new Promise((done) => setImmediate(done))
   await settle()

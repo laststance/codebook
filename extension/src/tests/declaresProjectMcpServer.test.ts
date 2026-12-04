@@ -166,9 +166,10 @@ test('finds no codebook server when .mcp.json is a folder', async (context) => {
 // Value: protects=the 1 MiB limit as a line that includes its last byte; fails_when=a .mcp.json of exactly the limit is refused, so a learner with a large but allowed file is never told
 test('finds the codebook server in a .mcp.json of exactly the size limit', async (context) => {
   // Arrange
+  // 1_048_576 bytes (1 MiB) as a literal: the boundary stays fixed even when the production constant changes.
   const project = await projectFolderWith(
     context,
-    DECLARATION.padEnd(CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES, ' '),
+    DECLARATION.padEnd(1_048_576, ' '),
   )
 
   // Act
@@ -181,9 +182,10 @@ test('finds the codebook server in a .mcp.json of exactly the size limit', async
 // Value: protects=the memory a check of a project's file can take; fails_when=a .mcp.json one byte over the limit is read and its declaration counts
 test('finds no codebook server in a .mcp.json one byte over the size limit', async (context) => {
   // Arrange
+  // 1_048_577 bytes as a literal: one byte over 1 MiB, whatever the production constant says.
   const project = await projectFolderWith(
     context,
-    DECLARATION.padEnd(CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES + 1, ' '),
+    DECLARATION.padEnd(1_048_577, ' '),
   )
 
   // Act

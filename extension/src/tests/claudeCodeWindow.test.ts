@@ -467,27 +467,44 @@ test('Remove Managed Claude Code Setup asks first, removes nothing when the ques
 // Value: protects=a learner whose last command was Remove Managed Claude Code Setup ending with Codebook's skill and MCP server not installed: when the removal is confirmed while the Copilot Chat part of Set Up AI Chat still runs, the removal waits for that setup's Claude Code step and then removes, so the last Claude Code step is the removal and its message is the last one shown; fails_when=the removal runs at once (the earlier setup then installs the skill and the entry again after the removal reported them gone), or waits for the setup before the learner confirmed; why_new=the removal test above runs it with no setup in flight, and claudeCodeSetup.test.ts queues steps that already started, so none held the Copilot Chat part open; seam=none; no_claim=the steps' own work (stand-ins here) and two windows (the storage lock tests)
 test('Remove Managed Claude Code Setup confirmed during Set Up AI Chat removes after the setup, so the removal is the last Claude Code step', async (context) => {
   // Arrange
-  const reachedServerStart = defer<void>()
+  let didReachServerStart = false
   const releasedServerStart = defer<void>()
   const window = await claudeWindow(context, {
     isClaudeCodeInstalled: true,
     serverStartHold: {
-      reached: reachedServerStart.resolve,
+      reached: () => {
+        didReachServerStart = true
+      },
       released: releasedServerStart.promise,
     },
   })
   window.answerRemovalWith(REMOVAL_ACTION)
   // Act
   const setup = window.commands.get('codebook.setupAiChat')!()
-  await reachedServerStart.promise
-  const removal = window.commands.get('codebook.removeManagedClaudeSetup')!()
-  await window.settle()
-  const whileCopilotPartHeld = {
-    questions: window.questions.length,
-    claudeSteps: [...window.claudeSteps],
-    shown: [...window.shown],
+  let removal: Promise<unknown> | undefined
+  let whileCopilotPartHeld:
+    { questions: number; claudeSteps: string[]; shown: string[] } | undefined
+  try {
+    await waitUntil(
+      () => didReachServerStart,
+      'Set Up AI Chat to reach its server start',
+    )
+    removal = window.commands.get('codebook.removeManagedClaudeSetup')!()
+    // The gate stays closed: a question that waited for the setup is never recorded and the wait times out; a removal that ran at once shows in the order of steps asserted below.
+    await waitUntil(
+      () => window.questions.length > 0,
+      'the removal to ask its question',
+    )
+    whileCopilotPartHeld = {
+      questions: window.questions.length,
+      claudeSteps: [...window.claudeSteps],
+      shown: [...window.shown],
+    }
+  } finally {
+    // A wait that failed must not leave the setup parked at the gate.
+    releasedServerStart.resolve()
+    await Promise.allSettled([setup, removal])
   }
-  releasedServerStart.resolve()
   await Promise.all([setup, removal])
   // Assert
   assert.deepEqual(window.claudeSteps, ['set up', 'remove'])
@@ -515,30 +532,55 @@ test('Remove Managed Claude Code Setup confirmed during Set Up AI Chat removes a
 // Value: protects=a learner whose last command was Remove Managed Claude Code Setup still ending with Codebook's skill and MCP server not installed when a second Set Up AI Chat run of the window ended early while the first run still runs: the removal waits for every setup run of the window, so the first run's Claude Code step comes before the removal; fails_when=the removal waits for the latest setup run only (the second run's early failure lets it remove at once, and the first run then installs the skill and the entry again after the removal reported them gone); why_new=the test above holds one run, so its latest run was its only run; seam=none; no_claim=the steps' own work (stand-ins here) and two windows (the storage lock tests)
 test('Remove Managed Claude Code Setup confirmed while an earlier Set Up AI Chat still runs and a later one already failed removes after the earlier one', async (context) => {
   // Arrange
-  const reachedServerStart = defer<void>()
+  let didReachServerStart = false
   const releasedServerStart = defer<void>()
   const window = await claudeWindow(context, {
     isClaudeCodeInstalled: true,
     serverStartHold: {
-      reached: reachedServerStart.resolve,
+      reached: () => {
+        didReachServerStart = true
+      },
       released: releasedServerStart.promise,
     },
   })
   window.answerRemovalWith(REMOVAL_ACTION)
   // Act
   const firstSetup = window.commands.get('codebook.setupAiChat')!()
-  await reachedServerStart.promise
-  window.withdrawMcpProviderRegistration()
-  const secondSetupOutcome = await window.commands.get(
-    'codebook.setupAiChat',
-  )!().then(
-    () => 'finished',
-    (error: Error) => error.message,
-  )
-  const removal = window.commands.get('codebook.removeManagedClaudeSetup')!()
-  await window.settle()
-  const whileFirstSetupHeld = [...window.claudeSteps]
-  releasedServerStart.resolve()
+  let secondSetupOutcome: string | undefined
+  let secondSetupEnded: Promise<void> | undefined
+  let removal: Promise<unknown> | undefined
+  let whileFirstSetupHeld: string[] | undefined
+  try {
+    await waitUntil(
+      () => didReachServerStart,
+      'the first Set Up AI Chat run to reach its server start',
+    )
+    window.withdrawMcpProviderRegistration()
+    secondSetupEnded = window.commands.get('codebook.setupAiChat')!().then(
+      () => {
+        secondSetupOutcome = 'finished'
+      },
+      (error: Error) => {
+        secondSetupOutcome = error.message
+      },
+    )
+    // A second run that passes the provider check waits at the same gate as the first, so its end is waited for with a budget.
+    await waitUntil(
+      () => secondSetupOutcome,
+      'the second Set Up AI Chat run to end at once',
+    )
+    removal = window.commands.get('codebook.removeManagedClaudeSetup')!()
+    // The gate stays closed: a question that waited for the setup is never recorded and the wait times out; a removal that ran at once shows in the order of steps asserted below.
+    await waitUntil(
+      () => window.questions.length > 0,
+      'the removal to ask its question',
+    )
+    whileFirstSetupHeld = [...window.claudeSteps]
+  } finally {
+    // A wait that failed must not leave either setup run parked at the gate.
+    releasedServerStart.resolve()
+    await Promise.allSettled([firstSetup, secondSetupEnded, removal])
+  }
   await Promise.all([firstSetup, removal])
   // Assert
   assert.equal(

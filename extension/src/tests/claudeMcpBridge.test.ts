@@ -4,10 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import {
-  CLAUDE_CONNECT_FAILED_SENTENCE,
-  runClaudeMcpBridge,
-} from '../claudeMcpBridge'
+import { runClaudeMcpBridge } from '../claudeMcpBridge'
 import { CLAUDE_SETUP_CHECK_ENV } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { startServer } from '../server'
@@ -145,7 +142,8 @@ test(
         child.stderr.on('data', (chunk: Buffer) => {
           stderr += chunk.toString('utf8')
         })
-        child.once('exit', (code) => done({ code, stderr }))
+        // Waits for close, not exit: the last chunk of stderr can arrive after exit.
+        child.once('close', (code) => done({ code, stderr }))
       })
     // Act
     const withValue = await runWithValue('1')
@@ -215,7 +213,10 @@ test('the Claude Code bridge answers a window whose instance does not answer wit
     intervalMs: 50,
   })
   // Assert
-  assert.equal(refusal, CLAUDE_CONNECT_FAILED_SENTENCE)
+  assert.equal(
+    refusal,
+    'Codebook Claude Code bridge could not connect. Run Codebook: Set Up AI Chat in this VS Code window, then start a new Claude Code session.',
+  )
   assert.ok(!String(refusal).includes('fake-test-value'))
 })
 

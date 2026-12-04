@@ -164,9 +164,11 @@ test(
     await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
     const launcherText = await readFile(launcherPath, 'utf8')
     const firstWrite = await stat(pointerPath)
+    const launcherFirstWrite = await stat(launcherPath)
     // Act
     await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
     const unchanged = await stat(pointerPath)
+    const launcherUnchanged = await stat(launcherPath)
     await placeClaudeLauncher(paths.storageRoot, '/next/claudeMcpBridge.js')
     const pointerAfterUpdate = await readFile(pointerPath, 'utf8')
     await writeFile(launcherPath, '// edited')
@@ -177,6 +179,8 @@ test(
     // Assert
     assert.equal(unchanged.ino, firstWrite.ino)
     assert.equal(unchanged.mtimeMs, firstWrite.mtimeMs)
+    assert.equal(launcherUnchanged.ino, launcherFirstWrite.ino)
+    assert.equal(launcherUnchanged.mtimeMs, launcherFirstWrite.mtimeMs)
     assert.equal(pointerAfterUpdate, '{"bridge":"/next/claudeMcpBridge.js"}')
     assert.equal(launcherAfterEdit, launcherText)
     assert.equal(hadLauncher, true)

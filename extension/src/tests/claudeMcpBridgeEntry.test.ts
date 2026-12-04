@@ -57,7 +57,7 @@ test('Claude Code bridge entry refuses with the unknown-window sentence and star
   )
   // Assert
   assert.deepEqual(refusalLines, [
-    claudeMcpBridge.CLAUDE_WINDOW_UNKNOWN_SENTENCE,
+    'Codebook cannot tell which VS Code window started this Claude Code session: the editor process that owns it was not found. Codebook supports Claude Code from the VS Code extension on macOS and Linux; a claudeProcessWrapper setting hides that process.',
   ])
   assert.deepEqual(bridgeStarts, [])
   assert.deepEqual(parentLookups, [4242])

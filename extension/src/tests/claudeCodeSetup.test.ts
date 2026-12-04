@@ -32,7 +32,6 @@ import {
   claudeEntryReceiptPath,
 } from '../claudeMcpEntry'
 import * as claudeMcpLauncher from '../claudeMcpLauncher'
-import { CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES } from '../constants'
 import * as skillDeployment from '../cursorSkillDeployment'
 
 import { USER_SCOPE, writeFakeClaude } from './utils/fakeClaudeProgram'
@@ -82,10 +81,16 @@ async function fixture(context: {
     resolveNode: async () => NODE,
     homeRoot,
   }
+  // Only a file the fake program never wrote is empty; any other read error (a permission, a folder at the path) goes on to the test.
+  const readOrWhenMissing = (path: string, whenMissing: string) =>
+    readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return whenMissing
+      throw error
+    })
   const servers = async (): Promise<Record<string, { args: string[] }>> =>
-    JSON.parse(await readFile(fake.state, 'utf8').catch(() => '{}'))
+    JSON.parse(await readOrWhenMissing(fake.state, '{}'))
   const calls = async (): Promise<Array<{ verb?: string }>> =>
-    (await readFile(fake.log, 'utf8').catch(() => ''))
+    (await readOrWhenMissing(fake.log, ''))
       .split('\n')
       .filter(Boolean)
       .map((line) => JSON.parse(line))
@@ -704,9 +709,13 @@ test(
     const paths = await fixture(context)
     await setUpClaudeCode(paths.input)
     const updatedExtension = await nextInstall(paths.directory)
+    let didLookAtLauncher = false
     let markLauncherSeen = (): void => {}
     const launcherSeen = new Promise<void>((done) => {
-      markLauncherSeen = done
+      markLauncherSeen = (): void => {
+        didLookAtLauncher = true
+        done()
+      }
     })
     let releaseRefresh = (): void => {}
     const refreshMayContinue = new Promise<void>((done) => {
@@ -734,9 +743,18 @@ test(
       ...paths.input,
       extensionPath: updatedExtension,
     })
-    await launcherSeen
-    await removeClaudeCodeSetup(paths.input)
-    releaseRefresh()
+    try {
+      // The refresh's own early failure is the one reported: the race rejects with it instead of waiting for a look that never comes.
+      await Promise.race([launcherSeen, refresh])
+      assert.ok(
+        didLookAtLauncher,
+        'the refresh ended before it looked at the launcher',
+      )
+      await removeClaudeCodeSetup(paths.input)
+    } finally {
+      // A refused removal must not leave the refresh parked.
+      releaseRefresh()
+    }
     const result = await refresh
     // Assert
     assert.equal(result, 'none')
@@ -999,9 +1017,13 @@ test(
   async (context) => {
     // Arrange
     const paths = await fixture(context)
+    let didPlaceSkill = false
     let markSkillPlaced = (): void => {}
     const skillPlaced = new Promise<void>((done) => {
-      markSkillPlaced = done
+      markSkillPlaced = (): void => {
+        didPlaceSkill = true
+        done()
+      }
     })
     let releaseSetup = (): void => {}
     const setupMayContinue = new Promise<void>((done) => {
@@ -1023,10 +1045,18 @@ test(
     const removingWindow = await loadWindow()
     // Act
     const setup = settingUpWindow.setUpClaudeCode(paths.input)
-    await skillPlaced
-    const lockStandsBetweenSkillAndEntry = await exists(paths.lockPath)
-    const removal = removingWindow.removeClaudeCodeSetup(paths.input)
-    releaseSetup()
+    let lockStandsBetweenSkillAndEntry = false
+    let removal: ReturnType<typeof removingWindow.removeClaudeCodeSetup>
+    try {
+      // The setup's own early failure is the one reported: the race rejects with it instead of waiting for a skill that is never placed.
+      await Promise.race([skillPlaced, setup])
+      assert.ok(didPlaceSkill, 'the setup ended before it placed the skill')
+      lockStandsBetweenSkillAndEntry = await exists(paths.lockPath)
+      removal = removingWindow.removeClaudeCodeSetup(paths.input)
+    } finally {
+      // A failure before this point must not leave the setup parked.
+      releaseSetup()
+    }
     const [setupResult, removalResult] = await Promise.all([setup, removal])
     // Assert
     assert.equal(lockStandsBetweenSkillAndEntry, true)
@@ -1140,12 +1170,12 @@ test(
       join(paths.directory, 'no-such-file'),
       join(unreadable, '.mcp.json'),
     )
-    // The text declares a codebook server and is one byte over the limit.
+    // The text declares a codebook server and is 1_048_577 bytes: one byte over 1 MiB, fixed here so a changed production limit cannot move it.
     const declaration = '{"mcpServers":{"codebook":{}}}'
     const oversized = await projectFolder(
       paths.directory,
       'oversized',
-      declaration.padEnd(CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES + 1, ' '),
+      declaration.padEnd(1_048_577, ' '),
     )
     const notJson = await projectFolder(
       paths.directory,
@@ -1165,5 +1195,31 @@ test(
     // Assert
     assert.deepEqual(result, { projectServerNotice: undefined })
     assert.deepEqual(Object.keys(await paths.servers()), ['codebook'])
+  },
+)
+
+// Value: protects=the 1 MiB limit of a project's .mcp.json as a line that includes its last byte: a valid file of exactly 1_048_576 bytes still gives the notice; fails_when=a file of exactly the limit is refused, so a learner with a large but allowed file is never told
+test(
+  'Claude Code setup tells the learner when a .mcp.json of exactly 1 MiB declares its own codebook server',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    // The text declares a codebook server and is exactly 1_048_576 bytes (1 MiB), fixed here so a changed production limit cannot move it.
+    const atLimit = await projectFolder(
+      paths.directory,
+      'at-limit',
+      '{"mcpServers":{"codebook":{}}}'.padEnd(1_048_576, ' '),
+    )
+    // Act
+    const result = await setUpClaudeCode({
+      ...paths.input,
+      workspaceFolders: [atLimit],
+    })
+    // Assert
+    assert.deepEqual(result, {
+      projectServerNotice:
+        "This project's .mcp.json declares an MCP server named codebook, and Claude Code uses it in this project instead of Codebook's. Rename or remove it in .mcp.json to let Claude Code use Codebook's server.",
+    })
   },
 )

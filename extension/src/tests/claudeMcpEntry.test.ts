@@ -237,10 +237,11 @@ test(
   async (context) => {
     // Arrange
     const paths = await fixture(context)
+    // Command and arguments equal the wanted entry: only the scope differs, so only the scope check can refuse it.
     const local = {
       scope: 'Local config (private to you in this project)',
-      command: '/bin/x',
-      args: [] as string[],
+      command: SPEC.command,
+      args: [...SPEC.args],
     }
     await writeFile(paths.state, JSON.stringify({ codebook: local }))
     // Act
