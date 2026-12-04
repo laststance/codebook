@@ -541,6 +541,8 @@ export const CLAUDE_MANAGED_FILE_MAX_BYTES = 1_048_576
 export const CLAUDE_USER_CONFIG_MAX_BYTES = 67_108_864
 /** The most links Codebook follows, one after the other, from a Claude Code configuration file that does not exist yet (a dotfiles link to a file that Claude Code has not created) to the path where Claude Code will create it; a longer chain, or a loop, ends at the last path reached. 40 is the number of links Linux follows in one path resolution. */
 export const CLAUDE_CONFIG_LINK_HOPS_MAX = 40
+/** How many more times the bounded read of a file of another program (`readLinkedFileWithinLimit`) repeats the whole read when only its re-check found that the path leads to another file by then. Claude Code replaces `.claude.json` by a rename at every write, so a benign write between the read and the re-check reads as a change, and a second read sees the new file; a file that still changes after this many repeats is refused as `changed`. */
+export const LINKED_FILE_REREAD_ATTEMPTS_MAX = 2
 /**
  * What the learner reads when a `managed-mcp.json` of an organization stands and declares no `codebook` server: with that file, Claude Code loads only the servers it defines (plus `managedMcpServers`), so no entry in the user scope, Codebook's included, ever loads.
  * Called by the Claude Code setup (`ensureClaudeMcpEntry`) instead of reporting an entry ready or adding one; the removal never shows it, because taking away an entry that never loads is harmless (Claude Code's "Exclusive control with managed-mcp.json", https://code.claude.com/docs/en/managed-mcp).

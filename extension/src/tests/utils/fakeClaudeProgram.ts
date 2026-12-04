@@ -61,10 +61,10 @@ export async function writeFakeClaudeConfig(
 }
 
 /**
- * Sets keys of the stand-in's state and leaves every other key as it is; used to switch a failure of {@link writeFakeClaude} on after a setup stood.
+ * Sets keys of the stand-in's state and leaves every other key as it is; used to switch a failure of {@link writeFakeClaude} on after a setup stood, or to add a server beside the entry Codebook wrote.
  * @param state - The path of the file ({@link writeFakeClaude}'s `state`).
  * @param keys - The top-level keys to set.
- * @example await mergeIntoFakeClaudeConfig(fake.state, { __failRemove: true })
+ * @example await mergeIntoFakeClaudeConfig(fake.state, { __failAdd: true })
  */
 export async function mergeIntoFakeClaudeConfig(
   state: string,
@@ -113,9 +113,9 @@ export function pointClaudeConfigAt(
 
 /**
  * Writes a stand-in for the `claude` program that keeps its MCP entries in Claude Code's own file: the older `.config.json` in the given folder when that file exists at the moment a command runs, else `.claude.json` there (the file Codebook reads when `CLAUDE_CONFIG_DIR` names that folder, see {@link pointClaudeConfigAt}; Claude Code uses `.config.json` in place of `.claude.json` the same way, so the stand-in and Codebook agree on the file), and prints what the real `claude mcp get/add/remove` printed (Claude Code 2.1.336): every failure on stderr with exit code 1.
- * `add --scope user` writes `mcpServers.<name>` as `{ type: 'stdio', command, args, env: {} }` and leaves every other key of the file as it was. `get` stays in the stand-in so a test can show that Codebook no longer runs it: it prints the entry as a block of labelled lines (the `Args:` line holds the arguments joined by one space, as the real command prints them, and `Environment:` is followed by one `    NAME=value` line per variable), local scope before user scope, and starts nothing.
+ * `add --scope user` writes `mcpServers.<name>` as `{ type: 'stdio', command, args, env: {} }` and leaves every other key of the file as it was. `get` and `remove` stay in the stand-in so a test can show that Codebook never runs them (a `remove` that ran would delete the entry and show in the log); `get`: it prints the entry as a block of labelled lines (the `Args:` line holds the arguments joined by one space, as the real command prints them, and `Environment:` is followed by one `    NAME=value` line per variable), local scope before user scope, and starts nothing.
  * Every call is logged with its verb, its working folder and whether it carried the setup-check variable, so a test can check what ran, where and how.
- * `add` and `remove` refuse a call without `--scope user`. A top-level key in the state file switches a failure on: `__failAdd` (exit 2, nothing written), `__addThenFail` (the entry is written, then exit 2), `__garbleConfigAfterAdd` (with `__addThenFail`: the file is left holding text that is no JSON, as a killed process can leave it), `__failRemove` (exit 2, nothing removed), `__rewriteByRename` (every write goes to a temporary file that is renamed over the state file, or over the file a link at its path leads to, so the file has a new inode after each command and a link stays a link).
+ * `add` and `remove` refuse a call without `--scope user`. A top-level key in the state file switches a failure on: `__failAdd` (exit 2, nothing written), `__addThenFail` (the entry is written, then exit 2), `__garbleConfigAfterAdd` (with `__addThenFail`: the file is left holding text that is no JSON, as a killed process can leave it), `__rewriteByRename` (every write goes to a temporary file that is renamed over the state file, or over the file a link at its path leads to, so the file has a new inode after each command and a link stays a link).
  * @param directory - A private temporary folder that holds its state (`.claude.json`, or `.config.json` once a test writes one) and its log.
  * @param program - Where the program file is written; `directory/claude` by default.
  * @returns The program path, the paths of its state (`.claude.json`; `olderState` is the `.config.json` that takes its place once it exists) and log files, and the folder that holds the state, which is the value of `CLAUDE_CONFIG_DIR` Codebook needs.
@@ -193,10 +193,6 @@ if (verb === 'get') {
   if (rest[1] !== '--scope' || rest[2] !== 'user') {
     process.stderr.write('fake claude: remove without --scope user\\n')
     process.exit(4)
-  }
-  if (config.__failRemove) {
-    process.stderr.write('boom while removing\\n')
-    process.exit(2)
   }
   if (!servers[rest[0]]) {
     process.stderr.write('No MCP server named "' + rest[0] + '" in user scope\\n')

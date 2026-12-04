@@ -1,13 +1,15 @@
 import type { BigIntStats } from 'node:fs'
 import { lstat, realpath } from 'node:fs/promises'
 
+import { LINKED_FILE_REREAD_ATTEMPTS_MAX } from '../constants'
+
 import { openWithoutFollowing } from './openWithoutFollowing'
 import { readUpToLimit } from './readUpToLimit'
 import { systemErrorCode } from './systemErrorCode'
 
-/** Why a path that exists gave no bytes: this user may not read it (`no-read-right`), it is no regular file (`not-regular`), it is larger than the limit (`too-large`), or it could not be taken in for another reason, one that vanished after its resolution included, or one whose path led to another file once the bytes were read (`failed`). */
+/** Why a path that exists gave no bytes: this user may not read it (`no-read-right`), it is no regular file (`not-regular`), it is larger than the limit (`too-large`), it kept leading to another file (a link repointed, a file replaced by a rename) every time the whole read was repeated (`changed`), or it could not be taken in for another reason, one that vanished after its resolution included (`failed`). */
 export type LinkedFileRefusal =
-  'no-read-right' | 'not-regular' | 'too-large' | 'failed'
+  'no-read-right' | 'not-regular' | 'too-large' | 'changed' | 'failed'
 
 /**
  * What {@link readLinkedFileWithinLimit} found.
@@ -80,12 +82,12 @@ async function readResolvedFile(
 }
 
 /**
- * Checks, once the bytes are read, that the path still leads to the file that was read; called by {@link readLinkedFileWithinLimit} before it hands the bytes out.
+ * Checks, once the bytes are read, that the path still leads to the file that was read; called by {@link readOnce} before it hands the bytes out.
  * Why it exists: a dotfiles update can repoint a link at the path, or replace the file it points to, between the first resolution and the end of the read, and the bytes of the file that was opened would then be taken for what the path declares now. The path is resolved again and the file it resolves to is looked at without following a link; both must be the real path and the identity of the file that was read.
  * @param path - The path as the caller spells it.
  * @param read - What {@link readResolvedFile} read.
- * @returns `undefined` when the path still leads to the file that was read; `failed` when it leads to another real path, to another file at the same real path (replaced by a rename), or to nothing; the refusal of {@link refusalOfFailure} when the check itself is refused (a folder that may no longer be entered).
- * @example await refusalIfRetargeted('/home/me/.mcp.json', { status: 'read', target: '/data/a.json', fileId: '16777230:9786241', bytes }) // => undefined, or 'failed' once the link points at '/data/b.json'
+ * @returns `undefined` when the path still leads to the file that was read; `changed` when it leads to another real path or to another file at the same real path (replaced by a rename), which {@link readLinkedFileWithinLimit} answers by reading again; `failed` when it leads to nothing; the refusal of {@link refusalOfFailure} when the check itself is refused (a folder that may no longer be entered).
+ * @example await refusalIfRetargeted('/home/me/.mcp.json', { status: 'read', target: '/data/a.json', fileId: '16777230:9786241', bytes }) // => undefined, or 'changed' once the link points at '/data/b.json'
  */
 async function refusalIfRetargeted(
   path: string,
@@ -93,9 +95,9 @@ async function refusalIfRetargeted(
 ): Promise<LinkedFileRefusal | undefined> {
   try {
     const target = await realpath(path)
-    if (target !== read.target) return 'failed'
+    if (target !== read.target) return 'changed'
     const status = await lstat(target, { bigint: true })
-    return fileIdOf(status) === read.fileId ? undefined : 'failed'
+    return fileIdOf(status) === read.fileId ? undefined : 'changed'
   } catch (error) {
     // Nothing stands at the path any more (`ENOENT` too, because the file was there while it was read), or it cannot be looked at: no answer.
     return refusalOfFailure(error)
@@ -103,16 +105,13 @@ async function refusalIfRetargeted(
 }
 
 /**
- * Reads a file of another program through a link at its path, within a size limit, and tells what stands there as a value, never as a throw.
- * Why it exists: Claude Code's configuration file, a `.mcp.json` in the home folder and the managed files of an organization are kept by dotfiles tools as links, and Codebook only reads them (it writes nothing there), so the path is resolved (`realpath`) and the resolved path is opened once without following a link ({@link openWithoutFollowing}), which refuses a link swapped in after the resolution. Status and bytes come from that one open file ({@link readUpToLimit}), so the limit and the returned identity belong to the file that was read.
- * Called by `readClaudeJsonFile` in `claudeMcpEntry.ts`. Only a path that does not resolve because nothing is there (`ENOENT`) is `absent`; a file that vanishes between the resolution and the open is `refused` (`failed`), so a caller never reads a file that was there as one that is not.
- * The path is resolved again after the read ({@link refusalIfRetargeted}): a path that leads to another file by then (a link repointed, a file replaced, a file gone) is `refused` (`failed`), so the bytes of the old file are never handed out as what the path declares now.
+ * Resolves a path, reads the file it leads to once, and checks that the path still leads to that file; called by {@link readLinkedFileWithinLimit} for each attempt of the whole read.
  * @param path - The path as the caller spells it; a link at it is followed for the read.
  * @param limitBytes - The largest size accepted.
- * @returns See {@link LinkedFileRead}.
- * @example await readLinkedFileWithinLimit('/home/me/.claude.json', 67_108_864) // => { status: 'read', target: '/data/dotfiles/claude.json', fileId: '16777230:9786241', bytes: <Buffer 7b 22 …> }
+ * @returns See {@link LinkedFileRead}; `refused` as `changed` when only the check after the read found that the path leads to another file by then.
+ * @example await readOnce('/home/me/.claude.json', 67_108_864) // => { status: 'read', target: '/data/dotfiles/claude.json', fileId: '16777230:9786241', bytes: <Buffer 7b 22 …> }
  */
-export async function readLinkedFileWithinLimit(
+async function readOnce(
   path: string,
   limitBytes: number,
 ): Promise<LinkedFileRead> {
@@ -136,4 +135,31 @@ export async function readLinkedFileWithinLimit(
   if (read.status !== 'read') return read
   const refusal = await refusalIfRetargeted(path, read)
   return refusal === undefined ? read : { status: 'refused', refusal }
+}
+
+/**
+ * Reads a file of another program through a link at its path, within a size limit, and tells what stands there as a value, never as a throw.
+ * Why it exists: Claude Code's configuration file, a `.mcp.json` in the home folder and the managed files of an organization are kept by dotfiles tools as links, and Codebook only reads them (it writes nothing there), so the path is resolved (`realpath`) and the resolved path is opened once without following a link ({@link openWithoutFollowing}), which refuses a link swapped in after the resolution. Status and bytes come from that one open file ({@link readUpToLimit}), so the limit and the returned identity belong to the file that was read.
+ * Called by `readClaudeJsonFile` in `claudeMcpEntry.ts`. Only a path that does not resolve because nothing is there (`ENOENT`) is `absent`; a file that vanishes between the resolution and the open is `refused` (`failed`), so a caller never reads a file that was there as one that is not.
+ * The path is resolved again after the read ({@link refusalIfRetargeted}): a path that leads to another file by then (a link repointed, a file replaced) never has the bytes of the old file handed out as what the path declares now. Claude Code replaces `.claude.json` by a rename at every write, so such a change is often benign: the whole read is repeated up to {@link LINKED_FILE_REREAD_ATTEMPTS_MAX} more times, and a file that still changes is `refused` (`changed`). A file that is gone by the check is `refused` (`failed`) at once, with no repeat.
+ * @param path - The path as the caller spells it; a link at it is followed for the read.
+ * @param limitBytes - The largest size accepted.
+ * @returns See {@link LinkedFileRead}.
+ * @example await readLinkedFileWithinLimit('/home/me/.claude.json', 67_108_864) // => { status: 'read', target: '/data/dotfiles/claude.json', fileId: '16777230:9786241', bytes: <Buffer 7b 22 …> }
+ */
+export async function readLinkedFileWithinLimit(
+  path: string,
+  limitBytes: number,
+): Promise<LinkedFileRead> {
+  let read = await readOnce(path, limitBytes)
+  // Only a change found by the check after the read is worth another read; every other answer is final.
+  for (
+    let rereads = 0;
+    rereads < LINKED_FILE_REREAD_ATTEMPTS_MAX &&
+    read.status === 'refused' &&
+    read.refusal === 'changed';
+    rereads += 1
+  )
+    read = await readOnce(path, limitBytes)
+  return read
 }

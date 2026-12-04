@@ -204,8 +204,8 @@ test('reads an unchanged file through the loaded reader the retarget cases use',
   )
 })
 
-// Value: protects=the home .mcp.json that a dotfiles update repoints after the reader resolved it: the reader opens the old target it resolved, so the read is refused as failed and Setup never reports the user-scope entry ready from bytes the path no longer leads to; fails_when=the bytes of the old target are handed out as what the path declares ("read a.json" instead of a refusal), so a file that now declares another codebook server passes as the first one; no_claim=a repoint after the second resolution (the caller's later comparison of the real path and identity covers it); seam=the reader's realpath, handed to loadModule, repoints the real link right after the real resolution because no order of file system calls places that change between two steps of the reader
-test('refuses the read when a dotfiles update repoints the link after the path was resolved', async (context) => {
+// Value: protects=the home .mcp.json that a dotfiles update repoints after the reader resolved it: the check after the read finds that the path leads to another file, the whole read is repeated, and the bytes handed out are those of the file the path leads to now, never the old target's; fails_when=the bytes of the old target are handed out as what the path declares ("read a.json"), or a repoint that one more read settles is refused; no_claim=a link that keeps moving (the next cases repeat the change at every read); seam=the reader's realpath, handed to loadModule, repoints the real link right after the real resolution because no order of file system calls places that change between two steps of the reader
+test('reads the file the link leads to now when a dotfiles update repoints the link after the path was resolved', async (context) => {
   // Arrange
   const folder = await realFolder(context)
   const link = join(folder, '.mcp.json')
@@ -226,26 +226,56 @@ test('refuses the read when a dotfiles update repoints the link after the path w
   const found = await read(link, LIMIT_BYTES)
 
   // Assert
-  assert.equal(summaryOf(found, folder), 'refused as failed')
+  assert.equal(summaryOf(found, folder), `read b.json with ${SECOND_TEXT}`)
 })
 
-// Value: protects=a file that a tool replaces in place (a new file renamed over the path) after the reader opened the old one: the real path is the same, the file is not, so the read is refused as failed; fails_when=the real path alone is compared (or nothing is), so the bytes of the file that was replaced are handed out as what the path declares now; no_claim=a file rewritten in place (same inode, new bytes), which no status of the file tells apart; seam=the reader's opener, handed to loadModule, renames the new file over the path right after the real open because no order of file system calls places that change between two steps of the reader
-test('refuses the read when a new file is renamed over the path after the old one was read', async (context) => {
+// Value: protects=Claude Code replacing its file by a rename (a new file renamed over the path) between the reader's read and its check: the real path is the same, the file is not, so the reader reads the path again and hands out the new file's bytes, and the learner is never told to fix or move a file that only changed; fails_when=the real path alone is compared (or nothing is), so the bytes of the file that was replaced are handed out as what the path declares now, or the single rename is refused as a failure to read; no_claim=a file rewritten in place (same inode, new bytes), which no status of the file tells apart; a file replaced at every read (the next case); seam=the reader's opener, handed to loadModule, renames the new file over the path right after the first real open because no order of file system calls places that change between two steps of the reader
+test('reads the new file when a new file is renamed over the path once after the old one was read', async (context) => {
   // Arrange
   const folder = await realFolder(context)
   const path = join(folder, '.mcp.json')
   const replacement = join(folder, '.mcp.json.new')
   await writeFile(path, FIRST_TEXT)
   await writeFile(replacement, SECOND_TEXT)
+  let hasRenamed = false
   const read = await loadReaderChangedDuringRead({
-    afterOpen: () => rename(replacement, path),
+    afterOpen: async () => {
+      // Only the first open is followed by the rename.
+      if (hasRenamed) return
+      hasRenamed = true
+      await rename(replacement, path)
+    },
   })
 
   // Act
   const found = await read(path, LIMIT_BYTES)
 
   // Assert
-  assert.equal(summaryOf(found, folder), 'refused as failed')
+  assert.equal(summaryOf(found, folder), `read .mcp.json with ${SECOND_TEXT}`)
+})
+
+// Value: protects=a file that is replaced by a rename after every read: the reader repeats the whole read exactly twice more (three reads in all, LINKED_FILE_REREAD_ATTEMPTS_MAX) and then refuses it as changed, a reason of its own that a caller words as "changed while Codebook read it, run the command again" and never as a file to fix or move; fails_when=the refusal is the plain failure (the learner is told to fix or move a file that is fine), the reader repeats without a bound, or it stops after the first read; no_claim=how Claude Code's own writes are timed (the stand-in writes at every open); seam=the reader's opener, handed to loadModule, renames a fresh file over the path after every real open because no order of file system calls places that change between two steps of the reader
+test('refuses the read as changed when a new file is renamed over the path after every read', async (context) => {
+  // Arrange
+  const folder = await realFolder(context)
+  const path = join(folder, '.mcp.json')
+  await writeFile(path, FIRST_TEXT)
+  let opens = 0
+  const read = await loadReaderChangedDuringRead({
+    afterOpen: async () => {
+      opens += 1
+      const replacement = join(folder, `.mcp.json.new-${opens}`)
+      await writeFile(replacement, SECOND_TEXT)
+      await rename(replacement, path)
+    },
+  })
+
+  // Act
+  const found = await read(path, LIMIT_BYTES)
+
+  // Assert
+  assert.equal(summaryOf(found, folder), 'refused as changed')
+  assert.equal(opens, 3)
 })
 
 // Value: protects=a file removed after the reader opened it: the path leads to nothing now, so the read is refused as failed and the removed file's bytes are not reported as a declaration that stands; fails_when=the bytes of a file that is gone are handed out; no_claim=a file that comes back at once (the removal stays); seam=the reader's opener, handed to loadModule, removes the real file right after the real open because no order of file system calls places that change between two steps of the reader

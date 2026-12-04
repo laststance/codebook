@@ -8,8 +8,6 @@ import {
   open,
   readFile,
   realpath,
-  rename,
-  rm,
   symlink,
   unlink,
   writeFile,
@@ -55,9 +53,12 @@ const NEXT_SPEC: ClaudeMcpEntrySpec = {
 }
 const REMOVE_COMMAND = 'Codebook: Remove Managed Claude Code Setup'
 const SET_UP_COMMAND = 'Codebook: Set Up AI Chat'
-/** What the learner reads when the removal meets a server that equals a record that names no file. */
+/** What the learner reads when the removal meets a server that equals a record that cannot show that Codebook added it (the record names no file, or is pending). */
 const UNPROVEN_REMOVAL_SENTENCE =
-  'Codebook keeps the Claude Code MCP server named codebook, its record and its launcher: the record was written by an earlier version and names no configuration file, so Codebook cannot tell whether it added this server or you did; to take the server away, run claude mcp remove codebook --scope user yourself.'
+  'Codebook keeps the Claude Code MCP server named codebook and its record: the record cannot show that Codebook added this server (an earlier release wrote it without a configuration file, or Codebook stopped before it confirmed its own add), so Codebook cannot tell whether an earlier release added the server or you did. To take it away, run claude mcp remove codebook --scope user yourself, then run Codebook: Remove Managed Claude Code Setup again.'
+/** What the learner reads when the setup meets a server that equals a record that cannot show that Codebook added it. */
+const UNPROVEN_SETUP_SENTENCE =
+  'Codebook keeps the Claude Code MCP server named codebook and its record: the record cannot show that Codebook added this server (an earlier release wrote it without a configuration file, or Codebook stopped before it confirmed its own add), so Codebook cannot tell whether an earlier release added the server or you did. To take it away, run claude mcp remove codebook --scope user yourself, then run Codebook: Set Up AI Chat again.'
 
 /**
  * Makes the stand-in program, a private storage, a home folder and a managed folder (not created: no organization file stands), and points `CLAUDE_CONFIG_DIR` at the folder of the stand-in's `.claude.json`; the folders are removed and the variable is restored when the test ends.
@@ -110,12 +111,7 @@ const setUp = (paths: Paths, spec: ClaudeMcpEntrySpec) =>
 
 /** Runs the removal's entry step with the fixture's folders. */
 const takeAway = (paths: Paths) =>
-  removeClaudeMcpEntry(
-    paths.program,
-    paths.storageRoot,
-    paths.homeRoot,
-    paths.managedFolder,
-  )
+  removeClaudeMcpEntry(paths.storageRoot, paths.homeRoot)
 
 /**
  * Turns the end of a step into text a test compares: the sentence of the refusal, or `finished` when none came.
@@ -457,14 +453,7 @@ test(
       mcpServers: { codebook: learners },
     })
     // Act
-    const message = await messageOf(
-      removeClaudeMcpEntry(
-        other.program,
-        paths.storageRoot,
-        paths.homeRoot,
-        paths.managedFolder,
-      ),
-    )
+    const message = await messageOf(takeAway(paths))
     // Assert
     assert.equal(message, UNPROVEN_REMOVAL_SENTENCE)
     assert.deepEqual(
@@ -503,9 +492,9 @@ test(
   },
 )
 
-// Value: protects=a setup for a new Node under a record that names no file: the entry equals the old record, but nothing shows that Codebook added it, so setup refuses with the sentence for a server that is not Codebook's and replaces nothing; fails_when=the old record authorizes the replacement, so a claude mcp remove deletes a server that the learner may have added; no_claim=a real Claude Code program (the stand-in keeps the entries in the active file)
+// Value: protects=a learner who set up with an earlier Codebook (a record with no file named) and now runs a setup for a new Node: the entry equals the old record, but nothing shows that Codebook added it, so setup keeps it, runs no claude mcp remove, and says that Codebook cannot tell whether an earlier release added it (never that Codebook did not add it); fails_when=the old record authorizes a replacement, or the sentence says Codebook did not add a server that an earlier release may have added; no_claim=a real Claude Code program (the stand-in keeps the entries in the active file)
 test(
-  'Claude Code setup keeps an entry that equals a record written before records named a file when it would replace it',
+  'Claude Code setup says it cannot tell whether an earlier release added the entry that equals a record written before records named a file, and keeps it',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -515,9 +504,14 @@ test(
     // Act
     const message = await messageOf(setUp(paths, NEXT_SPEC))
     // Assert
-    assert.equal(message, CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)
+    assert.equal(message, UNPROVEN_SETUP_SENTENCE)
+    assert.ok(!message.includes('did not add'))
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
     assert.deepEqual(await paths.verbs(), ['add'])
+    assert.deepEqual(
+      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
+      SPEC,
+    )
   },
 )
 
@@ -540,9 +534,9 @@ test(
   },
 )
 
-// Value: protects=a record that names no file next to an older .config.json that Claude Code now uses and that holds no codebook server: the entry may still stand in the .claude.json the old record can mean, so the removal keeps the record (and, through the caller, the launcher) and names that file as the one that must be in effect; fails_when=the removal reads the missing entry in the active file as removed, so the launcher is deleted while .claude.json still holds the server; no_claim=a real Claude Code program (the stand-in uses the active file)
+// Value: protects=a record that names no file next to an older .config.json that Claude Code now uses and that holds no codebook server: the record proves nothing about any file, so the removal drops it and touches no Claude Code file, and the entry that an earlier release added to .claude.json stays where it is; fails_when=the removal keeps a record that could never prove ownership (the command then never finishes), deletes the entry of the other file, or runs a claude command; no_claim=a real Claude Code program (the stand-in uses the active file); the launcher (the setup test covers it)
 test(
-  'Claude Code removal keeps a record written before records named a file when the active .config.json holds no entry',
+  'Claude Code removal drops a record written before records named a file when the active .config.json holds no entry, and leaves the .claude.json entry',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -551,17 +545,11 @@ test(
     await writeFile(paths.receiptPath, JSON.stringify(SPEC))
     await writeFakeClaudeConfig(paths.olderState, { mcpServers: {} })
     // Act
-    const message = await messageOf(takeAway(paths))
+    const removal = await takeAway(paths)
     // Assert
-    assert.equal(
-      message,
-      `Codebook added its Claude Code MCP server named codebook to ${paths.state}, but Claude Code uses ${paths.olderState} now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record and its launcher: make ${paths.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside) and run Codebook: Remove Managed Claude Code Setup again, or run claude mcp remove codebook --scope user yourself.`,
-    )
+    assert.equal(removal, 'not-installed')
+    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
-    assert.deepEqual(
-      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      SPEC,
-    )
     assert.deepEqual(await paths.verbs(), ['add'])
   },
 )
@@ -623,43 +611,6 @@ test(
   },
 )
 
-// Value: protects=a link that a dotfiles manager re-points after Codebook read the file and before the removal's claude mcp remove: the read answered for the old file and the command would change the new one, so the removal refuses, runs no remove, and keeps the entry and its record; fails_when=the removal runs claude mcp remove although the path leads to another file than the one read; no_claim=a real dotfiles manager or the real timing (the re-pointing is placed by a stand-in for the read, right after it returns); seam=the read of the configuration file
-test(
-  'Claude Code removal refuses when the .claude.json link is re-pointed after the read and before the remove',
-  POSIX_ONLY,
-  async (context) => {
-    // Arrange
-    const paths = await fixture(context)
-    const { first, second, relink } = await linkConfigIntoDotfiles(paths, '{}')
-    await setUp(paths, SPEC)
-    await copyFile(first, second)
-    const entry = await loadEntryChangedAfterRead(first, relink)
-    // Act
-    const message = await messageOf(
-      entry.removeClaudeMcpEntry(
-        paths.program,
-        paths.storageRoot,
-        paths.homeRoot,
-        paths.managedFolder,
-      ),
-    )
-    // Assert
-    assert.equal(
-      message,
-      changedSentence(join(paths.directory, '.claude.json'), REMOVE_COMMAND),
-    )
-    assert.deepEqual((await readFakeClaudeServers(second)).codebook?.args, [
-      '/ext/codebook-0.2.156/dist/claudeMcpBridge.js',
-      '/private/agent',
-    ])
-    assert.deepEqual(await paths.verbs(), ['add'])
-    assert.deepEqual(JSON.parse(await readFile(paths.receiptPath, 'utf8')), {
-      ...recordOf(paths, SPEC),
-      configTarget: first,
-    })
-  },
-)
-
 // Value: protects=the setup's first entry under the same re-pointing: the read found no entry in the first file, the link now leads to the second, so setup refuses, runs no claude mcp add and writes no record; fails_when=setup adds the entry to a file it did not read, or writes a record for it; no_claim=a real dotfiles manager or the real timing (the re-pointing is placed by a stand-in for the read, right after it returns); seam=the read of the configuration file
 test(
   'Claude Code setup refuses when the .claude.json link is re-pointed after the read and before the add',
@@ -690,44 +641,6 @@ test(
   },
 )
 
-// Value: protects=a configuration file replaced by another file at the same path after the read (a rename over it, the way a program rewrites its file): the read answered for the old file, so the removal refuses and runs no remove although the path and its resolved path did not change; fails_when=only the path is compared, so the removal runs against a file that was never read; no_claim=a real Claude Code program or the real timing (the replacement is placed by a stand-in for the read, right after it returns); seam=the read of the configuration file
-test(
-  'Claude Code removal refuses when a new file takes the place of the .claude.json after the read',
-  POSIX_ONLY,
-  async (context) => {
-    // Arrange
-    const paths = await fixture(context)
-    await setUp(paths, SPEC)
-    const entry = await loadEntryChangedAfterRead(
-      join(paths.realDirectory, '.claude.json'),
-      async () => {
-        const replacement = join(paths.directory, 'replacement.json')
-        await copyFile(paths.state, replacement)
-        await rename(replacement, paths.state)
-      },
-    )
-    // Act
-    const message = await messageOf(
-      entry.removeClaudeMcpEntry(
-        paths.program,
-        paths.storageRoot,
-        paths.homeRoot,
-        paths.managedFolder,
-      ),
-    )
-    // Assert
-    assert.equal(
-      message,
-      changedSentence(join(paths.directory, '.claude.json'), REMOVE_COMMAND),
-    )
-    assert.deepEqual(await paths.verbs(), ['add'])
-    assert.deepEqual(
-      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      recordOf(paths, SPEC),
-    )
-  },
-)
-
 // Value: protects=the older .config.json that exists when Claude Code picks it (existsSync) and is gone when Codebook opens it: the removal refuses, and never reads the .claude.json that Claude Code does not use, whose entry equals the record; fails_when=a missing file after the choice reads as no file, the .claude.json is judged instead, and a claude mcp remove runs against the older file; no_claim=a real vanishing file (the missing file is placed by a stand-in for the read of that file, which answers that nothing stands there); seam=the read of the configuration file
 test(
   'Claude Code removal refuses when the older .config.json is gone after it was chosen, and never falls back to the .claude.json',
@@ -751,12 +664,7 @@ test(
     )
     // Act
     const message = await messageOf(
-      entry.removeClaudeMcpEntry(
-        paths.program,
-        paths.storageRoot,
-        paths.homeRoot,
-        paths.managedFolder,
-      ),
+      entry.removeClaudeMcpEntry(paths.storageRoot, paths.homeRoot),
     )
     // Assert
     assert.equal(message, changedSentence(paths.olderState, REMOVE_COMMAND))
@@ -768,64 +676,21 @@ test(
   },
 )
 
-// Value: protects=a replacement of Codebook's entry when Claude Code rewrites its file through a temporary file and a rename (a new inode after every command): the check before the add must accept the file Codebook's own remove rewrote, or no Node change ever reaches the entry; fails_when=the identity of the file is compared again after Codebook's own remove, so every replacement refuses; no_claim=a real Claude Code program (the stand-in renames over the file the way the real program is described to); seam=the stand-in's __rewriteByRename switch
+// Value: protects=Claude Code rewriting its file through a temporary file and a rename (a new inode after every command): the read back after Codebook's add accepts the new version of the file, so a setup under such a program is added and the next one is current; fails_when=the identity of the file is compared again after the add, so every setup refuses after a command that worked; no_claim=a real Claude Code program (the stand-in renames over the file the way the real program is described to); seam=the stand-in's __rewriteByRename switch
 test(
-  'Claude Code setup replaces its entry when the program rewrites the .claude.json through a rename',
+  'Claude Code setup accepts its own add when the program rewrites the .claude.json through a rename',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
     await writeFakeClaudeConfig(paths.state, { __rewriteByRename: true })
-    await setUp(paths, SPEC)
     // Act
-    const change = await setUp(paths, NEXT_SPEC)
+    const first = await setUp(paths, SPEC)
+    const second = await setUp(paths, SPEC)
     // Assert
-    assert.equal(change, 'replaced')
-    assert.deepEqual((await paths.servers()).codebook?.args, NEXT_SPEC.args)
-    assert.deepEqual(await paths.verbs(), ['add', 'remove', 'add'])
-    assert.deepEqual(
-      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      recordOf(paths, NEXT_SPEC),
-    )
-  },
-)
-
-// Value: protects=a learner's edit of Codebook's own entry after Codebook read the file and before its claude mcp remove: the edit happens in place (the file keeps its path and its inode), so only a second read of the entry catches it; the removal refuses, runs no remove and keeps the edited server and the record; fails_when=the check before the command compares the path and the inode of the file only, so claude mcp remove deletes the server by name together with the learner's edit (alwaysLoad); no_claim=a real Claude Code program or the real timing (the edit is placed by a stand-in for the read, right after it returns); seam=the read of the configuration file
-test(
-  'Claude Code removal refuses when the learner edits the entry in place after the read and before the remove',
-  POSIX_ONLY,
-  async (context) => {
-    // Arrange
-    const paths = await fixture(context)
-    await setUp(paths, SPEC)
-    const edited = { ...stdioServer(SPEC.command, SPEC.args), alwaysLoad: true }
-    const inodeBefore = (await lstat(paths.state, { bigint: true })).ino
-    const entry = await loadEntryChangedAfterRead(
-      join(paths.realDirectory, '.claude.json'),
-      () =>
-        writeFakeClaudeConfig(paths.state, {
-          mcpServers: { codebook: edited },
-        }),
-    )
-    // Act
-    const message = await messageOf(
-      entry.removeClaudeMcpEntry(
-        paths.program,
-        paths.storageRoot,
-        paths.homeRoot,
-        paths.managedFolder,
-      ),
-    )
-    // Assert
-    assert.equal(
-      message,
-      changedSentence(join(paths.directory, '.claude.json'), REMOVE_COMMAND),
-    )
-    assert.equal((await lstat(paths.state, { bigint: true })).ino, inodeBefore)
-    assert.deepEqual(
-      (await readFakeClaudeServers(paths.state)).codebook,
-      edited,
-    )
+    assert.equal(first, 'added')
+    assert.equal(second, 'current')
+    assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
     assert.deepEqual(await paths.verbs(), ['add'])
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
@@ -834,77 +699,7 @@ test(
   },
 )
 
-// Value: protects=a learner's change of Codebook's own entry (another command, same arguments) after the read and before the remove that a replacing setup runs: the change happens in place, so setup refuses, runs no remove and no add, and keeps the changed server and the record; fails_when=the check before the command compares the path and the inode of the file only, so the remove deletes the learner's changed server and an add puts Codebook's in its place; no_claim=a real Claude Code program or the real timing (the change is placed by a stand-in for the read, right after it returns); seam=the read of the configuration file
-test(
-  'Claude Code setup refuses to replace an entry that the learner changed in place after the read',
-  POSIX_ONLY,
-  async (context) => {
-    // Arrange
-    const paths = await fixture(context)
-    await setUp(paths, SPEC)
-    const changed = stdioServer('/usr/local/bin/node', SPEC.args)
-    const entry = await loadEntryChangedAfterRead(
-      join(paths.realDirectory, '.claude.json'),
-      () =>
-        writeFakeClaudeConfig(paths.state, {
-          mcpServers: { codebook: changed },
-        }),
-    )
-    // Act
-    const message = await messageOf(
-      entry.ensureClaudeMcpEntry(
-        paths.program,
-        NEXT_SPEC,
-        paths.storageRoot,
-        paths.homeRoot,
-        paths.managedFolder,
-      ),
-    )
-    // Assert
-    assert.equal(
-      message,
-      changedSentence(join(paths.directory, '.claude.json'), SET_UP_COMMAND),
-    )
-    assert.deepEqual((await paths.servers()).codebook, changed)
-    assert.deepEqual(await paths.verbs(), ['add'])
-    assert.deepEqual(
-      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      recordOf(paths, SPEC),
-    )
-  },
-)
-
-// Value: protects=a .claude.json that vanishes between Codebook's own remove and its add of the new entry (the learner deleted it): the add would create a file the learner just removed, so setup refuses, runs no add and leaves the file gone; fails_when=the check after the remove accepts a file that is not there (the path and the resolved path equal the old ones), so the add recreates .claude.json; no_claim=a real Claude Code program or the real timing (the file is removed by a stand-in for the command, right after the remove ends); seam=the child process that runs claude mcp
-test(
-  'Claude Code setup does not add after its own remove when the .claude.json is gone',
-  POSIX_ONLY,
-  async (context) => {
-    // Arrange
-    const paths = await fixture(context)
-    await setUp(paths, SPEC)
-    const entry = await loadEntryAroundCommands({
-      after: async (verb) => {
-        if (verb === 'remove') await rm(paths.state)
-      },
-    })
-    // Act
-    const message = await messageOf(
-      entry.ensureClaudeMcpEntry(
-        paths.program,
-        NEXT_SPEC,
-        paths.storageRoot,
-        paths.homeRoot,
-        paths.managedFolder,
-      ),
-    )
-    // Assert
-    assert.equal(message, changedSentence(paths.state, SET_UP_COMMAND))
-    assert.deepEqual(await paths.verbs(), ['add', 'remove'])
-    await assert.rejects(readFile(paths.state), { code: 'ENOENT' })
-  },
-)
-
-// Value: protects=a record whose entry was added to the .claude.json while a .config.json has taken over since, with no codebook server in it: the entry may still stand in the recorded file, so the removal keeps the record (and, through the caller, the launcher), runs no remove, and names the recorded file as the one that must be in effect; fails_when=a missing entry in the active file reads as removed, the record goes and the caller deletes the launcher while .claude.json still holds the server; no_claim=a real Claude Code program (the stand-in uses the active file); the caller's launcher (the setup test covers it)
+// Value: protects=a record whose entry was added to the .claude.json while a .config.json has taken over since, with no codebook server in it: the entry may still stand in the recorded file, so the removal keeps the record, runs no remove, and names the recorded file as the one that must be in effect; fails_when=a missing entry in the active file reads as removed and the record goes while .claude.json still holds the server; no_claim=a real Claude Code program (the stand-in uses the active file); the launcher, which no removal deletes (the setup test covers it)
 test(
   'Claude Code removal keeps the record and names the recorded file when a .config.json took over without the entry',
   POSIX_ONLY,
@@ -918,7 +713,7 @@ test(
     // Assert
     assert.equal(
       message,
-      `Codebook added its Claude Code MCP server named codebook to ${paths.state}, but Claude Code uses ${paths.olderState} now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record and its launcher: make ${paths.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside) and run Codebook: Remove Managed Claude Code Setup again, or run claude mcp remove codebook --scope user yourself.`,
+      `Codebook added its Claude Code MCP server named codebook to ${paths.state}, but Claude Code uses ${paths.olderState} now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record: make ${paths.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), run claude mcp remove codebook --scope user there, then run Codebook: Remove Managed Claude Code Setup again.`,
     )
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
@@ -1025,7 +820,7 @@ test(
   },
 )
 
-// Value: protects=a .claude.json that is a dotfiles link (through a second link) to a file that Claude Code has not created yet: the record names the file the add creates through the links, so the removal later finds its own entry and takes it away; fails_when=the record names the link's own folder and name, Claude Code creates the file behind the links, and the removal refuses Codebook's own entry for good (or setup refuses it at the read back); no_claim=a real Claude Code program (the stand-in writes through links the way a file write does); seam=two relative links, the first folder of the target made beforehand
+// Value: protects=a .claude.json that is a dotfiles link (through a second link) to a file that Claude Code has not created yet: the record names the file the add creates through the links, so the removal later finds its own entry, keeps it for the learner to remove, and clears the record once the learner did; fails_when=the record names the link's own folder and name, Claude Code creates the file behind the links, and the removal refuses Codebook's own entry for good (or setup refuses it at the read back); no_claim=a real Claude Code program (the stand-in writes through links the way a file write does); seam=two relative links, the first folder of the target made beforehand
 test(
   'Claude Code setup and removal work through links to a .claude.json that does not exist yet',
   POSIX_ONLY,
@@ -1044,18 +839,21 @@ test(
     // Act
     const change = await setUp(paths, SPEC)
     const record = JSON.parse(await readFile(paths.receiptPath, 'utf8'))
-    const removal = await takeAway(paths)
+    const removalWhileEntryStands = await takeAway(paths)
+    // The learner runs claude mcp remove codebook --scope user, which edits the file behind the links.
+    await writeFakeClaudeConfig(target, { mcpServers: {} })
+    const removalOnceGone = await takeAway(paths)
     // Assert
     assert.equal(change, 'added')
     assert.equal(record.configTarget, target)
-    assert.equal(removal, 'removed')
-    assert.deepEqual(await readFakeClaudeServers(target), {})
-    assert.deepEqual(await paths.verbs(), ['add', 'remove'])
+    assert.equal(removalWhileEntryStands, 'manual-removal-needed')
+    assert.equal(removalOnceGone, 'removed')
+    assert.deepEqual(await paths.verbs(), ['add'])
     await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
   },
 )
 
-// Value: protects=the way Claude Code 2.1.336 writes through a dotfiles link: it renames a new file over the link's target, so the link and the target's path stay and only the inode changes; setup, which reads the file back after its add, accepts that and a replacement through the same link works; fails_when=the read back compares the inode, so every setup behind a dotfiles link refuses after a command that worked; no_claim=a real Claude Code program (the stand-in renames over the target the way the VM check of 2.1.336 showed); seam=__rewriteByRename with a link at .claude.json
+// Value: protects=the way Claude Code 2.1.336 writes through a dotfiles link: it renames a new file over the link's target, so the link and the target's path stay and only the inode changes; setup, which reads the file back after its add, accepts that; fails_when=the read back compares the inode, so every setup behind a dotfiles link refuses after a command that worked; no_claim=a real Claude Code program (the stand-in renames over the target the way the VM check of 2.1.336 showed); seam=__rewriteByRename with a link at .claude.json
 test(
   'Claude Code setup accepts a .claude.json link whose target the program replaces by a rename',
   POSIX_ONLY,
@@ -1068,23 +866,18 @@ test(
     await writeFakeClaudeConfig(target, { __rewriteByRename: true })
     await symlink(target, paths.state)
     // Act
+    const inodeBeforeAdd = (await lstat(target, { bigint: true })).ino
     const first = await setUp(paths, SPEC)
-    const inodeAfterFirst = (await lstat(target, { bigint: true })).ino
-    const second = await setUp(paths, NEXT_SPEC)
     // Assert
     assert.equal(first, 'added')
-    assert.equal(second, 'replaced')
-    assert.notEqual(
-      (await lstat(target, { bigint: true })).ino,
-      inodeAfterFirst,
-    )
+    assert.notEqual((await lstat(target, { bigint: true })).ino, inodeBeforeAdd)
     assert.ok((await lstat(paths.state)).isSymbolicLink())
     assert.deepEqual(
       (await readFakeClaudeServers(target)).codebook?.args,
-      NEXT_SPEC.args,
+      SPEC.args,
     )
     assert.deepEqual(JSON.parse(await readFile(paths.receiptPath, 'utf8')), {
-      ...NEXT_SPEC,
+      ...SPEC,
       configPath: paths.state,
       configTarget: target,
     })
@@ -1113,36 +906,6 @@ test(
     // Assert
     assert.equal(message, CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)
     assert.deepEqual(await paths.verbs(), ['add'])
-  },
-)
-
-// Value: protects=the removal next to a server an organization provides as codebook: the entry cannot be told from the organization's, so the removal keeps the entry in the user scope, the record and (through the caller) the launcher; fails_when=the removal matches the record and deletes the entry while the organization's server takes precedence; no_claim=a real Claude Code program or a configuration profile (only the managed-mcp.json file is read here)
-test(
-  'Claude Code removal keeps the entry and its record when an organization deploys a codebook server in managed-mcp.json',
-  POSIX_ONLY,
-  async (context) => {
-    // Arrange
-    const paths = await fixture(context)
-    await setUp(paths, SPEC)
-    await mkdir(paths.managedFolder)
-    await writeFile(
-      join(paths.managedFolder, 'managed-mcp.json'),
-      JSON.stringify({
-        mcpServers: {
-          codebook: { type: 'stdio', command: '/opt/org/codebook' },
-        },
-      }),
-    )
-    // Act
-    const message = await messageOf(takeAway(paths))
-    // Assert
-    assert.equal(message, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
-    assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
-    assert.deepEqual(await paths.verbs(), ['add'])
-    assert.deepEqual(
-      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      recordOf(paths, SPEC),
-    )
   },
 )
 
@@ -1237,29 +1000,6 @@ test(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
       recordOf(paths, SPEC),
     )
-  },
-)
-
-// Value: protects=the removal under a managed-mcp.json that names no codebook: the entry Codebook added never loads, so taking it away is harmless and the learner's Claude Code is left as it was before the setup; fails_when=the new refusal of the setup reaches the removal, and Codebook's own receipted entry and record stay for ever; no_claim=a real Claude Code program (the stand-in keeps the entries in .claude.json); a guard that holds on the commits before it too (the removal never read this case as a refusal)
-test(
-  'Claude Code removal still removes its own entry and record while a managed-mcp.json names no codebook',
-  POSIX_ONLY,
-  async (context) => {
-    // Arrange
-    const paths = await fixture(context)
-    await setUp(paths, SPEC)
-    await mkdir(paths.managedFolder)
-    await writeFile(
-      join(paths.managedFolder, 'managed-mcp.json'),
-      JSON.stringify({ mcpServers: {} }),
-    )
-    // Act
-    const removal = await takeAway(paths)
-    // Assert
-    assert.equal(removal, 'removed')
-    assert.deepEqual(await paths.servers(), {})
-    assert.deepEqual(await paths.verbs(), ['add', 'remove'])
-    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
   },
 )
 

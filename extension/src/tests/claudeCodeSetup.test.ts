@@ -30,9 +30,9 @@ import {
 import type * as ClaudeCodeSetupModule from '../claudeCodeSetup'
 import {
   CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE,
+  CLAUDE_MCP_ENTRY_REMOVE_BY_HAND_SENTENCE,
   claudeEntryReceiptPath,
 } from '../claudeMcpEntry'
-import * as claudeMcpLauncher from '../claudeMcpLauncher'
 import * as skillDeployment from '../cursorSkillDeployment'
 
 import {
@@ -236,9 +236,9 @@ test(
   },
 )
 
-// Value: protects=a learner's own codebook server never being started by Codebook (O13-1): the setup, the window-load refresh and the removal call the claude program for add and remove only, because claude mcp get and claude mcp list health-check, that is start, every server they show; fails_when=any call of the program is a get or a list, so the call log holds a verb other than add or remove (a setup that refuses the learner's server, and a refresh, call nothing); no_claim=a real Claude Code program (the stand-in starts no server, so the call log is what shows that a command ran) and the window that calls the refresh at activation (the window tests stand in for it); seam=the stand-in's call log, which every call of the program appends to
+// Value: protects=a learner's own codebook server never being started by Codebook (O13-1): the setup, the window-load refresh and the removal call the claude program for add only (the removal never calls it), because claude mcp get and claude mcp list health-check, that is start, every server they show, and claude mcp remove deletes by name whatever entry holds the name; fails_when=any call of the program is a get, a list or a remove, so the call log holds a verb other than add (a setup that refuses the learner's server, a refresh and a removal call nothing); no_claim=a real Claude Code program (the stand-in starts no server, so the call log is what shows that a command ran) and the window that calls the refresh at activation (the window tests stand in for it); seam=the stand-in's call log, which every call of the program appends to
 test(
-  'Claude Code setup, refresh and removal call the claude program only to add and to remove, never to get or list',
+  'Claude Code setup, refresh and removal call the claude program only to add, never to get, list or remove',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -259,7 +259,7 @@ test(
     // Assert
     assert.deepEqual(
       (await paths.calls()).map((call) => call.verb),
-      ['add', 'remove'],
+      ['add'],
     )
     assert.deepEqual(await learnerOwn.calls(), [])
   },
@@ -338,9 +338,9 @@ test(
   },
 )
 
-// Value: protects=a learner who removed the setup on purpose: the removal leaves the skill's receipt with installed false, and the next window load neither checks nor warns about the skill and places nothing; fails_when=the refresh reports the removed skill at every window load, or places anything
+// Value: protects=a learner who removed the setup on purpose: the removal leaves the skill's receipt with installed false, and the next window load neither checks nor warns about the skill and places no skill; the launcher, which no removal deletes (an entry may still run it), still follows this installation; fails_when=the refresh reports the removed skill at every window load, or places a skill
 test(
-  'Claude Code refresh at activation after the removal returns none, throws nothing and places nothing',
+  'Claude Code refresh at activation after the removal throws nothing, places no skill and keeps the launcher pointer current',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -354,15 +354,19 @@ test(
         'utf8',
       ),
     )
+    const updatedExtension = await nextInstall(paths.directory)
     // Act
-    const result = await refreshClaudeCode(paths.input)
+    const result = await refreshClaudeCode({
+      ...paths.input,
+      extensionPath: updatedExtension,
+    })
     // Assert
     assert.equal(receiptAfterRemoval.installed, false)
-    assert.equal(result, 'none')
+    assert.equal(result, 'refreshed')
     await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
-    assert.deepEqual(await paths.servers(), {})
-    assert.equal(await exists(paths.launcherPath), false)
-    assert.equal(await exists(paths.pointerPath), false)
+    assert.deepEqual(JSON.parse(await readFile(paths.pointerPath, 'utf8')), {
+      bridge: join(updatedExtension, 'dist', 'claudeMcpBridge.js'),
+    })
   },
 )
 
@@ -395,9 +399,9 @@ test(
   },
 )
 
-// Value: protects=Remove Managed Claude Code Setup returning the learner's Claude Code to how it was: the skill folder, the entry, its record, the launcher and its pointer are gone, and another skill and server stay; fails_when=a Codebook piece stays, or a neighbour is deleted; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
+// Value: protects=Remove Managed Claude Code Setup leaving Claude Code's server to the learner: it removes the skill, keeps the entry, its record and the launcher, runs no claude mcp remove, and the next removal, after the learner ran that command, clears the record and still leaves the launcher; fails_when=Codebook deletes the entry, the record goes while the entry stands, the launcher or a neighbour is deleted, or the record stays once the entry is gone; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
-  'Claude Code removal takes away the skill, the entry, the record and the launcher and keeps the learner other files',
+  'Claude Code removal takes away the skill only, keeps the entry, its record and the launcher, and clears the record once the learner removed the entry',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -412,29 +416,54 @@ test(
     )
     await mkdir(join(otherSkill, '..'), { recursive: true })
     await writeFile(otherSkill, 'mine')
+    const other = stdioServer('x', [])
     await mergeIntoFakeClaudeConfig(paths.state, {
       mcpServers: {
         ...(await paths.servers()),
-        other: stdioServer('x', []),
+        other,
       },
     })
     // Act
     const removed = await removeClaudeCodeSetup(paths.input)
+    const whileEntryStands = {
+      servers: Object.keys(await paths.servers()),
+      skills: await readdir(join(paths.homeRoot, '.claude', 'skills')),
+      hasRecord: await exists(claudeEntryReceiptPath(paths.storageRoot)),
+      hasLauncher: await exists(paths.launcherPath),
+      hasPointer: await exists(paths.pointerPath),
+    }
+    // The learner runs claude mcp remove codebook --scope user.
+    await mergeIntoFakeClaudeConfig(paths.state, { mcpServers: { other } })
+    const removedAgain = await removeClaudeCodeSetup(paths.input)
     // Assert
-    assert.deepEqual(removed, { entry: 'removed', skill: 'removed' })
-    assert.deepEqual(Object.keys(await paths.servers()), ['other'])
-    assert.deepEqual(await readdir(join(paths.homeRoot, '.claude', 'skills')), [
-      'mine',
-    ])
+    assert.deepEqual(removed, {
+      entry: 'manual-removal-needed',
+      skill: 'removed',
+    })
+    assert.deepEqual(whileEntryStands, {
+      servers: ['codebook', 'other'],
+      skills: ['mine'],
+      hasRecord: true,
+      hasLauncher: true,
+      hasPointer: true,
+    })
+    assert.deepEqual(removedAgain, {
+      entry: 'removed',
+      skill: 'already-removed',
+    })
     await assert.rejects(readFile(claudeEntryReceiptPath(paths.storageRoot)), {
       code: 'ENOENT',
     })
-    assert.equal(await exists(paths.launcherPath), false)
-    assert.equal(await exists(paths.pointerPath), false)
+    assert.ok(await exists(paths.launcherPath))
+    assert.ok(await exists(paths.pointerPath))
+    assert.deepEqual(
+      (await paths.calls()).map((call) => call.verb),
+      ['add'],
+    )
   },
 )
 
-// Value: protects=the learner reading only what Remove Managed Claude Code Setup really took away: nothing, one piece, or both; fails_when=the sentence claims an MCP server removal when only the skill went, or reads as a success when nothing was set up
+// Value: protects=the learner reading only what Remove Managed Claude Code Setup really took away: nothing, one piece, or both, and for an MCP server that still stands the command that removes it, which Codebook never runs; fails_when=the sentence claims an MCP server removal when only the skill went or the server stands, reads as a success when nothing was set up, or omits the command for a server that stands
 test('the Claude Code removal sentence names only the pieces that were removed', () => {
   // Arrange / Act
   const nothing = claudeRemovalMessage({
@@ -446,6 +475,14 @@ test('the Claude Code removal sentence names only the pieces that were removed',
     skill: 'removed',
   })
   const both = claudeRemovalMessage({ entry: 'removed', skill: 'removed' })
+  const entryStands = claudeRemovalMessage({
+    entry: 'manual-removal-needed',
+    skill: 'not-installed',
+  })
+  const skillRemovedEntryStands = claudeRemovalMessage({
+    entry: 'manual-removal-needed',
+    skill: 'removed',
+  })
   // Assert
   assert.equal(
     nothing,
@@ -458,6 +495,14 @@ test('the Claude Code removal sentence names only the pieces that were removed',
   assert.equal(
     both,
     'Codebook removed its skill and its MCP server from the Claude Code extension. A Claude Code chat that is already open keeps the server until you start a new chat.',
+  )
+  assert.equal(
+    entryStands,
+    'Codebook keeps its Claude Code MCP server named codebook, because it never removes a server itself: run claude mcp remove codebook --scope user in a terminal, then run Codebook: Remove Managed Claude Code Setup again so Codebook clears its record.',
+  )
+  assert.equal(
+    skillRemovedEntryStands,
+    'Codebook removed its skill from the Claude Code extension. Codebook keeps its Claude Code MCP server named codebook, because it never removes a server itself: run claude mcp remove codebook --scope user in a terminal, then run Codebook: Remove Managed Claude Code Setup again so Codebook clears its record.',
   )
 })
 
@@ -740,69 +785,6 @@ test(
   },
 )
 
-// Value: protects=a removal that ends between the refresh's look at the launcher and its write: the launcher and its pointer stay removed, so no entry the learner still has runs a launcher that Codebook took away on purpose; fails_when=the refresh writes the launcher or the pointer after the removal ended (it decided on a look made before the removal); why_new=the test of a refresh after a finished removal never meets one that started before it; seam=the refreshing window parked after its first look at the launcher by a promise, the removal of this window's module; no_claim=two processes (the lock of one process queues them here, the lock file is covered by the test above)
-test(
-  'Claude Code refresh that started before a removal ended writes no launcher after it',
-  POSIX_ONLY,
-  async (context) => {
-    // Arrange
-    const paths = await fixture(context)
-    await setUpClaudeCode(paths.input)
-    const updatedExtension = await nextInstall(paths.directory)
-    let didLookAtLauncher = false
-    let markLauncherSeen = (): void => {}
-    const launcherSeen = new Promise<void>((done) => {
-      markLauncherSeen = (): void => {
-        didLookAtLauncher = true
-        done()
-      }
-    })
-    let releaseRefresh = (): void => {}
-    const refreshMayContinue = new Promise<void>((done) => {
-      releaseRefresh = done
-    })
-    let looksAtLauncher = 0
-    const refreshingWindow = await loadWindow({
-      './claudeMcpLauncher': {
-        ...claudeMcpLauncher,
-        hasClaudeLauncher: async (storageRoot: string) => {
-          const isStanding =
-            await claudeMcpLauncher.hasClaudeLauncher(storageRoot)
-          looksAtLauncher += 1
-          // Only the first look is parked: it saw the launcher before the removal.
-          if (looksAtLauncher === 1) {
-            markLauncherSeen()
-            await refreshMayContinue
-          }
-          return isStanding
-        },
-      },
-    })
-    // Act
-    const refresh = refreshingWindow.refreshClaudeCode({
-      ...paths.input,
-      extensionPath: updatedExtension,
-    })
-    try {
-      // The refresh's own early failure is the one reported: the race rejects with it instead of waiting for a look that never comes.
-      await Promise.race([launcherSeen, refresh])
-      assert.ok(
-        didLookAtLauncher,
-        'the refresh ended before it looked at the launcher',
-      )
-      await removeClaudeCodeSetup(paths.input)
-    } finally {
-      // A refused removal must not leave the refresh parked.
-      releaseRefresh()
-    }
-    const result = await refresh
-    // Assert
-    assert.equal(result, 'none')
-    assert.equal(await exists(paths.launcherPath), false)
-    assert.equal(await exists(paths.pointerPath), false)
-  },
-)
-
 // Value: protects=Codebook writing through no link: with the claude-mcp folder replaced by a link to a folder that holds a launcher, the refresh refuses with the sentence of the link and changes no file of the folder the link leads to; fails_when=the pointer or the launcher is written through the link; why_new=the refresh took no lock before, and the lock is what refuses a link; seam=a symbolic link in a temporary storage; no_claim=what the setup does for a link (the storage lock tests)
 test(
   'Claude Code refresh writes nothing through a claude-mcp folder that is a link',
@@ -834,9 +816,9 @@ test(
   },
 )
 
-// Value: protects=removal that is half refused: an edited skill is kept and reported, and the entry is still removed, with the message saying so; fails_when=the entry stays because the skill refused, or the message hides that the server went
+// Value: protects=removal that is half refused: an edited skill is kept and reported, and the learner still reads that the entry stays and the command that takes it away; fails_when=Codebook deletes the entry because the skill refused, or the message hides that the entry stays and how to remove it
 test(
-  'Claude Code removal removes the entry when the skill refuses, and says so',
+  'Claude Code removal keeps the entry and names the command for it when the skill refuses, and says so',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -850,15 +832,15 @@ test(
     )
     // Assert
     assert.match(message, /edited/)
-    assert.match(message, /The MCP server was removed\.$/)
-    assert.deepEqual(await paths.servers(), {})
+    assert.ok(message.endsWith(` ${CLAUDE_MCP_ENTRY_REMOVE_BY_HAND_SENTENCE}`))
+    assert.ok((await paths.servers()).codebook)
     assert.match(await readFile(paths.skillPath, 'utf8'), /my note/)
   },
 )
 
-// Value: protects=removal after the Claude Code extension went: the skill is removed, the record of the entry stays with the launcher the entry may still run, and the learner reads the command that removes the server; fails_when=the record is deleted for an entry that stands, the launcher goes while the entry stands, or the sentence misses the command
+// Value: protects=removal after the Claude Code extension went: the removal runs no claude command, so it needs no program; the skill is removed, the record, the entry and the launcher stay, and the learner reads the command that removes the server; fails_when=the removal says it could not find a program, the record is deleted for an entry that stands, the launcher goes while the entry stands, or the sentence misses the command
 test(
-  'Claude Code removal without a program removes the skill, keeps the launcher and names the command for the server',
+  'Claude Code removal needs no claude program: it removes the skill, keeps the launcher and names the command for the server',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -877,10 +859,13 @@ test(
       claudeExtensionPath: undefined,
     })
     // Assert
-    assert.deepEqual(removal, { entry: 'unreachable', skill: 'removed' })
+    assert.deepEqual(removal, {
+      entry: 'manual-removal-needed',
+      skill: 'removed',
+    })
     assert.equal(
       claudeRemovalMessage(removal),
-      'Codebook removed its skill, but could not find the Claude Code program to remove its MCP server. Remove it yourself with claude mcp remove codebook --scope user.',
+      'Codebook removed its skill from the Claude Code extension. Codebook keeps its Claude Code MCP server named codebook, because it never removes a server itself: run claude mcp remove codebook --scope user in a terminal, then run Codebook: Remove Managed Claude Code Setup again so Codebook clears its record.',
     )
     assert.deepEqual(
       JSON.parse(
@@ -927,37 +912,33 @@ test(
       status: 'fulfilled',
       value: { projectServerNotice: undefined },
     })
-    // The removal ran after the setup placed both pieces, so it found both to remove.
+    // The removal ran after the setup placed both pieces, so it found both: it removed the skill and kept the entry for the learner to remove.
     assert.deepEqual(removal, {
       status: 'fulfilled',
-      value: { entry: 'removed', skill: 'removed' },
+      value: { entry: 'manual-removal-needed', skill: 'removed' },
     })
-    assert.deepEqual(await paths.servers(), {})
+    assert.ok((await paths.servers()).codebook)
     await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
-    await assert.rejects(readFile(claudeEntryReceiptPath(paths.storageRoot)), {
-      code: 'ENOENT',
-    })
+    assert.ok(await exists(claudeEntryReceiptPath(paths.storageRoot)))
   },
 )
 
-// Value: protects=a removal whose claude mcp remove fails: the learner reads the fixed sentence and that the skill was removed; the entry, its record and the launcher it runs stay together; fails_when=the sentence omits the removed skill, shows the program's text, the record goes while the entry stands, or the launcher goes while the entry stands; why_new=the entry layer test checks the record, not the composed sentence; seam=none; no_claim=the real claude program (the fake switches on __failRemove)
+// Value: protects=a removal that changes Codebook's skill only: the learner reads that the skill was removed and the one command that removes the server, the entry, its record and the launcher stay together, and no claude command runs besides the setup's add; fails_when=a remove call runs, the sentence omits the removed skill or the command, or the record or the launcher goes while the entry stands; no_claim=the real claude program (the stand-in logs every call)
 test(
-  'Claude Code removal whose claude mcp remove fails says the skill was removed and keeps the entry with its record and launcher',
+  'Claude Code removal says the skill was removed and names the command for the server, and keeps the entry with its record and launcher',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
     await setUpClaudeCode(paths.input)
-    await mergeIntoFakeClaudeConfig(paths.state, { __failRemove: true })
     // Act
-    const message = await removeClaudeCodeSetup(paths.input).then(
-      () => 'removed',
-      (error: Error) => error.message,
+    const message = claudeRemovalMessage(
+      await removeClaudeCodeSetup(paths.input),
     )
     // Assert
     assert.equal(
       message,
-      'Codebook could not run claude mcp remove for Claude Code. Run that command yourself to see why, then run Codebook: Set Up AI Chat again. The skill was removed.',
+      'Codebook removed its skill from the Claude Code extension. Codebook keeps its Claude Code MCP server named codebook, because it never removes a server itself: run claude mcp remove codebook --scope user in a terminal, then run Codebook: Remove Managed Claude Code Setup again so Codebook clears its record.',
     )
     await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
     assert.deepEqual((await paths.servers()).codebook?.args, [
@@ -975,6 +956,10 @@ test(
       },
     )
     assert.ok(await exists(paths.launcherPath))
+    assert.deepEqual(
+      (await paths.calls()).map((call) => call.verb),
+      ['add'],
+    )
   },
 )
 
@@ -1029,7 +1014,7 @@ test(
     // Assert
     assert.equal(
       message,
-      `Codebook added its Claude Code MCP server named codebook to ${recordedFile}, but Claude Code uses ${activeFile} now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record and its launcher: make ${recordedFile} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside) and run Codebook: Remove Managed Claude Code Setup again, or run claude mcp remove codebook --scope user yourself. The skill was removed.`,
+      `Codebook added its Claude Code MCP server named codebook to ${recordedFile}, but Claude Code uses ${activeFile} now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record: make ${recordedFile} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), run claude mcp remove codebook --scope user there, then run Codebook: Remove Managed Claude Code Setup again. The skill was removed.`,
     )
     await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
     assert.ok(await exists(paths.launcherPath))
@@ -1038,6 +1023,84 @@ test(
       join(paths.storageRoot, 'claude-mcp', 'launcher.cjs'),
       join(paths.storageRoot, 'agent'),
     ])
+  },
+)
+
+// Value: protects=a learner whose earlier Codebook release added the entry in one configuration folder and who now points CLAUDE_CONFIG_DIR at an empty one: the record of that release names no file, so it proves nothing and the removal drops it, but it never deletes the launcher that the entry in the first folder still runs, and it touches no Claude Code file; fails_when=the removal deletes the launcher (the entry in the first folder then fails to start for good), runs a claude command, or keeps a record that can never prove ownership; no_claim=a real Claude Code program (the stand-in keeps one file per folder); the record of this release, which names its file (the test above)
+test(
+  'Claude Code removal drops a record written before records named a file and keeps the launcher when the learner switched to another empty configuration folder',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    await writeFile(
+      claudeEntryReceiptPath(paths.storageRoot),
+      JSON.stringify(claudeEntrySpec(paths.storageRoot, NODE)),
+    )
+    const emptyFolder = await fixture(context)
+    pointClaudeConfigAt(context, emptyFolder.directory)
+    // Act
+    const removal = await removeClaudeCodeSetup(paths.input)
+    // Assert
+    // A record of an earlier release reads as naming the .claude.json of the folder in effect, and that file holds no entry, so the record is cleared and the removal reports the entry gone from it.
+    assert.equal(removal.entry, 'removed')
+    assert.equal(removal.skill, 'removed')
+    await assert.rejects(readFile(claudeEntryReceiptPath(paths.storageRoot)), {
+      code: 'ENOENT',
+    })
+    assert.ok(await exists(paths.launcherPath))
+    assert.ok(await exists(paths.pointerPath))
+    assert.deepEqual((await paths.servers()).codebook?.args, [
+      join(paths.storageRoot, 'claude-mcp', 'launcher.cjs'),
+      join(paths.storageRoot, 'agent'),
+    ])
+    assert.deepEqual(
+      (await paths.calls()).map((call) => call.verb),
+      ['add'],
+    )
+  },
+)
+
+// Value: protects=a learner who set up in one configuration folder and then points CLAUDE_CONFIG_DIR at an empty one: the second setup adds no entry there (the one record would be overwritten), keeps the first record, and neither it nor a removal in the second folder deletes the launcher that the entry in the first folder runs; fails_when=the second add overwrites the record, or the launcher goes while the first folder still holds the entry; no_claim=a real Claude Code program (the stand-in keeps one file per folder)
+test(
+  'Claude Code setup and removal in another empty configuration folder keep the first record, the first entry and the launcher',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    const recordBefore = await readFile(
+      claudeEntryReceiptPath(paths.storageRoot),
+      'utf8',
+    )
+    const emptyFolder = await fixture(context)
+    pointClaudeConfigAt(context, emptyFolder.directory)
+    // Act
+    const setup = await setUpClaudeCode({
+      ...paths.input,
+      claudeExtensionPath: emptyFolder.input.claudeExtensionPath,
+    }).then(
+      () => 'set up',
+      (error: Error) => error.message,
+    )
+    const removal = await removeClaudeCodeSetup(paths.input).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.match(setup, /still holds its record of it, but Claude Code uses/)
+    assert.match(removal, /but Claude Code uses .* now, where no such server/)
+    assert.equal(
+      await readFile(claudeEntryReceiptPath(paths.storageRoot), 'utf8'),
+      recordBefore,
+    )
+    assert.ok(await exists(paths.launcherPath))
+    assert.deepEqual((await paths.servers()).codebook?.args, [
+      join(paths.storageRoot, 'claude-mcp', 'launcher.cjs'),
+      join(paths.storageRoot, 'agent'),
+    ])
+    assert.deepEqual(await emptyFolder.calls(), [])
   },
 )
 
@@ -1159,28 +1222,32 @@ test(
   },
 )
 
-// Value: protects=the removal under an organization's managed-mcp.json that names no codebook: the entry Codebook added, its record, its skill and its launcher all go, so the learner's Claude Code ends as it was; fails_when=the refusal of the setup reaches the removal and the entry, the record or the launcher stays for ever; no_claim=a real Claude Code program (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file); a guard that holds on the commits before it too
+// Value: protects=a removal that needs no managed file: an organization's managed-mcp.json that cannot be read (it holds no JSON) blocks the setup, but the removal changes no file that a managed file governs, so it still removes the skill and tells the learner the command for the entry; fails_when=the removal reads the managed folder and refuses on that file, so the learner can never take the skill away; no_claim=a real Claude Code program (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
-  'Claude Code removal under an empty managed-mcp.json takes away the entry, the record, the skill and the launcher',
+  'Claude Code removal works while the organization managed-mcp.json cannot be read',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
     await setUpClaudeCode(paths.input)
-    const managedFile = join(paths.managedFolder, 'managed-mcp.json')
     await mkdir(paths.managedFolder)
-    await writeFile(managedFile, JSON.stringify({ mcpServers: {} }))
+    await writeFile(
+      join(paths.managedFolder, 'managed-mcp.json'),
+      '{ "mcpServers": ',
+    )
     // Act
-    const removed = await removeClaudeCodeSetup(paths.input)
+    const removed = await removeClaudeCodeSetup(paths.input).then(
+      (removal) => removal,
+      (error: Error) => error.message,
+    )
     // Assert
-    assert.deepEqual(removed, { entry: 'removed', skill: 'removed' })
-    assert.deepEqual(await paths.servers(), {})
-    await assert.rejects(readFile(claudeEntryReceiptPath(paths.storageRoot)), {
-      code: 'ENOENT',
+    assert.deepEqual(removed, {
+      entry: 'manual-removal-needed',
+      skill: 'removed',
     })
-    assert.equal(await exists(paths.skillPath), false)
-    assert.equal(await exists(paths.launcherPath), false)
-    assert.equal(await exists(paths.pointerPath), false)
+    await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
+    assert.ok((await paths.servers()).codebook)
+    assert.ok(await exists(claudeEntryReceiptPath(paths.storageRoot)))
   },
 )
 
@@ -1229,7 +1296,7 @@ test(
   },
 )
 
-// Value: protects=a setup and a removal of two windows never ending with one piece placed and both reporting success: the lock stands while the setup is between its skill and its entry, the removal waits for it, and nothing is left after both; fails_when=the lock is held for the entry change only (it is then not held when the skill is placed), so the removal can take the skill away and the setup then adds an entry; why_new=the test above plants another writer's lock and never meets a window that runs; seam=the setup of one window parked after its skill step by a promise, the removal of a second copy of the module; no_claim=two processes (the lock is the storage lock of one process here, the file lock is covered by the test above)
+// Value: protects=a setup and a removal of two windows never interleaving: the lock stands while the setup is between its skill and its entry, the removal waits for it and then finds both pieces, so the skill is gone and the entry stays with its record for the learner to remove; fails_when=the lock is held for the entry change only (it is then not held when the skill is placed), so the removal can take the skill away and the setup then adds an entry the removal never saw; why_new=the test above plants another writer's lock and never meets a window that runs; seam=the setup of one window parked after its skill step by a promise, the removal of a second copy of the module; no_claim=two processes (the lock is the storage lock of one process here, the file lock is covered by the test above)
 test(
   'a Claude Code setup and a removal in two windows never leave the skill without the entry or the entry without the skill',
   POSIX_ONLY,
@@ -1281,11 +1348,12 @@ test(
     assert.equal(lockStandsBetweenSkillAndEntry, true)
     // The two windows run in contexts of their own, so their results are compared by value, not by realm.
     assert.equal(setupResult.projectServerNotice, undefined)
-    assert.equal(removalResult.entry, 'removed')
+    assert.equal(removalResult.entry, 'manual-removal-needed')
     assert.equal(removalResult.skill, 'removed')
-    assert.deepEqual(await paths.servers(), {})
+    assert.ok((await paths.servers()).codebook)
     await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
-    assert.equal(await exists(paths.launcherPath), false)
+    assert.ok(await exists(claudeEntryReceiptPath(paths.storageRoot)))
+    assert.ok(await exists(paths.launcherPath))
   },
 )
 
