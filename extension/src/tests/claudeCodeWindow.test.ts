@@ -426,7 +426,7 @@ test('Remove Managed Claude Code Setup asks first, removes nothing when the ques
   })
   const question = {
     message:
-      'Remove the Codebook skill and MCP server from the Claude Code extension? Every Claude Code session of yours shares them.',
+      'Remove the Codebook skill from the Claude Code extension? Every Claude Code session of yours shares it. Codebook never removes its MCP server; the result names the command that does.',
     options: { modal: true },
     actions: [REMOVAL_ACTION],
   }

@@ -2812,13 +2812,13 @@ export function activate(
   }
   /** Settles once every Set Up AI Chat run of this VS Code window so far, its Copilot Chat part and its Claude Code step, has settled, whatever its outcome; never rejects. {@link setupAiChat} extends it with each new run, so a later run that ends early never hides an earlier one that still runs, and {@link removeClaudeSetup} waits for it after the learner confirmed, so no earlier setup installs again what the removal took away. */
   let allAiChatSetupRunsSettled: Promise<void> = Promise.resolve()
-  /** Removes the skill and the MCP entry Codebook placed for the Claude Code extension, after the learner confirmed; Claude Code's files are shared by every session of the user, so the confirmation names that. Every Set Up AI Chat run of this window that is still going ends first (whatever its outcome), so the removal is the last step. @example await removeClaudeSetup() */
+  /** Removes the skill Codebook placed for the Claude Code extension and forgets its MCP entry once the learner removed it, after the learner confirmed; Codebook never runs `claude mcp remove`, and Claude Code's files are shared by every session of the user, so the confirmation names both. Every Set Up AI Chat run of this window that is still going ends first (whatever its outcome), so the removal is the last step. @example await removeClaudeSetup() */
   const removeClaudeSetup = async (): Promise<void> => {
     if (isCursorHost || isDevinHost)
       throw new Error('This command is available in VS Code only.')
     const confirmAction = 'Remove Claude Code setup'
     const choice = await vscode.window.showWarningMessage(
-      'Remove the Codebook skill and MCP server from the Claude Code extension? Every Claude Code session of yours shares them.',
+      'Remove the Codebook skill from the Claude Code extension? Every Claude Code session of yours shares it. Codebook never removes its MCP server; the result names the command that does.',
       { modal: true },
       confirmAction,
     )

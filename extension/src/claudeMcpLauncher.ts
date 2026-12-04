@@ -1,4 +1,4 @@
-import { access, chmod, mkdir, rm, stat } from 'node:fs/promises'
+import { access, chmod, mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
@@ -192,13 +192,3 @@ export const hasClaudeLauncher = (storageRoot: string): Promise<boolean> =>
     () => true,
     () => false,
   )
-
-/**
- * Deletes the launcher and its pointer, for the removal once no entry of Claude Code runs them.
- * @param storageRoot - Codebook's private storage.
- * @example await removeClaudeLauncher('/storage')
- */
-export async function removeClaudeLauncher(storageRoot: string): Promise<void> {
-  await rm(claudeLauncherPath(storageRoot), { force: true })
-  await rm(claudeBridgePointerPath(storageRoot), { force: true })
-}
