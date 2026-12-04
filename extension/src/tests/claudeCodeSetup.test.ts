@@ -82,6 +82,7 @@ async function fixture(context: {
     directory,
     join(claudeExtensionPath, 'resources', 'native-binary', 'claude'),
   )
+  const managedFolder = join(directory, 'managed')
   const input: ClaudeCodeSetupInput = {
     extensionPath,
     storageRoot,
@@ -89,7 +90,7 @@ async function fixture(context: {
     resolveNode: async () => NODE,
     homeRoot,
     // A folder that holds no managed file, so no file of the machine the test runs on decides.
-    managedFolder: join(directory, 'managed'),
+    managedFolder,
   }
   // Only a file the fake program never wrote is empty; any other read error (a permission, a folder at the path) goes on to the test.
   const readOrWhenMissing = (path: string, whenMissing: string) =>
@@ -107,6 +108,7 @@ async function fixture(context: {
       .map((line) => JSON.parse(line))
   return {
     input,
+    managedFolder,
     directory,
     // The folder with its links resolved: a temporary folder is reached through `/var` and `/private/var` on macOS.
     realDirectory: await realpath(directory),
@@ -1093,6 +1095,61 @@ test(
     await assert.rejects(readFile(claudeEntryReceiptPath(paths.storageRoot)), {
       code: 'ENOENT',
     })
+  },
+)
+
+// Value: protects=the setup under an organization's managed-mcp.json that names no codebook: the entry would never load, so the setup says so and adds none, while the skill and the launcher it placed before it looked at the entry stay (the README says so); fails_when=an entry is added or reported ready, or the sentence differs; no_claim=a real Claude Code program (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
+test(
+  'Claude Code setup under an empty managed-mcp.json places the skill and the launcher and refuses the entry',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const managedFile = join(paths.managedFolder, 'managed-mcp.json')
+    await mkdir(paths.managedFolder)
+    await writeFile(managedFile, JSON.stringify({ mcpServers: {} }))
+    // Act
+    const setup = await setUpClaudeCode(paths.input).then(
+      () => 'set up',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(
+      setup,
+      `Your organization's managed-mcp.json at ${managedFile} controls which MCP servers Claude Code loads, so a codebook entry that Codebook adds would not load. Ask your administrator to add Codebook's server to that file.`,
+    )
+    assert.ok(await exists(paths.skillPath))
+    assert.ok(await exists(paths.launcherPath))
+    assert.deepEqual(await paths.servers(), {})
+    assert.deepEqual(await paths.calls(), [])
+    await assert.rejects(readFile(claudeEntryReceiptPath(paths.storageRoot)), {
+      code: 'ENOENT',
+    })
+  },
+)
+
+// Value: protects=the removal under an organization's managed-mcp.json that names no codebook: the entry Codebook added, its record, its skill and its launcher all go, so the learner's Claude Code ends as it was; fails_when=the refusal of the setup reaches the removal and the entry, the record or the launcher stays for ever; no_claim=a real Claude Code program (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file); a guard that holds on the commits before it too
+test(
+  'Claude Code removal under an empty managed-mcp.json takes away the entry, the record, the skill and the launcher',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    const managedFile = join(paths.managedFolder, 'managed-mcp.json')
+    await mkdir(paths.managedFolder)
+    await writeFile(managedFile, JSON.stringify({ mcpServers: {} }))
+    // Act
+    const removed = await removeClaudeCodeSetup(paths.input)
+    // Assert
+    assert.deepEqual(removed, { entry: 'removed', skill: 'removed' })
+    assert.deepEqual(await paths.servers(), {})
+    await assert.rejects(readFile(claudeEntryReceiptPath(paths.storageRoot)), {
+      code: 'ENOENT',
+    })
+    assert.equal(await exists(paths.skillPath), false)
+    assert.equal(await exists(paths.launcherPath), false)
+    assert.equal(await exists(paths.pointerPath), false)
   },
 )
 

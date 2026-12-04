@@ -24,6 +24,7 @@ import {
   CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES,
   CLAUDE_SETUP_CHECK_ENV,
   CLAUDE_USER_CONFIG_MAX_BYTES,
+  claudeManagedExclusiveSentence,
   PRIVATE_DIRECTORY_MODE,
 } from './constants'
 import { atomicPrivateBytes } from './utils/atomicPrivateBytes'
@@ -57,10 +58,12 @@ export interface ClaudeMcpReceipt extends ClaudeMcpEntrySpec {
   configTarget?: string
 }
 
-/** What one look at Claude Code's MCP entries found: the entry named codebook, and the configuration file it was read from. */
+/** What one look at Claude Code's MCP entries found: the entry named codebook, the configuration file it was read from, and the `managed-mcp.json` that takes the user scope out of use. */
 interface ClaudeMcpInspection {
   entry: ClaudeMcpEntrySpec | 'missing' | 'other'
   config: ClaudeConfigIdentity
+  /** The path of a readable `managed-mcp.json` that stands while no managed file and no other scope declares `codebook`: Claude Code then loads no user-scope server at all (the entry above stays as the file holds it). `undefined` when no such file stands. */
+  exclusiveManagedFile: string | undefined
 }
 
 /**
@@ -377,7 +380,7 @@ function claudeConfigPaths(homeRoot: string): ClaudeConfigPaths {
 
 /**
  * Reads one JSON file of Claude Code through a link at its path, as the file {@link readLinkedFileWithinLimit} found: the resolved path is opened once and refuses a link swapped in after the resolution. Codebook writes nothing there, so a dotfiles link is read, never replaced.
- * Called for Claude Code's configuration file ({@link readClaudeConfig}), the home folder's `.mcp.json` and the managed files ({@link declaresInJsonFile}). Every way the file gives no answer (a folder, a pipe, no read right, a size over the limit, an empty file, text that is no JSON, a file that vanished after its resolution) is a refusal.
+ * Called for Claude Code's configuration file ({@link readClaudeConfig}), the home folder's `.mcp.json` and the managed files ({@link declarationInJsonFile}). Every way the file gives no answer (a folder, a pipe, no read right, a size over the limit, an empty file, text that is no JSON, a file that vanished after its resolution) is a refusal.
  * @param path - The file's path as Codebook spells it.
  * @param kind - The size limit and the remedy of a file that is too large.
  * @param retryCommand - The command a refusal names.
@@ -543,39 +546,44 @@ export function claudeManagedFolder(
   return '/etc/claude-code'
 }
 
+/** What a JSON file of Claude Code says about a server named codebook: no file stands there (`absent`), the file holds one under the key (`declares`), or the file stands and holds none (`silent`). */
+type ServerDeclaration = 'absent' | 'declares' | 'silent'
+
 /**
- * Tells whether a JSON file of Claude Code declares a server named codebook under one key.
+ * Tells whether a JSON file of Claude Code declares a server named codebook under one key, and whether the file stands at all.
  * Called for the home folder's `.mcp.json` (key `mcpServers`), a managed `managed-mcp.json` (key `mcpServers`) and the managed settings (key `managedMcpServers`). The file is read through a link ({@link readClaudeJsonFile}).
  * @param path - The file's path.
  * @param serversKey - The top-level key that holds the servers by name.
  * @param kind - The size limit and the remedy of a file that is too large.
  * @param retryCommand - The command a refusal names.
- * @returns `true` when the file holds `<serversKey>.codebook`; `false` when no file stands there, or the file holds no such server (also with no `serversKey` at all).
+ * @returns `'declares'` when the file holds `<serversKey>.codebook`; `'absent'` when no file stands there; `'silent'` when the file stands and holds no such server (also with no `serversKey` at all).
  * @throws The refusal of {@link unreadableConfigError} when the file exists and gives no answer: no read right, no regular file, too large, no JSON, a top level or a `serversKey` that is no object.
- * @example await declaresInJsonFile('/home/me/.mcp.json', 'mcpServers', HOME_MCP_FILE_KIND, 'Codebook: Set Up AI Chat') // => true for { "mcpServers": { "codebook": { "command": "node" } } }
+ * @example await declarationInJsonFile('/home/me/.mcp.json', 'mcpServers', HOME_MCP_FILE_KIND, 'Codebook: Set Up AI Chat') // => 'declares' for { "mcpServers": { "codebook": { "command": "node" } } }
  */
-async function declaresInJsonFile(
+async function declarationInJsonFile(
   path: string,
   serversKey: 'mcpServers' | 'managedMcpServers',
   kind: JsonFileKind,
   retryCommand: RetryCommandTitle,
-): Promise<boolean> {
+): Promise<ServerDeclaration> {
   const file = await readClaudeJsonFile(path, kind, retryCommand, true)
-  if (file === undefined) return false
+  if (file === undefined) return 'absent'
   const wrongShape = () =>
     unreadableConfigError(path, CONFIG_FILE_WRONG_SHAPE_CLAUSE, retryCommand)
   const top = jsonObjectSchema.safeParse(file.json)
   if (!top.success) throw wrongShape()
   // A file without the key declares nothing; a key that holds no object is a file that is not shaped like one of Claude Code's.
-  if (!Object.hasOwn(top.data, serversKey)) return false
+  if (!Object.hasOwn(top.data, serversKey)) return 'silent'
   const servers = jsonObjectSchema.safeParse(top.data[serversKey])
   if (!servers.success) throw wrongShape()
   return Object.hasOwn(servers.data, CLAUDE_MCP_SERVER_NAME)
+    ? 'declares'
+    : 'silent'
 }
 
 /**
  * Lists the files of a managed folder's `managed-settings.d` drop-in folder that Claude Code reads: every file whose name ends in `.json` and does not start with a dot (Claude Code's "Split a file-based policy across teams").
- * Called by {@link declaresInManagedFolder}.
+ * Called by {@link readManagedFolder}.
  * @param dropInFolder - The `managed-settings.d` folder.
  * @param retryCommand - The command a refusal names.
  * @returns The names of the files; none when the folder is not there.
@@ -599,22 +607,29 @@ async function dropInFileNames(
   }
 }
 
+/** What the managed files of an organization mean for a user-scope `codebook` entry: one of them provides a server of that name (`declares-codebook`); a `managed-mcp.json` stands that provides none and so takes every user-scope server out of use (`exclusive-without-codebook`, with its path); or no managed file has any effect on the entry (`no-effect`). */
+type ManagedFolderReading =
+  | { kind: 'declares-codebook' }
+  | { kind: 'exclusive-without-codebook'; path: string }
+  | { kind: 'no-effect' }
+
 /**
- * Tells whether an organization deploys a server named codebook in the managed files that Claude Code reads before every other scope.
- * Called by {@link inspectClaudeMcp}. Claude Code connects a server an organization provides (`managedMcpServers` of the managed settings, or `mcpServers` of `managed-mcp.json`) in place of a user-scope server of the same name (Claude Code's "Scope hierarchy and precedence", https://code.claude.com/docs/en/mcp#scope-hierarchy-and-precedence; "Control MCP server access for your organization", https://code.claude.com/docs/en/managed-mcp). Read here: `managed-mcp.json`, `managed-settings.json` and the files of `managed-settings.d`, each through a link and within {@link CLAUDE_MANAGED_FILE_MAX_BYTES}. Not read: a configuration profile or registry policy, server-managed settings and gateway policy (they are no files Codebook can open), plugins and connectors.
+ * Reads the managed files of an organization that Claude Code applies before every other scope, and says what they mean for a user-scope `codebook` entry.
+ * Called by {@link inspectClaudeMcp}. Claude Code connects a server an organization provides (`managedMcpServers` of the managed settings, or `mcpServers` of `managed-mcp.json`) in place of a user-scope server of the same name (Claude Code's "Scope hierarchy and precedence", https://code.claude.com/docs/en/mcp#scope-hierarchy-and-precedence; "Control MCP server access for your organization", https://code.claude.com/docs/en/managed-mcp). A `managed-mcp.json` also gives the organization exclusive control: while any such file stands, even `{"mcpServers": {}}`, Claude Code loads only the servers it defines plus `managedMcpServers`, and `claude mcp add` fails (https://code.claude.com/docs/en/managed-mcp, "Exclusive control with managed-mcp.json"), so a user-scope entry never loads. Read here: `managed-mcp.json`, `managed-settings.json` and the files of `managed-settings.d`, each through a link and within {@link CLAUDE_MANAGED_FILE_MAX_BYTES}. Not read: a configuration profile or registry policy, server-managed settings and gateway policy (they are no files Codebook can open), plugins and connectors, and the managed allowlist and denylist (`allowedMcpServers`, `deniedMcpServers`).
  * @param managedFolder - The folder of the managed files ({@link claudeManagedFolder}).
  * @param retryCommand - The command a refusal names.
- * @returns `true` when one of the files declares the server; `false` when none exists or none declares it.
+ * @returns `declares-codebook` as soon as one file declares the server; else `exclusive-without-codebook` when a readable `managed-mcp.json` stands (whatever it holds); else `no-effect`.
  * @throws The refusal of {@link unreadableConfigError} when a managed file exists and gives no answer.
- * @example await declaresInManagedFolder('/etc/claude-code', 'Codebook: Set Up AI Chat') // => false with no managed file
+ * @example await readManagedFolder('/etc/claude-code', 'Codebook: Set Up AI Chat') // => { kind: 'no-effect' } with no managed file
  */
-async function declaresInManagedFolder(
+async function readManagedFolder(
   managedFolder: string,
   retryCommand: RetryCommandTitle,
-): Promise<boolean> {
+): Promise<ManagedFolderReading> {
   const dropInFolder = join(managedFolder, 'managed-settings.d')
+  const exclusivePath = join(managedFolder, 'managed-mcp.json')
   const files: Array<[string, 'mcpServers' | 'managedMcpServers']> = [
-    [join(managedFolder, 'managed-mcp.json'), 'mcpServers'],
+    [exclusivePath, 'mcpServers'],
     [join(managedFolder, 'managed-settings.json'), 'managedMcpServers'],
     ...(await dropInFileNames(dropInFolder, retryCommand)).map(
       (name): [string, 'managedMcpServers'] => [
@@ -623,18 +638,22 @@ async function declaresInManagedFolder(
       ],
     ),
   ]
+  let hasExclusiveFile = false
   for (const [path, serversKey] of files) {
-    if (
-      await declaresInJsonFile(
-        path,
-        serversKey,
-        MANAGED_FILE_KIND,
-        retryCommand,
-      )
+    const declaration = await declarationInJsonFile(
+      path,
+      serversKey,
+      MANAGED_FILE_KIND,
+      retryCommand,
     )
-      return true
+    if (declaration === 'declares') return { kind: 'declares-codebook' }
+    // A readable managed-mcp.json that declares nothing still takes the user scope out of use.
+    if (path === exclusivePath && declaration === 'silent')
+      hasExclusiveFile = true
   }
-  return false
+  return hasExclusiveFile
+    ? { kind: 'exclusive-without-codebook', path: exclusivePath }
+    : { kind: 'no-effect' }
 }
 
 /**
@@ -699,11 +718,11 @@ function userEntryOf(
 
 /**
  * Reads the entry named codebook the way Claude Code resolves it for a run in the home folder, from its configuration file as data, so no `claude` command runs and no server starts (`claude mcp get` and `claude mcp list` health-check, that is start, every server they show, a learner's own `codebook` server included).
- * Called by {@link ensureClaudeMcpEntry} and {@link removeClaudeMcpEntry} before they decide anything, and by {@link addRecordedEntry} after a failed `claude mcp add`. The first step that answers decides: the configuration file ({@link readClaudeConfig}); the local scope of the home folder, the home folder's own `.mcp.json` ({@link declaresInJsonFile}) and the managed files of an organization ({@link declaresInManagedFolder}), all `'other'` because Claude Code uses them before the user scope; the user scope. A home `.mcp.json` or managed file that exists and cannot be read in full (no read right, no regular file, too large, no JSON) is no answer: the read refuses, so setup adds nothing beside a server it cannot see and removal deletes nothing on a guess.
+ * Called by {@link ensureClaudeMcpEntry} and {@link removeClaudeMcpEntry} before they decide anything, and by {@link addRecordedEntry} after a failed `claude mcp add`. The first step that answers decides: the configuration file ({@link readClaudeConfig}); the local scope of the home folder, the home folder's own `.mcp.json` ({@link declarationInJsonFile}) and the managed files of an organization ({@link readManagedFolder}), all `'other'` because Claude Code uses them before the user scope; the user scope. A readable `managed-mcp.json` that declares no `codebook` leaves the entry as the user scope holds it and is returned as `exclusiveManagedFile`, because Claude Code then loads no user-scope server: the setup refuses on it, and the removal ignores it. A home `.mcp.json` or managed file that exists and cannot be read in full (no read right, no regular file, too large, no JSON) is no answer: the read refuses, so setup adds nothing beside a server it cannot see and removal deletes nothing on a guess.
  * @param homeRoot - The home folder, which is also the working folder of the claude commands.
  * @param retryCommand - The command a refusal tells the learner to run again: the setup, or the removal.
  * @param managedFolder - The folder of an organization's managed files ({@link claudeManagedFolder}).
- * @returns The entry as {@link readClaudeMcpEntry} returns it, with the identity of the configuration file it was read from.
+ * @returns The entry as {@link readClaudeMcpEntry} returns it, the identity of the configuration file it was read from, and the `managed-mcp.json` that takes the user scope out of use (none when no such file stands, or when another scope or a managed file declares `codebook`, which makes the entry `'other'` already).
  * @throws The refusal of {@link unreadableConfigError}, naming the file and the case (no read right, no regular file, too large, no JSON, not shaped like Claude Code's), when a file that decides the answer cannot be read.
  * @example await inspectClaudeMcp('/home/me', 'Codebook: Set Up AI Chat', '/etc/claude-code') // => { entry: { command: '/usr/bin/node', args: [...] }, config: { path: '/home/me/.claude.json', target: '/home/me/.claude.json', fileId: '16777230:9786241' } }
  */
@@ -723,24 +742,32 @@ async function inspectClaudeMcp(
       CONFIG_FILE_WRONG_SHAPE_CLAUSE,
       retryCommand,
     )
-  const isOtherScope =
+  const isInOtherScope =
     servers.hasLocalEntry ||
-    (await declaresInJsonFile(
+    (await declarationInJsonFile(
       join(homeRoot, '.mcp.json'),
       'mcpServers',
       HOME_MCP_FILE_KIND,
       retryCommand,
-    )) ||
-    (await declaresInManagedFolder(managedFolder, retryCommand))
+    )) === 'declares'
+  // The managed files are read only when no scope above them already settled the entry.
+  const managed: ManagedFolderReading = isInOtherScope
+    ? { kind: 'no-effect' }
+    : await readManagedFolder(managedFolder, retryCommand)
   return {
-    entry: isOtherScope ? 'other' : userEntryOf(servers.userServers),
+    entry:
+      isInOtherScope || managed.kind === 'declares-codebook'
+        ? 'other'
+        : userEntryOf(servers.userServers),
     config: config.identity,
+    exclusiveManagedFile:
+      managed.kind === 'exclusive-without-codebook' ? managed.path : undefined,
   }
 }
 
 /**
  * Reads the entry named codebook the way Claude Code resolves it for a run in the home folder, from its configuration file as data, so no `claude` command runs and no server starts (`claude mcp get` and `claude mcp list` health-check, that is start, every server they show, a learner's own `codebook` server included).
- * Called by tests and by the commands through {@link inspectClaudeMcp}, which also keeps the identity of the file the entry was read from.
+ * Called by tests and by the commands through {@link inspectClaudeMcp}, which also keeps the identity of the file the entry was read from. A `managed-mcp.json` that declares no `codebook` is no part of this answer: {@link ensureClaudeMcpEntry} refuses on it, and {@link removeClaudeMcpEntry} ignores it.
  * @param homeRoot - The home folder, which is also the working folder of the claude commands.
  * @param retryCommand - The command a refusal tells the learner to run again: the setup, or the removal.
  * @param managedFolder - The folder of an organization's managed files; the system folder of this operating system by default.
@@ -987,7 +1014,7 @@ async function addRecordedEntry(
  * @param homeRoot - The folder the claude commands run in; tests pass a temporary one.
  * @param managedFolder - The folder of an organization's managed files ({@link claudeManagedFolder}); tests pass a temporary one.
  * @returns What happened ({@link ClaudeMcpEntryChange}).
- * @throws {@link CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE} for an entry that is the learner's (it stays), the refusal of {@link unreadableConfigError} (it names the file and the case, and the setup command) when a file that decides the answer cannot be read or the configuration file changed under the setup, before anything is changed or after a failed `add` whose result could not be read, and a fixed sentence when a claude command failed; a failed `remove` leaves the record as it was, and a failed `add` that confirms no entry stands leaves no record (the replaced entry is gone).
+ * @throws {@link claudeManagedExclusiveSentence} when a readable `managed-mcp.json` that declares no `codebook` stands (nothing is added, replaced or deleted, whether or not an entry already stands), {@link CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE} for an entry that is the learner's (it stays), the refusal of {@link unreadableConfigError} (it names the file and the case, and the setup command) when a file that decides the answer cannot be read or the configuration file changed under the setup, before anything is changed or after a failed `add` whose result could not be read, and a fixed sentence when a claude command failed; a failed `remove` leaves the record as it was, and a failed `add` that confirms no entry stands leaves no record (the replaced entry is gone).
  * @example await ensureClaudeMcpEntry('claude', spec, '/private') // => 'added'
  */
 export async function ensureClaudeMcpEntry(
@@ -998,11 +1025,14 @@ export async function ensureClaudeMcpEntry(
   managedFolder = claudeManagedFolder(),
 ): Promise<ClaudeMcpEntryChange> {
   const receipt = await readReceipt(storageRoot)
-  const { entry: existing, config } = await inspectClaudeMcp(
-    homeRoot,
-    SET_UP_COMMAND_TITLE,
-    managedFolder,
-  )
+  const {
+    entry: existing,
+    config,
+    exclusiveManagedFile,
+  } = await inspectClaudeMcp(homeRoot, SET_UP_COMMAND_TITLE, managedFolder)
+  // An entry in the user scope never loads while a managed-mcp.json stands: nothing is added, and an entry that stands is not reported ready (it keeps its record, so the removal still takes it away).
+  if (exclusiveManagedFile !== undefined)
+    throw new Error(claudeManagedExclusiveSentence(exclusiveManagedFile))
   const place: AddPlace = {
     homeRoot,
     managedFolder,

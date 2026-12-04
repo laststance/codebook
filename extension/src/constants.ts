@@ -539,6 +539,17 @@ export const CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES = 1_048_576
 export const CLAUDE_MANAGED_FILE_MAX_BYTES = 1_048_576
 /** The largest configuration file of Claude Code (`.claude.json` in the home folder or in `CLAUDE_CONFIG_DIR`, or the older `.config.json` in `.claude` or in `CLAUDE_CONFIG_DIR`, which Claude Code uses in its place when it exists) that the Claude Code setup reads to find the `codebook` entry, after it follows a link at the path; a larger file is no answer. 64 MiB, because Claude Code keeps per-project history in this file, which grows far past the few kilobytes of its server entries. */
 export const CLAUDE_USER_CONFIG_MAX_BYTES = 67_108_864
+/**
+ * What the learner reads when a `managed-mcp.json` of an organization stands and declares no `codebook` server: with that file, Claude Code loads only the servers it defines (plus `managedMcpServers`), so no entry in the user scope, Codebook's included, ever loads.
+ * Called by the Claude Code setup (`ensureClaudeMcpEntry`) instead of reporting an entry ready or adding one; the removal never shows it, because taking away an entry that never loads is harmless (Claude Code's "Exclusive control with managed-mcp.json", https://code.claude.com/docs/en/managed-mcp).
+ * @param managedFilePath - The `managed-mcp.json` as Codebook found it.
+ * @returns The refusal sentence, which names that file and the one way out.
+ * @example claudeManagedExclusiveSentence('/etc/claude-code/managed-mcp.json') // => "Your organization's managed-mcp.json at /etc/claude-code/managed-mcp.json controls which MCP servers Claude Code loads, so a codebook entry that Codebook adds would not load. Ask your administrator to add Codebook's server to that file."
+ */
+export const claudeManagedExclusiveSentence = (
+  managedFilePath: string,
+): string =>
+  `Your organization's managed-mcp.json at ${managedFilePath} controls which MCP servers Claude Code loads, so a ${CLAUDE_MCP_SERVER_NAME} entry that Codebook adds would not load. Ask your administrator to add Codebook's server to that file.`
 /** The largest record of the entry Codebook added to Claude Code (`claude-mcp/entry.json`: one command and its arguments) that is read; a larger file is no record, because the one Codebook writes is a few hundred bytes. The launcher reads its pointer (`claude-mcp/current.json`: one path) within the same bound. */
 export const CLAUDE_MCP_RECORD_LIMIT_BYTES = 16_384
 /** Longest wait for the receipts check the Devin Desktop bridge runs before it opens a new upstream session after the first one expired. */

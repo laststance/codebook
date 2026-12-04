@@ -634,6 +634,171 @@ test(
   },
 )
 
+/**
+ * The sentence the learner reads when a managed-mcp.json takes the user scope out of use, written out so a change of its wording fails the tests.
+ * @param path - The managed-mcp.json the sentence names.
+ * @returns The whole sentence.
+ * @example exclusiveSentence('/etc/claude-code/managed-mcp.json') // => "Your organization's managed-mcp.json at /etc/claude-code/managed-mcp.json controls which MCP servers Claude Code loads, so a codebook entry that Codebook adds would not load. Ask your administrator to add Codebook's server to that file."
+ */
+const exclusiveSentence = (path: string): string =>
+  `Your organization's managed-mcp.json at ${path} controls which MCP servers Claude Code loads, so a codebook entry that Codebook adds would not load. Ask your administrator to add Codebook's server to that file.`
+
+// Value: protects=the exclusive control of an organization's managed-mcp.json, even an empty one: while it stands Claude Code loads no user-scope server, so setup refuses with the sentence that names the file, runs no claude mcp add and writes no record; fails_when=setup adds an entry (and a record) that Claude Code never loads, and the chat then lacks Codebook's tools with no word why; no_claim=a real Claude Code program, which itself refuses the add with its enterprise-configuration message (the stand-in does not); seam=a managed folder that holds only {"mcpServers": {}}
+test(
+  'Claude Code setup refuses and adds no entry when the organization has an empty managed-mcp.json',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await mkdir(paths.managedFolder)
+    await writeFile(
+      join(paths.managedFolder, 'managed-mcp.json'),
+      JSON.stringify({ mcpServers: {} }),
+    )
+    // Act
+    const message = await messageOf(setUp(paths, SPEC))
+    // Assert
+    assert.equal(
+      message,
+      exclusiveSentence(join(paths.managedFolder, 'managed-mcp.json')),
+    )
+    assert.deepEqual(await paths.servers(), {})
+    assert.deepEqual(await paths.verbs(), [])
+    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
+  },
+)
+
+// Value: protects=a fresh check over an entry that was set up before the organization deployed a managed-mcp.json: the entry equals the spec, but Claude Code no longer loads it, so setup reports the refusal and not that the entry is current, and keeps the entry and its record for the removal; fails_when=setup answers current for an entry that never loads; no_claim=a real Claude Code program (the stand-in keeps the entries in .claude.json)
+test(
+  'Claude Code setup does not report an entry current once a managed-mcp.json that names no codebook stands',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUp(paths, SPEC)
+    await mkdir(paths.managedFolder)
+    await writeFile(
+      join(paths.managedFolder, 'managed-mcp.json'),
+      JSON.stringify({ mcpServers: {} }),
+    )
+    // Act
+    const message = await messageOf(setUp(paths, SPEC))
+    // Assert
+    assert.equal(
+      message,
+      exclusiveSentence(join(paths.managedFolder, 'managed-mcp.json')),
+    )
+    assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
+    assert.deepEqual(await paths.verbs(), ['add'])
+    assert.deepEqual(
+      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
+      recordOf(paths, SPEC),
+    )
+  },
+)
+
+// Value: protects=a setup for a new Node under the same managed-mcp.json: the recorded entry would be replaced by one that never loads either, so setup refuses before its remove and the entry, its record and the Node it names stay as they were; fails_when=setup removes the old entry and adds a new one although neither loads; no_claim=a real Claude Code program (the stand-in keeps the entries in .claude.json)
+test(
+  'Claude Code setup for a new Node replaces nothing while a managed-mcp.json names no codebook',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUp(paths, SPEC)
+    await mkdir(paths.managedFolder)
+    await writeFile(
+      join(paths.managedFolder, 'managed-mcp.json'),
+      JSON.stringify({
+        mcpServers: { other: { type: 'stdio', command: '/opt/org/other' } },
+      }),
+    )
+    // Act
+    const message = await messageOf(setUp(paths, NEXT_SPEC))
+    // Assert
+    assert.equal(
+      message,
+      exclusiveSentence(join(paths.managedFolder, 'managed-mcp.json')),
+    )
+    assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
+    assert.deepEqual(await paths.verbs(), ['add'])
+    assert.deepEqual(
+      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
+      recordOf(paths, SPEC),
+    )
+  },
+)
+
+// Value: protects=the removal under a managed-mcp.json that names no codebook: the entry Codebook added never loads, so taking it away is harmless and the learner's Claude Code is left as it was before the setup; fails_when=the new refusal of the setup reaches the removal, and Codebook's own receipted entry and record stay for ever; no_claim=a real Claude Code program (the stand-in keeps the entries in .claude.json); a guard that holds on the commits before it too (the removal never read this case as a refusal)
+test(
+  'Claude Code removal still removes its own entry and record while a managed-mcp.json names no codebook',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUp(paths, SPEC)
+    await mkdir(paths.managedFolder)
+    await writeFile(
+      join(paths.managedFolder, 'managed-mcp.json'),
+      JSON.stringify({ mcpServers: {} }),
+    )
+    // Act
+    const removal = await takeAway(paths)
+    // Assert
+    assert.equal(removal, 'removed')
+    assert.deepEqual(await paths.servers(), {})
+    assert.deepEqual(await paths.verbs(), ['add', 'remove'])
+    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
+  },
+)
+
+// Value: protects=a managed-mcp.json that stands without any server table: it still takes control of the user scope, so setup refuses on its mere presence; fails_when=a file of {} reads as no managed file and setup adds an entry that never loads; no_claim=what Claude Code does with an invalid managed-mcp.json (the read refuses an unreadable one separately); seam=a managed folder that holds only {}
+test(
+  'Claude Code setup refuses when the organization has a managed-mcp.json with no server table',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await mkdir(paths.managedFolder)
+    await writeFile(join(paths.managedFolder, 'managed-mcp.json'), '{}')
+    // Act
+    const message = await messageOf(setUp(paths, SPEC))
+    // Assert
+    assert.equal(
+      message,
+      exclusiveSentence(join(paths.managedFolder, 'managed-mcp.json')),
+    )
+    assert.deepEqual(await paths.verbs(), [])
+  },
+)
+
+// Value: protects=the sentence that fits: a managed-mcp.json that names no codebook beside a managed-settings.json that provides one: the organization's server loads, so the entry is another's and setup says that server is not Codebook's, not that nothing loads; fails_when=the exclusive-control sentence hides that a codebook server of the organization stands; no_claim=a real Claude Code program
+test(
+  'Claude Code setup names the organization server, not exclusive control, when managed-settings.json provides a codebook server',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await mkdir(paths.managedFolder)
+    await writeFile(
+      join(paths.managedFolder, 'managed-mcp.json'),
+      JSON.stringify({ mcpServers: {} }),
+    )
+    await writeFile(
+      join(paths.managedFolder, 'managed-settings.json'),
+      JSON.stringify({
+        managedMcpServers: {
+          codebook: { type: 'http', url: 'https://mcp.example.com/mcp' },
+        },
+      }),
+    )
+    // Act
+    const message = await messageOf(setUp(paths, SPEC))
+    // Assert
+    assert.equal(message, CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)
+    assert.deepEqual(await paths.verbs(), [])
+  },
+)
+
 // Value: protects=a home .mcp.json that is a link into dotfiles and declares codebook: Claude Code uses it before the user scope, so the removal keeps the user-scope entry and its record although it equals the record; fails_when=the link is not followed, the file reads as absent, and the removal deletes the entry; no_claim=a real Claude Code program (the stand-in removes from .claude.json only)
 test(
   'Claude Code removal keeps the entry when the home .mcp.json is a link to a file that declares codebook',
