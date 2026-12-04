@@ -463,7 +463,7 @@ test(
   },
 )
 
-// Value: protects=the learner reading only what Remove Managed Claude Code Setup really did: nothing, the skill removed, Codebook's record of an MCP server the learner already removed cleared, and for an MCP server that still stands the command that removes it, which Codebook never runs; fails_when=the sentence claims Codebook removed an MCP server (it never does), names a server when only the skill went, reads as a success when nothing was set up, or omits the command for a server that stands
+// Value: protects=the learner reading only what Remove Managed Claude Code Setup really did: nothing, the skill removed, Codebook's record of an MCP server the learner already removed cleared, and for an MCP server that still stands the command that removes it, which Codebook never runs; fails_when=the sentence claims Codebook removed an MCP server (it never does), names a server when only the skill went, reads as a success when nothing was set up, or omits the command for a server that stands; no_claim=the removal's own work and what reaches the learner's screen (the wording is checked here alone; the window tests show it)
 test('the Claude Code removal sentence names only what the removal did', () => {
   // Arrange / Act
   const nothing = claudeRemovalMessage({
