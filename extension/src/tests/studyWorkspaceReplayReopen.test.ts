@@ -3191,3 +3191,152 @@ test('the Wiki opening the ready recording after only its source tab was closed 
     await harness.close()
   }
 })
+
+/**
+ * Opens a saved replay beside Cursor's Agent chat part, as the learner has it before View: Close All Editor Groups: Cursor 3.30.14's model (an emptied first group closes when a group is added above it; a show goes into the main editor's last active group while the chat has the keyboard), the replay read at a moment, and the chat part standing with its tab.
+ * @param positionMs - The moment to read; 100 ms is the recorded stop, 20 ms lies between recorded stops.
+ * @returns The harness and the chat part's handle.
+ * @example const { harness, chat } = await cursorReplayBesideAgentChat(100)
+ */
+async function cursorReplayBesideAgentChat(positionMs: number) {
+  const harness = await recordedReaderHarness(true, true)
+  harness.useHostAppName('Cursor')
+  harness.closeEmptiedGroupAtInsertion()
+  harness.redirectShowsBesideChatToLastActiveGroup()
+  await harness.reader.close()
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  const chat = harness.addSeparateEditorPart()
+  harness.leaveEmptyGroup(1)
+  await readReplayAt(harness, positionMs)
+  return { harness, chat }
+}
+
+/**
+ * Closes every tab of the main editor and every group but the one the editor keeps, as View: Close All Editor Groups does, and leaves Cursor's Agent chat part with its tab and the keyboard in its input, where the learner's click into the Learning Outline finds it.
+ * @param harness - The harness {@link cursorReplayBesideAgentChat} made.
+ * @param chat - The chat part's handle.
+ * @example await closeAllEditorGroupsBesideAgentChat(harness, chat)
+ */
+async function closeAllEditorGroupsBesideAgentChat(
+  harness: Awaited<ReturnType<typeof cursorReplayBesideAgentChat>>['harness'],
+  chat: Awaited<ReturnType<typeof cursorReplayBesideAgentChat>>['chat'],
+): Promise<void> {
+  const mainTabs = harness.groups
+    .filter((group) => !group.tabs.includes(chat.tab))
+    .flatMap((group) => group.tabs)
+  await harness.editor.window.tabGroups.close(mainTabs, true)
+  // The editor closes a main group its last tab left empty, unless the group is locked (workbench.editor.closeEmptyGroups).
+  for (const group of harness.groups.filter(
+    (candidate) =>
+      !candidate.tabs.includes(chat.tab) &&
+      !candidate.tabs.length &&
+      !candidate.locked,
+  ))
+    await harness.editor.window.tabGroups.close(group, true)
+  chat.focusTab()
+}
+
+/**
+ * Lists what each editor group holds, in column order, so a test compares the whole layout.
+ * @param harness - The harness whose groups are listed.
+ * @returns One entry per group: its column and its tab labels.
+ * @example editorGroupTabs(harness) // => [{ column: 1, tabs: ['codebook · Recorded application'] }]
+ */
+function editorGroupTabs(
+  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
+) {
+  return harness.groups.map((group) => ({
+    column: group.viewColumn,
+    tabs: group.tabs.map((tab) => tab.label),
+  }))
+}
+
+for (const moment of [
+  { name: 'a recorded stop', positionMs: 100 },
+  { name: 'a moment between recorded stops', positionMs: 20 },
+]) {
+  // Value: protects=the learner's Learning Outline click in Cursor after View: Close All Editor Groups, with the Agent chat holding the keyboard: the replay's Application pane comes back in a group of its own and the recorded source in a group below it, so the application stays in view (Cycle 0161 native, Cursor 3.32.25: "Recorded application is covered by another tab", the two tabs in ONE group); fails_when=the replay's new Application group is the main editor's only group and the last one active, so Cursor shows the source in front of the Application in that group (the harness's redirect of shows beside the chat) and the pane is covered; no_claim=VS Code's own Close All Editor Groups and Cursor's Agent part (the tabs are closed through the editor's group close, and the chat part stands with its tab); the pixels of the placed source
+  test(`in Cursor, clicking a Learning Outline item at ${moment.name} after Close All Editor Groups places the recorded source below the Application, not over it`, async () => {
+    // Arrange: a saved replay is read beside Cursor's Agent chat part, then the learner closes every editor group and the chat input has the keyboard.
+    const { harness, chat } = await cursorReplayBesideAgentChat(
+      moment.positionMs,
+    )
+    try {
+      await closeAllEditorGroupsBesideAgentChat(harness, chat)
+
+      // Act: the click runs codebook.selectLearningItem, which calls select; the item lies at the recorded stop (100 ms).
+      await harness.reader.select('repository/interface/theme')
+      await harness.controller.settle()
+
+      // Assert: the Application is alone in its group, the source stands in a group of its own, and the replay is ready at the clicked moment.
+      assert.deepEqual(editorGroupTabs(harness), [
+        { column: 1, tabs: ['codebook · Recorded application'] },
+        { column: 2, tabs: ['Captured-source.mts'] },
+        { column: 3, tabs: ['New Agent'] },
+      ])
+      assert.deepEqual(
+        {
+          readiness: harness.controller.state().readiness,
+          presentedMs: harness.controller.state().presentedMs,
+          reason: harness.controller.state().reason,
+          errors: [...harness.reader.inspect().view!.errors],
+          sourceVisible: isRecordedSourceVisible(harness),
+        },
+        {
+          readiness: 'ready',
+          presentedMs: 100,
+          reason: undefined,
+          errors: [],
+          sourceVisible: true,
+        },
+      )
+    } finally {
+      await harness.close()
+    }
+  })
+}
+
+// Value: protects=the next recorded stop after a Learning Outline click in Cursor that followed View: Close All Editor Groups: the replay moves on (the Study pane's seek, as |▶ sends it) and is not stopped with "Application ownership changed"; fails_when=the click put the source in front of the Application in the Application's own group, so the pane is covered, the replay must reveal it again for the next frame, and the reveal refuses to cover the tab that is in front (assertApplicationReveal) and stops the playback (Cycle 0161 native, Cursor 3.32.25, step 4); no_claim=the Study pane's own button (the pane's seek message is delivered to the reader) and Cursor's own report of the covered pane (notifyViewState stands in for it)
+test('in Cursor, the next recorded stop after a Learning Outline click that followed Close All Editor Groups plays and is not refused for the Application pane', async () => {
+  // Arrange: the click after Close All Editor Groups has placed the replay again, and Cursor has reported the Application pane's view state.
+  const { harness, chat } = await cursorReplayBesideAgentChat(20)
+  try {
+    await closeAllEditorGroupsBesideAgentChat(harness, chat)
+    await harness.reader.select('repository/interface/theme')
+    await harness.controller.settle()
+    harness
+      .nativePanels()
+      .find((panel) => panel.kind === 'codebook.scopedBrowser')
+      ?.notifyViewState()
+    await harness.controller.settle()
+
+    // Act: |▶ seeks to the next recorded stop from the Study pane.
+    harness.receiveContext({
+      type: 'playback',
+      action: 'seek',
+      positionMs: 228,
+      revision: harness.reader.inspect().view!.revision,
+      expectedRevision: harness.controller.state().revision,
+    })
+    await waitUntil(
+      () =>
+        harness.controller.state().presentedMs === 228 ||
+        harness.controller.state().readiness === 'failed',
+      'the seek to the next recorded stop presented or failed',
+      2_000,
+    )
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      {
+        readiness: harness.controller.state().readiness,
+        presentedMs: harness.controller.state().presentedMs,
+        reason: harness.controller.state().reason,
+      },
+      { readiness: 'ready', presentedMs: 228, reason: undefined },
+    )
+  } finally {
+    await harness.close()
+  }
+})
