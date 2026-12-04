@@ -199,7 +199,13 @@ export class ReplayOpening {
       })
     }
     // The learner's own open places the recorded source again when its tab is gone; the Wiki's evidence open keeps the background rules.
-    if (origin === 'study') this.sendForLearner(openCommand)
+    if (origin === 'study')
+      this.sendForLearner(() => {
+        openCommand()
+        // A recording that is ready already takes no reload from the command, so with its source not shown the open presents the moment again; a reload that the command started, or a load still running, ignores this.
+        if (this.sourceReturnOfEntry('study', false) !== undefined)
+          this.host.playback!.reveal()
+      })
     else openCommand()
     // The open was accepted, so an earlier refused replay control no longer describes the replay.
     if (this.host.errors.delete('replay-control')) this.host.publish()
@@ -209,26 +215,48 @@ export class ReplayOpening {
    * Sends the playback command of a learner's own reader open and marks the presentation it queues as the learner's, so {@link presentPlayback} places the recorded source again even when the learner closed its tab.
    * Called by {@link openRecording} for the learner's recording opens (the learning library, the Study pane, Retry's Reload), by {@link StudyWorkspace.select} for a click in the Learning Outline or the Study pane's item list, and by {@link revealPlaybackForEntry} for Open Study Workspace. An agent's moves never come through here: they reach the controller through the service, so a seek with no learner open is still refused when the learner hid the source.
    * The mark names the request's presentation revision, so a later request of anyone, or an earlier one that the command superseded, is no learner's open.
+   * A command that queued nothing (a second learner open while the first one's presentation still runs) leaves the mark as it is: it is set only when the revision advanced and never cleared up front, because a mark of an older revision cannot match a later request (Cycle 0161 R12).
    * @param send - The command to the playback controller (a seek, an open or a reveal).
-   * @throws What `send` throws; no mark is left then.
+   * @throws What `send` throws; the mark stays as it was then.
    * @example this.sendForLearner(() => this.host.playback!.command({ studyId, action: 'seek', expectedRevision: revision, positionMs: 100 }))
    */
   sendForLearner(send: () => unknown): void {
-    this.learnerPresentationRevision = undefined
     const playback = this.host.playback!
     const revisionBefore = playback.state().presentationRevision
     send()
     const revisionAfter = playback.state().presentationRevision
-    // A command that the controller answered without a request (the recording is shown already) leaves no presentation to mark.
+    // A command that the controller answered without a request (the recording is shown already, or its presentation still runs) leaves the mark of the request that runs.
     if (revisionAfter !== revisionBefore)
       this.learnerPresentationRevision = revisionAfter
+  }
+
+  /**
+   * Tells how a reader entry returns the recorded source to view: as a learner's own placement when its tab is not shown, else not at all.
+   * Called by {@link StudyWorkspace.open} before the entry's render and again before its reveal, and by {@link openRecording} for a learner's open of a recording that is ready already (decision O4: closing only the source tab is covered, not only Close All Editor Groups).
+   * @param origin - The entry's origin; only `study` is a learner's own open.
+   * @param forAgent - `true` for an entry an agent asked for, which never places a source the learner closed.
+   * @returns
+   * - `learner` when a learner's own entry finds a shown recording whose recorded source is not shown ({@link StudyWorkspace.sourceReady} is `false`)
+   * - `undefined` for every other entry, and when the source is shown, so nothing runs again
+   * @example this.sourceReturnOfEntry('study', false) // => 'learner' after the learner closed only the source tab
+   * @example this.sourceReturnOfEntry('study', true) // => undefined: an agent's entry never places a closed source
+   */
+  sourceReturnOfEntry(
+    origin: 'study' | 'repository' | 'presentation',
+    forAgent: boolean,
+  ): RecordedSourceReturn | undefined {
+    // The Wiki's evidence open, a layout change and an agent's entry keep the background rules.
+    if (origin !== 'study' || forAgent) return undefined
+    return this.host.recordingActive && !this.host.sourceReady()
+      ? 'learner'
+      : undefined
   }
 
   /**
    * Shows the committed moment again as part of a reader entry ({@link StudyWorkspace.open}), marking the presentation as a learner's open unless an agent or a presentation change asked for the entry.
    * @param origin - The entry's origin: `study` is the learner's own Open Study Workspace, Recording or selection entry; `repository` (the Wiki) and `presentation` (a layout change) keep the background rules.
    * @param forAgent - `true` for an entry an agent asked for ({@link StudyWorkspace.open}); its reveal never places a source the learner closed.
-   * @example this.revealPlaybackForEntry('study', false) // the learner's Open Study Workspace after Close All Editor Groups
+   * @example this.revealPlaybackForEntry('study', false) // the learner's Open Study Workspace after Close All Editor Groups or after closing only the source tab
    */
   revealPlaybackForEntry(
     origin: 'study' | 'repository' | 'presentation',

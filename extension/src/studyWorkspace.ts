@@ -6604,6 +6604,8 @@ export class StudyWorkspace {
         sourcePlacement
           ? { kind: 'reentry', receipt: sourcePlacement }
           : undefined,
+        // A learner's own entry places the recorded source again when its tab is gone, so the render does not refuse the entry as a background move (Cycle 0161 R11, decision O4).
+        this.replayOpening.sourceReturnOfEntry(origin, forAgent),
       )
       // Study embeds outline and moment controls; keep the learner's side and bottom panels as arranged.
       this.assertLifetime(lifetime)
@@ -6689,7 +6691,12 @@ export class StudyWorkspace {
       // Article Return retains the viewport but clears its frame; explicit reentry must present that committed moment again.
       if (
         this.recordingActive &&
-        (firstOpen || !this.replayViewport || this.playback?.state().cleared)
+        (firstOpen ||
+          !this.replayViewport ||
+          this.playback?.state().cleared ||
+          // Only the source tab was closed: nothing was cleared, yet the learner's entry shows the moment again with its source.
+          this.replayOpening.sourceReturnOfEntry(origin, forAgent) !==
+            undefined)
       ) {
         const pendingBefore = this.playback?.state().presentationRevision
         this.replayOpening.revealPlaybackForEntry(origin, forAgent)
@@ -12774,7 +12781,7 @@ export class StudyWorkspace {
    * @param forceSource - Renders also when the selection did not change.
    * @param signal - The caller's cancellation; an aborted render ends its loading state without an error line.
    * @param placement - The layout receipt an explicit reentry may restore the source into ({@link open}); without it the source stays in the group that shows it. No arrangement passes a column of its own (row 630): the Arrange control is a Restore, which shows no source.
-   * @param recordedSourceReturn - `committed` when the controller is re-presenting its committed moment after a recorded-surface return: it permits source visibility recovery, never a new seek over a learner-hidden input. `learner` when a learner's own reader open asks for the moment ({@link RecordedSourceReturn}): it places the source again also when the learner closed its tab. Omitted for a background move, which refuses to recreate a source the learner hid.
+   * @param recordedSourceReturn - `committed` when the controller is re-presenting its committed moment after a recorded-surface return: it permits source visibility recovery, never a new seek over a learner-hidden input. `learner` when a learner's own reader open asks for the moment ({@link RecordedSourceReturn}): it places the source again also when the learner closed only its tab or every tab. Omitted for a background move, which refuses to recreate a source the learner hid.
    * @returns Once the source is shown, the render was superseded, or its failure was reported as the reader's `reader` line with the loading state ended.
    * @throws The signal's reason when it aborted before the render was queued, or the lifetime error when the reader closed meanwhile.
    * @example await this.renderSelection(true, !this.sourceReady(), signal)
@@ -13470,11 +13477,11 @@ export class StudyWorkspace {
 
   /**
    * Says whether a render of a recorded moment may bring its source back into view, so that {@link renderSelection} does not refuse it as a background move over a source the learner hid.
-   * A learner's own reader open ({@link ReplayOpening.sendForLearner}) always may: it places the source again, also when the learner closed every tab with View: Close All Editor Groups. A committed-moment return may only while its tab survives ({@link recordedSourceCanReturn}); a background move never may.
+   * A learner's own reader open ({@link ReplayOpening.sendForLearner}, {@link ReplayOpening.sourceReturnOfEntry}) always may: it places the source again, also when the learner closed only its tab or every tab with View: Close All Editor Groups. A committed-moment return may only while its tab survives ({@link recordedSourceCanReturn}); a background move never may.
    * @param uri - Historical display the render would show.
    * @param recordedSourceReturn - How the presentation was asked for; omitted for a background move.
    * @returns `true` when the source may return into view; `false` when its absence must refuse the render.
-   * @example this.admitsRecordedSourceReturn(currentView.uri, 'learner') // => true after Close All Editor Groups
+   * @example this.admitsRecordedSourceReturn(currentView.uri, 'learner') // => true after Close All Editor Groups, and after closing only the source tab
    * @example this.admitsRecordedSourceReturn(currentView.uri, undefined) // => false: a background seek never recreates a hidden source
    */
   private admitsRecordedSourceReturn(

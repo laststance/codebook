@@ -38,7 +38,7 @@ export function recordedFrameLabel(positionMs: number): string {
 /**
  * How a presentation of a recorded moment may bring back the native source input that the learner closed or hid; read by `StudyWorkspace.renderSelection`. No value is a background move (a seek, a Play tick), which refuses to recreate a source the learner hid.
  * `committed`: the controller re-presents its committed moment after a recorded-surface return; it restores the source only while its tab survives beneath the owned Wiki or no active tab.
- * `learner`: a learner's own reader open (Learning Outline, learning library, Open Study Workspace); it places the source again also when its tab is gone, as the open's own placement.
+ * `learner`: a learner's own reader open (Learning Outline, learning library, Open Study Workspace); it places the source again also when only its tab or every tab is gone, as the open's own placement.
  */
 export type RecordedSourceReturn = 'committed' | 'learner'
 
