@@ -7,6 +7,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -87,6 +88,8 @@ async function fixture(context: {
     claudeExtensionPath,
     resolveNode: async () => NODE,
     homeRoot,
+    // A folder that holds no managed file, so no file of the machine the test runs on decides.
+    managedFolder: join(directory, 'managed'),
   }
   // Only a file the fake program never wrote is empty; any other read error (a permission, a folder at the path) goes on to the test.
   const readOrWhenMissing = (path: string, whenMissing: string) =>
@@ -105,6 +108,8 @@ async function fixture(context: {
   return {
     input,
     directory,
+    // The folder with its links resolved: a temporary folder is reached through `/var` and `/private/var` on macOS.
+    realDirectory: await realpath(directory),
     homeRoot,
     storageRoot,
     extensionPath,
@@ -879,7 +884,11 @@ test(
       JSON.parse(
         await readFile(claudeEntryReceiptPath(paths.storageRoot), 'utf8'),
       ),
-      claudeEntrySpec(paths.storageRoot, NODE),
+      {
+        ...claudeEntrySpec(paths.storageRoot, NODE),
+        configPath: join(paths.directory, '.claude.json'),
+        configTarget: join(paths.realDirectory, '.claude.json'),
+      },
     )
     assert.ok(await exists(paths.launcherPath))
     assert.ok(await exists(paths.pointerPath))
@@ -957,7 +966,11 @@ test(
       JSON.parse(
         await readFile(claudeEntryReceiptPath(paths.storageRoot), 'utf8'),
       ),
-      claudeEntrySpec(paths.storageRoot, NODE),
+      {
+        ...claudeEntrySpec(paths.storageRoot, NODE),
+        configPath: join(paths.directory, '.claude.json'),
+        configTarget: join(paths.realDirectory, '.claude.json'),
+      },
     )
     assert.ok(await exists(paths.launcherPath))
   },
@@ -1022,6 +1035,64 @@ test(
       `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${paths.state} is not JSON. Fix or move that file, then run Codebook: Remove Managed Claude Code Setup again. The skill was removed.`,
     )
     assert.equal(await readFile(paths.state, 'utf8'), '')
+  },
+)
+
+// Value: protects=the removal when the home .mcp.json gives no answer (it may declare codebook and Claude Code would use that server): the removal says so with its own command, keeps the entry, its record and the launcher the entry runs, and runs no claude mcp remove; fails_when=an unreadable home .mcp.json reads as declaring nothing, so the removal deletes the entry and the launcher on a guess; no_claim=what the file holds (it holds no JSON); a real Claude Code program (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
+test(
+  'Claude Code removal keeps the entry, its record and the launcher when the home .mcp.json is no JSON',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    const mcpPath = join(paths.homeRoot, '.mcp.json')
+    await writeFile(mcpPath, '{ "mcpServers": ')
+    // Act
+    const removal = await removeClaudeCodeSetup(paths.input).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(
+      removal,
+      `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${mcpPath} is not JSON. Fix or move that file, then run Codebook: Remove Managed Claude Code Setup again. The skill was removed.`,
+    )
+    assert.ok((await paths.servers()).codebook)
+    assert.ok(await exists(claudeEntryReceiptPath(paths.storageRoot)))
+    assert.ok(await exists(paths.launcherPath))
+    assert.ok(await exists(paths.pointerPath))
+    assert.deepEqual(
+      (await paths.calls()).map((call) => call.verb),
+      ['add'],
+    )
+  },
+)
+
+// Value: protects=the setup when the home .mcp.json gives no answer: it names the file and its own command and adds no entry, so the home server cannot hide an entry Codebook just wrote; fails_when=setup adds an entry (or a record) beside a home .mcp.json it could not read; no_claim=what the file holds (it holds no JSON); a real Claude Code program (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
+test(
+  'Claude Code setup adds no entry when the home .mcp.json is no JSON',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const mcpPath = join(paths.homeRoot, '.mcp.json')
+    await writeFile(mcpPath, '{ "mcpServers": ')
+    // Act
+    const setup = await setUpClaudeCode(paths.input).then(
+      () => 'set up',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(
+      setup,
+      `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${mcpPath} is not JSON. Fix or move that file, then run Codebook: Set Up AI Chat again.`,
+    )
+    assert.deepEqual(await paths.servers(), {})
+    assert.deepEqual(await paths.calls(), [])
+    await assert.rejects(readFile(claudeEntryReceiptPath(paths.storageRoot)), {
+      code: 'ENOENT',
+    })
   },
 )
 

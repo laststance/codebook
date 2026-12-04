@@ -43,6 +43,8 @@ export interface ClaudeCodeSetupInput {
   workspaceFolders?: readonly string[]
   /** The home folder; tests pass a temporary one. */
   homeRoot?: string
+  /** The folder where an organization deploys Claude Code's managed files (`managed-mcp.json`, `managed-settings.json`); tests pass a temporary one, so no file of the machine they run on decides. */
+  managedFolder?: string
   /** The operating system; tests pass their own. */
   platform?: NodeJS.Platform
 }
@@ -194,7 +196,13 @@ async function setUpInOrder(
       claudeBridgePath(input.extensionPath),
     )
     if (!program) throw new Error(claudeProgramMissingSentence(spec))
-    await ensureClaudeMcpEntry(program, spec, input.storageRoot, input.homeRoot)
+    await ensureClaudeMcpEntry(
+      program,
+      spec,
+      input.storageRoot,
+      input.homeRoot,
+      input.managedFolder,
+    )
   })
   const declaring = await Promise.all(
     (input.workspaceFolders ?? []).map((folder) =>
@@ -367,6 +375,7 @@ async function removeUnderLock(
       program,
       input.storageRoot,
       input.homeRoot,
+      input.managedFolder,
     ).catch((error: Error) => {
       entryFailure = error
       return 'not-installed' as const

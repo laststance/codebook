@@ -76,6 +76,8 @@ async function fixture(context: {
   return {
     ...fake,
     directory,
+    // The folder with its links resolved: a temporary folder is reached through `/var` and `/private/var` on macOS.
+    realDirectory: await realpathOf(directory),
     storageRoot,
     homeRoot,
     servers,
@@ -83,6 +85,22 @@ async function fixture(context: {
     receiptPath,
   }
 }
+
+/**
+ * The record Codebook writes for an entry it added to the `.claude.json` of the fixture's configuration folder: the entry, the path of that file as Codebook spells it and the path with its links resolved.
+ * @param paths - The folders of {@link fixture}.
+ * @param spec - The entry that was added.
+ * @returns The record's JSON value.
+ * @example recordOf(paths, SPEC) // => { command: '/usr/bin/node', args: [...], configPath: '/tmp/x/.claude.json', configTarget: '/private/tmp/x/.claude.json' }
+ */
+const recordOf = (
+  paths: { directory: string; realDirectory: string },
+  spec: ClaudeMcpEntrySpec,
+) => ({
+  ...spec,
+  configPath: join(paths.directory, '.claude.json'),
+  configTarget: join(paths.realDirectory, '.claude.json'),
+})
 
 // Value: protects=the Claude Code setup adding Codebook's MCP server to the user scope through the program's own command, run from the home folder so no project file is touched, and recording what it added; fails_when=no entry stands afterwards, the command runs in another folder, or the record is missing; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
@@ -108,7 +126,7 @@ test(
     })
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      SPEC,
+      recordOf(paths, SPEC),
     )
     for (const call of await paths.calls())
       assert.equal(await realpathOf(call.cwd), await realpathOf(paths.homeRoot))
@@ -170,7 +188,7 @@ test(
     assert.deepEqual((await paths.servers()).codebook?.args, NEXT_SPEC.args)
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      NEXT_SPEC,
+      recordOf(paths, NEXT_SPEC),
     )
   },
 )
@@ -476,7 +494,7 @@ test(
     assert.equal(change, 'current')
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      SPEC,
+      recordOf(paths, SPEC),
     )
   },
 )
@@ -597,7 +615,7 @@ test(
     assert.equal((await paths.calls()).length, callsBefore)
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      SPEC,
+      recordOf(paths, SPEC),
     )
   },
 )
@@ -741,7 +759,7 @@ test(
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      SPEC,
+      recordOf(paths, SPEC),
     )
   },
 )
@@ -774,7 +792,7 @@ test(
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      SPEC,
+      recordOf(paths, SPEC),
     )
   },
 )
@@ -799,7 +817,7 @@ test(
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      SPEC,
+      recordOf(paths, SPEC),
     )
   },
 )
@@ -863,7 +881,7 @@ test(
     )
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      SPEC,
+      recordOf(paths, SPEC),
     )
   },
 )
@@ -1187,7 +1205,7 @@ test(
     assert.equal((await paths.calls()).length, callsBefore)
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      SPEC,
+      recordOf(paths, SPEC),
     )
   },
 )
