@@ -32,7 +32,17 @@ export interface PlaybackBundle {
   image?: Buffer
 }
 export interface PlaybackDependencies {
-  load(studyId: string, signal: AbortSignal): Promise<PlaybackData>
+  /**
+   * Reads the recording the controller was asked to open.
+   * @param studyId - The study whose recording loads.
+   * @param signal - Cancels the load when a newer control supersedes it.
+   * @param restartsHiddenLoad - `true` when this read starts a load again that a visibility change (a hidden Application pane) cancelled before any moment committed, so the reader keeps the origin of the open that started it (agent, Wiki or learner) instead of treating the restart as a new open; omitted for every open.
+   */
+  load(
+    studyId: string,
+    signal: AbortSignal,
+    restartsHiddenLoad?: boolean,
+  ): Promise<PlaybackData>
   frame(studyId: string, hash: string, signal: AbortSignal): Promise<Buffer>
   present(bundle: PlaybackBundle, signal: AbortSignal): Promise<void>
   /** Retires the displayed moment's native state. `keepPixels` is true only when the same recording is reloaded, when Play leaves a stop for no stop with a recorded frame on both sides (the end of the stop's pause), or when Pause finds no frame in flight: the frame on screen stays until the next moment paints, instead of a blank pane. */
@@ -82,6 +92,8 @@ interface PresentationRequest {
   positionMs?: number
   restore?: PlaybackBundle
   save: boolean
+  /** `true` for the read that {@link PlaybackController.reveal} queues again for a hidden first load ({@link PlaybackDependencies.load}'s `restartsHiddenLoad`). */
+  restartsHiddenLoad?: boolean
   /** Why the request was queued ({@link PlaybackPresentationTiming.trigger}). */
   trigger: PlaybackPresentationTiming['trigger']
   /** The controller's clock when the request was queued, where its presentation time starts. */
@@ -377,9 +389,10 @@ export class PlaybackController {
     const studyId = this.visibilityStudyId(retriesFailure)
     // Only an admitted selected history may recover from an ordinary visibility change.
     if (!studyId) return
-    // A hidden first load has no committed bundle; revealing explicitly restarts that cancelled read.
+    // A hidden first load has no committed bundle; revealing explicitly restarts that cancelled read. A visibility change or a background entry restarts the open that was running, whose origin the load keeps; a learner's own entry (`retriesFailure`) is an open of its own.
     if (!this.presented) {
-      if (this.readiness === 'idle') this.queue({ studyId, save: true })
+      if (this.readiness === 'idle')
+        this.queue({ studyId, save: true, restartsHiddenLoad: !retriesFailure })
       return
     }
     this.queue({
@@ -508,7 +521,11 @@ export class PlaybackController {
           if (!data) {
             // Every dependency wait leaves with the request's abort, so a stalled read cannot hold later requests.
             data = await untilAborted(
-              this.dependencies.load(request.studyId, abort.signal),
+              this.dependencies.load(
+                request.studyId,
+                abort.signal,
+                request.restartsHiddenLoad,
+              ),
               abort.signal,
             )
             if (!current() || !data) continue

@@ -9945,7 +9945,8 @@ export class StudyWorkspace {
       // An unreadable Node history store stays visible without blocking browser studies, progress or playback.
       await this.listNodeHistoryCatalog(this.nodeHistoryRepository)
       this.playback = new PlaybackController({
-        load: (studyId, signal) => this.loadPlayback(studyId, signal),
+        load: (studyId, signal, restartsHiddenLoad) =>
+          this.loadPlayback(studyId, signal, restartsHiddenLoad),
         frame: async (studyId, hash, signal) => {
           signal.throwIfAborted()
           const bytes = await this.recordings!.readFrame(studyId, hash)
@@ -11139,8 +11140,9 @@ export class StudyWorkspace {
   private loadPlayback(
     studyId: string,
     signal: AbortSignal,
+    restartsHiddenLoad?: boolean,
   ): Promise<PlaybackData> {
-    return this.replayOpening.loadPlayback(studyId, signal)
+    return this.replayOpening.loadPlayback(studyId, signal, restartsHiddenLoad)
   }
 
   /** Whether the replay reader's panes exist, for {@link PlaybackController}'s reload and control guards and for {@link showSavedStudy} before it asks whether the editor area is hidden: open and not closing. @example this.replayReaderOpen */

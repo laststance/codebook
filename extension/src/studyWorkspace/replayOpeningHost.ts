@@ -128,6 +128,7 @@ export interface ReplayOpeningHost {
   playbackPresentingReady: StudyWorkspace['playbackPresentingReady']
   readonly renderSelection: StudyWorkspace['renderSelection']
   readonly sourceReady: StudyWorkspace['sourceReady']
+  readonly recordedSourceInputHidden: StudyWorkspace['recordedSourceInputHidden']
   readonly sourceUri: StudyWorkspace['sourceUri']
   replayUninspectedSnapshot: StudyWorkspace['replayUninspectedSnapshot']
   replayApplicationCovered: StudyWorkspace['replayApplicationCovered']
@@ -578,6 +579,8 @@ export function createReplayOpeningHost(
     renderSelection: (...args): Promise<void> =>
       workspace['renderSelection'](...args),
     sourceReady: (...args) => workspace['sourceReady'](...args),
+    recordedSourceInputHidden: (...args) =>
+      workspace['recordedSourceInputHidden'](...args),
     get sourceUri() {
       return workspace['sourceUri']
     },
