@@ -26,6 +26,7 @@ import {
   removeClaudeMcpEntry,
   type ClaudeMcpEntrySpec,
 } from '../claudeMcpEntry'
+import { CLAUDE_MCP_RECORD_LIMIT_BYTES } from '../constants'
 
 import { answeredAtOnce } from './utils/answeredAtOnce'
 import {
@@ -543,6 +544,25 @@ test(
     }
   },
 )
+
+// Value: protects=the size bound of the record: a record of exactly CLAUDE_MCP_RECORD_LIMIT_BYTES is read, one byte more owns nothing; fails_when=the bound is off by one, or an oversized record is read and its entry taken for Codebook's; why_new=no test gave the record a size; seam=none (a valid record padded with trailing spaces); no_claim=a record that grows while it is read (the read stops at the limit)
+for (const { size, expected } of [
+  { size: CLAUDE_MCP_RECORD_LIMIT_BYTES, expected: SPEC },
+  { size: CLAUDE_MCP_RECORD_LIMIT_BYTES + 1, expected: undefined },
+])
+  test(`the record of ${size} bytes reads as ${expected === undefined ? 'none' : 'the entry it names'}`, async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await mkdir(dirname(paths.receiptPath))
+    const record = JSON.stringify(SPEC)
+    await writeFile(paths.receiptPath, record.padEnd(size, ' '))
+
+    // Act
+    const read = await readReceipt(paths.storageRoot)
+
+    // Assert
+    assert.deepEqual(read, expected)
+  })
 
 // Value: protects=the removal from a Claude Code configuration file that cannot be read: it is no answer, so the learner's entry is not taken for the recorded one and deleted, and the learner reads that Codebook could not tell; fails_when=a file that is no JSON reads as no entry (the removal then clears the record of a live entry and reports it removed) or as the recorded entry (the removal deletes it); no_claim=a file that is unreadable for another reason (the unit cases of the read name them); seam=the .claude.json the stand-in wrote, replaced by text that is no JSON after the setup
 test(

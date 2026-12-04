@@ -4606,6 +4606,159 @@ test('pressing the button of the notice after a refused move opens the editor’
   }
 })
 
+// Value: protects=a profile that cannot store the refused-move answer: the failed write is one more Output line, the replay still opens and the notice still comes; fails_when=the rejected write fails the open, is not logged, or loses the notice; why_new=the catch of that write had no test; seam=removeHostCommands('vscode.moveViews'), globalState.update rejecting for that key; no_claim=the next session (a profile that cannot store tells in this session only)
+test('a profile that cannot store the refused-move answer still opens the replay, logs the failed write and tells the learner once', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  const logged: CodebookDiagnostic[] = []
+  harness.reader.diagnostics = {
+    log: (entry) => logged.push(entry),
+    show: () => undefined,
+  }
+  harness.removeHostCommands('vscode.moveViews')
+  const storeInProfile = harness.globalState.update
+  harness.globalState.update = async (key, value): Promise<void> => {
+    if (key === 'codebook.summaryOwnSideBarEntryRefused.v1')
+      throw new Error('profile storage is read-only')
+    return storeInProfile(key, value)
+  }
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+
+    // Act
+    await harness.reader.openLearningReplay(history.studyId)
+
+    // Assert
+    assert.equal(
+      harness.reader.inspect().view?.nodeHistory?.header.studyId,
+      history.studyId,
+    )
+    assert.deepEqual(
+      logged.map((entry) => entry.surface),
+      [
+        'layout:summary-own-side-bar-entry',
+        'layout:summary-own-side-bar-entry',
+      ],
+    )
+    assert.match(logged[0]!.cause, /vscode\.moveViews/)
+    assert.match(logged[1]!.cause, /profile storage is read-only/)
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      true,
+    )
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntryRefused.v1'),
+      undefined,
+    )
+    assert.deepEqual(summaryPlacementNotices(harness), [
+      SUMMARY_MOVE_REFUSED_NOTICE,
+    ])
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a profile that does not keep the own-tab key gets no move, so the move cannot repeat at every open, and the refusal is logged and told; fails_when=the move runs without a stored key, or the lost key passes silently; why_new=the read-back of the key had no test; seam=globalState.update dropping that key; no_claim=a profile that stores the key later
+test('a profile that does not keep the own-tab key gets no move, an Output line and the refused-move notice', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  const logged: CodebookDiagnostic[] = []
+  harness.reader.diagnostics = {
+    log: (entry) => logged.push(entry),
+    show: () => undefined,
+  }
+  const storeInProfile = harness.globalState.update
+  harness.globalState.update = async (key, value): Promise<void> => {
+    // The write is accepted and nothing is kept, as a profile that loses a write does.
+    if (key === 'codebook.summaryOwnSideBarEntry.v1') return
+    return storeInProfile(key, value)
+  }
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+
+    // Act
+    await harness.reader.openLearningReplay(history.studyId)
+
+    // Assert
+    assert.equal(
+      harness.reader.inspect().view?.nodeHistory?.header.studyId,
+      history.studyId,
+    )
+    assert.deepEqual(harness.moveViewsCalls(), [])
+    // The learner's open reaches the move from two entries, so the same line may come more than once; the move itself never runs.
+    assert.deepEqual(
+      [...new Set(logged.map((entry) => entry.surface))],
+      ['layout:summary-own-side-bar-entry'],
+    )
+    assert.match(
+      logged[0]!.cause,
+      /profile flag of the summary move was not saved/,
+    )
+    assert.deepEqual(summaryPlacementNotices(harness), [
+      SUMMARY_MOVE_REFUSED_NOTICE,
+    ])
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=Move to Own Tab on a host that refuses the move: the refused-move notice follows with its way out, and no reader error is shown; fails_when=the failed move escapes as a reader error, the notice is missing, or the keys are not kept; why_new=Move to Own Tab had a test for success only; seam=old profile key, removeHostCommands('vscode.moveViews'), answerInformationMessages pressing Move to Own Tab; no_claim=the Move View list the second button opens (its own test)
+test('pressing Move to Own Tab on a host that refuses the move leads to the refused-move notice and no reader error', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  const logged: CodebookDiagnostic[] = []
+  harness.reader.diagnostics = {
+    log: (entry) => logged.push(entry),
+    show: () => undefined,
+  }
+  harness.profileState.set('codebook.summaryBesideChatMoved.v1', true)
+  harness.removeHostCommands('vscode.moveViews')
+  harness.answerInformationMessages(async (items) =>
+    items.find((item) => item === 'Move to Own Tab'),
+  )
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+
+    // Act
+    await harness.reader.openLearningReplay(history.studyId)
+    await waitUntil(
+      () =>
+        harness.profileState.get(
+          'codebook.summaryOwnSideBarEntryRefused.v1',
+        ) === true,
+      'the refused-move answer stored after the learner pressed Move to Own Tab',
+      1_000,
+    )
+
+    // Assert
+    assert.deepEqual(summaryPlacementNotices(harness), [
+      SUMMARY_IN_CHAT_NOTICE,
+      SUMMARY_MOVE_REFUSED_NOTICE,
+    ])
+    assert.deepEqual(harness.moveViewsCalls(), [])
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      true,
+    )
+    assert.deepEqual(
+      logged.map((entry) => entry.surface),
+      ['layout:summary-own-side-bar-entry'],
+    )
+    assert.deepEqual([...harness.reader.inspect().view!.errors], [])
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=Open replay from a closed reader showing only the replay's own recorded-source slot: the Study's article selection opens no source tab and no captured-source warning beside it; fails_when=the entry renders the article's source first (a `Captured-overview` tab and "Configured source is unavailable") before the replay opens; why_new=Cycle 0050 F156 (PR-B2 spike, both hosts); seam=workspaceHarness, openLearningReplay, the fake tab model
 test('Open replay from a closed reader opens no source tab of the Study’s article beside the replay’s slot', async () => {
   // Arrange

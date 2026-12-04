@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { constants as openFlags } from 'node:fs'
-import {
+import fsPromises, {
   chmod,
   mkdtemp,
   mkdir,
@@ -612,6 +612,32 @@ test(
     )
     // Assert
     assert.equal(message, refusalOf(configPath, 'is not a regular file'))
+  },
+)
+
+// Value: protects=the open of the resolved config path follows no link: a link that stands where the path resolved to is refused, never read; fails_when=the open follows the link and reads the file behind it, or the refusal says the file is not JSON; why_new=the link swap after realpath had no test; seam=mock.method(fsPromises, 'realpath') answers the path of a link, as a swap after the resolution would; no_claim=a real race (the stand-in resolves to the link at once), and Windows
+test(
+  'refuses to read an entry when a link stands at the resolved path of the .claude.json at the time of the open',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange: the file holds Codebook's own entry, and the path resolves to a link to it, as if a link took the place of the file after the path was resolved.
+    const { directory, homeRoot, configPath } = await homeFixture(
+      context,
+      JSON.stringify({ mcpServers: { codebook: USER_SERVER } }),
+    )
+    const swappedInLink = join(directory, 'swapped-in-link.json')
+    await symlink(configPath, swappedInLink)
+    const realRealpath = fsPromises.realpath
+    context.mock.method(fsPromises, 'realpath', async (path: string) =>
+      path === configPath ? swappedInLink : realRealpath(path),
+    )
+    // Act
+    const message = await readClaudeMcpEntry(homeRoot, SET_UP_COMMAND).then(
+      () => 'read',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(message, refusalOf(configPath, 'could not be read'))
   },
 )
 
