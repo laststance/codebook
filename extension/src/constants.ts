@@ -1033,12 +1033,27 @@ export const FOREIGN_PREVIEW_ACTION = {
 /** Profile-wide (global state) key that a release before Cycle 0161 wrote after it moved the Learning summary into VS Code's Chat container at the learner's first replay open (F209, D31). It is read only now: a profile that carries it is never moved again by itself, because Codebook cannot tell its own earlier placement from a place the learner chose afterwards (Issue 405, D1, owner decision O2); the learner is asked instead ({@link SUMMARY_IN_CHAT_OFFER}). */
 export const SUMMARY_BESIDE_CHAT_MOVED_KEY =
   'codebook.summaryBesideChatMoved.v1'
-/** Profile-wide (global state) key recording that Codebook gave the Learning summary a tab of its own in the secondary side bar once, or tried to, at the learner's first replay open in a profile that held neither key; it keeps that move to once, so a place the learner chose afterwards is never overridden. It stays written when the editor refuses the move, so no open retries it ({@link SUMMARY_OWN_SIDE_BAR_ENTRY_REFUSED_KEY} keeps the refusal apart), and it is what the learner's answer {@link SUMMARY_KEEP_PLACE_ACTION} writes without any move (Cycle 0161, Issue 405, D1). */
+/**
+ * Profile-wide (global state) key holding the one placement status of the Learning summary's own tab in the secondary side bar ({@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS}); a profile that holds no value was never moved by this release (Cycle 0161, Issue 405, D1).
+ *
+ * One key holds the whole state, so no second key can disagree with it: a write that fails for one value cannot leave another value standing that undoes the learner's placement. The move runs only in a profile with no value, so it runs at most once per profile. A value this release does not know (a newer Codebook's) is left alone: nothing is moved and nothing is told.
+ */
 export const SUMMARY_OWN_SIDE_BAR_ENTRY_KEY =
   'codebook.summaryOwnSideBarEntry.v1'
-/** Profile-wide (global state) key recording that the editor refused or lacked `vscode.moveViews` when Codebook gave the Learning summary a tab of its own; it is written beside {@link SUMMARY_OWN_SIDE_BAR_ENTRY_KEY}, which stays written so no open retries the move. While it stands, each editor session tells the learner once how to place the summary by hand ({@link SUMMARY_MOVE_REFUSED_NOTICE}); it is removed when the learner presses that notice's button (Cycle 0161, Issue 405, D1, R8). */
-export const SUMMARY_OWN_SIDE_BAR_ENTRY_REFUSED_KEY =
-  'codebook.summaryOwnSideBarEntryRefused.v1'
+/** The values of {@link SUMMARY_OWN_SIDE_BAR_ENTRY_KEY}, in the order a placement passes through them. */
+export const SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS = {
+  /** Written, and read back, before `vscode.moveViews` runs. Found at a later open it means the move gave no answer (the editor ended during it, or the answer was not stored): nobody knows where the summary sits, so the learner is told ({@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}) in each editor session until a button answers, and the move is never run again. */
+  pending: 'pending',
+  /** Written after `vscode.moveViews` returned. Nothing is moved or told at later opens, and the learner's own place is never changed back. */
+  moved: 'moved',
+  /** Written when the editor refused or lacked `vscode.moveViews`, or when the profile did not keep {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.pending}. Each editor session tells the learner once how to place the summary by hand ({@link SUMMARY_MOVE_REFUSED_NOTICE}) until a button answers; the move is never run again. */
+  refused: 'refused',
+  /** Written after the learner answered a notice: {@link SUMMARY_KEEP_PLACE_ACTION} (nothing is moved), or the Move View list a notice's {@link SUMMARY_PLACEMENT_ACTION} opened. Nothing is moved or told at later opens. */
+  answered: 'answered',
+} as const
+/** One value of {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS}. */
+export type SummaryOwnSideBarEntryStatus =
+  (typeof SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS)[keyof typeof SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS]
 /** VS Code's internal command that moves views into a container; its argument is {@link SUMMARY_OWN_SIDE_BAR_ENTRY_MOVE_ARGUMENT}. Internal to VS Code, so a missing or refusing command is expected and only reported (F209). */
 export const MOVE_VIEWS_COMMAND = 'vscode.moveViews'
 /**
@@ -1053,13 +1068,16 @@ export const SUMMARY_OWN_SIDE_BAR_ENTRY_MOVE_ARGUMENT = {
 /** What a profile the older release moved into VS Code's Chat container is asked at the learner's replay open, once per editor session and until a button answers, with {@link SUMMARY_OWN_TAB_ACTION} and {@link SUMMARY_KEEP_PLACE_ACTION} as its two buttons. The text claims nothing about where the summary sits now: Codebook cannot tell the older release's move from a place the learner chose afterwards, and the older move may have been refused (Cycle 0161, Issue 405, D1, R7). */
 export const SUMMARY_IN_CHAT_OFFER =
   'Codebook can give the Learning summary a tab of its own in the secondary side bar, beside the chats, where all of it shows.'
-/** The button of {@link SUMMARY_IN_CHAT_OFFER} that answers yes: it writes {@link SUMMARY_OWN_SIDE_BAR_ENTRY_KEY} and runs the move. */
+/** The button of {@link SUMMARY_IN_CHAT_OFFER} that answers yes: it runs the move, which writes {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS} `pending` before it and `moved` or `refused` after it. */
 export const SUMMARY_OWN_TAB_ACTION = 'Move to Own Tab'
-/** The button of {@link SUMMARY_IN_CHAT_OFFER} that answers no: it writes {@link SUMMARY_OWN_SIDE_BAR_ENTRY_KEY} and moves nothing, so neither the notice nor the move comes again. */
+/** The button of {@link SUMMARY_IN_CHAT_OFFER} that answers no: it writes {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS} `answered` and moves nothing, so neither the notice nor the move comes again. */
 export const SUMMARY_KEEP_PLACE_ACTION = 'Keep Current Place'
-/** What the learner of a profile whose move the editor refused or lacked (`vscode.moveViews`) is told, once per editor session until the button answers; its button, {@link SUMMARY_PLACEMENT_ACTION}, opens the editor's own Move View list, because a refused command cannot usefully be run again, and then removes {@link SUMMARY_OWN_SIDE_BAR_ENTRY_REFUSED_KEY}. */
+/** What the learner of a profile whose move the editor refused or lacked (`vscode.moveViews`) is told, once per editor session until the button answers; its button, {@link SUMMARY_PLACEMENT_ACTION}, opens the editor's own Move View list, because a refused command cannot usefully be run again, and then writes {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.answered}. */
 export const SUMMARY_MOVE_REFUSED_NOTICE =
   'Codebook could not give the Learning summary a tab of its own in the secondary side bar. To place it yourself, choose "New Secondary Side Bar Entry" in the list that opens.'
+/** What the learner of a profile whose move gave no answer ({@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.pending} found at a later open) is told, once per editor session until the button answers. It claims nothing about where the summary sits: the move may have finished before the editor ended. Its button is {@link SUMMARY_PLACEMENT_ACTION}, as for {@link SUMMARY_MOVE_REFUSED_NOTICE}. */
+export const SUMMARY_MOVE_UNCONFIRMED_NOTICE =
+  'Codebook could not confirm that the Learning summary moved into a tab of its own in the secondary side bar. If it is not there, choose "New Secondary Side Bar Entry" in the list that opens to place it yourself.'
 /** The Application pane's own title: at its creation, and again when another writer takes its document after a browser replay retitled it (Cycle 0052 task 4). */
 export const APPLICATION_PANE_TITLE = 'codebook · Application'
 /** The Application pane's title while it shows a browser replay's recorded frames. */
