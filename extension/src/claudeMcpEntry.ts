@@ -2,9 +2,9 @@ import { execFile } from 'node:child_process'
 import {
   access,
   constants as fileModes,
-  lstat,
   mkdir,
   readdir,
+  readlink,
   realpath,
   rm,
 } from 'node:fs/promises'
@@ -18,6 +18,7 @@ import { claudeMcpFolder } from './claudeMcpLauncher'
 import {
   BYTES_PER_MIB,
   CLAUDE_CLI_TIMEOUT_MS,
+  CLAUDE_CONFIG_LINK_HOPS_MAX,
   CLAUDE_MANAGED_FILE_MAX_BYTES,
   CLAUDE_MCP_RECORD_LIMIT_BYTES,
   CLAUDE_MCP_SERVER_NAME,
@@ -52,7 +53,7 @@ export interface ClaudeMcpEntrySpec {
   args: string[]
 }
 
-/** What the record of the entry Codebook added holds: the entry, and the Claude Code configuration file it was added to (`configPath` as Codebook spelled it, `configTarget` with every link resolved). Both file fields are absent in a record written before they existed: that record is taken as written for `.claude.json` of the configuration folder ({@link receiptNamesConfig}). */
+/** What the record of the entry Codebook added holds: the entry, and the Claude Code configuration file it was added to (`configPath` as Codebook spelled it, `configTarget` with every link resolved). Both file fields are absent in a record written before they existed: that record never proves that Codebook added an entry ({@link isRecordedEntry}), because it cannot say which file it was written for; it only lets Codebook clear a record whose entry is gone from the one file it could mean ({@link receiptNamesConfig}). */
 export interface ClaudeMcpReceipt extends ClaudeMcpEntrySpec {
   configPath?: string
   configTarget?: string
@@ -70,7 +71,7 @@ interface ClaudeMcpInspection {
  * What {@link ensureClaudeMcpEntry} did.
  * - `added`: no entry stood, and Codebook added its own.
  * - `replaced`: an entry Codebook added earlier, for another Node or storage, was replaced.
- * - `current`: the entry already was the one wanted; a record that names it stays, and no record is written (when none named it, the learner added or changed the entry, and it stays the learner's; a record of another entry is deleted, because it names an entry that is gone).
+ * - `current`: the entry already was the one wanted; a record that names it stays, and no record is written (when none named it, the learner added or changed the entry, and it stays the learner's; a record of another entry in the file in effect is deleted, because it names an entry that is gone, while a record of another file stays, because its entry may stand there). It is also the answer after a `claude mcp add` that exited non-zero and left an equal entry: that entry is present, and no record claims it.
  */
 type ClaudeMcpEntryChange = 'added' | 'replaced' | 'current'
 
@@ -129,6 +130,20 @@ const REMOVE_COMMAND_TITLE = 'Codebook: Remove Managed Claude Code Setup'
 /** The command a refusal tells the learner to run again: the one that ended with it. */
 type RetryCommandTitle =
   typeof SET_UP_COMMAND_TITLE | typeof REMOVE_COMMAND_TITLE
+
+/** What the learner reads when Remove Managed Claude Code Setup meets a `codebook` server that equals Codebook's record, but the record names no configuration file (an earlier Codebook wrote it, so nothing shows that Codebook and not the learner added this server); Codebook keeps the server, the record and the launcher. */
+const CLAUDE_MCP_ENTRY_UNPROVEN_REMOVAL_SENTENCE = `Codebook keeps the Claude Code MCP server named ${CLAUDE_MCP_SERVER_NAME}, its record and its launcher: the record was written by an earlier version and names no configuration file, so Codebook cannot tell whether it added this server or you did; to take the server away, run claude mcp remove ${CLAUDE_MCP_SERVER_NAME} --scope user yourself.`
+
+/**
+ * Words the refusal of a removal whose record names another configuration file than the one Claude Code uses now: nothing stands in the file in effect, but the entry may still stand in the recorded one, so Codebook neither clears the record nor lets the launcher go.
+ * Called by {@link removeClaudeMcpEntry}.
+ * @param recordedPath - The configuration file the record names (for a record that names none, the one file it could mean).
+ * @param activePath - The configuration file Claude Code uses now.
+ * @returns The sentence, which names the file that must be in effect for the removal.
+ * @example otherFileSentence('/home/me/.claude.json', '/home/me/.claude/.config.json') // => 'Codebook added its Claude Code MCP server named codebook to /home/me/.claude.json, but Claude Code uses /home/me/.claude/.config.json now …'
+ */
+const otherFileSentence = (recordedPath: string, activePath: string): string =>
+  `Codebook added its Claude Code MCP server named ${CLAUDE_MCP_SERVER_NAME} to ${recordedPath}, but Claude Code uses ${activePath} now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record and its launcher: make ${recordedPath} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside) and run ${REMOVE_COMMAND_TITLE} again, or run claude mcp remove ${CLAUDE_MCP_SERVER_NAME} --scope user yourself.`
 
 /** What the read of Claude Code's configuration file says about the file when it gives no answer, each as the end of "its configuration file <path> …": one clause for the one case that happened. */
 const CONFIG_FILE_NO_READ_RIGHT_CLAUSE = 'is not readable by your account'
@@ -423,7 +438,7 @@ async function readClaudeJsonFile(
 
 /**
  * Tells whether a path exists the way Claude Code asks (`existsSync`): through links, and any failure (a missing parent, a link loop, no right to look) reads as "not there".
- * Called by {@link readClaudeConfig} and {@link lookAtConfigNow} to choose between the two names of the configuration file as Claude Code does.
+ * Called by {@link readClaudeConfig} to choose between the two names of the configuration file as Claude Code does.
  * @param path - The path to look at.
  * @returns `true` when the path can be reached, else `false`.
  * @example await pathExists('/home/me/.claude/.config.json') // => false for a `.claude` that is a file
@@ -435,15 +450,24 @@ const pathExists = (path: string): Promise<boolean> =>
   )
 
 /**
- * The real path of a file that does not exist: the real path of its folder plus its name, so it equals the real path the file has once Claude Code creates it there.
- * Called by {@link readClaudeConfig} and {@link lookAtConfigNow} for a configuration file that is not there.
- * @param path - A path with nothing behind it.
- * @returns The path with the links of its folder resolved; the path as given when its folder cannot be resolved either.
+ * The real path of a file that does not exist: where it will stand once Claude Code creates it, so a record can name it before it exists.
+ * Called by {@link readClaudeConfig} for a configuration file that is not there. A path that is a dotfiles link to a file that is not created yet leads Claude Code's write to the link's own target, so the links are followed (a relative link from the real folder that holds it, as the system does) up to {@link CLAUDE_CONFIG_LINK_HOPS_MAX}; the real path of the last folder plus its name is the answer.
+ * @param path - A path with nothing behind it, or a link to nothing.
+ * @param hopsLeft - How many more links may be followed; the callers leave the limit.
+ * @returns The path with the links of its folders resolved and a dangling link followed to its end; the path as given when its folder cannot be resolved either; the last path reached when the chain of links is longer than the limit or loops.
  * @example await absentTarget('/tmp/home/.claude.json') // => '/private/tmp/home/.claude.json' on macOS
+ * @example await absentTarget('/home/me/.claude.json') // => '/data/dotfiles/claude.json' when .claude.json is a link to /data/dotfiles/claude.json that does not exist yet
  */
-async function absentTarget(path: string): Promise<string> {
+async function absentTarget(
+  path: string,
+  hopsLeft = CLAUDE_CONFIG_LINK_HOPS_MAX,
+): Promise<string> {
   const folder = await realpath(dirname(path)).catch(() => dirname(path))
-  return join(folder, basename(path))
+  const here = join(folder, basename(path))
+  const link = await readlink(here).catch(() => undefined)
+  // Nothing links further, or the chain is too long (or loops): the file is taken to stand here.
+  if (link === undefined || hopsLeft === 0) return here
+  return absentTarget(resolve(folder, link), hopsLeft - 1)
 }
 
 /**
@@ -481,48 +505,43 @@ async function readClaudeConfig(
   return { identity, json }
 }
 
-/**
- * Looks at the configuration file in effect now, without reading it, so a caller can compare it with the one it read.
- * Called by {@link confirmConfigUnchanged} right before a `claude mcp add` or `remove`. It picks the file by the rule of {@link readClaudeConfig} and names it by its resolved path and the identity (device and inode number) of the file there.
- * @param homeRoot - The home folder.
- * @returns The identity of the file in effect; `fileId` is `undefined` when no file stands (or the file vanished while it was looked at).
- * @example await lookAtConfigNow('/home/me') // => { path: '/home/me/.claude.json', target: '/data/dotfiles/claude.json', fileId: '16777230:9786241' }
- */
-async function lookAtConfigNow(
-  homeRoot: string,
-): Promise<ClaudeConfigIdentity> {
-  const { olderPath, currentPath } = claudeConfigPaths(homeRoot)
-  const path = (await pathExists(olderPath)) ? olderPath : currentPath
-  const target = await realpath(path).catch(() => undefined)
-  if (target === undefined)
-    return { path, target: await absentTarget(path), fileId: undefined }
-  const status = await lstat(target, { bigint: true }).catch(() => undefined)
-  return {
-    path,
-    target,
-    fileId: status === undefined ? undefined : `${status.dev}:${status.ino}`,
-  }
+/** What a `claude mcp` command is about to act on, as the read recorded it: the configuration file (its path, its resolved path and the version of the file) and the entry in the user scope (`'missing'` when none stands). */
+interface ExpectedState {
+  config: ClaudeConfigIdentity
+  entry: ClaudeMcpEntrySpec | 'missing'
 }
 
 /**
- * Refuses a `claude mcp add` or `remove` when the configuration file that command would change is no longer the file the read looked at: a dotfiles tool that re-links the path, or a file replaced, between the read and the command makes the read answer about one file and the command act on another.
- * Called by {@link ensureClaudeMcpEntry}, {@link removeClaudeMcpEntry} and {@link addRecordedEntry} immediately before each command. The file in effect, its resolved path and, unless Codebook's own earlier command rewrote the file (`mayBeRewritten`), the identity of the file must all equal what the read recorded.
+ * Refuses a `claude mcp add` or `remove` when what the command would change is no longer what the read looked at: the configuration file in effect is another file or another version of it (a dotfiles tool re-linked the path, a program replaced the file), or the `codebook` entry in it is not the one the read saw (someone edited it in place, with the same path and the same inode).
+ * Called by {@link ensureClaudeMcpEntry}, {@link removeClaudeMcpEntry} and {@link addRecordedEntry} immediately before each command. The file is read again in full ({@link inspectClaudeMcp}), under the rules of the first read, and the entry is compared the way ownership is: command and arguments equal and no other field ({@link userEntryOf}), so a field the learner added after the read makes it another entry.
  * @param homeRoot - The home folder.
- * @param before - The identity the read recorded ({@link inspectClaudeMcp}).
+ * @param managedFolder - The folder of an organization's managed files ({@link claudeManagedFolder}).
+ * @param expected - What the read recorded.
  * @param retryCommand - The command a refusal names.
- * @param mayBeRewritten - `true` after Codebook's own `claude mcp remove`, which rewrites the file (the path and the resolved path must still be the same); `false` before the first command, where nothing of Codebook's stands between the read and the command.
- * @throws The refusal of {@link unreadableConfigError}, worded as a change, when the file in effect is another one or another version of it.
- * @example await confirmConfigUnchanged('/home/me', config, 'Codebook: Remove Managed Claude Code Setup', false)
+ * @throws The refusal of {@link unreadableConfigError}, worded as a change, when the file in effect or the entry in it differs; the refusal of the read when the file gives no answer now.
+ * @example await confirmUnchanged('/home/me', '/etc/claude-code', { config, entry: 'missing' }, 'Codebook: Set Up AI Chat')
  */
-async function confirmConfigUnchanged(
+async function confirmUnchanged(
   homeRoot: string,
-  before: ClaudeConfigIdentity,
+  managedFolder: string,
+  expected: ExpectedState,
   retryCommand: RetryCommandTitle,
-  mayBeRewritten: boolean,
 ): Promise<void> {
-  const now = await lookAtConfigNow(homeRoot)
-  const isSameFile = now.path === before.path && now.target === before.target
-  if (isSameFile && (mayBeRewritten || now.fileId === before.fileId)) return
+  const { config: now, entry } = await inspectClaudeMcp(
+    homeRoot,
+    retryCommand,
+    managedFolder,
+  )
+  const before = expected.config
+  const isSameFile =
+    now.path === before.path &&
+    now.target === before.target &&
+    now.fileId === before.fileId
+  const isSameEntryNow =
+    expected.entry === 'missing'
+      ? entry === 'missing'
+      : isSameEntry(entry, expected.entry)
+  if (isSameFile && isSameEntryNow) return
   throw unreadableConfigError(
     before.path,
     CONFIG_FILE_CHANGED_CLAUSE,
@@ -851,12 +870,12 @@ export async function readReceipt(
 }
 
 /**
- * Tells whether the record speaks for the configuration file now in effect: the entry Codebook added stands in this file, not in another one that holds an equal entry.
- * Called by {@link isRecordedEntry}. A record that names its file must name this file by its path and by its resolved path (a link re-pointed at another file is another file). A record of an earlier Codebook names none: every earlier release added the entry with `claude mcp add --scope user`, which writes `.claude.json` of the configuration folder unless the older `.config.json` exists, so such a record speaks for `.claude.json` of the configuration folder and for no other file. Refusing every old record instead would leave each learner who set up before this release unable to remove or replace the entry through Codebook.
+ * Tells whether the record names the configuration file now in effect: the entry Codebook added would stand in this file, not in another one.
+ * Called by {@link isRecordedEntry}, which also asks for a record that names its file, and by {@link ensureClaudeMcpEntry} and {@link removeClaudeMcpEntry} to decide whether a record may be cleared because its entry is gone from the file it names. A record that names its file must name this file by its path and by its resolved path (a link re-pointed at another file is another file). A record of an earlier Codebook names none: every earlier release added the entry with `claude mcp add --scope user`, which writes `.claude.json` of the configuration folder unless the older `.config.json` exists, so such a record can only mean `.claude.json` of the configuration folder, as the folder is named now. That reading clears a record whose entry is gone from that file; it never proves that Codebook added an entry that stands there ({@link isRecordedEntry}), because the folder may have changed since the record was written.
  * @param receipt - The record.
  * @param config - The configuration file in effect.
  * @param homeRoot - The home folder, which gives the path of `.claude.json` of the configuration folder.
- * @returns `true` when the record speaks for this file.
+ * @returns `true` when the record names this file (for a record without a file: when this is `.claude.json` of the configuration folder).
  * @example receiptNamesConfig({ command: 'node', args: [] }, { path: '/home/me/.config.json', target: '/home/me/.config.json', fileId: '1:2' }, '/home/me') // => false
  */
 function receiptNamesConfig(
@@ -872,13 +891,13 @@ function receiptNamesConfig(
 }
 
 /**
- * Tells whether an entry read back is the entry Codebook added: its command and arguments equal the record's, and the record speaks for the configuration file the entry was read from.
- * Called by {@link ensureClaudeMcpEntry} and {@link removeClaudeMcpEntry}; only an entry that passes is Codebook's to replace or remove.
+ * Tells whether an entry read back is the entry Codebook added: its command and arguments equal the record's, and the record names the configuration file the entry was read from, by path and by resolved path.
+ * Called by {@link ensureClaudeMcpEntry} and {@link removeClaudeMcpEntry}; only an entry that passes is Codebook's to replace or remove. A record that names no file (written by an earlier Codebook) never passes: it cannot say which file it was written for, so an equal entry may be one the learner added after a change of `CLAUDE_CONFIG_DIR` or a link.
  * @param entry - What {@link inspectClaudeMcp} read.
  * @param receipt - The record (none is `undefined`).
  * @param config - The configuration file the entry was read from.
  * @param homeRoot - The home folder.
- * @returns `true` for an entry equal to the record in the file the record names; `false` for `'missing'`, `'other'`, no record, another entry and the same entry in another file.
+ * @returns `true` for an entry equal to the record in the file the record names; `false` for `'missing'`, `'other'`, no record, a record without a file, another entry and the same entry in another file.
  * @example isRecordedEntry({ command: 'node', args: [] }, { command: 'node', args: [], configPath: '/home/me/.claude.json', configTarget: '/home/me/.claude.json' }, { path: '/home/me/.claude.json', target: '/home/me/.claude.json', fileId: '1:2' }, '/home/me') // => true
  */
 const isRecordedEntry = (
@@ -887,7 +906,7 @@ const isRecordedEntry = (
   config: ClaudeConfigIdentity,
   homeRoot: string,
 ): boolean =>
-  receipt !== undefined &&
+  receipt?.configPath !== undefined &&
   isSameEntry(entry, receipt) &&
   receiptNamesConfig(receipt, config, homeRoot)
 
@@ -941,40 +960,120 @@ async function removeOwnedEntry(
     throw new Error(cliFailedSentence('remove'))
 }
 
-/** Where a `claude mcp add` runs and what the read before it recorded: the folder the command runs in, the managed folder the look at the result reads, the configuration file the read looked at, and whether Codebook's own `claude mcp remove` already rewrote that file. */
+/**
+ * Deletes the record of the entry Codebook added; nothing happens when no record stands.
+ * Called wherever a record stops naming a live entry or never named one: a refused add, a failed add, a removal that finished, the clearing of a record whose entry is gone.
+ * @param storageRoot - Codebook's private storage.
+ * @example await dropReceipt('/private')
+ */
+const dropReceipt = (storageRoot: string): Promise<void> =>
+  rm(claudeEntryReceiptPath(storageRoot), { force: true })
+
+/** Where a `claude mcp add` runs and what the read before it recorded: the folder the command runs in, the managed folder the look at the result reads, and the configuration file the read looked at (no `codebook` entry stands in it). */
 interface AddPlace {
   homeRoot: string
   managedFolder: string
   config: ClaudeConfigIdentity
-  mayBeRewritten: boolean
 }
 
 /**
- * Adds Codebook's entry and keeps the record exactly as the result says: after a failed or killed `add` the entry is read again, because the command may have written it before it failed.
- * The configuration file the read looked at must still be the file in effect right before the command ({@link confirmConfigUnchanged}), and the record names that file, so a removal later acts on the file the entry was added to and on no other.
+ * Settles an `add` that exited non-zero: the record is dropped, and an entry equal to `spec` that stands now is reported present, never claimed.
+ * Called by {@link addRecordedEntry}. A failed or killed command may have written the entry before it failed, and a learner who ran the documented manual `claude mcp add` meanwhile makes the command fail with "already exists" next to an equal entry: the two cannot be told apart, so neither is Codebook's to remove later.
+ * @param spec - The entry that was to be added.
+ * @param storageRoot - Codebook's private storage.
+ * @param place - Where the command ran.
+ * @returns `'present'` when an entry equal to `spec` stands in the file in effect.
+ * @throws A fixed sentence when no entry equal to `spec` stands; the refusal of {@link unreadableConfigError} when the look at the entry fails (the record is gone then too).
+ * @example await settleFailedAdd(spec, '/private', place) // => 'present'
+ */
+async function settleFailedAdd(
+  spec: ClaudeMcpEntrySpec,
+  storageRoot: string,
+  place: AddPlace,
+): Promise<'present'> {
+  await dropReceipt(storageRoot)
+  const standing = await inspectClaudeMcp(
+    place.homeRoot,
+    SET_UP_COMMAND_TITLE,
+    place.managedFolder,
+  )
+  if (isSameEntry(standing.entry, spec)) return 'present'
+  throw new Error(cliFailedSentence('add'))
+}
+
+/**
+ * Settles an `add` that exited 0 by reading the configuration file back: the record stays only when the entry stands, equal to `spec`, in the file the record names.
+ * Called by {@link addRecordedEntry}. The file must have the same path and the same resolved path as before the command, but may be another version of it: Claude Code writes through a link by renaming a new file over the link's target (Claude Code 2.1.336), so the path stays and only the inode changes.
+ * @param spec - The entry that was added.
+ * @param storageRoot - Codebook's private storage.
+ * @param place - Where the command ran and the file the record names.
+ * @returns `'added'` when the entry stands in the recorded file.
+ * @throws The refusal of {@link unreadableConfigError}, worded as a change, when the entry is not there or stands in another file (the record is dropped: it would name an entry Codebook did not add to that file); the refusal of the read when the file gives no answer (the record stays: the command exited 0, so the entry stands, and a second setup settles it).
+ * @example await settleSuccessfulAdd(spec, '/private', place) // => 'added'
+ */
+async function settleSuccessfulAdd(
+  spec: ClaudeMcpEntrySpec,
+  storageRoot: string,
+  place: AddPlace,
+): Promise<'added'> {
+  const { homeRoot, managedFolder, config } = place
+  const standing = await inspectClaudeMcp(
+    homeRoot,
+    SET_UP_COMMAND_TITLE,
+    managedFolder,
+  )
+  const isSameFile =
+    standing.config.path === config.path &&
+    standing.config.target === config.target
+  if (isSameFile && isSameEntry(standing.entry, spec)) return 'added'
+  await dropReceipt(storageRoot)
+  throw unreadableConfigError(
+    config.path,
+    CONFIG_FILE_CHANGED_CLAUSE,
+    SET_UP_COMMAND_TITLE,
+    'run-again',
+  )
+}
+
+/**
+ * Adds Codebook's entry and keeps the record only as far as the result proves it: the file is looked at again before the command and again after it, and a command that exited non-zero never claims the entry.
+ * Before the command the file in effect must still be the file the read looked at, with no entry in it ({@link confirmUnchanged}), once before the record is written (a refusal leaves no new record) and once after it (the write takes time: a `.config.json` that appears meanwhile would receive the add while the record names `.claude.json`; the record is dropped then). After exit 0 the file is read back ({@link settleSuccessfulAdd}); after another exit ({@link settleFailedAdd}) the record is dropped.
  * @param program - The Claude Code program.
  * @param spec - The entry to add.
  * @param storageRoot - Codebook's private storage.
  * @param place - Where the command runs and what the read before it recorded.
- * @throws The refusal of {@link unreadableConfigError} when the configuration file changed since the read (nothing is added and no record is written); a fixed sentence when no entry equal to `spec` stands afterwards in the file the entry was added to, with the record deleted (an earlier record names an entry that is gone, or none ever stood, or it stands in another file and is not Codebook's); the refusal of {@link unreadableConfigError} when the look at the entry failed too, with the record kept (the entry may stand, and a second setup settles it).
- * @example await addRecordedEntry('claude', spec, '/private', { homeRoot: '/home/me', managedFolder: '/etc/claude-code', config, mayBeRewritten: false })
+ * @returns `'added'` when the command exited 0 and the entry stands in the recorded file, `'present'` when it exited non-zero and an entry equal to `spec` stands nevertheless (no record claims it).
+ * @throws The refusal of {@link unreadableConfigError} when the configuration file or the entry in it changed since the read, or does not hold the entry after exit 0 (nothing is recorded); a fixed sentence when no entry equal to `spec` stands after a failed command; the refusal of {@link unreadableConfigError} when the look at the file fails.
+ * @example await addRecordedEntry('claude', spec, '/private', { homeRoot: '/home/me', managedFolder: '/etc/claude-code', config }) // => 'added'
  */
 async function addRecordedEntry(
   program: string,
   spec: ClaudeMcpEntrySpec,
   storageRoot: string,
   place: AddPlace,
-): Promise<void> {
-  const { homeRoot, managedFolder, config, mayBeRewritten } = place
-  // The file must still be the one the read looked at; checked before the record, so a refusal leaves no new record.
-  await confirmConfigUnchanged(
+): Promise<'added' | 'present'> {
+  const { homeRoot, managedFolder, config } = place
+  const expected: ExpectedState = { config, entry: 'missing' }
+  await confirmUnchanged(
     homeRoot,
-    config,
+    managedFolder,
+    expected,
     SET_UP_COMMAND_TITLE,
-    mayBeRewritten,
   )
   // The record comes first, so a crash between the two steps leaves a record without an entry and never an entry without a record.
   await writeReceipt(storageRoot, spec, config)
+  try {
+    await confirmUnchanged(
+      homeRoot,
+      managedFolder,
+      expected,
+      SET_UP_COMMAND_TITLE,
+    )
+  } catch (error) {
+    // Nothing was added: the record would name an entry that does not stand.
+    await dropReceipt(storageRoot)
+    throw error
+  }
   const attempt = await runClaudeMcp(
     program,
     [
@@ -988,33 +1087,74 @@ async function addRecordedEntry(
     ],
     homeRoot,
   ).catch(() => ({ output: '', failed: true }))
-  if (!attempt.failed) return
-  // A look that fails too (the configuration file cannot be read) throws its own refusal: the entry may stand, so the record stays, or a live entry would be left unmanaged.
-  const standing = await inspectClaudeMcp(
+  return attempt.failed
+    ? settleFailedAdd(spec, storageRoot, place)
+    : settleSuccessfulAdd(spec, storageRoot, place)
+}
+
+/**
+ * Reads the configuration file again after Codebook's own `claude mcp remove`, and gives the identity the replacing `add` must find.
+ * Called by {@link ensureClaudeMcpEntry} between the remove and the add. The remove rewrites the file, so its version is new, but the same file must stand there, with no `codebook` entry in it: a file that is gone (the learner removed it between the commands) or another file refuses, so the add never creates a file the learner just removed or writes into a file the record was not made for.
+ * @param homeRoot - The home folder.
+ * @param managedFolder - The folder of an organization's managed files ({@link claudeManagedFolder}).
+ * @param before - The file the entry was read from before the remove.
+ * @returns The identity of the file as the remove left it.
+ * @throws The refusal of {@link unreadableConfigError}, worded as a change, when no file stands, another file is in effect, or an entry still stands; the refusal of the read when the file gives no answer.
+ * @example await readAfterOwnRemove('/home/me', '/etc/claude-code', config) // => { path: '/home/me/.claude.json', target: '/home/me/.claude.json', fileId: '16777230:9786300' }
+ */
+async function readAfterOwnRemove(
+  homeRoot: string,
+  managedFolder: string,
+  before: ClaudeConfigIdentity,
+): Promise<ClaudeConfigIdentity> {
+  const { config, entry } = await inspectClaudeMcp(
     homeRoot,
     SET_UP_COMMAND_TITLE,
     managedFolder,
   )
   const isSameFile =
-    standing.config.path === config.path &&
-    standing.config.target === config.target
-  // The command failed after it wrote the entry: the entry is this change's, and the record stays.
-  if (isSameEntry(standing.entry, spec) && isSameFile) return
-  // No entry equal to the spec stands in the file the record names (an equal entry in another file is not this change's), and an entry the old record named was removed before the add: a record would name an entry that is not there.
-  await rm(claudeEntryReceiptPath(storageRoot), { force: true })
-  throw new Error(cliFailedSentence('add'))
+    config.path === before.path &&
+    config.target === before.target &&
+    config.fileId !== undefined
+  if (isSameFile && entry === 'missing') return config
+  throw unreadableConfigError(
+    before.path,
+    CONFIG_FILE_CHANGED_CLAUSE,
+    SET_UP_COMMAND_TITLE,
+    'run-again',
+  )
 }
 
 /**
+ * Tells whether a record names an entry that is gone: the record names the file in effect (an old record, the one file it can mean) and the entry there is another one.
+ * Called by {@link ensureClaudeMcpEntry} next to an entry equal to its own. A record of another file stays, because its entry may still stand there.
+ * @param existing - The entry in the file in effect.
+ * @param receipt - The record (none is `undefined`).
+ * @param config - The configuration file in effect.
+ * @param homeRoot - The home folder.
+ * @returns `true` for a record that names the file in effect and another entry.
+ * @example isRecordGone({ command: 'node', args: ['a'] }, { command: 'node', args: ['b'], configPath: '/home/me/.claude.json', configTarget: '/home/me/.claude.json' }, { path: '/home/me/.claude.json', target: '/home/me/.claude.json', fileId: '1:2' }, '/home/me') // => true
+ */
+const isRecordGone = (
+  existing: ClaudeMcpEntrySpec | 'missing' | 'other',
+  receipt: ClaudeMcpReceipt | undefined,
+  config: ClaudeConfigIdentity,
+  homeRoot: string,
+): boolean =>
+  receipt !== undefined &&
+  !isSameEntry(existing, receipt) &&
+  receiptNamesConfig(receipt, config, homeRoot)
+
+/**
  * Makes sure Claude Code's user scope holds the entry `spec` describes, adding it or replacing only an entry Codebook added.
- * Runs only for the setup command, and without a lock of its own: the caller holds the lock of the whole setup ({@link setUpClaudeCode}), because the skill and the launcher change under it too. Ownership is the record: an entry is Codebook's only when its command and arguments equal the record and the record names the configuration file the entry stands in ({@link isRecordedEntry}). An entry equal to `spec` is current and no entry or record is written: with no record it stays unrecorded, and a record of another entry or of another file (it names an entry that is not there) is deleted, because an entry the learner added by hand (with the manual command for one) or changed after Codebook added it stays the learner's and the removal refuses it, and a record that names no live entry would warn at every window load for ever. An entry with an environment variable or any field beyond `type`, `command`, `args` and `env` is never equal to Codebook's.
+ * Runs only for the setup command, and without a lock of its own: the caller holds the lock of the whole setup ({@link setUpClaudeCode}), because the skill and the launcher change under it too. Ownership is the record: an entry is Codebook's only when its command and arguments equal the record and the record names the configuration file the entry stands in ({@link isRecordedEntry}); a record that names no file proves nothing. An entry equal to `spec` is current and no entry or record is written: with no record, or with a record that proves nothing, it stays unrecorded and the learner's, and a record that names the file in effect and another entry is deleted, because it names an entry that is gone (a record of another file stays: its entry may stand there). An entry the learner added by hand (with the manual command for one) or changed after Codebook added it stays the learner's and the removal refuses it. An entry with an environment variable or any field beyond `type`, `command`, `args` and `env` is never equal to Codebook's. Right before a replacing `remove` the file is read again and the entry must still equal the record ({@link confirmUnchanged}); after it the file must still stand, without the entry ({@link readAfterOwnRemove}).
  * @param program - The Claude Code program ({@link locateClaudeProgram}).
  * @param spec - The entry this installation wants.
  * @param storageRoot - Codebook's private storage, which holds the record.
  * @param homeRoot - The folder the claude commands run in; tests pass a temporary one.
  * @param managedFolder - The folder of an organization's managed files ({@link claudeManagedFolder}); tests pass a temporary one.
  * @returns What happened ({@link ClaudeMcpEntryChange}).
- * @throws {@link claudeManagedExclusiveSentence} when a readable `managed-mcp.json` that declares no `codebook` stands (nothing is added, replaced or deleted, whether or not an entry already stands), {@link CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE} for an entry that is the learner's (it stays), the refusal of {@link unreadableConfigError} (it names the file and the case, and the setup command) when a file that decides the answer cannot be read or the configuration file changed under the setup, before anything is changed or after a failed `add` whose result could not be read, and a fixed sentence when a claude command failed; a failed `remove` leaves the record as it was, and a failed `add` that confirms no entry stands leaves no record (the replaced entry is gone).
+ * @throws {@link claudeManagedExclusiveSentence} when a readable `managed-mcp.json` that declares no `codebook` stands (nothing is added, replaced or deleted, whether or not an entry already stands), {@link CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE} for an entry that is the learner's (it stays), the refusal of {@link unreadableConfigError} (it names the file and the case, and the setup command) when a file that decides the answer cannot be read or the configuration file or the entry changed under the setup, before anything is changed or after a replacing `remove`, and a fixed sentence when a claude command failed; a failed `remove` leaves the record as it was, and a failed `add` leaves no record (the replaced entry is gone).
  * @example await ensureClaudeMcpEntry('claude', spec, '/private') // => 'added'
  */
 export async function ensureClaudeMcpEntry(
@@ -1033,47 +1173,71 @@ export async function ensureClaudeMcpEntry(
   // An entry in the user scope never loads while a managed-mcp.json stands: nothing is added, and an entry that stands is not reported ready (it keeps its record, so the removal still takes it away).
   if (exclusiveManagedFile !== undefined)
     throw new Error(claudeManagedExclusiveSentence(exclusiveManagedFile))
-  const place: AddPlace = {
-    homeRoot,
-    managedFolder,
-    config,
-    mayBeRewritten: false,
-  }
+  const place: AddPlace = { homeRoot, managedFolder, config }
   if (existing === 'missing') {
-    await addRecordedEntry(program, spec, storageRoot, place)
-    return 'added'
+    const outcome = await addRecordedEntry(program, spec, storageRoot, place)
+    return outcome === 'added' ? 'added' : 'current'
   }
   if (isSameEntry(existing, spec)) {
-    // A record of another entry or another file names an entry that is not there: it goes, and the live entry stays unrecorded, so it is the learner's and the removal keeps it.
-    if (
-      receipt !== undefined &&
-      !isRecordedEntry(existing, receipt, config, homeRoot)
-    )
-      await rm(claudeEntryReceiptPath(storageRoot), { force: true })
+    // A record of another entry in this file names an entry that is not there: it goes, and the live entry stays unrecorded, so it is the learner's and the removal keeps it.
+    if (isRecordGone(existing, receipt, config, homeRoot))
+      await dropReceipt(storageRoot)
     return 'current'
   }
   // Only the entry the record names, in the file the record names, is Codebook's to replace.
-  if (!isRecordedEntry(existing, receipt, config, homeRoot))
+  if (
+    receipt === undefined ||
+    !isRecordedEntry(existing, receipt, config, homeRoot)
+  )
     throw new Error(CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)
-  await confirmConfigUnchanged(homeRoot, config, SET_UP_COMMAND_TITLE, false)
+  // The entry must still be the recorded one: an edit in place keeps the path and the inode of the file.
+  await confirmUnchanged(
+    homeRoot,
+    managedFolder,
+    { config, entry: receipt },
+    SET_UP_COMMAND_TITLE,
+  )
   await removeOwnedEntry(program, homeRoot)
-  // The remove rewrote the file: its path and resolved path must still be the same, its version is new.
-  await addRecordedEntry(program, spec, storageRoot, {
+  const afterRemove = await readAfterOwnRemove(homeRoot, managedFolder, config)
+  const outcome = await addRecordedEntry(program, spec, storageRoot, {
     ...place,
-    mayBeRewritten: true,
+    config: afterRemove,
   })
-  return 'replaced'
+  return outcome === 'added' ? 'replaced' : 'current'
 }
 
 /**
+ * Picks the sentence of the refusal for an entry that is not Codebook's to remove.
+ * Called by {@link removeClaudeMcpEntry}. An entry equal to a record that names no file, in the one file such a record can mean, gets the sentence that says Codebook cannot tell who added it; every other entry gets the one that says Codebook did not add it.
+ * @param existing - The entry read.
+ * @param receipt - The record (none is `undefined`).
+ * @param config - The configuration file in effect.
+ * @param homeRoot - The home folder.
+ * @returns {@link CLAUDE_MCP_ENTRY_UNPROVEN_REMOVAL_SENTENCE} or {@link CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE}.
+ * @example unrecordedRemovalSentence({ command: 'node', args: [] }, undefined, config, '/home/me') // => CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE
+ */
+const unrecordedRemovalSentence = (
+  existing: ClaudeMcpEntrySpec | 'missing' | 'other',
+  receipt: ClaudeMcpReceipt | undefined,
+  config: ClaudeConfigIdentity,
+  homeRoot: string,
+): string =>
+  receipt !== undefined &&
+  receipt.configPath === undefined &&
+  isSameEntry(existing, receipt) &&
+  receiptNamesConfig(receipt, config, homeRoot)
+    ? CLAUDE_MCP_ENTRY_UNPROVEN_REMOVAL_SENTENCE
+    : CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE
+
+/**
  * Removes Codebook's MCP entry from Claude Code's user scope after an explicit command, and only when the record says Codebook added exactly that entry.
- * Runs without a lock of its own: the caller holds the lock of the whole removal ({@link removeClaudeCodeSetup}).
+ * Runs without a lock of its own: the caller holds the lock of the whole removal ({@link removeClaudeCodeSetup}). Right before `claude mcp remove` the file is read again and the entry must still equal the record ({@link confirmUnchanged}), so an entry the learner edited in place after the first read is never deleted.
  * @param program - The Claude Code program.
  * @param storageRoot - Codebook's private storage, which holds the record.
  * @param homeRoot - The folder the claude commands run in.
  * @param managedFolder - The folder of an organization's managed files ({@link claudeManagedFolder}); tests pass a temporary one.
- * @returns `removed`, or `not-installed` when neither an entry nor a record existed. A record whose entry is already gone is cleared and reads as `removed`.
- * @throws {@link CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE} when an entry named codebook exists that the record does not name in the configuration file the record names (it stays, with the record), the refusal of {@link unreadableConfigError} (it names the file and the case, and the removal command) when a file that decides the answer cannot be read or the configuration file changed under the removal (the entry stays), and a fixed sentence when a claude command failed; the record stays then.
+ * @returns `removed`, or `not-installed` when neither an entry nor a record existed. A record whose entry is gone from the file it names is cleared and reads as `removed`.
+ * @throws {@link CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE} when an entry named codebook exists that the record does not name in the configuration file the record names, and {@link CLAUDE_MCP_ENTRY_UNPROVEN_REMOVAL_SENTENCE} when the record names no file (it stays, with the record); a sentence that names the recorded file when no entry stands in the file in effect but the record names another file (the record stays, and so does the launcher, through the caller); the refusal of {@link unreadableConfigError} (it names the file and the case, and the removal command) when a file that decides the answer cannot be read or the configuration file or the entry changed under the removal (the entry stays); and a fixed sentence when a claude command failed; the record stays then.
  * @example await removeClaudeMcpEntry('claude', '/private') // => 'removed'
  */
 export async function removeClaudeMcpEntry(
@@ -1089,14 +1253,32 @@ export async function removeClaudeMcpEntry(
     managedFolder,
   )
   if (existing === 'missing') {
-    await rm(claudeEntryReceiptPath(storageRoot), { force: true })
+    // No entry in the file in effect says nothing about another file: a record of one keeps its record, and the launcher the entry there runs.
+    if (receipt !== undefined && !receiptNamesConfig(receipt, config, homeRoot))
+      throw new Error(
+        otherFileSentence(
+          receipt.configPath ?? claudeConfigPaths(homeRoot).currentPath,
+          config.path,
+        ),
+      )
+    await dropReceipt(storageRoot)
     return receipt ? 'removed' : 'not-installed'
   }
-  if (!isRecordedEntry(existing, receipt, config, homeRoot))
-    throw new Error(CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
-  // The file the entry was read from must still be the file the command changes.
-  await confirmConfigUnchanged(homeRoot, config, REMOVE_COMMAND_TITLE, false)
+  if (
+    receipt === undefined ||
+    !isRecordedEntry(existing, receipt, config, homeRoot)
+  )
+    throw new Error(
+      unrecordedRemovalSentence(existing, receipt, config, homeRoot),
+    )
+  // The file and the entry must still be what was read: an edit in place keeps the path and the inode of the file.
+  await confirmUnchanged(
+    homeRoot,
+    managedFolder,
+    { config, entry: receipt },
+    REMOVE_COMMAND_TITLE,
+  )
   await removeOwnedEntry(program, homeRoot)
-  await rm(claudeEntryReceiptPath(storageRoot), { force: true })
+  await dropReceipt(storageRoot)
   return 'removed'
 }

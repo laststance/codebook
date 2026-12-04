@@ -1309,3 +1309,30 @@ test('refuses to read an entry when a managed file gives no answer', async (cont
     refusalOf(managedPath, 'is larger than 1 MiB', REMOVE_COMMAND),
   )
 })
+
+// Value: protects=a managed-settings.d that cannot be listed (a file stands at its path): the drop-in files of an organization may provide codebook, so the read refuses with the sentence that names that path and says it could not be read, and never reads the folder as empty; fails_when=a listing that fails for any reason but a missing folder reads as no drop-in file, so Codebook reports an entry current or deletes launcher files while a drop-in file of the organization may provide codebook; no_claim=a drop-in folder this account may not list (the same refusal path, another system error); seam=a regular file at the path of the drop-in folder
+test('refuses to read an entry when the managed-settings.d folder cannot be listed', async (context) => {
+  // Arrange
+  const home = await homeFixture(
+    context,
+    JSON.stringify({ mcpServers: { codebook: USER_SERVER } }),
+  )
+  const managedFolder = join(home.directory, 'managed')
+  const dropInPath = join(managedFolder, 'managed-settings.d')
+  await mkdir(managedFolder)
+  await writeFile(dropInPath, 'not a folder')
+  // Act
+  const message = await readClaudeMcpEntry(
+    home.homeRoot,
+    REMOVE_COMMAND,
+    managedFolder,
+  ).then(
+    () => 'read',
+    (error: Error) => error.message,
+  )
+  // Assert
+  assert.equal(
+    message,
+    refusalOf(dropInPath, 'could not be read', REMOVE_COMMAND),
+  )
+})

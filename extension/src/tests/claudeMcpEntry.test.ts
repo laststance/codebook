@@ -58,7 +58,9 @@ async function fixture(context: {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-claude-entry-'))
   context.after(() => removeTestFolder(directory))
   const storageRoot = join(directory, 'storage'),
-    homeRoot = join(directory, 'home')
+    homeRoot = join(directory, 'home'),
+    // A folder that does not exist: no managed file of the machine the test runs on decides what the calls find.
+    managedFolder = join(directory, 'managed')
   await mkdir(storageRoot)
   await mkdir(homeRoot)
   const fake = await writeFakeClaude(directory)
@@ -80,6 +82,7 @@ async function fixture(context: {
     realDirectory: await realpathOf(directory),
     storageRoot,
     homeRoot,
+    managedFolder,
     servers,
     calls,
     receiptPath,
@@ -115,6 +118,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     // Assert
     assert.equal(change, 'added')
@@ -145,6 +149,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     const callsBefore = (await paths.calls()).length
     // Act
@@ -153,6 +158,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     // Assert
     const newVerbs = (await paths.calls())
@@ -175,6 +181,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     // Act
     const change = await ensureClaudeMcpEntry(
@@ -182,6 +189,7 @@ test(
       NEXT_SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     // Assert
     assert.equal(change, 'replaced')
@@ -208,6 +216,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'installed',
       (error: Error) => error.message,
@@ -231,6 +240,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     const edited = stdioServer('/usr/bin/node', ['/my/own/bridge.js'])
     await writeFakeClaudeConfig(paths.state, {
@@ -242,6 +252,7 @@ test(
       NEXT_SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'installed',
       (error: Error) => error.message,
@@ -270,6 +281,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'installed',
       (error: Error) => error.message,
@@ -297,6 +309,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'installed',
       (error: Error) => error.message,
@@ -323,6 +336,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     const other = stdioServer('/bin/other', ['--x'])
     await mergeIntoFakeClaudeConfig(paths.state, {
@@ -333,6 +347,7 @@ test(
       paths.program,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     // Assert
     assert.equal(removed, 'removed')
@@ -355,6 +370,7 @@ test(
       paths.program,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'removed',
       (error: Error) => error.message,
@@ -377,18 +393,21 @@ test(
       paths.program,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     await ensureClaudeMcpEntry(
       paths.program,
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     await writeFakeClaudeConfig(paths.state, {})
     const staleRecord = await removeClaudeMcpEntry(
       paths.program,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     // Assert
     assert.equal(untouched, 'not-installed')
@@ -413,11 +432,13 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     const removal = await removeClaudeMcpEntry(
       paths.program,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'removed',
       (error: Error) => error.message,
@@ -442,6 +463,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     await writeFile(paths.receiptPath, JSON.stringify(NEXT_SPEC))
     // Act
@@ -450,6 +472,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     const recordAfterSetup = await readFile(paths.receiptPath, 'utf8').catch(
       (error: NodeJS.ErrnoException) => error.code,
@@ -458,6 +481,7 @@ test(
       paths.program,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'removed',
       (error: Error) => error.message,
@@ -482,6 +506,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     // Act
     const change = await ensureClaudeMcpEntry(
@@ -489,6 +514,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     // Assert
     assert.equal(change, 'current')
@@ -517,6 +543,7 @@ test(
       paths.program,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'removed',
       (error: Error) => error.message,
@@ -582,6 +609,53 @@ for (const { size, expected } of [
     assert.deepEqual(read, expected)
   })
 
+// Value: protects=a record that names only one of the two fields of its configuration file (configPath without configTarget, or the other way round): it is no record, so it owns nothing and the removal keeps an entry that equals it; fails_when=a half record is read as a record of an earlier Codebook (it names no file and would speak for .claude.json) or as a complete one, so the removal deletes an entry the learner may have added; why_new=the schema's both-or-neither rule had no test; no_claim=a record of both fields that names another file (the ownership tests cover it); seam=the record is written by hand next to an entry that equals it
+for (const [fieldName, fields] of [
+  [
+    'configPath',
+    { configPath: '/home/me/.claude.json' } as Record<string, string>,
+  ],
+  [
+    'configTarget',
+    { configTarget: '/home/me/.claude.json' } as Record<string, string>,
+  ],
+] as const)
+  test(
+    `a record with only ${fieldName} owns nothing and the removal keeps the entry that equals it`,
+    {
+      skip: process.platform === 'win32',
+    },
+    async (context) => {
+      // Arrange
+      const paths = await fixture(context)
+      const learners = stdioServer(SPEC.command, SPEC.args)
+      await writeFakeClaudeConfig(paths.state, {
+        mcpServers: { codebook: learners },
+      })
+      await mkdir(dirname(paths.receiptPath))
+      await writeFile(paths.receiptPath, JSON.stringify({ ...SPEC, ...fields }))
+      // Act
+      const record = await readReceipt(paths.storageRoot)
+      const removal = await removeClaudeMcpEntry(
+        paths.program,
+        paths.storageRoot,
+        paths.homeRoot,
+        paths.managedFolder,
+      ).then(
+        () => 'removed',
+        (error: Error) => error.message,
+      )
+      // Assert
+      assert.equal(record, undefined)
+      assert.equal(removal, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+      assert.deepEqual((await paths.servers()).codebook, learners)
+      assert.deepEqual(
+        (await paths.calls()).map((call) => call.verb),
+        [],
+      )
+    },
+  )
+
 // Value: protects=the removal from a Claude Code configuration file that cannot be read: it is no answer, so the learner's entry is not taken for the recorded one and deleted, and the learner reads that Codebook could not tell; fails_when=a file that is no JSON reads as no entry (the removal then clears the record of a live entry and reports it removed) or as the recorded entry (the removal deletes it); no_claim=a file that is unreadable for another reason (the unit cases of the read name them); seam=the .claude.json the stand-in wrote, replaced by text that is no JSON after the setup
 test(
   'Claude Code removal says it could not tell and keeps the entry and its record when the configuration file is no JSON',
@@ -594,6 +668,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     const callsBefore = (await paths.calls()).length
     await writeFile(paths.state, '{ "mcpServers": ')
@@ -602,6 +677,7 @@ test(
       paths.program,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'removed',
       (error: Error) => error.message,
@@ -642,6 +718,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'installed',
       (error: Error) => error.message,
@@ -650,6 +727,7 @@ test(
       paths.program,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'removed',
       (error: Error) => error.message,
@@ -681,6 +759,7 @@ test(
       spaced,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     const callsBefore = (await paths.calls()).length
     // Act
@@ -689,6 +768,7 @@ test(
       spaced,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     // Assert
     assert.equal(change, 'current')
@@ -712,14 +792,21 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     await ensureClaudeMcpEntry(
       paths.program,
       NEXT_SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
-    await removeClaudeMcpEntry(paths.program, paths.storageRoot, paths.homeRoot)
+    await removeClaudeMcpEntry(
+      paths.program,
+      paths.storageRoot,
+      paths.homeRoot,
+      paths.managedFolder,
+    )
     // Assert
     const verbs = (await paths.calls()).map((call) => call.verb)
     assert.deepEqual(verbs, ['add', 'remove', 'add', 'remove'])
@@ -739,6 +826,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     await mergeIntoFakeClaudeConfig(paths.state, { __failRemove: true })
     // Act
@@ -747,6 +835,7 @@ test(
       NEXT_SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'replaced',
       (error: Error) => error.message,
@@ -776,6 +865,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     await mergeIntoFakeClaudeConfig(paths.state, { __failRemove: true })
     // Act
@@ -783,6 +873,7 @@ test(
       paths.program,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'removed',
       (error: Error) => error.message,
@@ -797,9 +888,9 @@ test(
   },
 )
 
-// Value: protects=an add that wrote the entry and then failed (a killed process): the entry stands and so does its record, so the setup ends as added and the entry stays removable; fails_when=the record is deleted while the entry stands, or the setup reports a failure; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
+// Value: protects=an add that wrote the entry and then exited non-zero (a killed process), which looks the same from outside as the learner's own add by hand next to Codebook's: the entry that stands is reported present, no record claims it, and the removal later refuses it as one Codebook cannot prove it added; fails_when=a failed add keeps its record because an equal entry stands (the removal then deletes a server the learner may have added), or the setup reports a failure for an entry that stands; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the entry and then exits 2, the way a killed process can)
 test(
-  'a claude mcp add that fails after it wrote the entry keeps the record',
+  'a claude mcp add that exits non-zero never claims the entry that stands afterwards',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -811,13 +902,25 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
+    )
+    const removal = await removeClaudeMcpEntry(
+      paths.program,
+      paths.storageRoot,
+      paths.homeRoot,
+      paths.managedFolder,
+    ).then(
+      () => 'removed',
+      (error: Error) => error.message,
     )
     // Assert
-    assert.equal(change, 'added')
+    assert.equal(change, 'current')
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
+    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
+    assert.equal(removal, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
     assert.deepEqual(
-      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      recordOf(paths, SPEC),
+      (await paths.calls()).map((call) => call.verb),
+      ['add'],
     )
   },
 )
@@ -834,6 +937,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     await mergeIntoFakeClaudeConfig(paths.state, { __failAdd: true })
     // Act
@@ -842,6 +946,7 @@ test(
       NEXT_SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'replaced',
       (error: Error) => error.message,
@@ -853,9 +958,9 @@ test(
   },
 )
 
-// Value: protects=a failed claude mcp add whose result cannot be read either (the look at the entry afterwards fails: Claude Code's configuration file holds no JSON, as a killed process can leave it): the entry may stand, so the record stays and the learner reads that Codebook could not tell and that a second setup settles it; fails_when=the record is deleted while the entry stands (a live entry is then unmanaged and its removal refused), or the learner reads the plain failure sentence; why_new=the test of a failed add keeps its look working; seam=__garbleConfigAfterAdd makes the stand-in leave half a file after the add; no_claim=a file that is unreadable for another reason (the unit cases of the read name them)
+// Value: protects=a failed claude mcp add whose result cannot be read either (the look at the entry afterwards fails: Claude Code's configuration file holds no JSON, as a killed process can leave it): the learner reads that Codebook could not tell and that a second setup settles it, and no record claims an entry that a non-zero exit never proved Codebook added; fails_when=the record stays after the non-zero exit (the removal could then delete a server the learner added), or the learner reads the plain failure sentence; why_new=the test of a failed add keeps its look working; seam=__garbleConfigAfterAdd makes the stand-in leave half a file after the add; no_claim=a file that is unreadable for another reason (the unit cases of the read name them)
 test(
-  'a failed claude mcp add whose look afterwards fails too keeps the record and says the result is unknown',
+  'a failed claude mcp add whose look afterwards fails too drops the record and says the result is unknown',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -870,6 +975,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'added',
       (error: Error) => error.message,
@@ -879,10 +985,7 @@ test(
       message,
       `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${paths.state} is not JSON. Fix or move that file, then run Codebook: Set Up AI Chat again.`,
     )
-    assert.deepEqual(
-      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      recordOf(paths, SPEC),
-    )
+    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
   },
 )
 
@@ -903,6 +1006,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'installed',
       (error: Error) => error.message,
@@ -1043,6 +1147,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'installed',
       (error: Error) => error.message,
@@ -1051,6 +1156,7 @@ test(
       paths.program,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'removed',
       (error: Error) => error.message,
@@ -1081,6 +1187,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'installed',
       (error: Error) => error.message,
@@ -1112,6 +1219,7 @@ test(
       paths.program,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'removed',
       (error: Error) => error.message,
@@ -1139,6 +1247,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     const own = stdioServer('/bin/own-server', ['--mine'])
     await writeFakeClaudeConfig(paths.olderState, {
@@ -1151,6 +1260,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'installed',
       (error: Error) => error.message,
@@ -1181,6 +1291,7 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     const own = stdioServer('/bin/own-server', ['--mine'])
     await writeFakeClaudeConfig(paths.olderState, {
@@ -1192,6 +1303,7 @@ test(
       paths.program,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     ).then(
       () => 'removed',
       (error: Error) => error.message,
@@ -1227,12 +1339,14 @@ test(
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     const second = await ensureClaudeMcpEntry(
       paths.program,
       SPEC,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     const entryInOlderFile = (await readFakeClaudeServers(paths.olderState))
       .codebook
@@ -1240,6 +1354,7 @@ test(
       paths.program,
       paths.storageRoot,
       paths.homeRoot,
+      paths.managedFolder,
     )
     // Assert
     assert.equal(first, 'added')

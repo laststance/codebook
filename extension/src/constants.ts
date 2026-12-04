@@ -539,6 +539,8 @@ export const CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES = 1_048_576
 export const CLAUDE_MANAGED_FILE_MAX_BYTES = 1_048_576
 /** The largest configuration file of Claude Code (`.claude.json` in the home folder or in `CLAUDE_CONFIG_DIR`, or the older `.config.json` in `.claude` or in `CLAUDE_CONFIG_DIR`, which Claude Code uses in its place when it exists) that the Claude Code setup reads to find the `codebook` entry, after it follows a link at the path; a larger file is no answer. 64 MiB, because Claude Code keeps per-project history in this file, which grows far past the few kilobytes of its server entries. */
 export const CLAUDE_USER_CONFIG_MAX_BYTES = 67_108_864
+/** The most links Codebook follows, one after the other, from a Claude Code configuration file that does not exist yet (a dotfiles link to a file that Claude Code has not created) to the path where Claude Code will create it; a longer chain, or a loop, ends at the last path reached. 40 is the number of links Linux follows in one path resolution. */
+export const CLAUDE_CONFIG_LINK_HOPS_MAX = 40
 /**
  * What the learner reads when a `managed-mcp.json` of an organization stands and declares no `codebook` server: with that file, Claude Code loads only the servers it defines (plus `managedMcpServers`), so no entry in the user scope, Codebook's included, ever loads.
  * Called by the Claude Code setup (`ensureClaudeMcpEntry`) instead of reporting an entry ready or adding one; the removal never shows it, because taking away an entry that never loads is harmless (Claude Code's "Exclusive control with managed-mcp.json", https://code.claude.com/docs/en/managed-mcp).

@@ -1010,6 +1010,37 @@ test(
   },
 )
 
+// Value: protects=the launcher of an entry that may still stand: Codebook set up in .claude.json, then a .config.json without a codebook server took over (Claude Code uses it first), and the removal cannot tell whether the entry in .claude.json still runs the launcher, so it keeps the record and the launcher, says which file must be in effect, and still removes the skill; fails_when=the missing entry in the active file reads as removed, so the record and the launcher go while .claude.json still holds the server (it then fails to start for good); no_claim=a real Claude Code program (the stand-in uses the active file)
+test(
+  'Claude Code removal keeps the record and the launcher when a .config.json took over without the entry',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    const recordedFile = join(paths.directory, '.claude.json')
+    const activeFile = join(paths.directory, '.config.json')
+    await writeFakeClaudeConfig(activeFile, { mcpServers: {} })
+    // Act
+    const message = await removeClaudeCodeSetup(paths.input).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(
+      message,
+      `Codebook added its Claude Code MCP server named codebook to ${recordedFile}, but Claude Code uses ${activeFile} now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record and its launcher: make ${recordedFile} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside) and run Codebook: Remove Managed Claude Code Setup again, or run claude mcp remove codebook --scope user yourself. The skill was removed.`,
+    )
+    await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
+    assert.ok(await exists(paths.launcherPath))
+    assert.ok(await exists(claudeEntryReceiptPath(paths.storageRoot)))
+    assert.deepEqual((await paths.servers()).codebook?.args, [
+      join(paths.storageRoot, 'claude-mcp', 'launcher.cjs'),
+      join(paths.storageRoot, 'agent'),
+    ])
+  },
+)
+
 // Value: protects=what the learner reads when Claude Code's configuration file gives no answer (O13-R3): the setup and the removal each name the file, the case (an empty file here) and their own command to run again, and neither changes the entry; fails_when=the removal tells the learner to run Set Up AI Chat, or a sentence names no file or no case; no_claim=the other cases of the sentence (the unit cases of the read name them); a real Claude Code (the file is the one the stand-in program uses)
 test(
   'Claude Code setup and removal each name their own command when the configuration file is empty',
