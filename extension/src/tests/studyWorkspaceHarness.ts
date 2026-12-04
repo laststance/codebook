@@ -6189,6 +6189,20 @@ export async function workspaceHarness(
       summary.visible = false
       for (const listener of summaryVisibilityListeners) listener()
     },
+    /**
+     * Models the editor showing the Learning summary view with no command of the reader: the learner opens its Activity Bar icon, or the editor's own Move View command opens the view where it lands. As VS Code does, the editor resolves the view at its first showing and sends a visibility event only for a change after that.
+     * @example await harness.showSummaryViewByEditor()
+     */
+    async showSummaryViewByEditor(): Promise<void> {
+      assert.ok(summaryProvider)
+      summary.visible = true
+      if (!summaryResolved) {
+        summaryResolved = true
+        await summaryProvider.resolveWebviewView(summary)
+        return
+      }
+      for (const listener of summaryVisibilityListeners) listener()
+    },
     /** Changes the Saved Study Limit setting and tells the reader, as the editor does when the learner edits Settings. @example harness.setSavedStudyCapacity(2) */
     setSavedStudyCapacity(value: unknown): void {
       savedStudyCapacity = value

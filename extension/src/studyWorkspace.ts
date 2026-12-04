@@ -512,15 +512,23 @@ const SUMMARY_PLACEMENT_OFFER_TEXTS: Record<SummaryPlacementOccasion, string> =
     'summary-shown': SUMMARY_PLACEMENT_OFFER,
     'summary-displaced': SUMMARY_DISPLACED_OFFER,
   }
-/** When {@link StudyWorkspace} tells VS Code's learner about the Learning summary's own secondary side bar tab: a profile the older release moved into the Chat container is asked, and a profile whose move the editor refused, or whose move gave no answer, is told, in every editor session until it answers, how to place the summary by hand (Cycle 0161, Issue 405, D1). */
+/** When {@link StudyWorkspace} tells VS Code's learner about the Learning summary's own secondary side bar tab: a profile the older release moved into the Chat container, or whose summary was shown before the learner's first replay open, is asked, and a profile whose move the editor refused, or whose move gave no answer, is told, in every editor session until it answers, how to place the summary by hand (Cycle 0161, Issue 405, D1). */
 type SummaryOwnTabOccasion =
-  'in-chat-container' | 'move-refused' | 'move-unconfirmed'
+  | 'in-chat-container'
+  | 'shown-before-first-open'
+  | 'move-refused'
+  | 'move-unconfirmed'
 /** What each {@link SummaryOwnTabOccasion}'s notification says and the buttons it offers, in the order shown. */
 const SUMMARY_OWN_TAB_NOTICES: Record<
   SummaryOwnTabOccasion,
   { text: string; actions: string[] }
 > = {
   'in-chat-container': {
+    text: SUMMARY_IN_CHAT_OFFER,
+    actions: [SUMMARY_OWN_TAB_ACTION, SUMMARY_KEEP_PLACE_ACTION],
+  },
+  // The same question for a view Codebook saw shown before the learner's first open: it may sit where the learner put it.
+  'shown-before-first-open': {
     text: SUMMARY_IN_CHAT_OFFER,
     actions: [SUMMARY_OWN_TAB_ACTION, SUMMARY_KEEP_PLACE_ACTION],
   },
@@ -19407,7 +19415,7 @@ export class StudyWorkspace {
    *
    * The manifest declares the summary view in an Activity Bar container, because Cursor puts a view of a secondary side bar container into its primary side bar, and an empty container `codebookLearningSide` in the secondary side bar; VS Code's internal `vscode.moveViews` moves the view into that container ({@link moveSummaryToOwnSideBarEntry}). The move used to go to VS Code's Chat container, where the summary showed 120-140 px under the Chat view and hid its controls (Issue 405, D1).
    *
-   * Four profiles differ. A profile that holds a placement status ({@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS} under {@link SUMMARY_OWN_SIDE_BAR_ENTRY_KEY}) is never moved again. Its `refused` status, and its `pending` status (the move gave no answer, because the editor ended during it), tell the learner how to place the summary by hand ({@link tellSummaryOwnTab}) in each editor session until that notice's button answers; `moved` and `answered` tell nothing. A profile that holds only {@link SUMMARY_BESIDE_CHAT_MOVED_KEY} was moved by the older release, and Codebook cannot tell that placement from one the learner chose afterwards, so it is asked ({@link tellSummaryOwnTab}) and never moved by itself. A fresh profile is moved now. Nothing happens in Cursor.
+   * Five profiles differ. A profile that holds a placement status ({@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS} under {@link SUMMARY_OWN_SIDE_BAR_ENTRY_KEY}) is never moved again. Its `refused` status, and its `pending` status (the move gave no answer, because the editor ended during it), tell the learner how to place the summary by hand ({@link tellSummaryOwnTab}) in each editor session until that notice's button answers; `moved` and `answered` tell nothing. Its `shown` status ({@link noteSummaryShown}: the view was shown before this first open, so it may sit where the learner put it with the editor's own Move View command, and no API reports where a view stands) asks the learner ({@link tellSummaryOwnTab}) and never moves by itself. A profile that holds only {@link SUMMARY_BESIDE_CHAT_MOVED_KEY} was moved by the older release, and Codebook cannot tell that placement from one the learner chose afterwards, so it is asked ({@link tellSummaryOwnTab}) and never moved by itself. A fresh profile whose summary was never shown is moved now. Nothing happens in Cursor.
    *
    * @example await this.moveSummaryToOwnSideBarEntryOnce()
    */
@@ -19425,6 +19433,9 @@ export class StudyWorkspace {
         !this.hasStartedSummaryMove
       )
         this.tellSummaryOwnTab('move-unconfirmed')
+      // A view shown before this open may sit where the learner put it: ask, never move by itself.
+      else if (status === SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.shown)
+        this.tellSummaryOwnTab('shown-before-first-open')
       return
     }
     // A place the older release chose may be one the learner kept: ask, never move by itself.
@@ -19433,6 +19444,33 @@ export class StudyWorkspace {
       return
     }
     await this.moveSummaryToOwnSideBarEntry(state)
+  }
+
+  /**
+   * Keeps in the profile that the Learning summary view was shown before the learner's own first replay open, so that open asks instead of moving; the summary view's resolve and visibility listeners ({@link installReaders}) call it with the view's visibility.
+   *
+   * No API tells where a view stands, and the editor's own Move View command opens the view where it lands, so a view that became visible while the profile holds no placement status may sit where the learner put it (the learner's click on the view's Activity Bar icon, that command, or an editor window that restored the view open). An agent's open in VS Code leaves a view that is not shown behind the chat ({@link keepsSummaryBehindSideBarFront}), so it shows nothing itself; when the view is shown already, it was recorded when it first showed. The learner's own first open does not reach this: {@link moveSummaryToOwnSideBarEntryOnce} runs before {@link showLearningSummary} reveals the view and writes `pending` first, so the events of that reveal find a status. Nothing is written in Cursor, which never moves, for a profile that holds any status, or for a profile of the older release, which is asked by its own flag. A write that fails is one more Output › Codebook line; the profile then holds no status, as if the view had not been shown.
+   *
+   * @param isVisible - Whether the summary view is visible now.
+   * @example this.noteSummaryShown(view.visible)
+   */
+  private noteSummaryShown(isVisible: boolean): void {
+    const state = this.context.globalState
+    if (!isVisible || !state || this.isCursorHost()) return
+    // A stored status or the older release's flag already decides the learner's first open.
+    if (
+      state.get<unknown>(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY) !== undefined ||
+      state.get<boolean>(SUMMARY_BESIDE_CHAT_MOVED_KEY)
+    )
+      return
+    void Promise.resolve(
+      state.update(
+        SUMMARY_OWN_SIDE_BAR_ENTRY_KEY,
+        SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.shown,
+      ),
+    ).catch((writeError: unknown) =>
+      this.logSummaryOwnSideBarEntryFailure(writeError),
+    )
   }
 
   /**
@@ -19512,7 +19550,7 @@ export class StudyWorkspace {
   /**
    * Tells VS Code's learner about the Learning summary's own secondary side bar tab in a notification; {@link moveSummaryToOwnSideBarEntryOnce} and {@link moveSummaryToOwnSideBarEntry} call it.
    *
-   * `'in-chat-container'` asks a profile the older release moved into the Chat container ({@link SUMMARY_IN_CHAT_OFFER}) with two buttons, {@link SUMMARY_OWN_TAB_ACTION} and {@link SUMMARY_KEEP_PLACE_ACTION}. `'move-refused'` follows a refused or missing `vscode.moveViews` ({@link SUMMARY_MOVE_REFUSED_NOTICE}), and `'move-unconfirmed'` a move that gave no answer ({@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}); each has one button, {@link SUMMARY_PLACEMENT_ACTION}.
+   * `'in-chat-container'` asks a profile the older release moved into the Chat container ({@link SUMMARY_IN_CHAT_OFFER}) with two buttons, {@link SUMMARY_OWN_TAB_ACTION} and {@link SUMMARY_KEEP_PLACE_ACTION}; `'shown-before-first-open'` asks a profile whose summary was shown before the learner's first replay open ({@link noteSummaryShown}) the same, with the same text and buttons. `'move-refused'` follows a refused or missing `vscode.moveViews` ({@link SUMMARY_MOVE_REFUSED_NOTICE}), and `'move-unconfirmed'` a move that gave no answer ({@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}); each has one button, {@link SUMMARY_PLACEMENT_ACTION}.
    *
    * Each occasion is told at most once per editor session. Only a pressed button is an answer ({@link answerSummaryOwnTab}): an unanswered or closed notification stores nothing, so it returns in the next editor session, as Cursor's offer ({@link offerSummaryPlacement}) does.
    *
@@ -19537,7 +19575,7 @@ export class StudyWorkspace {
   /**
    * Carries out the learner's answer to a notice of {@link tellSummaryOwnTab} and stores it in the profile, so the notice does not come back; {@link tellSummaryOwnTab} calls it with the pressed button.
    *
-   * For `'move-refused'` and `'move-unconfirmed'` the button opens the editor's own Move View list ({@link moveLearningSummary}), because a refused command cannot usefully run again, and only then writes the `answered` status: a list that did not open leaves the status as it was, so the notice returns in the next session, and {@link tellSummaryOwnTab} reports the failure as a `layout` error. For `'in-chat-container'`, {@link SUMMARY_KEEP_PLACE_ACTION} writes the `answered` status and moves nothing, and {@link SUMMARY_OWN_TAB_ACTION} runs the move ({@link moveSummaryToOwnSideBarEntry}).
+   * For `'move-refused'` and `'move-unconfirmed'` the button opens the editor's own Move View list ({@link moveLearningSummary}), because a refused command cannot usefully run again, and only then writes the `answered` status: a list that did not open leaves the status as it was, so the notice returns in the next session, and {@link tellSummaryOwnTab} reports the failure as a `layout` error. For `'in-chat-container'` and `'shown-before-first-open'`, {@link SUMMARY_KEEP_PLACE_ACTION} writes the `answered` status and moves nothing, and {@link SUMMARY_OWN_TAB_ACTION} runs the move ({@link moveSummaryToOwnSideBarEntry}).
    *
    * @param occasion - The notice that was told.
    * @param choice - The label of the button the learner pressed.
@@ -19939,6 +19977,7 @@ export class StudyWorkspace {
             view.onDidChangeVisibility(() => {
               // Collapsing the summary never moves the playhead or borrows a live debugger.
               if (this.isSummaryViewInState(view, true)) {
+                this.noteSummaryShown(true)
                 // The Study panel is visible again: the step decisions are read again (another window may have changed them).
                 this.stepUnderstanding.refresh()
                 this.lastPublished = undefined
@@ -19947,6 +19986,8 @@ export class StudyWorkspace {
               if (this.isSummaryViewInState(view, false))
                 this.releaseHiddenSummaryFocus()
             })
+            // The editor resolves a view when it first shows it, and sends no visibility event for that first showing.
+            this.noteSummaryShown(Boolean(view.visible))
             if (this.summaryComposition) {
               this.summaryDocumentActive = true
               view.webview.html = studyHtml('context')

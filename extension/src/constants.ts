@@ -1051,12 +1051,14 @@ export const SUMMARY_BESIDE_CHAT_MOVED_KEY =
 /**
  * Profile-wide (global state) key holding the one placement status of the Learning summary's own tab in the secondary side bar ({@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS}); a profile that holds no value was never moved by this release (Cycle 0161, Issue 405, D1).
  *
- * One key holds the whole state, so no second key can disagree with it: a write that fails for one value cannot leave another value standing that undoes the learner's placement. The move runs only in a profile with no value, so it runs at most once per profile. A value this release does not know (a newer Codebook's) is left alone: nothing is moved and nothing is told.
+ * One key holds the whole state, so no second key can disagree with it: a write that fails for one value cannot leave another value standing that undoes the learner's placement. The move runs automatically only in a profile with no value, so it runs at most once per profile; a profile whose summary was shown before the learner's first replay open holds {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.shown} and is offered the move instead. A value this release does not know (a newer Codebook's) is left alone: nothing is moved and nothing is told.
  */
 export const SUMMARY_OWN_SIDE_BAR_ENTRY_KEY =
   'codebook.summaryOwnSideBarEntry.v1'
 /** The values of {@link SUMMARY_OWN_SIDE_BAR_ENTRY_KEY}, in the order a placement passes through them. */
 export const SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS = {
+  /** Written, when the profile holds no status and not the older release's flag, the first time the Learning summary view became visible outside the learner's own first replay open (the learner opened its Activity Bar icon, or moved it with the editor's own Move View command, which opens the view where it lands). Codebook cannot tell where the learner left the view, so the learner's first open moves nothing and offers the move instead ({@link SUMMARY_IN_CHAT_OFFER}), in each editor session until a button answers (v9 contract 5A: a manual layout choice is kept). No API reports where a view stands. */
+  shown: 'shown',
   /** Written, and read back, before `vscode.moveViews` runs. Found at a later open it means the move gave no answer (the editor ended during it, or the answer was not stored): nobody knows where the summary sits, so the learner is told ({@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}) in each editor session until a button answers, and the move is never run again. */
   pending: 'pending',
   /** Written after `vscode.moveViews` returned. Nothing is moved or told at later opens, and the learner's own place is never changed back. */
@@ -1080,7 +1082,7 @@ export const SUMMARY_OWN_SIDE_BAR_ENTRY_MOVE_ARGUMENT = {
   viewIds: ['codebook.learningSummary'],
   destinationId: 'workbench.view.extension.codebookLearningSide',
 } as const
-/** What a profile the older release moved into VS Code's Chat container is asked at the learner's replay open, once per editor session and until a button answers, with {@link SUMMARY_OWN_TAB_ACTION} and {@link SUMMARY_KEEP_PLACE_ACTION} as its two buttons. The text claims nothing about where the summary sits now: Codebook cannot tell the older release's move from a place the learner chose afterwards, and the older move may have been refused (Cycle 0161, Issue 405, D1, R7). */
+/** What a profile the older release moved into VS Code's Chat container, or one whose summary was shown before the learner's first replay open ({@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.shown}), is asked at the learner's replay open, once per editor session and until a button answers, with {@link SUMMARY_OWN_TAB_ACTION} and {@link SUMMARY_KEEP_PLACE_ACTION} as its two buttons. The text claims nothing about where the summary sits now: Codebook cannot tell the older release's move, or a view it never saw placed, from a place the learner chose, and the older move may have been refused (Cycle 0161, Issue 405, D1, R7, owner decision O2). */
 export const SUMMARY_IN_CHAT_OFFER =
   'Codebook can give the Learning summary a tab of its own in the secondary side bar, beside the chats, where all of it shows.'
 /** The button of {@link SUMMARY_IN_CHAT_OFFER} that answers yes: it runs the move, which writes {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS} `pending` before it and `moved` or `refused` after it. */

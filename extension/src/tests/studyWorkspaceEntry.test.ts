@@ -4366,6 +4366,235 @@ test('an unanswered Chat-container offer stores nothing and is made again in the
   }
 })
 
+// Value: protects=a place the learner gave the Learning summary before the first Open replay: VS Code's own Move View command opens the view where it lands and no API tells where a view stands, so a profile whose summary was shown before its first own open is asked, in every editor session until a button answers, and never moved by itself; fails_when=the first Open replay moves the shown view into the extension's container over the learner's place, tells the learner nothing, stores an answer nobody gave, or forgets the question in the next editor session; why_new=Cycle 0161 pass 2 (Codex P1 first-move-over-manual-place; the reasoning of owner decision O2 applied to a fresh profile whose summary was shown before the first open); seam=workspaceHarness (VS Code), showSummaryViewByEditor (the editor shows the view with no command of the reader), openLearningReplay, the fake vscode.moveViews, a second reader over the same profile state standing for the next editor session; no_claim=that real VS Code resolves the view when Move View opens it (the harness models the editor's first-showing contract), and where the view really sits
+test('a profile whose Learning summary the editor showed before the first Open replay is asked about its own tab, not moved, in every editor session until a button answers', async () => {
+  // Arrange: the learner moved the summary with the editor's own command, which opened the view where it landed.
+  const harness = await workspaceHarness()
+  let nextSession: ReturnType<typeof harness.createReader> | undefined
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+    await harness.showSummaryViewByEditor()
+
+    // Act
+    await harness.reader.openLearningReplay(history.studyId)
+    const noticesInFirstSession = summaryPlacementNotices(harness).length
+    await harness.reader.close()
+    nextSession = harness.createReader()
+    await nextSession.attach(harness.service)
+    await nextSession.openLearningReplay(history.studyId)
+
+    // Assert
+    assert.equal(noticesInFirstSession, 1)
+    assert.deepEqual(summaryPlacementNotices(harness), [
+      SUMMARY_IN_CHAT_NOTICE,
+      SUMMARY_IN_CHAT_NOTICE,
+    ])
+    assert.deepEqual(harness.moveViewsCalls(), [])
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      'shown',
+    )
+  } finally {
+    await nextSession?.close()
+    await harness.close()
+  }
+})
+
+// Value: protects=the first Open replay after an agent's open when the learner then moved the Learning summary with the editor's own Move View command (the case Codex found): an agent's open moves and asks nothing, the learner's move opens the view where it landed, and the learner's first own open then asks instead of moving the view again; fails_when=the first Open replay moves the view the learner placed, the agent's open writes a status or asks, or the offer is missing; why_new=Cycle 0161 pass 2 (Codex P1 first-move-over-manual-place, its steps in order: an agent opens a replay on a fresh profile, the learner moves the summary, the learner opens the replay); seam=recordedReaderHarness (VS Code), the service's playback (the codebook_playback handler) as the agent's open, showSummaryViewByEditor, the reader's openRecording as the learner's open, the fake vscode.moveViews; no_claim=an agent's real MCP call, and that real VS Code opens the view where Move View puts it (modeled by showSummaryViewByEditor)
+test("an agent's replay open followed by the learner moving the Learning summary with the editor's own command leaves the first Open replay asking and not moving", async () => {
+  // Arrange: a saved recording, the reader closed, the profile fresh.
+  const harness = await recordedReaderHarness()
+  try {
+    await harness.reader.close()
+    harness.service.playback({
+      instanceId: harness.service.instanceId,
+      studyId: harness.studyId,
+      action: 'open',
+      expectedRevision: harness.controller.state().revision,
+    })
+    await harness.controller.settle()
+    const placementAfterAgent = {
+      moves: harness.moveViewsCalls().length,
+      notices: summaryPlacementNotices(harness).length,
+      status: harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+    }
+    await harness.showSummaryViewByEditor()
+
+    // Act
+    await harness.reader.openRecording(harness.studyId)
+
+    // Assert
+    assert.deepEqual(placementAfterAgent, {
+      moves: 0,
+      notices: 0,
+      status: undefined,
+    })
+    assert.deepEqual(harness.moveViewsCalls(), [])
+    assert.deepEqual(summaryPlacementNotices(harness), [SUMMARY_IN_CHAT_NOTICE])
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      'shown',
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's yes to the offer for a Learning summary shown before the first Open replay: pressing Move to Own Tab gives the summary its own tab once and records it, so no offer or move follows in a later editor session; fails_when=the button moves nothing, moves again in a later session, shows the offer again in a later session, or leaves the status at shown; why_new=Cycle 0161 pass 2 (Codex P1 first-move-over-manual-place); seam=workspaceHarness (VS Code), showSummaryViewByEditor, answerInformationMessages choosing the first button, a second reader over the same profile state standing for the next editor session; no_claim=the real placement (the harness fakes `vscode.moveViews`)
+test('pressing Move to Own Tab in the offer for a Learning summary shown before the first Open replay moves it once and the next editor session neither moves nor asks', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  harness.answerInformationMessages(async ([button]) => button)
+  let nextSession: ReturnType<typeof harness.createReader> | undefined
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+    await harness.showSummaryViewByEditor()
+    await harness.reader.openLearningReplay(history.studyId)
+    await waitUntil(
+      () => harness.moveViewsCalls().length === 1,
+      'the move after the learner pressed the button',
+      1_000,
+    )
+    await harness.reader.close()
+
+    // Act
+    nextSession = harness.createReader()
+    await nextSession.attach(harness.service)
+    await nextSession.openLearningReplay(history.studyId)
+
+    // Assert
+    assert.deepEqual(harness.moveViewsCalls(), [SUMMARY_OWN_TAB_MOVE])
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      'moved',
+    )
+    assert.deepEqual(summaryPlacementNotices(harness), [SUMMARY_IN_CHAT_NOTICE])
+  } finally {
+    await nextSession?.close()
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's no to the offer for a Learning summary shown before the first Open replay: pressing Keep Current Place stores the answer and moves nothing, so neither the offer nor the move returns in the next editor session; fails_when=the button moves the view, stores nothing so the offer returns, or stores the answer and still asks in the next session; why_new=Cycle 0161 pass 2 (Codex P1 first-move-over-manual-place); seam=workspaceHarness (VS Code), showSummaryViewByEditor, answerInformationMessages choosing the Keep Current Place button, a second reader over the same profile state standing for the next editor session; no_claim=where the summary sits (the harness has no real views)
+test('pressing Keep Current Place in the offer for a Learning summary shown before the first Open replay moves nothing and the next editor session shows no notice', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  harness.answerInformationMessages(async (items) =>
+    items.find((item) => item === 'Keep Current Place'),
+  )
+  let nextSession: ReturnType<typeof harness.createReader> | undefined
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+    await harness.showSummaryViewByEditor()
+    await harness.reader.openLearningReplay(history.studyId)
+    await waitUntil(
+      () =>
+        harness.profileState.get('codebook.summaryOwnSideBarEntry.v1') ===
+        'answered',
+      'the answer stored after the learner pressed Keep Current Place',
+      1_000,
+    )
+    await harness.reader.close()
+
+    // Act
+    nextSession = harness.createReader()
+    await nextSession.attach(harness.service)
+    await nextSession.openLearningReplay(history.studyId)
+
+    // Assert
+    assert.deepEqual(summaryPlacementNotices(harness), [SUMMARY_IN_CHAT_NOTICE])
+    assert.deepEqual(harness.moveViewsCalls(), [])
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      'answered',
+    )
+  } finally {
+    await nextSession?.close()
+    await harness.close()
+  }
+})
+
+// Value: protects=the Learning summary being noticed when the editor shows it again: a view that was hidden and then shown by the editor, in a profile that holds no placement status, is recorded as shown, so the first Open replay asks instead of moving; fails_when=only the first showing of the view is recorded, so a view the editor resolved earlier and shows again is moved over the learner's place; why_new=Cycle 0161 pass 2 (Codex P1 first-move-over-manual-place: the visibility event is the second way the view's showing reaches the reader); seam=workspaceHarness (VS Code), the learner's first open (which resolves the view), a profile reset to one with no status, hideSummary and showSummaryViewByEditor (the visibility events); no_claim=that the real editor reaches this order with a status-less profile (the harness resets the profile to reach it)
+test('a Learning summary the editor shows again after hiding it is recorded as shown in a profile that holds no placement status', async () => {
+  // Arrange: the learner's first open resolved the view; the profile is then reset to one with no status, and the view is hidden.
+  const harness = await workspaceHarness()
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+    await harness.reader.openLearningReplay(history.studyId)
+    harness.profileState.clear()
+    harness.hideSummary()
+
+    // Act
+    await harness.showSummaryViewByEditor()
+
+    // Assert
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      'shown',
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the older release's profile staying asked by its own flag when the editor shows the summary: the shown record is only for a profile without a status and without that flag, so the offer, its text and its answers stay those of the Chat-container offer; fails_when=the shown view overwrites the older release's flag state with a status of this release, or the profile is moved; why_new=Cycle 0161 pass 2 (Codex P1 first-move-over-manual-place; keeps owner decision O2's offer unchanged); seam=workspaceHarness (VS Code) with the old profile key set, showSummaryViewByEditor, openLearningReplay; no_claim=the learner's answer (the Chat-container offer's own tests pin it)
+test('a profile of the older release whose summary the editor showed is still asked by its own flag and gets no status of this release', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  harness.profileState.set('codebook.summaryBesideChatMoved.v1', true)
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+    await harness.showSummaryViewByEditor()
+
+    // Act
+    await harness.reader.openLearningReplay(history.studyId)
+
+    // Assert
+    assert.deepEqual(summaryPlacementNotices(harness), [SUMMARY_IN_CHAT_NOTICE])
+    assert.deepEqual(harness.moveViewsCalls(), [])
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      undefined,
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=Cursor's profile staying free of this release's placement status: Cursor never moves the summary and gets its own offer, so a summary the editor showed there writes no status; fails_when=the shown record is written in Cursor; why_new=Cycle 0161 pass 2 (Codex P1 first-move-over-manual-place; Cursor unchanged); seam=workspaceHarness with useHostAppName('Cursor'), showSummaryViewByEditor; no_claim=Cursor's own Move View offer (it has its own tests)
+test('a Learning summary the editor showed in Cursor writes no placement status', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  harness.useHostAppName('Cursor')
+  try {
+    // Act
+    await harness.showSummaryViewByEditor()
+
+    // Assert
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      undefined,
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=Cursor's Learning summary staying in its own Activity Bar container: Cursor rejects an extension's secondary side bar view and puts such a container into its primary side bar, so moving views there is not Codebook's to do, and the VS Code offer is not Cursor's; fails_when=the move runs in Cursor, the new profile key is written there, or the own-tab offer is shown there, for a fresh profile or for one the older release moved; why_new=Cycle 0050 F209 and D31, extended by Cycle 0161 D1 (Issue 405: the new move and offer are VS Code and Devin Desktop only); seam=workspaceHarness with useHostAppName('Cursor'), openLearningReplay; no_claim=Cursor's own Move View list (its placement offer has its own tests)
 for (const profile of ['a fresh profile', 'a profile of the older release'])
   test(`the first Open replay in Cursor moves no view and offers no own tab for ${profile}`, async () => {
