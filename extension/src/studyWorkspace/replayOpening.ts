@@ -506,8 +506,8 @@ export class ReplayOpening {
           this.host.dropChoiceRetiredErrors()
         )
           this.host.publish()
-        // The learner's own replay open, after the replay is shown: the summary moves beside the chat once per profile (F209).
-        await this.host.moveSummaryBesideChatOnce()
+        // The learner's own replay open, after the replay is shown: the summary gets a tab of its own in the secondary side bar once per profile (F209, Issue 405 D1).
+        await this.host.moveSummaryToOwnSideBarEntryOnce()
         return
       }
       if (

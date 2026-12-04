@@ -105,8 +105,12 @@ import {
   REFUSAL_REPORT_EFFECTS,
   SHOWN_DOCUMENTS_KEPT,
   REFUSAL_REPORT_GROUP_TABS,
-  SUMMARY_BESIDE_CHAT_MOVE_ARGUMENT,
   SUMMARY_BESIDE_CHAT_MOVED_KEY,
+  SUMMARY_IN_CHAT_OFFER,
+  SUMMARY_MOVE_REFUSED_NOTICE,
+  SUMMARY_OWN_SIDE_BAR_ENTRY_KEY,
+  SUMMARY_OWN_SIDE_BAR_ENTRY_MOVE_ARGUMENT,
+  SUMMARY_OWN_TAB_ACTION,
   SUMMARY_PLACEMENT_ANSWERED_KEY,
   SUMMARY_PLACEMENT_CONTEXT_KEY,
   SUMMARY_PLACEMENT_OFFER,
@@ -504,6 +508,22 @@ const SUMMARY_PLACEMENT_OFFER_TEXTS: Record<SummaryPlacementOccasion, string> =
     'summary-shown': SUMMARY_PLACEMENT_OFFER,
     'summary-displaced': SUMMARY_DISPLACED_OFFER,
   }
+/** When {@link StudyWorkspace} tells VS Code's learner about the Learning summary's own secondary side bar tab: a profile the older release moved into the Chat container is asked, and a fresh profile whose move the editor refused is told how to place the summary by hand (Cycle 0161, Issue 405, D1). */
+type SummaryOwnTabOccasion = 'in-chat-container' | 'move-refused'
+/** What each {@link SummaryOwnTabOccasion}'s notification says and the one button it offers. */
+const SUMMARY_OWN_TAB_NOTICES: Record<
+  SummaryOwnTabOccasion,
+  { text: string; action: string }
+> = {
+  'in-chat-container': {
+    text: SUMMARY_IN_CHAT_OFFER,
+    action: SUMMARY_OWN_TAB_ACTION,
+  },
+  'move-refused': {
+    text: SUMMARY_MOVE_REFUSED_NOTICE,
+    action: SUMMARY_PLACEMENT_ACTION,
+  },
+}
 const FIRST_REPLAY_POSITION_WARNING =
   'Wait for the first confirmed replay position before selecting a presentation.'
 const revisionShape = { revision: z.number().int().nonnegative() }
@@ -1147,9 +1167,10 @@ export class StudyWorkspace {
   private summaryFocusRelease?: ReturnType<typeof setTimeout>
   // Set while Show Variables runs its commands: Run and Debug takes the focus on purpose then, also where its view hides the summary.
   private isShowingNativeVariables = false
-  /** The Move View offers {@link offerSummaryPlacement} made in this editor session; each occasion is offered at most once per session. */
-  private readonly summaryPlacementOffersMade =
-    new Set<SummaryPlacementOccasion>()
+  /** The Move View offers {@link offerSummaryPlacement} and the own tab notices {@link tellSummaryOwnTab} made in this editor session; each occasion is made at most once per session. */
+  private readonly summaryPlacementOffersMade = new Set<
+    SummaryPlacementOccasion | SummaryOwnTabOccasion
+  >()
   private liveEntryRunId?: string
   /**
    * The tab outside the text editors and the Study panes that had the keyboard when the editor last showed one (Cursor's Agent chat as a tab of another editor part), kept by {@link sampleKeyboardOutsideEditors} for {@link returnsKeyboardToChatAtPause}: `giveBack` is what {@link retainForeignTabFocus} answered then, and `leftAtMs` the moment a text editor or a Study pane became active afterwards. `pause` is set from a stack frame of the editor's debugger until the next frame or the end of the pause ({@link judgeKeyboardAtPauseBegin}, {@link judgeKeyboardAtPauseEnd}): `openedByDebugger` names the document the debugger had opened with the keyboard when the frame was reported, `undefined` when no text editor was active then, and `state` says whether the reader's one return of that pause is still owed (`'unsettled'`), running (`'settling'`, {@link owedPauseOf}) or done (`'settled'`). The whole record is `undefined` while a text editor or a Study pane is known to have the keyboard, which is also what a side-view chat reads as.
@@ -19157,9 +19178,9 @@ export class StudyWorkspace {
     }
     try {
       assertCurrent()
-      // The learner's own entry moves the summary beside the chat once per profile; an agent's never does (F209).
+      // The learner's own entry gives the summary a tab of its own in the secondary side bar once per profile; an agent's never moves or asks (F209, Issue 405 D1).
       if (!keepsViewsInFront) {
-        await this.moveSummaryBesideChatOnce()
+        await this.moveSummaryToOwnSideBarEntryOnce()
         assertCurrent()
       }
       const focusOptions = preserveFocus ? { preserveFocus: true } : undefined
@@ -19261,33 +19282,83 @@ export class StudyWorkspace {
   }
 
   /**
-   * Moves the Learning summary beside VS Code's chat, once per profile, at the learner's own first replay open; {@link showLearningSummary} (the learner's entry, not an agent's) and {@link openNodeHistoryFromHost} call it.
+   * Gives the Learning summary a tab of its own in the secondary side bar, once per profile, at the learner's own first replay open; {@link showLearningSummary} (the learner's entry, not an agent's) and the replay opening (through `ReplayOpeningHost.moveSummaryToOwnSideBarEntryOnce`) call it.
    *
-   * The manifest contributes the summary's container to the Activity Bar, because Cursor refuses a secondary side bar container. VS Code's internal `vscode.moveViews` puts the view into the Chat container, as the product image's region 2 shows. The profile flag is written before the move and read back, so the move happens once and a place the learner chose afterwards is never overridden; a refused or missing command leaves the view in the Activity Bar and is reported to Output › Codebook. Nothing happens in Cursor.
+   * The manifest declares the summary view in an Activity Bar container, because Cursor puts a view of a secondary side bar container into its primary side bar, and an empty container `codebookLearningSide` in the secondary side bar; VS Code's internal `vscode.moveViews` moves the view into that container ({@link moveSummaryToOwnSideBarEntry}). The move used to go to VS Code's Chat container, where the summary showed 120-140 px under the Chat view and hid its controls (Issue 405, D1).
    *
-   * @example await this.moveSummaryBesideChatOnce()
+   * Three profiles differ. A profile that holds {@link SUMMARY_OWN_SIDE_BAR_ENTRY_KEY} is done. A profile that holds only {@link SUMMARY_BESIDE_CHAT_MOVED_KEY} was moved by the older release, and Codebook cannot tell that placement from one the learner chose afterwards, so it is asked ({@link tellSummaryOwnTab}) and never moved by itself. A fresh profile is moved now. Nothing happens in Cursor.
+   *
+   * @example await this.moveSummaryToOwnSideBarEntryOnce()
    */
-  private async moveSummaryBesideChatOnce(): Promise<void> {
+  private async moveSummaryToOwnSideBarEntryOnce(): Promise<void> {
     const state = this.context.globalState
     if (!state || this.isCursorHost()) return
-    if (state.get<boolean>(SUMMARY_BESIDE_CHAT_MOVED_KEY)) return
-    const surface = 'layout:summary-beside-chat'
+    if (state.get<boolean>(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY)) return
+    // A place the older release chose may be one the learner kept: ask, never move by itself.
+    if (state.get<boolean>(SUMMARY_BESIDE_CHAT_MOVED_KEY)) {
+      this.tellSummaryOwnTab('in-chat-container')
+      return
+    }
+    await this.moveSummaryToOwnSideBarEntry(state)
+  }
+
+  /**
+   * Writes {@link SUMMARY_OWN_SIDE_BAR_ENTRY_KEY} and moves the Learning summary into its own secondary side bar container; {@link moveSummaryToOwnSideBarEntryOnce} calls it for a fresh profile, and the button of the Chat container offer calls it as the learner's answer.
+   *
+   * The key is written before the move and read back, so the move happens once and a place the learner chose afterwards is never overridden; a key that did not persist means no move. A refused or missing command leaves the view in the Activity Bar, keeps the key (no open retries it), reports to Output › Codebook and tells the learner once per editor session how to place the summary by hand ({@link tellSummaryOwnTab}).
+   *
+   * @param state - The profile-wide state of the extension context.
+   * @example await this.moveSummaryToOwnSideBarEntry(this.context.globalState)
+   */
+  private async moveSummaryToOwnSideBarEntry(
+    state: NonNullable<WorkspaceContext['globalState']>,
+  ): Promise<void> {
     try {
-      await state.update(SUMMARY_BESIDE_CHAT_MOVED_KEY, true)
+      await state.update(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY, true)
       // A flag that did not persist would repeat the move at every open: no move without it.
-      if (state.get<boolean>(SUMMARY_BESIDE_CHAT_MOVED_KEY) !== true)
+      if (state.get<boolean>(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY) !== true)
         throw new Error('The profile flag of the summary move was not saved.')
       await this.executeEditorCommand(
         MOVE_VIEWS_COMMAND,
-        SUMMARY_BESIDE_CHAT_MOVE_ARGUMENT,
+        SUMMARY_OWN_SIDE_BAR_ENTRY_MOVE_ARGUMENT,
       )
     } catch (error) {
       const roots = this.privateRoots()
       this.diagnostics?.log({
-        surface,
+        surface: 'layout:summary-own-side-bar-entry',
         cause: sanitizeCause(error, roots),
       })
+      this.tellSummaryOwnTab('move-refused')
     }
+  }
+
+  /**
+   * Tells VS Code's learner about the Learning summary's own secondary side bar tab in a notification with one button; {@link moveSummaryToOwnSideBarEntryOnce} and {@link moveSummaryToOwnSideBarEntry} call it.
+   *
+   * `'in-chat-container'` asks a profile the older release moved into the Chat container ({@link SUMMARY_IN_CHAT_OFFER}); its button writes the new profile key and runs the move. `'move-refused'` follows a refused or missing `vscode.moveViews` ({@link SUMMARY_MOVE_REFUSED_NOTICE}); a refused command cannot usefully run again, so its button opens the editor's own Move View list ({@link moveLearningSummary}).
+   *
+   * Each occasion is told at most once per editor session. Only the pressed button is an answer: an unanswered or closed notification stores nothing, so it returns in the next editor session, as Cursor's offer ({@link offerSummaryPlacement}) does.
+   *
+   * @param occasion - Which of the two notices to tell.
+   * @example this.tellSummaryOwnTab('in-chat-container')
+   */
+  private tellSummaryOwnTab(occasion: SummaryOwnTabOccasion): void {
+    if (this.summaryPlacementOffersMade.has(occasion)) return
+    this.summaryPlacementOffersMade.add(occasion)
+    const { text, action } = SUMMARY_OWN_TAB_NOTICES[occasion]
+    void (async (): Promise<void> => {
+      const choice = await showPlainNotice(
+        vscode.window,
+        'information',
+        text,
+        action,
+      )
+      if (choice !== action) return
+      // A refused command cannot usefully run again: the button opens the editor's own Move View list instead.
+      if (occasion === 'move-refused') return this.moveLearningSummary()
+      const state = this.context.globalState
+      if (state) await this.moveSummaryToOwnSideBarEntry(state)
+    })().catch((error: unknown) => this.report('layout', error))
   }
 
   /**
@@ -19295,7 +19366,7 @@ export class StudyWorkspace {
    *
    * The manifest contributes the summary's container to the Activity Bar in both hosts (F209), so the summary stands in the primary side bar
    * in Cursor, whose own chat containers refuse added views: no command of this extension can place the summary on the right.
-   * VS Code moves the summary beside its chat by itself at the learner's first replay open ({@link moveSummaryBesideChatOnce}), so nothing is offered there.
+   * VS Code gives the summary a tab of its own by itself at the learner's first replay open ({@link moveSummaryToOwnSideBarEntryOnce}), so nothing is offered there.
    *
    * Each occasion is offered at most once per editor session. Only the pressed button is an answer: Cursor removes an unanswered
    * notification by itself, so nothing is stored for it and the offer returns in the next editor session.

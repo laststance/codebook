@@ -346,6 +346,13 @@
           "title": "codebook",
           "icon": "src/assets/book.svg"
         }
+      ],
+      "secondarySidebar": [
+        {
+          "id": "codebookLearningSide",
+          "title": "Learning summary",
+          "icon": "src/assets/learning.svg"
+        }
       ]
     },
     "views": {

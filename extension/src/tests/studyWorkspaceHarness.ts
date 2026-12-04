@@ -6831,7 +6831,7 @@ export async function workspaceHarness(
       activeTextEditorChanged(editor)
       changedGroups({ opened: [], closed: [], changed: [group] })
     },
-    /** The arguments of every `vscode.moveViews` the reader ran. @example harness.moveViewsCalls() // => [{ viewIds: ['codebook.learningSummary'], destinationId: 'workbench.panel.chat' }] */
+    /** The arguments of every `vscode.moveViews` the reader ran. @example harness.moveViewsCalls() // => [{ viewIds: ['codebook.learningSummary'], destinationId: 'workbench.view.extension.codebookLearningSide' }] */
     moveViewsCalls: () => [...moveViewsCalls],
     /** What the listeners of `onDidChangeVisibleTextEditors` threw; the fake isolates a throwing listener as the extension host does and keeps its error here. @example assert.deepEqual(harness.visibleEditorListenerErrors, []) */
     visibleEditorListenerErrors,
@@ -6839,7 +6839,7 @@ export async function workspaceHarness(
     workspaceState,
     /** The fake `globalState` of the extension context, as the reader gets it: values are kept as JSON and a missing key answers the default. @example harness.globalState.get('key', false) */
     globalState,
-    /** The fake profile-wide state (`globalState`) of the extension context. @example harness.profileState.get('codebook.summaryBesideChatMoved.v1') */
+    /** The fake profile-wide state (`globalState`) of the extension context. @example harness.profileState.get('codebook.summaryOwnSideBarEntry.v1') */
     profileState,
     movePanel(kind: string, column: number): void {
       const panel = [...panels].find((panel) => panel.kind === kind)

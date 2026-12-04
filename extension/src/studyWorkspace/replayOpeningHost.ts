@@ -49,7 +49,7 @@ export interface ReplayOpeningHost {
   readonly openNodeHistory: StudyWorkspace['openNodeHistory']
   readonly revision: StudyWorkspace['revision']
   readonly dropChoiceRetiredErrors: StudyWorkspace['dropChoiceRetiredErrors']
-  readonly moveSummaryBesideChatOnce: StudyWorkspace['moveSummaryBesideChatOnce']
+  readonly moveSummaryToOwnSideBarEntryOnce: StudyWorkspace['moveSummaryToOwnSideBarEntryOnce']
   heldBackReplay: StudyWorkspace['heldBackReplay']
   readonly isHeldBackSelection: StudyWorkspace['isHeldBackSelection']
   readonly closing: StudyWorkspace['closing']
@@ -283,8 +283,8 @@ export function createReplayOpeningHost(
     },
     dropChoiceRetiredErrors: (...args) =>
       workspace['dropChoiceRetiredErrors'](...args),
-    moveSummaryBesideChatOnce: (...args): Promise<void> =>
-      workspace['moveSummaryBesideChatOnce'](...args),
+    moveSummaryToOwnSideBarEntryOnce: (...args): Promise<void> =>
+      workspace['moveSummaryToOwnSideBarEntryOnce'](...args),
     get heldBackReplay() {
       return workspace['heldBackReplay']
     },

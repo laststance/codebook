@@ -4148,13 +4148,43 @@ test('Focus Explanation shows the hidden Learning summary of a selected test rep
   }
 })
 
-const SUMMARY_MOVE = {
+/** The `vscode.moveViews` argument that gives the Learning summary a tab of its own in the secondary side bar, as the tests below hard-code it (Cycle 0161, Issue 405, D1). */
+const SUMMARY_OWN_TAB_MOVE = {
   viewIds: ['codebook.learningSummary'],
-  destinationId: 'workbench.panel.chat',
+  destinationId: 'workbench.view.extension.codebookLearningSide',
 }
 
-// Value: protects=the Learning summary's place beside VS Code's chat (the PNG's region 2) without overriding the learner: the learner's first Open replay in a profile moves the view into the Chat container once, and later opens never move it again (a place the learner chose stays); fails_when=the move repeats at every open, runs at no open, or the profile flag is not kept; why_new=Cycle 0050 F209 and D31 (Cursor rejects the secondary side bar container, so the manifest uses the Activity Bar); seam=workspaceHarness (VS Code), openLearningReplay, the fake vscode.moveViews and the profile state
-test('the first Open replay of a profile in VS Code moves the Learning summary beside the chat once and later opens leave it', async () => {
+/** The notification a profile the older release moved into the Chat container gets, with its one button. */
+const SUMMARY_IN_CHAT_NOTICE = {
+  message:
+    'The Learning summary sits under the Chat view, where only part of it shows. Give it a tab of its own in the secondary side bar?',
+  items: ['Move to Own Tab'],
+}
+
+/** The notification a fresh profile gets when the editor refused or lacks the move, with its one button. */
+const SUMMARY_MOVE_REFUSED_NOTICE = {
+  message:
+    'Codebook could not give the Learning summary a tab of its own in the secondary side bar. To place it yourself, choose "New Secondary Side Bar Entry" in the list that opens.',
+  items: ['Move Learning Summary…'],
+}
+
+/**
+ * Lists the notifications the reader showed to place the Learning summary, apart from every other information message.
+ * @param harness - The workspace harness whose information messages are read.
+ * @returns The messages whose buttons are Codebook's two placement buttons, in the order shown.
+ * @example summaryPlacementNotices(harness) // => [SUMMARY_IN_CHAT_NOTICE]
+ */
+const summaryPlacementNotices = (
+  harness: Awaited<ReturnType<typeof workspaceHarness>>,
+) =>
+  harness.informationMessages.filter(
+    ({ items }) =>
+      items.includes('Move to Own Tab') ||
+      items.includes('Move Learning Summary…'),
+  )
+
+// Value: protects=the Learning summary's place in VS Code's secondary side bar as a tab of its own, beside the chat and as wide as the column (the PNG's region 2), without overriding the learner: the learner's first Open replay in a profile moves the view into the extension's own empty container once, later opens never move it again, and a fresh profile is told nothing; fails_when=the move goes to the Chat container (`workbench.panel.chat`, where the summary shows 120-140 px under the chat), repeats at every open, runs at no open, the new profile key is not kept, or a notice is shown; why_new=Cycle 0161 D1 (Issue 405: E1 proved the own container in VS Code 1.149.0), replaces Cycle 0050 F209's move into the Chat container; seam=workspaceHarness (VS Code), openLearningReplay, the fake vscode.moveViews and the profile state; no_claim=the real placement: the harness fakes the host's `vscode.moveViews`, so green proves only the command and its argument, and Task 5's native check in VS Code and Devin Desktop proves the tab and its width
+test('the first Open replay of a profile in VS Code gives the Learning summary a tab of its own in the secondary side bar once and later opens leave it', async () => {
   // Arrange
   const harness = await workspaceHarness()
   try {
@@ -4169,22 +4199,27 @@ test('the first Open replay of a profile in VS Code moves the Learning summary b
     await harness.reader.openLearningReplay(history.studyId)
 
     // Assert
-    assert.deepEqual(afterFirst, [SUMMARY_MOVE])
-    assert.deepEqual(harness.moveViewsCalls(), [SUMMARY_MOVE])
+    assert.deepEqual(afterFirst, [SUMMARY_OWN_TAB_MOVE])
+    assert.deepEqual(harness.moveViewsCalls(), [SUMMARY_OWN_TAB_MOVE])
     assert.equal(
-      harness.profileState.get('codebook.summaryBesideChatMoved.v1'),
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
       true,
     )
+    assert.equal(
+      harness.profileState.get('codebook.summaryBesideChatMoved.v1'),
+      undefined,
+    )
+    assert.deepEqual(summaryPlacementNotices(harness), [])
   } finally {
     await harness.close()
   }
 })
 
-// Value: protects=Cursor's Learning summary staying in its own Activity Bar container: Cursor has no Chat container to move the view into, and moving views there is not Codebook's to do; fails_when=the move runs in Cursor; why_new=Cycle 0050 F209 and D31; seam=workspaceHarness with useHostAppName('Cursor'), openLearningReplay
-test('the first Open replay in Cursor moves no view', async () => {
+// Value: protects=a learner's place for the Learning summary in a profile the older release moved into the Chat container: Codebook cannot tell its own earlier placement from a place the learner chose afterwards, so it moves nothing by itself and asks once per editor session; fails_when=the profile is moved without an answer, the offer is missing, shown twice in one session, or stores an answer nobody gave; why_new=Cycle 0161 D1 (Issue 405, owner decision O2); seam=workspaceHarness (VS Code) with the old profile key set, openLearningReplay, the harness's information messages; no_claim=what the learner sees of the notification (the harness fakes it), and whether VS Code's own notification stays up long enough to be read
+test('a profile the older release moved into the Chat container is offered a tab of its own once per editor session and is not moved by itself', async () => {
   // Arrange
   const harness = await workspaceHarness()
-  harness.useHostAppName('Cursor')
+  harness.profileState.set('codebook.summaryBesideChatMoved.v1', true)
   try {
     const history = await saveOneStopNodeHistory(
       harness.service.nodeHistoryStore!,
@@ -4193,16 +4228,157 @@ test('the first Open replay in Cursor moves no view', async () => {
 
     // Act
     await harness.reader.openLearningReplay(history.studyId)
+    await harness.reader.openLearningReplay(history.studyId)
 
     // Assert
+    assert.deepEqual(summaryPlacementNotices(harness), [SUMMARY_IN_CHAT_NOTICE])
     assert.deepEqual(harness.moveViewsCalls(), [])
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      undefined,
+    )
   } finally {
     await harness.close()
   }
 })
 
-// Value: protects=a host that does not register the internal vscode.moveViews command: the replay still opens, the summary stays in the Activity Bar, one Output › Codebook entry names the refusal, and the move is not tried again at every open; fails_when=the refusal fails the open, is silent, or repeats; why_new=Cycle 0050 F209 and D31 (the command and the container id are internal to VS Code); seam=workspaceHarness removeHostCommands('vscode.moveViews'), diagnostics
-test('a host without vscode.moveViews still opens the replay and reports the refusal once to the Output channel', async () => {
+// Value: protects=the learner's answer to the Chat-container offer: pressing Move to Own Tab gives the summary its own tab once and records it, so no offer or move follows at later opens; fails_when=the button moves nothing, moves into the Chat container, moves again at a later open, or leaves the new profile key unwritten; why_new=Cycle 0161 D1 (Issue 405, owner decision O2); seam=workspaceHarness (VS Code) with the old profile key set, answerInformationMessages choosing the button, the fake vscode.moveViews; no_claim=the real placement (the harness fakes `vscode.moveViews`)
+test('pressing Move to Own Tab in the Chat-container offer moves the Learning summary once and later opens neither move nor offer again', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  harness.profileState.set('codebook.summaryBesideChatMoved.v1', true)
+  harness.answerInformationMessages(async ([button]) => button)
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+
+    // Act
+    await harness.reader.openLearningReplay(history.studyId)
+    await waitUntil(
+      () => harness.moveViewsCalls().length === 1,
+      'the move after the learner pressed the button',
+      1_000,
+    )
+    await harness.reader.openLearningReplay(history.studyId)
+
+    // Assert
+    assert.deepEqual(harness.moveViewsCalls(), [SUMMARY_OWN_TAB_MOVE])
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      true,
+    )
+    assert.deepEqual(summaryPlacementNotices(harness), [SUMMARY_IN_CHAT_NOTICE])
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the Chat-container offer returning until the learner answers it: an offer nobody pressed stores nothing, so the next editor session shows it again and a pressed button is the only answer; fails_when=the offer is recorded as answered when it was only shown, so a notification VS Code removed unanswered is never made again; why_new=Cycle 0161 D1 (Issue 405, owner decision O2; Cursor's offer works the same way, Cycle 0045 NF-25); seam=a second reader over the same profile state stands for the next editor session; no_claim=how long VS Code keeps an unanswered notification
+test('an unanswered Chat-container offer stores nothing and is made again in the next editor session', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  harness.profileState.set('codebook.summaryBesideChatMoved.v1', true)
+  let nextSession: ReturnType<typeof harness.createReader> | undefined
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+    await harness.reader.openLearningReplay(history.studyId)
+    const offersInFirstSession = summaryPlacementNotices(harness).length
+    await harness.reader.close()
+
+    // Act
+    nextSession = harness.createReader()
+    await nextSession.attach(harness.service)
+    await nextSession.openLearningReplay(history.studyId)
+
+    // Assert
+    assert.equal(offersInFirstSession, 1)
+    assert.deepEqual(summaryPlacementNotices(harness), [
+      SUMMARY_IN_CHAT_NOTICE,
+      SUMMARY_IN_CHAT_NOTICE,
+    ])
+    assert.deepEqual(harness.moveViewsCalls(), [])
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      undefined,
+    )
+  } finally {
+    await nextSession?.close()
+    await harness.close()
+  }
+})
+
+// Value: protects=Cursor's Learning summary staying in its own Activity Bar container: Cursor rejects an extension's secondary side bar view and puts such a container into its primary side bar, so moving views there is not Codebook's to do, and the VS Code offer is not Cursor's; fails_when=the move runs in Cursor, the new profile key is written there, or the own-tab offer is shown there, for a fresh profile or for one the older release moved; why_new=Cycle 0050 F209 and D31, extended by Cycle 0161 D1 (Issue 405: the new move and offer are VS Code and Devin Desktop only); seam=workspaceHarness with useHostAppName('Cursor'), openLearningReplay; no_claim=Cursor's own Move View list (its placement offer has its own tests)
+for (const profile of ['a fresh profile', 'a profile of the older release'])
+  test(`the first Open replay in Cursor moves no view and offers no own tab for ${profile}`, async () => {
+    // Arrange
+    const harness = await workspaceHarness()
+    harness.useHostAppName('Cursor')
+    if (profile === 'a profile of the older release')
+      harness.profileState.set('codebook.summaryBesideChatMoved.v1', true)
+    try {
+      const history = await saveOneStopNodeHistory(
+        harness.service.nodeHistoryStore!,
+      )
+      await harness.reader.action('retry')
+
+      // Act
+      await harness.reader.openLearningReplay(history.studyId)
+
+      // Assert
+      assert.deepEqual(harness.moveViewsCalls(), [])
+      assert.equal(
+        harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+        undefined,
+      )
+      assert.deepEqual(
+        harness.informationMessages.filter(({ items }) =>
+          items.includes('Move to Own Tab'),
+        ),
+        [],
+      )
+    } finally {
+      await harness.close()
+    }
+  })
+
+// Value: protects=an agent's entry never placing or asking about the Learning summary: only the learner's own open gives it a tab of its own or offers it, so an agent's codebook_presentation or codebook_playback open moves no view of the learner's window and shows no notification; fails_when=the agent's entry (showLearningSummary with keepsViewsInFront) moves the view, writes the new profile key, or shows the Chat-container offer; why_new=Cycle 0161 D1 (Issue 405, fix item 4: the guard of F209 had no test); seam=recordedReaderHarness (VS Code), showLearningSummary(undefined, true, true, true) as open's forAgent entry calls it, a profile reset to the older release's key after the learner's own open, the control call of the learner's entry; no_claim=an agent's real MCP call (the harness calls the reader's method the call reaches)
+test("an agent's entry moves no view and makes no offer, and the learner's entry makes the offer", async () => {
+  // Arrange: the learner's own open already gave the summary its tab, and the profile is reset to one the older release moved.
+  const harness = await recordedReaderHarness()
+  try {
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    harness.profileState.clear()
+    harness.profileState.set('codebook.summaryBesideChatMoved.v1', true)
+    const movesBefore = harness.moveViewsCalls().length
+
+    // Act
+    await harness.reader.showLearningSummary(undefined, true, true, true)
+    const noticesAfterAgent = summaryPlacementNotices(harness).length
+    const movesAfterAgent = harness.moveViewsCalls().length
+    await harness.reader.showLearningSummary()
+
+    // Assert
+    assert.equal(movesBefore, 1)
+    assert.equal(movesAfterAgent, 1)
+    assert.equal(noticesAfterAgent, 0)
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      undefined,
+    )
+    assert.deepEqual(summaryPlacementNotices(harness), [SUMMARY_IN_CHAT_NOTICE])
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a host that does not register the internal vscode.moveViews command: the replay still opens, the summary stays in the Activity Bar, one Output › Codebook entry names the refusal, the move is not tried again at every open, and the learner is told once how to place the summary by hand; fails_when=the refusal fails the open, is silent, repeats at each open, or leaves no notice that names the editor's New Secondary Side Bar Entry; why_new=Cycle 0050 F209 and D31 (the command and the container id are internal to VS Code), extended by Cycle 0161 D1 (Issue 405, owner decision O1: a refused move says so); seam=workspaceHarness removeHostCommands('vscode.moveViews'), diagnostics, the harness's information messages; no_claim=a host that registers the command and refuses it with another message (the fake rejects with the host's own "not found" wording)
+test('a host without vscode.moveViews still opens the replay, reports the refusal once to the Output channel and tells the learner how to place the summary', async () => {
   // Arrange
   const harness = await workspaceHarness()
   const logged: CodebookDiagnostic[] = []
@@ -4228,9 +4404,50 @@ test('a host without vscode.moveViews still opens the replay and reports the ref
     )
     assert.deepEqual(
       logged.map((entry) => entry.surface),
-      ['layout:summary-beside-chat'],
+      ['layout:summary-own-side-bar-entry'],
     )
     assert.match(logged[0]!.cause, /vscode\.moveViews/)
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      true,
+    )
+    assert.deepEqual(harness.moveViewsCalls(), [])
+    assert.deepEqual(summaryPlacementNotices(harness), [
+      SUMMARY_MOVE_REFUSED_NOTICE,
+    ])
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's way out after a refused move: the notice's button opens the editor's own Move View list for the Learning summary, where New Secondary Side Bar Entry places it; fails_when=the button runs nothing, or runs the refused vscode.moveViews again; why_new=Cycle 0161 D1 (Issue 405, owner decision O1); seam=workspaceHarness removeHostCommands('vscode.moveViews'), answerInformationMessages choosing the button, the recorded commands; no_claim=the list's own entries (the editor draws it) and that the learner picks New Secondary Side Bar Entry
+test('pressing the button of the notice after a refused move opens the editor’s Move View list for the Learning summary', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  harness.removeHostCommands('vscode.moveViews')
+  harness.answerInformationMessages(async ([button]) => button)
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+
+    // Act
+    await harness.reader.openLearningReplay(history.studyId)
+    await waitUntil(
+      () => harness.commands.includes('workbench.action.moveFocusedView'),
+      'the Move View list for the Learning summary',
+      1_000,
+    )
+
+    // Assert
+    assert.equal(
+      harness.commands.filter(
+        (command) => command === 'workbench.action.moveFocusedView',
+      ).length,
+      1,
+    )
+    assert.deepEqual(harness.moveViewsCalls(), [])
   } finally {
     await harness.close()
   }
