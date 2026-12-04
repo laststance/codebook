@@ -112,13 +112,13 @@ export function pointClaudeConfigAt(
 }
 
 /**
- * Writes a stand-in for the `claude` program that keeps its MCP entries in Claude Code's own file, `.claude.json` in the given folder (the file Codebook reads when `CLAUDE_CONFIG_DIR` names that folder, see {@link pointClaudeConfigAt}), and prints what the real `claude mcp get/add/remove` printed (Claude Code 2.1.336): every failure on stderr with exit code 1.
+ * Writes a stand-in for the `claude` program that keeps its MCP entries in Claude Code's own file: the older `.config.json` in the given folder when that file exists at the moment a command runs, else `.claude.json` there (the file Codebook reads when `CLAUDE_CONFIG_DIR` names that folder, see {@link pointClaudeConfigAt}; Claude Code uses `.config.json` in place of `.claude.json` the same way, so the stand-in and Codebook agree on the file), and prints what the real `claude mcp get/add/remove` printed (Claude Code 2.1.336): every failure on stderr with exit code 1.
  * `add --scope user` writes `mcpServers.<name>` as `{ type: 'stdio', command, args, env: {} }` and leaves every other key of the file as it was. `get` stays in the stand-in so a test can show that Codebook no longer runs it: it prints the entry as a block of labelled lines (the `Args:` line holds the arguments joined by one space, as the real command prints them, and `Environment:` is followed by one `    NAME=value` line per variable), local scope before user scope, and starts nothing.
  * Every call is logged with its verb, its working folder and whether it carried the setup-check variable, so a test can check what ran, where and how.
  * `add` and `remove` refuse a call without `--scope user`. A top-level key in the state file switches a failure on: `__failAdd` (exit 2, nothing written), `__addThenFail` (the entry is written, then exit 2), `__garbleConfigAfterAdd` (with `__addThenFail`: the file is left holding text that is no JSON, as a killed process can leave it), `__failRemove` (exit 2, nothing removed).
- * @param directory - A private temporary folder that holds its state (`.claude.json`) and its log.
+ * @param directory - A private temporary folder that holds its state (`.claude.json`, or `.config.json` once a test writes one) and its log.
  * @param program - Where the program file is written; `directory/claude` by default.
- * @returns The program path, the paths of its state (`.claude.json`) and log files, and the folder that holds the state, which is the value of `CLAUDE_CONFIG_DIR` Codebook needs.
+ * @returns The program path, the paths of its state (`.claude.json`; `olderState` is the `.config.json` that takes its place once it exists) and log files, and the folder that holds the state, which is the value of `CLAUDE_CONFIG_DIR` Codebook needs.
  * @example const fake = await writeFakeClaude(directory) // fake.program is an executable file
  */
 export async function writeFakeClaude(
@@ -126,12 +126,15 @@ export async function writeFakeClaude(
   program = join(directory, 'claude'),
 ) {
   const state = join(directory, '.claude.json'),
+    olderState = join(directory, '.config.json'),
     log = join(directory, 'calls.log')
   await writeFile(
     program,
     `#!${process.execPath}
 const fs = require('node:fs')
-const state = ${JSON.stringify(state)}
+// Claude Code uses the older .config.json in place of .claude.json whenever it exists.
+const olderState = ${JSON.stringify(olderState)}
+const state = fs.existsSync(olderState) ? olderState : ${JSON.stringify(state)}
 const userScope = ${JSON.stringify(USER_SCOPE)}
 const localScope = ${JSON.stringify(LOCAL_SCOPE)}
 const config = fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')) : {}
@@ -198,5 +201,5 @@ if (verb === 'get') {
 `,
   )
   await chmod(program, 0o755)
-  return { program, state, log, configDirectory: directory }
+  return { program, state, olderState, log, configDirectory: directory }
 }

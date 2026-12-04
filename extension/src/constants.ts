@@ -535,7 +535,7 @@ export const CLAUDE_CLI_TIMEOUT_MS = 30_000
 export const CLAUDE_SETUP_CHECK_ENV = 'CODEBOOK_CLAUDE_SETUP_CHECK'
 /** The largest `.mcp.json` of an opened project that the Claude Code setup reads to find a `codebook` server declared there; a larger file is skipped unread, because a real one holds a few servers. */
 export const CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES = 1_048_576
-/** The largest configuration file of Claude Code (`.claude.json`, in the home folder or in `CLAUDE_CONFIG_DIR`) that the Claude Code setup reads to find the `codebook` entry; a larger file is no answer. 64 MiB, because Claude Code keeps per-project history in this file, which grows far past the few kilobytes of its server entries. */
+/** The largest configuration file of Claude Code (`.claude.json` in the home folder or in `CLAUDE_CONFIG_DIR`, or the older `.config.json` in `.claude` or in `CLAUDE_CONFIG_DIR`, which Claude Code uses in its place when it exists) that the Claude Code setup reads to find the `codebook` entry, after it follows a link at the path; a larger file is no answer. 64 MiB, because Claude Code keeps per-project history in this file, which grows far past the few kilobytes of its server entries. */
 export const CLAUDE_USER_CONFIG_MAX_BYTES = 67_108_864
 /** The largest record of the entry Codebook added to Claude Code (`claude-mcp/entry.json`: one command and its arguments) that is read; a larger file is no record, because the one Codebook writes is a few hundred bytes. The launcher reads its pointer (`claude-mcp/current.json`: one path) within the same bound. */
 export const CLAUDE_MCP_RECORD_LIMIT_BYTES = 16_384

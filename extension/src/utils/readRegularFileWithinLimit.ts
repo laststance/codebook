@@ -3,7 +3,7 @@ import { readUpToLimit } from './readUpToLimit'
 
 /**
  * Reads a whole file through one open that follows no link and waits on no pipe, and never takes in more than the limit; why it exists: the Claude Code setup reads two files of other programs' making (its own record of the entry and Claude Code's configuration file), and neither read may hang on a pipe or allocate for a file that is far too large.
- * Called by {@link readClaudeMcpEntry} for Claude Code's configuration file and by the record read of the Claude Code setup (`readReceipt` in `claudeMcpEntry.ts`). The status and the bytes both come from the one open file ({@link openWithoutFollowing}, {@link readUpToLimit}), so the limit applies to the file that is read, also when it grows after its status; the handle is closed in every case.
+ * Called by `readClaudeConfigFile` in `claudeMcpEntry.ts` for Claude Code's configuration file (on the path with its links resolved first, because Codebook writes nothing there) and by the record read of the Claude Code setup ({@link readReceipt}, which follows no link). The status and the bytes both come from the one open file ({@link openWithoutFollowing}, {@link readUpToLimit}), so the limit applies to the file that is read, also when it grows after its status; the handle is closed in every case.
  * @param path - Absolute path of the file.
  * @param limitBytes - The largest size accepted.
  * @returns The bytes of a regular file within `limitBytes`; `undefined` for a pipe, a device or a folder, for a file larger than the limit (known at its status, or reached while it is read).

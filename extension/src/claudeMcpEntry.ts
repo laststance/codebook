@@ -1,5 +1,12 @@
 import { execFile } from 'node:child_process'
-import { access, constants as fileModes, mkdir, rm } from 'node:fs/promises'
+import {
+  access,
+  constants as fileModes,
+  mkdir,
+  realpath,
+  rm,
+  stat,
+} from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -8,6 +15,7 @@ import { z } from 'zod'
 
 import { claudeMcpFolder } from './claudeMcpLauncher'
 import {
+  BYTES_PER_MIB,
   CLAUDE_CLI_TIMEOUT_MS,
   CLAUDE_MCP_RECORD_LIMIT_BYTES,
   CLAUDE_MCP_SERVER_NAME,
@@ -90,8 +98,42 @@ export const CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE = `Codebook keeps the Cla
 const cliFailedSentence = (verb: string): string =>
   `Codebook could not run claude mcp ${verb} for Claude Code. Run that command yourself to see why, then run Codebook: Set Up AI Chat again.`
 
-/** What the learner reads when Codebook cannot tell whether Claude Code holds a server named codebook, because Claude Code's configuration file cannot be read (it is unreadable, larger than {@link CLAUDE_USER_CONFIG_MAX_BYTES} or not the JSON it should be): at the start of a setup or a removal nothing changed, and after a failed `claude mcp add` the entry may or may not stand, so Codebook keeps its record of it and a second setup settles it. */
-const CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE = `Codebook could not tell whether Claude Code has a server named ${CLAUDE_MCP_SERVER_NAME}: it could not read Claude Code's configuration file (.claude.json in your home folder, or in the folder CLAUDE_CONFIG_DIR names). Run Codebook: Set Up AI Chat again to settle it.`
+/** The title of the setup command, which the refusal names when the setup (also after its failed `claude mcp add`) could not read Claude Code's configuration file. */
+const SET_UP_COMMAND_TITLE = 'Codebook: Set Up AI Chat'
+
+/** The title of the removal command, which the refusal names when the removal could not read Claude Code's configuration file. */
+const REMOVE_COMMAND_TITLE = 'Codebook: Remove Managed Claude Code Setup'
+
+/** The command a refusal tells the learner to run again: the one that ended with it. */
+type RetryCommandTitle =
+  typeof SET_UP_COMMAND_TITLE | typeof REMOVE_COMMAND_TITLE
+
+/** What the read of Claude Code's configuration file says about the file when it gives no answer, each as the end of "its configuration file <path> …": one clause for the one case that happened. */
+const CONFIG_FILE_NO_READ_RIGHT_CLAUSE = 'is not readable by your account'
+const CONFIG_FILE_NOT_REGULAR_CLAUSE = 'is not a regular file'
+const CONFIG_FILE_TOO_LARGE_CLAUSE = `is larger than ${CLAUDE_USER_CONFIG_MAX_BYTES / BYTES_PER_MIB} MiB`
+const CONFIG_FILE_NOT_JSON_CLAUSE = 'is not JSON'
+const CONFIG_FILE_WRONG_SHAPE_CLAUSE =
+  "is not shaped like Claude Code's configuration"
+const CONFIG_FILE_FAILED_READ_CLAUSE = 'could not be read'
+
+/**
+ * Words the refusal for a Claude Code configuration file that gives no answer: Codebook cannot tell whether Claude Code holds a server named codebook, at the start of a setup or a removal (nothing changed) and after a failed `claude mcp add` (the entry may or may not stand, so Codebook keeps its record of it and a second setup settles it).
+ * Called by {@link readClaudeMcpEntry} and the reads under it, which know the file and the case that happened; the remedy is one that can work: fix or move that file, then run the command again.
+ * @param path - The configuration file as Codebook spells it (a link is named, not its target).
+ * @param clause - The one case that happened, one of the `CONFIG_FILE_…_CLAUSE` texts.
+ * @param retryCommand - The command that ended with this refusal, which the learner runs again.
+ * @returns The error whose message is the sentence the learner reads.
+ * @example unreadableConfigError('/home/me/.claude.json', 'is not JSON', 'Codebook: Set Up AI Chat').message // => "Codebook could not tell whether Claude Code has a server named codebook: its configuration file /home/me/.claude.json is not JSON. Fix or move that file, then run Codebook: Set Up AI Chat again."
+ */
+const unreadableConfigError = (
+  path: string,
+  clause: string,
+  retryCommand: RetryCommandTitle,
+): Error =>
+  new Error(
+    `Codebook could not tell whether Claude Code has a server named ${CLAUDE_MCP_SERVER_NAME}: its configuration file ${path} ${clause}. Fix or move that file, then run ${retryCommand} again.`,
+  )
 
 /**
  * Finds the Claude Code program that can manage MCP entries: the one the Claude Code extension ships, else a `claude` command on PATH.
@@ -196,77 +238,161 @@ interface ClaudeConfigServers {
   userServers: Record<string, unknown>
 }
 
-/**
- * The path of Claude Code's configuration file, as the `claude` program resolves it for a run in the home folder: `.claude.json` inside `CLAUDE_CONFIG_DIR` when that variable is set (the environment Codebook gives the program is its own), else `.claude.json` in the home folder.
- * Called by {@link readClaudeConfig}.
- * @param homeRoot - The home folder, which is also the working folder of the claude commands; a relative `CLAUDE_CONFIG_DIR` is taken from it.
- * @returns The configuration file's path.
- * @example claudeConfigPath('/home/me') // => '/home/me/.claude.json' (with CLAUDE_CONFIG_DIR unset)
- */
-function claudeConfigPath(homeRoot: string): string {
-  const configFolder = process.env.CLAUDE_CONFIG_DIR
-  return join(
-    configFolder ? resolve(homeRoot, configFolder) : homeRoot,
-    '.claude.json',
-  )
+/** The two files Claude Code can keep its configuration in for a run in the home folder: the older name and the current one. */
+interface ClaudeConfigPaths {
+  olderPath: string
+  currentPath: string
+}
+
+/** One Claude Code configuration file after it was read: where it is (as Codebook spells the path) and its parsed JSON, whose shape is not checked yet. */
+interface ClaudeConfigFile {
+  path: string
+  json: unknown
 }
 
 /**
- * Reads Claude Code's configuration file as JSON, through the one bounded open of {@link readRegularFileWithinLimit}; called by {@link readClaudeMcpEntry}.
- * A missing file is no failure: Claude Code then holds no server of any scope. Every other way the file cannot be taken in (a link, a pipe, a folder, no read right, a size over {@link CLAUDE_USER_CONFIG_MAX_BYTES}, text that is no JSON) is no answer.
- * @param homeRoot - The home folder.
- * @returns The parsed JSON (its shape is not checked here), or an empty object for a missing file.
- * @throws {@link CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE} when the file exists and cannot be read within the limit or is no JSON.
- * @example await readClaudeConfig('/home/me') // => { mcpServers: { codebook: { type: 'stdio', command: '/usr/bin/node', args: [], env: {} } } }
+ * The paths of the files Claude Code can keep its configuration in, as the `claude` program resolves them for a run in the home folder (Claude Code's "Two Claude Code config files exist" help): `.config.json` in the configuration folder, an older name that Claude Code uses in place of `.claude.json` whenever that file exists, and `.claude.json` in the folder `CLAUDE_CONFIG_DIR` names (the environment Codebook gives the program is its own), else in the home folder. The configuration folder is `CLAUDE_CONFIG_DIR` when that variable is set, else `.claude` in the home folder.
+ * Called by {@link readClaudeConfig}.
+ * @param homeRoot - The home folder, which is also the working folder of the claude commands; a relative `CLAUDE_CONFIG_DIR` is taken from it.
+ * @returns The older and the current path.
+ * @example claudeConfigPaths('/home/me') // => { olderPath: '/home/me/.claude/.config.json', currentPath: '/home/me/.claude.json' } (with CLAUDE_CONFIG_DIR unset)
  */
-async function readClaudeConfig(homeRoot: string): Promise<unknown> {
+function claudeConfigPaths(homeRoot: string): ClaudeConfigPaths {
+  const configFolder = process.env.CLAUDE_CONFIG_DIR
+  const namedFolder = configFolder ? resolve(homeRoot, configFolder) : undefined
+  return {
+    olderPath: join(namedFolder ?? join(homeRoot, '.claude'), '.config.json'),
+    currentPath: join(namedFolder ?? homeRoot, '.claude.json'),
+  }
+}
+
+/**
+ * Words why a path that opened gave no bytes: it is no regular file, or it is larger than the limit.
+ * Called by {@link readClaudeConfigFile} when {@link readRegularFileWithinLimit} answers `undefined`, which says only that one of the two held; the status of the same path tells which (it words the refusal only, no decision rests on it).
+ * @param target - The path that was opened, with every link resolved.
+ * @returns The clause for a regular file larger than the limit, the clause for anything else that is no regular file, or the general clause for a path that cannot be looked at now.
+ * @example await whyNoBytes('/home/me/.claude.json') // => 'is larger than 64 MiB' for a sparse file of 64 MiB and one byte
+ */
+async function whyNoBytes(target: string): Promise<string> {
+  const status = await stat(target).catch(() => undefined)
+  if (status === undefined) return CONFIG_FILE_FAILED_READ_CLAUSE
+  return status.isFile()
+    ? CONFIG_FILE_TOO_LARGE_CLAUSE
+    : CONFIG_FILE_NOT_REGULAR_CLAUSE
+}
+
+/**
+ * Words why the open or the read of a configuration file failed.
+ * Called by {@link readClaudeConfigFile} for every failure but a missing file.
+ * @param error - What the resolution, the open, the status or the read threw.
+ * @returns The clause for a missing read right (`EACCES`, `EPERM`), the clause for a folder or another file that is no regular file (`EISDIR`, `ENOTREG`), and the general clause for any other failure.
+ * @example readFailureClause(Object.assign(new Error('denied'), { code: 'EACCES' })) // => 'is not readable by your account'
+ */
+function readFailureClause(error: unknown): string {
+  const code = systemErrorCode(error)
+  if (code === 'EACCES' || code === 'EPERM')
+    return CONFIG_FILE_NO_READ_RIGHT_CLAUSE
+  if (code === 'EISDIR' || code === 'ENOTREG')
+    return CONFIG_FILE_NOT_REGULAR_CLAUSE
+  return CONFIG_FILE_FAILED_READ_CLAUSE
+}
+
+/**
+ * Reads one Claude Code configuration file as JSON through its link: the path is resolved (`realpath`), and the resolved path is opened once by the bounded read of {@link readRegularFileWithinLimit}, which follows no link, so a link swapped in after the resolution is still refused. Codebook writes nothing there, so a dotfiles link is read, never replaced.
+ * Called by {@link readClaudeConfig} for each of the two paths. A file that is not there (also a link to nothing) is no failure and gives `undefined`; every other way it cannot be taken in (a folder, a pipe, no read right, a size over {@link CLAUDE_USER_CONFIG_MAX_BYTES}, an empty file, text that is no JSON) is no answer.
+ * @param path - The configuration file's path as Codebook spells it.
+ * @param retryCommand - The command a refusal names.
+ * @returns The path with its parsed JSON (its shape is not checked here), or `undefined` for a file that does not exist.
+ * @throws The refusal of {@link unreadableConfigError}, worded for the case that happened.
+ * @example await readClaudeConfigFile('/home/me/.claude.json', 'Codebook: Set Up AI Chat') // => { path: '/home/me/.claude.json', json: { mcpServers: { codebook: { type: 'stdio', command: '/usr/bin/node', args: [], env: {} } } } }
+ */
+async function readClaudeConfigFile(
+  path: string,
+  retryCommand: RetryCommandTitle,
+): Promise<ClaudeConfigFile | undefined> {
+  let target = path
   let bytes: Buffer | undefined
   try {
+    target = await realpath(path)
     bytes = await readRegularFileWithinLimit(
-      claudeConfigPath(homeRoot),
+      target,
       CLAUDE_USER_CONFIG_MAX_BYTES,
     )
   } catch (error) {
     // A file that is not there holds no server; any other failure to open or read it is no answer.
-    if (systemErrorCode(error) === 'ENOENT') return {}
-    throw new Error(CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE)
+    if (systemErrorCode(error) === 'ENOENT') return undefined
+    throw unreadableConfigError(path, readFailureClause(error), retryCommand)
   }
   // No bytes: no regular file, or a file larger than the limit.
-  if (bytes === undefined) throw new Error(CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE)
+  if (bytes === undefined)
+    throw unreadableConfigError(path, await whyNoBytes(target), retryCommand)
   try {
-    return JSON.parse(bytes.toString('utf8'))
+    return { path, json: JSON.parse(bytes.toString('utf8')) }
   } catch {
-    throw new Error(CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE)
+    throw unreadableConfigError(path, CONFIG_FILE_NOT_JSON_CLAUSE, retryCommand)
   }
 }
 
 /**
+ * Reads the configuration file Claude Code uses: `.config.json` of the configuration folder when it exists, else `.claude.json`.
+ * Called by {@link readClaudeMcpEntry}. Claude Code uses the older `.config.json` in place of `.claude.json` whenever it exists, so what the other file holds is not in effect: a `.config.json` that exists and cannot be read is no answer and never falls back to `.claude.json`, which would judge the entry by a file Claude Code does not use.
+ * @param homeRoot - The home folder.
+ * @param retryCommand - The command a refusal names.
+ * @returns The active file with its parsed JSON; an empty object at the current path when neither file exists, because Claude Code then holds no server of any scope.
+ * @throws The refusal of {@link unreadableConfigError} for a file that exists and gives no answer.
+ * @example await readClaudeConfig('/home/me', 'Codebook: Set Up AI Chat') // => { path: '/home/me/.claude.json', json: {} } with neither file
+ */
+async function readClaudeConfig(
+  homeRoot: string,
+  retryCommand: RetryCommandTitle,
+): Promise<ClaudeConfigFile> {
+  const { olderPath, currentPath } = claudeConfigPaths(homeRoot)
+  // The older name wins whenever a file stands there, so the current name is not read then.
+  const olderFile = await readClaudeConfigFile(olderPath, retryCommand)
+  if (olderFile !== undefined) return olderFile
+  const currentFile = await readClaudeConfigFile(currentPath, retryCommand)
+  return currentFile ?? { path: currentPath, json: {} }
+}
+
+/**
+ * Every spelling of the home folder that a `projects` key of the configuration file can have: the folder as given, and its real path.
+ * Called by {@link readClaudeMcpEntry}. The `claude` program runs in the home folder and keys its local scope by the working folder it finds, which is the real path when the home folder is reached through a link.
+ * @param homeRoot - The home folder as given.
+ * @returns The folder, and its real path when that differs (a folder that cannot be resolved has the one spelling).
+ * @example await homeFolderSpellings('/home/me') // => ['/home/me', '/data/home/me'] when /home/me is a link to /data/home/me
+ */
+async function homeFolderSpellings(homeRoot: string): Promise<string[]> {
+  const realHome = await realpath(homeRoot).catch(() => homeRoot)
+  return realHome === homeRoot ? [homeRoot] : [homeRoot, realHome]
+}
+
+/**
  * Picks the MCP servers out of Claude Code's parsed configuration: the user-scope ones, and whether the home folder's local scope names `codebook`.
- * Called by {@link readClaudeMcpEntry}. The local scope of the home folder is `projects.<home>.mcpServers`, the one a `claude` run in the home folder resolves before the user scope.
+ * Called by {@link readClaudeMcpEntry}. The local scope of the home folder is `projects.<home>.mcpServers`, the one a `claude` run in the home folder resolves before the user scope; the key is matched under every spelling of the home folder ({@link homeFolderSpellings}).
  * @param config - The parsed JSON of the configuration file.
- * @param homeRoot - The home folder, the key of the local scope.
+ * @param homeSpellings - The spellings of the home folder, the possible keys of the local scope.
  * @returns The servers, or `undefined` when the file is not shaped like Claude Code's: the top level is no object, or `mcpServers`, `projects`, `projects.<home>` or `projects.<home>.mcpServers` is present and no object.
- * @example serversOfClaudeConfig({ mcpServers: { codebook: { command: 'node' } } }, '/home/me') // => { hasLocalEntry: false, userServers: { codebook: { command: 'node' } } }
+ * @example serversOfClaudeConfig({ mcpServers: { codebook: { command: 'node' } } }, ['/home/me']) // => { hasLocalEntry: false, userServers: { codebook: { command: 'node' } } }
  */
 function serversOfClaudeConfig(
   config: unknown,
-  homeRoot: string,
+  homeSpellings: readonly string[],
 ): ClaudeConfigServers | undefined {
   const top = claudeConfigSchema.safeParse(config)
   if (!top.success) return undefined
   const { projects = {}, mcpServers = {} } = top.data
-  // A folder that Claude Code never opened has no entry of `projects`: that is no local scope, not a failure.
-  if (!Object.hasOwn(projects, homeRoot))
-    return { hasLocalEntry: false, userServers: mcpServers }
-  const project = claudeProjectSchema.safeParse(projects[homeRoot])
-  if (!project.success) return undefined
-  return {
-    hasLocalEntry: Object.hasOwn(
+  let hasLocalEntry = false
+  for (const homeKey of homeSpellings) {
+    // A folder that Claude Code never opened has no entry of `projects`: that is no local scope, not a failure.
+    if (!Object.hasOwn(projects, homeKey)) continue
+    const project = claudeProjectSchema.safeParse(projects[homeKey])
+    if (!project.success) return undefined
+    hasLocalEntry ||= Object.hasOwn(
       project.data.mcpServers ?? {},
       CLAUDE_MCP_SERVER_NAME,
-    ),
-    userServers: mcpServers,
+    )
   }
+  return { hasLocalEntry, userServers: mcpServers }
 }
 
 /**
@@ -292,18 +418,26 @@ function userEntryOf(
  * Reads the entry named codebook the way Claude Code resolves it for a run in the home folder, from its configuration file as data, so no `claude` command runs and no server starts (`claude mcp get` and `claude mcp list` health-check, that is start, every server they show, a learner's own `codebook` server included).
  * Called by {@link ensureClaudeMcpEntry} and {@link removeClaudeMcpEntry} before they decide anything, and by {@link addRecordedEntry} after a failed `claude mcp add`. The first step that answers decides: the configuration file ({@link readClaudeConfig}); the local scope of the home folder and the home folder's own `.mcp.json` ({@link declaresProjectMcpServer}), both `'other'` because Claude Code uses them before the user scope; the user scope.
  * @param homeRoot - The home folder, which is also the working folder of the claude commands.
+ * @param retryCommand - The command a refusal tells the learner to run again: the setup, or the removal.
  * @returns `'missing'` when no server of that name exists (also with no configuration file); `'other'` when one lives in the local scope or in the home `.mcp.json`, or in the user scope in a shape that is not Codebook's ({@link userEntryOf}); else the user-scope entry's command and arguments, the arguments as the list in the file.
- * @throws {@link CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE} when the configuration file cannot be read, is larger than {@link CLAUDE_USER_CONFIG_MAX_BYTES} or is not shaped like Claude Code's.
- * @example await readClaudeMcpEntry('/home/me') // => { command: '/usr/bin/node', args: ['/storage/claude-mcp/launcher.cjs', '/storage/agent'] }
+ * @throws The refusal of {@link unreadableConfigError}, naming the file and the case (no read right, no regular file, larger than {@link CLAUDE_USER_CONFIG_MAX_BYTES}, no JSON, not shaped like Claude Code's), when the configuration file Claude Code uses cannot be read.
+ * @example await readClaudeMcpEntry('/home/me', 'Codebook: Set Up AI Chat') // => { command: '/usr/bin/node', args: ['/storage/claude-mcp/launcher.cjs', '/storage/agent'] }
  */
 export async function readClaudeMcpEntry(
   homeRoot: string,
+  retryCommand: RetryCommandTitle,
 ): Promise<ClaudeMcpEntrySpec | 'missing' | 'other'> {
+  const config = await readClaudeConfig(homeRoot, retryCommand)
   const servers = serversOfClaudeConfig(
-    await readClaudeConfig(homeRoot),
-    homeRoot,
+    config.json,
+    await homeFolderSpellings(homeRoot),
   )
-  if (servers === undefined) throw new Error(CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE)
+  if (servers === undefined)
+    throw unreadableConfigError(
+      config.path,
+      CONFIG_FILE_WRONG_SHAPE_CLAUSE,
+      retryCommand,
+    )
   if (
     servers.hasLocalEntry ||
     (await declaresProjectMcpServer(homeRoot, CLAUDE_MCP_SERVER_NAME))
@@ -330,7 +464,7 @@ const isSameEntry = (
   entry.args.every((argument, index) => argument === spec.args[index])
 
 /**
- * Reads the bytes of the record through one open that follows no link and waits on no pipe ({@link readRegularFileWithinLimit}, the read {@link declaresProjectMcpServer} makes of a `.mcp.json` too); called by {@link readReceipt}.
+ * Reads the bytes of the record through one open that follows no link and waits on no pipe ({@link readRegularFileWithinLimit}); called by {@link readReceipt}. {@link readClaudeConfigFile} reads Claude Code's own configuration file through the same bounded open, but only after it resolved a link there, because Codebook writes nothing in that file; the record is Codebook's own file, so a link at it is never followed.
  * A link at the record would let a file the learner points it at name the entry Codebook owns, and a pipe would hold the read, the window-load refresh and every setup and removal queued behind it for ever.
  * @param path - The record's path ({@link claudeEntryReceiptPath}).
  * @returns The bytes of a regular file within {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}; `undefined` for a missing file, a link, a pipe, a device, a folder, a larger file and a file that cannot be read.
@@ -419,7 +553,7 @@ async function removeOwnedEntry(
  * @param spec - The entry to add.
  * @param storageRoot - Codebook's private storage.
  * @param homeRoot - The folder the command runs in.
- * @throws A fixed sentence when no entry equal to `spec` stands afterwards, with the record deleted (an earlier record names an entry that is gone, or none ever stood); {@link CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE} when the look at the entry failed too, with the record kept (the entry may stand, and a second setup settles it).
+ * @throws A fixed sentence when no entry equal to `spec` stands afterwards, with the record deleted (an earlier record names an entry that is gone, or none ever stood); the refusal of {@link unreadableConfigError} when the look at the entry failed too, with the record kept (the entry may stand, and a second setup settles it).
  * @example await addRecordedEntry('claude', spec, '/private', '/home/me')
  */
 async function addRecordedEntry(
@@ -444,9 +578,8 @@ async function addRecordedEntry(
     homeRoot,
   ).catch(() => ({ output: '', failed: true }))
   if (!attempt.failed) return
-  const standing = await readClaudeMcpEntry(homeRoot).catch(() => undefined)
-  // The look failed too (the configuration file cannot be read): the entry may stand, so the record stays, or a live entry would be left unmanaged.
-  if (standing === undefined) throw new Error(CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE)
+  // A look that fails too (the configuration file cannot be read) throws its own refusal: the entry may stand, so the record stays, or a live entry would be left unmanaged.
+  const standing = await readClaudeMcpEntry(homeRoot, SET_UP_COMMAND_TITLE)
   // The command failed after it wrote the entry: the entry is this change's, and the record stays.
   if (isSameEntry(standing, spec)) return
   // No entry equal to the spec stands, and an entry the old record named was removed before the add: a record would name an entry that is gone.
@@ -462,7 +595,7 @@ async function addRecordedEntry(
  * @param storageRoot - Codebook's private storage, which holds the record.
  * @param homeRoot - The folder the claude commands run in; tests pass a temporary one.
  * @returns What happened ({@link ClaudeMcpEntryChange}).
- * @throws {@link CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE} for an entry that is the learner's (it stays), {@link CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE} when Claude Code's configuration file cannot be read, before anything is changed or after a failed `add` whose result could not be read, and a fixed sentence when a claude command failed; a failed `remove` leaves the record as it was, and a failed `add` that confirms no entry stands leaves no record (the replaced entry is gone).
+ * @throws {@link CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE} for an entry that is the learner's (it stays), the refusal of {@link unreadableConfigError} (it names the file and the case, and the setup command) when Claude Code's configuration file cannot be read, before anything is changed or after a failed `add` whose result could not be read, and a fixed sentence when a claude command failed; a failed `remove` leaves the record as it was, and a failed `add` that confirms no entry stands leaves no record (the replaced entry is gone).
  * @example await ensureClaudeMcpEntry('claude', spec, '/private') // => 'added'
  */
 export async function ensureClaudeMcpEntry(
@@ -472,7 +605,7 @@ export async function ensureClaudeMcpEntry(
   homeRoot = homedir(),
 ): Promise<ClaudeMcpEntryChange> {
   const receipt = await readReceipt(storageRoot)
-  const existing = await readClaudeMcpEntry(homeRoot)
+  const existing = await readClaudeMcpEntry(homeRoot, SET_UP_COMMAND_TITLE)
   if (existing === 'missing') {
     await addRecordedEntry(program, spec, storageRoot, homeRoot)
     return 'added'
@@ -498,7 +631,7 @@ export async function ensureClaudeMcpEntry(
  * @param storageRoot - Codebook's private storage, which holds the record.
  * @param homeRoot - The folder the claude commands run in.
  * @returns `removed`, or `not-installed` when neither an entry nor a record existed. A record whose entry is already gone is cleared and reads as `removed`.
- * @throws {@link CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE} when an entry named codebook exists that the record does not name (it stays), {@link CLAUDE_MCP_ENTRY_UNKNOWN_SENTENCE} when Claude Code's configuration file cannot be read (the entry stays), and a fixed sentence when a claude command failed; the record stays then.
+ * @throws {@link CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE} when an entry named codebook exists that the record does not name (it stays), the refusal of {@link unreadableConfigError} (it names the file and the case, and the removal command) when Claude Code's configuration file cannot be read (the entry stays), and a fixed sentence when a claude command failed; the record stays then.
  * @example await removeClaudeMcpEntry('claude', '/private') // => 'removed'
  */
 export async function removeClaudeMcpEntry(
@@ -507,7 +640,7 @@ export async function removeClaudeMcpEntry(
   homeRoot = homedir(),
 ): Promise<ClaudeMcpEntryRemoval> {
   const receipt = await readReceipt(storageRoot)
-  const existing = await readClaudeMcpEntry(homeRoot)
+  const existing = await readClaudeMcpEntry(homeRoot, REMOVE_COMMAND_TITLE)
   if (existing === 'missing') {
     await rm(claudeEntryReceiptPath(storageRoot), { force: true })
     return receipt ? 'removed' : 'not-installed'

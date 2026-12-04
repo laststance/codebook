@@ -21,7 +21,7 @@ const LAUNCHER_TEXT = `'use strict'
 // Starts the Claude Code bridge of the Codebook installation that loaded last. Codebook writes this file; do not edit it.
 const fs = require('node:fs')
 const path = require('node:path')
-// claude mcp get starts this server as a health check, not as a chat session.
+// A claude mcp command of Codebook's setup may start this server as a health check, which is no chat session.
 if (process.env.${CLAUDE_SETUP_CHECK_ENV} !== undefined) process.exit(0)
 const isReadableFile = (file) => {
   try {

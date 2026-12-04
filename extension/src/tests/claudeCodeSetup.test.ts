@@ -995,6 +995,36 @@ test(
   },
 )
 
+// Value: protects=what the learner reads when Claude Code's configuration file gives no answer (O13-R3): the setup and the removal each name the file, the case (an empty file here) and their own command to run again, and neither changes the entry; fails_when=the removal tells the learner to run Set Up AI Chat, or a sentence names no file or no case; no_claim=the other cases of the sentence (the unit cases of the read name them); a real Claude Code (the file is the one the stand-in program uses)
+test(
+  'Claude Code setup and removal each name their own command when the configuration file is empty',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await writeFile(paths.state, '')
+    // Act
+    const setup = await setUpClaudeCode(paths.input).then(
+      () => 'set up',
+      (error: Error) => error.message,
+    )
+    const removal = await removeClaudeCodeSetup(paths.input).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(
+      setup,
+      `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${paths.state} is not JSON. Fix or move that file, then run Codebook: Set Up AI Chat again.`,
+    )
+    assert.equal(
+      removal,
+      `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${paths.state} is not JSON. Fix or move that file, then run Codebook: Remove Managed Claude Code Setup again. The skill was removed.`,
+    )
+    assert.equal(await readFile(paths.state, 'utf8'), '')
+  },
+)
+
 // Value: protects=another window meeting the first one at work on Claude Code's setup: a setup and a removal tell the learner to wait and change nothing, not the skill, not the launcher, not the entry; fails_when=a setup places the skill or the launcher, or a removal removes the skill, while another window holds the lock; why_new=before, only the entry change held the lock, so the skill was placed or removed beside another window's work; seam=a lock file of another writer, as the learning storage tests leave one; no_claim=a lock of a window that really runs (the file stands in for it) and its takeover when that window died (the storage lock tests)
 test(
   'a Claude Code setup or removal that meets another window at work says so and changes nothing',
