@@ -9932,6 +9932,8 @@ export class StudyWorkspace {
         present: (bundle, signal) => this.presentPlayback(bundle, signal),
         presented: (timing) => this.journalPresentation(timing),
         readerOpen: () => this.replayReaderOpen,
+        // A Play tick over a source the learner closed is presented, so the source's refusal reaches the replay (Cycle 0161 review).
+        sourceShown: () => !this.recordedSourceInputHidden(),
         // A debugger that was never created is started by the next presentation; only one that ended needs the reload.
         presentable: () =>
           this.replayReaderOpen &&
@@ -9997,6 +9999,8 @@ export class StudyWorkspace {
           }
           this.flushDeferredOpenReplies()
           this.publish()
+          // A learner's Open replay that waited behind a move that failed presents the committed moment again, queued while the controller still serves requests.
+          this.replayOpening.retryLearnerOpenAfterFailure()
         },
         save: async (bundle) => {
           // The first position save of a shown recording also carries the selection write that showing it started, so a settled playback has both on disk.
@@ -12917,22 +12921,20 @@ export class StudyWorkspace {
           (this.liveComposition && message.model.selection.follow)
         const currentView = this.sourceView
         // Historical background updates protect the current native input before provider bytes can change.
-        const protectsHistoricalInput = Boolean(
-          this.recordingActive &&
-          preserveFocus &&
-          !placement &&
-          !this.replayLoadAwaitingReady &&
-          currentView &&
-          currentView.studyId === study?.id &&
-          this.sourceUri?.toString() === currentView.uri.toString(),
+        const inputGuard = this.historicalInputGuard(
+          preserveFocus,
+          Boolean(placement),
+          currentView,
+          study?.id,
         )
-        if (protectsHistoricalInput && currentView)
+        if (inputGuard !== 'off' && currentView)
           this.assertRecordedSourceInput(
             currentView.uri,
             this.admitsRecordedSourceReturn(
               currentView.uri,
               recordedSourceReturn,
             ),
+            inputGuard,
           )
         const uri =
           followsSourceView && study
@@ -12946,9 +12948,9 @@ export class StudyWorkspace {
           this.documents.set(uri.toString(), source.text)
         /** Rechecks the native historical input before this render's effects, restoring its cached capture on refusal. @param canRestore - Current native tabs admit the controller's committed-moment return. @example recheckHistoricalInput(false) */
         const recheckHistoricalInput = (canRestore: boolean): void => {
-          if (!protectsHistoricalInput) return
+          if (inputGuard === 'off') return
           try {
-            this.assertRecordedSourceInput(uri, canRestore)
+            this.assertRecordedSourceInput(uri, canRestore, inputGuard)
           } catch (error) {
             // A rejected late update retains the provider bytes of the protected prior capture too.
             if (previousViewText !== undefined)
@@ -13461,27 +13463,87 @@ export class StudyWorkspace {
    * Protects a historical native input before {@link renderSelection} changes provider bytes for a background moment.
    * @param uri - Current display identity, checked against every pinned copy and actual visible editor.
    * @param admitsReturn - {@link admitsRecordedSourceReturn} said the render may bring the source back into view: the controller restores its committed moment beside a surviving tab, or a learner's own open places the source again. Only a pinned copy still refuses then.
+   * @param guard - `hidden-only` guards only the input the learner closed ({@link historicalInputGuard}): a load that an agent or the Wiki asked for keeps showing a new display beside a pinned copy, and beside a source tab that waits behind the Wiki, as it always did; only a source with no tab at all counts as closed then.
    * @throws When any copy is pinned, or a new moment would recreate a learner-hidden input.
-   * @example this.assertRecordedSourceInput(currentView.uri, false)
+   * @example this.assertRecordedSourceInput(currentView.uri, false, 'full')
    */
   private assertRecordedSourceInput(
     uri: vscode.Uri,
     admitsReturn: boolean,
+    guard: 'hidden-only' | 'full',
   ): void {
-    if (this.isPinnedSourceView(uri.toString()))
+    if (guard === 'full' && this.isPinnedSourceView(uri.toString()))
       throw new Error(
         'The recorded source view is pinned. Unpin it and Retry to follow the selected recorded moment.',
       )
     // A committed-moment return or a learner's open may reopen its source; a new background seek may not.
-    if (
-      !admitsReturn &&
-      !vscode.window.visibleTextEditors.some(
-        (editor) => editor.document.uri.toString() === uri.toString(),
-      )
-    )
+    const sourceStillThere =
+      guard === 'full'
+        ? vscode.window.visibleTextEditors.some(
+            (editor) => editor.document.uri.toString() === uri.toString(),
+          )
+        : vscode.window.tabGroups.all.some((group) =>
+            group.tabs.some(
+              (tab) =>
+                tab.input instanceof vscode.TabInputText &&
+                tab.input.uri.toString() === uri.toString(),
+            ),
+          )
+    if (!admitsReturn && !sourceStillThere)
       throw new Error(
         'The recorded source input is no longer visible. Run Codebook: Focus Captured Source (Focus source in the Study pane) to reopen it.',
       )
+  }
+
+  /**
+   * Tells which checks of the displayed historical native input {@link renderSelection} runs for this render.
+   * @param preserveFocus - Whether the render keeps the keyboard where it is; only such a (background or learner) update is guarded.
+   * @param hasPlacement - Whether an explicit reentry placement drives the render, which never is guarded.
+   * @param currentView - The reader's displayed source view.
+   * @param studyId - The study the render shows.
+   * @returns
+   * - `off` when the render is no update of the shown recording's own input, and for a load that the learner asked for, which may place the source and replace a pinned copy
+   * - `hidden-only` for a load that an agent or the Wiki asked for ({@link ReplayOpening.loadKeepsClosedSourceClosed}): it still refuses to place a source the learner closed, and leaves a pinned copy as it always did
+   * - `full` for every other render of the shown recording, which refuses a pinned copy too
+   * @example this.historicalInputGuard(true, false, this.sourceView, study.id) // => 'hidden-only' during an agent's open after a refused seek
+   */
+  private historicalInputGuard(
+    preserveFocus: boolean,
+    hasPlacement: boolean,
+    currentView: StudyWorkspace['sourceView'],
+    studyId: string | undefined,
+  ): 'off' | 'hidden-only' | 'full' {
+    const guardsShownInput =
+      this.recordingActive &&
+      preserveFocus &&
+      !hasPlacement &&
+      currentView !== undefined &&
+      currentView.studyId === studyId &&
+      this.sourceUri?.toString() === currentView.uri.toString()
+    if (!guardsShownInput) return 'off'
+    if (!this.replayLoadAwaitingReady) return 'full'
+    return this.replayOpening.loadKeepsClosedSourceClosed()
+      ? 'hidden-only'
+      : 'off'
+  }
+
+  /**
+   * Tells whether the recording's displayed source input is the reader's current one but no editor shows it, which means the learner closed its tab; the playback controller asks it for each request ({@link PlaybackDependencies.sourceShown}) so a Play tick over an unchanged moment still reaches the source's refusal.
+   * @returns `true` when a recording is shown, its source view is the displayed one and no visible editor holds it.
+   * @example this.recordedSourceInputHidden() // => true after the learner closed only the source tab
+   */
+  private recordedSourceInputHidden(): boolean {
+    const view = this.sourceView
+    if (
+      !this.recordingActive ||
+      !view ||
+      view.studyId !== this.selection.studyId ||
+      this.sourceUri?.toString() !== view.uri.toString()
+    )
+      return false
+    return !vscode.window.visibleTextEditors.some(
+      (editor) => editor.document.uri.toString() === view.uri.toString(),
+    )
   }
 
   /**

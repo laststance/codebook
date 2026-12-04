@@ -48,6 +48,8 @@ export interface PlaybackDependencies {
   presentable?(): boolean
   /** Whether the replay reader's panes exist (open and not closing); without them only `open` and `pause` are accepted. Defaults to true. */
   readerOpen?(): boolean
+  /** Whether the recorded source's native input is still shown for the committed moment; `false` once the learner closed its tab. A Play tick whose frame and stop are unchanged is presented anyway then, so the source's refusal reaches the replay instead of the playhead advancing past a closed source (Cycle 0161). Defaults to true. */
+  sourceShown?(): boolean
   now?(): number
   manualTicks?: boolean
   /** How long a read of the next frame may keep the shown pixels before the pane blanks; defaults to {@link PLAYBACK_FRAME_READ_BOUND_MS}. */
@@ -350,12 +352,15 @@ export class PlaybackController {
 
   /**
    * Names the selected history eligible for a native visibility presentation; {@link reveal} calls it before queuing work.
+   * @param retriesFailure - `true` for a learner's own entry ({@link reveal}), which is an explicit replay control and so may present a failed recording's committed moment again.
    * @returns The selected study ID, or `undefined` when disposal, a pending request or a failure owns the presentation.
-   * @example this.visibilityStudyId() // => undefined while the recording is failed
+   * @example this.visibilityStudyId(false) // => undefined while the recording is failed
+   * @example this.visibilityStudyId(true) // => the study ID while the recording is failed with a committed moment
    */
-  private visibilityStudyId(): string | undefined {
-    // Pending and failed requests wait for their existing owner or an explicit replay control.
-    if (this.disposed || ['loading', 'failed'].includes(this.readiness))
+  private visibilityStudyId(retriesFailure: boolean): string | undefined {
+    if (this.disposed || this.readiness === 'loading') return undefined
+    // A failed request waits for an explicit replay control; only a learner's entry with a committed moment to show again is one.
+    if (this.readiness === 'failed' && !(retriesFailure && this.presented))
       return undefined
     return this.studyId
   }
@@ -363,11 +368,13 @@ export class PlaybackController {
   /**
    * Re-presents committed history when {@link StudyWorkspace} reports Application visibility, opens a replay or restores a moved renderer.
    *
-   * A request that is still loading keeps ownership of its requested moment instead; a hidden first load restarts its read.
+   * A request that is still loading keeps ownership of its requested moment instead; a hidden first load restarts its read. A failed recording is presented again only for a learner's own entry (`retriesFailure`), which then shows the committed moment, not the move that failed.
+   * @param retriesFailure - `true` when a learner's own entry asks (Open Study Workspace, or the retry that follows a request that failed while the learner's open waited); omitted for a visibility change, which never retries a failure.
    * @example controller.reveal()
+   * @example controller.reveal(true) // the learner's Open Study Workspace after a refused move: ready again, so the next Play advances
    */
-  reveal(): void {
-    const studyId = this.visibilityStudyId()
+  reveal(retriesFailure = false): void {
+    const studyId = this.visibilityStudyId(retriesFailure)
     // Only an admitted selected history may recover from an ordinary visibility change.
     if (!studyId) return
     // A hidden first load has no committed bundle; revealing explicitly restarts that cancelled read.
@@ -575,10 +582,11 @@ export class PlaybackController {
             projection,
             image,
           }
-          // Explicit seeks clear pixels even when their frame/context matches the last committed bundle.
+          // Explicit seeks clear pixels even when their frame/context matches the last committed bundle; a moment whose source the learner closed is presented again, so the source's own check runs for it.
           const changed =
             this.cleared ||
             Boolean(request.restore) ||
+            !(this.dependencies.sourceShown?.() ?? true) ||
             this.presentationKey(bundle) !==
               (this.presented && this.presentationKey(this.presented))
           // Explanations shown for the stop on screen reach the Study pane through the publication below; only another stop (or none) retires the image and the native values.

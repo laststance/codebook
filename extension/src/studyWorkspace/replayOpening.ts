@@ -127,6 +127,15 @@ export class ReplayOpening {
   /** The playback presentation revision of the request that a learner's own reader open queued ({@link sendForLearner}); {@link presentPlayback} takes it for that presentation only, so only that open places the recorded source again (Cycle 0161 D2). */
   private learnerPresentationRevision?: number
 
+  /** Whether the learner's request that {@link learnerPresentationRevision} names found the recorded source gone when it was sent: only then does its presentation place the source again, so a tab the learner closes after the request stays closed (Cycle 0161 review, a Learning Outline click). */
+  private learnerFoundSourceHidden = false
+
+  /** Whether the recording load that runs, or ran last, was asked for by an agent or by the Wiki ({@link loadPlayback}); {@link loadKeepsClosedSourceClosed} tells it to the source render, which keeps refusing to place a source the learner closed during such a load. */
+  private backgroundLoad = false
+
+  /** A learner's Open replay that found a background move still loading, and the control revision it found: if that move fails, {@link retryLearnerOpenAfterFailure} presents the committed moment again for the learner (Cycle 0161 review, an Open replay behind an agent's seek). */
+  private learnerRetryAfterPending?: { studyId: string; revision: number }
+
   /**
    * Loads the shown browser replay's recording again (a same-study Reload): the Summary keeps its document, so a failed read can publish its recovery there, and the Reload's mark keeps the replay shown until the recording is active again ({@link loadPlayback}) or a departure supersedes it; a failed load keeps it. Called by the Reload action and by Retry while a Reload's recording has not loaded (Cycle 0052 tasks 18 and 31).
    * @returns Once the recording's open is accepted; the load itself continues in the playback controller.
@@ -204,11 +213,98 @@ export class ReplayOpening {
         openCommand()
         // A recording that is ready already takes no reload from the command, so with its source not shown the open presents the moment again; a reload that the command started, or a load still running, ignores this.
         if (this.sourceReturnOfEntry('study', false) !== undefined)
-          this.host.playback!.reveal()
+          this.host.playback!.reveal(true)
       })
     else openCommand()
     // The open was accepted, so an earlier refused replay control no longer describes the replay.
     if (this.host.errors.delete('replay-control')) this.host.publish()
+    if (origin !== 'study') return
+    this.retryLearnerOpenIfPendingMoveFails(id, revision)
+    // A command that started no reload leaves the replay as it was: its source and summary are placed here, since no load's entry does it.
+    if (this.host.playback!.state().revision === revision)
+      await this.revealSummaryOfStandingReplay(signal)
+  }
+
+  /**
+   * Registers a learner's Open replay that found a background move (an agent's seek, a Play tick) still loading, so that the committed moment is presented again for the learner if that move fails.
+   * Called by {@link openRecording}. The controller answers an open while a request is loading with nothing queued, so the learner's open would otherwise end with the failure of a move that the closed source refuses (Cycle 0161 review, P2).
+   * @param studyId - The study the learner opened.
+   * @param revision - The control revision the open was sent at; the retry holds only while it is the controller's revision, so a later seek, play, pause or open of anyone is not overridden.
+   * @example this.retryLearnerOpenIfPendingMoveFails(id, revision)
+   */
+  private retryLearnerOpenIfPendingMoveFails(
+    studyId: string,
+    revision: number,
+  ): void {
+    const state = this.host.playback!.state()
+    if (
+      state.revision !== revision ||
+      state.readiness !== 'loading' ||
+      // A request the learner queued carries its own placement.
+      this.learnerPresentationRevision === state.presentationRevision ||
+      this.sourceReturnOfEntry('study', false) === undefined
+    )
+      return
+    this.learnerRetryAfterPending = { studyId, revision }
+  }
+
+  /**
+   * Presents the committed moment again for the learner when the move that a learner's Open replay waited behind failed ({@link retryLearnerOpenIfPendingMoveFails}); the playback controller's change callback calls it for every change.
+   * It runs inside the controller's own notification of the failure, so the retry is queued while the controller still serves requests, and a caller that awaits the controller's settle sees the retry's result, not the failure. A registration that the study or the control revision no longer matches, or whose request did not fail, ends without a retry; every ended request consumes it.
+   * @example this.retryLearnerOpenAfterFailure() // the agent's seek failed; the learner's Open replay now presents the committed moment with its source
+   */
+  retryLearnerOpenAfterFailure(): void {
+    const pending = this.learnerRetryAfterPending
+    const playback = this.host.playback
+    if (!pending || !playback) return
+    const state = playback.state()
+    // The request is still under way: the registration waits for its outcome.
+    if (state.readiness === 'loading') return
+    this.learnerRetryAfterPending = undefined
+    if (
+      state.readiness !== 'failed' ||
+      state.studyId !== pending.studyId ||
+      state.revision !== pending.revision
+    )
+      return
+    this.sendForLearner(() => playback.reveal(true))
+  }
+
+  /**
+   * Reveals the Learning summary for a learner's Open replay that left the replay as it was (the recording is shown already, so no load's entry runs): the summary comes to the front and, once per profile, gets its own side bar tab, as the learner's first open of a replay does ({@link StudyWorkspace.showLearningSummary}).
+   * Called by {@link openRecording}. Only the learner's summary path runs; an agent's open never comes here, and the move of the summary and its profile keys stay with {@link StudyWorkspace.showLearningSummary}. A window that does not have the focus is left alone: the reveal needs it, and the next Open replay places the summary.
+   * @param signal - Cancels an obsolete entry.
+   * @example await this.revealSummaryOfStandingReplay(signal)
+   */
+  private async revealSummaryOfStandingReplay(
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (
+      !this.host.recordingActive ||
+      !this.host.summaryComposition ||
+      this.host.closing ||
+      !vscode.window.state.focused
+    )
+      return
+    // An explicit open reveals the bottom controls as well; the keyboard stays where the learner holds it in them, as a load's entry keeps it.
+    await this.host.showLearningSummary(
+      signal,
+      true,
+      this.bottomPaneHoldsKeyboard(),
+    )
+  }
+
+  /**
+   * Tells whether the learner's keyboard is in the bottom pane's Observed moments, so that a reveal of the replay's views leaves it there; read by {@link loadPlayback} before its I/O and by {@link revealSummaryOfStandingReplay}.
+   * @returns `true` when the window has the focus, Observed moments is visible and reports the keyboard.
+   * @example const preserveKeyboard = this.bottomPaneHoldsKeyboard()
+   */
+  private bottomPaneHoldsKeyboard(): boolean {
+    return Boolean(
+      vscode.window.state.focused &&
+      this.host.moments?.visible &&
+      this.host.momentsReportsKeyboard,
+    )
   }
 
   /**
@@ -216,6 +312,7 @@ export class ReplayOpening {
    * Called by {@link openRecording} for the learner's recording opens (the learning library, the Study pane, Retry's Reload), by {@link StudyWorkspace.select} for a click in the Learning Outline or the Study pane's item list, and by {@link revealPlaybackForEntry} for Open Study Workspace. An agent's moves never come through here: they reach the controller through the service, so a seek with no learner open is still refused when the learner hid the source.
    * The mark names the request's presentation revision, so a later request of anyone, or an earlier one that the command superseded, is no learner's open.
    * A command that queued nothing (a second learner open while the first one's presentation still runs) leaves the mark as it is: it is set only when the revision advanced and never cleared up front, because a mark of an older revision cannot match a later request (Cycle 0161 R12).
+   * The mark also keeps whether the recorded source was gone when the request was sent: a request that found it shown places nothing, so a tab the learner closes while the request's source I/O is under way stays closed.
    * @param send - The command to the playback controller (a seek, an open or a reveal).
    * @throws What `send` throws; the mark stays as it was then.
    * @example this.sendForLearner(() => this.host.playback!.command({ studyId, action: 'seek', expectedRevision: revision, positionMs: 100 }))
@@ -223,21 +320,26 @@ export class ReplayOpening {
   sendForLearner(send: () => unknown): void {
     const playback = this.host.playback!
     const revisionBefore = playback.state().presentationRevision
+    // Read before the command: its own work (a reload) changes what the source looks like.
+    const foundSourceHidden =
+      this.sourceReturnOfEntry('study', false) !== undefined
     send()
     const revisionAfter = playback.state().presentationRevision
     // A command that the controller answered without a request (the recording is shown already, or its presentation still runs) leaves the mark of the request that runs.
-    if (revisionAfter !== revisionBefore)
+    if (revisionAfter !== revisionBefore) {
       this.learnerPresentationRevision = revisionAfter
+      this.learnerFoundSourceHidden = foundSourceHidden
+    }
   }
 
   /**
-   * Tells how a reader entry returns the recorded source to view: as a learner's own placement when its tab is not shown, else not at all.
-   * Called by {@link StudyWorkspace.open} before the entry's render and again before its reveal, and by {@link openRecording} for a learner's open of a recording that is ready already (decision O4: closing only the source tab is covered, not only Close All Editor Groups).
+   * Tells how a reader entry returns the recorded source to view: as a learner's own placement when its tab is not shown or the replay's committed moment failed, else not at all.
+   * Called by {@link StudyWorkspace.open} before the entry's render and again before its reveal, by {@link openRecording} for a learner's open of a recording that is ready already (decision O4: closing only the source tab is covered, not only Close All Editor Groups), and by {@link sendForLearner} for every learner request.
    * @param origin - The entry's origin; only `study` is a learner's own open.
    * @param forAgent - `true` for an entry an agent asked for, which never places a source the learner closed.
    * @returns
-   * - `learner` when a learner's own entry finds a shown recording whose recorded source is not shown ({@link StudyWorkspace.sourceReady} is `false`)
-   * - `undefined` for every other entry, and when the source is shown, so nothing runs again
+   * - `learner` when a learner's own entry finds a shown recording whose recorded source is not shown ({@link StudyWorkspace.sourceReady} is `false`), or whose committed moment failed, which the entry presents again
+   * - `undefined` for every other entry, and when the source is shown and the moment did not fail, so nothing runs again
    * @example this.sourceReturnOfEntry('study', false) // => 'learner' after the learner closed only the source tab
    * @example this.sourceReturnOfEntry('study', true) // => undefined: an agent's entry never places a closed source
    */
@@ -246,32 +348,46 @@ export class ReplayOpening {
     forAgent: boolean,
   ): RecordedSourceReturn | undefined {
     // The Wiki's evidence open, a layout change and an agent's entry keep the background rules.
-    if (origin !== 'study' || forAgent) return undefined
-    return this.host.recordingActive && !this.host.sourceReady()
+    if (origin !== 'study' || forAgent || !this.host.recordingActive)
+      return undefined
+    return !this.host.sourceReady() || this.committedMomentFailed()
       ? 'learner'
       : undefined
   }
 
   /**
+   * Tells whether the replay's last move failed while a committed moment is still held, which a learner's entry presents again ({@link PlaybackController.reveal} with `retriesFailure`).
+   * Read by {@link sourceReturnOfEntry}.
+   * @returns `true` for a failed recording with a committed moment; `false` for a failed first load, which has none, and for every other state.
+   * @example this.committedMomentFailed() // => true after a seek that the closed source refused
+   */
+  private committedMomentFailed(): boolean {
+    const state = this.host.playback?.state()
+    return state?.readiness === 'failed' && state.presentedMs !== undefined
+  }
+
+  /**
    * Shows the committed moment again as part of a reader entry ({@link StudyWorkspace.open}), marking the presentation as a learner's open unless an agent or a presentation change asked for the entry.
+   * A learner's entry also presents a failed recording's committed moment again, so the replay is ready for the next Play; an agent's or a presentation change's reveal never retries a failure.
    * @param origin - The entry's origin: `study` is the learner's own Open Study Workspace, Recording or selection entry; `repository` (the Wiki) and `presentation` (a layout change) keep the background rules.
    * @param forAgent - `true` for an entry an agent asked for ({@link StudyWorkspace.open}); its reveal never places a source the learner closed.
-   * @example this.revealPlaybackForEntry('study', false) // the learner's Open Study Workspace after Close All Editor Groups or after closing only the source tab
+   * @example this.revealPlaybackForEntry('study', false) // the learner's Open Study Workspace after Close All Editor Groups, after closing only the source tab, or after a move that the closed source refused
    */
   revealPlaybackForEntry(
     origin: 'study' | 'repository' | 'presentation',
     forAgent: boolean,
   ): void {
-    const reveal = (): void => this.host.playback?.reveal()
-    if (origin === 'study' && !forAgent) this.sendForLearner(reveal)
+    const isLearnersEntry = origin === 'study' && !forAgent
+    const reveal = (): void => this.host.playback?.reveal(isLearnersEntry)
+    if (isLearnersEntry) this.sendForLearner(reveal)
     else reveal()
   }
 
   /**
    * Tells which return of the recorded source the presentation of this bundle asks for; asked once by {@link presentPlayback} before it renders the moment.
    * @param bundle - The bundle being presented.
-   * @returns `learner` when a learner's own reader open queued this very request ({@link sendForLearner}); `committed` when the controller re-presents the bundle it already committed; `undefined` for a background move.
-   * @example this.recordedSourceReturnOf(bundle) // => 'learner' right after a click in the Learning Outline
+   * @returns `learner` when a learner's own reader open queued this very request ({@link sendForLearner}) and found the recorded source gone; `committed` when the controller re-presents the bundle it already committed; `undefined` for a background move, and for a learner's request that found the source shown, whose tab a later close of the learner keeps closed.
+   * @example this.recordedSourceReturnOf(bundle) // => 'learner' right after a click in the Learning Outline that found the source tab closed
    */
   private recordedSourceReturnOf(
     bundle: PlaybackBundle,
@@ -283,7 +399,8 @@ export class ReplayOpening {
       learnerRevision === this.host.playback?.state().presentationRevision
     ) {
       this.learnerPresentationRevision = undefined
-      return 'learner'
+      // A request that found the source shown places nothing: the tab that is gone now was closed after the request, by the learner.
+      if (this.learnerFoundSourceHidden) return 'learner'
     }
     return bundle === this.host.playback?.bundle() ? 'committed' : undefined
   }
@@ -1394,17 +1511,23 @@ export class ReplayOpening {
     return true
   }
 
+  /**
+   * Tells whether the recording load that runs, or ran last, was asked for by an agent or by the Wiki, so that {@link StudyWorkspace.renderSelection} keeps refusing to place a recorded source the learner closed while that load runs.
+   * The learner's own load places it again ({@link sendForLearner}); until the load's first ready moment the source render otherwise lets every load show its source (`replayLoadAwaitingReady`), which let an agent's `open` after a refused seek recreate the tab the learner closed.
+   * @returns `true` while the latest load is an agent's or the Wiki's.
+   * @example if (this.replayOpening.loadKeepsClosedSourceClosed()) refuseToPlaceTheClosedSource()
+   */
+  loadKeepsClosedSourceClosed(): boolean {
+    return this.backgroundLoad
+  }
+
   /** Loads immutable film/context before arranging its reader, restoring only the separately saved paused position. @example await this.loadPlayback(id, signal) */
   async loadPlayback(
     studyId: string,
     signal: AbortSignal,
   ): Promise<PlaybackData> {
     // Capture the actual existing holder before I/O or composition changes; later learner choices are preserved by native reveal options too.
-    const preserveRecordingKeyboard = Boolean(
-      vscode.window.state.focused &&
-      this.host.moments?.visible &&
-      this.host.momentsReportsKeyboard,
-    )
+    const preserveRecordingKeyboard = this.bottomPaneHoldsKeyboard()
     const intent = this.host.repositoryRecordingOpen
     const origin =
       intent?.studyId === studyId &&
@@ -1413,6 +1536,8 @@ export class ReplayOpening {
         : 'study'
     if (origin === 'repository') this.host.repositoryRecordingOpen = undefined
     const forAgent = this.takeAgentRecordingOpen(studyId)
+    // An agent's or the Wiki's load of a recording whose source the learner closed may not place that source again; the learner's own load may.
+    this.backgroundLoad = forAgent || origin === 'repository'
     // An agent's open reaches this loader without openRecording; the same study on its way to the Trash is refused here too.
     this.host.assertStudyNotMoving(studyId)
     this.host.replayLoadAwaitingReady = true

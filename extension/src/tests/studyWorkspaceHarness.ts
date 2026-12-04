@@ -977,6 +977,9 @@ export async function workspaceHarness(
     | undefined
   let nextHistoricalDebugDisposal:
     { wait: Promise<void>; entered(): void } | undefined
+  /** The hold of {@link TestReplayDebugger.retire}, the first await of a recorded presentation, set by `holdNextHistoricalDebugRetire`. */
+  let nextHistoricalDebugRetire:
+    { wait: Promise<void>; entered(): void } | undefined
   let nextRecordingReveal: { wait: Promise<void>; entered(): void } | undefined
   let registeredHistoricalDebuggers = 0
   /** The source document of the stop the fake historical debugger presented last with values, which the fake editor's {@link NATIVE_DEBUG_FOCUS_SESSION_COMMAND} reveals (`revealHistoricalStopSource`, row 721). */
@@ -1182,12 +1185,19 @@ export async function workspaceHarness(
         check()
       })
     }
-    /** Mirrors the real owner's cancellable retirement of a different recorded stop; no native session exists here. @example await debuggerView.retire(snapshot, signal) */
+    /** Mirrors the real owner's cancellable retirement of a different recorded stop; no native session exists here. A held retirement (`holdNextHistoricalDebugRetire`) models the editor still stopping the earlier stop, before the presentation reads its source. @example await debuggerView.retire(snapshot, signal) */
     async retire(
       _snapshot: ReplayDebugSnapshot | undefined,
       signal: AbortSignal,
     ): Promise<void> {
       signal.throwIfAborted()
+      const held = nextHistoricalDebugRetire
+      if (held) {
+        nextHistoricalDebugRetire = undefined
+        held.entered()
+        await held.wait
+        signal.throwIfAborted()
+      }
     }
     invalidate(label = 'Not recorded at this moment'): void {
       historicalDebugInvalidations++
@@ -9324,6 +9334,24 @@ export async function workspaceHarness(
       })
       nextRecordingReveal = { wait, entered }
       return { started, release, fail }
+    },
+    /**
+     * Keeps the next recorded presentation at its first await, the retirement of the shown stop's native state, until released: the presentation has read neither its learner mark ({@link ReplayOpening.recordedSourceReturnOf}) nor its source yet, so a test can send another control while it waits.
+     * Only a presentation that finds a historical debugger reaches it, as one of a recording with recorded debugger history does.
+     * @returns `started` settles when the presentation waits; `release` lets it go on.
+     * @example const held = harness.holdNextHistoricalDebugRetire(); const click = harness.reader.select(itemId); await held.started; held.release()
+     */
+    holdNextHistoricalDebugRetire() {
+      let release = (): void => {},
+        entered = (): void => {}
+      const started = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      const wait = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      nextHistoricalDebugRetire = { wait, entered }
+      return { started, release }
     },
     /** Keeps the next historical debugger disposal pending until released, as an editor that is slow to stop the owned session does; its registration stays live meanwhile. @example const held = harness.holdHistoricalDebugDisposal(); await held.started; held.release() */
     holdHistoricalDebugDisposal() {
