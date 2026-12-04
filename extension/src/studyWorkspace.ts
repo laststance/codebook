@@ -254,6 +254,7 @@ import {
 import {
   type NodeHistoryOpening,
   recordedFrameLabel,
+  type RecordedSourceReturn,
   type LeftoverTabClose,
   type KeyboardPauseOfRecord,
   type ChatKeyboardReturnCause,
@@ -6668,7 +6669,7 @@ export class StudyWorkspace {
         (firstOpen || !this.replayViewport || this.playback?.state().cleared)
       ) {
         const pendingBefore = this.playback?.state().presentationRevision
-        this.playback?.reveal()
+        this.replayOpening.revealPlaybackForEntry(origin, forAgent)
         const pending = this.playback?.state().presentationRevision
         // The reveal of a recording that was never read to its end reads it again; this entry arranges that recording's panes, so the read does not open the reader a second time.
         if (pending !== pendingBefore) this.recordingRevealedByEntry = pending
@@ -7723,7 +7724,14 @@ export class StudyWorkspace {
     )
   }
 
-  /** Selects a learner-owned item while turning off automatic following of later pauses. @example await workspace.select('repository/interface/theme') */
+  /**
+   * Selects a learner-owned item while turning off automatic following of later pauses.
+   * The Learning Outline's click (`codebook.selectLearningItem`) and the Study pane's item list call it. During a recording it seeks to the item's recorded moment as a learner's own reader open ({@link ReplayOpening.sendForLearner}): the replay places the recorded source again when the learner closed it.
+   * @param itemId - The learning item the learner chose.
+   * @returns Once the render of the selection is saved; during a recording, once the seek is accepted, the controller presenting it afterwards.
+   * @throws When the item is not in the selected study, a recording has no observation of the item, or a load or presentation change is pending.
+   * @example await workspace.select('repository/interface/theme')
+   */
   async select(itemId: RetainedStudySelection['itemId']): Promise<void> {
     this.assertPresentationIdle()
     const lifetime = this.lifetime
@@ -7753,12 +7761,15 @@ export class StudyWorkspace {
         ?.context?.study.observations.find((value) => value.itemId === selected)
       if (!observed)
         throw new Error('This item has no recorded observation to seek to.')
-      this.playback!.command({
-        studyId: this.selection.studyId!,
-        action: 'seek',
-        expectedRevision: this.playback!.state().revision,
-        positionMs: observed.elapsedMs,
-      })
+      // The learner's own click is a reader open: it places the recorded source again when the learner closed it.
+      this.replayOpening.sendForLearner(() =>
+        this.playback!.command({
+          studyId: this.selection.studyId!,
+          action: 'seek',
+          expectedRevision: this.playback!.state().revision,
+          positionMs: observed.elapsedMs,
+        }),
+      )
       return
     }
     this.selection = retainedStudySelectionSchema.parse({
@@ -12740,7 +12751,7 @@ export class StudyWorkspace {
    * @param forceSource - Renders also when the selection did not change.
    * @param signal - The caller's cancellation; an aborted render ends its loading state without an error line.
    * @param placement - The layout receipt an explicit reentry may restore the source into ({@link open}); without it the source stays in the group that shows it. No arrangement passes a column of its own (row 630): the Arrange control is a Restore, which shows no source.
-   * @param restoreRecordedSource - The controller is re-presenting its committed moment after a recorded-surface return; permits source visibility recovery, never a new seek over a learner-hidden input.
+   * @param recordedSourceReturn - `committed` when the controller is re-presenting its committed moment after a recorded-surface return: it permits source visibility recovery, never a new seek over a learner-hidden input. `learner` when a learner's own reader open asks for the moment ({@link RecordedSourceReturn}): it places the source again also when the learner closed its tab. Omitted for a background move, which refuses to recreate a source the learner hid.
    * @returns Once the source is shown, the render was superseded, or its failure was reported as the reader's `reader` line with the loading state ended.
    * @throws The signal's reason when it aborted before the render was queued, or the lifetime error when the reader closed meanwhile.
    * @example await this.renderSelection(true, !this.sourceReady(), signal)
@@ -12753,7 +12764,7 @@ export class StudyWorkspace {
       kind: 'reentry'
       receipt: NonNullable<StudyWorkspace['layoutReceipt']>
     },
-    restoreRecordedSource = false,
+    recordedSourceReturn?: RecordedSourceReturn,
   ): Promise<void> {
     signal?.throwIfAborted()
     if (
@@ -12879,8 +12890,10 @@ export class StudyWorkspace {
         if (protectsHistoricalInput && currentView)
           this.assertRecordedSourceInput(
             currentView.uri,
-            restoreRecordedSource &&
-              this.recordedSourceCanReturn(currentView.uri),
+            this.admitsRecordedSourceReturn(
+              currentView.uri,
+              recordedSourceReturn,
+            ),
           )
         const uri =
           followsSourceView && study
@@ -12937,7 +12950,7 @@ export class StudyWorkspace {
           return
         // Native I/O can outlive a learner's replacement or pin; recheck before any reveal or content event.
         recheckHistoricalInput(
-          restoreRecordedSource && this.recordedSourceCanReturn(uri),
+          this.admitsRecordedSourceReturn(uri, recordedSourceReturn),
         )
         let sourceColumn: vscode.ViewColumn | undefined
         // Reentry cannot overwrite a learner move during source I/O: it shows the source at the receipt's column only while the receipt still holds.
@@ -13007,7 +13020,7 @@ export class StudyWorkspace {
           Boolean(placement),
         )
         recheckHistoricalInput(
-          restoreRecordedSource && this.recordedSourceCanReturn(uri),
+          this.admitsRecordedSourceReturn(uri, recordedSourceReturn),
         )
         // Same-input updates do not reveal a hidden editor area; an owned recorded seek restores the panel explicitly.
         if (this.recordingActive && confirmedLayout) {
@@ -13020,7 +13033,7 @@ export class StudyWorkspace {
         }
         if (this.closing || lifetime !== this.lifetime) return
         recheckHistoricalInput(
-          restoreRecordedSource && this.recordedSourceCanReturn(uri),
+          this.admitsRecordedSourceReturn(uri, recordedSourceReturn),
         )
         // A selected native frame can own either source or list input; replacing its editor cannot safely preserve both.
         if (
@@ -13408,21 +13421,21 @@ export class StudyWorkspace {
   /**
    * Protects a historical native input before {@link renderSelection} changes provider bytes for a background moment.
    * @param uri - Current display identity, checked against every pinned copy and actual visible editor.
-   * @param restoreRecordedSource - The controller is restoring its committed moment and native tabs still admit its owned return; only visibility recovery is allowed.
+   * @param admitsReturn - {@link admitsRecordedSourceReturn} said the render may bring the source back into view: the controller restores its committed moment beside a surviving tab, or a learner's own open places the source again. Only a pinned copy still refuses then.
    * @throws When any copy is pinned, or a new moment would recreate a learner-hidden input.
    * @example this.assertRecordedSourceInput(currentView.uri, false)
    */
   private assertRecordedSourceInput(
     uri: vscode.Uri,
-    restoreRecordedSource: boolean,
+    admitsReturn: boolean,
   ): void {
     if (this.isPinnedSourceView(uri.toString()))
       throw new Error(
         'The recorded source view is pinned. Unpin it and Retry to follow the selected recorded moment.',
       )
-    // A committed-moment return may reopen its source; a new background seek may not.
+    // A committed-moment return or a learner's open may reopen its source; a new background seek may not.
     if (
-      !restoreRecordedSource &&
+      !admitsReturn &&
       !vscode.window.visibleTextEditors.some(
         (editor) => editor.document.uri.toString() === uri.toString(),
       )
@@ -13430,6 +13443,26 @@ export class StudyWorkspace {
       throw new Error(
         'The recorded source input is no longer visible. Run Codebook: Focus Captured Source (Focus source in the Study pane) to reopen it.',
       )
+  }
+
+  /**
+   * Says whether a render of a recorded moment may bring its source back into view, so that {@link renderSelection} does not refuse it as a background move over a source the learner hid.
+   * A learner's own reader open ({@link ReplayOpening.sendForLearner}) always may: it places the source again, also when the learner closed every tab with View: Close All Editor Groups. A committed-moment return may only while its tab survives ({@link recordedSourceCanReturn}); a background move never may.
+   * @param uri - Historical display the render would show.
+   * @param recordedSourceReturn - How the presentation was asked for; omitted for a background move.
+   * @returns `true` when the source may return into view; `false` when its absence must refuse the render.
+   * @example this.admitsRecordedSourceReturn(currentView.uri, 'learner') // => true after Close All Editor Groups
+   * @example this.admitsRecordedSourceReturn(currentView.uri, undefined) // => false: a background seek never recreates a hidden source
+   */
+  private admitsRecordedSourceReturn(
+    uri: vscode.Uri,
+    recordedSourceReturn: RecordedSourceReturn | undefined,
+  ): boolean {
+    // A learner's open is its own placement; only a committed-moment return depends on the surviving tab.
+    if (recordedSourceReturn === 'learner') return true
+    return (
+      recordedSourceReturn === 'committed' && this.recordedSourceCanReturn(uri)
+    )
   }
 
   /**

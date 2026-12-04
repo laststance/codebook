@@ -1484,3 +1484,231 @@ test('a hidden bottom pane never claims keyboard preservation for a later record
     await harness.close()
   }
 })
+
+/**
+ * Closes every tab of every editor group and leaves the one empty group the editor keeps, as View: Close All Editor Groups does; the recorded source tab and the Application tab go with the rest.
+ * @param harness - The recorded-reader harness whose editor groups are closed.
+ * @example await closeAllEditorGroups(harness)
+ */
+async function closeAllEditorGroups(
+  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
+): Promise<void> {
+  for (const tab of harness.groups.flatMap((group) => group.tabs))
+    harness.closeTabByHand(tab)
+  for (const group of harness.groups.slice(1))
+    await harness.editor.window.tabGroups.close(group, true)
+}
+
+/**
+ * Tells whether the recorded source is open as a tab and visible in a native text editor.
+ * @param harness - The recorded-reader harness.
+ * @returns `true` when the reader's current source URI has a tab and a visible editor.
+ * @example isRecordedSourceVisible(harness) // => true after the source was placed again
+ */
+function isRecordedSourceVisible(
+  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
+): boolean {
+  const sourceUri = harness.reader.inspect().sourceUri
+  return (
+    harness.groups
+      .flatMap((group) => group.tabs)
+      .some(
+        (tab) => 'uri' in tab.input && tab.input.uri.toString() === sourceUri,
+      ) &&
+    harness.editor.window.visibleTextEditors.some(
+      (editor) => editor.document.uri.toString() === sourceUri,
+    )
+  )
+}
+
+// protects=the learner's Learning Outline click on the study after View: Close All Editor Groups: the click places the recorded source again at the saved moment and the replay plays, instead of "Recorded playback unavailable" with "no longer visible" that only Developer: Reload Window cleared (Cycle 0161 D2, native VS Code 1.149.0, 2 of 2); fails_when=the click counts as a background seek, protects the closed source tab as an input that must stay visible and fails with "Recorded source has not reached the matching native reader.", or places the source but leaves the controller failed so the next seek does nothing; no_claim=VS Code's own Close All Editor Groups (closeTabByHand per tab and a closed empty group stand in for it) and the pixels of the placed source; the fake editor puts the source in the group the presentation names
+test('clicking a Learning Outline item after Close All Editor Groups places the recorded source again and the replay plays', async () => {
+  // Arrange: a saved replay plays at its saved moment, then the learner closes every editor group.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    harness.controller.command({
+      action: 'seek',
+      studyId: harness.studyId,
+      expectedRevision: harness.controller.state().revision,
+      positionMs: 100,
+    })
+    await harness.controller.settle()
+    await closeAllEditorGroups(harness)
+    assert.equal(isRecordedSourceVisible(harness), false)
+
+    // Act: the click on the item runs codebook.selectLearningItem, which calls select.
+    await harness.reader.select('repository/interface/theme')
+    await harness.controller.settle()
+    const afterClick = {
+      readiness: harness.controller.state().readiness,
+      presentedMs: harness.controller.state().presentedMs,
+      reason: harness.controller.state().reason,
+      errors: [...harness.reader.inspect().view!.errors],
+      sourceVisible: isRecordedSourceVisible(harness),
+    }
+    harness.controller.command({
+      action: 'seek',
+      studyId: harness.studyId,
+      expectedRevision: harness.controller.state().revision,
+      positionMs: 20,
+    })
+    await harness.controller.settle()
+
+    // Assert: the moment is ready with its source visible, and the next move works.
+    assert.deepEqual(afterClick, {
+      readiness: 'ready',
+      presentedMs: 100,
+      reason: undefined,
+      errors: [],
+      sourceVisible: true,
+    })
+    assert.equal(harness.controller.state().readiness, 'ready')
+    assert.equal(harness.controller.state().presentedMs, 20)
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=the learner's Open replay from the learning library after View: Close All Editor Groups: the open places the recorded source again at the saved moment and the replay plays; fails_when=the open reloads the recording, protects the closed source tab and ends in "Recorded playback unavailable" with the notice that names Codebook: Focus Captured Source; no_claim=the notification a failed open shows and VS Code's own Close All Editor Groups (closeTabByHand per tab and a closed empty group stand in for it)
+test('opening the learning replay from the library after Close All Editor Groups places the recorded source again and the replay plays', async () => {
+  // Arrange: a saved replay plays at its saved moment, then the learner closes every editor group.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    harness.controller.command({
+      action: 'seek',
+      studyId: harness.studyId,
+      expectedRevision: harness.controller.state().revision,
+      positionMs: 100,
+    })
+    await harness.controller.settle()
+    await closeAllEditorGroups(harness)
+
+    // Act: the library's Open replay runs codebook.openLearningReplay.
+    await harness.reader.openLearningReplay(harness.studyId)
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      {
+        readiness: harness.controller.state().readiness,
+        presentedMs: harness.controller.state().presentedMs,
+        reason: harness.controller.state().reason,
+        errors: [...harness.reader.inspect().view!.errors],
+        sourceVisible: isRecordedSourceVisible(harness),
+      },
+      {
+        readiness: 'ready',
+        presentedMs: 100,
+        reason: undefined,
+        errors: [],
+        sourceVisible: true,
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=the learner's Open Study Workspace entry (the Activity Bar welcome button, codebook.openStudyWorkspace) after View: Close All Editor Groups: the entry presents the committed moment again with its recorded source placed, and the replay plays; fails_when=the entry re-presents the committed moment as a background return, protects the closed source tab and ends in "Recorded playback unavailable"; no_claim=the Activity Bar view and VS Code's own Close All Editor Groups (closeTabByHand per tab and a closed empty group stand in for it)
+test('opening the Study workspace after Close All Editor Groups places the recorded source again and the replay plays', async () => {
+  // Arrange: a saved replay plays at its saved moment, then the learner closes every editor group.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    harness.controller.command({
+      action: 'seek',
+      studyId: harness.studyId,
+      expectedRevision: harness.controller.state().revision,
+      positionMs: 100,
+    })
+    await harness.controller.settle()
+    await closeAllEditorGroups(harness)
+
+    // Act: the entry runs codebook.openStudyWorkspace.
+    await harness.reader.open()
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      {
+        readiness: harness.controller.state().readiness,
+        presentedMs: harness.controller.state().presentedMs,
+        reason: harness.controller.state().reason,
+        errors: [...harness.reader.inspect().view!.errors],
+        sourceVisible: isRecordedSourceVisible(harness),
+      },
+      {
+        readiness: 'ready',
+        presentedMs: 100,
+        reason: undefined,
+        errors: [],
+        sourceVisible: true,
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=the line between a learner's open and a background move: the source a Learning Outline click placed again is closed by the learner a second time, and the seek that follows with no learner open (an agent's codebook_playback seek) is still refused with the sentence that names Codebook: Focus Captured Source; fails_when=the learner's first open leaves a standing permission, so a later background seek recreates the source the learner closed; no_claim=the agent's own route through the service (the controller's seek stands in for codebook_playback) and VS Code's own Close All Editor Groups (closeTabByHand per tab and a closed empty group stand in for it)
+test('a background seek after the learner closed the source again is still refused although a Learning Outline click placed it before', async () => {
+  // Arrange: the click placed the source again, then the learner closes only that tab.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    harness.controller.command({
+      action: 'seek',
+      studyId: harness.studyId,
+      expectedRevision: harness.controller.state().revision,
+      positionMs: 100,
+    })
+    await harness.controller.settle()
+    await closeAllEditorGroups(harness)
+    await harness.reader.select('repository/interface/theme')
+    await harness.controller.settle()
+    const sourceUri = harness.reader.inspect().sourceUri
+    const sourceTab = harness.groups
+      .flatMap((group) => group.tabs)
+      .find(
+        (tab) => 'uri' in tab.input && tab.input.uri.toString() === sourceUri,
+      )
+    assert.ok(sourceTab)
+    harness.closeTabByHand(sourceTab)
+    const showsBefore = harness.textDocumentShows().length
+
+    // Act: a seek with no learner open.
+    harness.controller.command({
+      action: 'seek',
+      studyId: harness.studyId,
+      expectedRevision: harness.controller.state().revision,
+      positionMs: 20,
+    })
+    await harness.controller.settle()
+
+    // Assert: the refusal precedes any native reveal and keeps the playhead where it was.
+    assert.deepEqual(
+      {
+        readiness: harness.controller.state().readiness,
+        presentedMs: harness.controller.state().presentedMs,
+        errors: [...harness.reader.inspect().view!.errors],
+        shows: harness.textDocumentShows().slice(showsBefore).length,
+      },
+      {
+        readiness: 'failed',
+        presentedMs: 100,
+        errors: [
+          'Error: The recorded source input is no longer visible. Run Codebook: Focus Captured Source (Focus source in the Study pane) to reopen it.',
+        ],
+        shows: 0,
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
