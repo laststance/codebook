@@ -4660,6 +4660,56 @@ test("an agent's entry moves no view and makes no offer, and the learner's entry
   }
 })
 
+// Value: protects=the first move of the Learning summary staying with the learner's own replay entry: a Wiki evidence link that opens a replay on a fresh VS Code profile shows the summary but moves no view and asks nothing, and the profile records that the summary was shown, as after an agent's open the learner followed, so a Wiki visit never consumes the profile's first move; fails_when=the Wiki's open moves the summary into its own side bar tab, leaves `pending` or `moved` in the profile, or shows a placement notice; why_new=Cycle 0161 pass 3 (Codex P1 wiki-load-moves-summary: the load carries origin repository and no agent flag, so the move ran for it); seam=recordedReaderHarness (VS Code), the reader's openRecording with origin repository, the controller's load, the fake vscode.moveViews and the profile state; no_claim=the Wiki's own observation lookup (only the recording's open is made, with the Wiki's origin), that real VS Code leaves the view where it stands (the harness fakes the focus command), and a click on a real Wiki evidence link
+test('a Wiki evidence open of a replay on a fresh VS Code profile shows the Learning summary, moves no view, asks nothing and records that it was shown', async () => {
+  // Arrange: a saved recording, the profile fresh, the summary not shown yet.
+  const harness = await recordedReaderHarness()
+  try {
+    assert.equal(harness.summary.visible, false)
+
+    // Act: the Wiki opens the recording as the evidence of an observation.
+    await harness.reader.openRecording(harness.studyId, undefined, 'repository')
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      {
+        summaryVisible: harness.summary.visible,
+        moves: harness.moveViewsCalls(),
+        notices: summaryPlacementNotices(harness),
+        status: harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      },
+      { summaryVisible: true, moves: [], notices: [], status: 'shown' },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's first own Open replay after a Wiki evidence open showed the Learning summary: the editor showed the view before the learner's own open and no API tells where it stands, so the learner's open asks instead of moving; fails_when=the Wiki's open spent the profile's first move so the learner's own open neither moves nor asks, the learner's own open moves the view the Wiki's open showed, or the question is not the one for a summary shown before the first open; why_new=Cycle 0161 pass 3 (Codex P1 wiki-load-moves-summary; the reasoning of owner decision O2 applied to the Wiki's reveal); seam=recordedReaderHarness (VS Code), the reader's openRecording first with origin repository and then as the learner's open of the same recording, the fake vscode.moveViews, the harness's information messages; no_claim=the notification the learner sees (the harness fakes it) and the learner's choice in it (its own tests)
+test("the learner's own Open replay after a Wiki evidence open asks about the Learning summary's own tab instead of moving it", async () => {
+  // Arrange: the Wiki opened the recording and showed the summary.
+  const harness = await recordedReaderHarness()
+  try {
+    await harness.reader.openRecording(harness.studyId, undefined, 'repository')
+    await harness.controller.settle()
+
+    // Act: the learner opens the same replay with Open replay.
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(harness.moveViewsCalls(), [])
+    assert.deepEqual(summaryPlacementNotices(harness), [SUMMARY_IN_CHAT_NOTICE])
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      'shown',
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=a host that does not register the internal vscode.moveViews command: the replay still opens, the summary stays in the Activity Bar, one Output › Codebook entry names the refusal, the move is not tried again at every open, and the learner is told once how to place the summary by hand; fails_when=the refusal fails the open, is silent, repeats at each open, or leaves no notice that names the editor's New Secondary Side Bar Entry; why_new=Cycle 0050 F209 and D31 (the command and the container id are internal to VS Code), extended by Cycle 0161 D1 (Issue 405, owner decision O1: a refused move says so); seam=workspaceHarness removeHostCommands('vscode.moveViews'), diagnostics, the harness's information messages; no_claim=a host that registers the command and refuses it with another message (the fake rejects with the host's own "not found" wording)
 test('a host without vscode.moveViews still opens the replay, reports the refusal once to the Output channel and tells the learner how to place the summary', async () => {
   // Arrange
