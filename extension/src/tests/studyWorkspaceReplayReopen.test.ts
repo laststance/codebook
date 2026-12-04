@@ -2727,3 +2727,111 @@ test('a Wiki recording visit re-entering with its layout receipt does not recrea
     await harness.close()
   }
 })
+
+// Value: protects=Open Study Workspace after an agent's seek and then its open were both refused for the source tab the learner closed: the failed replay holds no committed moment, and the learner's entry loads the recording again as the learner's own open, places the source at the moment the learner was reading (100 ms) and the next Play advances; fails_when=the entry's retry returns at a failed recording that holds no committed moment (PlaybackController.reveal finds no presented bundle), so the replay stays failed, loads nothing and Play is refused with "Wait for matching presentation before playing."; no_claim=the Activity Bar view and VS Code's own tab close button (closeTabByHand stands in for it); the agent's MCP transport (the service's playback handler is called directly)
+test("opening the Study workspace after an agent's open was refused for the closed source tab loads the recording again, places the source and the next Play advances", async () => {
+  // Arrange: a saved replay is read at 100 ms, the learner closes only the source tab, and the agent's seek and then its open are refused, which leaves no committed moment.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await readReplayAt(harness, 100)
+    closeRecordedSourceTab(harness)
+    sendAgentControl(harness, { action: 'seek', positionMs: 20 })
+    await harness.controller.settle()
+    sendAgentControl(harness, { action: 'open' })
+    await harness.controller.settle()
+    assert.equal(harness.controller.state().readiness, 'failed')
+    assert.equal(harness.controller.state().presentedMs, undefined)
+
+    // Act: the entry runs codebook.openStudyWorkspace, then Play starts.
+    await harness.reader.open()
+    await harness.controller.settle()
+    const afterOpen = replayAfterOpen(harness)
+    let playRefusal: string | undefined
+    try {
+      sendAgentControl(harness, { action: 'play' })
+    } catch (error) {
+      playRefusal = String(error)
+    }
+    await waitUntil(
+      () =>
+        (harness.controller.state().presentedMs ?? 0) > 100 ||
+        harness.controller.state().readiness === 'failed',
+      'Play advances past the committed moment or fails',
+      2_000,
+    )
+
+    // Assert: the moment is ready with its source before Play, and Play moves the playhead on.
+    assert.deepEqual(afterOpen, {
+      readiness: 'ready',
+      presentedMs: 100,
+      reason: undefined,
+      errors: [],
+      sourceVisible: true,
+    })
+    assert.equal(playRefusal, undefined)
+    assert.equal(harness.controller.state().readiness, 'ready')
+    assert.equal(harness.controller.state().mode, 'playing')
+    // gstack-timing-ok: the playhead passes 100 ms only through the controller's own ticks, and waitUntil above polls for that outcome within a budget; no elapsed time is asserted
+    assert.equal((harness.controller.state().presentedMs ?? 0) > 100, true)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the line between a learner's open and an agent's open of the recording that is ready on screen after the learner closed only its source tab: the agent's codebook_playback open presents the committed moment (100 ms) again through the background rules, is refused for the closed tab with the sentence that names Codebook: Focus Captured Source, and does not recreate the tab; fails_when=the same-study open answers ready without presenting anything (PlaybackController.command returns early although the source is not shown), so the agent reads a ready replay beside a hidden source and no refusal is ever raised; no_claim=the agent's MCP transport (the service's playback handler is called directly) and VS Code's own tab close button (closeTabByHand stands in for it)
+test('an agent opening the ready recording through codebook_playback after only its source tab was closed is refused for the closed tab and does not place it again', async () => {
+  // Arrange: a saved replay is read at 100 ms, then the learner closes only the source tab; nothing failed yet.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await readReplayAt(harness, 100)
+    closeRecordedSourceTab(harness)
+    assert.equal(harness.controller.state().readiness, 'ready')
+
+    // Act: the agent sends open for the recording it can read as ready.
+    sendAgentControl(harness, { action: 'open' })
+    await harness.controller.settle()
+
+    // Assert: the committed moment was presented again, the refusal is the existing one, and the source stays closed.
+    assert.deepEqual(replayAfterOpen(harness), {
+      readiness: 'failed',
+      presentedMs: 100,
+      reason:
+        'Error: Recorded source has not reached the matching native reader.',
+      errors: [
+        'Error: The recorded source input is no longer visible. Run Codebook: Focus Captured Source (Focus source in the Study pane) to reopen it.',
+      ],
+      sourceVisible: false,
+    })
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the line between a learner's open and the Wiki's evidence open of the recording that is ready on screen after the learner closed only its source tab: the Wiki's open of the same recording (origin repository) presents the committed moment (100 ms) again through the background rules, is refused for the closed tab and does not recreate it; fails_when=the same-study open answers ready without presenting anything, so the Wiki reads a ready replay beside a hidden source; no_claim=the Wiki's own observation lookup (only the recording's open is made, with the Wiki's origin) and VS Code's own tab close button (closeTabByHand stands in for it)
+test('the Wiki opening the ready recording after only its source tab was closed is refused for the closed tab and does not place it again', async () => {
+  // Arrange: a saved replay is read at 100 ms, then the learner closes only the source tab; nothing failed yet.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await readReplayAt(harness, 100)
+    closeRecordedSourceTab(harness)
+    assert.equal(harness.controller.state().readiness, 'ready')
+
+    // Act: the Wiki opens the recording as the evidence of an observation.
+    await harness.reader.openRecording(harness.studyId, undefined, 'repository')
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(replayAfterOpen(harness), {
+      readiness: 'failed',
+      presentedMs: 100,
+      reason:
+        'Error: Recorded source has not reached the matching native reader.',
+      errors: [
+        'Error: The recorded source input is no longer visible. Run Codebook: Focus Captured Source (Focus source in the Study pane) to reopen it.',
+      ],
+      sourceVisible: false,
+    })
+  } finally {
+    await harness.close()
+  }
+})

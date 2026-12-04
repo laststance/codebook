@@ -2323,3 +2323,128 @@ test('a seek to a recorded stop whose frame read passes its bound blanks the pan
   assert.deepEqual(flagsAtBound, [true])
   await player.controller.dispose()
 })
+
+// Value: protects=an open of the recording on screen after the learner closed only its source tab: the controller presents the committed moment again, so the source's own check runs and refuses it (an agent's open) or places the tab again (a learner's open); fails_when=a same-study open at ready returns the state without presenting (PlaybackController.command skips the source check), so the replay reads ready beside a hidden source and nothing is presented again; no_claim=the workspace's placement and refusal sentences (a fake present throws while the fake source is hidden) and which caller sent the open
+test('opening the recording on screen again after its source was hidden presents the committed moment again and reports the source refusal', async () => {
+  // Arrange
+  let isSourceShown = true
+  const presentAttemptsMs: number[] = []
+  const player = playbackHarness({
+    sourceShown: () => isSourceShown,
+    present: async (bundle) => {
+      presentAttemptsMs.push(bundle.projection.positionMs)
+      if (!isSourceShown) throw new Error('recorded source tab closed')
+    },
+  })
+  player.open()
+  await player.controller.settle()
+  player.seek(100)
+  await player.controller.settle()
+  isSourceShown = false
+
+  // Act
+  player.open()
+  await player.controller.settle()
+
+  // Assert
+  assert.deepEqual(presentAttemptsMs, [0, 100, 100])
+  assert.equal(player.controller.state().readiness, 'failed')
+  assert.equal(
+    player.controller.state().reason,
+    'Error: recorded source tab closed',
+  )
+  assert.equal(player.controller.state().presentedMs, 100)
+  await player.controller.dispose()
+})
+
+// Value: protects=opening the recording on screen again while its source is shown still presenting nothing; fails_when=the source check makes every same-study open at ready present the moment again; no_claim=the workspace's source placement (a fake present counts its calls)
+test('opening the recording on screen again while its source is shown presents nothing again', async () => {
+  // Arrange
+  const presentAttemptsMs: number[] = []
+  const player = playbackHarness({
+    sourceShown: () => true,
+    present: async (bundle) => {
+      presentAttemptsMs.push(bundle.projection.positionMs)
+    },
+  })
+  player.open()
+  await player.controller.settle()
+  player.seek(100)
+  await player.controller.settle()
+
+  // Act
+  player.open()
+  await player.controller.settle()
+
+  // Assert
+  assert.deepEqual(presentAttemptsMs, [0, 100])
+  assert.equal(player.controller.state().readiness, 'ready')
+  assert.equal(player.controller.state().presentedMs, 100)
+  await player.controller.dispose()
+})
+
+// Value: protects=a learner's entry (Open Study Workspace) after a reload failed and left no committed moment: a visibility reveal keeps the failure, and the learner's reveal loads the recording again as an open of its own, so the replay is ready at the moment the learner confirmed last and Play is accepted; fails_when=reveal with the learner's retry returns at a failed recording that holds no committed moment, so the replay stays failed, nothing loads and Play is refused with "Wait for matching presentation before playing."; no_claim=why the reload failed (a throwing load stands in for the closed source's refusal) and which workspace route sends the reveal
+test("a learner's retrying reveal of a recording whose reload failed with no committed moment loads it again as an open of its own", async () => {
+  // Arrange: the recording is read at 100 ms, a seek fails on its frame, and the reload that follows fails too, which leaves no committed moment.
+  let reloadFails = false,
+    frameFails = false
+  const loadFlags: Array<boolean | undefined> = []
+  const player = playbackHarness()
+  const loadRecording = player.dependencies.load
+  const readFrame = player.dependencies.frame
+  player.dependencies.load = async (studyId, signal, restartsHiddenLoad) => {
+    loadFlags.push(restartsHiddenLoad)
+    if (reloadFails) throw new Error('recorded source tab closed')
+    // The workspace restores the position its last save stored.
+    return {
+      ...(await loadRecording(studyId, signal)),
+      preferredPositionMs: player.saved.at(-1),
+    }
+  }
+  player.dependencies.frame = async (studyId, hash, signal) => {
+    if (frameFails) throw new Error('recorded source tab closed')
+    return readFrame(studyId, hash, signal)
+  }
+  player.open()
+  await player.controller.settle()
+  player.seek(100)
+  await player.controller.settle()
+  frameFails = true
+  player.seek(200)
+  await player.controller.settle()
+  reloadFails = true
+  player.open()
+  await player.controller.settle()
+  assert.equal(player.controller.state().readiness, 'failed')
+  assert.equal(player.controller.state().presentedMs, undefined)
+  reloadFails = false
+  frameFails = false
+  const revisionBeforeReveal = player.controller.state().revision
+
+  // Act: a visibility change keeps the failure; the learner's own entry retries it.
+  player.controller.reveal()
+  await player.controller.settle()
+  const afterVisibilityReveal = player.controller.state()
+  player.controller.reveal(true)
+  await player.controller.settle()
+  const afterLearnerReveal = player.controller.state()
+  let playRefusal: string | undefined
+  try {
+    player.play()
+  } catch (error) {
+    playRefusal = String(error)
+  }
+
+  // Assert
+  assert.equal(afterVisibilityReveal.readiness, 'failed')
+  assert.equal(afterVisibilityReveal.revision, revisionBeforeReveal)
+  assert.equal(afterLearnerReveal.readiness, 'ready')
+  assert.equal(afterLearnerReveal.presentedMs, 100)
+  assert.equal(afterLearnerReveal.reason, undefined)
+  assert.equal(afterLearnerReveal.revision, revisionBeforeReveal + 1)
+  // The third load is the learner's own open, not the restart of a hidden load.
+  assert.deepEqual(loadFlags, [undefined, undefined, undefined])
+  assert.equal(playRefusal, undefined)
+  assert.equal(player.controller.state().mode, 'playing')
+  await player.controller.dispose()
+})
