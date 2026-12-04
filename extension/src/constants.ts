@@ -435,7 +435,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.155'
+export const EXTENSION_VERSION = '0.2.156'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -519,6 +519,24 @@ export const DEVIN_BRIDGE_CWD_LOOKUP_MS = 1_000
 export const DEVIN_BRIDGE_SCAN_WAIT_MS = 1_000
 /** How long the Devin Desktop bridge entry waits for its refusal line to be written before it ends the process anyway, so a full stderr pipe cannot keep a refused bridge alive. */
 export const DEVIN_BRIDGE_REFUSAL_EXIT_MS = 1_000
+/** The Marketplace id of the Claude Code extension; its presence in a window is what offers the Claude Code setup. */
+export const CLAUDE_CODE_EXTENSION_ID = 'anthropic.claude-code'
+/** The name of the MCP entry Codebook adds to Claude Code's user scope, and so the prefix of its tools (`mcp__codebook__…`). */
+export const CLAUDE_MCP_SERVER_NAME = 'codebook'
+/** How long the Claude Code bridge waits for a live descriptor of its window, so a Claude session that starts while Codebook's server is still starting connects once it is up. */
+export const CLAUDE_BRIDGE_SELECT_TIMEOUT_MS = 15_000
+/** The longest the Claude Code bridge gives the connection to the selected instance (the read of its descriptor and the MCP handshake together). */
+export const CLAUDE_BRIDGE_CONNECT_TIMEOUT_MS = 10_000
+/** The longest the Claude Code bridge waits for the process listing that names the parent of its own parent, the window's extension host. */
+export const CLAUDE_PARENT_PID_TIMEOUT_MS = 3_000
+/** The longest one `claude mcp` command (`get`, `add`, `remove`) may run before the setup treats it as failed. */
+export const CLAUDE_CLI_TIMEOUT_MS = 30_000
+/** The environment variable every `claude mcp` command of the setup carries: `claude mcp get` starts the entry's server as a health check, and a bridge that sees this variable ends at once, because the check is no chat session and names no window. */
+export const CLAUDE_SETUP_CHECK_ENV = 'CODEBOOK_CLAUDE_SETUP_CHECK'
+/** The largest `.mcp.json` of an opened project that the Claude Code setup reads to find a `codebook` server declared there; a larger file is skipped unread, because a real one holds a few servers. */
+export const CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES = 1_048_576
+/** The largest record of the entry Codebook added to Claude Code (`claude-mcp/entry.json`: one command and its arguments) that is read; a larger file is no record, because the one Codebook writes is a few hundred bytes. The launcher reads its pointer (`claude-mcp/current.json`: one path) within the same bound. */
+export const CLAUDE_MCP_RECORD_LIMIT_BYTES = 16_384
 /** Longest wait for the receipts check the Devin Desktop bridge runs before it opens a new upstream session after the first one expired. */
 export const DEVIN_BRIDGE_RECONNECT_CHECK_MS = 3_000
 /** How many receipts checks of one bridge may hang past their deadline at once; each check starts three file reads (the descriptor and the two receipts), so one hanging check holds three of libuv's four pool threads. While one hangs, a reconnect request fails at once without starting any read. */

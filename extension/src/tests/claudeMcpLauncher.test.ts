@@ -1,0 +1,445 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import {
+  chmod,
+  copyFile,
+  link,
+  lstat,
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { promisify } from 'node:util'
+
+import {
+  CLAUDE_LAUNCHER_GONE_SENTENCE,
+  claudeLauncherPath,
+  hasClaudeLauncher,
+  placeClaudeLauncher,
+  removeClaudeLauncher,
+} from '../claudeMcpLauncher'
+import { CLAUDE_SETUP_CHECK_ENV } from '../constants'
+
+import { removeTestFolder } from './utils/removeTestFolder'
+
+const POSIX_ONLY = { skip: process.platform === 'win32' }
+// Root reads a file whose mode is 0o000, so the test of an unreadable bridge cannot stand there.
+const POSIX_NON_ROOT_ONLY = {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}
+const GONE_LINE =
+  'Codebook is no longer installed where this MCP server points. Run Codebook: Set Up AI Chat in VS Code, or remove this server with claude mcp remove codebook --scope user.\n'
+
+/** Makes a storage folder and a stand-in bridge file that prints the agent folder it was started with. */
+async function fixture(context: {
+  after: (callback: () => Promise<void>) => void
+}) {
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-claude-launcher-'))
+  context.after(() => removeTestFolder(directory))
+  const storageRoot = join(directory, 'storage'),
+    bridgePath = join(directory, 'installation', 'claudeMcpBridge.js')
+  await mkdir(storageRoot)
+  await mkdir(join(directory, 'installation'))
+  await writeFile(
+    bridgePath,
+    "process.stdout.write('bridge started with ' + process.argv[2])\n",
+  )
+  return { directory, storageRoot, bridgePath }
+}
+
+/**
+ * Starts the launcher the way Claude Code starts the entry: the external Node on the launcher file and the agent folder.
+ * @param storageRoot - The storage whose launcher runs.
+ * @param environment - The environment of the process, besides PATH.
+ * @returns What the process ended with.
+ * @example await runLauncher('/storage', {}) // => { code: 1, stdout: '', stderr: '…' }
+ */
+function runLauncher(
+  storageRoot: string,
+  environment: Record<string, string>,
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((done) => {
+    execFile(
+      process.execPath,
+      [claudeLauncherPath(storageRoot), join(storageRoot, 'agent')],
+      {
+        env: { PATH: process.env.PATH, ...environment },
+        timeout: 15_000,
+        killSignal: 'SIGKILL',
+      },
+      (error, stdout, stderr) =>
+        done({
+          code: error === null ? 0 : (error.code as number | null),
+          stdout,
+          stderr,
+        }),
+    )
+  })
+}
+
+// Value: protects=the entry that survives every update of Codebook: the launcher starts the bridge file its pointer names and hands it the agent folder of the entry; fails_when=the launcher starts nothing, starts another file, or loses the agent folder argument
+test(
+  'the Claude Code launcher starts the bridge its pointer names with the agent folder',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Act
+    const result = await runLauncher(paths.storageRoot, {})
+    // Assert
+    assert.deepEqual(result, {
+      code: 0,
+      stdout: `bridge started with ${join(paths.storageRoot, 'agent')}`,
+      stderr: '',
+    })
+  },
+)
+
+// Value: protects=Codebook's own health check (`claude mcp get` starts the entry's server): the launcher ends at once with exit 0 and no output for ANY value of the check variable, the empty string included, and starts no bridge; fails_when=an empty value is taken for unset (the launcher then starts the bridge and waits for a window), or the check prints a sentence
+test(
+  'the Claude Code launcher ends at once with exit 0 when the setup-check variable is set, also to the empty string',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Act
+    const withValue = await runLauncher(paths.storageRoot, {
+      [CLAUDE_SETUP_CHECK_ENV]: '1',
+    })
+    const withEmptyValue = await runLauncher(paths.storageRoot, {
+      [CLAUDE_SETUP_CHECK_ENV]: '',
+    })
+    // Assert
+    assert.deepEqual(withValue, { code: 0, stdout: '', stderr: '' })
+    assert.deepEqual(withEmptyValue, { code: 0, stdout: '', stderr: '' })
+  },
+)
+
+// Value: protects=a learner whose Codebook was uninstalled or moved while Claude Code still lists the server: the launcher says in one fixed sentence that Codebook is gone and names both ways out (Set Up AI Chat, claude mcp remove), with no path of this machine, and exits 1; fails_when=the pointer is unreadable or names a missing file and the launcher throws a stack trace, exits 0, or prints a path
+test(
+  'the Claude Code launcher says Codebook is no longer installed when its pointer is unreadable or names a file that is gone',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const withoutPointer = await fixture(context)
+    await placeClaudeLauncher(withoutPointer.storageRoot, '/unused')
+    await writeFile(
+      join(withoutPointer.storageRoot, 'claude-mcp', 'current.json'),
+      'not json',
+    )
+    const goneBridge = await fixture(context)
+    await placeClaudeLauncher(
+      goneBridge.storageRoot,
+      join(goneBridge.directory, 'uninstalled', 'claudeMcpBridge.js'),
+    )
+    // Act
+    const unreadable = await runLauncher(withoutPointer.storageRoot, {})
+    const missing = await runLauncher(goneBridge.storageRoot, {})
+    // Assert
+    assert.deepEqual(unreadable, { code: 1, stdout: '', stderr: GONE_LINE })
+    assert.deepEqual(missing, { code: 1, stdout: '', stderr: GONE_LINE })
+    assert.equal(`${CLAUDE_LAUNCHER_GONE_SENTENCE}\n`, GONE_LINE)
+    assert.ok(!GONE_LINE.includes(tmpdir()))
+  },
+)
+
+// Value: protects=the window load costing nothing when nothing changed, and an update reaching the entry: each file is written only when its bytes differ, a changed pointer and an edited launcher are put back, and the removal deletes both; fails_when=an unchanged file is rewritten at every window load, a changed pointer stays, or a file survives the removal
+test(
+  'the Claude Code launcher and its pointer are rewritten only when their bytes differ, and removed together',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const launcherPath = claudeLauncherPath(paths.storageRoot),
+      pointerPath = join(paths.storageRoot, 'claude-mcp', 'current.json')
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    const launcherText = await readFile(launcherPath, 'utf8')
+    const firstWrite = await stat(pointerPath)
+    const launcherFirstWrite = await stat(launcherPath)
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    const unchanged = await stat(pointerPath)
+    const launcherUnchanged = await stat(launcherPath)
+    await placeClaudeLauncher(paths.storageRoot, '/next/claudeMcpBridge.js')
+    const pointerAfterUpdate = await readFile(pointerPath, 'utf8')
+    await writeFile(launcherPath, '// edited')
+    await placeClaudeLauncher(paths.storageRoot, '/next/claudeMcpBridge.js')
+    const launcherAfterEdit = await readFile(launcherPath, 'utf8')
+    const hadLauncher = await hasClaudeLauncher(paths.storageRoot)
+    await removeClaudeLauncher(paths.storageRoot)
+    // Assert
+    assert.equal(unchanged.ino, firstWrite.ino)
+    assert.equal(unchanged.mtimeMs, firstWrite.mtimeMs)
+    assert.equal(launcherUnchanged.ino, launcherFirstWrite.ino)
+    assert.equal(launcherUnchanged.mtimeMs, launcherFirstWrite.mtimeMs)
+    assert.equal(pointerAfterUpdate, '{"bridge":"/next/claudeMcpBridge.js"}')
+    assert.equal(launcherAfterEdit, launcherText)
+    assert.equal(hadLauncher, true)
+    assert.equal(await hasClaudeLauncher(paths.storageRoot), false)
+    await assert.rejects(readFile(pointerPath), { code: 'ENOENT' })
+  },
+)
+
+// Value: protects=the program every Claude Code session of the learner starts: a launcher or pointer that is a link to a file another account can write is never trusted for its bytes, the path becomes a plain private file and the outside file is left alone; fails_when=a link whose target has the same bytes stays, so a later edit of the outside file changes what Claude Code runs
+test(
+  'the Claude Code launcher and its pointer replace a link to an outside file with the same bytes by a plain private file',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const launcherPath = claudeLauncherPath(paths.storageRoot),
+      pointerPath = join(paths.storageRoot, 'claude-mcp', 'current.json'),
+      outsideLauncherPath = join(paths.directory, 'outside-launcher.cjs'),
+      outsidePointerPath = join(paths.directory, 'outside-current.json')
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    await copyFile(launcherPath, outsideLauncherPath)
+    await copyFile(pointerPath, outsidePointerPath)
+    await chmod(outsideLauncherPath, 0o666)
+    await chmod(outsidePointerPath, 0o666)
+    const outsideLauncherBefore = await stat(outsideLauncherPath)
+    const outsidePointerBefore = await stat(outsidePointerPath)
+    await rm(launcherPath)
+    await rm(pointerPath)
+    await symlink(outsideLauncherPath, launcherPath)
+    await symlink(outsidePointerPath, pointerPath)
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Assert
+    const launcherAfter = await lstat(launcherPath)
+    const pointerAfter = await lstat(pointerPath)
+    assert.equal(launcherAfter.isFile(), true)
+    assert.equal(pointerAfter.isFile(), true)
+    assert.equal(launcherAfter.mode & 0o777, 0o600)
+    assert.equal(pointerAfter.mode & 0o777, 0o600)
+    assert.equal(
+      await readFile(launcherPath, 'utf8'),
+      await readFile(outsideLauncherPath, 'utf8'),
+    )
+    assert.equal(
+      await readFile(pointerPath, 'utf8'),
+      '{"bridge":"' + paths.bridgePath + '"}',
+    )
+    const outsideLauncherAfter = await stat(outsideLauncherPath)
+    const outsidePointerAfter = await stat(outsidePointerPath)
+    assert.equal(outsideLauncherAfter.ino, outsideLauncherBefore.ino)
+    assert.equal(outsideLauncherAfter.mtimeMs, outsideLauncherBefore.mtimeMs)
+    assert.equal(outsidePointerAfter.ino, outsidePointerBefore.ino)
+    assert.equal(outsidePointerAfter.mtimeMs, outsidePointerBefore.mtimeMs)
+  },
+)
+
+// Value: protects=the same trust for a second name of a file another account can write: a hard link with the same bytes is replaced by a file with one name, and the other name keeps its file; fails_when=a launcher or pointer that shares its file with another name stays because its bytes match
+test(
+  'the Claude Code launcher and its pointer replace a second name of an outside file with the same bytes by a file with one name',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const launcherPath = claudeLauncherPath(paths.storageRoot),
+      pointerPath = join(paths.storageRoot, 'claude-mcp', 'current.json'),
+      outsideLauncherPath = join(paths.directory, 'outside-launcher.cjs'),
+      outsidePointerPath = join(paths.directory, 'outside-current.json')
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    await copyFile(launcherPath, outsideLauncherPath)
+    await copyFile(pointerPath, outsidePointerPath)
+    await rm(launcherPath)
+    await rm(pointerPath)
+    await link(outsideLauncherPath, launcherPath)
+    await link(outsidePointerPath, pointerPath)
+    const outsideLauncherBefore = await stat(outsideLauncherPath)
+    const outsidePointerBefore = await stat(outsidePointerPath)
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Assert
+    const launcherAfter = await stat(launcherPath)
+    const pointerAfter = await stat(pointerPath)
+    assert.equal(launcherAfter.nlink, 1)
+    assert.equal(pointerAfter.nlink, 1)
+    assert.notEqual(launcherAfter.ino, outsideLauncherBefore.ino)
+    assert.notEqual(pointerAfter.ino, outsidePointerBefore.ino)
+    const outsideLauncherAfter = await stat(outsideLauncherPath)
+    const outsidePointerAfter = await stat(outsidePointerPath)
+    assert.equal(outsideLauncherAfter.nlink, 1)
+    assert.equal(outsidePointerAfter.nlink, 1)
+    assert.equal(outsideLauncherAfter.mtimeMs, outsideLauncherBefore.mtimeMs)
+    assert.equal(outsidePointerAfter.mtimeMs, outsidePointerBefore.mtimeMs)
+  },
+)
+
+// Value: protects=the learner's private storage when the folder of the entry already existed with wider rights: placing the launcher makes it owner-only; fails_when=the folder keeps group or other access, so another account can swap the launcher
+test(
+  'placing the Claude Code launcher makes a folder that existed with wider rights private',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp')
+    await mkdir(folderPath, { mode: 0o770 })
+    await chmod(folderPath, 0o770)
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Assert
+    assert.equal((await stat(folderPath)).mode & 0o777, 0o700)
+  },
+)
+
+// Value: protects=the program every Claude Code session starts when a file of the entry has a mode others can write: a launcher or pointer with the right bytes but mode 0o666 is not kept, it becomes a new private file, so a write handle another account still holds on the old one reaches nothing; fails_when=a file with the right bytes and a group or others write bit stays, so its old inode keeps the mode and the open handle still changes what Claude Code runs
+test(
+  'the Claude Code launcher and its pointer with the right bytes but a mode others can write are replaced by new private files',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const launcherPath = claudeLauncherPath(paths.storageRoot),
+      pointerPath = join(paths.storageRoot, 'claude-mcp', 'current.json')
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    await chmod(launcherPath, 0o666)
+    await chmod(pointerPath, 0o666)
+    const launcherBefore = await stat(launcherPath)
+    const pointerBefore = await stat(pointerPath)
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Assert
+    const launcherAfter = await stat(launcherPath)
+    const pointerAfter = await stat(pointerPath)
+    assert.equal(launcherAfter.mode & 0o777, 0o600)
+    assert.equal(pointerAfter.mode & 0o777, 0o600)
+    assert.notEqual(launcherAfter.ino, launcherBefore.ino)
+    assert.notEqual(pointerAfter.ino, pointerBefore.ino)
+  },
+)
+
+// Value: protects=the program every Claude Code session starts when another account owns a file of the entry: a launcher or pointer with the right bytes that belongs to another user is not kept, it becomes a new file of this user; fails_when=a file of another owner with the right bytes stays, so its owner can still change what Claude Code runs
+test(
+  'the Claude Code launcher and its pointer with the right bytes but another owner are replaced by new files',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const launcherPath = claudeLauncherPath(paths.storageRoot),
+      pointerPath = join(paths.storageRoot, 'claude-mcp', 'current.json')
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    const launcherBefore = await stat(launcherPath)
+    const pointerBefore = await stat(pointerPath)
+    // This process stands in for another user, so both files read as owned by someone else.
+    const ownGetuid = process.getuid
+    const ownUserId = process.getuid?.() ?? 0
+    process.getuid = () => ownUserId + 1
+    context.after(() => {
+      process.getuid = ownGetuid
+    })
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Assert
+    const launcherAfter = await stat(launcherPath)
+    const pointerAfter = await stat(pointerPath)
+    assert.notEqual(launcherAfter.ino, launcherBefore.ino)
+    assert.notEqual(pointerAfter.ino, pointerBefore.ino)
+  },
+)
+
+// Value: protects=the program every Claude Code session starts when the folder of the entry was shared: a folder that existed with mode 0o770 and holds a plain launcher and pointer with the right bytes and mode 0o600 gets both files written again, so a write handle a group member still holds on the old files reaches nothing; fails_when=the folder is made private but files with the right bytes stay, so the old inodes stay reachable through an open handle
+test(
+  'placing the Claude Code launcher writes both files again when their folder existed with rights for a group',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp'),
+      launcherPath = claudeLauncherPath(paths.storageRoot),
+      pointerPath = join(folderPath, 'current.json')
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    await chmod(folderPath, 0o770)
+    const launcherBefore = await stat(launcherPath)
+    const pointerBefore = await stat(pointerPath)
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Assert
+    const launcherAfter = await stat(launcherPath)
+    const pointerAfter = await stat(pointerPath)
+    assert.equal((await stat(folderPath)).mode & 0o777, 0o700)
+    assert.equal(launcherAfter.mode & 0o777, 0o600)
+    assert.equal(pointerAfter.mode & 0o777, 0o600)
+    assert.notEqual(launcherAfter.ino, launcherBefore.ino)
+    assert.notEqual(pointerAfter.ino, pointerBefore.ino)
+  },
+)
+
+// Value: protects=a learner whose Codebook installation files cannot be read (an update replaced the install folder, a rights change): the launcher says the fixed sentence with no path and exits 1 instead of printing an uncaught error with local paths; fails_when=a bridge file that exists but cannot be loaded makes Node print its own error and paths
+test(
+  'the Claude Code launcher says Codebook is no longer installed when the bridge its pointer names cannot be read',
+  POSIX_NON_ROOT_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    await chmod(paths.bridgePath, 0o000)
+    // Act
+    const result = await runLauncher(paths.storageRoot, {})
+    // Assert
+    assert.deepEqual(result, { code: 1, stdout: '', stderr: GONE_LINE })
+  },
+)
+
+// Value: protects=a Claude Code start when the pointer's place holds a pipe or a file far larger than a pointer (another program of the learner wrote into the private storage): the launcher says the fixed sentence and exits 1 at once; fails_when=the launcher reads the pointer by its path, so it waits on a pipe without a writer until the test's bound ends it, or it reads and follows a pointer of any size; no_claim=a pointer that is a link, which the placing replaces (tests above)
+test(
+  'the Claude Code launcher says Codebook is no longer installed when its pointer is a pipe or far larger than a pointer',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const withPipe = await fixture(context)
+    await placeClaudeLauncher(withPipe.storageRoot, withPipe.bridgePath)
+    const pipePointer = join(withPipe.storageRoot, 'claude-mcp', 'current.json')
+    await rm(pipePointer)
+    await promisify(execFile)('mkfifo', [pipePointer])
+    const withLargePointer = await fixture(context)
+    await placeClaudeLauncher(
+      withLargePointer.storageRoot,
+      withLargePointer.bridgePath,
+    )
+    await writeFile(
+      join(withLargePointer.storageRoot, 'claude-mcp', 'current.json'),
+      JSON.stringify({
+        bridge: withLargePointer.bridgePath,
+        padding: 'x'.repeat(16_384),
+      }),
+    )
+    // Act
+    const pipe = await runLauncher(withPipe.storageRoot, {})
+    const large = await runLauncher(withLargePointer.storageRoot, {})
+    // Assert
+    assert.deepEqual(pipe, { code: 1, stdout: '', stderr: GONE_LINE })
+    assert.deepEqual(large, { code: 1, stdout: '', stderr: GONE_LINE })
+  },
+)
+
+// Value: protects=a broken bundle staying visible: an error of the bridge's own code (here a module it requires that is missing) surfaces as Node prints it and is never read as "not installed"; fails_when=the launcher turns every error of the bridge into the fixed sentence
+test(
+  'the Claude Code launcher lets a missing module of the bridge itself surface as the error it is',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await writeFile(paths.bridgePath, "require('./a-module-the-bundle-lost')\n")
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Act
+    const result = await runLauncher(paths.storageRoot, {})
+    // Assert
+    assert.equal(result.code, 1)
+    assert.equal(result.stdout, '')
+    assert.match(
+      result.stderr,
+      /Cannot find module '\.\/a-module-the-bundle-lost'/,
+    )
+    assert.ok(!result.stderr.includes(GONE_LINE))
+  },
+)

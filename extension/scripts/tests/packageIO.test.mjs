@@ -631,6 +631,61 @@ test('package inspection rejects a VS Code import in the Devin MCP bridge', asyn
   )
 })
 
+// Value: protects=the build of every VSIX: the nine bundles the build emits (the extension host, the Cursor, Devin and Claude Code bridges, the Wiki page worker, the Vite launcher, the two Bun bootstraps and the request-context preload) pass the bundle count and a tenth is refused; fails_when=a new entry makes inspection throw the count error for the real build, or the bound is removed
+test('package inspection accepts nine JavaScript bundles and refuses ten', async (context) => {
+  // Arrange
+  const fixture = await sourceFixture(context)
+  const bundles = (count) => ({
+    inputs: {},
+    outputs: Object.fromEntries(
+      Array.from({ length: count }, (_, index) => [
+        `dist/bundle${index}.js`,
+        { imports: [] },
+      ]),
+    ),
+  })
+  // Act
+  const nine = await inspectBundle(
+    bundles(9),
+    fixture.repository,
+    new Map(),
+  ).then(
+    () => 'inspected',
+    (error) => error.message,
+  )
+  const ten = await inspectBundle(
+    bundles(10),
+    fixture.repository,
+    new Map(),
+  ).then(
+    () => 'inspected',
+    (error) => error.message,
+  )
+  // Assert
+  assert.doesNotMatch(nine, /Unexpected JavaScript bundle count/)
+  assert.match(ten, /Unexpected JavaScript bundle count/)
+})
+
+// Value: protects=the Claude Code bridge, which runs as a plain Node process with no editor module; fails_when=the guard for dist/claudeMcpBridge.js is removed, so a bundle importing the editor's module or a third-party package ships and crashes at the first Claude Code session
+test('package inspection rejects a VS Code import in the Claude Code MCP bridge', async (context) => {
+  // Arrange
+  const fixture = await sourceFixture(context)
+  const metafile = {
+    inputs: {},
+    outputs: {
+      'dist/extension.js': { imports: [{ path: 'vscode', external: true }] },
+      'dist/claudeMcpBridge.js': {
+        imports: [{ path: 'vscode', external: true }],
+      },
+    },
+  }
+  // Act / Assert
+  await assert.rejects(
+    inspectBundle(metafile, fixture.repository, new Map()),
+    /Claude Code MCP bridge contains an editor-only import/,
+  )
+})
+
 // Value: protects=the Wiki reader, which prepares every page on a worker thread that loads dist/wikiPageWorker.js, where the extension host's vscode module does not exist; fails_when=the worker's bundle may import the editor's module, so every page is refused once it loads; why_new=Cycle 0046 second /ship PERF1 residual (pages are prepared off the host's thread); seam=a metafile written by the test
 test('package inspection rejects a VS Code import in the Wiki page worker', async (context) => {
   // Arrange

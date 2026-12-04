@@ -15,6 +15,13 @@ import { URLSearchParams } from 'node:url'
 import * as vscode from 'vscode'
 
 import {
+  refreshClaudeCode,
+  removeClaudeCodeSetup,
+  claudeRemovalMessage,
+  setUpClaudeCode,
+  type ClaudeCodeSetupInput,
+} from './claudeCodeSetup'
+import {
   AGENT_STORAGE_DIRECTORY,
   API_VERSION,
   CANCEL_WIKI_RUN_COMMAND,
@@ -291,6 +298,7 @@ import {
   type WikiRunInTheWay,
 } from './utils/startWikiRun'
 import { thrownMessage } from './utils/thrownMessage'
+import { trackClaudeCodeExtension } from './utils/trackClaudeCodeExtension'
 import { unreadWikiUpdateEnd } from './utils/unreadWikiUpdateEnd'
 import { waitForWikiPublish } from './utils/waitForWikiPublish'
 import { watchWikiUpdateSigns } from './utils/watchWikiUpdateSigns'
@@ -518,6 +526,12 @@ export function activate(
       .catch(() => undefined)
   }
   setDevinDesktopContext()
+  // The one lookup of the Claude Code extension; it keeps the key the palette reads for its removal command.
+  const claudeCode = trackClaudeCodeExtension(vscode, {
+    isCursorHost,
+    isDevinHost,
+  })
+  context.subscriptions.push(claudeCode)
   /** The editor host as the LLM Wiki code names it ({@link WikiUpdateHost}). */
   const wikiHost: WikiUpdateHost = isCursorHost ? 'cursor' : 'vscode'
   /** The URI scheme of the editor serving this window's Wiki reader. */
@@ -2747,10 +2761,86 @@ export function activate(
     devinSetup = tracked
     return tracked
   }
-  /** Coalesces overlapping Cursor setup commands so removal can await the whole deployment and saved state. @example await setupAiChat() */
+  /** What the Claude Code setup reads from this window each time it runs: the install folders, Codebook's private storage, the opened folders (for a project's own `codebook` server) and the lookup of the external Node. @example await setUpClaudeCode(claudeSetupInput()) */
+  const claudeSetupInput = (): ClaudeCodeSetupInput => ({
+    extensionPath: context.extensionPath,
+    storageRoot: context.globalStorageUri.fsPath,
+    claudeExtensionPath: claudeCode.current()?.extensionPath,
+    workspaceFolders: (vscode.workspace.workspaceFolders ?? []).map(
+      (folder) => folder.uri.fsPath,
+    ),
+    resolveNode: () =>
+      resolveExternalNodeExecutable(
+        vscode.workspace
+          .getConfiguration('codebook')
+          .get<string>('nodeExecutable', 'node'),
+      ),
+  })
+  /** Sets the Claude Code extension up beside Copilot Chat when this VS Code window has it installed; a refusal is one warning, never a failure of the Copilot setup that ran before. A project that declares its own `codebook` server gets one more warning after the ready message. @example await setUpClaudeIfInstalled() */
+  const setUpClaudeIfInstalled = async (): Promise<void> => {
+    if (!claudeCode.current()) return
+    try {
+      const { projectServerNotice } = await setUpClaudeCode(claudeSetupInput())
+      void showNotice('information', aiChatReadyMessage('claude'))
+      if (projectServerNotice) void showNotice('warning', projectServerNotice)
+    } catch (error) {
+      void showNotice(
+        'warning',
+        noticeWithSetupStep(
+          'Codebook could not set up the Claude Code extension',
+          error,
+          `Run ${SET_UP_AI_CHAT_COMMAND} again.`,
+        ),
+      )
+    }
+  }
+  /** Brings an earlier Claude Code setup to this installation at window load: the launcher's pointer follows this installation and the skill is checked, with no `claude` command; a window that never ran the setup changes nothing. @example void refreshClaudeSetupAtLoad() */
+  const refreshClaudeSetupAtLoad = async (): Promise<void> => {
+    if (isCursorHost || isDevinHost) return
+    try {
+      await refreshClaudeCode(claudeSetupInput())
+    } catch (error) {
+      void showNotice(
+        'warning',
+        noticeWithSetupStep(
+          'Codebook could not refresh its Claude Code setup',
+          error,
+          `Run ${SET_UP_AI_CHAT_COMMAND} again.`,
+        ),
+      )
+    }
+  }
+  /** Settles once every Set Up AI Chat run of this VS Code window so far, its Copilot Chat part and its Claude Code step, has settled, whatever its outcome; never rejects. {@link setupAiChat} extends it with each new run, so a later run that ends early never hides an earlier one that still runs, and {@link removeClaudeSetup} waits for it after the learner confirmed, so no earlier setup installs again what the removal took away. */
+  let allAiChatSetupRunsSettled: Promise<void> = Promise.resolve()
+  /** Removes the skill and the MCP entry Codebook placed for the Claude Code extension, after the learner confirmed; Claude Code's files are shared by every session of the user, so the confirmation names that. Every Set Up AI Chat run of this window that is still going ends first (whatever its outcome), so the removal is the last step. @example await removeClaudeSetup() */
+  const removeClaudeSetup = async (): Promise<void> => {
+    if (isCursorHost || isDevinHost)
+      throw new Error('This command is available in VS Code only.')
+    const confirmAction = 'Remove Claude Code setup'
+    const choice = await vscode.window.showWarningMessage(
+      'Remove the Codebook skill and MCP server from the Claude Code extension? Every Claude Code session of yours shares them.',
+      { modal: true },
+      confirmAction,
+    )
+    if (choice !== confirmAction) return
+    // An earlier setup queues its Claude Code step only after its Copilot Chat part; its step would then install again what this removal took away.
+    await allAiChatSetupRunsSettled
+    void showNotice(
+      'information',
+      claudeRemovalMessage(await removeClaudeCodeSetup(claudeSetupInput())),
+    )
+  }
+  /** Coalesces overlapping Cursor setup commands so removal can await the whole deployment and saved state; a VS Code window adds each run to {@link allAiChatSetupRunsSettled} for the Claude Code removal and returns the run itself to the caller. @example await setupAiChat() */
   const setupAiChat = (): Promise<void> => {
     if (isDevinHost) return setupDevinChat()
-    if (!isCursorHost) return performSetupAiChat()
+    if (!isCursorHost) {
+      const run = performSetupAiChat().then(() => setUpClaudeIfInstalled())
+      allAiChatSetupRunsSettled = Promise.allSettled([
+        allAiChatSetupRunsSettled,
+        run,
+      ]).then(() => undefined)
+      return run
+    }
     assertCursorSetupAvailable()
     if (cursorSetup) return cursorSetup
     const attempt = performSetupAiChat()
@@ -4647,6 +4737,7 @@ export function activate(
     registerCommand('codebook.stopAgentServer', stopOnRequest),
     registerCommand('codebook.copyAgentConnection', connect),
     registerCommand('codebook.setupAiChat', setupAiChat),
+    registerCommand('codebook.removeManagedClaudeSetup', removeClaudeSetup),
     registerCommand('codebook.removeManagedCursorSkill', async () => {
       if (!isCursorHost)
         throw new Error('This command is available in Cursor only.')
@@ -5131,6 +5222,8 @@ export function activate(
   repository()
   // A take-back that a reload or a closed window stopped is finished by the next Devin Desktop window that loads, with or without a setup to reconnect.
   void finishOwedDevinTakeBackAtLoad()
+  // An update moves the install folder the Claude Code launcher's pointer names; a window that never ran the Claude Code setup changes nothing.
+  void refreshClaudeSetupAtLoad()
   // Settles when the reconnect at activation ended (started the server or decided not to); tests wait on it.
   let reconnectSettled: Promise<void> = Promise.resolve()
   if (

@@ -46,3 +46,14 @@ test('after setup in Devin Desktop with the entry turned off the learner is told
     "Codebook skill and MCP server saved for Devin Local, but the codebook server is turned off in Devin's Customize. Turn it on there, reload this window, then type /devin:codebook in a Local session.",
   )
 })
+
+// Value: protects=a Claude Code learner is told to start a new Claude Code chat (an open chat keeps the server list it started with) and which slash name the skill has; fails_when=the VS Code Local-session wording replaces it, or the message promises tools in an already open chat
+test('after setup for the Claude Code extension the learner is told to start a new chat and type /codebook', () => {
+  // Arrange / Act
+  const message = aiChatReadyMessage('claude')
+  // Assert
+  assert.equal(
+    message,
+    'Codebook skill and MCP server saved for the Claude Code extension. Start a new Claude Code chat in this window, then type /codebook. A chat that was already open does not load the new server.',
+  )
+})

@@ -101,9 +101,9 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedNodeRequestContextPreload, true)
   assert.equal(receipt.bunInspectorBootstrapParses, true)
   assert.equal(receipt.bunTestBootstrapParses, true)
-  assert.equal(checked.extension.version, '0.2.155')
+  assert.equal(checked.extension.version, '0.2.156')
   assert.equal(checked.extension.apiVersion, '1.47')
-  assert.equal(checked.entries, 38)
+  assert.equal(checked.entries, 39)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -247,6 +247,45 @@ test('the packaged Devin bridge exits 1 with the recovery line when no Codebook 
     `Codebook is not running for ${workspace} in this Devin Desktop window. Open Codebook here, run Codebook: Set Up AI Chat, then reload the window.`,
   )
 })
+
+// Value: protects=the Claude Code MCP entry, which starts dist/claudeMcpBridge.js of the installed VSIX; fails_when=the VSIX lacks the bridge, or the bundled bridge exits without its fixed recovery line when no Codebook window matches the Claude Code session; no_claim=a connection to a live window (the bridge tests cover it), only the packaged file and its refusal
+test(
+  'the packaged Claude Code bridge exits 1 with the recovery line when no Codebook window matches',
+  // The bridge lists processes with a POSIX command to name its window, so on Windows it refuses with another sentence.
+  { skip: process.platform === 'win32' },
+  async () => {
+    // Arrange
+    const bridge = original.get('extension/dist/claudeMcpBridge.js')
+    assert.ok(bridge, 'The VSIX holds extension/dist/claudeMcpBridge.js.')
+    const unpacked = await mkdtemp(join(tmpdir(), 'codebook-claude-bridge-')),
+      agentDirectory = join(unpacked, 'agent'),
+      workspace = join(await realpath(unpacked), 'workspace'),
+      bridgePath = join(unpacked, 'claudeMcpBridge.js')
+    await mkdir(agentDirectory)
+    await mkdir(workspace)
+    await writeFile(bridgePath, bridge)
+    // Act
+    const result = await new Promise((resolve) =>
+      execFile(
+        process.execPath,
+        [bridgePath, agentDirectory],
+        {
+          cwd: workspace,
+          env: { PATH: process.env.PATH, CLAUDE_PROJECT_DIR: workspace },
+          timeout: 60_000,
+        },
+        (error, stdout, stderr) => resolve({ error, stdout, stderr }),
+      ),
+    )
+    await rm(unpacked, { recursive: true, force: true })
+    // Assert
+    assert.equal(result.error?.code, 1)
+    assert.equal(
+      result.stderr.trim(),
+      `Codebook is not running for ${workspace} in this VS Code window. Open this folder in VS Code with Codebook enabled, run Codebook: Set Up AI Chat, then start a new Claude Code session.`,
+    )
+  },
+)
 
 // Value: protects=every node or tsx server run of the installed VSIX, which imports dist/nodeRequestContext.js into the learner's Node before the server's entry (`node --import`): a preload bundle that throws at load fails the package build, naming the preload and its error, instead of shipping and breaking each such run where only native QA would see it; fails_when=the isolated load no longer imports the shipped preload in a Node process of its own, or accepts a preload whose process exits non-zero or writes to stderr; why_new=Cycle 0155 review round (the VSIX ships an esbuild bundle of the preload, not the compiler's output the tests import, and nothing loaded it); seam=loadBuiltExtension on the real VSIX's entries with the preload's bytes replaced; no_claim=a learner's server run, or the preload on a Node other than the build's
 test('a VSIX whose node request-context preload throws at load fails the isolated load, naming the preload and its error', async () => {

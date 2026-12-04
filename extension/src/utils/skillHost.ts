@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 /** The editors whose user skill folder Codebook deploys the bundled skill into ({@link runForSkillHost}). */
-export type SkillHost = 'cursor' | 'devin'
+export type SkillHost = 'cursor' | 'devin' | 'claude'
 
 /** What differs between the hosts for the skill deployment: where the skill lives, what is created above it, where its receipts live, and how the sentences name the host. */
 type SkillHostDefinition = {
@@ -36,6 +36,14 @@ const SKILL_HOSTS: Record<SkillHost, SkillHostDefinition> = {
     receiptFolderName: 'devin-skill',
     label: 'Devin Desktop',
     removalCommand: 'Codebook: Remove Devin Desktop Setup',
+  },
+  // The Claude Code extension reads Claude Code's personal skills, which every Claude Code session of the user shares (the CLI included): the first install that places the skill owns it.
+  claude: {
+    foldersAbove: [['.claude'], ['.claude', 'skills']],
+    skillFolder: ['.claude', 'skills', 'codebook'],
+    receiptFolderName: 'claude-skill',
+    label: 'Claude Code',
+    removalCommand: 'Codebook: Remove Managed Claude Code Setup',
   },
 }
 
