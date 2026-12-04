@@ -34,6 +34,7 @@ import {
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { ViewportAckTimeoutError } from '../runtimeSupport/utils/viewportAckTimeoutError'
+import { WaitTimeoutError } from '../runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { studyIdSchema } from '../studyModel'
 import {
@@ -235,12 +236,12 @@ export class ReplayOpening {
     this.retryLearnerOpenIfPendingMoveFails(id, revision)
     // A command that started no reload leaves the replay as it was: its source and summary are placed here, since no load's entry does it.
     if (this.host.playback!.state().revision === revision)
-      await this.revealSummaryOfStandingReplay(signal)
+      await this.revealSummaryOfStandingReplay(id, revision, signal)
   }
 
   /**
-   * Registers a learner's Open replay that found a background move (an agent's seek, a Play tick) still loading, so that the committed moment is presented again for the learner if that move fails.
-   * Called by {@link openRecording}. The controller answers an open while a request is loading with nothing queued, so the learner's open would otherwise end with the failure of a move that the closed source refuses (Cycle 0161 review, P2).
+   * Registers a learner's Open replay that found a move (an agent's seek, a Play tick, or the learner's own Learning Outline click that was sent with the source shown) still loading, so that the committed moment is presented again for the learner if that move fails.
+   * Called by {@link openRecording}. The controller answers an open while a request is loading with nothing queued, so the learner's open would otherwise end with the failure of a move that the closed source refuses (Cycle 0161 review, P2). A request that the learner sent with the source gone carries its own placement and needs no registration; one sent with the source shown does not, and the learner who closed the tab meanwhile and asked again would never see it placed (Cycle 0161 pass 3).
    * @param studyId - The study the learner opened.
    * @param revision - The control revision the open was sent at; the retry holds only while it is the controller's revision, so a later seek, play, pause or open of anyone is not overridden.
    * @example this.retryLearnerOpenIfPendingMoveFails(id, revision)
@@ -250,11 +251,14 @@ export class ReplayOpening {
     revision: number,
   ): void {
     const state = this.host.playback!.state()
+    // A request the learner queued carries its own placement only when it found the source gone: one sent with the source shown cannot place it again, so its refusal after the learner closed the tab needs this retry (Cycle 0161 pass 3, a Learning Outline click).
+    const carriesLearnersPlacement =
+      this.learnerPresentationRevision === state.presentationRevision &&
+      this.learnerFoundSourceHidden
     if (
       state.revision !== revision ||
       state.readiness !== 'loading' ||
-      // A request the learner queued carries its own placement.
-      this.learnerPresentationRevision === state.presentationRevision ||
+      carriesLearnersPlacement ||
       this.sourceReturnOfEntry('study', false) === undefined
     )
       return
@@ -299,29 +303,59 @@ export class ReplayOpening {
   }
 
   /**
-   * Reveals the Learning summary for a learner's Open replay that left the replay as it was (the recording is shown already, so no load's entry runs): the summary comes to the front and, once per profile, gets its own side bar tab, as the learner's first open of a replay does ({@link StudyWorkspace.showLearningSummary}).
+   * Reveals the Learning summary for a learner's Open replay that left the replay as it was (the recording is shown already, or an agent's load of it is still running, so no load's entry reveals it for the learner): the summary comes to the front and, once per profile, gets its own side bar tab, as the learner's first open of a replay does ({@link StudyWorkspace.showLearningSummary}).
    * Called by {@link openRecording}. Only the learner's summary path runs; an agent's open never comes here, and the move of the summary and its profile keys stay with {@link StudyWorkspace.showLearningSummary}.
+   * A load that has not composed the summary yet (an agent's open that the learner's open found running, which the controller answers with nothing queued) is waited for, bounded by {@link OPEN_REPLAY_RESULT_WAIT_MS}; the summary is revealed once that same replay is ready, so the learner's open is kept across the load and its success path (Cycle 0161 pass 3). A load that fails or outlasts the bound reveals nothing: {@link openLearningReplay} tells a failure.
    * A window that does not have the focus is waited for as a recording's own open waits ({@link StudyWorkspace.waitForRecordingWindow}): the reveal needs the focus, and an Open replay clicked as the focus returns still brings the summary forward.
+   * The request is the replay it found: its study and control revision are read before any wait, and a reveal whose study or revision changed meanwhile (an agent opened another study, or sought, played, paused or opened) ends without revealing, so one study's request never brings another study's summary forward.
+   * @param studyId - The study the learner's open named, which the controller shows.
+   * @param revision - The control revision the open found; a later control of anyone ends the request.
    * @param signal - Cancels an obsolete entry.
    * @throws The work-window refusal when the focus does not come within the bound; it is kept in {@link standingSummaryRefusal}, which {@link openLearningReplay} tells as a failed open's. The signal's reason and a closed workspace's error when the entry is overtaken.
-   * @example await this.revealSummaryOfStandingReplay(signal)
+   * @example await this.revealSummaryOfStandingReplay(id, revision, signal)
    */
   private async revealSummaryOfStandingReplay(
+    studyId: string,
+    revision: number,
     signal?: AbortSignal,
   ): Promise<void> {
+    const lifetime = this.host.lifetime
+    const playback = this.host.playback!
+    // The replay that the learner's open found: a newer control or another study changes what the summary would show.
+    const isAskedReplayShown = (): boolean => {
+      const state = playback.state()
+      return state.studyId === studyId && state.revision === revision
+    }
     const isSummaryOpen = (): boolean =>
       this.host.recordingActive &&
       this.host.summaryComposition &&
-      !this.host.closing
+      !this.host.closing &&
+      isAskedReplayShown()
+    // A load that has not composed the summary yet is an agent's: the controller took the learner's open as a duplicate, so the learner's reveal waits for the load and follows its success.
+    if (
+      !this.host.summaryComposition &&
+      isAskedReplayShown() &&
+      playback.state().readiness === 'loading'
+    ) {
+      await playback
+        .settle(signal, OPEN_REPLAY_RESULT_WAIT_MS)
+        .catch((error: unknown) => {
+          // A load still running at the bound has nothing to reveal yet; every other end (a cancelled entry) leaves as it always did.
+          if (!(error instanceof WaitTimeoutError)) throw error
+        })
+      this.host.assertLifetime(lifetime)
+      // Only the replay that was asked for, loaded, has a summary to bring forward; a failure is told by the open's own result.
+      if (playback.state().readiness !== 'ready') return
+    }
     if (!isSummaryOpen()) return
     try {
-      await this.host.waitForRecordingWindow(signal, this.host.lifetime)
+      await this.host.waitForRecordingWindow(signal, lifetime)
     } catch (error) {
       // Only the bounded wait's own refusal is a StudyError; an aborted entry and a closed workspace end the entry as they always did.
       if (error instanceof StudyError) this.standingSummaryRefusal = error
       throw error
     }
-    // The replay may have been left or closed while the window had no focus.
+    // The replay may have been left, closed or replaced (another study, another control) while the window had no focus.
     if (!isSummaryOpen()) return
     // An explicit open reveals the bottom controls as well; the keyboard stays where the learner holds it in them, as a load's entry keeps it.
     await this.host.showLearningSummary(
@@ -451,7 +485,7 @@ export class ReplayOpening {
    *
    * A study id that names a test replay (a sealed test history, or a test run of this window) takes the other branch: the Study pane opens when it is closed and {@link openNodeHistoryFromHost} opens the replay, with its own refusal during a browser replay and its own failure notification; the bounded wait above belongs to the browser path only.
    *
-   * A replay that is shown already takes no load: its Learning summary is revealed once the work window has the focus ({@link revealSummaryOfStandingReplay}), and the refusal of that wait is told as a failed load's is.
+   * A replay that is shown already, or that an agent's load is still reading, takes no load: its Learning summary is revealed once the replay is ready and the work window has the focus ({@link revealSummaryOfStandingReplay}), and the refusal of that wait is told as a failed load's is.
    *
    * @param studyId - The saved study whose recording the entry names, or a test replay's study id.
    * @returns Once the recording is presented and its study's selection written to the ledger, its load failed and the notification was shown, another recording took its place, or the bound passed (a ledger write still pending then goes on in the background); for a test replay, once it is shown, the learner declined to close a browser replay, or its failure was told.

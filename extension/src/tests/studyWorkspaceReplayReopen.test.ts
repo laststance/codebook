@@ -2524,6 +2524,362 @@ test(
   },
 )
 
+/**
+ * Saves a second recording in the harness's workspace, as a second run that the learner stops, so a test can have an agent open another study.
+ * @param harness - The recorded-reader harness whose service records the second run.
+ * @returns The second recording's study id, which differs from the harness's own.
+ * @example const otherStudyId = await recordSecondStudy(harness)
+ */
+async function recordSecondStudy(
+  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
+): Promise<string> {
+  harness.service.start({
+    instanceId: harness.service.instanceId,
+    profile: 'repository-browser',
+    configuration: harness.configuration,
+    key: randomUUID(),
+  })
+  const otherRecord = [...harness.service.records.values()].at(-1)!
+  await otherRecord.preparation
+  assert.ok(otherRecord.recording)
+  otherRecord.recording.frame({
+    bytes: harness.png,
+    elapsedMs: 20,
+    kind: 'stream',
+  })
+  harness.clock(1_100)
+  await harness.reader.action('click')
+  harness.clock(1_200)
+  await harness.reader.action('stop')
+  return otherRecord.recording.header.studyId
+}
+
+// Value: protects=the learner's Open replay while a Learning Outline click that found the source tab shown is still loading, before its presentation read the source, after the learner closed that tab: the click's presentation is refused for the closed tab, and the open, which the controller answered with nothing queued, presents the committed moment (20 ms) again with its source placed and no failure told; fails_when=the open registers no retry because the loading request is the learner's own, so the click is refused, the tab is never placed again and "Codebook could not open the learning replay" is shown for the learner's open; no_claim=the click's own routing (select is called, which the command codebook.selectLearningItem calls), the held presentation (the harness holds the retirement of the shown stop's native state; a real read is slower), the moment the click aimed at (100 ms; the retry presents the committed one) and VS Code's own tab close button (closeTabByHand stands in for it)
+test("the learner's Open replay while a Learning Outline click that found the source shown is loading places the source again after the learner closed its tab", async () => {
+  // Arrange: a saved replay is read at 20 ms with its source in front; the click's presentation is held before it reads its source, and the learner closes the source tab while it waits.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await readReplayAt(harness, 20)
+    const heldPresentation = harness.holdNextHistoricalDebugRetire()
+    const click = harness.reader.select('repository/interface/theme')
+    await heldPresentation.started
+    closeRecordedSourceTab(harness)
+    const learnerOpenSent = whenNextOpenCommandIsSent(harness)
+
+    // Act: the library's Open replay finds the click loading and queues nothing; then the click's presentation goes on and is refused for the closed tab.
+    const opening = harness.reader.openLearningReplay(harness.studyId)
+    await learnerOpenSent
+    heldPresentation.release()
+    await click
+    await opening
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      { ...replayAfterOpen(harness), notices: harness.errorMessages },
+      {
+        readiness: 'ready',
+        presentedMs: 20,
+        reason: undefined,
+        errors: [],
+        sourceVisible: true,
+        notices: [],
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the Learning summary of the study that a learner's Open replay asked for while the work window had no desktop focus: an agent opens another recording during the wait, and the learner's request ends without bringing the other study's summary to the front or moving it into its own tab; fails_when=the request checks only that a summary is shown after the focus returns, so it reveals the other study's summary with the permission the learner gave to the first one; no_claim=the real placement (the harness fakes vscode.moveViews, so green proves only that no command ran), the desktop focus itself (changeWindowFocus stands in for the editor's window state) and the agent's MCP transport (the service's playback handler is called directly)
+test("the learner's Open replay waiting for the work window's focus reveals nothing when an agent opens another recording meanwhile", async () => {
+  // Arrange: a second recording is saved; an agent opened the first with the chat in front, and another window has the desktop focus.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    const otherStudyId = await recordSecondStudy(harness)
+    await openReplayAnAgentOpenedWithChatInFront(harness)
+    const focusCommandsBefore = harness.viewFocusCommands.length
+    harness.changeWindowFocus(false)
+    const unfocusedReadsBefore = harness.unfocusedWindowReads()
+    const opening = harness.reader.openLearningReplay(harness.studyId)
+    await waitUntil(
+      () => harness.unfocusedWindowReads() > unfocusedReadsBefore,
+      'the open reads the work window focus',
+      2_000,
+    )
+
+    // Act: an agent opens the second recording while the open waits, and the work window gains the focus.
+    harness.service.playback({
+      instanceId: harness.service.instanceId,
+      studyId: otherStudyId,
+      expectedRevision: harness.controller.state().revision,
+      action: 'open',
+    })
+    harness.changeWindowFocus(true)
+    await opening
+    await harness.controller.settle()
+
+    // Assert: the second recording is shown, and no summary was moved or brought to the front for the first.
+    assert.deepEqual(
+      {
+        shownStudyIsSecond: harness.controller.state().studyId === otherStudyId,
+        readiness: harness.controller.state().readiness,
+        moves: harness.moveViewsCalls(),
+        focused: harness.viewFocusCommands.slice(focusCommandsBefore),
+      },
+      {
+        shownStudyIsSecond: true,
+        readiness: 'ready',
+        moves: [],
+        focused: [],
+      },
+    )
+  } finally {
+    harness.changeWindowFocus(true)
+    await harness.close()
+  }
+})
+
+// Value: protects=the Learning summary of the replay position that a learner's Open replay asked for while the work window had no desktop focus: an agent seeks the same recording during the wait, and the learner's request ends without bringing the summary to the front or moving it into its own tab; fails_when=the request checks only the study after the focus returns, so a control that arrived during the wait does not end it and the summary comes to the front under the agent's newer seek; no_claim=the real placement (the harness fakes vscode.moveViews, so green proves only that no command ran), the desktop focus itself (changeWindowFocus stands in for the editor's window state) and the agent's MCP transport (the service's playback handler is called directly)
+test("the learner's Open replay waiting for the work window's focus reveals nothing when an agent seeks the replay meanwhile", async () => {
+  // Arrange: an agent opened the saved replay with the chat in front, and another window has the desktop focus.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await openReplayAnAgentOpenedWithChatInFront(harness)
+    const focusCommandsBefore = harness.viewFocusCommands.length
+    harness.changeWindowFocus(false)
+    const unfocusedReadsBefore = harness.unfocusedWindowReads()
+    const opening = harness.reader.openLearningReplay(harness.studyId)
+    await waitUntil(
+      () => harness.unfocusedWindowReads() > unfocusedReadsBefore,
+      'the open reads the work window focus',
+      2_000,
+    )
+
+    // Act: an agent seeks the replay while the open waits, and the work window gains the focus.
+    sendAgentControl(harness, { action: 'seek', positionMs: 20 })
+    harness.changeWindowFocus(true)
+    await opening
+    await harness.controller.settle()
+
+    // Assert: the seek is shown, and no summary was moved or brought to the front for the open.
+    assert.deepEqual(
+      {
+        presentedMs: harness.controller.state().presentedMs,
+        moves: harness.moveViewsCalls(),
+        focused: harness.viewFocusCommands.slice(focusCommandsBefore),
+      },
+      { presentedMs: 20, moves: [], focused: [] },
+    )
+  } finally {
+    harness.changeWindowFocus(true)
+    await harness.close()
+  }
+})
+
+// Value: protects=the Learning summary for the learner whose Open replay finds an agent's load of the same recording still reading, with the Study workspace open already: the controller takes the open as a duplicate and queues nothing, yet once the agent's load is ready the summary gets its own tab (once per profile) and comes to the front with the bottom controls; fails_when=the open returns at once because no summary composition exists while the load reads, so the agent's load leaves the summary behind the chat and the learner's click shows nothing; no_claim=the real placement (the harness fakes vscode.moveViews, so green proves only the command and its argument), the held read (a real read is slower) and the agent's MCP transport (the service's playback handler is called directly)
+test("the learner's Open replay while an agent's load of the same recording is still reading brings the Learning summary forward once the load is ready", async () => {
+  // Arrange: the Study workspace is open with the chat in front; an agent opens the saved replay, and its read of the recording is held.
+  const harness = await recordedReaderHarness(true, true)
+  const read = RecordingStore.prototype.read
+  let releaseRead = (): void => {}
+  let readEntered = (): void => {}
+  const readHeld = new Promise<void>((resolve) => {
+    releaseRead = resolve
+  })
+  const readStarted = new Promise<void>((resolve) => {
+    readEntered = resolve
+  })
+  RecordingStore.prototype.read = async function (
+    this: RecordingStore,
+    studyId,
+  ) {
+    readEntered()
+    await readHeld
+    return read.call(this, studyId)
+  }
+  try {
+    await harness.reader.open()
+    harness.focusChatInSecondarySideBar()
+    sendAgentControl(harness, { action: 'open' })
+    await readStarted
+    const focusCommandsBefore = harness.viewFocusCommands.length
+    const learnerOpenSent = whenNextOpenCommandIsSent(harness)
+
+    // Act: the library's Open replay finds the load reading and queues nothing; then the read ends and the load commits its moment.
+    const opening = harness.reader.openLearningReplay(harness.studyId)
+    await learnerOpenSent
+    releaseRead()
+    await opening
+    await harness.controller.settle()
+
+    // Assert: the replay is ready, the summary got its tab and both views were brought to the front.
+    assert.deepEqual(
+      {
+        readiness: harness.controller.state().readiness,
+        moves: harness.moveViewsCalls(),
+        focused: harness.viewFocusCommands.slice(focusCommandsBefore),
+      },
+      {
+        readiness: 'ready',
+        moves: [
+          {
+            viewIds: ['codebook.learningSummary'],
+            destinationId: 'workbench.view.extension.codebookLearningSide',
+          },
+        ],
+        focused: [
+          { command: 'codebook.observedMoments.focus', preserveFocus: false },
+          { command: 'codebook.learningSummary.focus', preserveFocus: false },
+        ],
+      },
+    )
+  } finally {
+    RecordingStore.prototype.read = read
+    releaseRead()
+    await harness.close()
+  }
+})
+
+// Value: protects=the Learning summary of a learner's Open replay that found an agent's load of the same recording reading, when that load fails and the open's own retry loads the recording again: the retry's own entry brings the summary forward once, and the first request, whose control revision the retry replaced, adds no second reveal; fails_when=the first request ignores the revision change after the wait and reveals the summary again, so the views are focused twice and the summary is moved twice; no_claim=the real placement (the harness fakes vscode.moveViews, so green proves only the commands and their arguments), the held read (a real read is slower), the read's failure (a thrown error stands in for an unreadable recording file) and the agent's MCP transport (the service's playback handler is called directly)
+test("the learner's Open replay behind an agent's load that fails reads the recording again and brings the Learning summary forward once", async () => {
+  // Arrange: the Study workspace is open with the chat in front; an agent opens the saved replay, and its first read is held and then fails.
+  const harness = await recordedReaderHarness(true, true)
+  const read = RecordingStore.prototype.read
+  let releaseFirstRead = (): void => {}
+  let firstReadEntered = (): void => {}
+  const firstReadHeld = new Promise<void>((resolve) => {
+    releaseFirstRead = resolve
+  })
+  const firstReadStarted = new Promise<void>((resolve) => {
+    firstReadEntered = resolve
+  })
+  let reads = 0
+  RecordingStore.prototype.read = async function (
+    this: RecordingStore,
+    studyId,
+  ) {
+    reads++
+    if (reads > 1) return read.call(this, studyId)
+    firstReadEntered()
+    await firstReadHeld
+    throw new Error('The recording could not be read.')
+  }
+  try {
+    await harness.reader.open()
+    harness.focusChatInSecondarySideBar()
+    sendAgentControl(harness, { action: 'open' })
+    await firstReadStarted
+    const focusCommandsBefore = harness.viewFocusCommands.length
+    const learnerOpenSent = whenNextOpenCommandIsSent(harness)
+
+    // Act: the library's Open replay finds the load reading and queues nothing; then the read fails and the open's retry loads the recording again.
+    const opening = harness.reader.openLearningReplay(harness.studyId)
+    await learnerOpenSent
+    releaseFirstRead()
+    await opening
+    await harness.controller.settle()
+
+    // Assert: the second read succeeded, and the summary got its tab and both views came to the front once.
+    assert.deepEqual(
+      {
+        readiness: harness.controller.state().readiness,
+        reads,
+        notices: harness.errorMessages,
+        moves: harness.moveViewsCalls(),
+        focused: harness.viewFocusCommands
+          .slice(focusCommandsBefore)
+          .filter((focus) => !focus.preserveFocus),
+      },
+      {
+        readiness: 'ready',
+        reads: 2,
+        notices: [],
+        moves: [
+          {
+            viewIds: ['codebook.learningSummary'],
+            destinationId: 'workbench.view.extension.codebookLearningSide',
+          },
+        ],
+        focused: [
+          { command: 'codebook.observedMoments.focus', preserveFocus: false },
+          { command: 'codebook.learningSummary.focus', preserveFocus: false },
+        ],
+      },
+    )
+  } finally {
+    RecordingStore.prototype.read = read
+    releaseFirstRead()
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's Recording entry (the Study pane's Recording tab, which calls openRecording) behind an agent's load of the same recording that outlasts the bounded wait: the entry ends without an error and without a notice, and brings no summary forward for a replay that is not ready; fails_when=the bounded wait's timeout is not told from a cancelled entry, so the entry rejects with "Timed out waiting for the replay frame" for a load that is still running; no_claim=the real half minute (the faked clock passes it), the held read (a real read is slower), the Recording tab's own routing (openRecording is called, which the tab's message calls) and the agent's MCP transport (the service's playback handler is called directly)
+test(
+  "the learner's Recording entry behind an agent's load that outlasts the bounded wait ends without an error, a notice or a summary",
+  { timeout: 60_000 },
+  async (context) => {
+    // Arrange: the Study workspace is open with the chat in front; an agent opens the saved replay, and its read of the recording never ends.
+    const harness = await recordedReaderHarness(true, true)
+    const read = RecordingStore.prototype.read
+    let releaseRead = (): void => {}
+    let readEntered = (): void => {}
+    const readHeld = new Promise<void>((resolve) => {
+      releaseRead = resolve
+    })
+    const readStarted = new Promise<void>((resolve) => {
+      readEntered = resolve
+    })
+    RecordingStore.prototype.read = async function (
+      this: RecordingStore,
+      studyId,
+    ) {
+      readEntered()
+      await readHeld
+      return read.call(this, studyId)
+    }
+    try {
+      await harness.reader.open()
+      harness.focusChatInSecondarySideBar()
+      sendAgentControl(harness, { action: 'open' })
+      await readStarted
+      const focusCommandsBefore = harness.viewFocusCommands.length
+      enableFakeClock(context)
+
+      // Act: the Recording entry finds the load reading; the bounded wait passes on the faked clock.
+      const opening = harness.reader.openRecording(harness.studyId).then(
+        () => 'completed',
+        (error: unknown) => String(error),
+      )
+      await advanceClockUntilSettled(context, opening, 100_000)
+      resetFakeClock(context)
+
+      // Assert: the entry ended quietly while the load still reads, and nothing was moved or brought to the front.
+      assert.deepEqual(
+        {
+          outcome: await opening,
+          readiness: harness.controller.state().readiness,
+          notices: harness.errorMessages,
+          moves: harness.moveViewsCalls(),
+          focused: harness.viewFocusCommands.slice(focusCommandsBefore),
+        },
+        {
+          outcome: 'completed',
+          readiness: 'loading',
+          notices: [],
+          moves: [],
+          focused: [],
+        },
+      )
+    } finally {
+      resetFakeClock(context)
+      RecordingStore.prototype.read = read
+      releaseRead()
+      await harness.close()
+    }
+  },
+)
+
 // Value: protects=an agent's open of a recording whose source tab the learner closed, when the Application pane is covered and uncovered before the load commits a moment: the restarted load is still the agent's, so it refuses to place the closed source with the sentence that names Codebook: Focus Captured Source; fails_when=the load that the uncover restarts has lost the agent's mark and loads as the learner's own, which places the source tab the learner closed and shows the replay ready beside it; no_claim=the Application pane's own cover and uncover (the controller's hide and reveal, which its visibility handler calls, stand in for them), the held read (a real read is slower), the agent's MCP transport (the service's playback handler is called directly) and VS Code's own tab close button (closeTabByHand stands in for it)
 test("an agent's open whose load restarts after the Application pane was covered and uncovered still refuses to place the source tab the learner closed", async () => {
   // Arrange: a saved replay is read at 100 ms, the learner closes only the source tab, and an agent's seek is refused; the first read of the agent's open is held.
