@@ -659,6 +659,9 @@ export async function workspaceHarness(
     SourceEditor & { group: (typeof groups)[number] }
   >()
   let lateEditorAfterLeftoverClose = false
+  // In the model of `reportTextEditorLateAfterClose`, a close of the focused tab reports the next tab's text editor during the next layout read; the report waiting for it.
+  let textEditorReportAtLayoutRead = false
+  let pendingLateTextEditorReport: (() => void) | undefined
   // The captured document the active text editor still reports for a moment after its leftover tab closed.
   let staleEditorAfterLeftoverClose: SourceEditor | undefined
   const deadPaneTabs = new Set<Tab>()
@@ -2930,6 +2933,7 @@ export async function workspaceHarness(
   function closeTabs(tabs: Tab[], preserveFocus = true): boolean {
     let accepted = true,
       closedActiveLeftover = false
+    const focusedBeforeClose = activeTabGroup.activeTab
     const emptiedByDeadPane: typeof groups = [],
       groupCountBefore = groups.length
     for (const group of groups) {
@@ -2992,7 +2996,23 @@ export async function workspaceHarness(
       tabs.some((tab) => !groups.some((group) => group.tabs.includes(tab)))
     )
       replaceGroupObjects([], undefined, true, false, true)
-    if (closedActiveLeftover) {
+    if (
+      closedActiveLeftover &&
+      textEditorReportAtLayoutRead &&
+      focusedBeforeClose !== undefined &&
+      tabs.includes(focusedBeforeClose)
+    ) {
+      // The tab model already names the next tab while the active text editor is unset; the editor reports it during the next layout read, or by itself later.
+      partialFocusEditor = { value: undefined }
+      const report = (): void => {
+        if (pendingLateTextEditorReport !== report) return
+        pendingLateTextEditorReport = undefined
+        partialFocusEditor = undefined
+        activeTextEditorChanged(focusedSourceEditor())
+      }
+      pendingLateTextEditorReport = report
+      runEditorChangeLater(report, 60)
+    } else if (closedActiveLeftover) {
       if (lateEditorAfterLeftoverClose || staleEditorAfterLeftoverClose) {
         // The tab model already names the next tab while the active text editor is still unset, or still shows the document of the tab that closed.
         partialFocusEditor = { value: staleEditorAfterLeftoverClose }
@@ -5131,6 +5151,12 @@ export async function workspaceHarness(
             if (deliverNextTabActivation) {
               await new Promise<void>((resolve) => setImmediate(resolve))
               deliverNextTabActivation()
+            }
+            // VS Code reports the text editor of the tab a close put in front while a layout read armed after that close is in flight.
+            const deliverLateTextEditorReport = pendingLateTextEditorReport
+            if (deliverLateTextEditorReport) {
+              await new Promise<void>((resolve) => setImmediate(resolve))
+              deliverLateTextEditorReport()
             }
             if (reactivatesPreviousGroupAtLayoutRead) {
               layoutReadsUntilReactivation -= 1
@@ -8406,6 +8432,10 @@ export async function workspaceHarness(
           clickIntoDraft(opened)
         },
       }
+    },
+    /** Makes the editor report the active text editor late after any close that took the front tab of the active group: its tab model names the tab that took its place at once, and the text editor of that tab is reported while the next layout read is in flight, or 60 ms later without one, as VS Code 1.149.0 does (Cycle 0161 take `fresh-recording-open`: package.json named in the tab model 12 ms before the active text editor, during a placement's layout read). @example harness.reportTextEditorLateAfterClose() */
+    reportTextEditorLateAfterClose(): void {
+      textEditorReportAtLayoutRead = true
     },
     /** Leaves a captured-source tab in a group as the host restores one after a restart: a text tab without a text editor. `textEditor` gives it a live editor instead, as a first open that failed leaves this host's own tab; `staleTextEditor` lets the editor report its document for a moment after the tab closed; `file` names another captured file of the earlier study than Captured-login-form.tsx, for a second such tab. @example const leftover = harness.restoreLeftoverCapturedSource(); harness.restoreLeftoverCapturedSource({ active: false, authority: 'f'.repeat(64) }) */
     restoreLeftoverCapturedSource(

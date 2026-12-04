@@ -4687,6 +4687,13 @@ export class StudyWorkspace {
         ? undefined
         : vscode.window.activeTextEditor?.document.uri.toString()
     const source = focusedSource()
+    // The text tab the tab model already names in front of the active group while the editor still reports no text editor for it, or the one of a tab that closed: VS Code 1.149.0 reports it some milliseconds after a close put it in front, also after the close answered (Cycle 0161 take `fresh-recording-open`). That report only catches up with the state seen here.
+    const frontTextUri = this.textTabUri(focusedTab),
+      unreportedFront =
+        frontTextUri !== undefined &&
+        vscode.window.activeTextEditor?.document.uri.toString() !== frontTextUri
+          ? { uri: frontTextUri, column: nativeGroup.viewColumn }
+          : undefined
     let appActive = appActivity(),
       contextActive = contextActivity()
     // What the panes report once the editor told them of the own pane whose group's change was taken for no change; none was yet.
@@ -4703,6 +4710,10 @@ export class StudyWorkspace {
     // The cold app may clear its covered text receipt after registration, while the same native Wiki survives this passive read.
     const isSameSource = (): boolean =>
       source === focusedSource() ||
+      (unreportedFront !== undefined &&
+        focusedSource() === unreportedFront.uri &&
+        vscode.window.activeTextEditor?.viewColumn ===
+          unreportedFront.column) ||
       (coveredBackgroundSource &&
         registeringApp === this.app &&
         focusedSource() === undefined)
