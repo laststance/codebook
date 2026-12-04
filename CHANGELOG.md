@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.2.156.0] - 2026-12-04 (development candidate)
+
+Cycle 0160 ([Issue #402](https://github.com/laststance/codebook/issues/402)), a feature cycle. **The Claude Code extension is a standard chat of VS Code: Codebook: Set Up AI Chat now also sets it up, and `/codebook` reaches this window's Codebook from its chat.** Native checks in the Claude Code extension, Copilot Chat, Cursor and Devin Local are recorded in the Issue and the PR.
+
+### Added
+
+- **In VS Code with the Claude Code extension installed (macOS and Linux), Codebook: Set Up AI Chat installs the bundled skill to `~/.claude/skills/codebook/SKILL.md`** with the publisher path filled in, under its own ownership receipt and Cursor's rules (a skill of your own under that name, a later edit or a link is kept and reported). Claude Code reads that folder for every session of yours, so the first installation or profile that sets up owns the skill; to hand it over, run Codebook: Remove Managed Claude Code Setup in the first, then the setup in the second.
+- **It adds one `codebook` server to Claude Code's user scope** with the program the Claude Code extension ships (else a `claude` command on PATH), run from your home folder, and records the entry it added. The entry runs the external Node of Codebook: Node Executable on a small launcher file in Codebook's private storage, which starts the local stdio bridge of the installation that loaded last, so an update of Codebook changes nothing in Claude Code's files. The bridge picks this window's Codebook by the project folder Claude Code exports and by the VS Code extension host that started the session, so the entry holds no credential and a session of another window never reaches this window's Codebook.
+- **A `codebook` server that is yours stays yours.** One that Codebook did not add, one you edited after setup, one that carries an environment variable, one you added by hand and one of another scope or kind are kept by the setup and by the removal, and the setup says so. When no Claude Code program is found, the skill and the launcher are still placed and the setup shows the exact `claude mcp add` command to run by hand.
+- **The setup warns when a folder you opened declares its own `codebook` server in `.mcp.json`**, because Claude Code uses that server in the project instead of Codebook's. Codebook only reads that file.
+- **Codebook: Remove Managed Claude Code Setup** (shown while the Claude Code extension is installed, after a confirmation) removes the skill, the entry and the launcher, each only when Codebook's record names it; when one refuses, the other is still removed and the message says which. Every Set Up AI Chat of the same window that still runs ends first.
+- **At every window load Codebook points the launcher at the installation that loaded and checks the skill, with no `claude` command**: an entry you removed stays removed, an edited or deleted skill is reported and not repaired, and a Node.js program that the recorded entry runs on and that is no longer there gives one warning to run the setup again.
+- The whole setup and the whole removal run under one lock across windows. A window that finds another one busy says so, changes nothing, and the command can be run again.
+- When Codebook is gone from the place the launcher leads to, a Claude Code session shows one sentence that says so and names the two ways out.
+- On Windows the Claude Code setup stops before it installs anything and says why. The bridge names its window from the process listing of macOS and Linux.
+- The README names where the Claude Code chat opens. From its side bar icon it adds no editor group; as an editor tab (its editor-open commands, or `claudeCode.preferredLocation` other than `sidebar`) it is a fourth editor group, and the Study refuses with **More than three editor groups are open**.
+
 ## [0.2.155.0] - 2026-12-04 (development candidate)
 
 Cycle 0159 ([Issue #400](https://github.com/laststance/codebook/issues/400)), a bug-fix cycle. **An agent's first `codebook_presentation` after a reload with a saved replay open no longer refuses now and then with `Native focus changed while presentation panes moved; the learner focus was preserved.` when you did nothing.**
