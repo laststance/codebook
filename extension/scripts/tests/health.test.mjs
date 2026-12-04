@@ -259,8 +259,8 @@ async function runDirectoriesIn(temporary) {
   )
 }
 
-// Value: protects=the measured gate's budget: `pnpm health`, the gate's health check and the CI health shards score against the baseline retaken on revision 839326c0 (Fallow 3.52.0, Cycle 0160) at cyclomatic 20, cognitive 15 and CRAP 30; fails_when=the reference names another revision or a baseline file whose bytes differ from the retake, or the limits are loosened, so a later baseline would absorb findings the retake did not have; seam=the real reference and the real measured baseline, hashed with CRLF read as LF; no_claim=that the retake itself was measured correctly (its suite and coverage hashes are recorded in the reference and the cycle Issue)
-test('the measured gate keeps the budget retaken on revision 839326c0 at the 20/15/30 limits', async () => {
+// Value: protects=the measured gate's budget: `pnpm health`, the gate's health check and the CI health shards score against the baseline retaken on revision 53ac22b7 (Fallow 3.53.0, Cycle 0161) at cyclomatic 20, cognitive 15 and CRAP 30; fails_when=the reference names another revision or a baseline file whose bytes differ from the retake, or the limits are loosened, so a later baseline would absorb findings the retake did not have; seam=the real reference and the real measured baseline, hashed with CRLF read as LF; no_claim=that the retake itself was measured correctly (its suite and coverage hashes are recorded in the reference and the cycle Issue)
+test('the measured gate keeps the budget retaken on revision 53ac22b7 at the 20/15/30 limits', async () => {
   // Arrange
   const reference = JSON.parse(
     await readFile(join(extension, 'fallow-health-reference.json'), 'utf8'),
@@ -281,7 +281,7 @@ test('the measured gate keeps the budget retaken on revision 839326c0 at the 20/
   // Assert: a baseline taken again from later source, or looser limits, fail here.
   assert.deepEqual(pinned, {
     mode: 'measured-istanbul',
-    sourceRevision: '839326c0c5cdd8d6410a06d596cd2701da033930',
+    sourceRevision: '53ac22b78c2bf79db8f8139f52bf2c5b9f8fb452',
     baseline: {
       file: 'fallow-health-measured-baseline.json',
       sha256:
