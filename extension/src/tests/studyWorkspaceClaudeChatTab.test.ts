@@ -89,7 +89,7 @@ test("the first presentation beside Claude Code's chat in the side bar is confir
   }
 })
 
-// Value: protects=a learner who moved the Claude Code chat into an editor tab: the fourth editor group makes the presentation refuse with the fixed sentence and the learner reads how to recover; fails_when=the presentation is confirmed over a fourth group, the sentence differs, or the refusal leaves the Study half arranged
+// Value: protects=a learner who moved the Claude Code chat into an editor tab: the fourth editor group makes the presentation refuse with the fixed sentence and the learner reads how to recover; fails_when=the presentation is confirmed over a fourth group, or the sentence differs; no_claim=the window after the refusal: the presentation's own open puts the Application, source and Study panes into the first three groups before the placement counts the groups, and this test asserts none of them
 test('the first presentation beside a Claude Code chat tab in a fourth editor group is refused with the four-groups sentence', async () => {
   // Arrange: VS Code with four editor groups; the Claude Code chat is the webview tab of the last one, as in the take.
   const harness = await workspaceHarness(false)
