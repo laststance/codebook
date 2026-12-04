@@ -463,8 +463,8 @@ test(
   },
 )
 
-// Value: protects=the learner reading only what Remove Managed Claude Code Setup really took away: nothing, one piece, or both, and for an MCP server that still stands the command that removes it, which Codebook never runs; fails_when=the sentence claims an MCP server removal when only the skill went or the server stands, reads as a success when nothing was set up, or omits the command for a server that stands
-test('the Claude Code removal sentence names only the pieces that were removed', () => {
+// Value: protects=the learner reading only what Remove Managed Claude Code Setup really did: nothing, the skill removed, Codebook's record of an MCP server the learner already removed cleared, and for an MCP server that still stands the command that removes it, which Codebook never runs; fails_when=the sentence claims Codebook removed an MCP server (it never does), names a server when only the skill went, reads as a success when nothing was set up, or omits the command for a server that stands
+test('the Claude Code removal sentence names only what the removal did', () => {
   // Arrange / Act
   const nothing = claudeRemovalMessage({
     entry: 'not-installed',
@@ -475,6 +475,10 @@ test('the Claude Code removal sentence names only the pieces that were removed',
     skill: 'removed',
   })
   const both = claudeRemovalMessage({ entry: 'removed', skill: 'removed' })
+  const entryGoneOnly = claudeRemovalMessage({
+    entry: 'removed',
+    skill: 'not-installed',
+  })
   const entryStands = claudeRemovalMessage({
     entry: 'manual-removal-needed',
     skill: 'not-installed',
@@ -490,11 +494,15 @@ test('the Claude Code removal sentence names only the pieces that were removed',
   )
   assert.equal(
     skillOnly,
-    'Codebook removed its skill from the Claude Code extension. A Claude Code chat that is already open keeps the server until you start a new chat.',
+    'Codebook removed its skill from the Claude Code extension.',
   )
   assert.equal(
     both,
-    'Codebook removed its skill and its MCP server from the Claude Code extension. A Claude Code chat that is already open keeps the server until you start a new chat.',
+    "Codebook removed its skill from the Claude Code extension. Codebook's Claude Code MCP server named codebook is gone, so Codebook cleared its record of it. A Claude Code chat that is already open keeps the server until you start a new chat.",
+  )
+  assert.equal(
+    entryGoneOnly,
+    "Codebook's Claude Code MCP server named codebook is gone, so Codebook cleared its record of it. A Claude Code chat that is already open keeps the server until you start a new chat.",
   )
   assert.equal(
     entryStands,

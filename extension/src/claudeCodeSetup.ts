@@ -375,20 +375,27 @@ async function removeUnderLock(
 }
 
 /**
- * Words what the learner reads after **Codebook: Remove Managed Claude Code Setup** ended, naming only what was taken away.
+ * Words what the learner reads after **Codebook: Remove Managed Claude Code Setup** ended, naming only what the removal did. Codebook never removes its MCP server, so no sentence says it did: an entry found gone is the learner's removal, and Codebook only cleared its record of it.
  * @param removal - What {@link removeClaudeCodeSetup} did.
- * @returns One sentence: nothing set up, or the pieces removed (skill, MCP server, both), and while Codebook's MCP server still stands, the command that removes it and the removal to run again.
- * @example claudeRemovalMessage({ entry: 'not-installed', skill: 'not-installed' }) // => 'Codebook had set up nothing in the Claude Code extension.'
+ * @returns Nothing set up; or the skill removed, the record of an entry the learner already removed cleared, or both; and while Codebook's MCP server still stands, the command that removes it and the removal to run again.
+ * @example claudeRemovalMessage({ entry: 'removed', skill: 'not-installed' }) // => "Codebook's Claude Code MCP server named codebook is gone, so Codebook cleared its record of it. A Claude Code chat that is already open keeps the server until you start a new chat."
  */
 export function claudeRemovalMessage(removal: ClaudeCodeRemoval): string {
-  if (removal.entry === 'manual-removal-needed')
-    return `${removal.skill === 'removed' ? 'Codebook removed its skill from the Claude Code extension. ' : ''}${CLAUDE_MCP_ENTRY_REMOVE_BY_HAND_SENTENCE}`
-  const removed = [
-    removal.skill === 'removed' ? 'its skill' : undefined,
-    removal.entry === 'removed' ? 'its MCP server' : undefined,
-  ].filter((piece) => piece !== undefined)
-  // Neither piece was removed: say so, so the command never looks like it did nothing silently.
-  if (removed.length === 0)
+  const skillSentence =
+    removal.skill === 'removed'
+      ? 'Codebook removed its skill from the Claude Code extension.'
+      : undefined
+  const entrySentence =
+    removal.entry === 'manual-removal-needed'
+      ? CLAUDE_MCP_ENTRY_REMOVE_BY_HAND_SENTENCE
+      : removal.entry === 'removed'
+        ? "Codebook's Claude Code MCP server named codebook is gone, so Codebook cleared its record of it. A Claude Code chat that is already open keeps the server until you start a new chat."
+        : undefined
+  const sentences = [skillSentence, entrySentence].filter(
+    (sentence) => sentence !== undefined,
+  )
+  // Nothing was done: say so, so the command never looks like it did nothing silently.
+  if (sentences.length === 0)
     return 'Codebook had set up nothing in the Claude Code extension.'
-  return `Codebook removed ${removed.join(' and ')} from the Claude Code extension. A Claude Code chat that is already open keeps the server until you start a new chat.`
+  return sentences.join(' ')
 }
