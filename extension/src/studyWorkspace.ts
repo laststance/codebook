@@ -1484,8 +1484,26 @@ export class StudyWorkspace {
     })
   }
 
-  /** Set from the start of a recording load until its first ready position, which retires a replay control's reported failure. */
-  private replayLoadAwaitingReady = false
+  /**
+   * The controller's control revision at the start of the recording load that has not reached its first ready position, from the load's start until that position, which retires a replay control's reported failure; `undefined` while no load awaits one.
+   * It binds the load to the controller request it serves: only that request may place the recorded source for the learner's own load ({@link learnerLoadPlacesRecordedSource}). A failed load keeps it, but no request after the failure has the same revision (a seek, a newer open, a pause and a hide take another one), so the failure and a cancellation end the learner's permission without a flag of their own.
+   */
+  private replayLoadRevision?: number
+
+  /**
+   * Whether a recording load awaits its first ready position; {@link ReplayOpening.loadPlayback} sets it through the host when a load starts, and the playback controller's `changed` callback clears it at that position.
+   * Setting it binds the load to the controller's current request ({@link replayLoadRevision}).
+   */
+  private get replayLoadAwaitingReady(): boolean {
+    return this.replayLoadRevision !== undefined
+  }
+
+  private set replayLoadAwaitingReady(awaiting: boolean) {
+    this.replayLoadRevision = awaiting
+      ? (this.playback?.state().revision ?? 0)
+      : undefined
+  }
+
   /** The ledger write {@link saveShownRecordingSelection} started for the recording shown last; the playback controller's position save waits for it, so an unbounded {@link PlaybackController.settle} (tests, {@link PlaybackController.dispose}) ends after it, and {@link openLearningReplay} awaits it after its bounded one. It never rejects. */
   private shownRecordingSelectionSaved: Promise<void> = Promise.resolve()
   /** The playback presentation revision of the read that {@link open}'s reveal restarted, for {@link loadPlayback}: that read leaves the arrangement to the entry. */
@@ -6611,7 +6629,12 @@ export class StudyWorkspace {
           sourcePlacement?.sourceTargetColumn !== undefined,
         signal,
         sourcePlacement
-          ? { kind: 'reentry', receipt: sourcePlacement }
+          ? {
+              kind: 'reentry',
+              receipt: sourcePlacement,
+              // The receipt names the column of a source that is shown; the Wiki's and an agent's entry never place a tab the learner closed (Cycle 0161 review).
+              keepsClosedSourceClosed: origin === 'repository' || forAgent,
+            }
           : undefined,
         // A learner's own entry places the recorded source again when its tab is gone, so the render does not refuse the entry as a background move (Cycle 0161 R11, decision O4).
         this.replayOpening.sourceReturnOfEntry(origin, forAgent),
@@ -12793,7 +12816,7 @@ export class StudyWorkspace {
    * @param preserveFocus - Whether the keyboard focus stays where it is; `false` moves it into the source.
    * @param forceSource - Renders also when the selection did not change.
    * @param signal - The caller's cancellation; an aborted render ends its loading state without an error line.
-   * @param placement - The layout receipt an explicit reentry may restore the source into ({@link open}); without it the source stays in the group that shows it. No arrangement passes a column of its own (row 630): the Arrange control is a Restore, which shows no source.
+   * @param placement - The layout receipt an explicit reentry may restore the source into ({@link open}); without it the source stays in the group that shows it. No arrangement passes a column of its own (row 630): the Arrange control is a Restore, which shows no source. `keepsClosedSourceClosed` is set for the Wiki's evidence open and an agent's entry: the receipt then only names the destination column, and the render still refuses to place a source whose tab the learner closed ({@link historicalInputGuard}).
    * @param recordedSourceReturn - `committed` when the controller is re-presenting its committed moment after a recorded-surface return: it permits source visibility recovery, never a new seek over a learner-hidden input. `learner` when a learner's own reader open asks for the moment ({@link RecordedSourceReturn}): it places the source again also when the learner closed only its tab or every tab. Omitted for a background move, which refuses to recreate a source the learner hid.
    * @returns Once the source is shown, the render was superseded, or its failure was reported as the reader's `reader` line with the loading state ended.
    * @throws The signal's reason when it aborted before the render was queued, or the lifetime error when the reader closed meanwhile.
@@ -12806,6 +12829,7 @@ export class StudyWorkspace {
     placement?: {
       kind: 'reentry'
       receipt: NonNullable<StudyWorkspace['layoutReceipt']>
+      keepsClosedSourceClosed?: boolean
     },
     recordedSourceReturn?: RecordedSourceReturn,
   ): Promise<void> {
@@ -12923,7 +12947,7 @@ export class StudyWorkspace {
         // Historical background updates protect the current native input before provider bytes can change.
         const inputGuard = this.historicalInputGuard(
           preserveFocus,
-          Boolean(placement),
+          placement,
           currentView,
           study?.id,
         )
@@ -13498,33 +13522,48 @@ export class StudyWorkspace {
   /**
    * Tells which checks of the displayed historical native input {@link renderSelection} runs for this render.
    * @param preserveFocus - Whether the render keeps the keyboard where it is; only such a (background or learner) update is guarded.
-   * @param hasPlacement - Whether an explicit reentry placement drives the render, which never is guarded.
+   * @param placement - The explicit reentry placement that drives the render, if any ({@link renderSelection}). A learner's placement is never guarded; the Wiki's and an agent's keeps the closed-tab check, because its layout receipt names the destination column and never gives permission to reopen a tab the learner closed.
    * @param currentView - The reader's displayed source view.
    * @param studyId - The study the render shows.
    * @returns
-   * - `off` when the render is no update of the shown recording's own input, and for a load that the learner asked for, which may place the source and replace a pinned copy
-   * - `hidden-only` for a load that an agent or the Wiki asked for ({@link ReplayOpening.loadKeepsClosedSourceClosed}): it still refuses to place a source the learner closed, and leaves a pinned copy as it always did
+   * - `off` when the render is no update of the shown recording's own input, for a learner's placement, and for a load that the learner asked for ({@link learnerLoadPlacesRecordedSource}), which may place the source and replace a pinned copy
+   * - `hidden-only` for a placement that the Wiki or an agent asked for, and for a load that an agent or the Wiki asked for ({@link ReplayOpening.loadKeepsClosedSourceClosed}) or that the learner's own load no longer serves: it still refuses to place a source the learner closed, and leaves a pinned copy as it always did
    * - `full` for every other render of the shown recording, which refuses a pinned copy too
-   * @example this.historicalInputGuard(true, false, this.sourceView, study.id) // => 'hidden-only' during an agent's open after a refused seek
+   * @example this.historicalInputGuard(true, undefined, this.sourceView, study.id) // => 'hidden-only' during an agent's open after a refused seek
    */
   private historicalInputGuard(
     preserveFocus: boolean,
-    hasPlacement: boolean,
+    placement: Parameters<StudyWorkspace['renderSelection']>[3],
     currentView: StudyWorkspace['sourceView'],
     studyId: string | undefined,
   ): 'off' | 'hidden-only' | 'full' {
     const guardsShownInput =
       this.recordingActive &&
       preserveFocus &&
-      !hasPlacement &&
+      (!placement || placement.keepsClosedSourceClosed === true) &&
       currentView !== undefined &&
       currentView.studyId === studyId &&
       this.sourceUri?.toString() === currentView.uri.toString()
     if (!guardsShownInput) return 'off'
+    // A layout receipt only says where the source goes; the Wiki's or an agent's request never places a tab that the learner closed.
+    if (placement) return 'hidden-only'
     if (!this.replayLoadAwaitingReady) return 'full'
-    return this.replayOpening.loadKeepsClosedSourceClosed()
-      ? 'hidden-only'
-      : 'off'
+    return this.learnerLoadPlacesRecordedSource() ? 'off' : 'hidden-only'
+  }
+
+  /**
+   * Tells whether the render that runs now belongs to the learner's own recording load, which may place the recorded source again until the load's first ready position.
+   * The permission is bound to the controller request the learner's load serves ({@link replayLoadRevision}): it ends when a seek, a newer open, a pause or a hide took another control revision, which every request after a failed or cancelled load does. A seek that follows a failed load is no part of the learner's load, so the closed source stays closed.
+   * Asked by {@link historicalInputGuard} while a load awaits its first ready position.
+   * @returns `true` while the load that awaits its first ready position is the learner's own and no later control took over; `false` for an agent's or the Wiki's load and for every request after the learner's load failed or was superseded.
+   * @example this.learnerLoadPlacesRecordedSource() // => false for an agent's seek that follows the learner's Reload that failed at its first frame
+   */
+  private learnerLoadPlacesRecordedSource(): boolean {
+    return (
+      !this.replayOpening.loadKeepsClosedSourceClosed() &&
+      this.replayLoadRevision !== undefined &&
+      this.playback?.state().revision === this.replayLoadRevision
+    )
   }
 
   /**

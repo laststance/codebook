@@ -6,7 +6,11 @@ import { RecordingStore } from '../recordingStore'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
-import { recordedReaderHarness, readerSeams } from './studyWorkspaceHarness'
+import {
+  articleRecordingLayoutHarness,
+  recordedReaderHarness,
+  readerSeams,
+} from './studyWorkspaceHarness'
 import {
   advanceClock,
   advanceClockUntil,
@@ -2326,6 +2330,117 @@ test('opening the Study workspace after only the source tab was closed places th
       errors: [],
       sourceVisible: true,
     })
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the line between a learner's Reload and a later agent seek: the learner's Reload failed at its first frame (the controller kept the recording's data), the learner then closes the source tab, and the agent's seek to a readable frame (20 ms) is still refused with the sentence that names Codebook: Focus Captured Source, so the tab stays closed; fails_when=the failed Reload's permission to place the source (replayLoadAwaitingReady is still set, and the load was the learner's) outlives that load, so the agent's seek recreates the tab the learner closed and the replay is ready beside it; no_claim=the agent's MCP transport (the service's playback handler, which the tool calls, is called directly), the Reload button's pane (action('reload-recording') stands in for it), VS Code's own tab close button (closeTabByHand stands in for it) and the real unreadable frame (a throwing RecordingStore.readFrame stands in for it)
+test("an agent's seek after the learner's Reload failed at its first frame still refuses to place the source tab the learner closed", async () => {
+  // Arrange: a saved replay is read at 100 ms, then the learner's Reload fails because the frame cannot be read; the recording's data stays in the controller.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await readReplayAt(harness, 100)
+    const recordings = harness.reader['recordings']!
+    const read = recordings.read.bind(recordings),
+      readFrame = recordings.readFrame.bind(recordings)
+    // The recording's index reads cleanly; only the frame that the controller reads for the first moment is gone.
+    let framesUnreadable = false
+    recordings.read = async (studyId) => {
+      const index = await read(studyId)
+      framesUnreadable = true
+      return index
+    }
+    recordings.readFrame = async (studyId, hash, expectedVersion) => {
+      if (framesUnreadable) throw new Error('The recorded frame is unreadable.')
+      return readFrame(studyId, hash, expectedVersion)
+    }
+    await harness.reader.action('reload-recording')
+    await harness.controller.settle()
+    assert.equal(harness.controller.state().readiness, 'failed')
+    assert.equal(harness.reader['replayLoadAwaitingReady'], true)
+    // The frame is readable again, and the learner closes only the source tab.
+    framesUnreadable = false
+    closeRecordedSourceTab(harness)
+    const showsBefore = harness.textDocumentShows().length
+
+    // Act: the agent seeks to a moment whose frame can be read.
+    sendAgentControl(harness, { action: 'seek', positionMs: 20 })
+    await harness.controller.settle()
+
+    // Assert: the refusal precedes any native reveal, and the source stays closed.
+    assert.deepEqual(
+      {
+        ...replayAfterOpen(harness),
+        shows: harness.textDocumentShows().slice(showsBefore).length,
+      },
+      {
+        readiness: 'failed',
+        presentedMs: undefined,
+        reason:
+          'Error: Recorded source has not reached the matching native reader.',
+        errors: [
+          'Error: The recorded source input is no longer visible. Run Codebook: Focus Captured Source (Focus source in the Study pane) to reopen it.',
+        ],
+        sourceVisible: false,
+        shows: 0,
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the line between the Wiki's evidence visit and the learner's closing of the source tab while the visit loads: the visit re-enters the Study with its retained layout receipt, the learner closes the recorded source's tab while the source's document is still loading, and the visit does not recreate that tab (no new native show of the source); fails_when=a layout receipt switches the closed-tab check off for the whole render, so the visit's showTextDocument places the source tab the learner just closed; no_claim=the Wiki's own article (the harness's fixture Wiki tab stands in for it), the native layout of a real Return to Wiki (the harness's two-row layout and its Return stand in for it) and VS Code's own tab close button (closeTabByHand stands in for it)
+test('a Wiki recording visit re-entering with its layout receipt does not recreate the source tab the learner closes while the source loads', async () => {
+  // Arrange: a first Wiki recording visit and its Return to Wiki leave the replay and its layout receipt behind, with the Wiki holding the keyboard.
+  const harness = await articleRecordingLayoutHarness(true)
+  try {
+    await harness.openRepositoryWiki()
+    await harness.reader.openRepositoryEvidence(
+      harness.binding,
+      true,
+      undefined,
+      harness.origin,
+    )
+    await harness.controller.settle()
+    await harness.reader.action('return-wiki')
+    await harness.controller.settle()
+    const sourceUri = harness.reader.inspect().sourceUri
+    assert.ok(sourceUri)
+    const sourceDocument = harness.holdNextSource({ uri: sourceUri })
+    const showsBefore = harness.textDocumentShows().length
+
+    // Act: the learner presses View recording in the Wiki again and closes the source's tab while its document is loading.
+    const visit = harness.reader
+      .openRepositoryEvidence(harness.binding, true, undefined, harness.origin)
+      .then(
+        () => 'opened',
+        (error: unknown) => String(error),
+      )
+    await sourceDocument.started
+    closeRecordedSourceTab(harness)
+    sourceDocument.release()
+    const outcome = await visit
+    await harness.controller.settle()
+
+    // Assert: the visit fails, the reader names the existing refusal, and no native show placed the source again.
+    assert.deepEqual(
+      {
+        outcome,
+        errors: [...harness.reader.inspect().view!.errors],
+        sourceVisible: isRecordedSourceVisible(harness),
+        shows: harness.textDocumentShows().slice(showsBefore).length,
+      },
+      {
+        outcome: 'Error: Exact recorded observation could not be presented.',
+        errors: [
+          'Error: The recorded source input is no longer visible. Run Codebook: Focus Captured Source (Focus source in the Study pane) to reopen it.',
+        ],
+        sourceVisible: false,
+        shows: 0,
+      },
+    )
   } finally {
     await harness.close()
   }
