@@ -34,7 +34,14 @@ import {
 import * as claudeMcpLauncher from '../claudeMcpLauncher'
 import * as skillDeployment from '../cursorSkillDeployment'
 
-import { USER_SCOPE, writeFakeClaude } from './utils/fakeClaudeProgram'
+import {
+  mergeIntoFakeClaudeConfig,
+  pointClaudeConfigAt,
+  readFakeClaudeServers,
+  stdioServer,
+  writeFakeClaude,
+  writeFakeClaudeConfig,
+} from './utils/fakeClaudeProgram'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -87,8 +94,9 @@ async function fixture(context: {
       if (error.code === 'ENOENT') return whenMissing
       throw error
     })
-  const servers = async (): Promise<Record<string, { args: string[] }>> =>
-    JSON.parse(await readOrWhenMissing(fake.state, '{}'))
+  // Codebook reads the file the stand-in writes (CLAUDE_CONFIG_DIR), never the learner's own.
+  pointClaudeConfigAt(context, fake.configDirectory)
+  const servers = () => readFakeClaudeServers(fake.state)
   const calls = async (): Promise<Array<{ verb?: string }>> =>
     (await readOrWhenMissing(fake.log, ''))
       .split('\n')
@@ -218,6 +226,35 @@ test(
     assert.ok(
       await exists(join(spacedStorageRoot, 'claude-mcp', 'launcher.cjs')),
     )
+  },
+)
+
+// Value: protects=a learner's own codebook server never being started by Codebook (O13-1): the setup, the window-load refresh and the removal call the claude program for add and remove only, because claude mcp get and claude mcp list health-check, that is start, every server they show; fails_when=any call of the program is a get or a list, so the call log holds a verb other than add or remove (a setup that refuses the learner's server, and a refresh, call nothing); no_claim=a real Claude Code program (the stand-in starts no server, so the call log is what shows that a command ran) and the window that calls the refresh at activation (the window tests stand in for it); seam=the stand-in's call log, which every call of the program appends to
+test(
+  'Claude Code setup, refresh and removal call the claude program only to add and to remove, never to get or list',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const learnerOwn = await fixture(context)
+    await writeFakeClaudeConfig(learnerOwn.state, {
+      mcpServers: { codebook: stdioServer('/bin/own-server', ['--mine']) },
+    })
+    // Act
+    pointClaudeConfigAt(context, paths.directory)
+    await setUpClaudeCode(paths.input)
+    await refreshClaudeCode(paths.input)
+    await removeClaudeCodeSetup(paths.input)
+    // The second fixture's server is the learner's own: setup and removal both refuse it, and neither starts it.
+    pointClaudeConfigAt(context, learnerOwn.directory)
+    await setUpClaudeCode(learnerOwn.input).catch(() => undefined)
+    await removeClaudeCodeSetup(learnerOwn.input).catch(() => undefined)
+    // Assert
+    assert.deepEqual(
+      (await paths.calls()).map((call) => call.verb),
+      ['add', 'remove'],
+    )
+    assert.deepEqual(await learnerOwn.calls(), [])
   },
 )
 
@@ -351,7 +388,7 @@ test(
   },
 )
 
-// Value: protects=Remove Managed Claude Code Setup returning the learner's Claude Code to how it was: the skill folder, the entry, its record, the launcher and its pointer are gone, and another skill and server stay; fails_when=a Codebook piece stays, or a neighbour is deleted
+// Value: protects=Remove Managed Claude Code Setup returning the learner's Claude Code to how it was: the skill folder, the entry, its record, the launcher and its pointer are gone, and another skill and server stay; fails_when=a Codebook piece stays, or a neighbour is deleted; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code removal takes away the skill, the entry, the record and the launcher and keeps the learner other files',
   POSIX_ONLY,
@@ -368,13 +405,12 @@ test(
     )
     await mkdir(join(otherSkill, '..'), { recursive: true })
     await writeFile(otherSkill, 'mine')
-    await writeFile(
-      paths.state,
-      JSON.stringify({
+    await mergeIntoFakeClaudeConfig(paths.state, {
+      mcpServers: {
         ...(await paths.servers()),
-        other: { scope: USER_SCOPE, command: 'x', args: [] },
-      }),
-    )
+        other: stdioServer('x', []),
+      },
+    })
     // Act
     const removed = await removeClaudeCodeSetup(paths.input)
     // Assert
@@ -542,15 +578,15 @@ test(
   },
 )
 
-// Value: protects=a setup that placed the skill and the launcher and then met a server of the learner's: after an update the skill and the pointer still follow this installation, and the learner's server is kept without a message; fails_when=the skill stays outdated, the pointer stays old, or the refresh complains about the kept server
+// Value: protects=a setup that placed the skill and the launcher and then met a server of the learner's: after an update the skill and the pointer still follow this installation, and the learner's server is kept without a message; fails_when=the skill stays outdated, the pointer stays old, or the refresh complains about the kept server; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code refresh updates the skill and the pointer when a server of the learner kept the entry out',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
-    const own = { scope: USER_SCOPE, command: '/bin/own', args: [] as string[] }
-    await writeFile(paths.state, JSON.stringify({ codebook: own }))
+    const own = stdioServer('/bin/own', [])
+    await writeFakeClaudeConfig(paths.state, { mcpServers: { codebook: own } })
     await setUpClaudeCode(paths.input).catch(() => undefined)
     const updatedExtension = await nextInstall(paths.directory)
     // Act
@@ -615,7 +651,7 @@ test(
   },
 )
 
-// Value: protects=the check of the entry's Node staying silent when there is nothing to report: a recorded Node that can be started, and an entry with no record (the learner's own server, which Codebook does not own) whose command is gone; fails_when=the refresh warns for a Node that runs, or checks the command of an entry Codebook never recorded; why_new=the test above covers the Node that is gone; seam=an executable file in a temporary folder; no_claim=a Node that exists but is no executable file (the check is the system's execute right)
+// Value: protects=the check of the entry's Node staying silent when there is nothing to report: a recorded Node that can be started, and an entry with no record (the learner's own server, which Codebook does not own) whose command is gone; fails_when=the refresh warns for a Node that runs, or checks the command of an entry Codebook never recorded; why_new=the test above covers the Node that is gone; seam=an executable file in a temporary folder; no_claim=a Node that exists but is no executable file (the check is the system's execute right), and a real Claude Code program (the stand-in program writes Claude Code's .claude.json shape, and the second fixture's file is the one Codebook reads when it sets that fixture up)
 test(
   'Claude Code refresh reports no Node failure while the recorded Node can be started or when no record names one',
   POSIX_ONLY,
@@ -626,12 +662,9 @@ test(
     await setUpClaudeCode({ ...paths.input, resolveNode: async () => node })
     // A second storage whose codebook server is the learner's own: setup refuses it and records nothing.
     const other = await fixture(context)
-    await writeFile(
-      other.state,
-      JSON.stringify({
-        codebook: { scope: USER_SCOPE, command: '/bin/own', args: [] },
-      }),
-    )
+    await writeFakeClaudeConfig(other.state, {
+      mcpServers: { codebook: stdioServer('/bin/own', []) },
+    })
     await setUpClaudeCode({
       ...other.input,
       resolveNode: async () => join(other.directory, 'no-such-node'),
@@ -904,10 +937,7 @@ test(
     // Arrange
     const paths = await fixture(context)
     await setUpClaudeCode(paths.input)
-    await writeFile(
-      paths.state,
-      JSON.stringify({ ...(await paths.servers()), __failRemove: true }),
-    )
+    await mergeIntoFakeClaudeConfig(paths.state, { __failRemove: true })
     // Act
     const message = await removeClaudeCodeSetup(paths.input).then(
       () => 'removed',
@@ -933,18 +963,18 @@ test(
   },
 )
 
-// Value: protects=an entry the learner added by hand with the manual command (it equals Codebook's, with no record): setup reports it ready without claiming it, and the removal refuses it with the foreign-removal sentence, keeping the entry and the launcher it runs; fails_when=setup writes a record for it, or the removal deletes the learner's entry or its launcher
+// Value: protects=an entry the learner added by hand with the manual command (it equals Codebook's, with no record): setup reports it ready without claiming it, and the removal refuses it with the foreign-removal sentence, keeping the entry and the launcher it runs; fails_when=setup writes a record for it, or the removal deletes the learner's entry or its launcher; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code setup does not claim an entry added by hand with the manual command, and the removal keeps it and its launcher',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
-    const manualEntry = {
-      scope: USER_SCOPE,
-      ...claudeEntrySpec(paths.storageRoot, NODE),
-    }
-    await writeFile(paths.state, JSON.stringify({ codebook: manualEntry }))
+    const manualSpec = claudeEntrySpec(paths.storageRoot, NODE)
+    const manualEntry = stdioServer(manualSpec.command, manualSpec.args)
+    await writeFakeClaudeConfig(paths.state, {
+      mcpServers: { codebook: manualEntry },
+    })
     // Act
     const setup = await setUpClaudeCode(paths.input)
     const removal = await removeClaudeCodeSetup(paths.input).then(

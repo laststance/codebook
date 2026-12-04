@@ -28,7 +28,15 @@ import {
 } from '../claudeMcpEntry'
 
 import { answeredAtOnce } from './utils/answeredAtOnce'
-import { USER_SCOPE, writeFakeClaude } from './utils/fakeClaudeProgram'
+import {
+  mergeIntoFakeClaudeConfig,
+  pointClaudeConfigAt,
+  readFakeClaudeConfig,
+  readFakeClaudeServers,
+  stdioServer,
+  writeFakeClaude,
+  writeFakeClaudeConfig,
+} from './utils/fakeClaudeProgram'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 const executeFile = promisify(execFile)
@@ -42,7 +50,7 @@ const NEXT_SPEC: ClaudeMcpEntrySpec = {
   args: ['/ext/codebook-0.2.157/dist/claudeMcpBridge.js', '/private/agent'],
 }
 
-/** Makes the fake program, a private storage folder and a home folder; all are removed when the test ends. */
+/** Makes the fake program, a private storage folder and a home folder, and points `CLAUDE_CONFIG_DIR` at the folder of the fake's `.claude.json`; the folders are removed and the variable is restored when the test ends. */
 async function fixture(context: {
   after: (callback: () => Promise<void>) => void
 }) {
@@ -53,9 +61,9 @@ async function fixture(context: {
   await mkdir(storageRoot)
   await mkdir(homeRoot)
   const fake = await writeFakeClaude(directory)
-  const servers = async (): Promise<
-    Record<string, { scope: string; command: string; args: string[] }>
-  > => JSON.parse(await readFile(fake.state, 'utf8').catch(() => '{}'))
+  // Codebook reads the file the stand-in writes, never the learner's own.
+  pointClaudeConfigAt(context, fake.configDirectory)
+  const servers = () => readFakeClaudeServers(fake.state)
   const calls = async (): Promise<
     Array<{ verb: string; cwd: string; isSetupCheck: boolean }>
   > =>
@@ -75,7 +83,7 @@ async function fixture(context: {
   }
 }
 
-// Value: protects=the Claude Code setup adding Codebook's MCP server to the user scope through the program's own command, run from the home folder so no project file is touched, and recording what it added; fails_when=no entry stands afterwards, the command runs in another folder, or the record is missing
+// Value: protects=the Claude Code setup adding Codebook's MCP server to the user scope through the program's own command, run from the home folder so no project file is touched, and recording what it added; fails_when=no entry stands afterwards, the command runs in another folder, or the record is missing; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code setup adds the Codebook MCP entry to the user scope from the home folder and records it',
   POSIX_ONLY,
@@ -92,9 +100,10 @@ test(
     // Assert
     assert.equal(change, 'added')
     assert.deepEqual((await paths.servers()).codebook, {
-      scope: USER_SCOPE,
-      command: SPEC.command,
-      args: SPEC.args,
+      type: 'stdio',
+      command: '/usr/bin/node',
+      args: ['/ext/codebook-0.2.156/dist/claudeMcpBridge.js', '/private/agent'],
+      env: {},
     })
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
@@ -105,7 +114,7 @@ test(
   },
 )
 
-// Value: protects=opening a window again changing nothing: an entry that already equals this installation's one is reported current and no add or remove runs; fails_when=setup re-adds or removes the entry at every window start
+// Value: protects=opening a window again changing nothing: an entry that already equals this installation's one is reported current and no add or remove runs; fails_when=setup re-adds or removes the entry at every window start; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code setup reports an entry that already matches as current and runs no change',
   POSIX_ONLY,
@@ -131,11 +140,11 @@ test(
       .slice(callsBefore)
       .map((call) => call.verb)
     assert.equal(change, 'current')
-    assert.deepEqual(newVerbs, ['get'])
+    assert.deepEqual(newVerbs, [])
   },
 )
 
-// Value: protects=a Codebook update reaching Claude Code: the entry Codebook added earlier for an older extension folder is replaced by the new one; fails_when=the old path stays (the session then runs a deleted bridge), or the record keeps the old entry
+// Value: protects=a Codebook update reaching Claude Code: the entry Codebook added earlier for an older extension folder is replaced by the new one; fails_when=the old path stays (the session then runs a deleted bridge), or the record keeps the old entry; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code setup replaces the entry it added earlier when the extension moved to a new folder',
   POSIX_ONLY,
@@ -165,19 +174,15 @@ test(
   },
 )
 
-// Value: protects=a server the learner already named codebook: setup keeps it, says so, and writes no record; fails_when=the server changes, setup succeeds, or a record claims it
+// Value: protects=a server the learner already named codebook: setup keeps it, says so, and writes no record; fails_when=the server changes, setup succeeds, or a record claims it; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code setup keeps a codebook server it did not add and refuses with the removal command',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
-    const own = {
-      scope: USER_SCOPE,
-      command: '/bin/own-server',
-      args: ['--mine'],
-    }
-    await writeFile(paths.state, JSON.stringify({ codebook: own }))
+    const own = stdioServer('/bin/own-server', ['--mine'])
+    await writeFakeClaudeConfig(paths.state, { mcpServers: { codebook: own } })
     // Act
     const message = await ensureClaudeMcpEntry(
       paths.program,
@@ -195,7 +200,7 @@ test(
   },
 )
 
-// Value: protects=a later manual edit of Codebook's own entry: when the entry no longer equals the record, setup keeps it and refuses; fails_when=setup overwrites an entry the learner changed
+// Value: protects=a later manual edit of Codebook's own entry: when the entry no longer equals the record, setup keeps it and refuses; fails_when=setup overwrites an entry the learner changed; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code setup keeps an entry the learner edited after Codebook added it',
   POSIX_ONLY,
@@ -208,12 +213,10 @@ test(
       paths.storageRoot,
       paths.homeRoot,
     )
-    const edited = {
-      scope: USER_SCOPE,
-      command: '/usr/bin/node',
-      args: ['/my/own/bridge.js'],
-    }
-    await writeFile(paths.state, JSON.stringify({ codebook: edited }))
+    const edited = stdioServer('/usr/bin/node', ['/my/own/bridge.js'])
+    await writeFakeClaudeConfig(paths.state, {
+      mcpServers: { codebook: edited },
+    })
     // Act
     const message = await ensureClaudeMcpEntry(
       paths.program,
@@ -230,20 +233,18 @@ test(
   },
 )
 
-// Value: protects=a codebook server of another scope (a project or local one) never being taken for Codebook's; fails_when=setup adds beside it or removes it
+// Value: protects=a codebook server of another scope (a project or local one) never being taken for Codebook's; fails_when=setup adds beside it or removes it; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code setup refuses a codebook server that lives outside the user scope',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
-    // Command and arguments equal the wanted entry: only the scope differs, so only the scope check can refuse it.
-    const local = {
-      scope: 'Local config (private to you in this project)',
-      command: SPEC.command,
-      args: [...SPEC.args],
-    }
-    await writeFile(paths.state, JSON.stringify({ codebook: local }))
+    // Command and arguments equal the wanted entry: only the scope differs, so only the scope check can refuse it. The local scope of the home folder is `projects.<home>.mcpServers` of Claude Code's file.
+    const local = stdioServer(SPEC.command, [...SPEC.args])
+    await writeFakeClaudeConfig(paths.state, {
+      projects: { [paths.homeRoot]: { mcpServers: { codebook: local } } },
+    })
     // Act
     const message = await ensureClaudeMcpEntry(
       paths.program,
@@ -256,18 +257,21 @@ test(
     )
     // Assert
     assert.equal(message, CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)
-    assert.deepEqual((await paths.servers()).codebook, local)
+    assert.deepEqual(await paths.servers(), {})
+    assert.deepEqual(await readFakeClaudeConfig(paths.state), {
+      projects: { [paths.homeRoot]: { mcpServers: { codebook: local } } },
+    })
   },
 )
 
-// Value: protects=a failed claude mcp add: the learner reads one fixed sentence with no output of the program, and no record claims an entry that does not exist; fails_when=the program's own text reaches the sentence, or a record stays
+// Value: protects=a failed claude mcp add: the learner reads one fixed sentence with no output of the program, and no record claims an entry that does not exist; fails_when=the program's own text reaches the sentence, or a record stays; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'a failed claude mcp add gives a fixed sentence without the program output and leaves no record',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
-    await writeFile(paths.state, JSON.stringify({ __failAdd: true }))
+    await writeFakeClaudeConfig(paths.state, { __failAdd: true })
     // Act
     const message = await ensureClaudeMcpEntry(
       paths.program,
@@ -288,7 +292,7 @@ test(
   },
 )
 
-// Value: protects=Remove Managed Claude Code Setup deleting only the entry Codebook added and keeping the learner's other servers; fails_when=another server is removed, the codebook entry or its record stays
+// Value: protects=Remove Managed Claude Code Setup deleting only the entry Codebook added and keeping the learner's other servers; fails_when=another server is removed, the codebook entry or its record stays; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code removal deletes only the recorded Codebook entry and keeps another server',
   POSIX_ONLY,
@@ -301,11 +305,10 @@ test(
       paths.storageRoot,
       paths.homeRoot,
     )
-    const other = { scope: USER_SCOPE, command: '/bin/other', args: ['--x'] }
-    await writeFile(
-      paths.state,
-      JSON.stringify({ ...(await paths.servers()), other }),
-    )
+    const other = stdioServer('/bin/other', ['--x'])
+    await mergeIntoFakeClaudeConfig(paths.state, {
+      mcpServers: { ...(await paths.servers()), other },
+    })
     // Act
     const removed = await removeClaudeMcpEntry(
       paths.program,
@@ -319,19 +322,15 @@ test(
   },
 )
 
-// Value: protects=removal never deleting a codebook server the learner made: without a matching record the entry stays and the refusal names the manual command; fails_when=the entry is removed
+// Value: protects=removal never deleting a codebook server the learner made: without a matching record the entry stays and the refusal names the manual command; fails_when=the entry is removed; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code removal keeps a codebook server that no record names',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
-    const own = {
-      scope: USER_SCOPE,
-      command: '/bin/own-server',
-      args: [] as string[],
-    }
-    await writeFile(paths.state, JSON.stringify({ codebook: own }))
+    const own = stdioServer('/bin/own-server', [])
+    await writeFakeClaudeConfig(paths.state, { mcpServers: { codebook: own } })
     // Act
     const message = await removeClaudeMcpEntry(
       paths.program,
@@ -347,7 +346,7 @@ test(
   },
 )
 
-// Value: protects=removal on a window that never set Claude Code up, and after the learner already removed the entry by hand: nothing to remove reads as not installed, and a record whose entry is gone is cleared; fails_when=either case throws, or a stale record stays
+// Value: protects=removal on a window that never set Claude Code up, and after the learner already removed the entry by hand: nothing to remove reads as not installed, and a record whose entry is gone is cleared; fails_when=either case throws, or a stale record stays; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code removal reports not installed with nothing set up and clears a record whose entry is gone',
   POSIX_ONLY,
@@ -366,7 +365,7 @@ test(
       paths.storageRoot,
       paths.homeRoot,
     )
-    await writeFile(paths.state, '{}')
+    await writeFakeClaudeConfig(paths.state, {})
     const staleRecord = await removeClaudeMcpEntry(
       paths.program,
       paths.storageRoot,
@@ -379,19 +378,16 @@ test(
   },
 )
 
-// Value: protects=an entry the learner added by hand (the manual command of a setup that found no program, for one): it equals Codebook's entry, so setup reports it current but writes no record, and the removal later refuses it as the learner's; fails_when=setup claims the entry with a record (the removal would then delete a server the learner added), or refuses its own equal entry
+// Value: protects=an entry the learner added by hand (the manual command of a setup that found no program, for one): it equals Codebook's entry, so setup reports it current but writes no record, and the removal later refuses it as the learner's; fails_when=setup claims the entry with a record (the removal would then delete a server the learner added), or refuses its own equal entry; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code setup reports an unrecorded entry that equals its own as current and writes no record',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
-    await writeFile(
-      paths.state,
-      JSON.stringify({
-        codebook: { scope: USER_SCOPE, command: SPEC.command, args: SPEC.args },
-      }),
-    )
+    await writeFakeClaudeConfig(paths.state, {
+      mcpServers: { codebook: stdioServer(SPEC.command, SPEC.args) },
+    })
     // Act
     const change = await ensureClaudeMcpEntry(
       paths.program,
@@ -415,7 +411,7 @@ test(
   },
 )
 
-// Value: protects=an entry the learner changed by hand to the very one Codebook now wants (the record still names the old Node): setup reports it current and deletes the record, which names an entry that is gone (the window-load check of the recorded Node would warn at every load, and running the setup again could not clear it), writes no other record, so the removal refuses the entry as the learner's and keeps it; fails_when=the record of another entry stays, or setup rewrites it to name the changed entry (the removal then deletes a server the learner changed)
+// Value: protects=an entry the learner changed by hand to the very one Codebook now wants (the record still names the old Node): setup reports it current and deletes the record, which names an entry that is gone (the window-load check of the recorded Node would warn at every load, and running the setup again could not clear it), writes no other record, so the removal refuses the entry as the learner's and keeps it; fails_when=the record of another entry stays, or setup rewrites it to name the changed entry (the removal then deletes a server the learner changed); no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code setup clears a record of another entry next to an entry that equals its own, and the removal keeps that entry',
   POSIX_ONLY,
@@ -455,7 +451,7 @@ test(
   },
 )
 
-// Value: protects=a record that equals the entry setup wants staying where it is when the entry is current, so the removal still finds the entry Codebook added; fails_when=the clearing of a record of another entry also clears the record that names the live entry
+// Value: protects=a record that equals the entry setup wants staying where it is when the entry is current, so the removal still finds the entry Codebook added; fails_when=the clearing of a record of another entry also clears the record that names the live entry; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code setup keeps the record of an entry that is current',
   POSIX_ONLY,
@@ -484,15 +480,15 @@ test(
   },
 )
 
-// Value: protects=a learner whose own codebook entry equals the one Codebook describes from a link planted at the record: the removal reads no record through a link, so it refuses the entry as the learner's and keeps it; fails_when=the record is read through a link, so the removal takes the learner's entry for Codebook's and deletes it
+// Value: protects=a learner whose own codebook entry equals the one Codebook describes from a link planted at the record: the removal reads no record through a link, so it refuses the entry as the learner's and keeps it; fails_when=the record is read through a link, so the removal takes the learner's entry for Codebook's and deletes it; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code removal keeps an entry when the record is a link to a file that describes it',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
-    const own = { scope: USER_SCOPE, command: SPEC.command, args: SPEC.args }
-    await writeFile(paths.state, JSON.stringify({ codebook: own }))
+    const own = stdioServer(SPEC.command, SPEC.args)
+    await writeFakeClaudeConfig(paths.state, { mcpServers: { codebook: own } })
     const describing = join(paths.directory, 'describes-the-entry.json')
     await writeFile(describing, JSON.stringify(SPEC))
     await mkdir(dirname(paths.receiptPath))
@@ -548,9 +544,9 @@ test(
   },
 )
 
-// Value: protects=the removal from a `claude mcp get` that failed after it printed an entry: the printed block is no answer, so the learner's entry is not taken for the recorded one and deleted; fails_when=a get that exited non-zero with any text but the no-such-server one is parsed as an entry, so the removal deletes the entry; seam=__getExitsNonZero of the fake program, whose get prints the block of an entry equal to the record and exits 1
+// Value: protects=the removal from a Claude Code configuration file that cannot be read: it is no answer, so the learner's entry is not taken for the recorded one and deleted, and the learner reads that Codebook could not tell; fails_when=a file that is no JSON reads as no entry (the removal then clears the record of a live entry and reports it removed) or as the recorded entry (the removal deletes it); no_claim=a file that is unreadable for another reason (the unit cases of the read name them); seam=the .claude.json the stand-in wrote, replaced by text that is no JSON after the setup
 test(
-  'Claude Code removal gives the fixed get sentence and keeps the entry and its record when get fails after it printed an entry',
+  'Claude Code removal says it could not tell and keeps the entry and its record when the configuration file is no JSON',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -561,10 +557,8 @@ test(
       paths.storageRoot,
       paths.homeRoot,
     )
-    await writeFile(
-      paths.state,
-      JSON.stringify({ ...(await paths.servers()), __getExitsNonZero: true }),
-    )
+    const callsBefore = (await paths.calls()).length
+    await writeFile(paths.state, '{ "mcpServers": ')
     // Act
     const removal = await removeClaudeMcpEntry(
       paths.program,
@@ -577,9 +571,10 @@ test(
     // Assert
     assert.equal(
       removal,
-      'Codebook could not run claude mcp get for Claude Code. Run that command yourself to see why, then run Codebook: Set Up AI Chat again.',
+      "Codebook could not tell whether Claude Code has a server named codebook: it could not read Claude Code's configuration file (.claude.json in your home folder, or in the folder CLAUDE_CONFIG_DIR names). Run Codebook: Set Up AI Chat again to settle it.",
     )
-    assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
+    assert.equal(await readFile(paths.state, 'utf8'), '{ "mcpServers": ')
+    assert.equal((await paths.calls()).length, callsBefore)
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
       SPEC,
@@ -587,20 +582,19 @@ test(
   },
 )
 
-// Value: protects=an entry that carries an environment variable of the learner's: it is never Codebook's, although its command and arguments equal Codebook's, so setup and removal both keep it and the variable stays; fails_when=setup reports the entry current, replaces it, or removal deletes it (the variable is lost)
+// Value: protects=an entry that carries an environment variable of the learner's: it is never Codebook's, although its command and arguments equal Codebook's, so setup and removal both keep it and the variable stays; fails_when=setup reports the entry current, replaces it, or removal deletes it (the variable is lost); no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code setup and removal keep an entry with Codebook command and arguments that carries an environment variable',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
-    const withVariable = {
-      scope: USER_SCOPE,
-      command: SPEC.command,
-      args: SPEC.args,
-      env: { MY_SETTING: 'mine' },
-    }
-    await writeFile(paths.state, JSON.stringify({ codebook: withVariable }))
+    const withVariable = stdioServer(SPEC.command, SPEC.args, {
+      MY_SETTING: 'mine',
+    })
+    await writeFakeClaudeConfig(paths.state, {
+      mcpServers: { codebook: withVariable },
+    })
     // Even a record that names exactly this command and these arguments does not make the entry with a variable Codebook's.
     await mkdir(join(paths.storageRoot, 'claude-mcp'))
     await writeFile(paths.receiptPath, JSON.stringify(SPEC))
@@ -626,14 +620,11 @@ test(
     assert.equal(setup, CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)
     assert.equal(removal, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
     assert.deepEqual((await paths.servers()).codebook, withVariable)
-    assert.deepEqual(
-      (await paths.calls()).map((call) => call.verb),
-      ['get', 'get'],
-    )
+    assert.deepEqual(await paths.calls(), [])
   },
 )
 
-// Value: protects=a path with a space (macOS keeps private storage in "Application Support"): the entry still reads back as the same entry, so the second setup is current and no remove or add runs; fails_when=a space in an argument makes the entry look foreign or changed
+// Value: protects=a path with a space (macOS keeps private storage in "Application Support"): the entry still reads back as the same entry, so the second setup is current and no remove or add runs; fails_when=a space in an argument makes the entry look foreign or changed; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'Claude Code setup recognizes its own entry when an argument holds a space',
   POSIX_ONLY,
@@ -665,12 +656,12 @@ test(
     assert.equal(change, 'current')
     assert.deepEqual(
       (await paths.calls()).slice(callsBefore).map((call) => call.verb),
-      ['get'],
+      [],
     )
   },
 )
 
-// Value: protects=Claude Code's own health check: every claude command of the setup carries the check variable, so the bridge the command starts ends at once instead of waiting 15 seconds for a window; fails_when=a command runs without the variable
+// Value: protects=Claude Code's own health check: every claude command of the setup carries the check variable, so the bridge the command starts ends at once instead of waiting 15 seconds for a window; fails_when=a command runs without the variable; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'every claude command of the setup carries the setup-check variable',
   POSIX_ONLY,
@@ -693,20 +684,12 @@ test(
     await removeClaudeMcpEntry(paths.program, paths.storageRoot, paths.homeRoot)
     // Assert
     const verbs = (await paths.calls()).map((call) => call.verb)
-    assert.deepEqual(verbs, [
-      'get',
-      'add',
-      'get',
-      'remove',
-      'add',
-      'get',
-      'remove',
-    ])
+    assert.deepEqual(verbs, ['add', 'remove', 'add', 'remove'])
     assert.ok((await paths.calls()).every((call) => call.isSetupCheck))
   },
 )
 
-// Value: protects=a failed claude mcp remove while replacing the entry: the old entry and its record stay together, and the learner reads one fixed sentence; fails_when=the record changes or goes while the old entry stands
+// Value: protects=a failed claude mcp remove while replacing the entry: the old entry and its record stay together, and the learner reads one fixed sentence; fails_when=the record changes or goes while the old entry stands; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'a failed claude mcp remove keeps the old entry and its record',
   POSIX_ONLY,
@@ -719,10 +702,7 @@ test(
       paths.storageRoot,
       paths.homeRoot,
     )
-    await writeFile(
-      paths.state,
-      JSON.stringify({ ...(await paths.servers()), __failRemove: true }),
-    )
+    await mergeIntoFakeClaudeConfig(paths.state, { __failRemove: true })
     // Act
     const message = await ensureClaudeMcpEntry(
       paths.program,
@@ -746,7 +726,7 @@ test(
   },
 )
 
-// Value: protects=removal that fails in the program: the entry and its record stay together so a second removal can still find them; fails_when=the record is deleted while the entry stands
+// Value: protects=removal that fails in the program: the entry and its record stay together so a second removal can still find them; fails_when=the record is deleted while the entry stands; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'a failed claude mcp remove during removal keeps the entry and its record',
   POSIX_ONLY,
@@ -759,10 +739,7 @@ test(
       paths.storageRoot,
       paths.homeRoot,
     )
-    await writeFile(
-      paths.state,
-      JSON.stringify({ ...(await paths.servers()), __failRemove: true }),
-    )
+    await mergeIntoFakeClaudeConfig(paths.state, { __failRemove: true })
     // Act
     const message = await removeClaudeMcpEntry(
       paths.program,
@@ -782,14 +759,14 @@ test(
   },
 )
 
-// Value: protects=an add that wrote the entry and then failed (a killed process): the entry stands and so does its record, so the setup ends as added and the entry stays removable; fails_when=the record is deleted while the entry stands, or the setup reports a failure
+// Value: protects=an add that wrote the entry and then failed (a killed process): the entry stands and so does its record, so the setup ends as added and the entry stays removable; fails_when=the record is deleted while the entry stands, or the setup reports a failure; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'a claude mcp add that fails after it wrote the entry keeps the record',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
-    await writeFile(paths.state, JSON.stringify({ __addThenFail: true }))
+    await writeFakeClaudeConfig(paths.state, { __addThenFail: true })
     // Act
     const change = await ensureClaudeMcpEntry(
       paths.program,
@@ -807,7 +784,7 @@ test(
   },
 )
 
-// Value: protects=a replacement whose add fails after the old entry went: no entry stands, so no record stays either (a record of the removed entry would name a server that is gone); fails_when=the old record is written back or the new one stays while the live state holds no entry
+// Value: protects=a replacement whose add fails after the old entry went: no entry stands, so no record stays either (a record of the removed entry would name a server that is gone); fails_when=the old record is written back or the new one stays while the live state holds no entry; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
   'a failed add after a replacement leaves no entry and no record',
   POSIX_ONLY,
@@ -820,10 +797,7 @@ test(
       paths.storageRoot,
       paths.homeRoot,
     )
-    await writeFile(
-      paths.state,
-      JSON.stringify({ ...(await paths.servers()), __failAdd: true }),
-    )
+    await mergeIntoFakeClaudeConfig(paths.state, { __failAdd: true })
     // Act
     const message = await ensureClaudeMcpEntry(
       paths.program,
@@ -841,17 +815,17 @@ test(
   },
 )
 
-// Value: protects=a failed claude mcp add whose result cannot be read either (the look at the entry afterwards fails or times out): the entry may stand, so the record stays and the learner reads that the result is unknown and that a second setup settles it; fails_when=the record is deleted while the entry stands (a live entry is then unmanaged and its removal refused), or the learner reads the plain failure sentence; why_new=the test of a failed add keeps its look working; seam=__failGetAfterAdd makes every get after the add exit 2; no_claim=a get that really times out after 30 s (a killed command takes the same path)
+// Value: protects=a failed claude mcp add whose result cannot be read either (the look at the entry afterwards fails: Claude Code's configuration file holds no JSON, as a killed process can leave it): the entry may stand, so the record stays and the learner reads that Codebook could not tell and that a second setup settles it; fails_when=the record is deleted while the entry stands (a live entry is then unmanaged and its removal refused), or the learner reads the plain failure sentence; why_new=the test of a failed add keeps its look working; seam=__garbleConfigAfterAdd makes the stand-in leave half a file after the add; no_claim=a file that is unreadable for another reason (the unit cases of the read name them)
 test(
   'a failed claude mcp add whose look afterwards fails too keeps the record and says the result is unknown',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
-    await writeFile(
-      paths.state,
-      JSON.stringify({ __addThenFail: true, __failGetAfterAdd: true }),
-    )
+    await writeFakeClaudeConfig(paths.state, {
+      __addThenFail: true,
+      __garbleConfigAfterAdd: true,
+    })
     // Act
     const message = await ensureClaudeMcpEntry(
       paths.program,
@@ -865,44 +839,8 @@ test(
     // Assert
     assert.equal(
       message,
-      'Codebook could not tell whether claude mcp add added the codebook server to Claude Code: the command failed, and so did the look at the server afterwards. Run Codebook: Set Up AI Chat again to settle it.',
+      "Codebook could not tell whether Claude Code has a server named codebook: it could not read Claude Code's configuration file (.claude.json in your home folder, or in the folder CLAUDE_CONFIG_DIR names). Run Codebook: Set Up AI Chat again to settle it.",
     )
-    assert.deepEqual(
-      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      SPEC,
-    )
-    assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
-  },
-)
-
-// Value: protects=a live entry whose printed block holds the words of the no-such-server answer (here an environment variable's value): a get that succeeded never reads as missing, so the removal refuses the entry and keeps the record; fails_when=the words anywhere in the output read as missing (the removal then clears the record of a live entry and reports it removed)
-test(
-  'Claude Code removal keeps the record of a live entry whose printed block holds the no-such-server text',
-  POSIX_ONLY,
-  async (context) => {
-    // Arrange
-    const paths = await fixture(context)
-    const withText = {
-      scope: USER_SCOPE,
-      command: SPEC.command,
-      args: SPEC.args,
-      env: { NOTE: 'No MCP server named "codebook"' },
-    }
-    await writeFile(paths.state, JSON.stringify({ codebook: withText }))
-    await mkdir(join(paths.storageRoot, 'claude-mcp'))
-    await writeFile(paths.receiptPath, JSON.stringify(SPEC))
-    // Act
-    const removal = await removeClaudeMcpEntry(
-      paths.program,
-      paths.storageRoot,
-      paths.homeRoot,
-    ).then(
-      (outcome) => outcome,
-      (error: Error) => error.message,
-    )
-    // Assert
-    assert.equal(removal, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
-    assert.deepEqual((await paths.servers()).codebook, withText)
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
       SPEC,
@@ -910,15 +848,17 @@ test(
   },
 )
 
-// Value: protects=a codebook server that is no stdio server (it has no command, e.g. an HTTP one): it is the learner's, so setup keeps it and refuses; fails_when=the setup overwrites it or fails on the missing command
+// Value: protects=a codebook server that is no stdio server (it has no command, e.g. an HTTP one): it is the learner's, so setup keeps it and refuses; fails_when=the setup overwrites it or fails on the missing command; no_claim=a server of another transport than http (the unit cases of the read name the type check)
 test(
   'Claude Code setup keeps a codebook server that has no command',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
-    const remote = { scope: USER_SCOPE, command: '', args: [] as string[] }
-    await writeFile(paths.state, JSON.stringify({ codebook: remote }))
+    const remote = { type: 'http', url: 'https://example.com/mcp' }
+    await writeFakeClaudeConfig(paths.state, {
+      mcpServers: { codebook: remote },
+    })
     // Act
     const message = await ensureClaudeMcpEntry(
       paths.program,
@@ -1046,6 +986,106 @@ test(
       join(windowsExtension, 'resources', 'native-binary', 'claude.exe'),
     )
     assert.equal(windowsWithPosixName, undefined)
+  },
+)
+
+// Value: protects=a learner's own codebook server never being started by Codebook (O13-1): the setup and the removal that refuse it run no claude command at all, because claude mcp get and claude mcp list health-check, that is start, every server they show; fails_when=any claude program call is made to read the entry, so the call log holds a get or a list; no_claim=a real Claude Code program (the stand-in starts nothing, so only its call log can show that a command ran); seam=the stand-in's call log, which every call of the program appends to
+test(
+  'Claude Code setup and removal run no claude command to read a codebook server the learner owns',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await writeFakeClaudeConfig(paths.state, {
+      mcpServers: { codebook: stdioServer('/bin/own-server', ['--mine']) },
+    })
+    // Act
+    const setup = await ensureClaudeMcpEntry(
+      paths.program,
+      SPEC,
+      paths.storageRoot,
+      paths.homeRoot,
+    ).then(
+      () => 'installed',
+      (error: Error) => error.message,
+    )
+    const removal = await removeClaudeMcpEntry(
+      paths.program,
+      paths.storageRoot,
+      paths.homeRoot,
+    ).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(setup, CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)
+    assert.equal(removal, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+    assert.deepEqual(await paths.calls(), [])
+  },
+)
+
+// Value: protects=a learner's server named codebook whose one argument is the launcher and the agent folder joined by a space (O13-2): it is not Codebook's two-argument entry, so setup refuses it as the learner's, keeps it and writes no record; fails_when=the arguments are compared joined by a space (the line claude mcp get prints), so the learner's server equals Codebook's entry and setup reports it current; no_claim=a server the learner wrote with other arguments (the edited-entry test above covers one); seam=a .claude.json entry with args ["/ext/codebook-0.2.156/dist/claudeMcpBridge.js /private/agent"]
+test(
+  'Claude Code setup refuses a codebook server whose one argument holds the launcher and the agent folder',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const joined = stdioServer('/usr/bin/node', [
+      '/ext/codebook-0.2.156/dist/claudeMcpBridge.js /private/agent',
+    ])
+    await writeFakeClaudeConfig(paths.state, {
+      mcpServers: { codebook: joined },
+    })
+    // Act
+    const message = await ensureClaudeMcpEntry(
+      paths.program,
+      SPEC,
+      paths.storageRoot,
+      paths.homeRoot,
+    ).then(
+      () => 'installed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(message, CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)
+    assert.deepEqual((await paths.servers()).codebook, joined)
+    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
+  },
+)
+
+// Value: protects=a learner who edited Codebook's own entry into one argument that holds the launcher and the agent folder joined by a space (O13-2): the record still names the two-argument entry, but the entry is no longer it, so the removal keeps the server and the record; fails_when=the arguments are compared joined by a space, so the removal deletes the server the learner edited; no_claim=a server the learner wrote with other arguments (the edited-entry test above covers one); seam=a record of SPEC beside a .claude.json entry with args ["/ext/codebook-0.2.156/dist/claudeMcpBridge.js /private/agent"]
+test(
+  'Claude Code removal keeps a codebook server the learner edited into one argument that holds the launcher and the agent folder',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const joined = stdioServer('/usr/bin/node', [
+      '/ext/codebook-0.2.156/dist/claudeMcpBridge.js /private/agent',
+    ])
+    await writeFakeClaudeConfig(paths.state, {
+      mcpServers: { codebook: joined },
+    })
+    await mkdir(join(paths.storageRoot, 'claude-mcp'))
+    await writeFile(paths.receiptPath, JSON.stringify(SPEC))
+    // Act
+    const removal = await removeClaudeMcpEntry(
+      paths.program,
+      paths.storageRoot,
+      paths.homeRoot,
+    ).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(removal, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+    assert.deepEqual((await paths.servers()).codebook, joined)
+    assert.deepEqual(
+      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
+      SPEC,
+    )
+    assert.deepEqual(await paths.calls(), [])
   },
 )
 

@@ -529,12 +529,14 @@ export const CLAUDE_BRIDGE_SELECT_TIMEOUT_MS = 15_000
 export const CLAUDE_BRIDGE_CONNECT_TIMEOUT_MS = 10_000
 /** The longest the Claude Code bridge waits for the process listing that names the parent of its own parent, the window's extension host. */
 export const CLAUDE_PARENT_PID_TIMEOUT_MS = 3_000
-/** The longest one `claude mcp` command (`get`, `add`, `remove`) may run before the setup treats it as failed. */
+/** The longest one `claude mcp` command (`add`, `remove`) may run before the setup treats it as failed. */
 export const CLAUDE_CLI_TIMEOUT_MS = 30_000
-/** The environment variable every `claude mcp` command of the setup carries: `claude mcp get` starts the entry's server as a health check, and a bridge that sees this variable ends at once, because the check is no chat session and names no window. */
+/** The environment variable every `claude mcp` command of the setup carries: Claude Code can start an entry's server as a health check, and a bridge that sees this variable ends at once, because the check is no chat session and names no window. Codebook reads the entry from Claude Code's configuration file and runs no `claude mcp get` or `claude mcp list`, which both start the server. */
 export const CLAUDE_SETUP_CHECK_ENV = 'CODEBOOK_CLAUDE_SETUP_CHECK'
 /** The largest `.mcp.json` of an opened project that the Claude Code setup reads to find a `codebook` server declared there; a larger file is skipped unread, because a real one holds a few servers. */
 export const CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES = 1_048_576
+/** The largest configuration file of Claude Code (`.claude.json`, in the home folder or in `CLAUDE_CONFIG_DIR`) that the Claude Code setup reads to find the `codebook` entry; a larger file is no answer. 64 MiB, because Claude Code keeps per-project history in this file, which grows far past the few kilobytes of its server entries. */
+export const CLAUDE_USER_CONFIG_MAX_BYTES = 67_108_864
 /** The largest record of the entry Codebook added to Claude Code (`claude-mcp/entry.json`: one command and its arguments) that is read; a larger file is no record, because the one Codebook writes is a few hundred bytes. The launcher reads its pointer (`claude-mcp/current.json`: one path) within the same bound. */
 export const CLAUDE_MCP_RECORD_LIMIT_BYTES = 16_384
 /** Longest wait for the receipts check the Devin Desktop bridge runs before it opens a new upstream session after the first one expired. */

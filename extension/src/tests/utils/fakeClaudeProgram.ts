@@ -1,4 +1,4 @@
-import { chmod, writeFile } from 'node:fs/promises'
+import { chmod, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { CLAUDE_SETUP_CHECK_ENV } from '../../constants'
@@ -6,21 +6,126 @@ import { CLAUDE_SETUP_CHECK_ENV } from '../../constants'
 /** The scope line `claude mcp get` prints for an entry in the user scope. */
 export const USER_SCOPE = 'User config (available in all your projects)'
 
+/** The scope line `claude mcp get` prints for an entry in the local scope of a folder. */
+export const LOCAL_SCOPE = 'Local config (private to you in this project)'
+
+/** The `CLAUDE_CONFIG_DIR` the process had when this file loaded, so a test that sets it always restores the same value, whatever order its fixtures end in. */
+const ORIGINAL_CLAUDE_CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR
+
+/** One MCP server as Claude Code keeps it in `.claude.json`. */
+export interface FakeClaudeServer {
+  type?: string
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
+  url?: string
+}
+
 /**
- * Writes a stand-in for the `claude` program that keeps the user-scope MCP entries in one JSON file and prints what the real `claude mcp get/add/remove` printed (Claude Code 2.1.336): the entry as a block of labelled lines on stdout, every failure on stderr with exit code 1.
- * `get` prints the line `  Environment:` after the `Args:` line, as the real command does, followed by one `    NAME=value` line per variable of the entry's `env` (a name-to-value record); an entry without `env` has no such line.
+ * Builds a stdio MCP server in the shape `claude mcp add --scope user` writes into `.claude.json` (Claude Code 2.1.336): its `type`, its `command`, its `args` as a list and an `env` that is empty unless the learner gave variables.
+ * @param command - The program the server runs.
+ * @param args - Its arguments, one list element each.
+ * @param env - Its environment variables; none by default.
+ * @returns The server's JSON value.
+ * @example stdioServer('/usr/bin/node', ['/a', '/b']) // => { type: 'stdio', command: '/usr/bin/node', args: ['/a', '/b'], env: {} }
+ */
+export const stdioServer = (
+  command: string,
+  args: string[],
+  env: Record<string, string> = {},
+): FakeClaudeServer => ({ type: 'stdio', command, args, env })
+
+/**
+ * Reads the stand-in's state, which is Claude Code's own file (`.claude.json`) in its shape: user-scope servers under `mcpServers`, local-scope servers under `projects.<folder>.mcpServers`, and any other key (the switches of {@link writeFakeClaude} too).
+ * @param state - The path of the file ({@link writeFakeClaude}'s `state`).
+ * @returns The parsed file; an empty object when the stand-in never wrote it.
+ * @example await readFakeClaudeConfig(fake.state) // => { mcpServers: { codebook: { type: 'stdio', command: '/usr/bin/node', args: [], env: {} } } }
+ */
+export async function readFakeClaudeConfig(
+  state: string,
+): Promise<Record<string, unknown>> {
+  return JSON.parse(await readFile(state, 'utf8').catch(() => '{}'))
+}
+
+/**
+ * Replaces the stand-in's state with the given file content, the way a learner's own `.claude.json` stands before Codebook's setup runs.
+ * @param state - The path of the file ({@link writeFakeClaude}'s `state`).
+ * @param config - The whole content of `.claude.json`.
+ * @example await writeFakeClaudeConfig(fake.state, { mcpServers: { codebook: stdioServer('/bin/own', []) } })
+ */
+export async function writeFakeClaudeConfig(
+  state: string,
+  config: Record<string, unknown>,
+): Promise<void> {
+  await writeFile(state, JSON.stringify(config))
+}
+
+/**
+ * Sets keys of the stand-in's state and leaves every other key as it is; used to switch a failure of {@link writeFakeClaude} on after a setup stood.
+ * @param state - The path of the file ({@link writeFakeClaude}'s `state`).
+ * @param keys - The top-level keys to set.
+ * @example await mergeIntoFakeClaudeConfig(fake.state, { __failRemove: true })
+ */
+export async function mergeIntoFakeClaudeConfig(
+  state: string,
+  keys: Record<string, unknown>,
+): Promise<void> {
+  await writeFakeClaudeConfig(state, {
+    ...(await readFakeClaudeConfig(state)),
+    ...keys,
+  })
+}
+
+/**
+ * Reads the user-scope servers the stand-in holds, the ones `claude mcp add --scope user` wrote.
+ * @param state - The path of the file ({@link writeFakeClaude}'s `state`).
+ * @returns The servers by name; an empty object when there are none.
+ * @example await readFakeClaudeServers(fake.state) // => { codebook: { type: 'stdio', command: '/usr/bin/node', args: ['/a', '/b'], env: {} } }
+ */
+export async function readFakeClaudeServers(
+  state: string,
+): Promise<Record<string, FakeClaudeServer>> {
+  const { mcpServers } = await readFakeClaudeConfig(state)
+  return typeof mcpServers === 'object' && mcpServers !== null
+    ? Object.fromEntries(Object.entries(mcpServers))
+    : {}
+}
+
+/**
+ * Points `CLAUDE_CONFIG_DIR` at a test's temporary folder, so Codebook reads the `.claude.json` that the stand-in writes there and never the learner's own; restores the variable when the test ends.
+ * Why a restore to the value of the process start: a test may call this twice (two fixtures), and the hooks of one test run in the order they were added.
+ * @param context - The test context, whose `after` hook restores the variable.
+ * @param directory - The folder given to {@link writeFakeClaude}; `undefined` leaves the variable unset, so Claude Code's file is the home folder's own `.claude.json`.
+ * @example pointClaudeConfigAt(context, directory)
+ */
+export function pointClaudeConfigAt(
+  context: { after: (callback: () => Promise<void>) => void },
+  directory: string | undefined,
+): void {
+  if (directory === undefined) delete process.env.CLAUDE_CONFIG_DIR
+  else process.env.CLAUDE_CONFIG_DIR = directory
+  context.after(async () => {
+    if (ORIGINAL_CLAUDE_CONFIG_DIR === undefined)
+      delete process.env.CLAUDE_CONFIG_DIR
+    else process.env.CLAUDE_CONFIG_DIR = ORIGINAL_CLAUDE_CONFIG_DIR
+  })
+}
+
+/**
+ * Writes a stand-in for the `claude` program that keeps its MCP entries in Claude Code's own file, `.claude.json` in the given folder (the file Codebook reads when `CLAUDE_CONFIG_DIR` names that folder, see {@link pointClaudeConfigAt}), and prints what the real `claude mcp get/add/remove` printed (Claude Code 2.1.336): every failure on stderr with exit code 1.
+ * `add --scope user` writes `mcpServers.<name>` as `{ type: 'stdio', command, args, env: {} }` and leaves every other key of the file as it was. `get` stays in the stand-in so a test can show that Codebook no longer runs it: it prints the entry as a block of labelled lines (the `Args:` line holds the arguments joined by one space, as the real command prints them, and `Environment:` is followed by one `    NAME=value` line per variable), local scope before user scope, and starts nothing.
  * Every call is logged with its verb, its working folder and whether it carried the setup-check variable, so a test can check what ran, where and how.
- * `add` and `remove` refuse a call without `--scope user`. A key in the state file switches a failure on: `__failAdd` (exit 2, nothing written), `__addThenFail` (the entry is written, then exit 2), `__failRemove` (exit 2, nothing removed), `__failGetAfterAdd` (every `get` after the first `add` call exits 2 with a line of its own, as a command that times out or crashes does) and `__getExitsNonZero` (`get` prints the entry's block, then exits 1, as a command that crashes after its print does).
- * @param directory - A private temporary folder that holds its state and its log.
+ * `add` and `remove` refuse a call without `--scope user`. A top-level key in the state file switches a failure on: `__failAdd` (exit 2, nothing written), `__addThenFail` (the entry is written, then exit 2), `__garbleConfigAfterAdd` (with `__addThenFail`: the file is left holding text that is no JSON, as a killed process can leave it), `__failRemove` (exit 2, nothing removed).
+ * @param directory - A private temporary folder that holds its state (`.claude.json`) and its log.
  * @param program - Where the program file is written; `directory/claude` by default.
- * @returns The program path and the paths of its state and log files.
+ * @returns The program path, the paths of its state (`.claude.json`) and log files, and the folder that holds the state, which is the value of `CLAUDE_CONFIG_DIR` Codebook needs.
  * @example const fake = await writeFakeClaude(directory) // fake.program is an executable file
  */
 export async function writeFakeClaude(
   directory: string,
   program = join(directory, 'claude'),
 ) {
-  const state = join(directory, 'servers.json'),
+  const state = join(directory, '.claude.json'),
     log = join(directory, 'calls.log')
   await writeFile(
     program,
@@ -28,28 +133,24 @@ export async function writeFakeClaude(
 const fs = require('node:fs')
 const state = ${JSON.stringify(state)}
 const userScope = ${JSON.stringify(USER_SCOPE)}
-const servers = fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')) : {}
+const localScope = ${JSON.stringify(LOCAL_SCOPE)}
+const config = fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')) : {}
+config.mcpServers ??= {}
+const servers = config.mcpServers
+const save = () => fs.writeFileSync(state, JSON.stringify(config))
 const [, , , verb, ...rest] = process.argv
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ verb, cwd: process.cwd(), isSetupCheck: process.env.${CLAUDE_SETUP_CHECK_ENV} === '1' }) + '\\n')
 if (verb === 'get') {
-  if (servers.__getBroken) {
-    process.stderr.write('boom while reading\\n')
-    process.exit(2)
-  }
-  const entry = servers[rest[0]]
+  const localEntries = Object.values(config.projects ?? {}).map((project) => project?.mcpServers?.[rest[0]]).filter(Boolean)
+  const entry = localEntries[0] ?? servers[rest[0]]
+  const scope = localEntries[0] ? localScope : userScope
   if (!entry) {
     process.stderr.write('No MCP server named "' + rest[0] + '". Configured servers: claude.ai Claude Docs\\n')
     process.exit(1)
   }
   const environment = Object.entries(entry.env ?? {}).map(([name, value]) => '\\n    ' + name + '=' + value).join('')
-  process.stdout.write(rest[0] + ':\\n  Scope: ' + entry.scope + '\\n  Status: ✘ Failed to connect\\n  Issue: CONNECTION_CLOSED\\n  Type: stdio\\n  Command: ' + entry.command + '\\n  Args: ' + entry.args.join(' ') + '\\n  Environment:' + environment + '\\n\\nTo remove this server, run: claude mcp remove ' + rest[0] + ' -s user\\n')
-  // A command that printed the block and still failed (a crash after the print) gives no answer the setup may read.
-  if (servers.__getExitsNonZero) process.exitCode = 1
+  process.stdout.write(rest[0] + ':\\n  Scope: ' + scope + '\\n  Status: ✘ Failed to connect\\n  Issue: CONNECTION_CLOSED\\n  Type: stdio\\n  Command: ' + (entry.command ?? '') + '\\n  Args: ' + (entry.args ?? []).join(' ') + '\\n  Environment:' + environment + '\\n\\nTo remove this server, run: claude mcp remove ' + rest[0] + ' -s user\\n')
 } else if (verb === 'add') {
-  if (servers.__failGetAfterAdd) {
-    servers.__getBroken = true
-    fs.writeFileSync(state, JSON.stringify(servers))
-  }
   // The real command adds to the local scope unless told otherwise: a call without the user scope would write the wrong file.
   if (rest[0] !== '--scope' || rest[1] !== 'user') {
     process.stderr.write('fake claude: add without --scope user\\n')
@@ -57,14 +158,16 @@ if (verb === 'get') {
   }
   const name = rest[2]
   const [command, ...args] = rest.slice(rest.indexOf('--') + 1)
-  if (servers.__failAdd) {
+  if (config.__failAdd) {
     process.stderr.write('boom with a secret detail\\n')
     process.exit(2)
   }
-  if (servers.__addThenFail) {
+  if (config.__addThenFail) {
     // The real command can write the entry and still fail afterwards (a killed process, a failed second file).
-    servers[name] = { scope: userScope, command, args }
-    fs.writeFileSync(state, JSON.stringify(servers))
+    servers[name] = { type: 'stdio', command, args, env: {} }
+    save()
+    // A killed process can leave the file half written.
+    if (config.__garbleConfigAfterAdd) fs.writeFileSync(state, '{ "mcpServers": ')
     process.stderr.write('boom after the write\\n')
     process.exit(2)
   }
@@ -72,15 +175,15 @@ if (verb === 'get') {
     process.stderr.write('MCP server ' + name + ' already exists in user config\\n')
     process.exit(1)
   }
-  servers[name] = { scope: userScope, command, args }
-  fs.writeFileSync(state, JSON.stringify(servers))
+  servers[name] = { type: 'stdio', command, args, env: {} }
+  save()
   process.stdout.write('Added stdio MCP server ' + name + ' to user config\\n')
 } else if (verb === 'remove') {
   if (rest[1] !== '--scope' || rest[2] !== 'user') {
     process.stderr.write('fake claude: remove without --scope user\\n')
     process.exit(4)
   }
-  if (servers.__failRemove) {
+  if (config.__failRemove) {
     process.stderr.write('boom while removing\\n')
     process.exit(2)
   }
@@ -89,11 +192,11 @@ if (verb === 'get') {
     process.exit(1)
   }
   delete servers[rest[0]]
-  fs.writeFileSync(state, JSON.stringify(servers))
+  save()
   process.stdout.write('Removed MCP server ' + rest[0] + ' from user config\\n')
 } else process.exit(3)
 `,
   )
   await chmod(program, 0o755)
-  return { program, state, log }
+  return { program, state, log, configDirectory: directory }
 }
