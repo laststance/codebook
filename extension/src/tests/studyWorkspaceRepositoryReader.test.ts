@@ -1482,3 +1482,46 @@ test("an agent's cold Wiki open while a text editor of VS Code's floating window
     await harness.close()
   }
 })
+
+// Value: protects=the learner's keyboard in VS Code's floating window of text editors when the editor refuses the split of a cold Wiki's main editor: the measurement borrowed the main editor's first group for the split, the refusal ends the open, and notes.ts gets the keyboard back before the open fails, with the floating window's one group and the main editor's one group as they were (Cycle 0161 P7); fails_when=a refused split leaves the keyboard in the main editor's first group because the give-back runs only after a split that succeeded, so the learner who typed in notes.ts finds the keyboard elsewhere with only the refusal told; no_claim=the sentence the learner is told for the refusal and the pixels of the main editor; seam=useNativeLayout with one main group, addFloatingEditorWindow and its focus, failNextCommand on vscode.setEditorLayout, createRepositoryWikiReader, openFromAgent, focusedSource and the tab groups
+test("an agent's cold Wiki open whose split the editor refuses while a text editor of VS Code's floating window had the keyboard gives notes.ts the keyboard back and leaves both windows' groups as they were", async () => {
+  // Arrange: the main editor has one group, the learner works in notes.ts, the only group of a floating window, and the editor refuses the next layout command.
+  const harness = await workspaceHarness(false)
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  harness.addFloatingEditorWindow(['notes.ts']).focus(0)
+  harness.failNextCommand('vscode.setEditorLayout')
+  const { selection, books } = await publishTwoCitationWiki(harness)
+  const wiki = harness.createRepositoryWikiReader()
+  try {
+    // Act
+    const refusal = await wiki
+      .openFromAgent({ instanceId: harness.service.instanceId, ...selection })
+      .then(
+        () => undefined,
+        (error: unknown) => String(error),
+      )
+
+    // Assert: the open was refused, both windows keep their groups and notes.ts has the keyboard again.
+    assert.deepEqual(
+      {
+        opened: refusal === undefined,
+        groups: harness.groups.map((group) => ({
+          column: group.viewColumn,
+          tabs: group.tabs.map((tab) => tab.label),
+        })),
+        keyboard: harness.focusedSource()?.document.uri.path.split('/').at(-1),
+      },
+      {
+        opened: false,
+        groups: [
+          { column: 1, tabs: ['article-source.ts'] },
+          { column: 2, tabs: ['notes.ts'] },
+        ],
+        keyboard: 'notes.ts',
+      },
+    )
+  } finally {
+    await books.dispose()
+    await harness.close()
+  }
+})

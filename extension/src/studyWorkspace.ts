@@ -5909,6 +5909,7 @@ export class StudyWorkspace {
 
   /**
    * Measures the main editor for a cold Wiki and splits it into the Wiki's two columns where it has fewer; the body of {@link arrangeRepositoryLayout}'s cold path, inside its layout queue.
+   * `vscode.setEditorLayout` acts on the active part (VS Code 1.149.0 `EditorParts.applyLayout`), so a keyboard the measurement borrowed from a text editor of VS Code's floating window stays in the main editor's first group while the split runs, and goes back to that editor afterwards, also when the split is refused (Cycle 0161 P7).
    * @param signal - Cancellation of the Wiki entry.
    * @param focus - The reader's focus receipts, for the citation a measurement may acquire.
    * @param assertColdCurrent - The queue's check together with the reader's current focus receipt.
@@ -5929,11 +5930,43 @@ export class StudyWorkspace {
       assertColdCurrent,
       focus?.acquireSourceFocus,
       beforeScopeFocus,
+      true,
     )
-    grid.assertUnchanged()
-    retainFocusAfterMeasurement()
-    assertColdCurrent()
-    if (grid.groups.length >= REPOSITORY_MIN_EDITOR_GROUP_COUNT) return
+    let mainGroupCount = grid.groups.length
+    try {
+      grid.assertUnchanged()
+      retainFocusAfterMeasurement()
+      assertColdCurrent()
+      if (mainGroupCount < REPOSITORY_MIN_EDITOR_GROUP_COUNT)
+        await this.reserveRepositoryColumns(grid, assertColdCurrent, () => {
+          mainGroupCount = REPOSITORY_MIN_EDITOR_GROUP_COUNT
+        })
+    } catch (error) {
+      // A refusal gives the kept keyboard back too, unless the entry went stale or the learner moved, which the queue's check names; the refusal itself is what the learner is told.
+      await Promise.resolve()
+        .then(() => {
+          assertColdCurrent()
+          return grid.returnKeyboardBeyondMain(mainGroupCount)
+        })
+        .catch(() => undefined)
+      throw error
+    }
+    await grid.returnKeyboardBeyondMain(mainGroupCount)
+  }
+
+  /**
+   * Splits the main editor into the Wiki's columns by one layout command and checks that the editor took it as given and left every other part as it was; the layout step of {@link arrangeColdRepositoryGrid}.
+   * @param grid - The main editor as {@link readMainEditorGrid} measured it.
+   * @param assertColdCurrent - The queue's check together with the reader's current focus receipt.
+   * @param noteLayoutApplied - Called once the editor answered the layout command, so a refusal after it gives the keyboard back with the main editor's new count of columns.
+   * @throws When the grid changed, or the editor could not reserve the Wiki's columns.
+   * @example await this.reserveRepositoryColumns(grid, assertColdCurrent, () => {})
+   */
+  private async reserveRepositoryColumns(
+    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    assertColdCurrent: () => void,
+    noteLayoutApplied: () => void,
+  ): Promise<void> {
     const layout = {
       orientation: HORIZONTAL_EDITOR_ORIENTATION,
       groups: Array.from({ length: REPOSITORY_MIN_EDITOR_GROUP_COUNT }, () => ({
@@ -5942,6 +5975,7 @@ export class StudyWorkspace {
     }
     grid.assertUnchanged()
     await this.executeEditorCommand('vscode.setEditorLayout', layout)
+    noteLayoutApplied()
     assertColdCurrent()
     grid.assertFocused()
     const actual = await this.executeEditorCommand<unknown>(
@@ -20953,14 +20987,28 @@ export class StudyWorkspace {
     }
   }
 
-  /** Measures the main editor part before {@link arrange} or presentation placement; global chat/floating groups remain protected outside its leaves. @example const grid = await this.readMainEditorGrid(signal, assertCurrent) */
+  /**
+   * Measures the main editor part before {@link arrange} or presentation placement; global chat/floating groups remain protected outside its leaves.
+   * @param signal - Cancellation of the measurement.
+   * @param assertCurrent - The caller's check that its entry is still current.
+   * @param acquireSourceFocus - Takes the main editor's keyboard through the requested citation where the first group has no identifiable tab.
+   * @param beforeScopeFocus - Hands the reader a measurement's announced focus target.
+   * @param keepKeyboardBeyondMain - `true` when the caller runs a layout command next: `vscode.setEditorLayout` acts on the active part, so a keyboard the measurement borrowed from a text editor beyond the main editor (VS Code's floating window) stays in the main editor's first group until the caller gives it back with the grid's `returnKeyboardBeyondMain`, after its command (Cycle 0161 P7); left out, the measurement gives it back before it returns.
+   * @returns The measured main grid; its `returnKeyboardBeyondMain` gives back the keyboard kept for the caller, and does nothing when none was kept.
+   * @example const grid = await this.readMainEditorGrid(signal, assertCurrent)
+   */
   private async readMainEditorGrid(
     signal: AbortSignal | undefined,
     assertCurrent: () => void,
     acquireSourceFocus?: () => Promise<() => void>,
     beforeScopeFocus?: (acquire?: RepositoryFocusTarget) => void,
+    keepKeyboardBeyondMain = false,
   ) {
     let assertAcquiredFocus = (): void => {}
+    // The give-back of a keyboard kept beyond the main editor, set where the borrow found a text editor of another part.
+    let returnKeyboardBeyondMain: (
+      mainGroupCount: number,
+    ) => Promise<void> = async () => {}
     // A preview the run's own debugger opened would keep Cursor from reporting main-editor focus; keep it before anything is measured.
     await this.keepRunOwnedPreviews(signal)
     const assertInitial = this.retainPresentationPlacement(
@@ -21582,15 +21630,30 @@ export class StudyWorkspace {
           throw new Error(
             'The focused document changed during native scope measurement.',
           )
-        await this.giveKeyboardBackBeyondMainEditor(
-          editor,
-          editorColumn,
-          count,
-          beforeScopeFocus,
-          signal,
-        )
-        assertCurrent()
-        assertGroups()
+        if (keepKeyboardBeyondMain) {
+          // The caller's layout command acts on the active part, which this give-back would make the floating window; the editor's column is read anew then, since the main editor's new groups move the window's groups to later columns.
+          returnKeyboardBeyondMain = async (mainGroupCount): Promise<void> => {
+            const column = this.textEditorColumnOf(editor)
+            if (column === undefined) return
+            await this.giveKeyboardBackBeyondMainEditor(
+              editor,
+              column,
+              mainGroupCount,
+              beforeScopeFocus,
+              signal,
+            )
+          }
+        } else {
+          await this.giveKeyboardBackBeyondMainEditor(
+            editor,
+            editorColumn,
+            count,
+            beforeScopeFocus,
+            signal,
+          )
+          assertCurrent()
+          assertGroups()
+        }
       }
     }
     const groups = [...vscode.window.tabGroups.all],
@@ -21641,6 +21704,7 @@ export class StudyWorkspace {
       groups: mainGroups,
       assertUnchanged,
       assertFocused: assertAcquiredFocus,
+      returnKeyboardBeyondMain,
       preservesOtherParts: (mainCount: number) => {
         const currentOutside = vscode.window.tabGroups.all
           .filter((group) => group.viewColumn > mainCount)
