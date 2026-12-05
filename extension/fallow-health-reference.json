@@ -1,7 +1,7 @@
 {
   "mode": "measured-istanbul",
   "description": "Budget of the measured health gate (scripts/checkHealth.mjs): the Fallow health findings of the source at sourceRevision, scored with that source's own complete c8 coverage. The checker never writes it; retake it only as AGENTS.md describes.",
-  "sourceRevision": "53ac22b78c2bf79db8f8139f52bf2c5b9f8fb452",
+  "sourceRevision": "10f24ea470fa64f28d7c721eb9018e29d0d14719",
   "baseline": {
     "file": "fallow-health-measured-baseline.json",
     "sha256": "3e3a7e3120bc187f2208e4047128cea37c7cc2bfcccaf158b99c8742ab5e8117"
@@ -12,27 +12,27 @@
     "maxCrap": 30
   },
   "producers": {
-    "node": "24.22.1",
+    "node": "24.23.0",
     "c8": "12.0.0",
     "v8ToIstanbul": "9.3.0",
     "fallow": "3.53.0"
   },
   "settings": {
-    ".node-version": "d9f318747a126ce2247661af67852b185def7789492eabfad7bba322be087c33",
+    ".node-version": "e0a62e13470199467d2410d16633b0a3438dd08104b6718461419482e280b331",
     "extension/.c8rc.json": "3b45447f2b721137e6f863dc3136c5aef26a14710dd6bdfb09756fcc5077ea6a",
     "extension/.fallowrc.json": "9f2e10b51da9ac9b3350608af53719c4bfb7ab7b3c6aac7bd024f0c34edc69c0"
   },
   "referenceRun": {
-    "recordedOn": "2026-12-04",
-    "tests": 16603,
-    "passed": 16583,
+    "recordedOn": "2026-12-05",
+    "tests": 16895,
+    "passed": 16874,
     "failed": 0,
     "cancelled": 0,
     "skipped": 10,
-    "todo": 10,
-    "coverageFiles": 1555,
-    "coverageSha256": "8d2544d9f9ce215994aecbe6858041521305d5cc7ce7d507093658d557aeeeb5",
-    "suiteLogSha256": "895ed3a6e32d75909cd698a4afc9c36ff2a1a301aa0903757e1b830b81d045e2",
+    "todo": 11,
+    "coverageFiles": 1557,
+    "coverageSha256": "e37463e0d7aa09e17b7e55955dff926cba9d3a2c5c185240ef5ded65e48e8512",
+    "suiteLogSha256": "b11d27eb5946d0e8dbf7a215bd6ae8be09c974203e1d973a6060718520e9e514",
     "baselineEntries": 207
   },
   "droppedFixedFindings": [
