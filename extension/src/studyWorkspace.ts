@@ -13093,11 +13093,18 @@ export class StudyWorkspace {
           isLiveSourceViewUri(uri) && previousViewText !== undefined
         if (!updatesExistingView)
           this.documents.set(uri.toString(), source.text)
-        /** Rechecks the native historical input before this render's effects, restoring its cached capture on refusal. @param canRestore - Current native tabs admit the controller's committed-moment return. @example recheckHistoricalInput(false) */
-        const recheckHistoricalInput = (canRestore: boolean): void => {
-          if (inputGuard === 'off') return
+        /** Rechecks the native historical input that the guard protects before this render's effects, restoring its cached capture on refusal. The input is the view the render began with, also when a pinned copy makes the render show a new display ({@link sourceViewUri}): that display has no tab before it is shown, so only the original's tab tells whether the learner closed it. @example recheckHistoricalInput() */
+        const recheckHistoricalInput = (): void => {
+          if (inputGuard === 'off' || !currentView) return
           try {
-            this.assertRecordedSourceInput(uri, canRestore, inputGuard)
+            this.assertRecordedSourceInput(
+              currentView.uri,
+              this.admitsRecordedSourceReturn(
+                currentView.uri,
+                recordedSourceReturn,
+              ),
+              inputGuard,
+            )
           } catch (error) {
             // A rejected late update retains the provider bytes of the protected prior capture too.
             if (previousViewText !== undefined)
@@ -13137,9 +13144,7 @@ export class StudyWorkspace {
         )
           return
         // Native I/O can outlive a learner's replacement or pin; recheck before any reveal or content event.
-        recheckHistoricalInput(
-          this.admitsRecordedSourceReturn(uri, recordedSourceReturn),
-        )
+        recheckHistoricalInput()
         let sourceColumn: vscode.ViewColumn | undefined
         // Reentry cannot overwrite a learner move during source I/O: it shows the source at the receipt's column only while the receipt still holds.
         if (placement?.kind === 'reentry') {
@@ -13207,9 +13212,7 @@ export class StudyWorkspace {
         const confirmedLayout = await this.confirmedLayoutBehindHiddenArea(
           Boolean(placement),
         )
-        recheckHistoricalInput(
-          this.admitsRecordedSourceReturn(uri, recordedSourceReturn),
-        )
+        recheckHistoricalInput()
         // Same-input updates do not reveal a hidden editor area; an owned recorded seek restores the panel explicitly.
         if (this.recordingActive && confirmedLayout) {
           await this.executeEditorCommand(
@@ -13220,9 +13223,7 @@ export class StudyWorkspace {
           if (revision !== this.revision) return
         }
         if (this.closing || lifetime !== this.lifetime) return
-        recheckHistoricalInput(
-          this.admitsRecordedSourceReturn(uri, recordedSourceReturn),
-        )
+        recheckHistoricalInput()
         // A selected native frame can own either source or list input; replacing its editor cannot safely preserve both.
         if (
           preserveFocus &&
@@ -13347,6 +13348,8 @@ export class StudyWorkspace {
           )
         const previousUri = this.sourceUri
         this.sourceUri = uri
+        // A display that replaced a pinned copy becomes the reader's view only now that it is shown.
+        this.adoptSourceView(uri, study?.id, followsSourceView)
         // Every visible copy of the admitted source input describes the same selected capture.
         if (this.highlight)
           for (const visibleEditor of vscode.window.visibleTextEditors) {
@@ -13574,7 +13577,7 @@ export class StudyWorkspace {
    * @param canonicalUri - Immutable captured-source identity; provider events never change its bytes.
    * @param studyId - Current selected study owning this display, independently of its captured resources.
    * @param preserveFocus - False for an explicit source entry that may reveal a new input.
-   * @returns An unpinned display URI, a newly primed historical view, or the canonical resource for an unprimed live view.
+   * @returns An unpinned display URI, a newly primed historical view, or the canonical resource for an unprimed live view. A view that replaces the displayed one because a pinned copy keeps it is not the reader's source view yet: {@link adoptSourceView} makes it so once the display is shown, so a render that fails first leaves the pinned copy as the input the next render protects.
    * @example const uri = this.sourceViewUri(capturedUri, study.id, false)
    */
   private sourceViewUri(
@@ -13602,8 +13605,26 @@ export class StudyWorkspace {
       authority: canonicalUri.authority,
       path: `/source-view/${randomUUID()}/Captured-source.mts`,
     })
-    this.sourceView = { uri, studyId }
+    // A pinned copy stays the reader's view until the new display is shown ({@link adoptSourceView}); a first display replaces nothing and is retained at once.
+    if (!current) this.sourceView = { uri, studyId }
     return uri
+  }
+
+  /**
+   * Makes the display that {@link renderSelection} has just shown the reader's source view, so that a display which replaced a pinned copy ({@link sourceViewUri}) takes over only once it stands.
+   * Until then the pinned copy is the view that the next render's guard protects ({@link historicalInputGuard}), also after a refusal; a render that failed first therefore never leaves the guard looking at a display that was never shown.
+   * @param uri - The display the render showed.
+   * @param studyId - The study the render shows; `undefined` when no study is selected.
+   * @param followsSourceView - Whether the render follows the reader's native source view; a render of an immutable resource changes no view.
+   * @example this.adoptSourceView(uri, study?.id, followsSourceView)
+   */
+  private adoptSourceView(
+    uri: vscode.Uri,
+    studyId: string | undefined,
+    followsSourceView: boolean,
+  ): void {
+    if (!followsSourceView || studyId === undefined) return
+    if (isLiveSourceViewUri(uri)) this.sourceView = { uri, studyId }
   }
 
   /**
