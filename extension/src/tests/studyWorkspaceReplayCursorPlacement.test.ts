@@ -191,7 +191,7 @@ test(
         instanceId: harness.service.instanceId,
         profile: 'repository-browser',
         configuration: harness.configuration,
-        key: 'live-run-before-replay',
+        key: 'live',
       })
       await [...harness.service.records.values()].at(-1)!.preparation
       await harness.reader.open()
