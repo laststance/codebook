@@ -2,6 +2,7 @@ import { chmod, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { CLAUDE_SETUP_CHECK_ENV } from '../../constants'
+import { systemErrorCode } from '../../utils/systemErrorCode'
 
 /** The scope line `claude mcp get` prints for an entry in the user scope. */
 export const USER_SCOPE = 'User config (available in all your projects)'
@@ -36,15 +37,38 @@ export const stdioServer = (
 ): FakeClaudeServer => ({ type: 'stdio', command, args, env })
 
 /**
+ * Reads a file the stand-in may not have written yet, so a test tells a file that does not exist from a file it cannot observe.
+ * Called by {@link readFakeClaudeConfig} and {@link readFakeClaudeCalls}; a read error that is no `ENOENT` (a permission, a folder at the path) stops the test instead of reading as empty, because an unobservable log would pass a "no command ran" assertion and an unreadable state would let a merge drop the servers it holds.
+ * @param path - The file to read.
+ * @param whenMissing - The text that stands for a file that does not exist.
+ * @returns The file's text, or `whenMissing` when the file does not exist.
+ * @throws Every read error that is not `ENOENT`.
+ * @example await readTextWhenPresent(fake.log, '') // => '' before the stand-in ran
+ */
+async function readTextWhenPresent(
+  path: string,
+  whenMissing: string,
+): Promise<string> {
+  try {
+    return await readFile(path, 'utf8')
+  } catch (error) {
+    // Only a file that was never written reads as empty; any other failure goes on to the test.
+    if (systemErrorCode(error) === 'ENOENT') return whenMissing
+    throw error
+  }
+}
+
+/**
  * Reads the stand-in's state, which is Claude Code's own file (`.claude.json`) in its shape: user-scope servers under `mcpServers`, local-scope servers under `projects.<folder>.mcpServers`, and any other key (the switches of {@link writeFakeClaude} too).
  * @param state - The path of the file ({@link writeFakeClaude}'s `state`).
  * @returns The parsed file; an empty object when the stand-in never wrote it.
+ * @throws The read error when the file exists but cannot be read, so {@link mergeIntoFakeClaudeConfig} never rewrites a state it did not see.
  * @example await readFakeClaudeConfig(fake.state) // => { mcpServers: { codebook: { type: 'stdio', command: '/usr/bin/node', args: [], env: {} } } }
  */
 export async function readFakeClaudeConfig(
   state: string,
 ): Promise<Record<string, unknown>> {
-  return JSON.parse(await readFile(state, 'utf8').catch(() => '{}'))
+  return JSON.parse(await readTextWhenPresent(state, '{}'))
 }
 
 /** One command the stand-in logged: its verb, its working folder and whether it carried the setup-check variable. */
@@ -58,12 +82,13 @@ export interface FakeClaudeCall {
  * Reads the stand-in's call log, which holds one line for every command the program ran.
  * @param log - The path of the call log ({@link writeFakeClaude}'s `log`).
  * @returns The calls in the order they ran; none when the stand-in never ran.
+ * @throws The read error when the log exists but cannot be read, so an unobservable log never passes as "no command ran".
  * @example await readFakeClaudeCalls(fake.log) // => [{ verb: 'add', cwd: '/work', isSetupCheck: true }]
  */
 export async function readFakeClaudeCalls(
   log: string,
 ): Promise<FakeClaudeCall[]> {
-  return (await readFile(log, 'utf8').catch(() => ''))
+  return (await readTextWhenPresent(log, ''))
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line))
