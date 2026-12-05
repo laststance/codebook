@@ -604,3 +604,80 @@ test('a sample whose Git lookups of other projects run past the deadline stops t
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+// Value: protects=a hook re-sampling when the host clock went back after a status was saved; fails_when=a stored sample dated ahead of the clock counts as fresh (a negative age passes the stale bound), so the old verdict is announced until the clock catches up; no_claim=the file read and the real clock (the status's time is only compared with the given one)
+test('a stored status dated after the current time is not reused, while one dated at the current time is', () => {
+  // Arrange
+  const now = Date.parse('2026-12-05T12:00:00.000Z')
+  const statusSavedAt = (at) => ({
+    at,
+    sessions: [],
+    host: { load1: 4, cores: 16, freePercent: 70, swapUsedMb: 0, qaVms: 0 },
+    verdict: {
+      mode: 'codebook-alone',
+      vms: 2,
+      buildCap: 4,
+      signature: 'codebook-alone|vms=2|cap=4|others=',
+    },
+  })
+
+  // Act
+  const reusesThirtyMinutesAhead = usableStatus(
+    statusSavedAt('2026-12-05T12:30:00.000Z'),
+    now,
+  )
+  const reusesOneSecondAhead = usableStatus(
+    statusSavedAt('2026-12-05T12:00:01.000Z'),
+    now,
+  )
+  const reusesSameInstant = usableStatus(
+    statusSavedAt('2026-12-05T12:00:00.000Z'),
+    now,
+  )
+
+  // Assert
+  assert.equal(reusesThirtyMinutesAhead, false)
+  assert.equal(reusesOneSecondAhead, false)
+  assert.equal(reusesSameInstant, true)
+})
+
+// Value: protects=--print and the hook announcing the current state after the host clock went back; fails_when=a saved status dated half an hour ahead is read again as the current one, so Codebook alone (two QA VMs) is announced while another session may be running; no_claim=the earlier watcher's status.json (its own test above); a ps that fails stands in for the machine, so the new sample is the unknown verdict
+test('--print samples again when the stored status is dated in the future', () => {
+  // Arrange: a state folder holding a Codebook-alone status dated half an hour ahead, and a PATH holding only a ps that fails.
+  const root = mkdtempSync(join(tmpdir(), 'session-watch-'))
+  const binFolder = join(root, 'bin')
+  mkdirSync(binFolder)
+  writeFakeCommand(binFolder, 'ps', ['exit 1'])
+  const stateFolder = join(root, 'state', 'codebook', 'session-watch')
+  mkdirSync(stateFolder, { recursive: true })
+  writeFileSync(
+    join(stateFolder, 'status-v2.json'),
+    JSON.stringify({
+      at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      sessions: [],
+      host: { load1: 1, cores: 16, freePercent: 80, swapUsedMb: 0, qaVms: 0 },
+      verdict: {
+        mode: 'codebook-alone',
+        vms: 2,
+        buildCap: 4,
+        signature: 'codebook-alone|vms=2|cap=4|others=',
+      },
+    }),
+  )
+  const watcher = fileURLToPath(
+    new URL('../../../tools/session-watch/session-watch.mjs', import.meta.url),
+  )
+  try {
+    // Act
+    const printed = execFileSync(process.execPath, [watcher, '--print'], {
+      encoding: 'utf8',
+      env: { PATH: binFolder, XDG_STATE_HOME: join(root, 'state') },
+    })
+
+    // Assert
+    assert.match(printed, /: unknown\. The process list could not be read/)
+    assert.match(printed, /1 QA VM, at most 1 build-running worker/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
