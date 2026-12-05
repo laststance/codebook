@@ -275,6 +275,83 @@ test('in Cursor, a replay the learner opens while the Study is closed stays the 
   }
 })
 
+// Value: protects=the learner's Open replay while the Study is closed, when an agent's run is admitted and takes its Application pane while the replay still loads (Cycle 0162 ship review, Codex P1-2, decision D3): the explicit open wins, as an Open replay pressed beside a paused run does natively, and the Study opens on the replay; fails_when=the run's viewport lease finds the closed reader and leaves its recording, so the load the learner asked for ends without the replay and without an error; no_claim=the real recording store's timing (a held index read stands in for a slow disk); the agent's MCP start (the service's start and the presentation's viewport factory are called directly); Cursor's redirect beside the Agent part (no stop file is revealed here)
+test('in Cursor, a replay the learner opens while the Study is closed is still opened when an agent’s run takes its Application pane while the replay loads', async () => {
+  // Arrange: the Study is closed; the recording's index read of the learner's Open replay waits until the test lets it answer.
+  const { harness, chat } = await cursorBesideAgentChat()
+  try {
+    chat.focusTab()
+    const recordings = harness.reader['recordings']!
+    const read = recordings.read.bind(recordings)
+    let readEntered = (): void => {}
+    let releaseRead = (): void => {}
+    const entered = new Promise<void>((resolve) => {
+      readEntered = resolve
+    })
+    const released = new Promise<void>((resolve) => {
+      releaseRead = resolve
+    })
+    recordings.read = async (studyId) => {
+      // Only the read made once the load made the recording the reader's waits.
+      if (harness.reader['recordingActive']) {
+        readEntered()
+        await released
+      }
+      return read(studyId)
+    }
+    const opening = harness.reader.openRecording(harness.studyId).then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error.message : 'refused'),
+    )
+    await entered
+    // An agent's run is admitted while the replay still loads, and its viewport lease takes the Application pane before the load ends.
+    const receipt = harness.service.start({
+      instanceId: harness.service.instanceId,
+      profile: 'repository-browser',
+      configuration: harness.configuration,
+      key: 'live',
+    })
+    const record = harness.service.record(receipt)
+    await record.preparation
+    const runtimeId = record.runtime?.id
+    assert.ok(runtimeId, 'The service refused the run.')
+    await harness.reader.presentation.createViewport(
+      runtimeId,
+      () => {},
+      () => {},
+      'normal',
+    )
+
+    // Act: the index read answers and the load goes on.
+    releaseRead()
+    const openRefusal = await opening
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      {
+        openRefusal,
+        recordingStudy: harness.controller.state().studyId,
+        readiness: harness.controller.state().readiness,
+        applicationGroup: editorGroupTabs(harness).find((group) =>
+          group.tabs.some(isApplicationTab),
+        ),
+      },
+      {
+        openRefusal: undefined,
+        recordingStudy: harness.studyId,
+        readiness: 'ready',
+        applicationGroup: {
+          column: 1,
+          tabs: ['codebook · Recorded application'],
+        },
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=a held replay beside a run that leases no Application pane (a Node script run an agent starts while the Study is closed): the replay stays the reader's when the closed Study opens again, as before Cycle 0162 (only a run whose lease leaves the recording yields it); fails_when=every newer unstopped run, whatever its profile, makes the entry into the closed reader leave the replay; no_claim=the service's own Node script start (a copy of a started repository-browser record with the node-script profile and no runtime stands for it); the script run's own panes; an agent's entry while the chat keeps the keyboard (the todo order of studyWorkspaceReplayCursorPlacement.test.ts, which this fix does not change)
 test('in Cursor, a Node script run an agent starts while the closed Study holds a replay leaves that replay the Study’s', async () => {
   // Arrange: the learner watched a saved replay and closed the Study; then a Node script run is the window's current run.
