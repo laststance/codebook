@@ -107,23 +107,42 @@ async function seekTo(harness: Harness, positionMs: number): Promise<void> {
 
 /**
  * Builds the state of Cycle 0161's native check: a saved replay is read at the recorded stop (100 ms), the learner drags the recorded source's tab into the Application's group, the editor reports the covered Application, and the next recorded stop (228 ms) is refused with "Application ownership changed".
+ *
+ * The fixture asserts its own premise, so a test that builds on it cannot pass when the cover or the refusal never happened; a preparation that fails closes the harness, which its caller never receives.
  * @returns The harness with the replay failed at 228 ms and the Application behind the source.
+ * @throws The assertion or the harness error of a preparation step, after the harness was closed.
  * @example const harness = await replayFailedBehindDraggedSource()
  */
 async function replayFailedBehindDraggedSource(): Promise<Harness> {
   const harness = await recordedReaderHarness(true, true)
-  await harness.reader.openRecording(harness.studyId)
-  await harness.controller.settle()
-  await seekTo(harness, 100)
-  // The learner drags the source's tab into the Application's group (column 1), where it stands in front of the pane.
-  harness.moveSource(1)
-  harness
-    .nativePanels()
-    .find((panel) => panel.kind === 'codebook.scopedBrowser')
-    ?.notifyViewState()
-  await harness.controller.settle()
-  await seekTo(harness, 228)
-  return harness
+  try {
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    await seekTo(harness, 100)
+    // The learner drags the source's tab into the Application's group (column 1), where it stands in front of the pane.
+    harness.moveSource(1)
+    harness
+      .nativePanels()
+      .find((panel) => panel.kind === 'codebook.scopedBrowser')
+      ?.notifyViewState()
+    await harness.controller.settle()
+    await seekTo(harness, 228)
+    // The Application stands behind the source's tab, and the move to 228 ms was refused for that.
+    assert.deepEqual(applicationGroup(harness), {
+      tabs: [APPLICATION_TAB_LABEL, 'Captured-source.mts'],
+      front: 'Captured-source.mts',
+    })
+    assert.equal(harness.controller.state().readiness, 'failed')
+    assert.equal(
+      harness.controller.state().reason,
+      'Error: Application ownership changed. Use Codebook: Focus Application or Restore layout explicitly.',
+    )
+    return harness
+  } catch (error) {
+    // The caller's `finally` starts only after this returns, so the harness of a failed preparation is closed here.
+    await harness.close()
+    throw error
+  }
 }
 
 /** What the learner sees once the Application and the source stand in their own groups and the moment being read (100 ms) is shown again. */
@@ -246,6 +265,57 @@ test('Seeking after Restore layout from the covered stop presents the refused mo
       { ...REPLAY_RECOVERED_AT_100_MS, presentedMs: 228 },
       'the refused moment presented after Restore layout',
     )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's keyboard when Codebook: Focus Application recovers a covered replay and the learner clicks into a file of another group while the moment is shown again: the learner's file keeps the keyboard; fails_when=Focus Application brings the Application forward with the keyboard after its wait, so the learner's click into notes.ts is taken back by a pane they did not choose; no_claim=Cursor's own report of the cover (notifyViewState stands in for it), the pixels of the pane and a click's exact native events (focusMutableDraft stands in for it)
+test('Focus Application from the covered stop leaves the keyboard in the file the learner chose while the moment was shown again', async () => {
+  // Arrange: the replay stopped at 228 ms behind the dragged source, and the frame that shows the moment again is held.
+  const harness = await replayFailedBehindDraggedSource()
+  try {
+    const frame = harness.holdNextImage()
+
+    // Act: Focus Application recovers the replay; while its frame is awaited the learner clicks into notes.ts of the third group.
+    const focusing = harness.reader.action('focus-app')
+    await frame.started
+    harness.focusMutableDraft('notes.ts', 3)
+    frame.release()
+    await focusing
+    await harness.controller.settle()
+
+    // Assert
+    await expectReplay(
+      harness,
+      REPLAY_RECOVERED_AT_100_MS,
+      'the committed moment shown again after Focus Application',
+    )
+    assert.deepEqual(
+      {
+        activeColumn: harness.editor.window.tabGroups.activeTabGroup.viewColumn,
+        activeFile: harness.editor.window.activeTextEditor?.document.uri.path
+          .split('/')
+          .at(-1),
+      },
+      { activeColumn: 3, activeFile: 'notes.ts' },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the keyboard of Codebook: Focus Application from the covered stop when nobody else moves it: the Application pane ends with the keyboard, as the command promises; fails_when=the recovery's wait is followed by no reveal of the Application, so the pane is in front but the keyboard stays where the Restore left it; no_claim=Cursor's own report of the cover (notifyViewState stands in for it) and the pixels of the pane
+test('Focus Application from the covered stop gives the Application pane the keyboard when the learner moves nothing', async () => {
+  // Arrange: the replay stopped at 228 ms behind the dragged source.
+  const harness = await replayFailedBehindDraggedSource()
+  try {
+    // Act
+    await harness.reader.action('focus-app')
+    await harness.controller.settle()
+
+    // Assert
+    assert.equal(harness.editor.window.tabGroups.activeTabGroup.viewColumn, 1)
   } finally {
     await harness.close()
   }

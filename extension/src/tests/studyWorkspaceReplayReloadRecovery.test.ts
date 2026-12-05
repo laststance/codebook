@@ -64,35 +64,54 @@ function replayAfterReload(harness: Harness) {
 
 /**
  * Builds the state of Cycle 0161's native check: a saved replay is read at the recorded stop (100 ms), the learner drags the recorded source's tab into the Application's group, the editor reports the covered Application, and the next recorded stop (228 ms) is refused with "Application ownership changed".
+ *
+ * The fixture asserts its own premise, so a test that builds on it cannot pass when the cover or the refusal never happened; a preparation that fails closes the harness, which its caller never receives.
  * @returns The harness with the replay failed at 228 ms and the Application behind the source.
+ * @throws The assertion or the harness error of a preparation step, after the harness was closed.
  * @example const harness = await replayFailedBehindDraggedSource()
  */
 async function replayFailedBehindDraggedSource(): Promise<Harness> {
   const harness = await recordedReaderHarness(true, true)
-  await harness.reader.openRecording(harness.studyId)
-  await harness.controller.settle()
-  harness.controller.command({
-    action: 'seek',
-    studyId: harness.studyId,
-    expectedRevision: harness.controller.state().revision,
-    positionMs: 100,
-  })
-  await harness.controller.settle()
-  // The learner drags the source's tab into the Application's group (column 1), where it stands in front of the pane.
-  harness.moveSource(1)
-  harness
-    .nativePanels()
-    .find((panel) => panel.kind === 'codebook.scopedBrowser')
-    ?.notifyViewState()
-  await harness.controller.settle()
-  harness.controller.command({
-    action: 'seek',
-    studyId: harness.studyId,
-    expectedRevision: harness.controller.state().revision,
-    positionMs: 228,
-  })
-  await harness.controller.settle()
-  return harness
+  try {
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    harness.controller.command({
+      action: 'seek',
+      studyId: harness.studyId,
+      expectedRevision: harness.controller.state().revision,
+      positionMs: 100,
+    })
+    await harness.controller.settle()
+    // The learner drags the source's tab into the Application's group (column 1), where it stands in front of the pane.
+    harness.moveSource(1)
+    harness
+      .nativePanels()
+      .find((panel) => panel.kind === 'codebook.scopedBrowser')
+      ?.notifyViewState()
+    await harness.controller.settle()
+    harness.controller.command({
+      action: 'seek',
+      studyId: harness.studyId,
+      expectedRevision: harness.controller.state().revision,
+      positionMs: 228,
+    })
+    await harness.controller.settle()
+    // The Application stands behind the source's tab, and the move to 228 ms was refused for that.
+    assert.deepEqual(applicationGroup(harness), {
+      tabs: [APPLICATION_TAB_LABEL, 'Captured-source.mts'],
+      front: 'Captured-source.mts',
+    })
+    assert.equal(harness.controller.state().readiness, 'failed')
+    assert.equal(
+      harness.controller.state().reason,
+      'Error: Application ownership changed. Use Codebook: Focus Application or Restore layout explicitly.',
+    )
+    return harness
+  } catch (error) {
+    // The caller's `finally` starts only after this returns, so the harness of a failed preparation is closed here.
+    await harness.close()
+    throw error
+  }
 }
 
 // Value: protects=the learner's Reload saved recording after the recorded source's tab stands in front of the Application (the covered state of Cycle 0161's native check, left by a hand drag): the replay is ready again at the moment the learner was reading (100 ms) with the Application in front of its own group and the source beside it; fails_when=the Reload loads the recording into the covered pane and the source's show covers the Application again, so the replay reads ready while the Application is still behind the source tab; no_claim=Cursor's own report of the cover (notifyViewState stands in for it), the pixels of the pane and VS Code's own drag of a tab (moveSource stands in for it)
@@ -145,6 +164,55 @@ test('Reload saved recording over a covered Application is not cancelled by the 
     await harness.controller.settle()
 
     // Assert
+    assert.deepEqual(replayAfterReload(harness), {
+      readiness: 'ready',
+      presentedMs: 100,
+      reason: undefined,
+      errors: [],
+      application: {
+        tabs: [APPLICATION_TAB_LABEL],
+        front: APPLICATION_TAB_LABEL,
+      },
+      sourceVisible: true,
+    })
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's Reload saved recording when its Restore is refused (another window kept the desktop focus) while the Application stands behind the source: the refusal stays shown, no load starts, and the replay stays as it was, so a later Reload with the focus back restores the layout and ends ready with the Application in front; fails_when=the Reload goes on after the refused Restore and loads the recording into the layout that still covers the Application, which leaves the load pending (idle when the editor reports the cover while the frame paints) or ready with the Application behind the source; no_claim=Cursor's own report of the cover (notifyViewState stands in for it), the pixels of the pane and which native refusal ends a Restore (an unfocused window stands in for it)
+test('Reload saved recording after a refused Restore starts no load over the covered Application and works once the Restore can run', async () => {
+  // Arrange: the replay stopped at 228 ms behind the dragged source, and another window has the desktop focus, so the Restore is refused.
+  const harness = await replayFailedBehindDraggedSource()
+  try {
+    const revisionBefore = harness.controller.state().revision
+    harness.changeWindowFocus(false)
+
+    // Act: the learner presses Reload saved recording.
+    await harness.reader.action('reload-recording', true)
+    await harness.controller.settle()
+    const refused = {
+      readiness: harness.controller.state().readiness,
+      revision: harness.controller.state().revision,
+      errors: [...harness.reader.inspect().view!.errors],
+      application: applicationGroup(harness),
+    }
+    harness.changeWindowFocus(true)
+    await harness.reader.action('reload-recording', true)
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(refused, {
+      readiness: 'failed',
+      revision: revisionBefore,
+      errors: [
+        'Error: Focus this Codebook work window before changing its presentation.',
+      ],
+      application: {
+        tabs: [APPLICATION_TAB_LABEL, 'Captured-source.mts'],
+        front: 'Captured-source.mts',
+      },
+    })
     assert.deepEqual(replayAfterReload(harness), {
       readiness: 'ready',
       presentedMs: 100,
