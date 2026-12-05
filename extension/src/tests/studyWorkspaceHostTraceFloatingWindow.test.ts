@@ -1,5 +1,5 @@
 /**
- * Reads the six VS Code 1.149.0 takes of a replay beside a floating window of text editors (nextjs-dashboard, Codebook 0.2.156, recorded in the macOS Space on 2026-12-05; Cycle 0162, Issue 409 Task 2, defect N9).
+ * Reads the eight VS Code 1.149.0 takes of a replay beside a floating window of text editors (nextjs-dashboard, recorded in the macOS Space on 2026-12-05; Cycle 0162, Issue 409 Task 2, defect N9). The first six were recorded with Codebook 0.2.156, the build that still had the defect.
  *
  * In every take the main window holds the Recorded application in its only group and the captured source stands in a floating window (View: Move Editor into New Window); with two floating groups the second holds the captured source again and `package.json` (the floating window was split). The marks name the step that starts next:
  * - `close-main-tab`: the learner closes only the main window's Recorded application tab. `outline-click`: a click on the Learning Outline item. `reload-saved-recording` (one take): Reload saved recording in Playback details.
@@ -7,6 +7,8 @@
  * `chat-closed` in a file name means the Chat view was not the selected one (in the one-group Close All take the secondary side bar was hidden); `chat-open` means it was shown.
  *
  * What the takes show, asserted below with their counts: the close of the Recorded application tab leaves column 1 empty and active with one tab event and no group event, whatever the floating window holds; beside two floating groups Codebook 0.2.156 then produced no editor event at all for the click and the reload (the failing state of N9: its retirement of the empty group asked for a close the editor never performs), while beside one floating group the click placed the Application again. View: Close All Editor Groups closes the floating window too and leaves one empty group, after which the click places the Application and the captured source again.
+ *
+ * Two more takes come from the build that holds the N9 fix (Codebook 0.2.157, build `2920fa02d`, recorded in the same Space on 2026-12-05 as native check V2; the Chat view was not the selected one): beside three floating groups (the third holds `package.json` and `tsconfig.json`) the same close of the Recorded application tab, then the `outline-click`. In the second of them the mark `click-into-floating-file` precedes the click: the learner clicks into `package.json` of a floating group first. They show that the click then places the Recorded application in a new group of the main window, that the emptied group stays, and that the floating groups keep their tabs; and, while a floating file holds the keyboard, that the editor names its floating group active and answers a layout read with the floating window's three groups, until the click on the Learning Outline item makes the main window's emptied group the active one again.
  *
  * These tests read the takes; they do not drive the Study. The window tests of `studyWorkspaceReplayReopenFloatingWindow.test.ts` drive it on a fake editor whose kept empty group and missing group event are the ones recorded here. The two replays of the `close-main-tab` window are skipped: the fake cannot build the takes' start state.
  */
@@ -331,3 +333,172 @@ for (const take of [
     )
   })
 }
+
+/** The three floating groups of native check V2's takes, as the editor lists them behind the main window's group. */
+const THREE_FLOATING_GROUPS = [
+  ['Captured-source.mts'],
+  ['Captured-source.mts', 'package.json'],
+  ['package.json', 'tsconfig.json'],
+]
+
+/** The two takes of the fixed build (Codebook 0.2.157): only the Recorded application tab closes beside three floating groups, then the Learning Outline click. */
+const THREE_FLOATING_GROUP_TAKES = [
+  {
+    keyboard: 'the main window keeps the keyboard',
+    name: 'vscode-close-application-tab-three-floating-groups-chat-closed-vscode-1.149.0.jsonl',
+    closeEnds: 'outline-click',
+    layoutAfterClose: { orientation: 0, groups: [{ size: 846 }] },
+    clickEvents: { groupsChanged: 5, tabsChanged: 3, selection: 1 },
+  },
+  {
+    keyboard: 'a floating file takes the keyboard before the click',
+    name: 'vscode-close-application-tab-three-floating-groups-keyboard-in-floating-chat-closed-vscode-1.149.0.jsonl',
+    closeEnds: 'click-into-floating-file',
+    layoutAfterClose: { orientation: 1, groups: [{ size: 516 }] },
+    // The click on the Learning Outline item first takes the keyboard back: one active-editor event and one more group event than in the other take.
+    clickEvents: { activeTextEditor: 1, groupsChanged: 6, tabsChanged: 3 },
+  },
+]
+
+for (const take of THREE_FLOATING_GROUP_TAKES) {
+  // Value: protects=the recorded result of the N9 fix beside three floating groups (acceptance criterion 4 of Issue 409 asks for a take of two and of three): in VS Code 1.149.0 with Codebook 0.2.157 the close of only the main window's Recorded application tab is one tab event and leaves column 1 empty and active with a layout read of one group, and the Learning Outline click then opens a new group in the main window with the Recorded application in it, keeps the emptied group, and leaves every floating group's tabs as they were; fails_when=the committed take is replaced or edited so that the click produces no event (the state before the fix), a floating group loses or gains a tab, or the Recorded application ends in another group; no_claim=the Study's own behavior (no Study runs here; the window tests of studyWorkspaceReplayReopenFloatingWindow.test.ts drive it on the fake), other VS Code versions, the Chat view shown, and the 864 ms and 1,061 ms the presentations took (in the run log of Issue 409)
+  test(`VS Code 1.149.0’s take of a closed Recorded application tab beside three floating groups shows the Learning Outline click placing the Recorded application again with Codebook 0.2.157, ${take.keyboard}`, () => {
+    // Arrange
+    const trace = takeTrace(take.name)
+
+    // Act
+    const closeWindow = hostTraceWindow(trace, 'close-main-tab', take.closeEnds)
+    const clickWindow = hostTraceWindow(trace, 'outline-click')
+
+    // Assert
+    assert.deepEqual(
+      {
+        build: `${trace.header.host} ${trace.header.hostVersion}, Codebook ${trace.header.codebookVersion}`,
+        start: groupsOf(closeWindow.start.snapshot),
+        closeEvents: eventCounts(closeWindow),
+        afterClose: groupsOf(closeWindow.trace.finalSnapshot),
+        layoutAfterClose: closeWindow.trace.finalLayout,
+        clickEvents: eventCounts(clickWindow),
+        afterClick: groupsOf(clickWindow.trace.finalSnapshot),
+        layoutAfterClick: clickWindow.trace.finalLayout,
+      },
+      {
+        build: 'Visual Studio Code 1.149.0, Codebook 0.2.157',
+        start: [
+          {
+            column: 1,
+            active: true,
+            tabs: ['codebook · Recorded application'],
+          },
+          { column: 2, active: false, tabs: THREE_FLOATING_GROUPS[0] },
+          { column: 3, active: false, tabs: THREE_FLOATING_GROUPS[1] },
+          { column: 4, active: false, tabs: THREE_FLOATING_GROUPS[2] },
+        ],
+        closeEvents: { tabsChanged: 1 },
+        afterClose: [
+          { column: 1, active: true, tabs: [] },
+          { column: 2, active: false, tabs: THREE_FLOATING_GROUPS[0] },
+          { column: 3, active: false, tabs: THREE_FLOATING_GROUPS[1] },
+          { column: 4, active: false, tabs: THREE_FLOATING_GROUPS[2] },
+        ],
+        layoutAfterClose: take.layoutAfterClose,
+        clickEvents: take.clickEvents,
+        // The editor lists the emptied group first, now as column 2; the new group with the Recorded application is column 1 and active, and the floating groups moved one column on with their tabs.
+        afterClick: [
+          { column: 2, active: false, tabs: [] },
+          {
+            column: 1,
+            active: true,
+            tabs: ['codebook · Recorded application'],
+          },
+          { column: 3, active: false, tabs: THREE_FLOATING_GROUPS[0] },
+          { column: 4, active: false, tabs: THREE_FLOATING_GROUPS[1] },
+          { column: 5, active: false, tabs: THREE_FLOATING_GROUPS[2] },
+        ],
+        layoutAfterClick: {
+          orientation: 1,
+          groups: [{ size: 258 }, { size: 258 }],
+        },
+      },
+    )
+  })
+}
+
+// Value: protects=the editor facts the N9 rule's keyboard limits rest on (namesMainEditorBesideEditorParts asks that the editor name the main window's first group and that no text editor be active): in VS Code 1.149.0, while a file of the floating window holds the keyboard the editor names that floating group active, a text editor is active and a layout read answers the floating window's three groups, and a pointer click on the Learning Outline item first ends the active text editor, then names the main window's emptied group active with a layout read of one group, before any group opens for the replay; fails_when=the committed take is replaced or edited so that the layout read beside an active floating file answers the main window's one group, or so that a group opens for the replay while the floating group is still the active one; no_claim=an entry that starts while the floating window still holds the keyboard (an agent's open, or the Command Palette run from the floating window: this take does not hold one, and the window tests cover it on the fake), the Study's own behavior, and other VS Code versions
+test('VS Code 1.149.0’s take of a click into a floating file names that floating group active with a layout read of the floating window, and the Learning Outline click names the main window’s emptied group again before a group opens for the replay', () => {
+  // Arrange
+  const trace = takeTrace(
+    'vscode-close-application-tab-three-floating-groups-keyboard-in-floating-chat-closed-vscode-1.149.0.jsonl',
+  )
+
+  // Act
+  const keyboardWindow = hostTraceWindow(
+    trace,
+    'click-into-floating-file',
+    'outline-click',
+  )
+  const clickEvents = hostTraceWindow(
+    trace,
+    'outline-click',
+  ).trace.segments.flatMap((segment) => segment.events)
+  const firstGroupEvent = clickEvents.find(
+    (event) => event.kind === 'groupsChanged',
+  )
+
+  // Assert
+  assert.deepEqual(
+    {
+      keyboardEvents: eventCounts(keyboardWindow),
+      whileFloatingFileHoldsKeyboard: groupsOf(
+        keyboardWindow.trace.finalSnapshot,
+      ),
+      layoutWhileFloatingFileHoldsKeyboard: keyboardWindow.trace.finalLayout,
+      firstEventsOfClick: clickEvents
+        .slice(0, 3)
+        .map((event) => [event.kind, event.data]),
+      atFirstGroupEvent: groupsOf(firstGroupEvent?.snapshot),
+      layoutAtFirstGroupEvent: firstGroupEvent?.layout,
+    },
+    {
+      keyboardEvents: { groupsChanged: 2, activeTextEditor: 2, selection: 1 },
+      whileFloatingFileHoldsKeyboard: [
+        { column: 1, active: false, tabs: [] },
+        { column: 2, active: false, tabs: THREE_FLOATING_GROUPS[0] },
+        { column: 3, active: true, tabs: THREE_FLOATING_GROUPS[1] },
+        { column: 4, active: false, tabs: THREE_FLOATING_GROUPS[2] },
+      ],
+      layoutWhileFloatingFileHoldsKeyboard: {
+        orientation: 0,
+        groups: [{ size: 220 }, { size: 220 }, { size: 220 }],
+      },
+      // No text editor is active any more, then column 1 (index 0) changes: it becomes the active group. Only the third event opens a group (index 1) for the replay.
+      firstEventsOfClick: [
+        ['activeTextEditor', {}],
+        [
+          'groupsChanged',
+          { opened: [], closed: [], changed: [{ groupIndex: 0 }] },
+        ],
+        [
+          'groupsChanged',
+          {
+            opened: [{ groupIndex: 1 }],
+            closed: [],
+            changed: [
+              { groupIndex: 0 },
+              { groupIndex: 2 },
+              { groupIndex: 3 },
+              { groupIndex: 4 },
+            ],
+          },
+        ],
+      ],
+      atFirstGroupEvent: [
+        { column: 1, active: true, tabs: [] },
+        { column: 2, active: false, tabs: THREE_FLOATING_GROUPS[0] },
+        { column: 3, active: false, tabs: THREE_FLOATING_GROUPS[1] },
+        { column: 4, active: false, tabs: THREE_FLOATING_GROUPS[2] },
+      ],
+      layoutAtFirstGroupEvent: { orientation: 1, groups: [{ size: 516 }] },
+    },
+  )
+})
