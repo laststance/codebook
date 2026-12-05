@@ -1002,6 +1002,8 @@ export class StudyWorkspace {
   private recordingActive = false
   /** The run that was current when the active recording became the reader's ({@link markRecordingActive}), `undefined` when none was; {@link yieldHiddenRecordingToNewerRun} tells by it a run that started later. */
   private recordingRunId?: string
+  /** How many explicit opens of a recording are loading now ({@link loadPlayback}, not the read an entry's reveal restarts): while one loads, a run's Application lease and an entry leave the closed reader's recording alone, so the open the learner or an agent asked for wins over a run that started meanwhile (Cycle 0162 ship review, Codex P1-2, decision D3). */
+  private explicitRecordingLoads = 0
   /** The study whose same-study Reload is loading its recording again: from the Reload's leave until {@link loadPlayback} makes the recording active again or a newer departure supersedes it ({@link leavePlayback}, {@link close}); a failed load keeps it. While it is set the summary composition still shows that browser replay, so the Reload's loading, error and retry messages reach its Learning summary (Cycle 0052 tasks 3 and 18). */
   private recordingReloadStudyId?: string
   /** The captured-source tabs of the browser replay that were open when it was last left, with the address each had, held as the editor's own tab objects (F485): kept until a test replay's first slot show gets the editor to close them (a refused close keeps them for the next show, F484), or until a browser replay starts, the test replay's slot ends or the reader closes (F482). A tab the learner closes by hand leaves it ({@link forgetClosedRetiredBrowserReplayTabs}), so one the learner opens after the replay was left, even at a recorded address, is a different tab and is not in it; an editor that rebuilds its tab objects (Cursor, at a removed group) leaves entries no tab object matches, and those match by their address (F466, F474). */
@@ -8541,8 +8543,8 @@ export class StudyWorkspace {
     runStopFiles?: () => readonly string[]
   }): Promise<BrowserViewport> {
     const { runId, keepsEndedPane } = input
-    // A new run may replace a closed reader, but an open recording keeps its independently selected film.
-    if (!this.opened) this.leavePlayback()
+    // A new run may replace a closed reader, but an open recording keeps its independently selected film, and so does a closed reader's recording that an explicit open is still loading (Codex P1-2, decision D3).
+    if (!this.opened && this.explicitRecordingLoads === 0) this.leavePlayback()
     const panel = await this.prepareApplicationGroup(
         input.signal,
         undefined,
@@ -11343,13 +11345,28 @@ export class StudyWorkspace {
     return this.replayOpening.markAgentRecordingOpen(studyId)
   }
 
-  /** Forwards to {@link ReplayOpening.loadPlayback}, where this member's body moved (Cycle 0094 task 13). */
-  private loadPlayback(
+  /**
+   * Forwards to {@link ReplayOpening.loadPlayback}, where this member's body moved (Cycle 0094 task 13), and counts an explicit open in {@link explicitRecordingLoads} until its load ends or fails.
+   * @param studyId - The study whose recording loads.
+   * @param signal - Cancels the load when a newer control supersedes it.
+   * @param restartsHiddenLoad - `true` for the read an entry's reveal restarted; it is no new open and is not counted.
+   * @returns The loaded recording.
+   * @example await this.loadPlayback(id, signal)
+   */
+  private async loadPlayback(
     studyId: string,
     signal: AbortSignal,
     restartsHiddenLoad?: boolean,
   ): Promise<PlaybackData> {
-    return this.replayOpening.loadPlayback(studyId, signal, restartsHiddenLoad)
+    // Only an explicit open wins over a run that starts while it loads; a restarted read belongs to the entry that revealed it.
+    if (restartsHiddenLoad)
+      return await this.replayOpening.loadPlayback(studyId, signal, true)
+    this.explicitRecordingLoads += 1
+    try {
+      return await this.replayOpening.loadPlayback(studyId, signal, false)
+    } finally {
+      this.explicitRecordingLoads -= 1
+    }
   }
 
   /** Whether the replay reader's panes exist, for {@link PlaybackController}'s reload and control guards and for {@link showSavedStudy} before it asks whether the editor area is hidden: open and not closing. @example this.replayReaderOpen */
@@ -11464,7 +11481,7 @@ export class StudyWorkspace {
    * Leaves the recording a closed reader still holds once a run that started after that recording became the reader's is current, neither stopped nor stopping, and leases an Application pane; called by {@link open} for an entry into a closed reader at its start and again right before it plans its composition, so a run admitted during the entry's waits yields it too.
    * The service admits a run while the reader is closed, because a closed reader shows nothing, and that run's Application lease leaves such a recording ({@link leaseApplicationViewport}); an entry that comes before the lease, as an agent's open of the closed reader during a slow preparation, presented the recording again into the run's Application group, and beside Cursor's Agent chat part its recorded source opened in front of that pane, then the run's own captured file too (Cycle 0162 N6, native takes of Cursor 3.33.23).
    * Only the runs whose lease would leave the recording yield it: a repository browser run and a Chrome extension run lease the Application pane; a Node script, test or server run leases none, and the recording stays as before.
-   * A recording the learner opened beside the current run (an Open replay at the run's pause) stays: it became the reader's after that run started.
+   * A recording the learner opened beside the current run (an Open replay at the run's pause) stays: it became the reader's after that run started. So does a recording an explicit open is still loading ({@link explicitRecordingLoads}), whichever run started meanwhile.
    * @example this.yieldHiddenRecordingToNewerRun() // the reader opens on the run an agent started while it was closed, not on the replay it showed before
    */
   private yieldHiddenRecordingToNewerRun(): void {
@@ -11475,7 +11492,8 @@ export class StudyWorkspace {
       !current ||
       current.stopped ||
       current.stopping ||
-      current.id === this.recordingRunId
+      current.id === this.recordingRunId ||
+      this.explicitRecordingLoads > 0
     )
       return
     // A run that leases no Application pane would leave nothing on its lease, so it leaves nothing here either.

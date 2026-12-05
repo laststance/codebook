@@ -209,7 +209,7 @@ test('in Cursor, a replay the learner opened beside the current run is shown aga
   }
 })
 
-// Value: protects=the learner's Open replay while the Study is closed, when an agent's run is admitted during the replay's loading (the window between the load's start and its open of the reader, Cycle 0162 review round): the replay the learner asked for is the reader's when its load ends; fails_when=the closed reader's open, made by the load itself, finds a run newer than the one noted at the load's start and leaves the recording it is loading, so the load is cancelled and the reader opens without the replay; no_claim=the real recording store's timing (a held index read stands in for a slow disk); the agent's MCP start (the service's start is called directly); the run's Application viewport lease, which is not acquired in this test: a lease that comes while the replay still loads in the closed Study still ends that load (Cycle 0162 ship review, Codex P1-2, deferred)
+// Value: protects=the learner's Open replay while the Study is closed, when an agent's run is admitted during the replay's loading (the window between the load's start and its open of the reader, Cycle 0162 review round): the replay the learner asked for is the reader's when its load ends; fails_when=the closed reader's open, made by the load itself, finds a run newer than the one noted at the load's start and leaves the recording it is loading, so the load is cancelled and the reader opens without the replay; no_claim=the real recording store's timing (a held index read stands in for a slow disk); the agent's MCP start (the service's start is called directly); the run's Application viewport lease, which is not acquired in this test: a lease that comes while the replay still loads in the closed Study is the next test's (Cycle 0162 ship review, Codex P1-2, decision D3)
 test('in Cursor, a replay the learner opens while the Study is closed stays the reader’s when an agent’s run is admitted while it loads', async () => {
   // Arrange: the Study is closed; the recording's index read of the learner's Open replay waits until the test lets it answer.
   const { harness, chat } = await cursorBesideAgentChat()
@@ -345,6 +345,74 @@ test('in Cursor, a replay the learner opens while the Study is closed is still o
           column: 1,
           tabs: ['codebook · Recorded application'],
         },
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's Open replay while the Study is closed, when an agent's run is admitted after the load noted the current run, while the load's own entry into the closed Study still waits (Cycle 0162 ship review, Codex P1-2, decision D3): the explicit open wins and the Study opens on the replay; fails_when=the entry's second yield, right before its composition, finds a run newer than the one the load noted and leaves the recording the load is opening, so the load ends without the replay; no_claim=the real length of the entry's waits (a held progress refresh stands in); the agent's MCP start (the service's start is called directly); the run's Application lease (not acquired here)
+test('in Cursor, a replay the learner opens while the Study is closed is still opened when an agent’s run is admitted while the load opens the Study', async () => {
+  // Arrange: the Study is closed; the progress refresh of the entry that the learner's Open replay makes into the closed Study waits until the test lets it answer.
+  const { harness, chat } = await cursorBesideAgentChat()
+  try {
+    chat.focusTab()
+    const refreshProgress = harness.reader['refreshProgress'].bind(
+      harness.reader,
+    )
+    let refreshEntered = (): void => {}
+    let releaseRefresh = (): void => {}
+    const entered = new Promise<void>((resolve) => {
+      refreshEntered = resolve
+    })
+    const released = new Promise<void>((resolve) => {
+      releaseRefresh = resolve
+    })
+    let holdsNextRefresh = true
+    harness.reader['refreshProgress'] = async (): Promise<void> => {
+      // Only the refresh of the load's own entry waits, once: the recording is the reader's by then and the explicit load is still running.
+      if (
+        holdsNextRefresh &&
+        harness.reader['recordingActive'] &&
+        harness.reader['explicitRecordingLoads'] > 0
+      ) {
+        holdsNextRefresh = false
+        refreshEntered()
+        await released
+      }
+      return refreshProgress()
+    }
+    const opening = harness.reader.openRecording(harness.studyId).then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error.message : 'refused'),
+    )
+    await entered
+    // An agent's run is admitted while the load's entry waits.
+    const receipt = harness.service.start({
+      instanceId: harness.service.instanceId,
+      profile: 'repository-browser',
+      configuration: harness.configuration,
+      key: 'live',
+    })
+    await harness.service.record(receipt).preparation
+
+    // Act: the entry goes on.
+    releaseRefresh()
+    const openRefusal = await opening
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      {
+        openRefusal,
+        recordingStudy: harness.controller.state().studyId,
+        readiness: harness.controller.state().readiness,
+      },
+      {
+        openRefusal: undefined,
+        recordingStudy: harness.studyId,
+        readiness: 'ready',
       },
     )
   } finally {
