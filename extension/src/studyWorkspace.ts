@@ -7372,6 +7372,8 @@ export class StudyWorkspace {
       return
     }
     if (action === 'reload-recording') {
+      // A recording whose Application stands behind another tab is loaded into a layout that would cover it again, so the Restore the status line names comes first.
+      await this.restoreLayoutOfCoveredApplication(fromPane)
       await this.reloadShownRecording()
       return
     }
@@ -7416,34 +7418,7 @@ export class StudyWorkspace {
         this.isShowingNativeVariables = false
       }
     }
-    if (action === 'arrange') {
-      try {
-        // A Study click can precede Cursor's native focus notification after unmaximizing Application.
-        if (this.contextPanel)
-          await this.focusPaneForGridCommand(this.contextPanel)
-        const state = this.presentationState()
-        // A command's Restore was pressed in no pane: beside Cursor's chat part the named pane's tab is the chat's place (row 638).
-        await this.changePresentation(
-          {
-            presentationId: state.presentationId,
-            expectedRevision: state.presentationControlRevision,
-            mode: state.mode,
-            action: 'restore',
-          },
-          'learner',
-          fromPane,
-        )
-      } catch (error) {
-        if (this.closing || this.disposed) throw error
-        // The line begins with one error name, which the report adds: the cause's own is taken off.
-        const cause = withoutErrorName(
-          error instanceof StudyError ? error.causeDetail : String(error),
-        )
-        // A refusal the presentation reason already shows (the status line outside the controls) is not told a second time as an error row; both are retired together by {@link retireRefusalLines} (F400).
-        if (isShownRefusal(this.presentationReason, cause)) this.publish()
-        else this.report('layout', new Error(cause))
-      }
-    }
+    if (action === 'arrange') await this.restoreLayoutForLearner(fromPane)
     if (action === 'current-file') {
       const study = this.selectedStudy()
       const path =
@@ -7609,6 +7584,64 @@ export class StudyWorkspace {
   /** Forwards to {@link ReplayOpening.reloadShownRecording}, where this member's body moved (Cycle 0094 task 13). */
   private reloadShownRecording(): Promise<void> {
     return this.replayOpening.reloadShownRecording()
+  }
+
+  /**
+   * Applies the Study's Restore layout as the learner's own control, and tells a refusal as the layout line instead of failing the control.
+   *
+   * The Study pane's Restore layout and Codebook: Restore Layout call it through {@link action}'s `arrange`, and {@link restoreLayoutOfCoveredApplication} calls it before a Reload.
+   *
+   * @param fromPane - `true` for a control the learner pressed in a Study pane, whose focus rule the arrangement follows; `false` for a command, which was pressed in no pane (beside Cursor's chat part the named pane's tab is the chat's place, row 638).
+   * @throws The error of a closing or disposed reader; every other refusal is shown as the layout line.
+   * @example await this.restoreLayoutForLearner(true)
+   */
+  private async restoreLayoutForLearner(fromPane: boolean): Promise<void> {
+    try {
+      // A Study click can precede Cursor's native focus notification after unmaximizing Application.
+      if (this.contextPanel)
+        await this.focusPaneForGridCommand(this.contextPanel)
+      const state = this.presentationState()
+      await this.changePresentation(
+        {
+          presentationId: state.presentationId,
+          expectedRevision: state.presentationControlRevision,
+          mode: state.mode,
+          action: 'restore',
+        },
+        'learner',
+        fromPane,
+      )
+    } catch (error) {
+      if (this.closing || this.disposed) throw error
+      // The line begins with one error name, which the report adds: the cause's own is taken off.
+      const cause = withoutErrorName(
+        error instanceof StudyError ? error.causeDetail : String(error),
+      )
+      // A refusal the presentation reason already shows (the status line outside the controls) is not told a second time as an error row; both are retired together by {@link retireRefusalLines} (F400).
+      if (isShownRefusal(this.presentationReason, cause)) this.publish()
+      else this.report('layout', new Error(cause))
+    }
+  }
+
+  /**
+   * Restores the Study layout before a Reload loads a recording whose Application stands behind another tab, so the Reload ends with the Application in front and not behind the source it shows (Cycle 0161 native check, Cursor 3.33.23: the covered Application's Reload stayed on "Loading the selected observation…").
+   *
+   * A Reload loads the recording into the pane and then shows the recorded source in its group. When the source's tab stands in the Application's group, as after the learner dragged it there, that show covers the pane again and the editor's report of the cover cancels the load, which nothing restarts while the pane stays covered. {@link action}'s `reload-recording` calls this first; a recording that is not covered keeps the learner's layout as it is.
+   *
+   * @param fromPane - Whether a control of a Study pane asked for the Reload ({@link restoreLayoutForLearner}).
+   * @example await this.restoreLayoutOfCoveredApplication(true) // the source tab leaves the Application's group, then the Reload loads
+   */
+  private async restoreLayoutOfCoveredApplication(
+    fromPane: boolean,
+  ): Promise<void> {
+    const app = this.app
+    if (
+      !app ||
+      !this.browserReplayShown() ||
+      !(this.replayApplicationCovered || this.isApplicationCoveredByTab(app))
+    )
+      return
+    await this.restoreLayoutForLearner(fromPane)
   }
 
   /**
