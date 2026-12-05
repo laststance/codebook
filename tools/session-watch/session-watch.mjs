@@ -282,7 +282,7 @@ const writeSample = () => {
     history,
     JSON.stringify({
       at: status.at,
-      key: status.verdict.key,
+      verdict: status.verdict.key,
       load1: status.host.load1,
       free: status.host.freePercent,
       sessions: status.sessions.map((s) => ({

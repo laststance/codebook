@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { sessionRoots, treeLoad, verdict } from './session-watch.mjs'
@@ -68,4 +69,36 @@ test('a claude subprocess without a terminal under a session is that session’s
   // Assert
   assert.deepEqual(roots, [100, 500])
   assert.equal(firstTree.rssMb, 1170)
+})
+
+// Value: protects=the watcher reaching the driving agent; fails_when=.claude/settings.json drops the watcher hook or the compaction restore; no_claim=Claude Code's own hook delivery
+test('the repository hooks run the session watch and keep the compaction restore', () => {
+  // Arrange
+  const settings = JSON.parse(
+    readFileSync(
+      new URL('../../.claude/settings.json', import.meta.url),
+      'utf8',
+    ),
+  )
+  const commandsOf = (event) =>
+    settings.hooks[event].flatMap((entry) =>
+      entry.hooks.map((hook) => hook.command),
+    )
+
+  // Act
+  const sessionStart = commandsOf('SessionStart')
+  const prompt = commandsOf('UserPromptSubmit')
+  const postTool = commandsOf('PostToolUse')
+
+  // Assert
+  assert.deepEqual(sessionStart, [
+    'node "$CLAUDE_PROJECT_DIR/.codex/restore-product-context.mjs"',
+    'node "$CLAUDE_PROJECT_DIR/tools/session-watch/session-watch.mjs" --hook',
+  ])
+  assert.deepEqual(prompt, [
+    'node "$CLAUDE_PROJECT_DIR/tools/session-watch/session-watch.mjs" --hook',
+  ])
+  assert.deepEqual(postTool, [
+    'node "$CLAUDE_PROJECT_DIR/tools/session-watch/session-watch.mjs" --hook',
+  ])
 })
