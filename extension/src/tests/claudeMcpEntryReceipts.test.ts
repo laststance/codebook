@@ -224,7 +224,7 @@ test(
     // Assert
     assert.equal(
       message,
-      `Codebook added its Claude Code MCP server named codebook to ${first.state} and still holds its record of it, but Claude Code uses ${second.state} now, so Codebook adds nothing there: a second server would overwrite that record. To set up there instead, make ${first.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), run claude mcp remove codebook --scope user there, run Codebook: Remove Managed Claude Code Setup while that file is in effect so that Codebook clears its record, then make ${second.state} the configuration file Claude Code uses again and run Codebook: Set Up AI Chat.`,
+      `Codebook added its Claude Code MCP server named codebook to ${first.state} and still holds its record of it, but Claude Code uses ${second.state} now, so Codebook adds nothing there: a second server would overwrite that record. To set up there instead, make ${first.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), run Codebook: Remove Managed Claude Code Setup there (it checks that the server standing in that file is the one Codebook added, and only then shows the command that takes it away), run that command, run Codebook: Remove Managed Claude Code Setup again while that file is in effect so that Codebook clears its record, then make ${second.state} the configuration file Claude Code uses again and run Codebook: Set Up AI Chat.`,
     )
     assert.deepEqual(await second.verbs(), [])
     assert.deepEqual(await second.servers(), {})

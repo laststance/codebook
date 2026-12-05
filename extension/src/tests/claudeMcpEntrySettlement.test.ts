@@ -118,7 +118,7 @@ const recordOf = (paths: Paths) => ({
  * @example otherFileHoldsServerSentence(first, second) // => 'Codebook added its Claude Code MCP server named codebook to /tmp/a/.claude.json, but Claude Code uses /tmp/b/.claude.json now, where a server named codebook stands that is not Codebook's, …'
  */
 const otherFileHoldsServerSentence = (recorded: Paths, active: Paths): string =>
-  `Codebook added its Claude Code MCP server named codebook to ${recorded.state}, but Claude Code uses ${active.state} now, where a server named codebook stands that is not Codebook's, so Codebook leaves that server alone, cannot tell whether its own still stands, and keeps its record: make ${recorded.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), run claude mcp remove codebook --scope user there, then run Codebook: Remove Managed Claude Code Setup again.`
+  `Codebook added its Claude Code MCP server named codebook to ${recorded.state}, but Claude Code uses ${active.state} now, where a server named codebook stands that is not Codebook's, so Codebook leaves that server alone, cannot tell whether its own still stands, and keeps its record: make ${recorded.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), then run Codebook: Remove Managed Claude Code Setup again there. Codebook shows the command that takes its server away only once that run has checked that the server standing in that file is the one Codebook added.`
 
 /**
  * Loads a second copy of the entry module whose `claude mcp add` is followed by a change of the files, the way the learner or another program acts while the command runs.

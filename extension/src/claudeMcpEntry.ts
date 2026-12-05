@@ -60,7 +60,7 @@ export interface ClaudeMcpReceipt extends ClaudeMcpEntrySpec {
   pending?: true
 }
 
-/** Which scope above the user scope declares a server named codebook, which Claude Code then uses in place of the user-scope one: `none`; `learner` for the learner's own scopes (the local scope of the home folder, the home `.mcp.json`), which the learner removes with `claude mcp remove`; `organization` for a managed file, which Claude Code does not let the learner remove. */
+/** Which scope above the user scope declares a server named codebook, which Claude Code then uses in place of the user-scope one: `none`; `learner` for the learner's own scopes (the local scope of the home folder, the home `.mcp.json`), which the learner removes with `claude mcp remove` (said only while no `managed-mcp.json` stands: under one Claude Code loads none of them, {@link ClaudeMcpInspection.exclusiveManagedFile}); `organization` for a managed file, which Claude Code does not let the learner remove and which wins over the learner's scopes. */
 type ShadowingScope = 'none' | 'learner' | 'organization'
 
 /** What one look at Claude Code's MCP entries found: the entry named codebook, the configuration file it was read from, the scope that takes its place, and the `managed-mcp.json` that takes the user scope out of use. */
@@ -68,9 +68,9 @@ interface ClaudeMcpInspection {
   /** `'other'` while a scope above the user scope declares `codebook` (Claude Code uses that server first), whatever the user scope holds. */
   entry: ClaudeMcpEntrySpec | 'missing' | 'other'
   config: ClaudeConfigIdentity
-  /** Which scope above the user scope declares `codebook`; a managed file is read only when no scope of the learner declares the server ({@link readScopesAboveUser}). */
+  /** Which scope above the user scope declares `codebook`; a managed file wins over the learner's scopes ({@link readScopesAboveUser}). */
   shadowedBy: ShadowingScope
-  /** The path of a readable `managed-mcp.json` that stands while no managed file and no other scope declares `codebook`: Claude Code then loads no user-scope server at all (the entry above stays as the file holds it). `undefined` when no such file stands. */
+  /** The path of a readable `managed-mcp.json` that stands while no managed file declares `codebook`: Claude Code then loads no user-scope server at all, and none of the learner's other scopes either (the entry above stays as the file holds it). `undefined` when no such file stands. */
   exclusiveManagedFile: string | undefined
 }
 
@@ -96,12 +96,13 @@ type ClaudeMcpEntryChange = 'added' | 'current'
 
 /**
  * How {@link removeClaudeMcpEntry} ended. Codebook never runs `claude mcp remove`, so it never removes the entry itself.
- * - `removed`: the entry is gone from the file the record names, so Codebook cleared its record (also a record of an earlier release whose entry is gone from the file it could mean).
+ * - `removed`: the entry is gone from the file the record names, so Codebook cleared its record.
+ * - `record-cleared`: a record of an earlier release, which names no file, was cleared because the file in effect holds no `codebook` server; the record cannot say which file the entry was added to, so Codebook cannot tell whether the entry is gone or stands in another configuration file, and it reports no removal.
  * - `manual-removal-needed`: the entry Codebook added still stands; it and its record stay, and the learner removes the entry with `claude mcp remove` (acting on the file `place` names) and runs the removal again.
  * - `not-installed`: no entry and no record existed (also a record that proved nothing, cleared).
  */
 export type ClaudeMcpEntryRemoval =
-  | { entry: 'removed' | 'not-installed' }
+  | { entry: 'removed' | 'record-cleared' | 'not-installed' }
   | { entry: 'manual-removal-needed'; place: ManualRemovalPlace }
 
 /**
@@ -278,7 +279,7 @@ function otherConfigWords(
 
 /**
  * Words the refusal of a removal whose record names another configuration file than the one Claude Code uses now: the entry may still stand in the recorded file, so Codebook does not clear the record, whatever the file in effect holds.
- * Called by {@link removeClaudeMcpEntry}. When the file in effect holds a `codebook` server, the sentence says that this server is not Codebook's and that Codebook leaves it alone: removing it settles nothing of the record, so the way out is the recorded file, never the server in front of the learner.
+ * Called by {@link removeClaudeMcpEntry}. When the file in effect holds a `codebook` server, the sentence says that this server is not Codebook's and that Codebook leaves it alone: removing it settles nothing of the record, so the way out is the recorded file, never the server in front of the learner. The sentence never names the manual `claude mcp remove`: Codebook has not read the recorded file, and a server of the learner's own may have replaced the entry there while another file was in effect, which that command would delete by name. It sends the learner back to Codebook's own removal in the recorded file, which checks the entry ({@link isRecordedEntry}) and only then shows the command ({@link manualRemoveSteps}).
  * @param recordedPath - The configuration file the record names.
  * @param recordedTarget - The file behind the links of `recordedPath` that the record names.
  * @param active - The configuration file Claude Code uses now.
@@ -296,16 +297,16 @@ const otherFileSentence = (
   const inActive = hasServerInActive
     ? `where a server named ${CLAUDE_MCP_SERVER_NAME} stands that is not Codebook's, so Codebook leaves that server alone, cannot tell whether its own still stands, and keeps its record`
     : `where no such server stands, so Codebook cannot tell whether it still stands and keeps its record`
-  return `Codebook added its Claude Code MCP server named ${CLAUDE_MCP_SERVER_NAME} to ${words.recorded}, but Claude Code uses ${words.active} now, ${inActive}: ${words.makeRecordedCurrent}, run ${MANUAL_REMOVE_COMMAND} there, then run ${REMOVE_COMMAND_TITLE} again.`
+  return `Codebook added its Claude Code MCP server named ${CLAUDE_MCP_SERVER_NAME} to ${words.recorded}, but Claude Code uses ${words.active} now, ${inActive}: ${words.makeRecordedCurrent}, then run ${REMOVE_COMMAND_TITLE} again there. Codebook shows the command that takes its server away only once that run has checked that the server standing in that file is the one Codebook added.`
 }
 
 /**
  * Words the refusal of a setup that would add the entry while the record names another configuration file than the one Claude Code uses now: a second add would overwrite the one record, and the entry in the recorded file would lose it.
- * Called by {@link ensureClaudeMcpEntry}. The way out has one more step than the removal's: after the entry is gone from the recorded file, the removal must run while that file is in effect, because it is the removal that clears the record; a setup run there instead adds the entry to the recorded file again, and a setup run in the other file stays refused while the record stands.
+ * Called by {@link ensureClaudeMcpEntry}. The way out has more steps than the removal's: the removal runs in the recorded file first, so that Codebook checks the entry there before it shows the command that takes it away (the sentence never names `claude mcp remove` itself, see {@link otherFileSentence}), and runs again after the entry is gone, while that file is in effect, because it is the removal that clears the record; a setup run there instead adds the entry to the recorded file again, and a setup run in the other file stays refused while the record stands.
  * @param recordedPath - The configuration file the record names.
  * @param recordedTarget - The file behind the links of `recordedPath` that the record names.
  * @param active - The configuration file Claude Code uses now.
- * @returns The sentence, which names the recorded file and tells the learner to make it the one in effect, remove the entry there, run the removal that clears the record, and only then set up in the file in effect now.
+ * @returns The sentence, which names the recorded file and tells the learner to make it the one in effect, run Codebook's removal there, run the command it shows, run the removal again so that it clears the record, and only then set up in the file in effect now.
  * @example otherConfigSetupSentence('/home/me/.claude.json', '/home/me/.claude.json', { path: '/data/claude-b/.claude.json', target: '/data/claude-b/.claude.json', fileId: '1:2' }) // => 'Codebook added its Claude Code MCP server named codebook to /home/me/.claude.json and still holds its record of it …'
  */
 const otherConfigSetupSentence = (
@@ -314,7 +315,7 @@ const otherConfigSetupSentence = (
   active: ClaudeConfigIdentity,
 ): string => {
   const words = otherConfigWords(recordedPath, recordedTarget, active)
-  return `Codebook added its Claude Code MCP server named ${CLAUDE_MCP_SERVER_NAME} to ${words.recorded} and still holds its record of it, but Claude Code uses ${words.active} now, so Codebook adds nothing there: a second server would overwrite that record. To set up there instead, ${words.makeRecordedCurrent}, run ${MANUAL_REMOVE_COMMAND} there, run ${REMOVE_COMMAND_TITLE} while that file is in effect so that Codebook clears its record, then ${words.makeActiveCurrent} and run ${SET_UP_COMMAND_TITLE}.`
+  return `Codebook added its Claude Code MCP server named ${CLAUDE_MCP_SERVER_NAME} to ${words.recorded} and still holds its record of it, but Claude Code uses ${words.active} now, so Codebook adds nothing there: a second server would overwrite that record. To set up there instead, ${words.makeRecordedCurrent}, run ${REMOVE_COMMAND_TITLE} there (it checks that the server standing in that file is the one Codebook added, and only then shows the command that takes it away), run that command, run ${REMOVE_COMMAND_TITLE} again while that file is in effect so that Codebook clears its record, then ${words.makeActiveCurrent} and run ${SET_UP_COMMAND_TITLE}.`
 }
 
 /** What the read of Claude Code's configuration file says about the file when it gives no answer, each as the end of "its configuration file <path> …": one clause for the one case that happened. */
@@ -976,12 +977,12 @@ async function readUserScope(
 
 /**
  * Looks at the scopes that Claude Code uses before the user scope: the local scope of the home folder, the home folder's own `.mcp.json` ({@link declarationInJsonFile}) and the managed files of an organization ({@link readManagedFolder}).
- * Called by {@link inspectClaudeMcp} and by {@link settleSuccessfulAdd}, which asks it only after the entry Codebook added was confirmed in the recorded file. The managed files are read only when no scope of the learner already settled the answer, and only when a managed folder is given (the removal gives none: a managed file the learner cannot read must not block a removal that changes no Claude Code file).
+ * Called by {@link inspectClaudeMcp} and by {@link settleSuccessfulAdd}, which asks it only after the entry Codebook added was confirmed in the recorded file. The managed files are read whenever a managed folder is given, also when a scope of the learner declares `codebook`, because Claude Code connects an organization's server above all of the learner's scopes (https://code.claude.com/docs/en/mcp#scope-hierarchy-and-precedence) and loads none of their servers under a `managed-mcp.json`: removing the learner's own server would change nothing then, so the answer names the organization. No managed folder is given by the removal: a managed file the learner cannot read must not block a removal that changes no Claude Code file.
  * @param homeRoot - The home folder.
  * @param retryCommand - The command a refusal tells the learner to run again.
  * @param managedFolder - The folder of an organization's managed files; `undefined` reads none.
  * @param hasLocalEntry - Whether the local scope of the home folder declares `codebook` ({@link ClaudeUserScopeReading}).
- * @returns Which scope declares `codebook` (`learner` for the local scope and the home `.mcp.json`, `organization` for a managed file), and the `managed-mcp.json` that takes the user scope out of use when no scope declares `codebook` and a readable one stands.
+ * @returns Which scope declares `codebook` (`organization` for a managed file, which wins over every scope of the learner; else `learner` for the local scope and the home `.mcp.json`), and the `managed-mcp.json` that takes the user scope out of use when no managed file declares `codebook` and a readable one stands (also while a scope of the learner declares `codebook`: it loads no more than the user scope does).
  * @throws The refusal of {@link unreadableConfigError} when a `.mcp.json` of the home folder or a managed file exists and cannot be read in full.
  * @example await readScopesAboveUser('/home/me', 'Codebook: Set Up AI Chat', '/etc/claude-code', false) // => { shadowedBy: 'none', exclusiveManagedFile: undefined }
  */
@@ -999,16 +1000,19 @@ async function readScopesAboveUser(
       HOME_MCP_FILE_KIND,
       retryCommand,
     )) === 'declares'
-  if (isInLearnerScope)
-    return { shadowedBy: 'learner', exclusiveManagedFile: undefined }
   const managed: ManagedFolderReading =
     managedFolder === undefined
       ? { kind: 'no-effect' }
       : await readManagedFolder(managedFolder, retryCommand)
+  // A server of the organization outranks every scope of the learner, and the learner cannot remove it, so it decides before their own scopes are named.
+  if (managed.kind === 'declares-codebook')
+    return { shadowedBy: 'organization', exclusiveManagedFile: undefined }
+  const exclusiveManagedFile =
+    managed.kind === 'exclusive-without-codebook' ? managed.path : undefined
+  // Under a managed-mcp.json Claude Code loads none of the learner's servers either: the file stays reported, and the callers refuse on it before they name the learner's own server.
   return {
-    shadowedBy: managed.kind === 'declares-codebook' ? 'organization' : 'none',
-    exclusiveManagedFile:
-      managed.kind === 'exclusive-without-codebook' ? managed.path : undefined,
+    shadowedBy: isInLearnerScope ? 'learner' : 'none',
+    exclusiveManagedFile,
   }
 }
 
@@ -1518,10 +1522,10 @@ const unrecordedRemovalSentence = (
 
 /**
  * Settles Codebook's record of its MCP entry after an explicit removal command, and never changes Claude Code's files: it runs no `claude` command at all, because `claude mcp remove` deletes by name whichever entry holds it when it runs, and a check just before it cannot close that gap (another window or a dotfiles sync can change the entry or the file in between).
- * Runs without a lock of its own: the caller holds the lock of the whole removal ({@link removeClaudeCodeSetup}). The file in effect is read as data (the managed files of an organization are not read: the removal changes no file they govern). With a record, the removal reads the configuration file alone ({@link readUserScope}), so a `.mcp.json` of the home folder that cannot be read never keeps the record from being settled, and a server named codebook of another scope (the local scope of the home folder, the home `.mcp.json`) is not looked at: it neither holds the recorded entry nor hides that it is gone, and the removal touches nothing of it. A confirmed record that names another file than the one in effect is decided first: whatever that file holds (nothing, or a `codebook` server that is not Codebook's), the way out is the recorded file, never the server in front of the learner. When the user scope of the file the record names holds the entry the record names, Codebook keeps entry and record and the learner removes the entry by hand; once that user scope no longer holds it, the removal clears the record. Without a record there is nothing to settle: every scope is read, and a server of any of them is one Codebook did not add. The launcher is never touched here: an entry in another configuration file, or one an earlier release added, may still run it.
+ * Runs without a lock of its own: the caller holds the lock of the whole removal ({@link removeClaudeCodeSetup}). The file in effect is read as data (the managed files of an organization are not read: the removal changes no file they govern). With a record, the removal reads the configuration file alone ({@link readUserScope}), so a `.mcp.json` of the home folder that cannot be read never keeps the record from being settled, and a server named codebook of another scope (the local scope of the home folder, the home `.mcp.json`) is not looked at: it neither holds the recorded entry nor hides that it is gone, and the removal touches nothing of it. A confirmed record that names another file than the one in effect is decided first: whatever that file holds (nothing, or a `codebook` server that is not Codebook's), the way out is the recorded file, never the server in front of the learner. When the user scope of the file the record names holds the entry the record names, Codebook keeps entry and record and the learner removes the entry by hand; once that user scope no longer holds it, the removal clears the record. A record of an earlier release names no file, so it is cleared whenever the file in effect holds no entry, and it reports no removal ({@link ClaudeMcpEntryRemoval}). Without a record there is nothing to settle: every scope is read, and a server of any of them is one Codebook did not add. The launcher is never touched here: an entry in another configuration file, or one an earlier release added, may still run it.
  * @param storageRoot - Codebook's private storage, which holds the record.
  * @param homeRoot - The folder the claude commands run in.
- * @returns `manual-removal-needed` (with the file and `CLAUDE_CONFIG_DIR` the learner's command must act on) while the entry the record names stands (entry and record stay), `removed` when the entry is gone from the file the record names (a record of an earlier release whose entry is gone from the file it could mean too) and the record was cleared, `not-installed` when neither an entry nor a record existed (a record that proved nothing is cleared too).
+ * @returns `manual-removal-needed` (with the file and `CLAUDE_CONFIG_DIR` the learner's command must act on) while the entry the record names stands (entry and record stay), `removed` when the entry is gone from the file the record names and the record was cleared, `record-cleared` when a record of an earlier release (it names no file) was cleared because the file in effect holds no entry (no removal is reported: the entry may stand in the file of another configuration folder), `not-installed` when neither an entry nor a record existed (a pending record, which proved nothing, is cleared too).
  * @throws {@link CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE} when an entry named codebook exists that the record does not name in the configuration file the record names, and the unproven sentence when the record names no file or is pending and its entry stands (it stays, with the record); a sentence that names the recorded file when a confirmed record names another file than the one in effect, whether the file in effect holds no server or a server that is not Codebook's (the record stays); the refusal of {@link unreadableConfigError} (it names the file and the case, and the removal command) when a file that decides the answer cannot be read.
  * @example await removeClaudeMcpEntry('/private') // => { entry: 'manual-removal-needed', place: { configPath: '/home/me/.claude.json', configFolder: undefined } } while the entry stands, { entry: 'removed' } once the learner removed it
  */
@@ -1560,12 +1564,10 @@ export async function removeClaudeMcpEntry(
     )
   if (userEntry === 'missing') {
     await dropReceipt(storageRoot)
+    // A pending record never showed that an entry was added; a record without a file cannot say which file the entry was added to, so an empty file in effect shows no removal (the entry may stand in the file of another configuration folder).
+    if (receipt.pending === true) return { entry: 'not-installed' }
     return {
-      entry:
-        receipt.pending !== true &&
-        receiptNamesConfig(receipt, config, homeRoot)
-          ? 'removed'
-          : 'not-installed',
+      entry: receipt.configPath === undefined ? 'record-cleared' : 'removed',
     }
   }
   if (!isRecordedEntry(userEntry, receipt, config, homeRoot))

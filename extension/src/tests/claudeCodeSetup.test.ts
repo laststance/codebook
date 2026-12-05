@@ -484,7 +484,7 @@ test(
   },
 )
 
-// Value: protects=the learner reading only what Remove Managed Claude Code Setup really did: nothing, the skill removed, Codebook's record of an MCP server the learner already removed cleared, and for an MCP server that still stands the command that removes it, which Codebook never runs, with the configuration file it edits and the CLAUDE_CONFIG_DIR folder (quoted when it needs it) or the word that the variable must not be set; fails_when=the sentence claims Codebook removed an MCP server (it never does), names a server when only the skill went, reads as a success when nothing was set up, omits the command for a server that stands, or names neither the file nor the CLAUDE_CONFIG_DIR of the command (a terminal with another value would edit another file); no_claim=the removal's own work and what reaches the learner's screen (the wording is checked here alone; the window tests show it)
+// Value: protects=the learner reading only what Remove Managed Claude Code Setup really did: nothing, the skill removed, Codebook's record of an MCP server the learner already removed cleared, the record of an earlier release cleared with no claim that the server is gone, and for an MCP server that still stands the command that removes it, which Codebook never runs, with the configuration file it edits and the CLAUDE_CONFIG_DIR folder (quoted when it needs it) or the word that the variable must not be set; fails_when=the sentence claims Codebook removed an MCP server (it never does), names a server when only the skill went, reads as a success when nothing was set up, omits the command for a server that stands, or names neither the file nor the CLAUDE_CONFIG_DIR of the command (a terminal with another value would edit another file); no_claim=the removal's own work and what reaches the learner's screen (the wording is checked here alone; the window tests show it)
 test('the Claude Code removal sentence names only what the removal did', () => {
   // Arrange / Act
   const nothing = claudeRemovalMessage({
@@ -498,6 +498,10 @@ test('the Claude Code removal sentence names only what the removal did', () => {
   const both = claudeRemovalMessage({ entry: 'removed', skill: 'removed' })
   const entryGoneOnly = claudeRemovalMessage({
     entry: 'removed',
+    skill: 'not-installed',
+  })
+  const recordOnlyCleared = claudeRemovalMessage({
+    entry: 'record-cleared',
     skill: 'not-installed',
   })
   const entryStands = claudeRemovalMessage({
@@ -529,6 +533,10 @@ test('the Claude Code removal sentence names only what the removal did', () => {
   assert.equal(
     entryGoneOnly,
     "Codebook's Claude Code MCP server named codebook is gone, so Codebook cleared its record of it. A Claude Code chat that is already open keeps the server until you start a new chat.",
+  )
+  assert.equal(
+    recordOnlyCleared,
+    'Codebook cleared its record of a Claude Code MCP server named codebook that an earlier release added: the configuration file Claude Code uses now holds no such server, and the record names no file, so Codebook cannot tell whether that server still stands in another configuration file.',
   )
   assert.equal(
     entryStands,
@@ -1053,7 +1061,7 @@ test(
     // Assert
     assert.equal(
       message,
-      `Codebook added its Claude Code MCP server named codebook to ${recordedFile}, but Claude Code uses ${activeFile} now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record: make ${recordedFile} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), run claude mcp remove codebook --scope user there, then run Codebook: Remove Managed Claude Code Setup again. The skill was removed.`,
+      `Codebook added its Claude Code MCP server named codebook to ${recordedFile}, but Claude Code uses ${activeFile} now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record: make ${recordedFile} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), then run Codebook: Remove Managed Claude Code Setup again there. Codebook shows the command that takes its server away only once that run has checked that the server standing in that file is the one Codebook added. The skill was removed.`,
     )
     await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
     assert.ok(await exists(paths.launcherPath))
@@ -1065,7 +1073,7 @@ test(
   },
 )
 
-// Value: protects=a learner whose earlier Codebook release added the entry in one configuration folder and who now points CLAUDE_CONFIG_DIR at an empty one: the record of that release names no file, so it proves nothing and the removal drops it, but it never deletes the launcher that the entry in the first folder still runs, and it touches no Claude Code file; fails_when=the removal deletes the launcher (the entry in the first folder then fails to start for good), runs a claude command, or keeps a record that can never prove ownership; no_claim=a real Claude Code program (the stand-in keeps one file per folder); the record of this release, which names its file (the test above)
+// Value: protects=a learner whose earlier Codebook release added the entry in one configuration folder and who now points CLAUDE_CONFIG_DIR at an empty one: the record of that release names no file, so it proves nothing and the removal drops it, but it never deletes the launcher that the entry in the first folder still runs, it touches no Claude Code file, and it never tells the learner that the server is gone while it stands in the first folder; fails_when=the removal deletes the launcher (the entry in the first folder then fails to start for good), runs a claude command, keeps a record that can never prove ownership, or says that Codebook's server is gone; no_claim=a real Claude Code program (the stand-in keeps one file per folder); the record of this release, which names its file (the test above)
 test(
   'Claude Code removal drops a record written before records named a file and keeps the launcher when the learner switched to another empty configuration folder',
   POSIX_ONLY,
@@ -1082,8 +1090,12 @@ test(
     // Act
     const removal = await removeClaudeCodeSetup(paths.input)
     // Assert
-    // A record of an earlier release reads as naming the .claude.json of the folder in effect, and that file holds no entry, so the record is cleared and the removal reports the entry gone from it.
-    assert.equal(removal.entry, 'removed')
+    // A record of an earlier release names no file, and the file in effect holds no entry, so the record is cleared; the entry stands in the first folder, so the removal reports no removal.
+    assert.equal(removal.entry, 'record-cleared')
+    assert.equal(
+      claudeRemovalMessage(removal),
+      'Codebook removed its skill from the Claude Code extension. Codebook cleared its record of a Claude Code MCP server named codebook that an earlier release added: the configuration file Claude Code uses now holds no such server, and the record names no file, so Codebook cannot tell whether that server still stands in another configuration file.',
+    )
     assert.equal(removal.skill, 'removed')
     await assert.rejects(readFile(claudeEntryReceiptPath(paths.storageRoot)), {
       code: 'ENOENT',

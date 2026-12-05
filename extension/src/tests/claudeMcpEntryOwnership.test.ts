@@ -89,7 +89,7 @@ const otherFileHoldsServerSentence = (paths: {
   state: string
   olderState: string
 }): string =>
-  `Codebook added its Claude Code MCP server named codebook to ${paths.state}, but Claude Code uses ${paths.olderState} now, where a server named codebook stands that is not Codebook's, so Codebook leaves that server alone, cannot tell whether its own still stands, and keeps its record: make ${paths.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), run claude mcp remove codebook --scope user there, then run ${REMOVE_COMMAND} again.`
+  `Codebook added its Claude Code MCP server named codebook to ${paths.state}, but Claude Code uses ${paths.olderState} now, where a server named codebook stands that is not Codebook's, so Codebook leaves that server alone, cannot tell whether its own still stands, and keeps its record: make ${paths.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), then run ${REMOVE_COMMAND} again there. Codebook shows the command that takes its server away only once that run has checked that the server standing in that file is the one Codebook added.`
 
 /**
  * Makes the stand-in program, a private storage, a home folder and a managed folder (not created: no organization file stands), and points `CLAUDE_CONFIG_DIR` at the folder of the stand-in's `.claude.json`; the folders are removed and the variable is restored when the test ends.
@@ -544,9 +544,9 @@ test(
   },
 )
 
-// Value: protects=a learner who set up with an earlier Codebook and removed the entry by hand: the record names no file and the entry is gone from the one file it can mean (.claude.json of the configuration folder), so the removal clears the record and reports the entry removed; fails_when=an old record whose entry is gone is refused for ever, so the removal command can never finish for that learner; no_claim=the launcher (the entry step never touches it: an entry in another configuration file may still run it, and the setup tests cover that it stays) and a record whose entry went to another file (the next test refuses that one)
+// Value: protects=a learner who set up with an earlier Codebook and removed the entry by hand: the record names no file and the file in effect holds no entry, so the removal clears the record and reports only that it cleared it, never that the entry is gone, because the record cannot say which file the entry stood in; fails_when=an old record whose entry is gone is refused for ever, so the removal command can never finish for that learner, or the clearing reads as a confirmed removal; no_claim=the launcher (the entry step never touches it: an entry in another configuration file may still run it, and the setup tests cover that it stays) and a record whose entry went to another file (the next test refuses that one)
 test(
-  'Claude Code removal clears a record written before records named a file when its entry is gone from the .claude.json',
+  'Claude Code removal clears a record written before records named a file when its entry is gone from the .claude.json, and reports no removal',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -557,7 +557,7 @@ test(
     // Act
     const removal = await takeAway(paths)
     // Assert
-    assert.equal(removal, 'removed')
+    assert.equal(removal, 'record-cleared')
     await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
     assert.deepEqual(await paths.verbs(), ['add'])
   },
@@ -576,7 +576,7 @@ test(
     // Act
     const removal = await takeAway(paths)
     // Assert
-    assert.equal(removal, 'not-installed')
+    assert.equal(removal, 'record-cleared')
     await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
     assert.deepEqual(await paths.verbs(), ['add'])
@@ -631,7 +631,7 @@ test(
     // Assert
     assert.equal(
       message,
-      `Codebook added its Claude Code MCP server named codebook to ${first} (reached through ${paths.state}), but Claude Code uses ${second} (reached through ${paths.state}) now, where a server named codebook stands that is not Codebook's, so Codebook leaves that server alone, cannot tell whether its own still stands, and keeps its record: make ${paths.state} lead to ${first} again, run claude mcp remove codebook --scope user there, then run Codebook: Remove Managed Claude Code Setup again.`,
+      `Codebook added its Claude Code MCP server named codebook to ${first} (reached through ${paths.state}), but Claude Code uses ${second} (reached through ${paths.state}) now, where a server named codebook stands that is not Codebook's, so Codebook leaves that server alone, cannot tell whether its own still stands, and keeps its record: make ${paths.state} lead to ${first} again, then run Codebook: Remove Managed Claude Code Setup again there. Codebook shows the command that takes its server away only once that run has checked that the server standing in that file is the one Codebook added.`,
     )
     assert.deepEqual((await readFakeClaudeServers(second)).codebook, {
       type: 'stdio',
@@ -658,7 +658,7 @@ test(
     // Assert
     assert.equal(
       message,
-      `Codebook added its Claude Code MCP server named codebook to ${first} (reached through ${paths.state}), but Claude Code uses ${second} (reached through ${paths.state}) now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record: make ${paths.state} lead to ${first} again, run claude mcp remove codebook --scope user there, then run Codebook: Remove Managed Claude Code Setup again.`,
+      `Codebook added its Claude Code MCP server named codebook to ${first} (reached through ${paths.state}), but Claude Code uses ${second} (reached through ${paths.state}) now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record: make ${paths.state} lead to ${first} again, then run Codebook: Remove Managed Claude Code Setup again there. Codebook shows the command that takes its server away only once that run has checked that the server standing in that file is the one Codebook added.`,
     )
     assert.deepEqual(JSON.parse(await readFile(paths.receiptPath, 'utf8')), {
       ...SPEC,
@@ -688,7 +688,7 @@ test(
     // Assert
     assert.equal(
       message,
-      `Codebook added its Claude Code MCP server named codebook to ${first} (reached through ${paths.state}) and still holds its record of it, but Claude Code uses ${second} (reached through ${paths.state}) now, so Codebook adds nothing there: a second server would overwrite that record. To set up there instead, make ${paths.state} lead to ${first} again, run claude mcp remove codebook --scope user there, run Codebook: Remove Managed Claude Code Setup while that file is in effect so that Codebook clears its record, then make ${paths.state} lead to ${second} again and run Codebook: Set Up AI Chat.`,
+      `Codebook added its Claude Code MCP server named codebook to ${first} (reached through ${paths.state}) and still holds its record of it, but Claude Code uses ${second} (reached through ${paths.state}) now, so Codebook adds nothing there: a second server would overwrite that record. To set up there instead, make ${paths.state} lead to ${first} again, run Codebook: Remove Managed Claude Code Setup there (it checks that the server standing in that file is the one Codebook added, and only then shows the command that takes it away), run that command, run Codebook: Remove Managed Claude Code Setup again while that file is in effect so that Codebook clears its record, then make ${paths.state} lead to ${second} again and run Codebook: Set Up AI Chat.`,
     )
     assert.equal(await readFile(second, 'utf8'), '{}')
     assert.deepEqual(await paths.verbs(), ['add'])
@@ -797,7 +797,7 @@ test(
     // Assert
     assert.equal(
       message,
-      `Codebook added its Claude Code MCP server named codebook to ${paths.state}, but Claude Code uses ${paths.olderState} now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record: make ${paths.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), run claude mcp remove codebook --scope user there, then run Codebook: Remove Managed Claude Code Setup again.`,
+      `Codebook added its Claude Code MCP server named codebook to ${paths.state}, but Claude Code uses ${paths.olderState} now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record: make ${paths.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), then run Codebook: Remove Managed Claude Code Setup again there. Codebook shows the command that takes its server away only once that run has checked that the server standing in that file is the one Codebook added.`,
     )
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),

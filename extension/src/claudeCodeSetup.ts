@@ -375,10 +375,22 @@ async function removeUnderLock(
   return { ...removal, skill }
 }
 
+/** What the learner reads about the MCP entry when the removal left nothing to take away by hand: the entry is gone and the record was cleared (`removed`), a record of an earlier release was cleared without showing a removal (`record-cleared`: it names no file, so the sentence claims no more than the file in effect holds), or there was nothing to clear (`not-installed`, no sentence). */
+const SETTLED_ENTRY_SENTENCES: Record<
+  Exclude<ClaudeMcpEntryRemoval['entry'], 'manual-removal-needed'>,
+  string | undefined
+> = {
+  removed:
+    "Codebook's Claude Code MCP server named codebook is gone, so Codebook cleared its record of it. A Claude Code chat that is already open keeps the server until you start a new chat.",
+  'record-cleared':
+    'Codebook cleared its record of a Claude Code MCP server named codebook that an earlier release added: the configuration file Claude Code uses now holds no such server, and the record names no file, so Codebook cannot tell whether that server still stands in another configuration file.',
+  'not-installed': undefined,
+}
+
 /**
  * Words what the learner reads after **Codebook: Remove Managed Claude Code Setup** ended, naming only what the removal did. Codebook never removes its MCP server, so no sentence says it did: an entry found gone is the learner's removal, and Codebook only cleared its record of it.
  * @param removal - What {@link removeClaudeCodeSetup} did.
- * @returns Nothing set up; or the skill removed, the record of an entry the learner already removed cleared, or both; and while Codebook's MCP server still stands, the command that removes it, the configuration file that command must edit (with the `CLAUDE_CONFIG_DIR` of Codebook's own reads) and the removal to run again.
+ * @returns Nothing set up; or the skill removed, the record of an entry the learner already removed cleared (or the record of an earlier release, with no claim that the entry is gone), or both; and while Codebook's MCP server still stands, the command that removes it, the configuration file that command must edit (with the `CLAUDE_CONFIG_DIR` of Codebook's own reads) and the removal to run again.
  * @example claudeRemovalMessage({ entry: 'removed', skill: 'not-installed' }) // => "Codebook's Claude Code MCP server named codebook is gone, so Codebook cleared its record of it. A Claude Code chat that is already open keeps the server until you start a new chat."
  */
 export function claudeRemovalMessage(removal: ClaudeCodeRemoval): string {
@@ -389,9 +401,7 @@ export function claudeRemovalMessage(removal: ClaudeCodeRemoval): string {
   const entrySentence =
     removal.entry === 'manual-removal-needed'
       ? removeByHandSentence(removal.place)
-      : removal.entry === 'removed'
-        ? "Codebook's Claude Code MCP server named codebook is gone, so Codebook cleared its record of it. A Claude Code chat that is already open keeps the server until you start a new chat."
-        : undefined
+      : SETTLED_ENTRY_SENTENCES[removal.entry]
   const sentences = [skillSentence, entrySentence].filter(
     (sentence) => sentence !== undefined,
   )
