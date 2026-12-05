@@ -31,11 +31,6 @@ const POSIX_ONLY = { skip: process.platform === 'win32' }
 const SET_UP_COMMAND = 'Codebook: Set Up AI Chat'
 const REMOVE_COMMAND = 'Codebook: Remove Managed Claude Code Setup'
 const WRONG_SHAPE_CLAUSE = "is not shaped like Claude Code's configuration"
-/** A managed folder that does not exist, so no file of the machine the test runs on decides what the read finds. */
-const NO_MANAGED_FOLDER = join(
-  tmpdir(),
-  'codebook-claude-read-no-managed-files',
-)
 /**
  * Writes out the sentence the learner reads when a file of the home folder or of an organization (`.mcp.json`, a managed file) gives no answer, so a change of its wording fails these tests; each test names the file and the one clause that case must show.
  * @param path - The file the refusal names, as the test spelled it.
@@ -76,8 +71,8 @@ const USER_SERVER = {
  * Makes a home folder, with `CLAUDE_CONFIG_DIR` unset so Claude Code's file is the home folder's own `.claude.json`; the folder is removed and the variable restored when the test ends.
  * @param context - The test context.
  * @param configText - The text of the home folder's `.claude.json`; no file when omitted.
- * @returns The folders, the path of the file and the path the older `.config.json` takes in `.claude` of the home folder (no file there).
- * @example const { homeRoot } = await homeFixture(context, JSON.stringify({ mcpServers: {} }))
+ * @returns The folders, the path of the file, the path the older `.config.json` takes in `.claude` of the home folder (no file there) and a managed folder that does not exist (inside this fixture's own folder, so no file of the machine, and no file another run left in a shared place, decides what the read finds).
+ * @example const { homeRoot, managedFolder } = await homeFixture(context, JSON.stringify({ mcpServers: {} }))
  */
 async function homeFixture(
   context: { after: (callback: () => Promise<void>) => void },
@@ -95,6 +90,7 @@ async function homeFixture(
     homeRoot,
     configPath,
     olderPath: join(homeRoot, '.claude', '.config.json'),
+    managedFolder: join(directory, 'managed'),
   }
 }
 
@@ -115,7 +111,7 @@ async function writeOlderConfig(
 // Value: protects=the user-scope server Codebook added, read from Claude Code's file as a command and a list of arguments; fails_when=the arguments come back as one joined string, or the server of the user scope is not found; no_claim=a file written by a real Claude Code (the text is the shape its add command writes, Claude Code 2.1.336)
 test('reads the user-scope codebook server of the home .claude.json as a command and a list of arguments', async (context) => {
   // Arrange
-  const { homeRoot } = await homeFixture(
+  const { homeRoot, managedFolder } = await homeFixture(
     context,
     JSON.stringify({ mcpServers: { codebook: USER_SERVER } }),
   )
@@ -123,7 +119,7 @@ test('reads the user-scope codebook server of the home .claude.json as a command
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.deepEqual(entry, { command: '/usr/bin/node', args: ['/a', '/b'] })
@@ -132,7 +128,7 @@ test('reads the user-scope codebook server of the home .claude.json as a command
 // Value: protects=a server whose type and arguments are left out of the file reading as a stdio server with no arguments; fails_when=an absent args is an error or an absent type makes the server foreign; no_claim=a server that carries any other key (the entry is read by the keys named in the contract only)
 test('reads a codebook server without type and args as a command with no arguments', async (context) => {
   // Arrange
-  const { homeRoot } = await homeFixture(
+  const { homeRoot, managedFolder } = await homeFixture(
     context,
     JSON.stringify({ mcpServers: { codebook: { command: '/usr/bin/node' } } }),
   )
@@ -140,7 +136,7 @@ test('reads a codebook server without type and args as a command with no argumen
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.deepEqual(entry, { command: '/usr/bin/node', args: [] })
@@ -149,7 +145,7 @@ test('reads a codebook server without type and args as a command with no argumen
 // Value: protects=a learner's server whose one argument holds two words (O13-2): its argument list has one element, so it can never equal a two-argument entry; fails_when=the arguments are split or joined, so one element reads as two; no_claim=the comparison itself (the removal and setup tests of the entry cover it)
 test('reads a codebook server with one argument that holds two words as a list of one element', async (context) => {
   // Arrange
-  const { homeRoot } = await homeFixture(
+  const { homeRoot, managedFolder } = await homeFixture(
     context,
     JSON.stringify({
       mcpServers: {
@@ -161,7 +157,7 @@ test('reads a codebook server with one argument that holds two words as a list o
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.deepEqual(entry, { command: '/usr/bin/node', args: ['/a /b'] })
@@ -170,12 +166,12 @@ test('reads a codebook server with one argument that holds two words as a list o
 // Value: protects=a home folder without a Claude Code file: Claude Code holds no server of any scope, so setup may add one; fails_when=a missing file is an error (the setup then never adds the first entry) or reads as an entry; no_claim=a file that exists and cannot be read (the invalid and oversized cases cover those)
 test('reads no entry when the home .claude.json does not exist', async (context) => {
   // Arrange
-  const { homeRoot } = await homeFixture(context)
+  const { homeRoot, managedFolder } = await homeFixture(context)
   // Act
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.equal(entry, 'missing')
@@ -184,7 +180,7 @@ test('reads no entry when the home .claude.json does not exist', async (context)
 // Value: protects=a Claude Code file that holds history and settings but no servers: no entry stands; fails_when=a file without mcpServers is an error or reads as an entry; no_claim=the many other keys of a real file (only numStartups and projects stand in for them)
 test('reads no entry when the .claude.json has no mcpServers', async (context) => {
   // Arrange
-  const { homeRoot } = await homeFixture(
+  const { homeRoot, managedFolder } = await homeFixture(
     context,
     JSON.stringify({ numStartups: 7, projects: {} }),
   )
@@ -192,7 +188,7 @@ test('reads no entry when the .claude.json has no mcpServers', async (context) =
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.equal(entry, 'missing')
@@ -201,7 +197,7 @@ test('reads no entry when the .claude.json has no mcpServers', async (context) =
 // Value: protects=a user scope that holds other servers only: no codebook entry stands; fails_when=any server counts as codebook; no_claim=a server named codebook in another scope (the local and .mcp.json tests cover those)
 test('reads no entry when mcpServers holds other servers only', async (context) => {
   // Arrange
-  const { homeRoot } = await homeFixture(
+  const { homeRoot, managedFolder } = await homeFixture(
     context,
     JSON.stringify({ mcpServers: { other: USER_SERVER } }),
   )
@@ -209,7 +205,7 @@ test('reads no entry when mcpServers holds other servers only', async (context) 
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.equal(entry, 'missing')
@@ -218,7 +214,7 @@ test('reads no entry when mcpServers holds other servers only', async (context) 
 // Value: protects=a codebook server that carries an environment variable of the learner's: it is never Codebook's; fails_when=a server with an env key reads as the entry (setup then reports it current, or the removal deletes it and the variable is lost); no_claim=a server whose env is an empty object (the first test reads that one as Codebook's shape)
 test('reads a codebook server that has an env key as the learner’s own', async (context) => {
   // Arrange
-  const { homeRoot } = await homeFixture(
+  const { homeRoot, managedFolder } = await homeFixture(
     context,
     JSON.stringify({
       mcpServers: {
@@ -230,7 +226,7 @@ test('reads a codebook server that has an env key as the learner’s own', async
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.equal(entry, 'other')
@@ -239,7 +235,7 @@ test('reads a codebook server that has an env key as the learner’s own', async
 // Value: protects=a codebook server that is no stdio server (an HTTP one): it is the learner's; fails_when=a server of type http reads as a stdio entry or as an error; no_claim=other transports than http (the contract names every type but stdio the same way)
 test('reads a codebook server of type http as the learner’s own', async (context) => {
   // Arrange
-  const { homeRoot } = await homeFixture(
+  const { homeRoot, managedFolder } = await homeFixture(
     context,
     JSON.stringify({
       mcpServers: {
@@ -251,7 +247,7 @@ test('reads a codebook server of type http as the learner’s own', async (conte
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.equal(entry, 'other')
@@ -260,7 +256,7 @@ test('reads a codebook server of type http as the learner’s own', async (conte
 // Value: protects=a codebook server whose arguments are not all strings: it is the learner's; fails_when=a number among the arguments is dropped or turned to text, so the server reads as Codebook's shape; no_claim=other wrong types of args (the not-a-list test covers one)
 test('reads a codebook server with a non-string argument as the learner’s own', async (context) => {
   // Arrange
-  const { homeRoot } = await homeFixture(
+  const { homeRoot, managedFolder } = await homeFixture(
     context,
     JSON.stringify({
       mcpServers: { codebook: { ...USER_SERVER, args: ['/a', 3] } },
@@ -270,7 +266,7 @@ test('reads a codebook server with a non-string argument as the learner’s own'
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.equal(entry, 'other')
@@ -279,7 +275,7 @@ test('reads a codebook server with a non-string argument as the learner’s own'
 // Value: protects=a codebook server whose args is one string, not a list: it is the learner's; fails_when=a string args is taken as the one argument of Codebook's shape; no_claim=a list of other types (the non-string argument test covers one)
 test('reads a codebook server whose args is a string as the learner’s own', async (context) => {
   // Arrange
-  const { homeRoot } = await homeFixture(
+  const { homeRoot, managedFolder } = await homeFixture(
     context,
     JSON.stringify({
       mcpServers: { codebook: { ...USER_SERVER, args: '/a /b' } },
@@ -289,7 +285,7 @@ test('reads a codebook server whose args is a string as the learner’s own', as
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.equal(entry, 'other')
@@ -298,7 +294,7 @@ test('reads a codebook server whose args is a string as the learner’s own', as
 // Value: protects=a codebook server with no command: it is the learner's; fails_when=a missing command reads as an entry or as an error; no_claim=a command that is a number (the schema takes a string only, the same way)
 test('reads a codebook server without a command as the learner’s own', async (context) => {
   // Arrange
-  const { homeRoot } = await homeFixture(
+  const { homeRoot, managedFolder } = await homeFixture(
     context,
     JSON.stringify({ mcpServers: { codebook: { type: 'stdio', args: [] } } }),
   )
@@ -306,7 +302,7 @@ test('reads a codebook server without a command as the learner’s own', async (
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.equal(entry, 'other')
@@ -315,7 +311,7 @@ test('reads a codebook server without a command as the learner’s own', async (
 // Value: protects=a codebook server that is no object (a string): it is the learner's, and is neither read nor written over; fails_when=it reads as missing, so setup adds an entry beside it, or as an error; no_claim=a null value (JSON null fails the same schema)
 test('reads a codebook server that is no object as the learner’s own', async (context) => {
   // Arrange
-  const { homeRoot } = await homeFixture(
+  const { homeRoot, managedFolder } = await homeFixture(
     context,
     JSON.stringify({ mcpServers: { codebook: 'node /a /b' } }),
   )
@@ -323,7 +319,7 @@ test('reads a codebook server that is no object as the learner’s own', async (
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.equal(entry, 'other')
@@ -348,7 +344,7 @@ test('reads a codebook server in the local scope of the home folder as the learn
   const entry = await readClaudeMcpEntry(
     home.homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    home.managedFolder,
   )
   // Assert
   assert.equal(entry, 'other')
@@ -374,7 +370,7 @@ test('ignores a codebook server in the local scope of another folder', async (co
   const entry = await readClaudeMcpEntry(
     home.homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    home.managedFolder,
   )
   // Assert
   assert.deepEqual(entry, { command: '/usr/bin/node', args: ['/a', '/b'] })
@@ -395,7 +391,7 @@ test('reads a codebook server declared in the .mcp.json of the home folder as th
   const entry = await readClaudeMcpEntry(
     home.homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    home.managedFolder,
   )
   // Assert
   assert.equal(entry, 'other')
@@ -416,7 +412,7 @@ test('reads the user-scope entry when the home .mcp.json declares another server
   const entry = await readClaudeMcpEntry(
     home.homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    home.managedFolder,
   )
   // Assert
   assert.deepEqual(entry, { command: '/usr/bin/node', args: ['/a', '/b'] })
@@ -446,7 +442,7 @@ test('reads the .claude.json inside CLAUDE_CONFIG_DIR and not the home one when 
   const entry = await readClaudeMcpEntry(
     home.homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    home.managedFolder,
   )
   // Assert
   assert.deepEqual(entry, {
@@ -469,7 +465,7 @@ test('takes a relative CLAUDE_CONFIG_DIR from the home folder', async (context) 
   const entry = await readClaudeMcpEntry(
     home.homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    home.managedFolder,
   )
   // Assert
   assert.deepEqual(entry, { command: '/usr/bin/node', args: ['/a', '/b'] })
@@ -478,7 +474,7 @@ test('takes a relative CLAUDE_CONFIG_DIR from the home folder', async (context) 
 // Value: protects=a Claude Code file that is no JSON (a write that was cut): it is no answer, so setup and removal refuse and change nothing, and the learner is told to fix the file where it stands or restore a backup to the same path, never to move it; fails_when=the text reads as no entry (setup then adds a second entry), as a failure with another sentence, or the sentence tells the learner to move the file; no_claim=a file that stays broken (the learner runs the setup again once the file is whole)
 test('refuses to read an entry when the .claude.json is no JSON', async (context) => {
   // Arrange
-  const { homeRoot, configPath } = await homeFixture(
+  const { homeRoot, configPath, managedFolder } = await homeFixture(
     context,
     '{ "mcpServers": ',
   )
@@ -486,7 +482,7 @@ test('refuses to read an entry when the .claude.json is no JSON', async (context
   const message = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   ).then(
     () => 'read',
     (error: Error) => error.message,
@@ -498,12 +494,15 @@ test('refuses to read an entry when the .claude.json is no JSON', async (context
 // Value: protects=a Claude Code file whose top level is no object: it is no answer; fails_when=a list at the top level reads as no entry; no_claim=other JSON values at the top level (a string and null fail the same schema)
 test('refuses to read an entry when the top level of the .claude.json is a list', async (context) => {
   // Arrange
-  const { homeRoot, configPath } = await homeFixture(context, '[]')
+  const { homeRoot, configPath, managedFolder } = await homeFixture(
+    context,
+    '[]',
+  )
   // Act
   const message = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   ).then(
     () => 'read',
     (error: Error) => error.message,
@@ -515,7 +514,7 @@ test('refuses to read an entry when the top level of the .claude.json is a list'
 // Value: protects=the key mcpServers when it is present and no object: the file is not shaped like Claude Code's, so it is no answer; fails_when=the key is skipped as if it were absent, so setup adds an entry to a file it cannot read; no_claim=an mcpServers that is null (null fails the same schema)
 test('refuses to read an entry when mcpServers is no object', async (context) => {
   // Arrange
-  const { homeRoot, configPath } = await homeFixture(
+  const { homeRoot, configPath, managedFolder } = await homeFixture(
     context,
     JSON.stringify({ mcpServers: ['codebook'] }),
   )
@@ -523,7 +522,7 @@ test('refuses to read an entry when mcpServers is no object', async (context) =>
   const message = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   ).then(
     () => 'read',
     (error: Error) => error.message,
@@ -535,7 +534,7 @@ test('refuses to read an entry when mcpServers is no object', async (context) =>
 // Value: protects=the key projects when it is present and no object: no answer; fails_when=a non-object projects is skipped, so a local-scope server that may hide Codebook's goes unseen; no_claim=the shape of the entries inside projects other than the home folder's (they are never read)
 test('refuses to read an entry when projects is no object', async (context) => {
   // Arrange
-  const { homeRoot, configPath } = await homeFixture(
+  const { homeRoot, configPath, managedFolder } = await homeFixture(
     context,
     JSON.stringify({ mcpServers: { codebook: USER_SERVER }, projects: 'none' }),
   )
@@ -543,7 +542,7 @@ test('refuses to read an entry when projects is no object', async (context) => {
   const message = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   ).then(
     () => 'read',
     (error: Error) => error.message,
@@ -567,7 +566,7 @@ test('refuses to read an entry when projects of the home folder is no object', a
   const message = await readClaudeMcpEntry(
     home.homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    home.managedFolder,
   ).then(
     () => 'read',
     (error: Error) => error.message,
@@ -591,7 +590,7 @@ test('refuses to read an entry when the local mcpServers of the home folder is n
   const message = await readClaudeMcpEntry(
     home.homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    home.managedFolder,
   ).then(
     () => 'read',
     (error: Error) => error.message,
@@ -603,7 +602,7 @@ test('refuses to read an entry when the local mcpServers of the home folder is n
 // Value: protects=the memory the read of Claude Code's file can take: a file larger than CLAUDE_USER_CONFIG_MAX_BYTES is no answer and is never read; and the learner never told to move ~/.claude.json, which signs them out of Claude Code and drops its per-project state; fails_when=the file is read to its end, an oversized file reads as no entry, or the refusal ends with "Fix or move that file"; no_claim=a file that grows past the limit while it is read (readUpToLimit's own tests cover that); seam=a sparse file of the limit plus one byte, so no 64 MiB is written
 test('refuses to read an entry when the .claude.json is larger than the size limit, and never says to move that file', async (context) => {
   // Arrange
-  const { homeRoot, configPath } = await homeFixture(context)
+  const { homeRoot, configPath, managedFolder } = await homeFixture(context)
   const file = await open(configPath, 'w')
   await file.truncate(CLAUDE_USER_CONFIG_MAX_BYTES + 1)
   await file.close()
@@ -611,7 +610,7 @@ test('refuses to read an entry when the .claude.json is larger than the size lim
   const message = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   ).then(
     () => 'read',
     (error: Error) => error.message,
@@ -636,12 +635,12 @@ test(
   },
   async (context) => {
     // Arrange
-    const { homeRoot, configPath } = await homeFixture(context)
+    const { homeRoot, configPath, managedFolder } = await homeFixture(context)
     await executeFile('mkfifo', [configPath])
     try {
       // Act
       const message = await answeredAtOnce(
-        readClaudeMcpEntry(homeRoot, SET_UP_COMMAND, NO_MANAGED_FOLDER).then(
+        readClaudeMcpEntry(homeRoot, SET_UP_COMMAND, managedFolder).then(
           () => 'read',
           (error: Error) => error.message,
         ),
@@ -665,7 +664,8 @@ test(
   POSIX_ONLY,
   async (context) => {
     // Arrange
-    const { directory, homeRoot, configPath } = await homeFixture(context)
+    const { directory, homeRoot, configPath, managedFolder } =
+      await homeFixture(context)
     const target = join(directory, 'dotfiles-claude.json')
     await writeFile(
       target,
@@ -676,7 +676,7 @@ test(
     const entry = await readClaudeMcpEntry(
       homeRoot,
       SET_UP_COMMAND,
-      NO_MANAGED_FOLDER,
+      managedFolder,
     )
     // Assert
     assert.deepEqual(entry, { command: '/usr/bin/node', args: ['/a', '/b'] })
@@ -689,7 +689,7 @@ test(
   POSIX_ONLY,
   async (context) => {
     // Arrange
-    const { directory, homeRoot, olderPath } = await homeFixture(
+    const { directory, homeRoot, olderPath, managedFolder } = await homeFixture(
       context,
       JSON.stringify({
         mcpServers: { codebook: { ...USER_SERVER, args: ['/current-file'] } },
@@ -708,7 +708,7 @@ test(
     const entry = await readClaudeMcpEntry(
       homeRoot,
       SET_UP_COMMAND,
-      NO_MANAGED_FOLDER,
+      managedFolder,
     )
     // Assert
     assert.deepEqual(entry, { command: '/usr/bin/node', args: ['/older-file'] })
@@ -721,13 +721,14 @@ test(
   POSIX_ONLY,
   async (context) => {
     // Arrange
-    const { directory, homeRoot, configPath } = await homeFixture(context)
+    const { directory, homeRoot, configPath, managedFolder } =
+      await homeFixture(context)
     await symlink(join(directory, 'not-there.json'), configPath)
     // Act
     const entry = await readClaudeMcpEntry(
       homeRoot,
       SET_UP_COMMAND,
-      NO_MANAGED_FOLDER,
+      managedFolder,
     )
     // Assert
     assert.equal(entry, 'missing')
@@ -740,7 +741,8 @@ test(
   POSIX_ONLY,
   async (context) => {
     // Arrange
-    const { directory, homeRoot, configPath } = await homeFixture(context)
+    const { directory, homeRoot, configPath, managedFolder } =
+      await homeFixture(context)
     const target = join(directory, 'a-folder')
     await mkdir(target)
     await symlink(target, configPath)
@@ -748,7 +750,7 @@ test(
     const message = await readClaudeMcpEntry(
       homeRoot,
       SET_UP_COMMAND,
-      NO_MANAGED_FOLDER,
+      managedFolder,
     ).then(
       () => 'read',
       (error: Error) => error.message,
@@ -764,10 +766,11 @@ test(
   POSIX_ONLY,
   async (context) => {
     // Arrange: the file holds Codebook's own entry, and the path resolves to a link to it, as if a link took the place of the file after the path was resolved.
-    const { directory, homeRoot, configPath } = await homeFixture(
-      context,
-      JSON.stringify({ mcpServers: { codebook: USER_SERVER } }),
-    )
+    const { directory, homeRoot, configPath, managedFolder } =
+      await homeFixture(
+        context,
+        JSON.stringify({ mcpServers: { codebook: USER_SERVER } }),
+      )
     const swappedInLink = join(directory, 'swapped-in-link.json')
     await symlink(configPath, swappedInLink)
     const realRealpath = fsPromises.realpath
@@ -778,7 +781,7 @@ test(
     const message = await readClaudeMcpEntry(
       homeRoot,
       SET_UP_COMMAND,
-      NO_MANAGED_FOLDER,
+      managedFolder,
     ).then(
       () => 'read',
       (error: Error) => error.message,
@@ -791,7 +794,7 @@ test(
 // Value: protects=the file Claude Code uses (O13-R1): with a .config.json in the configuration folder, Claude Code uses it in place of .claude.json, so the entry of the learner's active file is the one read; fails_when=the .claude.json is read although the older file exists, so an old entry of Codebook's there passes for the one that stands; no_claim=a real Claude Code (the file names and their order are those of Claude Code's "Two Claude Code config files exist" help)
 test('reads the .config.json of the .claude folder in place of the .claude.json when it exists', async (context) => {
   // Arrange
-  const { homeRoot, olderPath } = await homeFixture(
+  const { homeRoot, olderPath, managedFolder } = await homeFixture(
     context,
     JSON.stringify({
       mcpServers: { codebook: { ...USER_SERVER, args: ['/current-file'] } },
@@ -807,7 +810,7 @@ test('reads the .config.json of the .claude folder in place of the .claude.json 
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.deepEqual(entry, { command: '/usr/bin/node', args: ['/older-file'] })
@@ -816,7 +819,7 @@ test('reads the .config.json of the .claude folder in place of the .claude.json 
 // Value: protects=a learner whose only configuration file is the older .config.json: the entry in it is read; fails_when=a missing .claude.json reads as no entry although the active file holds one; no_claim=a .config.json outside the .claude folder (Claude Code does not read one)
 test('reads the .config.json alone when there is no .claude.json', async (context) => {
   // Arrange
-  const { homeRoot, olderPath } = await homeFixture(context)
+  const { homeRoot, olderPath, managedFolder } = await homeFixture(context)
   await writeOlderConfig(
     olderPath,
     JSON.stringify({ mcpServers: { codebook: USER_SERVER } }),
@@ -825,7 +828,7 @@ test('reads the .config.json alone when there is no .claude.json', async (contex
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.deepEqual(entry, { command: '/usr/bin/node', args: ['/a', '/b'] })
@@ -860,7 +863,7 @@ test('reads the .config.json inside CLAUDE_CONFIG_DIR in place of the .claude.js
   const entry = await readClaudeMcpEntry(
     home.homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    home.managedFolder,
   )
   // Assert
   assert.deepEqual(entry, { command: '/usr/bin/node', args: ['/folder-older'] })
@@ -869,7 +872,7 @@ test('reads the .config.json inside CLAUDE_CONFIG_DIR in place of the .claude.js
 // Value: protects=a .config.json that exists and cannot be read: it is the file Claude Code uses, so it is no answer, and the .claude.json beside it is never read in its place (that would judge the entry by a file Claude Code does not use, the wrong owner); fails_when=a broken .config.json falls back to a valid .claude.json that holds Codebook's own entry; no_claim=the other ways the older file can fail (the cases of the .claude.json cover the same read)
 test('refuses to read an entry when the .config.json is no JSON, and does not fall back to the .claude.json', async (context) => {
   // Arrange
-  const { homeRoot, olderPath } = await homeFixture(
+  const { homeRoot, olderPath, managedFolder } = await homeFixture(
     context,
     JSON.stringify({ mcpServers: { codebook: USER_SERVER } }),
   )
@@ -878,7 +881,7 @@ test('refuses to read an entry when the .config.json is no JSON, and does not fa
   const message = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   ).then(
     () => 'read',
     (error: Error) => error.message,
@@ -890,12 +893,15 @@ test('refuses to read an entry when the .config.json is no JSON, and does not fa
 // Value: protects=the command a refusal names: the removal's read tells the learner to run the removal command again, not the setup, and a corrupted ~/.claude.json is never to be moved (it holds their other servers, sign-in and project state): they fix it where it stands or restore a backup to the same path; fails_when=a refusal during a removal names Set Up AI Chat, or tells the learner to move the file; no_claim=the setup's own wording (every other test in this file reads for the setup)
 test('names the removal command in the refusal when the removal reads a file that is no JSON', async (context) => {
   // Arrange
-  const { homeRoot, configPath } = await homeFixture(context, 'not json')
+  const { homeRoot, configPath, managedFolder } = await homeFixture(
+    context,
+    'not json',
+  )
   // Act
   const message = await readClaudeMcpEntry(
     homeRoot,
     REMOVE_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   ).then(
     () => 'read',
     (error: Error) => error.message,
@@ -910,13 +916,13 @@ test('names the removal command in the refusal when the removal reads a file tha
 // Value: protects=a folder at the path of Claude Code's file: it is no regular file, so the refusal says so and names the file to move; fails_when=a folder reads as no entry (setup then adds beside it) or as another case; no_claim=a folder reached through a link (the link-to-a-folder test covers it)
 test('refuses to read an entry when the .claude.json is a folder', async (context) => {
   // Arrange
-  const { homeRoot, configPath } = await homeFixture(context)
+  const { homeRoot, configPath, managedFolder } = await homeFixture(context)
   await mkdir(configPath)
   // Act
   const message = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   ).then(
     () => 'read',
     (error: Error) => error.message,
@@ -936,7 +942,7 @@ test(
   },
   async (context) => {
     // Arrange
-    const { homeRoot, configPath } = await homeFixture(
+    const { homeRoot, configPath, managedFolder } = await homeFixture(
       context,
       JSON.stringify({ mcpServers: { codebook: USER_SERVER } }),
     )
@@ -945,7 +951,7 @@ test(
     const message = await readClaudeMcpEntry(
       homeRoot,
       SET_UP_COMMAND,
-      NO_MANAGED_FOLDER,
+      managedFolder,
     ).then(
       () => 'read',
       (error: Error) => error.message,
@@ -961,12 +967,12 @@ test(
 // Value: protects=an empty .claude.json (a write that was cut before its first byte): it is no JSON, so setup and removal refuse and change nothing; fails_when=an empty file reads as no entry, so setup adds an entry to a file Claude Code cannot read either; no_claim=a file of only whitespace (it fails the same parse)
 test('refuses to read an entry when the .claude.json is empty', async (context) => {
   // Arrange
-  const { homeRoot, configPath } = await homeFixture(context, '')
+  const { homeRoot, configPath, managedFolder } = await homeFixture(context, '')
   // Act
   const message = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   ).then(
     () => 'read',
     (error: Error) => error.message,
@@ -1003,7 +1009,7 @@ test(
     const entry = await readClaudeMcpEntry(
       linkedHome,
       SET_UP_COMMAND,
-      NO_MANAGED_FOLDER,
+      home.managedFolder,
     )
     // Assert
     assert.equal(entry, 'other')
@@ -1013,7 +1019,7 @@ test(
 // Value: protects=the strict shape of the server Codebook owns: a codebook server that carries any key beyond type, command, args and env (here alwaysLoad) is the learner's edit and reads as another's, so no setup replaces it and no removal deletes it; fails_when=the extra key is dropped on read and the entry reads as the plain command and arguments; no_claim=which keys a later Claude Code may add to a server it writes itself (Claude Code 2.1.336 wrote exactly the four)
 test('reads a codebook server with a field beyond type, command, args and env as the learner’s own', async (context) => {
   // Arrange
-  const { homeRoot } = await homeFixture(
+  const { homeRoot, managedFolder } = await homeFixture(
     context,
     JSON.stringify({
       mcpServers: { codebook: { ...USER_SERVER, alwaysLoad: true } },
@@ -1023,7 +1029,7 @@ test('reads a codebook server with a field beyond type, command, args and env as
   const entry = await readClaudeMcpEntry(
     homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    managedFolder,
   )
   // Assert
   assert.equal(entry, 'other')
@@ -1044,7 +1050,7 @@ test(
     const entry = await readClaudeMcpEntry(
       home.homeRoot,
       SET_UP_COMMAND,
-      NO_MANAGED_FOLDER,
+      home.managedFolder,
     )
     // Assert
     assert.deepEqual(entry, { command: '/usr/bin/node', args: ['/a', '/b'] })
@@ -1067,7 +1073,7 @@ test(
     const entry = await readClaudeMcpEntry(
       home.homeRoot,
       SET_UP_COMMAND,
-      NO_MANAGED_FOLDER,
+      home.managedFolder,
     )
     // Assert
     assert.deepEqual(entry, { command: '/usr/bin/node', args: ['/a', '/b'] })
@@ -1086,7 +1092,7 @@ test('refuses to read an entry when the chosen older .config.json is a folder, a
   const message = await readClaudeMcpEntry(
     home.homeRoot,
     SET_UP_COMMAND,
-    NO_MANAGED_FOLDER,
+    home.managedFolder,
   ).then(
     () => 'read',
     (error: Error) => error.message,
@@ -1115,7 +1121,7 @@ test(
     const entry = await readClaudeMcpEntry(
       home.homeRoot,
       SET_UP_COMMAND,
-      NO_MANAGED_FOLDER,
+      home.managedFolder,
     )
     // Assert
     assert.equal(entry, 'other')
@@ -1131,7 +1137,7 @@ test('refuses to read an entry when the home .mcp.json gives no answer', async (
   )
   const mcpPath = join(home.homeRoot, '.mcp.json')
   const readNow = () =>
-    readClaudeMcpEntry(home.homeRoot, SET_UP_COMMAND, NO_MANAGED_FOLDER).then(
+    readClaudeMcpEntry(home.homeRoot, SET_UP_COMMAND, home.managedFolder).then(
       () => 'read',
       (error: Error) => error.message,
     )
@@ -1168,7 +1174,7 @@ test(
     const entry = await readClaudeMcpEntry(
       home.homeRoot,
       SET_UP_COMMAND,
-      NO_MANAGED_FOLDER,
+      home.managedFolder,
     )
     // Assert
     assert.deepEqual(entry, { command: '/usr/bin/node', args: ['/a', '/b'] })
