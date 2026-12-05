@@ -18445,9 +18445,9 @@ export class StudyWorkspace {
 
   /**
    * Says whether a group is the main editor's only group, which no close removes; asked by {@link retireEmptyOwnedGroup} before it closes an owned group.
-   * The editor keeps a part's last group (VS Code's `removeGroup`), and Cursor 3.30.8 accepts the close of its main editor's only group with no group event and no change, so the retirement used to wait 5 s and refuse (Cycle 0133 D12 Step 0, run 3). The main editor's groups come first, at column 1 on ({@link holdsOnlyChatsBeyond}); beside another part a layout read answers for the part that has the keyboard, so the group is the only one when the editor lists no other group, or when the read counts one group and the other group is another part's ({@link isSoleMainGroupBesideOtherPart}: Cursor's Agent chat, or VS Code's floating window of the learner's text tabs).
+   * The editor keeps a part's last group (VS Code's `removeGroup`), and Cursor 3.30.8 accepts the close of its main editor's only group with no group event and no change, so the retirement used to wait 5 s and refuse (Cycle 0133 D12 Step 0, run 3). The main editor's groups come first, at column 1 on ({@link holdsOnlyChatsBeyond}); beside another part a layout read answers for the part that has the keyboard, so the group is the only one when the editor lists no other group, or when the read counts one group and the other group is another part's ({@link isSoleMainGroupBesideOtherPart}: Cursor's Agent chat, or VS Code's floating window of the learner's text tabs). Beside more groups (VS Code's floating window of two or more groups, Cycle 0162 N9) the read's one group is the main editor's only while the editor names this group with no text editor active and no other group is a chat's ({@link namesMainEditorBesideEditorParts}); without that proof the close is asked for as before, which removes a group that is not its part's last.
    * @param group - The owned group about to be retired.
-   * @returns `true` when no close can remove the group; `false` when it is not the first group listed at column 1 (a floating window's group may be) or the main editor has other groups.
+   * @returns `true` when no close can remove the group; `false` when it is not the first group listed at column 1 (a floating window's group may be), the main editor has other groups, or nothing proves which part a read beside three or more groups would count.
    * @example await this.isOnlyMainEditorGroup(group) // => true for the empty Application group Close All Editors left beside Cursor's Agent part, or View: Close All Editor Groups left beside VS Code's floating window of notes.ts
    */
   private async isOnlyMainEditorGroup(
@@ -18463,8 +18463,8 @@ export class StudyWorkspace {
       return false
     const groupCount = groups.length
     if (groupCount === 1) return true
-    // A third group would make the read's count of one no proof of the main editor's grid.
-    if (groupCount !== 2) return false
+    // With a third group the read's count of one proves the main editor's grid only while the editor names this group beside parts of editors; asked before the read too, so that no read runs whose answer could prove nothing.
+    if (groupCount > 2 && !this.namesMainEditorBesideEditorParts()) return false
     const layout = await this.executeEditorCommand<unknown>(
       'vscode.getEditorLayout',
     )
@@ -20920,24 +20920,43 @@ export class StudyWorkspace {
   }
 
   /**
-   * Says that the editor holds exactly two groups, the main editor's one group with no learner's editor (empty, or holding only Codebook's own panes: an entry places its Application pane there before it measures) and one group of another part, so that a layout read of either part counts one group and the main editor's grid is known without a focus report (F389). With two groups and a read of one, the second group cannot be the main editor's: two main groups would read two.
-   * The other part may hold a chat only, or no tab at all (Cursor 3.30.8 keeps listing its Agent part's group after Close All Editors closed the chat's tab, Cycle 0133 D12), or the learner's own text tab (VS Code's floating window, Cycle 0161 N7: after View: Close All Editor Groups the main window keeps one empty group, which no focus command reports). Cursor reports no keyboard focus for an empty group or a Codebook pane beside its Agent chat part, and VS Code reports none for an empty group, so the wait of {@link readMainEditorGrid} could never end for an empty main editor. With one group on each side the count a read answers is the main editor's whichever part answered, which is the proof the focus report gives elsewhere. Any other shape (a learner's tab in the first group, more groups) still needs the report.
+   * Says that the editor holds the main editor's one group with no learner's editor (empty, or holding only Codebook's own panes: an entry places its Application pane there before it measures) and one group of another part (or more, with the proof below), so that a layout read of either part counts one group and the main editor's grid is known without a focus report (F389). With two groups and a read of one, the second group cannot be the main editor's: two main groups would read two.
+   * The other part may hold a chat only, or no tab at all (Cursor 3.30.8 keeps listing its Agent part's group after Close All Editors closed the chat's tab, Cycle 0133 D12), or the learner's own text tab (VS Code's floating window, Cycle 0161 N7: after View: Close All Editor Groups the main window keeps one empty group, which no focus command reports). Cursor reports no keyboard focus for an empty group or a Codebook pane beside its Agent chat part, and VS Code reports none for an empty group, so the wait of {@link readMainEditorGrid} could never end for an empty main editor. With one group on each side the count a read answers is the main editor's whichever part answered, which is the proof the focus report gives elsewhere. Beside more than one other group (VS Code's floating window of two or more groups, Cycle 0162 N9) a read of one could be the floating window's, so the shape counts only while the editor names the main editor's first group with no text editor active beside parts of editors only ({@link namesMainEditorBesideEditorParts}): the read then answered for the main editor. Any other shape (a learner's tab in the first group, more groups without that name) still needs the report.
    * @param count - The group count the layout read answered.
    * @returns `true` for that shape; `false` otherwise.
    * @example this.isSoleMainGroupBesideOtherPart(1) // => true with an empty first group and Cursor's Agent chat, or VS Code's floating window that shows notes.ts, in the second
    */
   private isSoleMainGroupBesideOtherPart(count: number): boolean {
     const groups = vscode.window.tabGroups.all
-    if (count !== 1 || groups.length !== 2) return false
+    if (count !== 1 || groups.length < 2) return false
     // Found by column: Cursor lists its groups in the order they were created, not by column (Cycle 0133 D12 Step 0).
     const first = groups.find(
       (group) => group.viewColumn === vscode.ViewColumn.One,
     )
-    const other = groups.find((group) => group !== first)
-    return Boolean(
-      first &&
-      other &&
-      first.tabs.every((tab) => this.isCodebookPaneInput(tab.input)),
+    if (!first?.tabs.every((tab) => this.isCodebookPaneInput(tab.input)))
+      return false
+    // With two groups the read of one is the main editor's whichever part answered; with more, only the main editor's own answer is.
+    return groups.length === 2 || this.namesMainEditorBesideEditorParts()
+  }
+
+  /**
+   * Says whether a layout read answers for the main editor because the editor names the main editor's first group, with no text editor active, beside other parts that hold editors only; asked by {@link isOnlyMainEditorGroup} and {@link isSoleMainGroupBesideOtherPart} beside VS Code's floating window of two or more groups (Cycle 0162 N9).
+   * VS Code answers a layout read and names its active group for one part, the focused window's (`EditorParts.getLayout` and `activeGroup` both read `activePart`, 1.149.0), and renews the name an extension reads when focus arrives in a part or, from another window, anywhere in a window (`registerEditorPartListeners`, `onDidFocusInWindow`); a text editor that is active while the named group shows none marks a name not renewed. A chat part can hold the keyboard while a main group stays named (Cursor's Agent part: a click into the chat renames no group, Cycle 0046 row 702), so beside a group of chats or of no tab ({@link holdsEditorTab} `false`: Cursor's Agent part, also when Close All Editors left it with no tab, or VS Code's chat moved into a window) the name proves nothing.
+   * @returns `true` when the named group is the first group listed at column 1, no text editor is active and every other group holds an editor's tab; `false` otherwise.
+   * @example this.namesMainEditorBesideEditorParts() // => true after the learner closed the Recorded application tab in VS Code's main window, with notes.ts and readme.md open in two groups of a floating window
+   */
+  private namesMainEditorBesideEditorParts(): boolean {
+    const groups = vscode.window.tabGroups.all
+    const first = groups.find(
+      (group) => group.viewColumn === vscode.ViewColumn.One,
+    )
+    const editorInputKinds = editorTabInputKinds(vscode)
+    return (
+      vscode.window.tabGroups.activeTabGroup === first &&
+      vscode.window.activeTextEditor === undefined &&
+      groups.every(
+        (group) => group === first || holdsEditorTab(group, editorInputKinds),
+      )
     )
   }
 
