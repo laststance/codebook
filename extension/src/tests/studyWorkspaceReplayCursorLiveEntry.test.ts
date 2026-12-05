@@ -106,7 +106,7 @@ function isApplicationTab(label: string): boolean {
 }
 
 /**
- * Notes, at every tab and group event from now on, each state in which the Application pane's group holds another tab, and each state that shows the recorded Application, so a test asserts over the whole entry and not only its end.
+ * Notes, at every tab, group and visible-editors event from now on, each state in which the Application pane's group holds another tab, and each state that shows the recorded Application, so a test asserts over the whole entry and not only its end.
  * @param harness - The harness whose editor is watched.
  * @returns The noted states, as `column: tab | tab` lines; the lists grow while the test runs.
  * @example const seen = watchApplicationGroup(harness); … assert.deepEqual(seen.covered, [])
@@ -127,6 +127,8 @@ function watchApplicationGroup(harness: Harness) {
   }
   harness.editor.window.tabGroups.onDidChangeTabs(note)
   harness.editor.window.tabGroups.onDidChangeTabGroups(note)
+  // Under the fake's default settings a show that opens a tab in a group or brings one to its front tells the visible text editors only, no tab or group listener: a cover that comes and goes between two tab events is seen here alone.
+  harness.editor.window.onDidChangeVisibleTextEditors(note)
   return { covered, recordedShown }
 }
 
