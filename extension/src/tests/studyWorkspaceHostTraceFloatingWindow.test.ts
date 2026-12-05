@@ -8,7 +8,7 @@
  *
  * What the takes show, asserted below with their counts: the close of the Recorded application tab leaves column 1 empty and active with one tab event and no group event, whatever the floating window holds; beside two floating groups Codebook 0.2.156 then produced no editor event at all for the click and the reload (the failing state of N9: its retirement of the empty group asked for a close the editor never performs), while beside one floating group the click placed the Application again. View: Close All Editor Groups closes the floating window too and leaves one empty group, after which the click places the Application and the captured source again.
  *
- * These tests read the takes; they do not drive the Study. The window tests of `studyWorkspaceReplayReopenFloatingWindow.test.ts` drive it on a fake editor whose kept empty group and missing group event are the ones recorded here. The two replays of the `close-main-tab` window are `todo`: the fake cannot build the takes' start state.
+ * These tests read the takes; they do not drive the Study. The window tests of `studyWorkspaceReplayReopenFloatingWindow.test.ts` drive it on a fake editor whose kept empty group and missing group event are the ones recorded here. The two replays of the `close-main-tab` window are skipped: the fake cannot build the takes' start state.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -159,11 +159,11 @@ for (const take of TWO_FLOATING_GROUP_TAKES) {
     )
   })
 
-  // Value: protects=the fake editor's order against the take itself once the fake can build its start state: replayed from the close-main-tab mark, the window reaches the take's groups and tabs with the same counts (Cycle 0162 N9); fails_when=the fake's close of the Recorded application tab, or the Learning Outline click after it, changes groups or tabs in another order than VS Code 1.149.0 recorded; no_claim=while todo, nothing: the start state cannot be built (named in the todo text), and the order is pinned only by the take-reading test above and the window tests of studyWorkspaceReplayReopenFloatingWindow.test.ts
+  // Value: protects=the fake editor's order against the take itself once the fake can build its start state: replayed from the close-main-tab mark, the window reaches the take's groups and tabs with the same counts (Cycle 0162 N9); fails_when=the fake's close of the Recorded application tab, or the Learning Outline click after it, changes groups or tabs in another order than VS Code 1.149.0 recorded; no_claim=while skipped, nothing: the start state cannot be built (named in the skip text), and the order is pinned only by the take-reading test above and the window tests of studyWorkspaceReplayReopenFloatingWindow.test.ts
   test(
     `the close of the Recorded application tab beside two floating groups replays in VS Code 1.149.0’s recorded order, the Chat view ${take.chat}`,
     {
-      todo: 'the fake editor cannot hold the captured source in a floating window, nor one document in two floating groups (it has no View: Move Editor into New Window and no split of a floating window), so the state of the take at its close-main-tab mark cannot be built and the start-state equality fails (fixture drift, no product failure)',
+      skip: 'the fake editor cannot hold the captured source in a floating window, nor one document in two floating groups (it has no View: Move Editor into New Window and no split of a floating window), so the state of the take at its close-main-tab mark cannot be built and the start-state equality fails (fixture drift, no product failure)',
     },
     async () => {
       // Arrange: the take's state at its close-main-tab mark, as near as the harness helpers build it while the replay is bypassed: a learner's draft of each name stands in the floating groups where the take holds the captured source and package.json.
