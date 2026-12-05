@@ -113,7 +113,7 @@ export function pointClaudeConfigAt(
 
 /**
  * Writes a stand-in for the `claude` program that keeps its MCP entries in Claude Code's own file: the older `.config.json` in the given folder when that file exists at the moment a command runs, else `.claude.json` there (the file Codebook reads when `CLAUDE_CONFIG_DIR` names that folder, see {@link pointClaudeConfigAt}; Claude Code uses `.config.json` in place of `.claude.json` the same way, so the stand-in and Codebook agree on the file), and prints what the real `claude mcp get/add/remove` printed (Claude Code 2.1.336): every failure on stderr with exit code 1.
- * `add --scope user` writes `mcpServers.<name>` as `{ type: 'stdio', command, args, env: {} }` and leaves every other key of the file as it was. `get` and `remove` stay in the stand-in so a test can show that Codebook never runs them (a `remove` that ran would delete the entry and show in the log); `get`: it prints the entry as a block of labelled lines (the `Args:` line holds the arguments joined by one space, as the real command prints them, and `Environment:` is followed by one `    NAME=value` line per variable), local scope before user scope, and starts nothing.
+ * `add --scope user` writes `mcpServers.<name>` as `{ type: 'stdio', command, args, env: {} }` and leaves every other key of the file as it was. `get` and `remove` stay in the stand-in so a test can show that Codebook never runs them (a `remove` that ran would delete the entry and show in the log); `get`: it prints the entry as a block of labelled lines (the `Args:` line holds the arguments joined by one space, as the real command prints them, and `Environment:` is followed by one `    NAME=value` line per variable), the local scope of the project of its working folder before the user scope (a local server of another project is never shown), and starts nothing.
  * Every call is logged with its verb, its working folder and whether it carried the setup-check variable, so a test can check what ran, where and how.
  * `add` and `remove` refuse a call without `--scope user`. A top-level key in the state file switches a failure on: `__failAdd` (exit 2, nothing written), `__addThenFail` (the entry is written, then exit 2), `__garbleConfigAfterAdd` (with `__addThenFail`: the file is left holding text that is no JSON, as a killed process can leave it), `__rewriteByRename` (every write goes to a temporary file that is renamed over the state file, or over the file a link at its path leads to, so the file has a new inode after each command and a link stays a link).
  * @param directory - A private temporary folder that holds its state (`.claude.json`, or `.config.json` once a test writes one) and its log.
@@ -137,6 +137,9 @@ const olderState = ${JSON.stringify(olderState)}
 const state = fs.existsSync(olderState) ? olderState : ${JSON.stringify(state)}
 const userScope = ${JSON.stringify(USER_SCOPE)}
 const localScope = ${JSON.stringify(LOCAL_SCOPE)}
+// The call is logged before the file is read: an add that left the file half written must not hide that a later command ran.
+const [, , , verb, ...rest] = process.argv
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ verb, cwd: process.cwd(), isSetupCheck: process.env.${CLAUDE_SETUP_CHECK_ENV} === '1' }) + '\\n')
 const config = fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')) : {}
 config.mcpServers ??= {}
 const servers = config.mcpServers
@@ -149,12 +152,11 @@ const save = () => {
   fs.writeFileSync(temporary, JSON.stringify(config))
   fs.renameSync(temporary, destination)
 }
-const [, , , verb, ...rest] = process.argv
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ verb, cwd: process.cwd(), isSetupCheck: process.env.${CLAUDE_SETUP_CHECK_ENV} === '1' }) + '\\n')
 if (verb === 'get') {
-  const localEntries = Object.values(config.projects ?? {}).map((project) => project?.mcpServers?.[rest[0]]).filter(Boolean)
-  const entry = localEntries[0] ?? servers[rest[0]]
-  const scope = localEntries[0] ? localScope : userScope
+  // The local scope belongs to the project of the working folder only; without a match the user scope answers.
+  const localEntry = config.projects?.[process.cwd()]?.mcpServers?.[rest[0]]
+  const entry = localEntry ?? servers[rest[0]]
+  const scope = localEntry ? localScope : userScope
   if (!entry) {
     process.stderr.write('No MCP server named "' + rest[0] + '". Configured servers: claude.ai Claude Docs\\n')
     process.exit(1)
