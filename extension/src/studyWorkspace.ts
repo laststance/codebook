@@ -11081,8 +11081,14 @@ export class StudyWorkspace {
     studyId: string,
     signal?: AbortSignal,
     origin?: 'study' | 'repository',
+    resultWaitEndsAtMs?: number,
   ): Promise<void> {
-    return this.replayOpening.openRecording(studyId, signal, origin)
+    return this.replayOpening.openRecording(
+      studyId,
+      signal,
+      origin,
+      resultWaitEndsAtMs,
+    )
   }
 
   /** Forwards to {@link ReplayOpening.openLearningReplay}, where this member's body moved (Cycle 0094 task 13). */
@@ -19519,8 +19525,9 @@ export class StudyWorkspace {
    * @param revealPlayback - Reveals the bottom controls for explicit recording entry only.
    * @param preserveFocus - Reveals both native views without taking the current keyboard; an explicit Summary command keeps its default focus behavior.
    * @param keepsViewsInFront - `true` for an entry an agent asked for ({@link open} with `forAgent`): Observed moments comes to the front of the bottom panel only where it is shown already ({@link revealsObservedMoments}, row 621), and in VS Code a summary that is not shown yet stays behind the view in front of the secondary side bar, where VS Code puts its chat, because opening either container removes the element in front with the keyboard inside even when the focus is kept; the summary's document is made ready, and the learner is told once where the replay's controls wait ({@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}).
-   * @param isLearnersOwnEntry - Whether the entry is the learner's own replay entry, the only one that may give the summary a tab of its own in the secondary side bar ({@link moveSummaryToOwnSideBarEntryOnce}) and ask about it. A caller that names no entry gets the answer `keepsViewsInFront` gives (an agent's entry is not the learner's); {@link open} names it for every load, so the Wiki's evidence open, which keeps the agent flag off, neither moves the summary nor spends the profile's first move ({@link isLearnersOwnReplayEntry}).
-   * @example await workspace.showLearningSummary(signal, true, true)
+   * @param isLearnersOwnEntry - Whether the entry is the learner's own replay entry (a Learning Outline click, the library's or the status bar's Open replay, the Activity Bar entry, the Recording tab), the only one that may give the summary a tab of its own in the secondary side bar ({@link moveSummaryToOwnSideBarEntryOnce}) and ask about it. A caller that names no entry is an action that only shows the summary (Show Learning Summary, Focus Explanation, Read Explanation, the Study pane's button) and moves nothing: the editor's showing of the view then records `shown` in the profile ({@link noteSummaryShown}) and the learner's own first replay open offers the move instead of making it (Issue 405, O9). {@link open} names the answer for every load, so the Wiki's evidence open, which keeps the agent flag off, neither moves the summary nor spends the profile's first move ({@link isLearnersOwnReplayEntry}).
+   * @example await workspace.showLearningSummary() // Show Learning Summary: the summary shows and nothing moves
+   * @example await workspace.showLearningSummary(signal, true, true, false, true) // the learner's Open replay of a replay that stands already
    * @example await workspace.showLearningSummary(signal, false, true, false, false) // the Wiki's evidence open: the summary shows and nothing moves
    */
   async showLearningSummary(
@@ -19528,7 +19535,7 @@ export class StudyWorkspace {
     revealPlayback = false,
     preserveFocus = false,
     keepsViewsInFront = false,
-    isLearnersOwnEntry = !keepsViewsInFront,
+    isLearnersOwnEntry = false,
   ): Promise<void> {
     if (!this.summaryComposition || this.closing)
       throw new StudyError(
@@ -19563,7 +19570,7 @@ export class StudyWorkspace {
     }
     try {
       assertCurrent()
-      // The learner's own entry gives the summary a tab of its own in the secondary side bar once per profile; an agent's and the Wiki's never move, write the placement status or ask (F209, Issue 405 D1, Cycle 0161 pass 3).
+      // The learner's own replay entry gives the summary a tab of its own in the secondary side bar once per profile; an agent's, the Wiki's and an action that only shows the summary never move, write the placement status or ask (F209, Issue 405 D1, Cycle 0161 pass 3, O9).
       if (isLearnersOwnEntry) {
         await this.moveSummaryToOwnSideBarEntryOnce(assertCurrent)
         assertCurrent()
@@ -19726,7 +19733,7 @@ export class StudyWorkspace {
   /**
    * Keeps in the profile that the Learning summary view was shown before the learner's own first replay open, so that open asks instead of moving; the summary view's resolve and visibility listeners ({@link installReaders}) call it with the view's visibility.
    *
-   * No API tells where a view stands, and the editor's own Move View command opens the view where it lands, so a view that became visible while the profile holds no placement status may sit where the learner put it (the learner's click on the view's Activity Bar icon, that command, or an editor window that restored the view open). An agent's open in VS Code leaves a view that is not shown behind the chat ({@link keepsSummaryBehindSideBarFront}), so it shows nothing itself; when the view is shown already, it was recorded when it first showed. The Wiki's evidence open shows the view without moving it ({@link isLearnersOwnReplayEntry}), so the event of that reveal records it, and the learner's first own open then asks instead of moving. The learner's own first open does not reach this: {@link moveSummaryToOwnSideBarEntryOnce} runs before {@link showLearningSummary} reveals the view and writes `pending` first, so the events of that reveal find a status. Nothing is written in Cursor, which never moves, for a profile that holds any status, or for a profile of the older release, which is asked by its own flag. A write that fails is one more Output › Codebook line; the profile then holds no status, as if the view had not been shown.
+   * No API tells where a view stands, and the editor's own Move View command opens the view where it lands, so a view that became visible while the profile holds no placement status may sit where the learner put it (the learner's click on the view's Activity Bar icon, that command, or an editor window that restored the view open). An agent's open in VS Code leaves a view that is not shown behind the chat ({@link keepsSummaryBehindSideBarFront}), so it shows nothing itself; when the view is shown already, it was recorded when it first showed. The Wiki's evidence open and the learner's actions that only show the view (Show Learning Summary, Focus Explanation, Read Explanation) show the view without moving it ({@link isLearnersOwnReplayEntry}, {@link showLearningSummary}), so the event of that reveal records it, and the learner's first own open then asks instead of moving. The learner's own first open does not reach this: {@link moveSummaryToOwnSideBarEntryOnce} runs before {@link showLearningSummary} reveals the view and writes `pending` first, so the events of that reveal find a status. Nothing is written in Cursor, which never moves, for a profile that holds any status, or for a profile of the older release, which is asked by its own flag. A write that fails is one more Output › Codebook line; the profile then holds no status, as if the view had not been shown.
    *
    * @param isVisible - Whether the summary view is visible now.
    * @example this.noteSummaryShown(view.visible)

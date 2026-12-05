@@ -4635,7 +4635,7 @@ for (const profile of ['a fresh profile', 'a profile of the older release'])
     }
   })
 
-// Value: protects=an agent's entry never placing or asking about the Learning summary: only the learner's own open gives it a tab of its own or offers it, so an agent's codebook_presentation or codebook_playback open moves no view of the learner's window and shows no notification; fails_when=the agent's entry (showLearningSummary with keepsViewsInFront) moves the view, writes the new profile key, or shows the Chat-container offer; why_new=Cycle 0161 D1 (Issue 405, fix item 4: the guard of F209 had no test); seam=recordedReaderHarness (VS Code), showLearningSummary(undefined, true, true, true) as open's forAgent entry calls it, a profile reset to the older release's key after the learner's own open, the control call of the learner's entry; no_claim=an agent's real MCP call (the harness calls the reader's method the call reaches)
+// Value: protects=an agent's entry never placing or asking about the Learning summary: only the learner's own open gives it a tab of its own or offers it, so an agent's codebook_presentation or codebook_playback open moves no view of the learner's window and shows no notification; fails_when=the agent's entry (showLearningSummary with keepsViewsInFront) moves the view, writes the new profile key, or shows the Chat-container offer; why_new=Cycle 0161 D1 (Issue 405, fix item 4: the guard of F209 had no test); seam=recordedReaderHarness (VS Code), showLearningSummary(undefined, true, true, true) as open's forAgent entry calls it, a profile reset to the older release's key after the learner's own open, the learner's own openRecording of the same replay as the control (an action that only shows the summary asks nothing: its own tests in studyWorkspaceEntrySummaryMove.test.ts); no_claim=an agent's real MCP call (the harness calls the reader's method the call reaches)
 test("an agent's entry moves no view and makes no offer, and the learner's entry makes the offer", async () => {
   // Arrange: the learner's own open already gave the summary its tab, and the profile is reset to one the older release moved.
   const harness = await recordedReaderHarness()
@@ -4650,7 +4650,8 @@ test("an agent's entry moves no view and makes no offer, and the learner's entry
     await harness.reader.showLearningSummary(undefined, true, true, true)
     const noticesAfterAgent = summaryPlacementNotices(harness).length
     const movesAfterAgent = harness.moveViewsCalls().length
-    await harness.reader.showLearningSummary()
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
 
     // Assert
     assert.equal(movesBefore, 1)
