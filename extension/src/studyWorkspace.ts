@@ -6507,9 +6507,7 @@ export class StudyWorkspace {
                 }
               : borrowedFromForeignTab && selectionOwnsForeignReturn,
           forAgent,
-          // The Live entry of an agent's run places the stop files' destination as the run's lease does, so the debugger's shows of a run without a lease open beside the view (Cycle 0134 N2).
-          // A Live Return (origin presentation) keeps its own handoff and the command order its tests pin.
-          forAgent && this.liveComposition && origin === 'study',
+          this.entryPlacesSourceDestination(forAgent, origin),
         )
       else createsApp = await this.createEntryApplication(signal, firstOpen)
       if (createsApp) unarrangedApp = this.app
@@ -6921,6 +6919,26 @@ export class StudyWorkspace {
       signal?.throwIfAborted()
     }
     return waited
+  }
+
+  /**
+   * Says whether the Application preparation of {@link open} makes the group for its source the main editor's last active group ({@link prepareStopFileDestination}), so a source shown while Cursor's Agent chat holds the keyboard does not land in front of the new Application.
+   *
+   * Asked by {@link open} for every entry that prepares an Application group: the learner's Open Study Workspace and replay entries, and an agent's Live entry of a run.
+   * @param forAgent - Whether an agent asked for the entry.
+   * @param origin - The entry's origin, as {@link open} takes it.
+   * @returns
+   * - `true` for the Live entry of an agent's run, which places the stop files' destination as the run's lease does, so the debugger's shows of a run without a lease open beside the view (Cycle 0134 N2); a Live Return (origin `presentation`) keeps its own handoff and the command order its tests pin
+   * - `true` for the learner's own entry of a recording's replay that has no Application yet, as after View: Close All Editor Groups: the recorded source's show would open in the new Application's group, which is the main editor's last active one, and cover the pane (Cycle 0161 N3, as {@link ReplayOpening.ensureReplayViewport} does for the viewport it allocates)
+   * - `false` otherwise: for a kept Application, and for an agent's replay entry, whose keyboard handoff and command order its tests pin
+   * @example this.entryPlacesSourceDestination(false, 'study') // => true in the replay entry of a closed Application
+   */
+  private entryPlacesSourceDestination(
+    forAgent: boolean,
+    origin: 'study' | 'repository' | 'presentation',
+  ): boolean {
+    if (forAgent && this.liveComposition && origin === 'study') return true
+    return !forAgent && this.summaryComposition && this.app === undefined
   }
 
   /**
