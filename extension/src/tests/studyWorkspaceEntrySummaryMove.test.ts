@@ -225,6 +225,136 @@ test("an Open that the learner's Return superseded after the editor showed the L
   }
 })
 
+// Value: protects=the learner's first Open replay keeping the choice of the Learning summary's place when the editor showed the summary while that Open's first placement status was being stored and the Open then stayed current (owner decision O9): the Open issues no vscode.moveViews, keeps `shown` in the profile and offers Move to Own Tab / Keep Current Place; fails_when=the Open still issues the move right after the status write (vscode.moveViews, `moved` in the profile) over a place the learner may have chosen with the editor's own Move View command, asking nothing; why_new=Cycle 0161 fifth final-range CodeRabbit CLI pass (Q5: moveSummaryToOwnSideBarEntry dropped the show it had recorded in summaryShownBeforeMoveCommand right before issuing the command); seam=workspaceHarness (VS Code), globalState.update held after it stored `pending`, showSummaryViewByEditor (the editor shows the view with no command of the reader) during the hold, one openLearningReplay that stays current, the fake vscode.moveViews; no_claim=a real editor's persistence timing (the harness stores at once and answers the held write later), and where the summary really sits
+test('an Open replay that stays current after the editor showed the Learning summary during the first status write moves no view and asks the learner', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  const storeInProfile = harness.globalState.update
+  let releasePendingWrite = (): void => {}
+  const pendingWriteHeld = new Promise<void>((resolve) => {
+    releasePendingWrite = resolve
+  })
+  let isPendingWriteHeld = false
+  harness.globalState.update = async (key, value): Promise<void> => {
+    await storeInProfile(key, value)
+    // The profile keeps the value at once and answers the write later, as an editor that persists it does.
+    if (
+      key === 'codebook.summaryOwnSideBarEntry.v1' &&
+      value === 'pending' &&
+      !isPendingWriteHeld
+    ) {
+      isPendingWriteHeld = true
+      await pendingWriteHeld
+    }
+  }
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+    let hasOpenEnded = false
+    const opening = harness.reader
+      .openLearningReplay(history.studyId)
+      .finally(() => {
+        hasOpenEnded = true
+      })
+    // The rejection of an Open that fails early is observed from its start; `await opening` below rethrows it.
+    opening.catch(() => undefined)
+    // The show below is meant to come while the status write is held; an Open that ends without writing it, or never writes it, fails here with its own message and does not hang the test.
+    await waitUntil(
+      () => {
+        if (hasOpenEnded && !isPendingWriteHeld)
+          throw new Error('The Open ended without writing the pending status.')
+        return isPendingWriteHeld
+      },
+      'the Open to write the pending status',
+      5_000,
+    )
+
+    // Act
+    await harness.showSummaryViewByEditor()
+    releasePendingWrite()
+    await opening
+    await passEventLoopTurns(3)
+
+    // Assert
+    assert.deepEqual(harness.moveViewsCalls(), [])
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      'shown',
+    )
+    assert.deepEqual(summaryPlacementNotices(harness), [
+      SUMMARY_SHOWN_BEFORE_NOTICE,
+    ])
+    assert.equal(harness.summary.visible, true)
+    assert.deepEqual(harness.errorMessages, [])
+  } finally {
+    releasePendingWrite()
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's explicit Move to Own Tab keeping its move when the editor showed the Learning summary again while that answer's `pending` status was being stored: the learner chose the place by pressing the button, so the move is issued and the profile ends as `moved` (owner decision O9 protects an automatic move only); fails_when=the explicit answer is turned into a second question (no vscode.moveViews, `shown` or no `moved` in the profile) because the editor showed the view during the write; why_new=Cycle 0161 fifth final-range CodeRabbit CLI pass (Q5: the fix must not reach the learner's own choice); seam=workspaceHarness (VS Code), a profile whose summary was shown before the first Open replay, the notice's Move to Own Tab button, globalState.update held after it stored `pending`, hideSummary and showSummaryViewByEditor during the hold, the fake vscode.moveViews; no_claim=a real editor's persistence timing (the harness stores at once and answers the held write later), and where the summary really sits
+test('Move to Own Tab still moves the Learning summary when the editor showed it again during the status write', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  harness.answerInformationMessages(async ([moveButton]) => moveButton)
+  const storeInProfile = harness.globalState.update
+  let releasePendingWrite = (): void => {}
+  const pendingWriteHeld = new Promise<void>((resolve) => {
+    releasePendingWrite = resolve
+  })
+  let isPendingWriteHeld = false
+  harness.globalState.update = async (key, value): Promise<void> => {
+    await storeInProfile(key, value)
+    // The profile keeps the value at once and answers the write later, as an editor that persists it does.
+    if (
+      key === 'codebook.summaryOwnSideBarEntry.v1' &&
+      value === 'pending' &&
+      !isPendingWriteHeld
+    ) {
+      isPendingWriteHeld = true
+      await pendingWriteHeld
+    }
+  }
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+    await harness.showSummaryViewByEditor()
+    // The Open replay asks about the shown summary, and the harness's learner answers Move to Own Tab at once.
+    await harness.reader.openLearningReplay(history.studyId)
+    await waitUntil(
+      () => isPendingWriteHeld,
+      'the answer to write the pending status',
+      5_000,
+    )
+
+    // Act
+    harness.hideSummary()
+    await harness.showSummaryViewByEditor()
+    releasePendingWrite()
+    await waitUntil(
+      () =>
+        harness.profileState.get('codebook.summaryOwnSideBarEntry.v1') ===
+        'moved',
+      'the moved status stored after the learner pressed the button',
+      5_000,
+    )
+
+    // Assert
+    assert.deepEqual(harness.moveViewsCalls(), [SUMMARY_OWN_TAB_MOVE])
+    assert.deepEqual(summaryPlacementNotices(harness), [
+      SUMMARY_SHOWN_BEFORE_NOTICE,
+    ])
+    assert.deepEqual(harness.errorMessages, [])
+  } finally {
+    releasePendingWrite()
+    await harness.close()
+  }
+})
+
 // Value: protects=an Open whose vscode.moveViews never answers: the Open does not stay stuck before the Learning summary shows, the learner is told the move is unconfirmed (never that it was refused), the profile keeps `pending`, and a late answer of the command does not resume the abandoned Open or change what the profile says; fails_when=the Open waits for the command for ever (the summary never shows), the timeout is told as a refusal or not told, the status becomes `refused` or `moved`, or the late answer moves the Open on or runs the move again; why_new=Cycle 0161 final-range CodeRabbit CLI pass (M9: the move command had no deadline, and hasStartedSummaryMove hid the unconfirmed notice from a reopen in the same reader); seam=workspaceHarness (VS Code), holdNextCommand('vscode.moveViews') never released until the end, the fake clock past the move's bound, the harness's information messages, a reopen of the same reader; no_claim=a real editor that never answers vscode.moveViews, and where the summary then sits
 test('an Open whose vscode.moveViews never answers shows the summary and tells the learner the move is unconfirmed, and a late answer changes nothing', async (context) => {
   // Arrange
