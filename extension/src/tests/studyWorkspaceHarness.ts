@@ -8273,7 +8273,7 @@ export async function workspaceHarness(
     /**
      * Opens VS Code 1.140.0's floating window of text editors beside the main editor: one learner's file per group, the groups counted after the main editor's (`workbench.desktop.main.js` 699:19807, 1106:181094), a layout read answered for the floating window's own grid while it is the focused window (993:31655), `workbench.action.focusFirstEditorGroup` focusing the main window's first group, and a numbered focus command of a floating group's column raising that window (987:4284). Not modelled: panes in the floating window and its close (Cycle 0046 rows 688 and 689).
      * @param filenames - The learner's file of each group of the floating window, from its first group on.
-     * @returns `focus(index)`: the learner's click into the text editor of that group, after which the floating window is the focused one.
+     * @returns `focus(index)`: the learner's click into the text editor of that group, after which the floating window is the focused one; `clickMainWindowView()`: the learner's click into a view of the main window afterwards, which VS Code 1.149.0 reports with the main editor's group named again.
      * @example
      * const floating = harness.addFloatingEditorWindow(['notes.ts', 'readme.md'])
      * floating.focus(0) // notes.ts in column 2 has the keyboard; a layout read answers the floating window's two groups
@@ -8293,6 +8293,35 @@ export async function workspaceHarness(
         focus(index: number): void {
           giveDraftKeyboard(opened[index]!)
           floatingEditorWindow!.active = true
+        },
+        /**
+         * The learner's click into a view of the main window that is no editor (the Learning Outline) while the floating window was the focused one, as VS Code 1.149.0 answers it: the main window is the focused one, so a layout read answers for the main editor again, and the editor names the main editor's active group and tells an extension so (`EditorParts.onDidFocusInWindow`: focus that arrives in a window outside its parts, from another window, announces that window's active group; `MainThreadEditorTabs._onDidGroupActivate` sends the newly named group). The floating window's text editor is no longer the active one: the named group's is, or none while that group shows no text editor. Modelled for a main editor of one group only, whose group is then the main editor's active one whatever was active before.
+         * @example
+         * floating.focus(0)
+         * floating.clickMainWindowView() // column 1 is named again; a layout read answers the main editor's one group
+         */
+        clickMainWindowView(): void {
+          const mainGroups = groups.filter(isMainEditorGroup)
+          assert.equal(
+            mainGroups.length,
+            1,
+            'clickMainWindowView models a main editor of one group',
+          )
+          const previousGroup = activeTabGroup,
+            mainGroup = mainGroups[0]!
+          floatingEditorWindow!.active = false
+          keyboardInView = true
+          viewInSecondarySideBar = false
+          keyboardOnBody = false
+          innerFocusedPanel = undefined
+          activeTabGroup = mainGroup
+          if (previousGroup !== mainGroup)
+            changedGroups({
+              opened: [],
+              closed: [],
+              changed: [previousGroup, mainGroup],
+            })
+          activeTextEditorChanged(focusedSourceEditor())
         },
       }
     },

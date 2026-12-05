@@ -237,3 +237,367 @@ test('in Cursor beside the Agent chat part, clicking a Learning Outline item aft
     await harness.close()
   }
 })
+
+/**
+ * Closes the main window's tabs with their close buttons until only the Application's group is left, empty: the captured source first, whose emptied group VS Code removes while the main editor holds another group (the fixture's own empty group goes the same way), then the Recorded application tab, whose group stays because the editor keeps a part's last group (native takes of 2026-12-05, VS Code 1.149.0: the tab's close left column 1 empty with no group event). The floating window's groups and tabs are not touched.
+ * @param harness - The recorded-reader harness, its replay shown in the main window.
+ * @param floatingLabels - The floating window's tab labels, which name the groups to leave alone.
+ * @example await closeMainWindowTabsByHand(harness, ['notes.ts', 'readme.md']) // column 1 is the Application's group, empty; the floating window's two groups follow
+ */
+async function closeMainWindowTabsByHand(
+  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
+  floatingLabels: string[],
+): Promise<void> {
+  const sourceTab = findTab(harness, 'Captured-source.mts')
+  assert.ok(sourceTab)
+  const applicationTab = findTab(harness, 'codebook · Recorded application')
+  assert.ok(applicationTab)
+  const floatingTabs = floatingLabels.map((label) => findTab(harness, label))
+  harness.closeTabByHand(sourceTab)
+  // VS Code removes a group whose last tab closed while its part holds another group.
+  for (const group of harness.groups.filter(
+    (candidate) =>
+      !candidate.tabs.includes(applicationTab) &&
+      !candidate.tabs.some((tab) => floatingTabs.includes(tab)),
+  ))
+    await harness.editor.window.tabGroups.close(group, true)
+  harness.closeTabByHand(applicationTab)
+}
+
+/**
+ * Finds each floating group and its tab by the tab's label, kept before the act so that a test can tell afterwards whether every file stayed in its own group.
+ * @param harness - The recorded-reader harness.
+ * @param labels - The floating window's tab labels, one per group.
+ * @returns One entry per label: the group object and its tab.
+ * @example const kept = floatingGroupsOf(harness, ['notes.ts', 'readme.md'])
+ */
+function floatingGroupsOf(
+  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
+  labels: string[],
+) {
+  return labels.map((label) => {
+    const tab = findTab(harness, label)
+    assert.ok(tab)
+    const group = harness.groups.find((candidate) =>
+      candidate.tabs.includes(tab),
+    )
+    assert.ok(group)
+    return { group, tab }
+  })
+}
+
+/**
+ * Tells whether every floating group kept before the act is still listed and still holds its own tab; a file moved into another group, or a closed floating group, answers `false`.
+ * @param harness - The recorded-reader harness.
+ * @param kept - What {@link floatingGroupsOf} returned before the act.
+ * @returns `true` when each group object is still a group of the editor and holds its tab.
+ * @example floatingGroupsStillHoldTabs(harness, kept) // => true after the replay was placed again in the main window
+ */
+function floatingGroupsStillHoldTabs(
+  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
+  kept: ReturnType<typeof floatingGroupsOf>,
+): boolean {
+  return kept.every(
+    ({ group, tab }) =>
+      harness.groups.includes(group) && group.tabs.includes(tab),
+  )
+}
+
+for (const keyboard of [
+  {
+    name: 'the main window holds the keyboard',
+    clicksFromFloatingWindow: false,
+  },
+  {
+    name: 'the learner’s notes.ts in the floating window held the keyboard until the click',
+    clicksFromFloatingWindow: true,
+  },
+]) {
+  // Value: protects=the learner's Learning Outline click in VS Code after only the main window's Recorded application tab was closed beside a floating window of two groups with the learner's text tabs (Cycle 0162 defect N9, native takes of 2026-12-05 on VS Code 1.149.0): the main editor keeps its one group, empty, the click places the Application and the recorded source again in groups of the main window at the clicked item's moment, and notes.ts and readme.md stay in their own floating groups; fails_when=the main editor's one empty group beside two floating groups is not recognised as the main editor's last group, so its retirement asks for a close VS Code accepts and never performs and the click ends in "Timed out waiting for owned Codebook group removal" with readiness failed, or the arrangement closes, merges or moves a floating group's file; no_claim=VS Code's own focus events (clickMainWindowView stands in for the click that brings the keyboard back from the floating window, modelled from 1.149.0's EditorParts.onDidFocusInWindow, with no native take of that step), the move of the captured source into the floating window that the native take used (its tab is closed by hand here instead), panes in the floating window and the pixels of the placed source
+  test(`in VS Code beside a floating window of two groups, clicking a Learning Outline item after the Recorded application tab was closed plays the replay again and keeps both floating files open while ${keyboard.name}`, async () => {
+    // Arrange: a saved replay is read at 20 ms beside a floating window that holds notes.ts and readme.md in two groups; the learner closes the main window's tabs, the Recorded application tab last, and the main editor keeps its one group, empty.
+    const harness = await recordedReaderHarness(true, true)
+    try {
+      await readReplayAt(harness, 20)
+      const floating = harness.addFloatingEditorWindow([
+        'notes.ts',
+        'readme.md',
+      ])
+      const kept = floatingGroupsOf(harness, ['notes.ts', 'readme.md'])
+      await closeMainWindowTabsByHand(harness, ['notes.ts', 'readme.md'])
+      if (keyboard.clicksFromFloatingWindow) {
+        floating.focus(0)
+        // The click on the Learning Outline item takes the keyboard from notes.ts into a view of the main window.
+        floating.clickMainWindowView()
+      }
+      assert.deepEqual(editorGroupTabs(harness), [
+        { column: 1, tabs: [] },
+        { column: 2, tabs: ['notes.ts'] },
+        { column: 3, tabs: ['readme.md'] },
+      ])
+
+      // Act: the click on the item runs codebook.selectLearningItem, which calls select.
+      await harness.reader.select('repository/interface/theme')
+      await harness.controller.settle()
+
+      // Assert: the replay is ready at the clicked moment, the Application and the recorded source stand in groups of the main window, and both floating files stay in their own groups.
+      assert.deepEqual(
+        {
+          replay: replayAfterEntry(harness),
+          floatingGroupsStillHoldTabs: floatingGroupsStillHoldTabs(
+            harness,
+            kept,
+          ),
+          groups: editorGroupTabs(harness),
+        },
+        {
+          replay: {
+            readiness: 'ready',
+            presentedMs: 100,
+            reason: undefined,
+            errors: [],
+            sourceVisible: true,
+          },
+          floatingGroupsStillHoldTabs: true,
+          // The floating window's groups are renumbered from columns 2 and 3 to 3 and 4 by the placed groups before them.
+          groups: [
+            { column: 1, tabs: ['codebook · Recorded application'] },
+            { column: 2, tabs: ['Captured-source.mts'] },
+            { column: 3, tabs: ['notes.ts'] },
+            { column: 4, tabs: ['readme.md'] },
+          ],
+        },
+      )
+    } finally {
+      await harness.close()
+    }
+  })
+}
+
+// Value: protects=the learner's Reload saved recording in VS Code after only the main window's Recorded application tab was closed beside a floating window of two groups (Cycle 0162 defect N9: after the timeout the button produced no editor-group event in the native take): the recording is shown again in groups of the main window at the moment the learner was reading, and both floating files stay in their own groups; fails_when=the reload's retirement of the main editor's one empty group asks for a close VS Code never performs and the reload ends in "Timed out waiting for owned Codebook group removal", or a floating group's file is closed or moved; no_claim=the Playback details button's own pixels and click (reader.action stands in for it), VS Code's focus events and panes in the floating window
+test('in VS Code beside a floating window of two groups, Reload saved recording after the Recorded application tab was closed shows the recording again and keeps both floating files open', async () => {
+  // Arrange: a saved replay is read at 20 ms beside a floating window that holds notes.ts and readme.md in two groups; the learner closes the main window's tabs, the Recorded application tab last.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await readReplayAt(harness, 20)
+    harness.addFloatingEditorWindow(['notes.ts', 'readme.md'])
+    const kept = floatingGroupsOf(harness, ['notes.ts', 'readme.md'])
+    await closeMainWindowTabsByHand(harness, ['notes.ts', 'readme.md'])
+
+    // Act: the learner presses Reload saved recording in Playback details.
+    await harness.reader.action('reload-recording')
+    await harness.controller.settle()
+
+    // Assert: the recording is ready at the moment read before, in groups of the main window, and both floating files stay in their own groups.
+    assert.deepEqual(
+      {
+        replay: replayAfterEntry(harness),
+        floatingGroupsStillHoldTabs: floatingGroupsStillHoldTabs(harness, kept),
+        groups: editorGroupTabs(harness),
+      },
+      {
+        replay: {
+          readiness: 'ready',
+          presentedMs: 20,
+          reason: undefined,
+          errors: [],
+          sourceVisible: true,
+        },
+        floatingGroupsStillHoldTabs: true,
+        groups: [
+          { column: 1, tabs: ['codebook · Recorded application'] },
+          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 3, tabs: ['notes.ts'] },
+          { column: 4, tabs: ['readme.md'] },
+        ],
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the same Learning Outline click beside a floating window of three groups, so the rule that recognises the main editor's one empty group counts no fixed number of floating groups (Cycle 0162 defect N9, native check V2's shape); fails_when=the main editor's last group is recognised beside two floating groups only and a third makes the retirement wait for a removal VS Code never makes, or a floating group's file is closed or moved; no_claim=VS Code's own focus events, a second floating window and panes in the floating window
+test('in VS Code beside a floating window of three groups, clicking a Learning Outline item after the Recorded application tab was closed plays the replay again and keeps the three floating files open', async () => {
+  // Arrange: a saved replay is read at 20 ms beside a floating window that holds notes.ts, readme.md and todo.md in three groups; the learner closes the main window's tabs, the Recorded application tab last.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await readReplayAt(harness, 20)
+    harness.addFloatingEditorWindow(['notes.ts', 'readme.md', 'todo.md'])
+    const kept = floatingGroupsOf(harness, ['notes.ts', 'readme.md', 'todo.md'])
+    await closeMainWindowTabsByHand(harness, [
+      'notes.ts',
+      'readme.md',
+      'todo.md',
+    ])
+    assert.deepEqual(editorGroupTabs(harness), [
+      { column: 1, tabs: [] },
+      { column: 2, tabs: ['notes.ts'] },
+      { column: 3, tabs: ['readme.md'] },
+      { column: 4, tabs: ['todo.md'] },
+    ])
+
+    // Act: the click on the item runs codebook.selectLearningItem, which calls select.
+    await harness.reader.select('repository/interface/theme')
+    await harness.controller.settle()
+
+    // Assert: the replay is ready at the clicked moment and the three floating files stay in their own groups after the placed ones.
+    assert.deepEqual(
+      {
+        replay: replayAfterEntry(harness),
+        floatingGroupsStillHoldTabs: floatingGroupsStillHoldTabs(harness, kept),
+        groups: editorGroupTabs(harness),
+      },
+      {
+        replay: {
+          readiness: 'ready',
+          presentedMs: 100,
+          reason: undefined,
+          errors: [],
+          sourceVisible: true,
+        },
+        floatingGroupsStillHoldTabs: true,
+        groups: [
+          { column: 1, tabs: ['codebook · Recorded application'] },
+          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 3, tabs: ['notes.ts'] },
+          { column: 4, tabs: ['readme.md'] },
+          { column: 5, tabs: ['todo.md'] },
+        ],
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a shape whose layout read cannot tell which part answered, kept as it was: in VS Code the main editor holds two groups (the Application's, emptied by the learner's close of the Recorded application tab and kept by `workbench.editor.closeEmptyGroups` off, and the captured source's) beside a floating window of one group whose notes.ts holds the keyboard, so the read answers one group, the floating window's; the Learning Outline click still closes the emptied group, which VS Code removes because the main editor has another, and places the replay again; fails_when=a count rule over the listed groups takes the read's one group for the main editor's (three groups, a read of one) and keeps the emptied group in place, so a leftover empty group stays in the main window or the placement fails; no_claim=VS Code's own focus events, the setting itself (the fake keeps a group its last tab left) and the pixels of the placed source
+test('in VS Code beside a floating window of one group whose notes.ts holds the keyboard, clicking a Learning Outline item closes the emptied Application group that stands beside the captured source’s group and places the replay again', async () => {
+  // Arrange: a saved replay is read at 20 ms; the main editor keeps the Application's group and the captured source's; a floating window holds notes.ts; the learner closes only the Recorded application tab, whose group stays, empty, and then types in notes.ts.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await readReplayAt(harness, 20)
+    const floating = harness.addFloatingEditorWindow(['notes.ts'])
+    const kept = floatingGroupsOf(harness, ['notes.ts'])
+    // The fixture's own empty main group is no part of the shape.
+    for (const group of harness.groups.filter(
+      (candidate) => !candidate.tabs.length,
+    ))
+      await harness.editor.window.tabGroups.close(group, true)
+    const applicationTab = findTab(harness, 'codebook · Recorded application')
+    assert.ok(applicationTab)
+    const emptiedGroup = harness.groups.find((group) =>
+      group.tabs.includes(applicationTab),
+    )
+    assert.ok(emptiedGroup)
+    harness.closeTabByHand(applicationTab)
+    floating.focus(0)
+    assert.deepEqual(editorGroupTabs(harness), [
+      { column: 1, tabs: [] },
+      { column: 2, tabs: ['Captured-source.mts'] },
+      { column: 3, tabs: ['notes.ts'] },
+    ])
+
+    // Act: the entry runs while notes.ts keeps the keyboard, as an agent's open of the item does; it calls select.
+    await harness.reader.select('repository/interface/theme')
+    await harness.controller.settle()
+
+    // Assert: the emptied group is gone from the editor, the replay is ready at the item's moment in two groups of the main window, and notes.ts stays in its floating group.
+    assert.deepEqual(
+      {
+        replay: replayAfterEntry(harness),
+        emptiedGroupStillListed: harness.groups.includes(emptiedGroup),
+        floatingGroupsStillHoldTabs: floatingGroupsStillHoldTabs(harness, kept),
+        groups: editorGroupTabs(harness),
+      },
+      {
+        replay: {
+          readiness: 'ready',
+          presentedMs: 100,
+          reason: undefined,
+          errors: [],
+          sourceVisible: true,
+        },
+        emptiedGroupStillListed: false,
+        floatingGroupsStillHoldTabs: true,
+        groups: [
+          { column: 1, tabs: ['codebook · Recorded application'] },
+          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 3, tabs: ['notes.ts'] },
+        ],
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=Cursor's stale group name kept out of the rule for VS Code's floating window: beside the Agent chat part the main editor holds two groups (the Application's, emptied by the learner's close of the Recorded application tab, and the captured source's), the chat input has the keyboard, so a layout read answers the chat part's one group, and Cursor still names the emptied first group because a click into the chat renames no group; the Learning Outline click still closes the emptied group and places the replay again with the chat part's group last; fails_when=the named first group with no active text editor is taken as proof that the main editor answered the read in Cursor too, so the emptied group is kept in place although the main editor has another group, and a leftover empty group stays or the placement fails; no_claim=Cursor's own focus handling (the model of 3.30.14 stands in for it) and the pixels of the placed source
+test('in Cursor beside the Agent chat part whose input holds the keyboard, clicking a Learning Outline item closes the emptied Application group that Cursor still names beside the captured source’s group and places the replay again', async () => {
+  // Arrange: a saved replay is read at 20 ms beside Cursor's Agent chat part; the learner closes only the Recorded application tab, whose group stays, empty and still named, and then types in the chat.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    harness.useHostAppName('Cursor')
+    harness.closeEmptiedGroupAtInsertion()
+    harness.redirectShowsBesideChatToLastActiveGroup()
+    await harness.reader.close()
+    harness.useNativeLayout({ orientation: 0, groups: [{}] })
+    const chat = harness.addSeparateEditorPart()
+    harness.leaveEmptyGroup(1)
+    await readReplayAt(harness, 20)
+    const applicationTab = findTab(harness, 'codebook · Recorded application')
+    assert.ok(applicationTab)
+    const emptiedGroup = harness.groups.find((group) =>
+      group.tabs.includes(applicationTab),
+    )
+    assert.ok(emptiedGroup)
+    harness.closeTabByHand(applicationTab)
+    chat.focus()
+    assert.deepEqual(
+      {
+        groups: editorGroupTabs(harness),
+        namedColumn: harness.editor.window.tabGroups.activeTabGroup.viewColumn,
+        activeTextEditor: harness.editor.window.activeTextEditor,
+      },
+      {
+        groups: [
+          { column: 1, tabs: [] },
+          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 3, tabs: ['New Agent'] },
+        ],
+        namedColumn: 1,
+        activeTextEditor: undefined,
+      },
+    )
+
+    // Act: the click on the item runs codebook.selectLearningItem, which calls select.
+    await harness.reader.select('repository/interface/theme')
+    await harness.controller.settle()
+
+    // Assert: the emptied group is gone from the editor, the replay is ready at the item's moment in two groups of the main editor, and the chat part's group is last.
+    assert.deepEqual(
+      {
+        replay: replayAfterEntry(harness),
+        emptiedGroupStillListed: harness.groups.includes(emptiedGroup),
+        groups: editorGroupTabs(harness),
+      },
+      {
+        replay: {
+          readiness: 'ready',
+          presentedMs: 100,
+          reason: undefined,
+          errors: [],
+          sourceVisible: true,
+        },
+        emptiedGroupStillListed: false,
+        groups: [
+          { column: 1, tabs: ['codebook · Recorded application'] },
+          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 3, tabs: ['New Agent'] },
+        ],
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
