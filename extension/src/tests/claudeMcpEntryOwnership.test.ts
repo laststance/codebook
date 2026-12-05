@@ -515,7 +515,7 @@ test(
   },
 )
 
-// Value: protects=a learner who set up with an earlier Codebook and removed the entry by hand: the record names no file and the entry is gone from the one file it can mean (.claude.json of the configuration folder), so the removal clears the record and goes on to take the launcher away; fails_when=an old record whose entry is gone is refused for ever, so the removal command can never finish for that learner; no_claim=a record whose entry went to another file (the next test refuses that one)
+// Value: protects=a learner who set up with an earlier Codebook and removed the entry by hand: the record names no file and the entry is gone from the one file it can mean (.claude.json of the configuration folder), so the removal clears the record and reports the entry removed; fails_when=an old record whose entry is gone is refused for ever, so the removal command can never finish for that learner; no_claim=the launcher (the entry step never touches it: an entry in another configuration file may still run it, and the setup tests cover that it stays) and a record whose entry went to another file (the next test refuses that one)
 test(
   'Claude Code removal clears a record written before records named a file when its entry is gone from the .claude.json',
   POSIX_ONLY,
@@ -1111,6 +1111,7 @@ test(
     // Arrange
     const paths = await fixture(context)
     await setUp(paths, SPEC)
+    const recordBefore = await readFile(paths.receiptPath, 'utf8')
     const declaring = join(paths.directory, 'dotfiles-mcp.json')
     await writeFile(
       declaring,
@@ -1124,6 +1125,7 @@ test(
     // Assert
     assert.equal(removal, 'manual-removal-needed')
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
+    assert.equal(await readFile(paths.receiptPath, 'utf8'), recordBefore)
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
       recordOf(paths, SPEC),

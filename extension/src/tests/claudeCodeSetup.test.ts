@@ -30,6 +30,7 @@ import {
 import type * as ClaudeCodeSetupModule from '../claudeCodeSetup'
 import {
   CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE,
+  CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE,
   CLAUDE_MCP_ENTRY_REMOVE_BY_HAND_SENTENCE,
   claudeEntryReceiptPath,
 } from '../claudeMcpEntry'
@@ -236,7 +237,7 @@ test(
   },
 )
 
-// Value: protects=a learner's own codebook server never being started by Codebook (O13-1): the setup, the window-load refresh and the removal call the claude program for add only (the removal never calls it), because claude mcp get and claude mcp list health-check, that is start, every server they show, and claude mcp remove deletes by name whatever entry holds the name; fails_when=any call of the program is a get, a list or a remove, so the call log holds a verb other than add (a setup that refuses the learner's server, a refresh and a removal call nothing); no_claim=a real Claude Code program (the stand-in starts no server, so the call log is what shows that a command ran) and the window that calls the refresh at activation (the window tests stand in for it); seam=the stand-in's call log, which every call of the program appends to
+// Value: protects=a learner's own codebook server never being started by Codebook (O13-1): the setup, the window-load refresh and the removal call the claude program for add only (the removal never calls it), because claude mcp get and claude mcp list health-check, that is start, every server they show, and claude mcp remove deletes by name whatever entry holds the name; fails_when=any call of the program is a get, a list or a remove, so the call log holds a verb other than add (a setup that refuses the learner's server, a refresh and a removal call nothing), the setup or the removal of the learner's own server ends with another sentence than its ownership refusal, or that entry (its command and arguments) differs afterwards; no_claim=a real Claude Code program (the stand-in starts no server, so the call log is what shows that a command ran) and the window that calls the refresh at activation (the window tests stand in for it); seam=the stand-in's call log, which every call of the program appends to
 test(
   'Claude Code setup, refresh and removal call the claude program only to add, never to get, list or remove',
   POSIX_ONLY,
@@ -254,9 +255,26 @@ test(
     await removeClaudeCodeSetup(paths.input)
     // The second fixture's server is the learner's own: setup and removal both refuse it, and neither starts it.
     pointClaudeConfigAt(context, learnerOwn.directory)
-    await setUpClaudeCode(learnerOwn.input).catch(() => undefined)
-    await removeClaudeCodeSetup(learnerOwn.input).catch(() => undefined)
+    const learnerSetup = await setUpClaudeCode(learnerOwn.input).then(
+      () => 'set up',
+      (error: Error) => error.message,
+    )
+    const learnerRemoval = await removeClaudeCodeSetup(learnerOwn.input).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
     // Assert
+    assert.equal(learnerSetup, CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)
+    assert.equal(
+      learnerRemoval,
+      `${CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE} The skill was removed.`,
+    )
+    assert.deepEqual((await learnerOwn.servers()).codebook, {
+      type: 'stdio',
+      command: '/bin/own-server',
+      args: ['--mine'],
+      env: {},
+    })
     assert.deepEqual(
       (await paths.calls()).map((call) => call.verb),
       ['add'],
