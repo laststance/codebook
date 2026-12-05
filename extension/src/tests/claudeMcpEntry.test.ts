@@ -707,7 +707,7 @@ test(
     // Assert
     assert.equal(
       removal,
-      `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${paths.state} is not JSON. Fix or move that file, then run Codebook: Remove Managed Claude Code Setup again.`,
+      `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${paths.state} is not JSON. Do not move it: Claude Code keeps your other servers, your sign-in and its per-project state in that file, and a moved file signs you out. Fix it where it stands, or restore it from a backup to the same path, then run Codebook: Remove Managed Claude Code Setup again.`,
     )
     assert.equal(await readFile(paths.state, 'utf8'), '{ "mcpServers": ')
     assert.equal((await paths.calls()).length, callsBefore)
@@ -883,7 +883,7 @@ test(
     // Assert
     assert.equal(
       message,
-      `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${paths.state} is not JSON. Fix or move that file, then run Codebook: Set Up AI Chat again.`,
+      `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${paths.state} is not JSON. Do not move it: Claude Code keeps your other servers, your sign-in and its per-project state in that file, and a moved file signs you out. Fix it where it stands, or restore it from a backup to the same path, then run Codebook: Set Up AI Chat again.`,
     )
     assert.deepEqual(JSON.parse(await readFile(paths.receiptPath, 'utf8')), {
       ...recordOf(paths, SPEC),

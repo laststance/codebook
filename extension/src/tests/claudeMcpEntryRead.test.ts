@@ -37,12 +37,12 @@ const NO_MANAGED_FOLDER = join(
   'codebook-claude-read-no-managed-files',
 )
 /**
- * Writes out the sentence the learner reads when Claude Code's configuration file gives no answer, so a change of its wording fails these tests; each test names the file and the one clause that case must show.
+ * Writes out the sentence the learner reads when a file of the home folder or of an organization (`.mcp.json`, a managed file) gives no answer, so a change of its wording fails these tests; each test names the file and the one clause that case must show.
  * @param path - The file the refusal names, as the test spelled it.
  * @param clause - The case that happened, as the end of "its configuration file <path> …".
  * @param command - The command the learner runs again.
  * @returns The whole sentence.
- * @example refusalOf('/home/me/.claude.json', 'is not JSON') // => "Codebook could not tell whether … /home/me/.claude.json is not JSON. Fix or move that file, then run Codebook: Set Up AI Chat again."
+ * @example refusalOf('/home/me/.mcp.json', 'is not JSON') // => "Codebook could not tell whether … /home/me/.mcp.json is not JSON. Fix or move that file, then run Codebook: Set Up AI Chat again."
  */
 const refusalOf = (
   path: string,
@@ -50,6 +50,20 @@ const refusalOf = (
   command = SET_UP_COMMAND,
 ): string =>
   `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${path} ${clause}. Fix or move that file, then run ${command} again.`
+/**
+ * Writes out the sentence the learner reads when Claude Code's own configuration file (`.claude.json`, or the older `.config.json`) exists and gives no answer: the file holds the learner's other servers, their sign-in and the per-project state, so the sentence never tells them to move it.
+ * @param path - The file the refusal names, as the test spelled it.
+ * @param clause - The case that happened, as the end of "its configuration file <path> …".
+ * @param command - The command the learner runs again.
+ * @returns The whole sentence.
+ * @example configRefusalOf('/home/me/.claude.json', 'is not JSON') // => "Codebook could not tell whether … /home/me/.claude.json is not JSON. Do not move it: … Fix it where it stands, or restore it from a backup to the same path, then run Codebook: Set Up AI Chat again."
+ */
+const configRefusalOf = (
+  path: string,
+  clause: string,
+  command = SET_UP_COMMAND,
+): string =>
+  `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${path} ${clause}. Do not move it: Claude Code keeps your other servers, your sign-in and its per-project state in that file, and a moved file signs you out. Fix it where it stands, or restore it from a backup to the same path, then run ${command} again.`
 /** The server `claude mcp add --scope user codebook -- /usr/bin/node /a /b` writes (Claude Code 2.1.336). */
 const USER_SERVER = {
   type: 'stdio',
@@ -461,7 +475,7 @@ test('takes a relative CLAUDE_CONFIG_DIR from the home folder', async (context) 
   assert.deepEqual(entry, { command: '/usr/bin/node', args: ['/a', '/b'] })
 })
 
-// Value: protects=a Claude Code file that is no JSON (a write that was cut): it is no answer, so setup and removal refuse and change nothing; fails_when=the text reads as no entry (setup then adds a second entry) or as a failure with another sentence; no_claim=a file that stays broken (the learner runs the setup again once the file is whole)
+// Value: protects=a Claude Code file that is no JSON (a write that was cut): it is no answer, so setup and removal refuse and change nothing, and the learner is told to fix the file where it stands or restore a backup to the same path, never to move it; fails_when=the text reads as no entry (setup then adds a second entry), as a failure with another sentence, or the sentence tells the learner to move the file; no_claim=a file that stays broken (the learner runs the setup again once the file is whole)
 test('refuses to read an entry when the .claude.json is no JSON', async (context) => {
   // Arrange
   const { homeRoot, configPath } = await homeFixture(
@@ -478,7 +492,7 @@ test('refuses to read an entry when the .claude.json is no JSON', async (context
     (error: Error) => error.message,
   )
   // Assert
-  assert.equal(message, refusalOf(configPath, 'is not JSON'))
+  assert.equal(message, configRefusalOf(configPath, 'is not JSON'))
 })
 
 // Value: protects=a Claude Code file whose top level is no object: it is no answer; fails_when=a list at the top level reads as no entry; no_claim=other JSON values at the top level (a string and null fail the same schema)
@@ -495,7 +509,7 @@ test('refuses to read an entry when the top level of the .claude.json is a list'
     (error: Error) => error.message,
   )
   // Assert
-  assert.equal(message, refusalOf(configPath, WRONG_SHAPE_CLAUSE))
+  assert.equal(message, configRefusalOf(configPath, WRONG_SHAPE_CLAUSE))
 })
 
 // Value: protects=the key mcpServers when it is present and no object: the file is not shaped like Claude Code's, so it is no answer; fails_when=the key is skipped as if it were absent, so setup adds an entry to a file it cannot read; no_claim=an mcpServers that is null (null fails the same schema)
@@ -515,7 +529,7 @@ test('refuses to read an entry when mcpServers is no object', async (context) =>
     (error: Error) => error.message,
   )
   // Assert
-  assert.equal(message, refusalOf(configPath, WRONG_SHAPE_CLAUSE))
+  assert.equal(message, configRefusalOf(configPath, WRONG_SHAPE_CLAUSE))
 })
 
 // Value: protects=the key projects when it is present and no object: no answer; fails_when=a non-object projects is skipped, so a local-scope server that may hide Codebook's goes unseen; no_claim=the shape of the entries inside projects other than the home folder's (they are never read)
@@ -535,7 +549,7 @@ test('refuses to read an entry when projects is no object', async (context) => {
     (error: Error) => error.message,
   )
   // Assert
-  assert.equal(message, refusalOf(configPath, WRONG_SHAPE_CLAUSE))
+  assert.equal(message, configRefusalOf(configPath, WRONG_SHAPE_CLAUSE))
 })
 
 // Value: protects=the entry of the home folder inside projects when it is present and no object: no answer; fails_when=a non-object entry of the home folder is skipped, so its local scope goes unseen; no_claim=a home entry that is null (null fails the same schema)
@@ -559,7 +573,7 @@ test('refuses to read an entry when projects of the home folder is no object', a
     (error: Error) => error.message,
   )
   // Assert
-  assert.equal(message, refusalOf(home.configPath, WRONG_SHAPE_CLAUSE))
+  assert.equal(message, configRefusalOf(home.configPath, WRONG_SHAPE_CLAUSE))
 })
 
 // Value: protects=the local-scope servers of the home folder when mcpServers there is present and no object: no answer; fails_when=a non-object local mcpServers is skipped, so a local codebook server goes unseen; no_claim=a local mcpServers that is null (null fails the same schema)
@@ -583,7 +597,7 @@ test('refuses to read an entry when the local mcpServers of the home folder is n
     (error: Error) => error.message,
   )
   // Assert
-  assert.equal(message, refusalOf(home.configPath, WRONG_SHAPE_CLAUSE))
+  assert.equal(message, configRefusalOf(home.configPath, WRONG_SHAPE_CLAUSE))
 })
 
 // Value: protects=the memory the read of Claude Code's file can take: a file larger than CLAUDE_USER_CONFIG_MAX_BYTES is no answer and is never read; and the learner never told to move ~/.claude.json, which signs them out of Claude Code and drops its per-project state; fails_when=the file is read to its end, an oversized file reads as no entry, or the refusal ends with "Fix or move that file"; no_claim=a file that grows past the limit while it is read (readUpToLimit's own tests cover that); seam=a sparse file of the limit plus one byte, so no 64 MiB is written
@@ -770,7 +784,7 @@ test(
       (error: Error) => error.message,
     )
     // Assert
-    assert.equal(message, refusalOf(configPath, 'could not be read'))
+    assert.equal(message, configRefusalOf(configPath, 'could not be read'))
   },
 )
 
@@ -870,10 +884,10 @@ test('refuses to read an entry when the .config.json is no JSON, and does not fa
     (error: Error) => error.message,
   )
   // Assert
-  assert.equal(message, refusalOf(olderPath, 'is not JSON'))
+  assert.equal(message, configRefusalOf(olderPath, 'is not JSON'))
 })
 
-// Value: protects=the command a refusal names: the removal's read tells the learner to run the removal command again, not the setup; fails_when=a refusal during a removal names Set Up AI Chat; no_claim=the setup's own wording (every other test in this file reads for the setup)
+// Value: protects=the command a refusal names: the removal's read tells the learner to run the removal command again, not the setup, and a corrupted ~/.claude.json is never to be moved (it holds their other servers, sign-in and project state): they fix it where it stands or restore a backup to the same path; fails_when=a refusal during a removal names Set Up AI Chat, or tells the learner to move the file; no_claim=the setup's own wording (every other test in this file reads for the setup)
 test('names the removal command in the refusal when the removal reads a file that is no JSON', async (context) => {
   // Arrange
   const { homeRoot, configPath } = await homeFixture(context, 'not json')
@@ -889,7 +903,7 @@ test('names the removal command in the refusal when the removal reads a file tha
   // Assert
   assert.equal(
     message,
-    `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${configPath} is not JSON. Fix or move that file, then run Codebook: Remove Managed Claude Code Setup again.`,
+    `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${configPath} is not JSON. Do not move it: Claude Code keeps your other servers, your sign-in and its per-project state in that file, and a moved file signs you out. Fix it where it stands, or restore it from a backup to the same path, then run Codebook: Remove Managed Claude Code Setup again.`,
   )
 })
 
@@ -939,7 +953,7 @@ test(
     // Assert
     assert.equal(
       message,
-      refusalOf(configPath, 'is not readable by your account'),
+      configRefusalOf(configPath, 'is not readable by your account'),
     )
   },
 )
@@ -958,7 +972,7 @@ test('refuses to read an entry when the .claude.json is empty', async (context) 
     (error: Error) => error.message,
   )
   // Assert
-  assert.equal(message, refusalOf(configPath, 'is not JSON'))
+  assert.equal(message, configRefusalOf(configPath, 'is not JSON'))
 })
 
 // Value: protects=the local scope of a home folder reached through a link (O13-R4): Claude Code keys the scope by the real path of its working folder, so a codebook server there is the learner's; fails_when=only the spelling the extension was given is matched, so the learner's local server goes unseen and the user-scope entry passes for the one that is used; no_claim=a key spelled as the link itself (the local-scope test with the plain home folder covers the given spelling)

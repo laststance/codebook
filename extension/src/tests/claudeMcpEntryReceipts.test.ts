@@ -193,7 +193,7 @@ async function loadEntryChangedAfterRecordWrite(
   )
 }
 
-// Value: protects=a learner who set up in one Claude Code configuration file and then points CLAUDE_CONFIG_DIR at another, empty one: the second setup adds nothing there, keeps the first file's record (a second add would overwrite the only record, and the entry in the first file would lose it for good), and names the recorded file with the way out; fails_when=the add runs in the second file and overwrites the record, or the sentence leaves out the recorded file or the command that removes the entry there; no_claim=a real Claude Code program (a second stand-in program keeps the second file); the launcher, which no removal deletes (the setup tests cover it)
+// Value: protects=a learner who set up in one Claude Code configuration file and then points CLAUDE_CONFIG_DIR at another, empty one: the second setup adds nothing there, keeps the first file's record (a second add would overwrite the only record, and the entry in the first file would lose it for good), and names the recorded file with the way out; fails_when=the add runs in the second file and overwrites the record, or the sentence leaves out the recorded file, the command that removes the entry there or the removal command that clears the record before the setup in the second file (a setup right after the manual removal adds the entry to the first file again, and a setup in the second file stays refused while the record stands); no_claim=a real Claude Code program (a second stand-in program keeps the second file); the launcher, which no removal deletes (the setup tests cover it)
 test(
   'Claude Code setup in another configuration file refuses while the record names the first one, and keeps that record',
   POSIX_ONLY,
@@ -216,7 +216,7 @@ test(
     // Assert
     assert.equal(
       message,
-      `Codebook added its Claude Code MCP server named codebook to ${first.state} and still holds its record of it, but Claude Code uses ${second.state} now, so Codebook adds nothing there: a second server would overwrite that record. Make ${first.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), run claude mcp remove codebook --scope user there, then run Codebook: Set Up AI Chat again.`,
+      `Codebook added its Claude Code MCP server named codebook to ${first.state} and still holds its record of it, but Claude Code uses ${second.state} now, so Codebook adds nothing there: a second server would overwrite that record. To set up there instead, make ${first.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), run claude mcp remove codebook --scope user there, run Codebook: Remove Managed Claude Code Setup while that file is in effect so that Codebook clears its record, then make ${second.state} the configuration file Claude Code uses again and run Codebook: Set Up AI Chat.`,
     )
     assert.deepEqual(await second.verbs(), [])
     assert.deepEqual(await second.servers(), {})

@@ -611,6 +611,58 @@ test(
   },
 )
 
+// Value: protects=a learner whose .claude.json link was re-pointed from the file Codebook added its entry to (the first) at a file without the entry (the second): the removal keeps the record and names the first file as the one the link must lead to again, because naming .claude.json twice sends the learner to a place where CLAUDE_CONFIG_DIR cannot bring the first file back; fails_when=the sentence shows the link's path as both the recorded and the active file, or leaves out the file the record means; no_claim=a real dotfiles manager (the test re-points the link itself) and a link that is re-pointed during the removal
+test(
+  'Claude Code removal names the file the record means when the .claude.json link now leads to a file without the entry',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const { first, second, relink } = await linkConfigIntoDotfiles(paths, '{}')
+    await setUp(paths, SPEC)
+    await relink()
+    // Act
+    const message = await messageOf(takeAway(paths))
+    // Assert
+    assert.equal(
+      message,
+      `Codebook added its Claude Code MCP server named codebook to ${first} (reached through ${paths.state}), but Claude Code uses ${second} (reached through ${paths.state}) now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record: make ${paths.state} lead to ${first} again, run claude mcp remove codebook --scope user there, then run Codebook: Remove Managed Claude Code Setup again.`,
+    )
+    assert.deepEqual(JSON.parse(await readFile(paths.receiptPath, 'utf8')), {
+      ...SPEC,
+      configPath: paths.state,
+      configTarget: first,
+    })
+    assert.deepEqual(
+      (await readFakeClaudeServers(first)).codebook?.args,
+      SPEC.args,
+    )
+    assert.deepEqual(await paths.verbs(), ['add'])
+  },
+)
+
+// Value: protects=the same re-pointed link for a setup: the record names the first file, the link leads to the second now, so the setup adds nothing there and tells the learner to make the link lead to the first file again, remove the entry there, run the removal that clears the record, and only then lead the link to the second file and set up; fails_when=the sentence shows the link's path as both files, or leaves out the removal that clears the record (a setup after the manual removal alone adds the entry to the first file again); no_claim=a real dotfiles manager (the test re-points the link itself)
+test(
+  'Claude Code setup names the file the record means and the way to clear the record when the .claude.json link now leads to a file without the entry',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const { first, second, relink } = await linkConfigIntoDotfiles(paths, '{}')
+    await setUp(paths, SPEC)
+    await relink()
+    // Act
+    const message = await messageOf(setUp(paths, SPEC))
+    // Assert
+    assert.equal(
+      message,
+      `Codebook added its Claude Code MCP server named codebook to ${first} (reached through ${paths.state}) and still holds its record of it, but Claude Code uses ${second} (reached through ${paths.state}) now, so Codebook adds nothing there: a second server would overwrite that record. To set up there instead, make ${paths.state} lead to ${first} again, run claude mcp remove codebook --scope user there, run Codebook: Remove Managed Claude Code Setup while that file is in effect so that Codebook clears its record, then make ${paths.state} lead to ${second} again and run Codebook: Set Up AI Chat.`,
+    )
+    assert.equal(await readFile(second, 'utf8'), '{}')
+    assert.deepEqual(await paths.verbs(), ['add'])
+  },
+)
+
 // Value: protects=the setup's first entry under the same re-pointing: the read found no entry in the first file, the link now leads to the second, so setup refuses, runs no claude mcp add and writes no record; fails_when=setup adds the entry to a file it did not read, or writes a record for it; no_claim=a real dotfiles manager or the real timing (the re-pointing is placed by a stand-in for the read, right after it returns); seam=the read of the configuration file
 test(
   'Claude Code setup refuses when the .claude.json link is re-pointed after the read and before the add',
