@@ -2019,6 +2019,35 @@ export async function workspaceHarness(
       : 1
   }
   /**
+   * Gives VS Code's floating window of text editors a layout as its own grid, as `vscode.setEditorLayout` does while that window is the active part: a layout that names more leaves than the window has adds empty groups after its last group, and no group of the main editor is touched.
+   * @param floating - The floating window the layout is applied to.
+   * @param layout - The layout the command was given.
+   * @throws When the layout names fewer leaves than the window has groups, which the fake editor does not model (a merge of the window's tabs).
+   * @example applyLayoutToFloatingWindow(floatingEditorWindow, { orientation: 0, groups: [{}, {}] }) // a window of one group gets a second, empty one at the next column
+   */
+  function applyLayoutToFloatingWindow(
+    floating: NonNullable<typeof floatingEditorWindow>,
+    layout: unknown,
+  ): void {
+    const count = nativeGroupCount(layout)
+    assert.ok(
+      count >= floating.groups.length,
+      'The fake editor does not model a floating window that merges groups.',
+    )
+    const opened: typeof groups = []
+    // New groups follow the window's last group, which is the last group of the editor.
+    for (let index = floating.groups.length; index < count; index++) {
+      const created = nativeGroup(
+        Math.max(...groups.map((group) => group.viewColumn)) + 1,
+        true,
+      )
+      floating.groups.push(created)
+      opened.push(created)
+    }
+    floating.layout = structuredClone(layout)
+    if (opened.length) changedGroups({ opened, closed: [], changed: [] })
+  }
+  /**
    * Removes one leaf of a measured editor layout, as the editor does when it closes an emptied group: a branch left with one child is replaced by that child.
    * @param layout - The layout the editor reports, with nested `groups`.
    * @param leafIndex - The zero-based position of the removed group among the layout's leaves.
@@ -5290,6 +5319,11 @@ export async function workspaceHarness(
             return layout
           }
           if (name === 'vscode.setEditorLayout') {
+            // VS Code applies the layout to the active part (`EditorParts.applyLayout` calls `activePart.applyLayout`, 1.149.0 `editorParts.ts` 1089): the focused floating window takes it as its own grid, and the main window's groups stay as they are.
+            if (floatingEditorWindow?.active) {
+              applyLayoutToFloatingWindow(floatingEditorWindow, layout)
+              return
+            }
             const previousMainGroupCount = nativeGroupCount(editorLayout)
             explicitEditorLayout = true
             maximizedEditorGroup = false
@@ -5330,8 +5364,26 @@ export async function workspaceHarness(
                 }
               : structuredClone(settledLayout)
             settlementPending = transientLayout
-            // Native applyLayout preserves group identities when only their geometry changes, including every other editor part.
+            // A main grid that gains groups beside VS Code's floating window creates them after its last group, and the window's groups move to the columns after them (the extension API counts the main editor's groups first).
             if (
+              nativeLayout &&
+              floatingEditorWindow &&
+              nativeGroupCount(layout) > previousMainGroupCount
+            ) {
+              const count = nativeGroupCount(layout)
+              for (const group of floatingEditorWindow.groups)
+                group.viewColumn += count - previousMainGroupCount
+              const opened: typeof groups = []
+              for (
+                let column = previousMainGroupCount + 1;
+                column <= count;
+                column++
+              )
+                opened.push(nativeGroup(column, true))
+              changedGroups({ opened, closed: [], changed: [] })
+            }
+            // Native applyLayout preserves group identities when only their geometry changes, including every other editor part.
+            else if (
               nativeLayout &&
               nativeGroupCount(layout) !== previousMainGroupCount
             ) {
