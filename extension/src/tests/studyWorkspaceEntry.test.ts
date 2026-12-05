@@ -4262,9 +4262,12 @@ test('pressing Move to Own Tab in the Chat-container offer moves the Learning su
     )
     await harness.reader.action('retry')
     await harness.reader.openLearningReplay(history.studyId)
+    // The first session ends only after the profile holds `moved`: the move command's call alone says nothing about the status the next session reads.
     await waitUntil(
-      () => harness.moveViewsCalls().length === 1,
-      'the move after the learner pressed the button',
+      () =>
+        harness.profileState.get('codebook.summaryOwnSideBarEntry.v1') ===
+        'moved',
+      'the moved status stored after the learner pressed the button',
       1_000,
     )
     await harness.reader.close()
@@ -4456,9 +4459,12 @@ test('pressing Move to Own Tab in the offer for a Learning summary shown before 
     await harness.reader.action('retry')
     await harness.showSummaryViewByEditor()
     await harness.reader.openLearningReplay(history.studyId)
+    // The first session ends only after the profile holds `moved`: the move command's call alone says nothing about the status the next session reads.
     await waitUntil(
-      () => harness.moveViewsCalls().length === 1,
-      'the move after the learner pressed the button',
+      () =>
+        harness.profileState.get('codebook.summaryOwnSideBarEntry.v1') ===
+        'moved',
+      'the moved status stored after the learner pressed the button',
       1_000,
     )
     await harness.reader.close()
@@ -5075,8 +5081,8 @@ test('a move whose answer was never stored leaves the next editor session tellin
   }
 })
 
-// Value: protects=the move running once per profile: the profile holds `pending` before vscode.moveViews runs, so an editor that ends during the move cannot repeat it, and `moved` after the command returned; fails_when=the status is written after the move or not at all, or the closing status is never stored; why_new=Cycle 0161 pass 1 (outside voice finding 7, the order of the write and the move); seam=workspaceHarness (VS Code), globalState.update logging each write of the placement status with the number of vscode.moveViews calls made so far; no_claim=what the editor does inside the command, and a second profile write path (there is none: one key holds the status)
-test('the profile holds the pending status before vscode.moveViews runs and the moved status after it returned', async () => {
+// Value: protects=the move running once per profile: the profile holds `pending` before vscode.moveViews runs and still while the editor has not answered the command, so an editor that ends during the move cannot repeat it, and holds `moved` only once the command returned; fails_when=the status is written after the move or not at all, `moved` is stored as soon as the command is issued (before the editor answered it), or the closing status is never stored; why_new=Cycle 0161 pass 1 (outside voice finding 7, the order of the write and the move), hardened by the final-range CodeRabbit CLI pass 2 (m12: a count of one move says the command was issued, not that it returned); seam=workspaceHarness (VS Code), globalState.update logging each write of the placement status with the number of vscode.moveViews calls made so far, holdNextCommand('vscode.moveViews') answered by the test after the status was read; no_claim=what the editor does inside the command, and a second profile write path (there is none: one key holds the status)
+test('the profile holds the pending status before vscode.moveViews runs and until it answered, and the moved status after it returned', async () => {
   // Arrange
   const harness = await workspaceHarness()
   const placementWrites: { status: unknown; movesSoFar: number }[] = []
@@ -5089,6 +5095,7 @@ test('the profile holds the pending status before vscode.moveViews runs and the 
       })
     return storeInProfile(key, value)
   }
+  const held = harness.holdNextCommand('vscode.moveViews')
   try {
     const history = await saveOneStopNodeHistory(
       harness.service.nodeHistoryStore!,
@@ -5096,14 +5103,39 @@ test('the profile holds the pending status before vscode.moveViews runs and the 
     await harness.reader.action('retry')
 
     // Act
-    await harness.reader.openLearningReplay(history.studyId)
+    const opening = harness.reader.openLearningReplay(history.studyId)
+    // The rejection of an Open that fails early is observed from its start; `await opening` below rethrows it.
+    opening.catch(() => undefined)
+    await waitUntil(
+      () => harness.moveViewsCalls().length === 1,
+      'the Open to issue vscode.moveViews',
+      5_000,
+    )
+    // Turns for a status that a regression would store right after issuing the command.
+    for (let turn = 0; turn < 3; turn++)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    const placementWritesWhileCommandHeld = [...placementWrites]
+    const statusWhileCommandHeld = harness.profileState.get(
+      'codebook.summaryOwnSideBarEntry.v1',
+    )
+    held.release()
+    await opening
 
     // Assert
+    assert.deepEqual(placementWritesWhileCommandHeld, [
+      { status: 'pending', movesSoFar: 0 },
+    ])
+    assert.equal(statusWhileCommandHeld, 'pending')
     assert.deepEqual(placementWrites, [
       { status: 'pending', movesSoFar: 0 },
       { status: 'moved', movesSoFar: 1 },
     ])
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      'moved',
+    )
   } finally {
+    held.release()
     await harness.close()
   }
 })

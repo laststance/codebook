@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+
 import {
+  recordedReaderHarness,
   saveOneStopNodeHistory,
   workspaceHarness,
 } from './studyWorkspaceHarness'
@@ -24,6 +27,23 @@ const SUMMARY_MOVE_UNCONFIRMED_NOTICE = {
   items: ['Move Learning Summary…'],
 }
 
+/** The notification a profile gets at the learner's own first Open replay when the editor showed the Learning summary before it, with its two buttons; its text claims nothing about where the summary sits. */
+const SUMMARY_SHOWN_BEFORE_NOTICE = {
+  message:
+    'Codebook can give the Learning summary a tab of its own in the secondary side bar, beside the chats, where all of it shows.',
+  items: ['Move to Own Tab', 'Keep Current Place'],
+}
+
+/**
+ * Lets everything that an answer already delivered to its caller starts run to its end, as far as it needs no timer or file work.
+ * @param turns - How many event-loop turns to give; each drains every pending promise continuation.
+ * @example await passEventLoopTurns(2)
+ */
+async function passEventLoopTurns(turns: number): Promise<void> {
+  for (let turn = 0; turn < turns; turn++)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+}
+
 /**
  * Lists the notifications the reader showed to place the Learning summary, apart from every other information message.
  * @param harness - The workspace harness whose information messages are read.
@@ -39,16 +59,25 @@ const summaryPlacementNotices = (
       items.includes('Move Learning Summary…'),
   )
 
+/**
+ * Counts the focus commands the reader sent to the Learning summary view so far.
+ * @param harness - The workspace harness whose view focus commands are read.
+ * @returns How many times `codebook.learningSummary.focus` ran.
+ * @example countSummaryFocusCommands(harness) // => 1 after one Open replay
+ */
+const countSummaryFocusCommands = (
+  harness: Awaited<ReturnType<typeof workspaceHarness>>,
+): number =>
+  harness.viewFocusCommands.filter(
+    ({ command }) => command === 'codebook.learningSummary.focus',
+  ).length
+
 // Value: protects=the learner's own first Open owning the move of the Learning summary: an Open that the learner's Return superseded while the first placement status was being stored never issues vscode.moveViews and leaves the profile holding no status, so the next valid Open moves the summary once; fails_when=the superseded Open still issues the move (the following assertCurrent aborts the Open but cannot undo the move or its `moved` record), or its `pending` status stays and blocks the next Open's move; why_new=Cycle 0161 final-range CodeRabbit CLI pass (M7: showLearningSummary awaited the move helper and only then checked its own ownership); seam=workspaceHarness (VS Code), globalState.update held after it stored `pending` as a profile whose write takes time, openLearningReplay superseded by the Return action, the fake vscode.moveViews; no_claim=a real editor's persistence timing (the harness stores at once and answers the held write later) and a newer Open that supersedes the first (it is a valid Open and moves by itself)
 test("an Open that the learner's Return superseded while the first placement status is stored issues no move and leaves the move to the next Open", async () => {
   // Arrange
   const harness = await workspaceHarness()
   const storeInProfile = harness.globalState.update
-  let enteredPendingWrite = (): void => {}
   let releasePendingWrite = (): void => {}
-  const pendingWriteStarted = new Promise<void>((resolve) => {
-    enteredPendingWrite = resolve
-  })
   const pendingWriteHeld = new Promise<void>((resolve) => {
     releasePendingWrite = resolve
   })
@@ -62,7 +91,6 @@ test("an Open that the learner's Return superseded while the first placement sta
       !isPendingWriteHeld
     ) {
       isPendingWriteHeld = true
-      enteredPendingWrite()
       await pendingWriteHeld
     }
   }
@@ -71,8 +99,26 @@ test("an Open that the learner's Return superseded while the first placement sta
       harness.service.nodeHistoryStore!,
     )
     await harness.reader.action('retry')
-    const opening = harness.reader.openLearningReplay(history.studyId)
-    await pendingWriteStarted
+    let hasFirstOpenEnded = false
+    const opening = harness.reader
+      .openLearningReplay(history.studyId)
+      .finally(() => {
+        hasFirstOpenEnded = true
+      })
+    // The rejection of an Open that fails early is observed from its start; `await opening` below rethrows it.
+    opening.catch(() => undefined)
+    // The Return below is meant to come while the status write is held; an Open that ends without writing it, or never writes it, fails here with its own message and does not hang the test.
+    await waitUntil(
+      () => {
+        if (hasFirstOpenEnded && !isPendingWriteHeld)
+          throw new Error(
+            'The first Open ended without writing the pending status.',
+          )
+        return isPendingWriteHeld
+      },
+      'the first Open to write the pending status',
+      5_000,
+    )
 
     // Act
     const returning = harness.reader.action('return-current')
@@ -121,19 +167,24 @@ test('an Open whose vscode.moveViews never answers shows the summary and tells t
     const statusAfterOpen = harness.profileState.get(
       'codebook.summaryOwnSideBarEntry.v1',
     )
-    const hasFocusedSummary = harness.viewFocusCommands.some(
-      ({ command }) => command === 'codebook.learningSummary.focus',
-    )
+    // What the first Open itself did to the summary, read before the late answer and the reopen can add to it.
+    const isSummaryVisibleAfterOpen = harness.summary.visible
+    const summaryFocusCommandsAfterOpen = countSummaryFocusCommands(harness)
     resetFakeClock(context)
-    // The late answer, then a reopen of the same reader that gives it the turns to act.
+    // The late answer reaches the command's caller; the turns let everything it starts run before the reopen.
     held.release()
+    await passEventLoopTurns(3)
+    const summaryFocusCommandsAfterLateAnswer =
+      countSummaryFocusCommands(harness)
+    // A reopen of the same reader that gives the profile's status its next look.
     await harness.reader.openLearningReplay(history.studyId)
 
     // Assert
     assert.deepEqual(noticesAfterOpen, [SUMMARY_MOVE_UNCONFIRMED_NOTICE])
     assert.equal(statusAfterOpen, 'pending')
-    assert.equal(harness.summary.visible, true)
-    assert.equal(hasFocusedSummary, true)
+    assert.equal(isSummaryVisibleAfterOpen, true)
+    assert.equal(summaryFocusCommandsAfterOpen, 1)
+    assert.equal(summaryFocusCommandsAfterLateAnswer, 1)
     assert.deepEqual(harness.moveViewsCalls(), [SUMMARY_OWN_TAB_MOVE])
     assert.equal(
       harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
@@ -149,3 +200,82 @@ test('an Open whose vscode.moveViews never answers shows the summary and tells t
     await harness.close()
   }
 })
+
+/** The harness of a saved recording, which the learner's show-only actions below run against. */
+type RecordedReaderHarness = Awaited<ReturnType<typeof recordedReaderHarness>>
+
+/** The learner's three actions that only show the Learning summary, each as the reader receives it: Focus Explanation and Read Explanation are the pane actions of the Study's commands and buttons, Show Learning Summary is the body of the command of that name. */
+const SUMMARY_SHOW_ONLY_ACTIONS: readonly {
+  name: string
+  run: (harness: RecordedReaderHarness) => Promise<void>
+}[] = [
+  {
+    name: 'Focus Explanation',
+    run: (harness): Promise<void> => harness.reader.action('focus-context'),
+  },
+  {
+    name: 'Read Explanation',
+    run: (harness): Promise<void> => harness.reader.action('read-context'),
+  },
+  {
+    name: 'Show Learning Summary',
+    run: (harness): Promise<void> => harness.reader.showLearningSummary(),
+  },
+]
+
+for (const { name, run } of SUMMARY_SHOW_ONLY_ACTIONS)
+  // Value: protects=the learner's first Open replay keeping the choice of the Learning summary's place: an agent opened a replay in an unplaced VS Code profile and left the summary behind the chat, and the learner's action that only shows the summary (Focus Explanation, Read Explanation, Show Learning Summary) moves no view and spends no first move, so the profile records that the summary was shown and the first Open replay offers the move instead of making it (owner decision O9); fails_when=the show-only action runs the first automatic move (vscode.moveViews, `moved` in the profile), so the learner never chose the place and the first Open replay asks nothing; why_new=Cycle 0161 final-range CodeRabbit CLI pass 2 (m7: showLearningSummary() with no argument counted as the learner's own replay entry); seam=recordedReaderHarness (VS Code), the service's playback (the codebook_playback handler) as the agent's open with the chat in front of the secondary side bar, the reader's pane actions and showLearningSummary as the learner's show-only actions, the learner's openRecording, the fake vscode.moveViews and the profile state; no_claim=an agent's real MCP call, a real editor's chat, and where the summary sits (the harness has no real views)
+  test(`${name} on a replay an agent opened with the chat in front shows the Learning summary, moves no view and leaves the first Open replay asking`, async () => {
+    // Arrange: a fresh profile, the chat in front of the secondary side bar, and an agent's open that leaves the summary behind it.
+    const harness = await recordedReaderHarness()
+    try {
+      await harness.reader.close()
+      harness.focusChatInSecondarySideBar()
+      harness.service.playback({
+        instanceId: harness.service.instanceId,
+        studyId: harness.studyId,
+        action: 'open',
+        expectedRevision: harness.controller.state().revision,
+      })
+      await harness.controller.settle()
+      const placementAfterAgent = {
+        isSummaryVisible: harness.summary.visible,
+        moves: harness.moveViewsCalls(),
+        status: harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      }
+
+      // Act
+      await run(harness)
+      const placementAfterShowOnly = {
+        isSummaryVisible: harness.summary.visible,
+        moves: harness.moveViewsCalls(),
+        notices: summaryPlacementNotices(harness),
+        status: harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      }
+      await harness.reader.openRecording(harness.studyId)
+      await harness.controller.settle()
+
+      // Assert
+      assert.deepEqual(placementAfterAgent, {
+        isSummaryVisible: false,
+        moves: [],
+        status: undefined,
+      })
+      assert.deepEqual(placementAfterShowOnly, {
+        isSummaryVisible: true,
+        moves: [],
+        notices: [],
+        status: 'shown',
+      })
+      assert.deepEqual(harness.moveViewsCalls(), [])
+      assert.deepEqual(summaryPlacementNotices(harness), [
+        SUMMARY_SHOWN_BEFORE_NOTICE,
+      ])
+      assert.equal(
+        harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+        'shown',
+      )
+    } finally {
+      await harness.close()
+    }
+  })
