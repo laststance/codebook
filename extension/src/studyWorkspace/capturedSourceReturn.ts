@@ -227,6 +227,8 @@ export class CapturedSourceReturn {
 
   /**
    * Shows the captured source in its Study column again, closes the Codebook-owned duplicate left in a learner group, and admits the Restore once more; the learner's own tabs are never closed or moved.
+   *
+   * Beside Cursor's Agent part the Application's group may be the only group of the main editor (the learner moved the source into it and the emptied group closed), so the Study source column names the Agent part's group and Cursor refuses the show with `Could NOT open editor`. The return then makes the group below the Application first ({@link StudyWorkspace.prepareDestinationBesideRetainedApplication}); a tab the learner opens in the group of the copy meanwhile ends the return as the learner's choice (Cycle 0161 native check, Cursor 3.33.23).
    * @param input - The Restore or selection being admitted.
    * @param requester - Passed through to {@link admitPresentation}.
    * @param fromPane - Passed through to {@link admitPresentation}.
@@ -356,6 +358,18 @@ export class CapturedSourceReturn {
           )
           return group && tab ? { group, tab } : undefined
         }
+        /** Names the tabs of the group that holds the Codebook-owned copy, each by the document or view it shows, so a tab the learner opens there is told from the return's own effects (the editor may replace its tab and group objects at any change). */
+        const tabsOfCopyGroup = (): string =>
+          JSON.stringify(
+            vscode.window.tabGroups.all
+              .find(
+                (candidate) =>
+                  candidate.viewColumn === displaced?.group.viewColumn,
+              )
+              ?.tabs.map(
+                (tab) => this.host.textTabUri(tab) ?? tabTargetText(tab),
+              ) ?? [],
+          )
         // The copy in front of the learner's keyboard hands that keyboard to the source when it goes.
         const copyHasKeyboard =
           vscode.window.tabGroups.activeTabGroup.activeTab ===
@@ -440,6 +454,23 @@ export class CapturedSourceReturn {
             'the open of the captured source',
           )
           assertOwned()
+          assertLearnerKept()
+          // Beside Cursor's Agent part the main editor may hold the Application's group alone (the learner moved the source into it and the emptied group closed): the source column then names the Agent part's group, which Cursor refuses, so the group for the source is made first, as for a source shown again after its tab was closed (Cycle 0161 native check, Cursor 3.33.23). Its focus return puts the keyboard back where the request had it.
+          // Only the learner adds a tab to the group that holds the copy: the preparation's own steps do not, and its focus return would show the source over such a tab, so the preparation ends at the first sight of it.
+          const tabsBeforeDestination = tabsOfCopyGroup()
+          const assertCopyGroupTabsHeld = (): void => {
+            if (tabsOfCopyGroup() !== tabsBeforeDestination) abortForLearner()
+          }
+          await this.awaitReturnStep(
+            this.host.prepareDestinationBesideRetainedApplication(
+              transition.cancellation.signal,
+              assertCopyGroupTabsHeld,
+            ),
+            'the preparation of the group for the captured source',
+          )
+          assertOwned()
+          // A refusal the preparation swallowed (it reports its own failures and goes on) still ends the return here.
+          assertCopyGroupTabsHeld()
           assertLearnerKept()
           // The show leaves the keyboard where the request put it (the Study pane for Arrange, the learner's file or the chat for an agent); a learner's click while it is pending is therefore never taken back.
           // The reading state of the moved copy (its selections and visible range) travels to the new editor; the stopped line is used only when the copy has none.

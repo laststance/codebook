@@ -13834,6 +13834,23 @@ export class StudyWorkspace {
       if (!this.admitsRecordedSourceReturn(view.uri, recordedSourceReturn))
         return
     }
+    await this.prepareDestinationBesideRetainedApplication(signal)
+  }
+
+  /**
+   * Makes the group beside the retained Application the main editor's last active group (creating it below a lone Application group), so that a show of the recording's source at the Study's source column does not meet Cursor's Agent part instead of a group of the main editor; the body of {@link prepareRecordedSourceDestination}, which decides whether the source needs showing, and the preparation {@link CapturedSourceReturn.returnDisplacedCapturedSourceThenAdmit} runs before it shows a displaced source again.
+   *
+   * The Restore of a covered Application needs it too: the learner's Move Editor into Previous Group puts the source into the Application's group and the emptied group closes, so the main editor holds one group and the source column names the Agent part's group, which Cursor 3.33.23 refuses with `Could NOT open editor` (Cycle 0161 native check).
+   * Nothing is run without a retained Application at Codebook's own placement, in VS Code, beside a chat editor window, and while another main group was active last ({@link keptApplicationNeedsStopFileDestination}).
+   * @param signal - The presentation's or the return's cancellation.
+   * @param assertLearnersPlaceHeld - Asked after each native step of the preparation with the layout queue's own guard, and throws when the learner changed what the caller keeps (the displaced source's return, which names the tabs of the group it restores); the preparation then ends before its focus return, which would otherwise show the earlier text editor over the learner's choice. Left out, nothing more is asked.
+   * @throws The signal's reason when it was cancelled; a refused preparation or focus return is reported on the layout line and the caller shows the source as it would have before this step.
+   * @example await this.prepareDestinationBesideRetainedApplication(signal) // creates the group below the Application after the source covered it
+   */
+  private async prepareDestinationBesideRetainedApplication(
+    signal: AbortSignal,
+    assertLearnersPlaceHeld?: () => void,
+  ): Promise<void> {
     const owned = this.applicationGroup
     const retained = this.app
     const retainedGroup = vscode.window.tabGroups.all.find(
@@ -13855,7 +13872,10 @@ export class StudyWorkspace {
         signal,
         async (_lifetime, assertCurrent) =>
           await this.prepareRetainedStopFileDestination(signal, retained, {
-            assertCurrent,
+            assertCurrent: () => {
+              assertCurrent()
+              assertLearnersPlaceHeld?.()
+            },
             placesStopFileDestination: true,
           }),
       )

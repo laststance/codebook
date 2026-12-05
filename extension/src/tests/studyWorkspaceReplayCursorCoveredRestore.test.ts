@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { recordedReaderHarness } from './studyWorkspaceHarness'
+import { reachHeldPoint } from './utils/reachHeldPoint'
 
 /** The title of the Application pane of a recording, as the reader names it. */
 const APPLICATION_TAB_LABEL = 'codebook · Recorded application'
@@ -127,8 +128,20 @@ test('in Cursor beside the Agent chat part, Focus Application after the source t
     await harness.reader.action('focus-app')
     await harness.controller.settle()
 
-    // Assert
+    // Assert: the Application is in front of its own group, and its pane has the keyboard, as the command promises.
     assert.deepEqual(replayPicture(harness), REPLAY_RECOVERED_BESIDE_AGENT_CHAT)
+    assert.deepEqual(
+      {
+        activeColumn: harness.editor.window.tabGroups.activeTabGroup.viewColumn,
+        paneWithKeyboard: harness.innerFocusedPanel(),
+        fileWithKeyboard: harness.textEditorWithKeyboard(),
+      },
+      {
+        activeColumn: 1,
+        paneWithKeyboard: 'codebook.scopedBrowser',
+        fileWithKeyboard: undefined,
+      },
+    )
   } finally {
     await harness.close()
   }
@@ -146,6 +159,55 @@ test('in Cursor beside the Agent chat part, Restore layout after the source tab 
     // Assert
     assert.deepEqual(replayPicture(harness), REPLAY_RECOVERED_BESIDE_AGENT_CHAT)
   } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's choice of a file in the Application's group while Codebook: Focus Application makes the group for the source in Cursor (the Restore's step after Cycle 0161's native check): the file stays in front of the Application, the Application is not brought forward over it, and the layout line shows that the choice was kept; fails_when=the preparation's focus return shows the earlier text editor over the file the learner just chose, or Focus Application reveals the Application over it after the refused Restore; no_claim=Cursor's own refusal rule (refuseShowsIntoAgentPartGroup models what the native error and the group numbering imply), where the keyboard ends (the held command that creates the group answers after the learner's choice and takes it), a click's exact native events (focusMutableDraft stands in for it) and which native command the editor answers last (the held command stands in for a slow editor)
+test('in Cursor beside the Agent chat part, Focus Application whose group for the source the learner interrupted by choosing a file in the Application group leaves that file in front and shows the refusal', async () => {
+  // Arrange: the recorded source stands in front of the Application in the main editor's only group, and the editor's command that creates the group below the Application is held.
+  const harness = await coveredApplicationBesideAgentChat()
+  let release = (): void => {}
+  try {
+    const held = harness.holdNextCommand('workbench.action.newGroupBelow')
+    release = held.release
+
+    // Act: Focus Application starts making the group for the source; the learner selects notes.ts in the Application's group meanwhile.
+    const focusing = harness.reader.action('focus-app')
+    await reachHeldPoint(
+      held.started,
+      'the command that creates the group below the Application',
+      focusing,
+    )
+    harness.focusMutableDraft('notes.ts', 1)
+    release()
+    await focusing
+    await harness.controller.settle()
+
+    // Assert: notes.ts stays in front of the Application, which no reveal brought forward, and the reader names the refusal.
+    assert.deepEqual(
+      {
+        application: editorGroupTabs(harness).find((group) =>
+          group.tabs.includes(APPLICATION_TAB_LABEL),
+        ),
+        paneWithKeyboard: harness.innerFocusedPanel(),
+        errors: [...harness.reader.inspect().view!.errors],
+      },
+      {
+        application: {
+          column: 1,
+          tabs: [APPLICATION_TAB_LABEL, 'Captured-source.mts', 'notes.ts'],
+          front: 'notes.ts',
+        },
+        paneWithKeyboard: undefined,
+        errors: [
+          'Error: The editor focus changed while the captured source was returned; your choice was kept. Choose Restore Study workspace layout again.',
+        ],
+      },
+    )
+  } finally {
+    // A test that failed before the command was held still frees it.
+    release()
     await harness.close()
   }
 })
