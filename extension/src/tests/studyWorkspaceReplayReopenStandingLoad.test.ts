@@ -19,10 +19,12 @@ const STEP_REACHED_TIMEOUT_MS = 5_000
 /**
  * Holds the next recording load of the reader at its debugger replacement, the step that runs before the load makes the recording the reader's active one, so a test ends that load by its own choice.
  * @param harness - The recorded reader harness.
+ * @param failure - When given, the held load fails with it once released, as a debugger that did not start; without it the load goes on and succeeds.
  * @returns `hasEntered` settles once the load reached the hold; `release` lets the load go on.
  * @example const load = holdNextRecordingLoad(harness); sendAgentOpen(harness); await load.hasEntered; load.release()
+ * @example const load = holdNextRecordingLoad(harness, new Error('The historical debugger did not start.')) // the first load fails, later loads start the debugger as usual
  */
-function holdNextRecordingLoad(harness: RecordedHarness) {
+function holdNextRecordingLoad(harness: RecordedHarness, failure?: Error) {
   const seams = readerSeams(harness)
   const replace = seams.debuggerReplacement
   let finish = (): void => {}
@@ -38,6 +40,7 @@ function holdNextRecordingLoad(harness: RecordedHarness) {
     seams.debuggerReplacement = replace
     entered()
     await finished
+    if (failure) throw failure
     return replace(signal)
   }
   return { hasEntered, release: finish }
@@ -184,3 +187,49 @@ test(
     }
   },
 )
+
+// Value: protects=the learner's Open replay while an agent's FIRST load of the same recording is still starting (no recording is the reader's active one yet): the load fails (the debugger did not start), and the open that was answered with nothing queued loads the recording again as the learner's own open, so the replay shows and no failure is told; fails_when=the learner's open registers no retry for a load that is not the reader's active recording yet (sourceReturnOfEntry answers nothing before the first load ends), so the agent's failure ends the learner's open with a failed replay and "Codebook could not open the learning replay"; why_new=Cycle 0161 fifth final-range CodeRabbit CLI pass (Q9: the retry of an Open replay that found a move loading was registered only for a recording that is active already); seam=recordedReaderHarness (VS Code), the service's playback as the agent's open held at its debugger replacement and then failing once, the reader's openLearningReplay, the controller's own settle; no_claim=the real debugger start (the harness throws from its replacement step), the agent's MCP transport (the service's playback handler is called directly) and a failure that repeats at every load (the retry is one attempt)
+test("the learner's Open replay while an agent's first load of the recording is starting loads the recording again for the learner after that load fails", async () => {
+  // Arrange: the Study workspace is open with no recording shown, and an agent's open of the saved recording waits at its debugger replacement and will fail there once.
+  const harness = await recordedReaderHarness(true, true)
+  let releaseLoad = (): void => {}
+  try {
+    await harness.reader.open()
+    const load = holdNextRecordingLoad(
+      harness,
+      new Error('The historical debugger did not start.'),
+    )
+    releaseLoad = load.release
+    sendAgentOpen(harness)
+    await waitUntil(
+      () => harness.controller.state().readiness === 'loading',
+      "the agent's open to start loading the recording",
+      STEP_REACHED_TIMEOUT_MS,
+    )
+    await load.hasEntered
+    const learnerOpenSent = whenNextOpenCommandIsSent(harness)
+
+    // Act: the library's Open replay finds the first load starting and queues nothing; then the load fails.
+    const opening = harness.reader.openLearningReplay(harness.studyId)
+    // The opening's rejection is observed from its start, so a failure before the open command is sent fails the wait below instead of surfacing later; `await opening` rethrows it.
+    opening.catch(() => undefined)
+    await learnerOpenSent
+    load.release()
+    await opening
+    await harness.controller.settle()
+
+    // Assert: the recording loaded again for the learner and no failure was told.
+    assert.deepEqual(
+      {
+        readiness: harness.controller.state().readiness,
+        reason: harness.controller.state().reason,
+        notices: harness.errorMessages,
+        errors: [...harness.reader.inspect().view!.errors],
+      },
+      { readiness: 'ready', reason: undefined, notices: [], errors: [] },
+    )
+  } finally {
+    releaseLoad()
+    await harness.close()
+  }
+})
