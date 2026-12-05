@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { recordedReaderHarness } from './studyWorkspaceHarness'
+import { readerSeams, recordedReaderHarness } from './studyWorkspaceHarness'
 
 /**
  * Starts a saved replay's window as the learner has it beside Cursor's Agent chat part: Cursor 3.30.14's model (an emptied first group closes when a group is added above it; a show goes into the main editor's last active group while the chat has the keyboard), the reader closed, and the chat part standing with its tab.
@@ -176,54 +176,123 @@ test('in Cursor, an agent’s first replay open with the keyboard in the Agent c
   }
 })
 
-// Value: protects=a replay opened in Cursor beside the Agent chat part while a live run's Application pane stands (a kept Application, so the N3 fix's new-group preparation does not run for it): the recorded source opens in a group beside the Application, not in front of it; fails_when=the source's group is not the main editor's last active one when the show comes, so Cursor shows the source in the Application's own group while the chat has the keyboard and the pane is covered ("Recorded application is covered by another tab"); no_claim=Cursor's own redirect rule for every column (redirectShowsBesideChatToLastActiveGroup models the observed cases); the live run's own stop files
-test(
-  'in Cursor, opening a replay while a live run’s Application pane stands places the recorded source in a group beside the Application, not over it',
-  {
-    // First divergence: the entry's own show of the recorded source (StudyWorkspace.open, at column 2) comes while the Application's group is the main editor's last active one in the editor model but applicationGroupLastActive is still false (no group event named the group after its record was made), so nothing prepares a destination and Cursor shows the source in the Application's group. Seeding the flag at the record makes the entry prepare the destination, and then the live run's captured file opens over the Application and the replay fails; a native Cursor check must say what the editor really does in this state before the entry's order changes.
-    todo: 'the open of a replay beside a kept live Application shows its source in the Application’s group (Cycle 0161 swarm worker 2, check 2)',
-  },
-  async () => {
-    // Arrange: a live run and the Study's Live entry stand beside Cursor's Agent chat part, and the chat has the keyboard.
-    const { harness, chat } = await cursorBesideAgentChat()
-    try {
-      harness.service.start({
-        instanceId: harness.service.instanceId,
-        profile: 'repository-browser',
-        configuration: harness.configuration,
-        key: 'live',
-      })
-      await [...harness.service.records.values()].at(-1)!.preparation
-      await harness.reader.open()
-      await harness.controller.settle()
-      chat.focusTab()
-
-      // Act: the learner's Open replay of the saved recording.
-      await harness.reader.openRecording(harness.studyId)
-      await harness.controller.settle()
-
-      // Assert: the Application stays alone in its group, the recorded source stands in the group beside it, and the chat keeps the keyboard.
-      assert.deepEqual(
-        {
-          groups: editorGroupTabs(harness),
-          separatePartHasKeyboard: chat.focused(),
-          readiness: harness.controller.state().readiness,
-        },
-        {
-          groups: [
-            { column: 1, tabs: ['codebook · Recorded application'] },
-            { column: 2, tabs: ['Captured-source.mts'] },
-            { column: 3, tabs: ['New Agent'] },
-          ],
-          separatePartHasKeyboard: true,
-          readiness: 'ready',
-        },
-      )
-    } finally {
-      await harness.close()
+// Value: protects=an agent's replay open (codebook_playback open) in Cursor beside the Agent chat part at a live run's pause while the chat holds the keyboard, in the order Cursor 3.33.23 recorded it (fixture cursor-agent-open-replay-at-live-pause-chat-keyboard-cursor-3.33.23.jsonl, Cycle 0162 C6: before the open the run's captured file stands in the group beside the Application and that group is the main editor's last active one; the recorded source opened there): the Application stays alone in its group, the recorded source stands in the group beside it, the chat keeps the keyboard and the replay is ready; fails_when=the open shows the recorded source in the Application's own group while the chat has the keyboard (the pane covered), also when it moves the source beside the pane before the open ends (every tab, group and visible-editors event of the open is watched), takes the keyboard from the chat, or the replay fails; no_claim=Cursor's own redirect rule for every column (redirectShowsBesideChatToLastActiveGroup models the observed cases); the agent's MCP transport (the service's playback handler is called directly); the run's debugger stop (the run's lease and Live entry show its captured file, as the take's stop did, without a paused session); how the entry named the file group active (Cursor 3.33.23 named it at the entry's end, the fake leaves the Application's group named, so the Arrange names it by focusSecondEditorGroup)
+test('in Cursor, an agent’s replay open at a live run’s pause with the keyboard in the Agent chat places the recorded source beside the Application, not over it', async () => {
+  // Arrange: a live run's Application stands beside Cursor's Agent chat part with the run's captured file in the group beside it (the take's state at its agent-open-replay mark), and the chat has the keyboard.
+  const { harness, chat } = await cursorBesideAgentChat()
+  try {
+    // Each refresh is the test's own step: the reader's timer would refresh in the middle of an entry's layout measurement.
+    readerSeams(harness).stopOwnTimer()
+    // The take's main editor held the files the agent had read (page.tsx, auth.config.ts) before the run; the chat has the keyboard.
+    harness.openAnnouncedTextTab('page.tsx', 1, {
+      isPreview: false,
+      isDirty: false,
+    })
+    chat.focusTab()
+    const receipt = harness.service.start({
+      instanceId: harness.service.instanceId,
+      profile: 'repository-browser',
+      configuration: harness.configuration,
+      key: 'live',
+    })
+    const record = harness.service.record(receipt)
+    await record.preparation
+    const runtimeId = record.runtime?.id
+    assert.ok(runtimeId, 'The service refused the run.')
+    await harness.reader.presentation.createViewport(
+      runtimeId,
+      () => {},
+      () => {},
+      'normal',
+    )
+    await harness.reader.open()
+    await harness.controller.settle()
+    await readerSeams(harness).refresh()
+    await harness.controller.settle()
+    // The take's entry ended with the run's file group named active (tMs 64537) and the keyboard back in the chat (64743); the fake's entry leaves the Application's group named, so the group is named here, then the chat takes the keyboard.
+    await harness.editor.commands.executeCommand(
+      'workbench.action.focusSecondEditorGroup',
+    )
+    chat.focusTab()
+    const applicationTab = `codebook · Application ${runtimeId.slice(0, 8)}`
+    assert.deepEqual(
+      {
+        groups: editorGroupTabs(harness),
+        lastActiveMainColumn: harness.lastActiveMainColumn(),
+        separatePartHasKeyboard: chat.focused(),
+      },
+      {
+        groups: [
+          { column: 1, tabs: [applicationTab] },
+          { column: 2, tabs: ['page.tsx', 'Captured-theme.ts'] },
+          { column: 3, tabs: ['New Agent'] },
+        ],
+        lastActiveMainColumn: 2,
+        separatePartHasKeyboard: true,
+      },
+    )
+    // From before the open, at every tab, group and visible-editors event: each state in which the recorded source stands in the Application pane's group, also one the open leaves again before it ends.
+    const sourceOverApplication: string[] = []
+    const noteSourceOverApplication = (): void => {
+      for (const group of harness.groups) {
+        const labels = group.tabs.map((tab) => tab.label)
+        if (
+          labels.includes('Captured-source.mts') &&
+          labels.some(
+            (label) =>
+              label.startsWith('codebook · Application') ||
+              label === 'codebook · Recorded application',
+          )
+        )
+          sourceOverApplication.push(
+            `${group.viewColumn}: ${labels.join(' | ')}`,
+          )
+      }
     }
-  },
-)
+    harness.editor.window.tabGroups.onDidChangeTabs(noteSourceOverApplication)
+    harness.editor.window.tabGroups.onDidChangeTabGroups(
+      noteSourceOverApplication,
+    )
+    // A show that opens a tab in a group or brings one to its front tells the visible text editors only, no tab or group listener, under the fake's default settings.
+    harness.editor.window.onDidChangeVisibleTextEditors(
+      noteSourceOverApplication,
+    )
+
+    // Act: the codebook_playback tool's open.
+    harness.service.playback({
+      instanceId: harness.service.instanceId,
+      studyId: harness.studyId,
+      action: 'open',
+      expectedRevision: harness.controller.state().revision,
+    })
+    await harness.controller.settle()
+
+    // Assert: the recorded source never stood in the Application's group, the Application stays alone in its group, the recorded source stands in the group beside it, and the chat keeps the keyboard.
+    assert.deepEqual(
+      {
+        sourceOverApplication,
+        applicationGroup: editorGroupTabs(harness)[0],
+        sourceColumn: editorGroupTabs(harness).find((group) =>
+          group.tabs.includes('Captured-source.mts'),
+        )?.column,
+        separatePartHasKeyboard: chat.focused(),
+        readiness: harness.controller.state().readiness,
+      },
+      {
+        sourceOverApplication: [],
+        applicationGroup: {
+          column: 1,
+          tabs: ['codebook · Recorded application'],
+        },
+        sourceColumn: 2,
+        separatePartHasKeyboard: true,
+        readiness: 'ready',
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
 
 for (const closedTab of [
   {

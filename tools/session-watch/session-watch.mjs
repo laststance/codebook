@@ -7,7 +7,7 @@
  * CPU and memory, heavy tools under it), host load, memory pressure, swap and the QA VMs, then states a verdict:
  * Codebook alone → two QA VMs and a higher build cap; another project → one VM and a lower cap (AGENTS.md Native QA).
  *
- *   node tools/session-watch/session-watch.mjs --sample   launchd every 10 minutes: writes status.json, appends history.jsonl
+ *   node tools/session-watch/session-watch.mjs --sample   launchd every 10 minutes: writes status-v2.json, appends history.jsonl
  *   node tools/session-watch/session-watch.mjs --hook     Claude Code hook (SessionStart, UserPromptSubmit, PostToolUse):
  *                                                         re-samples when the status is older than 10 minutes and prints
  *                                                         hookSpecificOutput.additionalContext only when the verdict changed
@@ -15,6 +15,7 @@
  *
  * State lives in $XDG_STATE_HOME/codebook/session-watch (default ~/.local/state/codebook/session-watch). Only process
  * names are read (never command lines), so no secret in an argument is ever recorded.
+ * $SESSION_WATCH_GIT_DEADLINE_MS replaces the default of {@link GIT_LOOKUPS_DEADLINE_MS} (the tests shorten it).
  */
 import { execFileSync } from 'node:child_process'
 import {
@@ -26,9 +27,15 @@ import {
 } from 'node:fs'
 import { cpus, homedir, loadavg } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 
 const STALE_MS = 10 * 60 * 1000
+// The longest one command may run before its read counts as failed.
+const COMMAND_TIMEOUT_MS = 4000
+// Every Git lookup of one sample ends this long after the sample starts. The hook that may run the sample is killed after 5 s (.claude/settings.json), so this leaves the rest of the sample (other reads, the write, the output) 2.5 s.
+const GIT_LOOKUPS_DEADLINE_MS =
+  Number(process.env.SESSION_WATCH_GIT_DEADLINE_MS) || 2500
 const HISTORY_LIMIT_BYTES = 2_000_000
 const HEAVY_TOOLS = [
   'tsc',
@@ -51,33 +58,61 @@ const STATE_DIR = join(
   'codebook',
   'session-watch',
 )
+// The status file of this format (the verdict's `signature`): a checkout still on the earlier watcher reads and writes its own `status.json` (the verdict's `key`) and never meets this one. Seen files keep one shared name, as both formats write the same string there.
+const STATUS_FILE = 'status-v2.json'
+// Variables that make git pick a repository whatever `-C` names, or stop its search above a folder (a ceiling at a checkout's root hides the repository from the checkout's subfolders); a lookup of a folder's own repository runs without them.
+const GIT_REPOSITORY_VARIABLES = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_INDEX_FILE',
+  'GIT_CEILING_DIRECTORIES',
+]
 
 /**
- * Runs a read-only system command and returns its stdout, or '' when it fails.
+ * Runs a read-only system command and returns its stdout; throws when it fails or exceeds its time limit
+ * (`error.code` is `'ETIMEDOUT'` for the limit). Called by {@link run} and {@link gitCommonDir}, which differ in what a failure means.
  * @param {string} file - The program.
  * @param {string[]} args - Its arguments.
- * @returns {string} stdout, or '' on any failure.
+ * @param {NodeJS.ProcessEnv} env - The child's environment.
+ * @param {number} timeoutMs - The limit, in whole milliseconds.
+ * @returns {string} stdout.
+ * @example read('sysctl', ['-n', 'hw.ncpu'], process.env, 4000) // => '16\n'
+ */
+const read = (file, args, env, timeoutMs) =>
+  execFileSync(file, args, {
+    encoding: 'utf8',
+    env,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: timeoutMs,
+  })
+
+/**
+ * Runs a read-only system command and returns its stdout, or null when it fails or times out.
+ * @param {string} file - The program.
+ * @param {string[]} args - Its arguments.
+ * @param {NodeJS.ProcessEnv} [env] - The child's environment (default: this process's).
+ * @returns {string | null} stdout, or null on any failure, so a failed read never passes for an empty one.
  * @example run('sysctl', ['-n', 'hw.ncpu']) // => '16\n'
  */
-const run = (file, args) => {
+const run = (file, args, env = process.env) => {
   try {
-    return execFileSync(file, args, {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 4000,
-    })
+    return read(file, args, env, COMMAND_TIMEOUT_MS)
   } catch {
-    return ''
+    return null
   }
 }
 
 /**
- * Reads every process as pid, parent, CPU percent, resident MiB, terminal and executable name (no command lines).
- * @returns {{ pid: number, ppid: number, cpu: number, rssMb: number, tty: string, name: string }[]}
- * @example readProcesses()[0] // => { pid: 1, ppid: 0, cpu: 0.4, rssMb: 25, tty: '??', name: 'launchd' }
+ * Parses `ps -Ao pid=,ppid=,pcpu=,rss=,tty=,comm=` output; null when the read failed or listed no process (ps always
+ * lists at least itself, so an empty list is a failed read, never an idle machine).
+ * @param {string | null} output - The ps stdout, or null when ps failed.
+ * @returns {{ pid: number, ppid: number, cpu: number, rssMb: number, tty: string, name: string }[] | null}
+ * @example parseProcesses('    1     0   0.4  25600 ??       /sbin/launchd')[0] // => { pid: 1, ppid: 0, cpu: 0.4, rssMb: 25, tty: '??', name: 'launchd' }
  */
-const readProcesses = () =>
-  run('ps', ['-Ao', 'pid=,ppid=,pcpu=,rss=,tty=,comm='])
+export const parseProcesses = (output) => {
+  if (output === null) return null
+  const processes = output
     .split('\n')
     .map((line) =>
       line.trim().match(/^(\d+)\s+(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.+)$/),
@@ -91,6 +126,16 @@ const readProcesses = () =>
       tty,
       name: basename(comm),
     }))
+  return processes.length ? processes : null
+}
+
+/**
+ * Reads every process as pid, parent, CPU percent, resident MiB, terminal and executable name (no command lines).
+ * @returns {ReturnType<typeof parseProcesses>} The processes, or null when they could not be read.
+ * @example readProcesses()?.length // => 812
+ */
+const readProcesses = () =>
+  parseProcesses(run('ps', ['-Ao', 'pid=,ppid=,pcpu=,rss=,tty=,comm=']))
 
 /**
  * Picks the interactive Claude Code sessions: `claude` processes with a terminal and no `claude` ancestor. A `claude -p`
@@ -127,21 +172,54 @@ export const sessionRoots = (processes) => {
  * @example workingDirectory(28880) // => '/Users/me/laststance/codebook'
  */
 const workingDirectory = (pid) => {
-  const line = run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'])
+  const line = (
+    run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn']) ?? ''
+  )
     .split('\n')
     .find((entry) => entry.startsWith('n'))
   return line ? line.slice(1) : ''
 }
 
 /**
- * Names the project of a working directory: `codebook` for this repository and its worktrees, else the path from home.
- * @param {string} cwd - The working directory.
- * @returns {string} The project label.
- * @example projectOf('/Users/me/laststance/codebook/.claude/worktrees/x') // => 'codebook'
+ * Returns the absolute common Git directory of a folder (shared by a checkout and all its worktrees), '' outside Git
+ * or when git fails, and null when git did not answer within its time limit (the folder stays unclassified).
+ * @param {string} folder - Any folder.
+ * @param {number} [timeoutMs] - How long git may take, in whole milliseconds (default: {@link COMMAND_TIMEOUT_MS}).
+ * @returns {string | null} The common Git directory, '', or null on a timeout.
+ * @example gitCommonDir('/Users/me/laststance/codebook/.claude/worktrees/x') // => '/Users/me/laststance/codebook/.git'
  */
-export const projectOf = (cwd) => {
+const gitCommonDir = (folder, timeoutMs = COMMAND_TIMEOUT_MS) => {
+  try {
+    return read(
+      'git',
+      ['-C', folder, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+      Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) => !GIT_REPOSITORY_VARIABLES.includes(name),
+        ),
+      ),
+      timeoutMs,
+    ).trim()
+  } catch (error) {
+    // Only a timeout leaves the folder unclassified; git's own refusal (exit 128 outside a repository) is an answer.
+    return error?.code === 'ETIMEDOUT' ? null : ''
+  }
+}
+
+/**
+ * Names the project of a working directory: `codebook` for this repository, its worktrees and, when the watcher runs
+ * from a worktree, the checkout the worktree belongs to (same common Git directory); else the path from home.
+ * @param {string} cwd - The working directory.
+ * @param {(folder: string) => string | null} [commonDirOf] - Resolves a folder's common Git directory, '' or null when it has none (tests pass a stand-in).
+ * @returns {string} The project label.
+ * @example projectOf('/Users/me/laststance/codebook') // => 'codebook' (also from a worktree's copy of the watcher)
+ */
+export const projectOf = (cwd, commonDirOf = gitCommonDir) => {
   if (!cwd) return 'unknown'
   if (cwd === REPO_ROOT || cwd.startsWith(REPO_ROOT + '/')) return 'codebook'
+  // A checkout and its worktrees share one common Git directory; an unrelated repository has its own.
+  const ownCommonDir = commonDirOf(REPO_ROOT)
+  if (ownCommonDir && commonDirOf(cwd) === ownCommonDir) return 'codebook'
   return cwd.startsWith(homedir()) ? '~' + cwd.slice(homedir().length) : cwd
 }
 
@@ -178,13 +256,22 @@ export const treeLoad = (rootPid, processes) => {
 }
 
 /**
- * Decides VM count and build cap from the sessions and host headroom.
- * @param {{ project: string, cpu: number, rssMb: number, heavy: string[] }[]} sessions - Claude Code sessions.
+ * Decides VM count and build cap from the sessions and host headroom. Unread sessions (null) give the conservative
+ * `unknown` verdict: one VM and one build-running worker, never Codebook alone.
+ * @param {{ project: string, cpu: number, rssMb: number, heavy: string[] }[] | null} sessions - Claude Code sessions, or null when the process list could not be read or a session's folder could not be classified in time.
  * @param {{ load1: number, cores: number, freePercent: number }} host - Host headroom.
- * @returns {{ mode: 'codebook-alone' | 'shared', vms: 1 | 2, buildCap: number, key: string }}
+ * @returns {{ mode: 'codebook-alone' | 'shared' | 'unknown', vms: 1 | 2, buildCap: number, signature: string }}
  * @example verdict([{ project: 'codebook', cpu: 10, rssMb: 800, heavy: [] }], { load1: 6, cores: 16, freePercent: 60 }) // => { mode: 'codebook-alone', vms: 2, buildCap: 4, … }
  */
 export const verdict = (sessions, host) => {
+  // A failed process read proves nothing about other projects, so it takes the cautious state.
+  if (sessions === null)
+    return {
+      mode: 'unknown',
+      vms: 1,
+      buildCap: 1,
+      signature: 'unknown|vms=1|cap=1',
+    }
   const others = sessions.filter((session) => session.project !== 'codebook')
   const mode = others.length === 0 ? 'codebook-alone' : 'shared'
   const heavyOther = others.some(
@@ -197,33 +284,60 @@ export const verdict = (sessions, host) => {
   // Little free memory lowers the cap whatever the mode.
   if (host.freePercent < 25) buildCap = Math.max(1, buildCap - 1)
   const vms = mode === 'codebook-alone' ? 2 : 1
-  const key = `${mode}|vms=${vms}|cap=${buildCap}|others=${others
+  const signature = `${mode}|vms=${vms}|cap=${buildCap}|others=${others
     .map((session) => session.project)
     .sort()
     .join(',')}`
-  return { mode, vms, buildCap, key }
+  return { mode, vms, buildCap, signature }
 }
 
 /**
- * Takes one sample of sessions, host and VMs, with its verdict.
+ * Takes one sample of sessions, host and VMs, with its verdict. All its Git lookups share one deadline
+ * ({@link GIT_LOOKUPS_DEADLINE_MS} after the sample starts), so a hook that samples synchronously ends before Claude Code
+ * kills it; a lookup the deadline leaves no time for, or cuts short, gives the cautious `unknown` verdict.
  * @returns {object} The status written to status.json.
  * @example sample().verdict.mode // => 'codebook-alone'
  */
 const sample = () => {
+  const lookupDeadline = performance.now() + GIT_LOOKUPS_DEADLINE_MS
   const processes = readProcesses()
-  const sessions = sessionRoots(processes).map((entry) => {
-    const cwd = workingDirectory(entry.pid)
-    return {
-      pid: entry.pid,
-      project: projectOf(cwd),
-      ...treeLoad(entry.pid, processes),
+  // One sample asks git once per folder: the watcher's own checkout is compared with every session's.
+  const commonDirs = new Map()
+  let lookupUnfinished = false
+  const commonDirOf = (folder) => {
+    if (!commonDirs.has(folder)) {
+      const remainingMs = lookupDeadline - performance.now()
+      // No lookup starts once the deadline has passed, and none may run beyond it.
+      const dir =
+        remainingMs > 0
+          ? gitCommonDir(
+              folder,
+              Math.min(COMMAND_TIMEOUT_MS, Math.ceil(remainingMs)),
+            )
+          : null
+      if (dir === null) lookupUnfinished = true
+      commonDirs.set(folder, dir ?? '')
     }
-  })
-  const freeMatch = run('memory_pressure', []).match(
+    return commonDirs.get(folder)
+  }
+  // An unreadable process list keeps sessions null, so the verdict cannot read it as an idle machine.
+  const sessions = processes
+    ? sessionRoots(processes).map((entry) => {
+        const cwd = workingDirectory(entry.pid)
+        return {
+          pid: entry.pid,
+          project: projectOf(cwd, commonDirOf),
+          ...treeLoad(entry.pid, processes),
+        }
+      })
+    : null
+  const freeMatch = (run('memory_pressure', []) ?? '').match(
     /free percentage:\s*(\d+)%/,
   )
-  const swapMatch = run('sysctl', ['vm.swapusage']).match(/used = ([\d.]+)M/)
-  const vmProcesses = processes.filter((entry) =>
+  const swapMatch = (run('sysctl', ['vm.swapusage']) ?? '').match(
+    /used = ([\d.]+)M/,
+  )
+  const vmProcesses = (processes ?? []).filter((entry) =>
     entry.name.includes('Virtualization.VirtualMachine'),
   )
   const host = {
@@ -238,7 +352,8 @@ const sample = () => {
     at: new Date().toISOString(),
     sessions,
     host,
-    verdict: verdict(sessions, host),
+    // A folder left unclassified may be another project, so the verdict is as cautious as for an unreadable process list.
+    verdict: verdict(lookupUnfinished ? null : sessions, host),
   }
 }
 
@@ -250,6 +365,9 @@ const sample = () => {
  */
 export const describe = (status) => {
   const { sessions, host, verdict: decision } = status
+  // An unreadable process list is said plainly, with the cautious limits.
+  if (sessions === null)
+    return `Session watch (${status.at}): unknown. The process list could not be read, so other Claude Code sessions are unknown. Host load ${host.load1} on ${host.cores} cores, memory free ${host.freePercent}%, swap ${host.swapUsedMb} MiB. AGENTS.md Native QA until the next sample: ${decision.vms} QA VM, at most ${decision.buildCap} build-running worker at once.`
   const others = sessions.filter((session) => session.project !== 'codebook')
   const otherText = others.length
     ? others
@@ -263,14 +381,14 @@ export const describe = (status) => {
 }
 
 /**
- * Writes a sample to status.json and history.jsonl (history restarts past its size limit).
+ * Writes a sample to the status file ({@link STATUS_FILE}) and history.jsonl (history restarts past its size limit).
  * @returns {ReturnType<typeof sample>} The sample written.
  * @example writeSample().verdict.vms // => 2
  */
 const writeSample = () => {
   mkdirSync(STATE_DIR, { recursive: true })
   const status = sample()
-  writeFileSync(join(STATE_DIR, 'status.json'), JSON.stringify(status, null, 2))
+  writeFileSync(join(STATE_DIR, STATUS_FILE), JSON.stringify(status, null, 2))
   const history = join(STATE_DIR, 'history.jsonl')
   let size = 0
   try {
@@ -282,10 +400,10 @@ const writeSample = () => {
     history,
     JSON.stringify({
       at: status.at,
-      verdict: status.verdict.key,
+      verdict: status.verdict.signature,
       load1: status.host.load1,
       free: status.host.freePercent,
-      sessions: status.sessions.map((s) => ({
+      sessions: (status.sessions ?? []).map((s) => ({
         project: s.project,
         cpu: s.cpu,
         rssMb: s.rssMb,
@@ -297,16 +415,50 @@ const writeSample = () => {
 }
 
 /**
- * Reads the last status, or samples anew when it is missing or older than the stale bound.
+ * Says whether a stored status can stand for the current one; asked by {@link currentStatus} before it reuses the status file.
+ * A status without every field the hook and {@link describe} read (an older watcher's `key` in place of `signature`, or a record cut short) is no current status.
+ * @param {unknown} status - The parsed status file.
+ * @param {number} nowMs - The current time.
+ * @returns {boolean} `true` when the status is dated no later than `nowMs` and younger than the stale bound, and holds the sessions (a list of complete entries, or null for an unread one), the host's numbers and the verdict's mode, VM count, build cap and signature.
+ * @example usableStatus({ at: '2026-12-05T08:40:00.000Z', verdict: { signature: 'shared|vms=1|cap=1' } }, Date.parse('2026-12-05T08:41:00.000Z')) // => false (no sessions or host)
+ */
+export const usableStatus = (status, nowMs) => {
+  const isNumber = (value) =>
+    typeof value === 'number' && Number.isFinite(value)
+  // A sample dated ahead of the clock (the host clock went back after the save) is no fresh sample: its age is negative.
+  const isFresh = (ageMs) => ageMs >= 0 && ageMs < STALE_MS
+  // Each entry needs what describe() reads of it: the project's name, its load and its heavy tools.
+  const isSession = (session) =>
+    typeof session?.project === 'string' &&
+    isNumber(session.cpu) &&
+    isNumber(session.rssMb) &&
+    Array.isArray(session.heavy)
+  return (
+    typeof status?.at === 'string' &&
+    isFresh(nowMs - Date.parse(status.at)) &&
+    (status.sessions === null ||
+      (Array.isArray(status.sessions) && status.sessions.every(isSession))) &&
+    ['load1', 'cores', 'freePercent', 'swapUsedMb', 'qaVms'].every((name) =>
+      isNumber(status.host?.[name]),
+    ) &&
+    typeof status.verdict?.mode === 'string' &&
+    isNumber(status.verdict.vms) &&
+    isNumber(status.verdict.buildCap) &&
+    typeof status.verdict.signature === 'string'
+  )
+}
+
+/**
+ * Reads the last status, or samples anew when it is missing, older than the stale bound, or incomplete.
  * @returns {ReturnType<typeof sample>} A current status.
  * @example currentStatus().at // => '2026-12-05T08:40:00.000Z'
  */
 const currentStatus = () => {
   try {
     const status = JSON.parse(
-      readFileSync(join(STATE_DIR, 'status.json'), 'utf8'),
+      readFileSync(join(STATE_DIR, STATUS_FILE), 'utf8'),
     )
-    if (Date.now() - Date.parse(status.at) < STALE_MS) return status
+    if (usableStatus(status, Date.now())) return status
   } catch {}
   return writeSample()
 }
@@ -330,8 +482,8 @@ const hook = () => {
     seen = readFileSync(seenPath, 'utf8')
   } catch {}
   // Stay silent while nothing changed; a session start always gets the state.
-  if (event !== 'SessionStart' && seen === status.verdict.key) return
-  writeFileSync(seenPath, status.verdict.key)
+  if (event !== 'SessionStart' && seen === status.verdict.signature) return
+  writeFileSync(seenPath, status.verdict.signature)
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {

@@ -2859,6 +2859,11 @@ export async function workspaceHarness(
     emptied: (typeof groups)[number],
     preserveFocus = true,
   ): void {
+    // A group of VS Code's floating window is no group of the main editor's grid: that window drops it while it holds another (takes of 2026-12-05, VS Code 1.149.0).
+    if (floatingEditorWindow?.groups.includes(emptied)) {
+      removeEmptiedFloatingGroup(floatingEditorWindow, emptied)
+      return
+    }
     const main = groups
       .filter(isMainEditorGroup)
       .toSorted((left, right) => left.viewColumn - right.viewColumn)
@@ -2926,6 +2931,33 @@ export async function workspaceHarness(
       !separateEditorPart?.focused
     )
       keyboardOnBody = false
+  }
+  /**
+   * Removes an emptied group of VS Code's floating window while that window holds another group, as VS Code 1.149.0 does (the Close All Editor Groups takes of 2026-12-05 record a floating group removed once its last tab closed, the window keeping its other group); called by {@link removeEmptiedGroup}. The window keeps its own last group, the main editor's grid and layout stay as they are, and the floating window's own layout loses that group's leaf.
+   * @param floating - The floating window holding the group.
+   * @param emptied - The floating group whose last tab closed.
+   * @example removeEmptiedFloatingGroup(floatingEditorWindow, readmeGroup) // the floating window keeps notes.ts's group; later groups move one column left
+   */
+  function removeEmptiedFloatingGroup(
+    floating: NonNullable<typeof floatingEditorWindow>,
+    emptied: (typeof groups)[number],
+  ): void {
+    // The floating window keeps its last group, as every editor part does.
+    if (floating.groups.length < 2 || !groups.includes(emptied)) return
+    const leafIndex = floating.groups.indexOf(emptied)
+    floating.groups = floating.groups.filter((group) => group !== emptied)
+    floating.layout = layoutWithoutLeaf(floating.layout, leafIndex)
+    groups.splice(groups.indexOf(emptied), 1)
+    for (const remaining of groups)
+      if (remaining.viewColumn > emptied.viewColumn) remaining.viewColumn--
+    if (sourceColumn > emptied.viewColumn) sourceColumn--
+    for (const retained of panels)
+      retained.viewColumn = groups.find((candidate) =>
+        candidate.tabs.includes(retained.nativeTab),
+      )?.viewColumn
+    // The window names one of its own groups when its active group goes.
+    if (activeTabGroup === emptied) activeTabGroup = floating.groups[0]!
+    changedGroups({ opened: [], closed: [emptied], changed: [...groups] })
   }
   /**
    * Disposes the panel of every webview tab a close took out of the editor, as both editors do before the extension's close continuation runs; called by the fake `tabGroups.close` after {@link closeTabs}, for its tab overload and its group overload alike.
@@ -8273,7 +8305,7 @@ export async function workspaceHarness(
     /**
      * Opens VS Code 1.140.0's floating window of text editors beside the main editor: one learner's file per group, the groups counted after the main editor's (`workbench.desktop.main.js` 699:19807, 1106:181094), a layout read answered for the floating window's own grid while it is the focused window (993:31655), `workbench.action.focusFirstEditorGroup` focusing the main window's first group, and a numbered focus command of a floating group's column raising that window (987:4284). Not modelled: panes in the floating window and its close (Cycle 0046 rows 688 and 689).
      * @param filenames - The learner's file of each group of the floating window, from its first group on.
-     * @returns `focus(index)`: the learner's click into the text editor of that group, after which the floating window is the focused one.
+     * @returns `focus(index)`: the learner's click into the text editor of that group, after which the floating window is the focused one; `clickMainWindowView()`: the learner's click into a view of the main window afterwards, which VS Code 1.149.0 reports with the main editor's group named again.
      * @example
      * const floating = harness.addFloatingEditorWindow(['notes.ts', 'readme.md'])
      * floating.focus(0) // notes.ts in column 2 has the keyboard; a layout read answers the floating window's two groups
@@ -8293,6 +8325,35 @@ export async function workspaceHarness(
         focus(index: number): void {
           giveDraftKeyboard(opened[index]!)
           floatingEditorWindow!.active = true
+        },
+        /**
+         * The learner's click into a view of the main window that is no editor (the Learning Outline) while the floating window was the focused one, as VS Code 1.149.0 answers it: the main window is the focused one, so a layout read answers for the main editor again, and the editor names the main editor's active group and tells an extension so (`EditorParts.onDidFocusInWindow`: focus that arrives in a window outside its parts, from another window, announces that window's active group; `MainThreadEditorTabs._onDidGroupActivate` sends the newly named group). The floating window's text editor is no longer the active one: the named group's is, or none while that group shows no text editor. Modelled for a main editor of one group only, whose group is then the main editor's active one whatever was active before.
+         * @example
+         * floating.focus(0)
+         * floating.clickMainWindowView() // column 1 is named again; a layout read answers the main editor's one group
+         */
+        clickMainWindowView(): void {
+          const mainGroups = groups.filter(isMainEditorGroup)
+          assert.equal(
+            mainGroups.length,
+            1,
+            'clickMainWindowView models a main editor of one group',
+          )
+          const previousGroup = activeTabGroup,
+            mainGroup = mainGroups[0]!
+          floatingEditorWindow!.active = false
+          keyboardInView = true
+          viewInSecondarySideBar = false
+          keyboardOnBody = false
+          innerFocusedPanel = undefined
+          activeTabGroup = mainGroup
+          if (previousGroup !== mainGroup)
+            changedGroups({
+              opened: [],
+              closed: [],
+              changed: [previousGroup, mainGroup],
+            })
+          activeTextEditorChanged(focusedSourceEditor())
         },
       }
     },

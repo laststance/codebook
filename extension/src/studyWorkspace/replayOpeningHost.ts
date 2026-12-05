@@ -6,13 +6,15 @@ import type { StudyWorkspace } from '../studyWorkspace'
  * Every member forwards to the live {@link StudyWorkspace} member at call time, so a test that replaces a workspace member is seen by the part. Built by {@link createReplayOpeningHost}.
  */
 export interface ReplayOpeningHost {
-  recordingActive: StudyWorkspace['recordingActive']
+  /** Read only here: {@link StudyWorkspace.markRecordingActive} is its one writer, which also notes the current run. */
+  readonly recordingActive: StudyWorkspace['recordingActive']
   selection: StudyWorkspace['selection']
   readonly playback: StudyWorkspace['playback']
   readonly browserReplayShown: StudyWorkspace['browserReplayShown']
   readonly assertPresentationIdle: StudyWorkspace['assertPresentationIdle']
   readonly assertStudyNotMoving: StudyWorkspace['assertStudyNotMoving']
   readonly leavePlayback: StudyWorkspace['leavePlayback']
+  readonly markRecordingActive: StudyWorkspace['markRecordingActive']
   recordingReloadStudyId: StudyWorkspace['recordingReloadStudyId']
   readonly openRecording: StudyWorkspace['openRecording']
   readonly lifetime: StudyWorkspace['lifetime']
@@ -157,9 +159,6 @@ export function createReplayOpeningHost(
     get recordingActive() {
       return workspace['recordingActive']
     },
-    set recordingActive(value) {
-      workspace['recordingActive'] = value
-    },
     get selection() {
       return workspace['selection']
     },
@@ -175,6 +174,8 @@ export function createReplayOpeningHost(
     assertStudyNotMoving: (...args): void =>
       workspace['assertStudyNotMoving'](...args),
     leavePlayback: (...args): void => workspace['leavePlayback'](...args),
+    markRecordingActive: (...args): void =>
+      workspace['markRecordingActive'](...args),
     get recordingReloadStudyId() {
       return workspace['recordingReloadStudyId']
     },
@@ -242,8 +243,7 @@ export function createReplayOpeningHost(
     get shownRecordingSelectionSaved() {
       return workspace['shownRecordingSelectionSaved']
     },
-    openLearningReplay: (...args): Promise<void> =>
-      workspace['openLearningReplay'](...args),
+    openLearningReplay: (...args) => workspace['openLearningReplay'](...args),
     get diagnostics() {
       return workspace['diagnostics']
     },

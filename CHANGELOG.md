@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.158.0] - 2026-12-06 (development candidate)
+
+Cycle 0162 ([Issue #409](https://github.com/laststance/codebook/issues/409)), a bug-fix cycle. **A replay plays again after you close its Application tab beside a VS Code floating window of two or more groups, and a live run an agent starts while the Study is closed no longer shows the replay you watched last over the run's Application.**
+
+### Fixed
+
+- **When the floating window holds two or more editor groups with your text files and you close only the Recorded application tab of the main window, a click on an item in the Learning outline, or Reload saved recording, shows the recording again in the main window, and your files stay in their groups of the floating window.** An earlier build ended there with `Timed out waiting for owned Codebook group removal`. This holds while the main window has the keyboard; the earlier wait remains when the floating window still has the keyboard as the entry starts, when a floating group holds no file, and beside a chat moved into an editor window of its own.
+- **When the keyboard moves between the windows while Codebook reads the layout, Codebook asks the editor to close nothing:** the main window's emptied group stays and shows the recording again, or, when the keyboard stays in the floating window, Codebook says at once to open a file in the emptied group or close it, then try again, without that wait.
+- **When an agent starts a live run that has an Application view while the Study is closed and still holds the saved browser replay you watched last, the Study's next opening leaves that replay first,** so beside Cursor's Agent chat neither the replay's recorded source nor the run's captured file opens in front of the run's Application. The Study then shows the saved study without following the run until the agent calls `codebook_return_current`. A run the study library has not admitted yet, or refused, a Node script, test or server run, and a selected test replay leave the held replay as before.
+- **A replay you open while the Study is closed still opens when an agent starts a live run while it loads; when that run takes its Application pane before the load ends, the run keeps the pane and the replay does not open:** the Study says so, and Open replay tells you in a notification; open the replay again to watch it beside the run. A replay you cancel by closing the Study while it loads stays cancelled.
+- **View: Close All Editor Groups in VS Code 1.149.0 closes the floating window too, and a click on an item in the Learning outline then plays the replay again.**
+
 ## [0.2.157.0] - 2026-12-05 (development candidate)
 
 Cycle 0161 ([Issue #405](https://github.com/laststance/codebook/issues/405)), a bug-fix cycle. **In VS Code and Devin Desktop the Learning summary gets a tab of its own in the secondary side bar, where all of it shows; a replay plays again after you close every editor group; and the Claude Code setup reads Claude Code's configuration file instead of starting a server.**
