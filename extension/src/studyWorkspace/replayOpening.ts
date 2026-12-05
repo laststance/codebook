@@ -10,6 +10,7 @@ import {
   OPEN_REPLAY_RESULT_WAIT_MS,
   RECORDED_APPLICATION_PANE_TITLE,
   REPLAY_VIEWPORT_RECEIPT_LIMIT,
+  REPLAY_YIELDED_TO_LIVE_RUN_MESSAGE,
   REPOSITORY_BROWSER_PROFILE,
   FOREIGN_PREVIEW_ACTION,
 } from '../constants'
@@ -519,15 +520,23 @@ export class ReplayOpening {
    *
    * A replay that is shown already, or that an agent's load is still reading, takes no load: its Learning summary is revealed once the replay is ready and the work window has the focus ({@link revealSummaryOfStandingReplay}), and the refusal of that wait is told as a failed load's is. The deadline of {@link OPEN_REPLAY_RESULT_WAIT_MS} is decided once, when the command starts, and the wait for the standing load and the check of its result share it, so an agent's load that never ends is waited for once, not twice.
    *
+   * A run's Application lease that took the pane while the load still ran in the closed Study cancels the load: the live run wins the one pane ({@link REPLAY_YIELDED_TO_LIVE_RUN_MESSAGE}, Cycle 0162 ship review pass 3, decision D5), and that is told as a refused open is.
+   *
    * @param studyId - The saved study whose recording the entry names, or a test replay's study id.
-   * @returns Once the recording is presented and its study's selection written to the ledger, its load failed and the notification was shown, another recording took its place, or the bound passed (a ledger write still pending then goes on in the background); for a test replay, once it is shown, the learner declined to close a browser replay, or its failure was told.
+   * @returns
+   * - `'yielded-to-live-run'` once a run's Application lease cancelled the load and the notification was shown
+   * - `undefined` once the recording is presented and its study's selection written to the ledger, its load failed and the notification was shown, another recording took its place, or the bound passed (a ledger write still pending then goes on in the background); for a test replay, once it is shown, the learner declined to close a browser replay, or its failure was told
    * @throws Whatever {@link openRecording} throws before the load is admitted.
-   * @example await workspace.openLearningReplay(studyId)
+   * @example await workspace.openLearningReplay(studyId) // => 'yielded-to-live-run' when an agent's run took the Application pane while the replay loaded
    */
-  async openLearningReplay(studyId: string): Promise<void> {
+  async openLearningReplay(
+    studyId: string,
+  ): Promise<'yielded-to-live-run' | undefined> {
     // A test replay opens in its summary composition through its own entry, not through the browser replay's controller (Cycle 0051, DS-A).
-    if (this.isTestReplayStudy(studyId))
-      return this.host.openNodeHistoryFromHost(studyId)
+    if (this.isTestReplayStudy(studyId)) {
+      await this.host.openNodeHistoryFromHost(studyId)
+      return undefined
+    }
     this.standingSummaryRefusal = undefined
     // One deadline for the whole command, decided here: the wait for a standing load inside the open and the check of its result below both get what is left of it, so a load that outlasts the first wait is not waited for again.
     const resultWaitEndsAtMs = performance.now() + OPEN_REPLAY_RESULT_WAIT_MS
@@ -543,7 +552,7 @@ export class ReplayOpening {
       if (error !== this.standingSummaryRefusal) throw error
       this.standingSummaryRefusal = undefined
       this.tellRefusedOpen(studyId, String(error), false)
-      return
+      return undefined
     }
     const playback = this.host.playback!
     // A load that outlasts the bound is still running and has nothing to report yet.
@@ -558,16 +567,26 @@ export class ReplayOpening {
       this.resultWaitLeftMs(resultWaitEndsAtMs),
     ).catch(() => undefined)
     const state = playback.state()
+    // The accepted open retired every earlier line of this kind, so this one is the lease's that cancelled the load during this command.
+    if (
+      state.studyId !== studyId &&
+      this.host.errors.get('replay-control') ===
+        REPLAY_YIELDED_TO_LIVE_RUN_MESSAGE
+    ) {
+      this.tellRefusedOpen(studyId, REPLAY_YIELDED_TO_LIVE_RUN_MESSAGE, false)
+      return 'yielded-to-live-run'
+    }
     if (
       state.studyId !== studyId ||
       state.readiness !== 'failed' ||
       !state.reason
     )
-      return
+      return undefined
     // A learner's preview tab that blocks the open is answered with a choice and a retry, not a toast (F158).
     const answer = await this.resolveForeignPreviewRefusal(state.reason)
     if (answer === 'retry') return this.host.openLearningReplay(studyId)
     this.tellRefusedOpen(studyId, state.reason, answer === 'told')
+    return undefined
   }
 
   /**

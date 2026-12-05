@@ -65,6 +65,7 @@ import {
   type ReaderErrorKind,
   RECORDED_APPLICATION_PANE_TITLE,
   RECORDING_WINDOW_FOCUS_WAIT_MS,
+  REPLAY_YIELDED_TO_LIVE_RUN_MESSAGE,
   REPOSITORY_SOURCE_SCHEME,
   REPOSITORY_BROWSER_PROFILE,
   REPOSITORY_OPERATION_ACTION,
@@ -1002,7 +1003,7 @@ export class StudyWorkspace {
   private recordingActive = false
   /** The run that was current when the active recording became the reader's ({@link markRecordingActive}), `undefined` when none was; {@link yieldHiddenRecordingToNewerRun} tells by it a run that started later. */
   private recordingRunId?: string
-  /** How many explicit opens of a recording are loading now and not cancelled ({@link loadPlayback}, not the read an entry's reveal restarts): while one loads, a run's Application lease and an entry leave the closed reader's recording alone, and the lease neither hides nor reveals the playback that open owns, so the open the learner or an agent asked for wins over a run that started meanwhile (Cycle 0162 ship review, Codex P1-2, decision D3). */
+  /** How many explicit opens of a recording are loading now and not cancelled ({@link loadPlayback}, not the read an entry's reveal restarts): while one loads, an entry into the closed reader leaves its recording alone whichever run was admitted meanwhile ({@link yieldHiddenRecordingToNewerRun}), and a run's Application lease that cancels it tells the learner so ({@link leaseApplicationViewport}; Cycle 0162 ship review pass 3, decision D5). */
   private explicitRecordingLoads = 0
   /** Set when a run's Application lease left the closed reader's recording ({@link leaseApplicationViewport}): an entry that still waits for that recording's work window then needs it no more ({@link waitForRecordingWindow}); a recording that becomes the reader's again clears it ({@link markRecordingActive}). */
   private recordingLeftForRunLease = false
@@ -8549,12 +8550,19 @@ export class StudyWorkspace {
     runStopFiles?: () => readonly string[]
   }): Promise<BrowserViewport> {
     const { runId, keepsEndedPane } = input
-    // A new run may replace a closed reader, but an open recording keeps its independently selected film, and so does a closed reader's recording that an explicit open is still loading (Codex P1-2, decision D3).
-    if (!this.opened && this.explicitRecordingLoads === 0) {
+    // A new run may replace a closed reader, also while an explicit open still loads its recording there: one Application pane has one writer, and the live run wins it (Cycle 0162 ship review pass 3, decision D5). An open recording keeps its independently selected film.
+    if (!this.opened) {
       const leavesRecording = this.recordingActive
+      const cancelsExplicitOpen =
+        leavesRecording && this.explicitRecordingLoads > 0
       this.leavePlayback()
       // An entry that waits for the recording's work window needs it no more (Cycle 0162 ship review pass 2).
       if (leavesRecording) this.recordingLeftForRunLease = true
+      // The open the lease cancelled is told, never dropped silently: the Study shows the line, and the learning library's Open replay tells it ({@link ReplayOpening.openLearningReplay}); the next accepted open retires it.
+      if (cancelsExplicitOpen) {
+        this.errors.set('replay-control', REPLAY_YIELDED_TO_LIVE_RUN_MESSAGE)
+        this.publish()
+      }
     }
     const panel = await this.prepareApplicationGroup(
         input.signal,
@@ -8649,8 +8657,8 @@ export class StudyWorkspace {
     this.viewport = viewport
     if (this.opened && !this.selection.follow && this.baselines)
       viewport.showHistory(this.applicationHtml(this.message()))
-    // A new live lease cannot replace the independently selected recording renderer; an explicit open still loading presents its recording against this pane itself, so a hide and reveal here would cancel it for a replacement load (Cycle 0162 ship review pass 2).
-    if (this.recordingActive && this.explicitRecordingLoads === 0) {
+    // A new live lease cannot replace the independently selected recording renderer.
+    if (this.recordingActive) {
       this.dropReplayViewport()
       this.playback?.hide()
       this.playback?.reveal()
@@ -10824,7 +10832,9 @@ export class StudyWorkspace {
         vscode.window.showWarningMessage(text, { modal: true }, ...actions),
       notify: async (severity, text, actions) =>
         showPlainNotice(vscode.window, severity, text, ...actions),
-      open: (studyId): Promise<void> => this.openLearningReplay(studyId),
+      open: async (studyId): Promise<void> => {
+        await this.openLearningReplay(studyId)
+      },
       log: (entry) => this.diagnostics?.log(entry),
       changed: (): void => this.publish(),
     }
@@ -11170,7 +11180,9 @@ export class StudyWorkspace {
   }
 
   /** Forwards to {@link ReplayOpening.openLearningReplay}, where this member's body moved (Cycle 0094 task 13). */
-  openLearningReplay(studyId: string): Promise<void> {
+  openLearningReplay(
+    studyId: string,
+  ): ReturnType<ReplayOpening['openLearningReplay']> {
     return this.replayOpening.openLearningReplay(studyId)
   }
 
@@ -11369,7 +11381,7 @@ export class StudyWorkspace {
     signal: AbortSignal,
     restartsHiddenLoad?: boolean,
   ): Promise<PlaybackData> {
-    // Only an explicit open wins over a run that starts while it loads; a restarted read belongs to the entry that revealed it.
+    // Only an explicit open is counted; a restarted read belongs to the entry that revealed it.
     if (restartsHiddenLoad)
       return await this.replayOpening.loadPlayback(studyId, signal, true)
     this.explicitRecordingLoads += 1
@@ -11379,7 +11391,7 @@ export class StudyWorkspace {
       counted = false
       this.explicitRecordingLoads -= 1
     }
-    // A cancelled open (Close of the Study, a newer control) stops winning at once, not when its pending read settles (Cycle 0162 ship review pass 2).
+    // A cancelled open (Close of the Study, a newer control, a run's lease) stops counting at once, not when its pending read settles (Cycle 0162 ship review pass 2).
     signal.addEventListener('abort', stopCounting, { once: true })
     try {
       if (signal.aborted) stopCounting()

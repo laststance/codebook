@@ -243,8 +243,7 @@ export function createReplayOpeningHost(
     get shownRecordingSelectionSaved() {
       return workspace['shownRecordingSelectionSaved']
     },
-    openLearningReplay: (...args): Promise<void> =>
-      workspace['openLearningReplay'](...args),
+    openLearningReplay: (...args) => workspace['openLearningReplay'](...args),
     get diagnostics() {
       return workspace['diagnostics']
     },

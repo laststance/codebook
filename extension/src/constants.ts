@@ -718,6 +718,9 @@ export type ReaderErrorKind = (typeof READER_ERROR_KINDS)[number]['kind']
 /** What the reader says when the learner follows the current run after its Application pane was closed: the pane's closure released the run's viewport and ended the run, so nothing can be shown for it until a new run opens the pane again. */
 export const APPLICATION_PANE_CLOSED_MESSAGE =
   'The Application pane of the current run was closed, which ended that run. Ask your agent for a new run to see the application again.'
+/** What the Study says, and the learning library's Open replay tells, when a run's Application lease took the pane while an explicit open of a recording still loaded in the closed Study: one pane has one writer and the live run wins it, so the learner opens the replay again beside the run (Cycle 0162 ship review pass 3, decision D5). */
+export const REPLAY_YIELDED_TO_LIVE_RUN_MESSAGE =
+  'A live run took the Application pane while this replay was loading, so the pane shows the run. Open the replay again to watch it beside the run.'
 /** What {@link StudyWorkspace} refuses an entry with when the learner opened a file or a group, or moved the focus, while its new Application pane registered, or a file or a group while the lock of the window's only group came off for it: the arrangement stays as the learner left it. */
 export const APPLICATION_REGISTRATION_REFUSAL_MESSAGE =
   'Native panes or learner focus changed while the new application registered; the arrangement was preserved.'
