@@ -2859,6 +2859,11 @@ export async function workspaceHarness(
     emptied: (typeof groups)[number],
     preserveFocus = true,
   ): void {
+    // A group of VS Code's floating window is no group of the main editor's grid: that window drops it while it holds another (takes of 2026-12-05, VS Code 1.149.0).
+    if (floatingEditorWindow?.groups.includes(emptied)) {
+      removeEmptiedFloatingGroup(floatingEditorWindow, emptied)
+      return
+    }
     const main = groups
       .filter(isMainEditorGroup)
       .toSorted((left, right) => left.viewColumn - right.viewColumn)
@@ -2926,6 +2931,33 @@ export async function workspaceHarness(
       !separateEditorPart?.focused
     )
       keyboardOnBody = false
+  }
+  /**
+   * Removes an emptied group of VS Code's floating window while that window holds another group, as VS Code 1.149.0 does (the Close All Editor Groups takes of 2026-12-05 record a floating group removed once its last tab closed, the window keeping its other group); called by {@link removeEmptiedGroup}. The window keeps its own last group, the main editor's grid and layout stay as they are, and the floating window's own layout loses that group's leaf.
+   * @param floating - The floating window holding the group.
+   * @param emptied - The floating group whose last tab closed.
+   * @example removeEmptiedFloatingGroup(floatingEditorWindow, readmeGroup) // the floating window keeps notes.ts's group; later groups move one column left
+   */
+  function removeEmptiedFloatingGroup(
+    floating: NonNullable<typeof floatingEditorWindow>,
+    emptied: (typeof groups)[number],
+  ): void {
+    // The floating window keeps its last group, as every editor part does.
+    if (floating.groups.length < 2 || !groups.includes(emptied)) return
+    const leafIndex = floating.groups.indexOf(emptied)
+    floating.groups = floating.groups.filter((group) => group !== emptied)
+    floating.layout = layoutWithoutLeaf(floating.layout, leafIndex)
+    groups.splice(groups.indexOf(emptied), 1)
+    for (const remaining of groups)
+      if (remaining.viewColumn > emptied.viewColumn) remaining.viewColumn--
+    if (sourceColumn > emptied.viewColumn) sourceColumn--
+    for (const retained of panels)
+      retained.viewColumn = groups.find((candidate) =>
+        candidate.tabs.includes(retained.nativeTab),
+      )?.viewColumn
+    // The window names one of its own groups when its active group goes.
+    if (activeTabGroup === emptied) activeTabGroup = floating.groups[0]!
+    changedGroups({ opened: [], closed: [emptied], changed: [...groups] })
   }
   /**
    * Disposes the panel of every webview tab a close took out of the editor, as both editors do before the extension's close continuation runs; called by the fake `tabGroups.close` after {@link closeTabs}, for its tab overload and its group overload alike.

@@ -159,6 +159,7 @@ for (const take of TWO_FLOATING_GROUP_TAKES) {
     )
   })
 
+  // Value: protects=the fake editor's order against the take itself once the fake can build its start state: replayed from the close-main-tab mark, the window reaches the take's groups and tabs with the same counts (Cycle 0162 N9); fails_when=the fake's close of the Recorded application tab, or the Learning Outline click after it, changes groups or tabs in another order than VS Code 1.149.0 recorded; no_claim=while todo, nothing: the start state cannot be built (named in the todo text), and the order is pinned only by the take-reading test above and the window tests of studyWorkspaceReplayReopenFloatingWindow.test.ts
   test(
     `the close of the Recorded application tab beside two floating groups replays in VS Code 1.149.0’s recorded order, the Chat view ${take.chat}`,
     {
