@@ -18502,11 +18502,16 @@ export class StudyWorkspace {
    * Retires only a verified empty created group; Context retirement, Return and final App cleanup share the issued-removal identity boundary.
    * A group that is the main editor's only group cannot be removed, so it is released in place instead of closed ({@link retireOnlyMainGroupInPlace}, Cycle 0133 D12).
    * @param identity - The allocation identity retained by this reader, never a borrowed parking group.
-   * @returns Whether the allocation is gone (closed, or released in place); a newly adopted nonempty group stays intact, and so does an empty one whose layout check stayed inconclusive ({@link isOnlyMainEditorGroup}).
+   * @returns
+   * - `true` when the allocation is gone (closed, or released in place)
+   * - `false` when a newly adopted nonempty group stays intact
+   * - `'inconclusive'` when the group is empty but its layout check stayed inconclusive ({@link isOnlyMainEditorGroup}), so it stays as it is
    * @throws When the host refuses an empty-group close or never publishes its accepted removal.
    * @example await this.retireEmptyOwnedGroup(owned.identity)
    */
-  private async retireEmptyOwnedGroup(identity: symbol): Promise<boolean> {
+  private async retireEmptyOwnedGroup(
+    identity: symbol,
+  ): Promise<boolean | 'inconclusive'> {
     const group = vscode.window.tabGroups.all.find(
       (candidate) => this.editorGroupIdentities.get(candidate) === identity,
     )
@@ -18530,7 +18535,7 @@ export class StudyWorkspace {
       if (!current) return true
       if (current.tabs.length) return false
       // The editor changed during both layout reads: neither a close (which the editor may never perform) nor a release in place is proved, so the empty group stays as it is, as a group that holds a tab does.
-      if (isOnlyMainGroup === 'inconclusive') return false
+      if (isOnlyMainGroup === 'inconclusive') return 'inconclusive'
       if (isOnlyMainGroup) this.retireOnlyMainGroupInPlace(current)
       else
         await this.closeKnownNativeGroup(current, identity, {
@@ -18751,7 +18756,13 @@ export class StudyWorkspace {
       )
       assertCurrent()
       // A newer native choice revokes this unissued close; an already accepted close still drains before rejection.
-      if (!(await this.retireEmptyOwnedGroup(allocationIdentity)))
+      const retired = await this.retireEmptyOwnedGroup(allocationIdentity)
+      // An empty group whose layout check stayed inconclusive was kept, not adopted: the Return says so and can be chosen again (Cycle 0162 ship review pass 3).
+      if (retired === 'inconclusive')
+        throw new Error(
+          'The editor layout changed while article Return read it twice, so the emptied Application group was kept. Choose Return again.',
+        )
+      if (!retired)
         throw new Error(
           'The Application allocation was adopted during article Return.',
         )
