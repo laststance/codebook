@@ -2951,7 +2951,8 @@ export async function workspaceHarness(
    */
   function closeTabs(tabs: Tab[], preserveFocus = true): boolean {
     let accepted = true,
-      closedActiveLeftover = false
+      closedActiveLeftover = false,
+      closedFocusedTab = false
     const focusedBeforeClose = activeTabGroup.activeTab
     const emptiedByDeadPane: typeof groups = [],
       groupCountBefore = groups.length
@@ -2966,6 +2967,12 @@ export async function workspaceHarness(
       const active = group.activeTab,
         heldDeadPane = requested.some((tab) => deadPaneTabs.has(tab))
       group.tabs = group.tabs.filter((tab) => !tabs.includes(tab))
+      // The focused tab is closed only where the editor took it out of its group; a request that names it while its close is refused leaves it open.
+      if (
+        focusedBeforeClose !== undefined &&
+        requested.includes(focusedBeforeClose)
+      )
+        closedFocusedTab = true
       // The model of `closeEmptiedGroupAtInsertion` remembers every group a tab close left empty.
       if (!group.tabs.length) groupsEmptiedByClose.add(group)
       // The group shows another editor, or none, once the tab it showed is closed.
@@ -3016,8 +3023,7 @@ export async function workspaceHarness(
     if (
       closedActiveLeftover &&
       textEditorReportAtLayoutRead &&
-      focusedBeforeClose !== undefined &&
-      tabs.includes(focusedBeforeClose)
+      closedFocusedTab
     ) {
       // The tab model already names the next tab while the active text editor is unset; the editor reports it during the next layout read, or by itself later.
       partialFocusEditor = undefined

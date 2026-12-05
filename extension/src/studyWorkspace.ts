@@ -3059,6 +3059,27 @@ export class StudyWorkspace {
   }
 
   /**
+   * Says whether the editor's late report of a text tab still describes what its group shows; asked by the guard of {@link retainPresentationPlacement} before it takes the active text editor's change to the tab the tab model already named in front as no change of the learner's.
+   * The report is late, and so is stale once the learner selects another tab of that group before it arrives: the report then names a tab no longer in front.
+   * @param front - The document and column of the text tab in front when the guard noted that the editor reported no text editor for it.
+   * @returns `true` when the active text editor sits in that column and the group there still shows a text tab of that document in front; `false` otherwise, as after the learner's selection of another tab of the group.
+   * @example this.isFrontTextTabReportedInColumn({ uri: 'file:///repo/package.json', column: 1 }) // => false after the learner selected notes.md in column 1
+   */
+  private isFrontTextTabReportedInColumn(front: {
+    uri: string
+    column: vscode.ViewColumn
+  }): boolean {
+    // The group is looked up by its column: the editor may have replaced its object since the guard noted it.
+    const group = vscode.window.tabGroups.all.find(
+      (candidate) => candidate.viewColumn === front.column,
+    )
+    return (
+      vscode.window.activeTextEditor?.viewColumn === front.column &&
+      this.textTabUri(group?.activeTab) === front.uri
+    )
+  }
+
+  /**
    * Measures which side bars are open before {@link maximizeForRead} maximizes a pane, and hides the primary one for that measurement.
    * The editor's maximize command hides both side bars and no command of the editor brings them back when the maximization ends; the extension API does not say which bars are open. The editor area between the bars tells it: the area grows when a bar is hidden. The primary side bar is hidden here, which the maximize command would do next anyway, and the area is read before and after; {@link rememberAuxiliaryBarAtRead} reads it once more when the maximization has hidden the secondary bar too.
    * @returns The main editor's layout as it was read before anything was hidden, kept as {@link layoutBeforeReading} ({@link isMainEditorLayout}; `undefined` when the read failed or another editor part may have answered). By then {@link sideBarsBeforeRead} holds the measurement; or it is `undefined` because the editor area gave no width (a grid whose top level is rows, as in the live and the replay arrangement), and no bar is hidden for a measurement that cannot be made; or, when the read after hiding the primary side bar gave no width, a record without that width that shows the primary side bar again when the reading ends, because the measurement hid it and cannot tell whether it was open.
@@ -4716,8 +4737,7 @@ export class StudyWorkspace {
       source === focusedSource() ||
       (unreportedFront !== undefined &&
         focusedSource() === unreportedFront.uri &&
-        vscode.window.activeTextEditor?.viewColumn ===
-          unreportedFront.column) ||
+        this.isFrontTextTabReportedInColumn(unreportedFront)) ||
       (coveredBackgroundSource &&
         registeringApp === this.app &&
         focusedSource() === undefined)
