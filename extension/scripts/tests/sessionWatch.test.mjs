@@ -8,6 +8,7 @@ import {
   projectOf,
   sessionRoots,
   treeLoad,
+  usableStatus,
   verdict,
 } from '../../../tools/session-watch/session-watch.mjs'
 
@@ -154,4 +155,37 @@ test('a session in the checkout that owns the watcher worktree counts as Codeboo
   // Assert
   assert.equal(parentCheckout, 'codebook')
   assert.equal(otherRepository, '/elsewhere/other')
+})
+
+// Value: protects=every hook call after an upgrade of the watcher; fails_when=a fresh status.json written by the earlier watcher (verdict.key, no signature) is reused, so the hook writes undefined to its seen file and throws until the next sample; no_claim=the file read itself
+test('a fresh status written by the earlier watcher is sampled again, not reused by the hook', () => {
+  // Arrange
+  const now = Date.parse('2026-12-05T08:41:00.000Z')
+  const earlierFormat = {
+    at: '2026-12-05T08:40:00.000Z',
+    verdict: { mode: 'shared', vms: 1, buildCap: 1, key: 'shared|vms=1|cap=1' },
+  }
+  const currentFormat = {
+    at: '2026-12-05T08:40:00.000Z',
+    verdict: {
+      mode: 'shared',
+      vms: 1,
+      buildCap: 1,
+      signature: 'shared|vms=1|cap=1',
+    },
+  }
+  const staleCurrentFormat = {
+    ...currentFormat,
+    at: '2026-12-05T08:20:00.000Z',
+  }
+
+  // Act
+  const reusesEarlier = usableStatus(earlierFormat, now)
+  const reusesCurrent = usableStatus(currentFormat, now)
+  const reusesStale = usableStatus(staleCurrentFormat, now)
+
+  // Assert
+  assert.equal(reusesEarlier, false)
+  assert.equal(reusesCurrent, true)
+  assert.equal(reusesStale, false)
 })

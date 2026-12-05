@@ -351,7 +351,20 @@ const writeSample = () => {
 }
 
 /**
- * Reads the last status, or samples anew when it is missing or older than the stale bound.
+ * Says whether a stored status can stand for the current one; asked by {@link currentStatus} before it reuses `status.json`.
+ * A status written before the verdict's `signature` field existed (an older watcher's `key`) is no current status: the hook writes the signature to its seen file.
+ * @param {unknown} status - The parsed `status.json`.
+ * @param {number} nowMs - The current time.
+ * @returns {boolean} `true` when the status is younger than the stale bound and its verdict has a string signature.
+ * @example usableStatus({ at: '2026-12-05T08:40:00.000Z', verdict: { key: 'shared|vms=1|cap=1' } }, Date.parse('2026-12-05T08:41:00.000Z')) // => false
+ */
+export const usableStatus = (status, nowMs) =>
+  typeof status?.at === 'string' &&
+  nowMs - Date.parse(status.at) < STALE_MS &&
+  typeof status.verdict?.signature === 'string'
+
+/**
+ * Reads the last status, or samples anew when it is missing, older than the stale bound, or written in an older format.
  * @returns {ReturnType<typeof sample>} A current status.
  * @example currentStatus().at // => '2026-12-05T08:40:00.000Z'
  */
@@ -360,7 +373,7 @@ const currentStatus = () => {
     const status = JSON.parse(
       readFileSync(join(STATE_DIR, 'status.json'), 'utf8'),
     )
-    if (Date.now() - Date.parse(status.at) < STALE_MS) return status
+    if (usableStatus(status, Date.now())) return status
   } catch {}
   return writeSample()
 }
