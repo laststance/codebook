@@ -63,6 +63,8 @@ export interface ClaudeMcpReceipt extends ClaudeMcpEntrySpec {
 /** What one look at Claude Code's MCP entries found: the entry named codebook, the configuration file it was read from, and the `managed-mcp.json` that takes the user scope out of use. */
 interface ClaudeMcpInspection {
   entry: ClaudeMcpEntrySpec | 'missing' | 'other'
+  /** The entry as the user scope of the configuration file holds it, whatever another scope declares: `entry` is `'other'` while the local scope of the home folder, the home `.mcp.json` or a managed file declares `codebook` (Claude Code uses that server first), and this field still shows what stands in the user scope of `config`. A record of Codebook's own entry settles against this one ({@link removeClaudeMcpEntry}, {@link settleSuccessfulAdd}): a server of another scope neither holds nor hides the entry the record names. */
+  userEntry: ClaudeMcpEntrySpec | 'missing' | 'other'
   config: ClaudeConfigIdentity
   /** The path of a readable `managed-mcp.json` that stands while no managed file and no other scope declares `codebook`: Claude Code then loads no user-scope server at all (the entry above stays as the file holds it). `undefined` when no such file stands. */
   exclusiveManagedFile: string | undefined
@@ -786,7 +788,7 @@ function userEntryOf(
  * @param homeRoot - The home folder, which is also the working folder of the claude commands.
  * @param retryCommand - The command a refusal tells the learner to run again: the setup, or the removal.
  * @param managedFolder - The folder of an organization's managed files ({@link claudeManagedFolder}); `undefined` for the removal, which needs no managed file: a managed file the learner cannot read must not block a removal that changes no Claude Code file.
- * @returns The entry as {@link readClaudeMcpEntry} returns it, the identity of the configuration file it was read from, and the `managed-mcp.json` that takes the user scope out of use (none when no such file stands, or when another scope or a managed file declares `codebook`, which makes the entry `'other'` already).
+ * @returns The entry as {@link readClaudeMcpEntry} returns it, the user-scope entry of the same file whatever another scope declares (`userEntry`), the identity of the configuration file it was read from, and the `managed-mcp.json` that takes the user scope out of use (none when no such file stands, or when another scope or a managed file declares `codebook`, which makes the entry `'other'` already).
  * @throws The refusal of {@link unreadableConfigError}, naming the file and the case (no read right, no regular file, too large, no JSON, not shaped like Claude Code's), when a file that decides the answer cannot be read.
  * @example await inspectClaudeMcp('/home/me', 'Codebook: Set Up AI Chat', '/etc/claude-code') // => { entry: { command: '/usr/bin/node', args: [...] }, config: { path: '/home/me/.claude.json', target: '/home/me/.claude.json', fileId: '16777230:9786241' } }
  */
@@ -819,11 +821,13 @@ async function inspectClaudeMcp(
     isInOtherScope || managedFolder === undefined
       ? { kind: 'no-effect' }
       : await readManagedFolder(managedFolder, retryCommand)
+  const userEntry = userEntryOf(servers.userServers)
   return {
     entry:
       isInOtherScope || managed.kind === 'declares-codebook'
         ? 'other'
-        : userEntryOf(servers.userServers),
+        : userEntry,
+    userEntry,
     config: config.identity,
     exclusiveManagedFile:
       managed.kind === 'exclusive-without-codebook' ? managed.path : undefined,
@@ -1030,13 +1034,13 @@ interface AddPlace {
 }
 
 /**
- * Settles an `add` that exited non-zero: the record is dropped, and an entry equal to `spec` that stands now is reported present, never claimed.
- * Called by {@link addRecordedEntry}. A failed or killed command may have written the entry before it failed, and a learner who ran the documented manual `claude mcp add` meanwhile makes the command fail with "already exists" next to an equal entry: the two cannot be told apart, so neither is Codebook's to remove later. An entry never counts as present while an organization's `managed-mcp.json` that names no `codebook` stands: it would never load, and the command fails under that file.
+ * Settles an `add` that exited non-zero: the entry is looked at first, then the record is dropped, and an entry equal to `spec` that stands now is reported present, never claimed.
+ * Called by {@link addRecordedEntry}. A failed or killed command may have written the entry before it failed, and a learner who ran the documented manual `claude mcp add` meanwhile makes the command fail with "already exists" next to an equal entry: the two cannot be told apart, so neither is Codebook's to remove later. An entry never counts as present while an organization's `managed-mcp.json` that names no `codebook` stands: it would never load, and the command fails under that file. The record goes only once the look at the file gave an answer: a file that cannot be read says nothing about whether the entry stands, so the pending record stays (it proves no ownership, {@link isRecordedEntry}) and a second setup or a removal settles it.
  * @param spec - The entry that was to be added.
  * @param storageRoot - Codebook's private storage.
  * @param place - Where the command ran.
  * @returns `'present'` when an entry equal to `spec` stands in the file in effect.
- * @throws {@link claudeManagedExclusiveSentence} when a `managed-mcp.json` that names no `codebook` stands; a fixed sentence when no entry equal to `spec` stands; the refusal of {@link unreadableConfigError} when the look at the entry fails (the record is gone then too).
+ * @throws {@link claudeManagedExclusiveSentence} when a `managed-mcp.json` that names no `codebook` stands; a fixed sentence when no entry equal to `spec` stands; the refusal of {@link unreadableConfigError} when the look at the entry fails (the pending record stays then).
  * @example await settleFailedAdd(spec, '/private', place) // => 'present'
  */
 async function settleFailedAdd(
@@ -1044,12 +1048,14 @@ async function settleFailedAdd(
   storageRoot: string,
   place: AddPlace,
 ): Promise<'present'> {
-  await dropReceipt(storageRoot)
+  // The look comes first: when it fails, nothing is known about the entry, so the pending record is left as it is.
   const standing = await inspectClaudeMcp(
     place.homeRoot,
     SET_UP_COMMAND_TITLE,
     place.managedFolder,
   )
+  // The look answered: whatever stands, a non-zero exit never proves that Codebook added it.
+  await dropReceipt(storageRoot)
   if (standing.exclusiveManagedFile !== undefined)
     throw new Error(
       claudeManagedExclusiveSentence(standing.exclusiveManagedFile),
@@ -1059,13 +1065,23 @@ async function settleFailedAdd(
 }
 
 /**
- * Settles an `add` that exited 0 by reading the configuration file back: the record is confirmed only when the entry stands, equal to `spec`, in the file the record names.
- * Called by {@link addRecordedEntry}. The file must have the same path and the same resolved path as before the command, but may be another version of it: Claude Code writes through a link by renaming a new file over the link's target (Claude Code 2.1.336), so the path stays and only the inode changes. The pending record of {@link addRecordedEntry} becomes the confirmed one here and nowhere else. An entry that stands while an organization's `managed-mcp.json` that names no `codebook` stands is Codebook's and stays recorded, but it is not reported added: it would never load.
+ * Words the refusal of a setup whose `claude mcp add` worked but whose entry Claude Code does not use, because a server of the same name from another scope (the local scope of the home folder, the home `.mcp.json`, a managed file) takes its place.
+ * Called by {@link settleSuccessfulAdd}. The entry stands in the user scope of the recorded file and the record of it stays, so the sentence says that Codebook keeps both and that the learner removes the other server.
+ * @param configPath - The configuration file the entry was added to, as Codebook spells it.
+ * @returns The sentence, which names that file and the way out.
+ * @example shadowedAddSentence('/home/me/.claude.json') // => 'Codebook added its Claude Code MCP server named codebook to /home/me/.claude.json, but another server named codebook (in the local scope of your home folder, in a .mcp.json there, or in a file your organization manages) takes its place, …'
+ */
+const shadowedAddSentence = (configPath: string): string =>
+  `Codebook added its Claude Code MCP server named ${CLAUDE_MCP_SERVER_NAME} to ${configPath}, but another server named ${CLAUDE_MCP_SERVER_NAME} (in the local scope of your home folder, in a .mcp.json there, or in a file your organization manages) takes its place, so Claude Code does not use Codebook's server and Codebook does not report the setup done. Codebook keeps the entry it added and its record: remove that other server yourself with claude mcp remove ${CLAUDE_MCP_SERVER_NAME} (in its own scope), then run ${SET_UP_COMMAND_TITLE} again.`
+
+/**
+ * Settles an `add` that exited 0 by reading the configuration file back: the record is confirmed only when the entry stands, equal to `spec`, in the user scope of the file the record names.
+ * Called by {@link addRecordedEntry}. The file must have the same path and the same resolved path as before the command, but may be another version of it: Claude Code writes through a link by renaming a new file over the link's target (Claude Code 2.1.336), so the path stays and only the inode changes. The pending record of {@link addRecordedEntry} becomes the confirmed one here and nowhere else. The entry is confirmed in the user scope of that file by itself ({@link ClaudeMcpInspection.userEntry}), because that is where the command writes: a server of the same name from another scope that appeared meanwhile does not show that the add failed. An entry that stands while an organization's `managed-mcp.json` that names no `codebook` stands, or while another scope declares a `codebook` server, is Codebook's and stays recorded, but it is not reported added: it would never load, or another server would be used in its place.
  * @param spec - The entry that was added.
  * @param storageRoot - Codebook's private storage.
  * @param place - Where the command ran and the file the record names.
- * @returns `'added'` when the entry stands in the recorded file.
- * @throws The refusal of {@link unreadableConfigError}, worded as a change, when the entry is not there or stands in another file (the record is dropped: it would name an entry Codebook did not add to that file); {@link claudeManagedExclusiveSentence} when a `managed-mcp.json` that names no `codebook` stands (the record is confirmed first); the refusal of the read when the file gives no answer (the record stays pending: the command exited 0, so the entry stands, and a second setup settles it).
+ * @returns `'added'` when the entry stands in the recorded file and Claude Code uses it.
+ * @throws The refusal of {@link unreadableConfigError}, worded as a change, when the entry is not there or stands in another file (the record is dropped: it would name an entry Codebook did not add to that file); {@link claudeManagedExclusiveSentence} when a `managed-mcp.json` that names no `codebook` stands (the record is confirmed first); {@link shadowedAddSentence} when a server of another scope takes the entry's place (the record is confirmed first); the refusal of the read when the file gives no answer (the record stays pending: the command exited 0, so the entry stands, and a second setup settles it).
  * @example await settleSuccessfulAdd(spec, '/private', place) // => 'added'
  */
 async function settleSuccessfulAdd(
@@ -1082,7 +1098,7 @@ async function settleSuccessfulAdd(
   const isSameFile =
     standing.config.path === config.path &&
     standing.config.target === config.target
-  if (!isSameFile || !isSameEntry(standing.entry, spec)) {
+  if (!isSameFile || !isSameEntry(standing.userEntry, spec)) {
     await dropReceipt(storageRoot)
     throw unreadableConfigError(
       config.path,
@@ -1091,24 +1107,27 @@ async function settleSuccessfulAdd(
       'run-again',
     )
   }
-  // The command exited 0 and the entry reads back: only now the record shows that Codebook added it.
+  // The command exited 0 and the entry reads back in the user scope of the recorded file: only now the record shows that Codebook added it.
   await writeReceipt(storageRoot, spec, config, 'confirmed')
   if (standing.exclusiveManagedFile !== undefined)
     throw new Error(
       claudeManagedExclusiveSentence(standing.exclusiveManagedFile),
     )
+  // The entry stands, but another scope's server of the same name is the one Claude Code uses: no setup done, and the record of what the file holds stays.
+  if (!isSameEntry(standing.entry, spec))
+    throw new Error(shadowedAddSentence(config.path))
   return 'added'
 }
 
 /**
  * Adds Codebook's entry and keeps the record only as far as the result proves it: the file is looked at again before the command and again after it, the record is written before the command as `pending`, and a command that exited non-zero never claims the entry.
- * Before the command the file in effect must still be the file the read looked at, with no entry in it and no exclusive `managed-mcp.json` over it ({@link confirmStillMissing}), once before the pending record is written (a refusal leaves no new record) and once after it (the write takes time: a `.config.json` that appears meanwhile would receive the add while the record names `.claude.json`, and a `managed-mcp.json` that appears meanwhile would keep the entry from loading; the record is dropped then). After exit 0 the file is read back and the record is confirmed ({@link settleSuccessfulAdd}); after another exit ({@link settleFailedAdd}) the record is dropped. This is the only command Codebook runs on Claude Code's entries: `claude mcp add` refuses a name that exists, so it never overwrites an entry.
+ * Before the command the file in effect must still be the file the read looked at, with no entry in it and no exclusive `managed-mcp.json` over it ({@link confirmStillMissing}), once before the pending record is written (a refusal leaves no new record) and once after it (the write takes time: a `.config.json` that appears meanwhile would receive the add while the record names `.claude.json`, and a `managed-mcp.json` that appears meanwhile would keep the entry from loading; the record is dropped then). After exit 0 the file is read back and the record is confirmed ({@link settleSuccessfulAdd}); after another exit ({@link settleFailedAdd}) the record is dropped once the file was read (a file that cannot be read leaves the pending record). This is the only command Codebook runs on Claude Code's entries: `claude mcp add` refuses a name that exists, so it never overwrites an entry.
  * @param program - The Claude Code program.
  * @param spec - The entry to add.
  * @param storageRoot - Codebook's private storage.
  * @param place - Where the command runs and what the read before it recorded.
  * @returns `'added'` when the command exited 0 and the entry stands in the recorded file, `'present'` when it exited non-zero and an entry equal to `spec` stands nevertheless (no record claims it).
- * @throws The refusal of {@link unreadableConfigError} when the configuration file or the entry in it changed since the read, or does not hold the entry after exit 0 (nothing is recorded); {@link claudeManagedExclusiveSentence} when a `managed-mcp.json` that names no `codebook` stands before or after the command; a fixed sentence when no entry equal to `spec` stands after a failed command; the refusal of {@link unreadableConfigError} when the look at the file fails.
+ * @throws The refusal of {@link unreadableConfigError} when the configuration file or the entry in it changed since the read, or does not hold the entry after exit 0 (nothing is recorded); {@link claudeManagedExclusiveSentence} when a `managed-mcp.json` that names no `codebook` stands before or after the command; {@link shadowedAddSentence} when the add worked and a server of another scope takes the entry's place (the record stays confirmed); a fixed sentence when no entry equal to `spec` stands after a failed command; the refusal of {@link unreadableConfigError} when the look at the file fails (after a failed command the pending record stays then).
  * @example await addRecordedEntry('claude', spec, '/private', { homeRoot: '/home/me', managedFolder: '/etc/claude-code', config }) // => 'added'
  */
 async function addRecordedEntry(
@@ -1244,7 +1263,7 @@ const unrecordedRemovalSentence = (
 
 /**
  * Settles Codebook's record of its MCP entry after an explicit removal command, and never changes Claude Code's files: it runs no `claude` command at all, because `claude mcp remove` deletes by name whichever entry holds it when it runs, and a check just before it cannot close that gap (another window or a dotfiles sync can change the entry or the file in between).
- * Runs without a lock of its own: the caller holds the lock of the whole removal ({@link removeClaudeCodeSetup}). The file in effect is read as data (the managed files of an organization are not read: the removal changes no file they govern). When the file the record names holds the entry the record names, Codebook keeps entry and record and the learner removes the entry by hand; once the file no longer holds it, the removal clears the record. The launcher is never touched here: an entry in another configuration file, or one an earlier release added, may still run it.
+ * Runs without a lock of its own: the caller holds the lock of the whole removal ({@link removeClaudeCodeSetup}). The file in effect is read as data (the managed files of an organization are not read: the removal changes no file they govern). When the user scope of the file the record names holds the entry the record names, Codebook keeps entry and record and the learner removes the entry by hand; once that user scope no longer holds it, the removal clears the record. With a record, a server named codebook of another scope (the local scope of the home folder, the home `.mcp.json`) is not looked at: it neither holds the recorded entry nor hides that it is gone, and the removal touches nothing of it. The launcher is never touched here: an entry in another configuration file, or one an earlier release added, may still run it.
  * @param storageRoot - Codebook's private storage, which holds the record.
  * @param homeRoot - The folder the claude commands run in.
  * @returns `manual-removal-needed` while the entry the record names stands (entry and record stay), `removed` when the entry is gone from the file the record names (a record of an earlier release whose entry is gone from the file it could mean too) and the record was cleared, `not-installed` when neither an entry nor a record existed (a record that proved nothing is cleared too).
@@ -1256,11 +1275,15 @@ export async function removeClaudeMcpEntry(
   homeRoot = homedir(),
 ): Promise<ClaudeMcpEntryRemoval> {
   const receipt = await readReceipt(storageRoot)
-  const { entry: existing, config } = await inspectClaudeMcp(
+  const inspection = await inspectClaudeMcp(
     homeRoot,
     REMOVE_COMMAND_TITLE,
     undefined,
   )
+  const { config } = inspection
+  // A record settles against the user scope of the file it names: a server of another scope with the same name takes the entry's place for Claude Code, but it neither holds the recorded entry nor hides that it is gone, so the learner's removal of the recorded entry alone must clear the record. With no record there is nothing to settle, and a server of another scope stays one Codebook did not add.
+  const existing =
+    receipt === undefined ? inspection.entry : inspection.userEntry
   if (existing === 'missing') {
     if (receipt === undefined) return 'not-installed'
     // No entry in the file in effect says nothing about another file: a confirmed record of one keeps its record, because the entry there may still stand. A record of an earlier release or a pending one proves nothing, so it goes.
