@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import * as childProcess from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -16,8 +23,10 @@ import {
 import type * as ClaudeMcpEntryModule from '../claudeMcpEntry'
 import * as atomicPrivateBytes from '../utils/atomicPrivateBytes'
 import * as readLinkedFile from '../utils/readLinkedFileWithinLimit'
+import * as readRegularFile from '../utils/readRegularFileWithinLimit'
 
 import {
+  mergeIntoFakeClaudeConfig,
   pointClaudeConfigAt,
   readFakeClaudeServers,
   readFakeClaudeVerbs,
@@ -536,5 +545,221 @@ test(
       `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${paths.state} changed while Codebook read it. Run Codebook: Set Up AI Chat again.`,
     )
     assert.deepEqual(await paths.verbs(), [])
+  },
+)
+
+/**
+ * Loads a second copy of the entry module whose first read of the record fails with a system error, the way a disk that answers `EIO` once does; every later read is the real one.
+ * @param recordPath - The record's path, the only path whose read fails.
+ * @param code - The system error code of the failure.
+ * @returns The module.
+ * @example const entry = await loadEntryWhoseFirstRecordReadFails(first.receiptPath, 'EIO')
+ */
+async function loadEntryWhoseFirstRecordReadFails(
+  recordPath: string,
+  code: string,
+): Promise<typeof ClaudeMcpEntryModule> {
+  let hasFailed = false
+  return loadModule<typeof ClaudeMcpEntryModule>(
+    resolve(__dirname, '../claudeMcpEntry.js'),
+    {
+      './utils/readRegularFileWithinLimit': {
+        ...readRegularFile,
+        readRegularFileWithinLimit: async (path: string, limit: number) => {
+          if (path === recordPath && !hasFailed) {
+            hasFailed = true
+            throw Object.assign(new Error(`${code}: input/output error`), {
+              code,
+            })
+          }
+          return readRegularFile.readRegularFileWithinLimit(path, limit)
+        },
+      },
+    },
+  )
+}
+
+/**
+ * The sentence the learner reads when Codebook cannot read its record of the entry, written out so a change of its wording fails the tests.
+ * @param recordPath - The record's path.
+ * @param code - The system error code of the failed read.
+ * @param command - The title of the command that ended with it.
+ * @returns The whole sentence.
+ * @example unreadableRecordSentence('/private/claude-mcp/entry.json', 'EIO', 'Codebook: Set Up AI Chat') // => 'Codebook could not read its record of its Claude Code MCP server named codebook (/private/claude-mcp/entry.json: EIO), so it changes nothing and keeps the record. Run Codebook: Set Up AI Chat again; if it fails again, make that file readable by your account.'
+ */
+const unreadableRecordSentence = (
+  recordPath: string,
+  code: string,
+  command: string,
+): string =>
+  `Codebook could not read its record of its Claude Code MCP server named codebook (${recordPath}: ${code}), so it changes nothing and keeps the record. Run ${command} again; if it fails again, make that file readable by your account.`
+
+// Value: protects=a learner who set up in one Claude Code configuration file and runs the setup in a second, empty one while the disk fails to read the record once: the setup stops, leaves the first file's record as it was and says to run it again, and the retry then meets that record and refuses as before; fails_when=a record that exists but cannot be read counts as no record, so the setup adds the entry in the second file and its pending record overwrites the confirmed record of the first, which leaves that entry with no owner for good; no_claim=a real disk error (the read is handed an EIO by loadModule) or the wording of every other code; seam=the bounded read of the record, handed to loadModule, fails once for the record's own path
+test(
+  'Claude Code setup stops and keeps the record of the first configuration file when that record cannot be read once',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const first = await fixture(context)
+    await setUp(first, SPEC)
+    const second = await fixture(context)
+    const entry = await loadEntryWhoseFirstRecordReadFails(
+      first.receiptPath,
+      'EIO',
+    )
+    const setUpInSecond = () =>
+      entry.ensureClaudeMcpEntry(
+        second.program,
+        SPEC,
+        first.storageRoot,
+        first.homeRoot,
+        first.managedFolder,
+      )
+    // Act
+    const failedRead = await messageOf(setUpInSecond())
+    const recordAfterFailedRead = JSON.parse(
+      await readFile(first.receiptPath, 'utf8'),
+    )
+    const retry = await messageOf(setUpInSecond())
+    // Assert
+    assert.equal(
+      failedRead,
+      unreadableRecordSentence(
+        first.receiptPath,
+        'EIO',
+        'Codebook: Set Up AI Chat',
+      ),
+    )
+    assert.deepEqual(recordAfterFailedRead, recordOf(first, SPEC))
+    assert.match(
+      retry,
+      /^Codebook added its Claude Code MCP server named codebook to .* and still holds its record of it/,
+    )
+    assert.deepEqual(await second.verbs(), [])
+    assert.deepEqual(await second.servers(), {})
+    assert.deepEqual(
+      JSON.parse(await readFile(first.receiptPath, 'utf8')),
+      recordOf(first, SPEC),
+    )
+  },
+)
+
+// Value: protects=a learner whose record of the entry cannot be read once when they run Remove Managed Claude Code Setup: the removal stops with the sentence that says so, keeps the entry and the record, and the retry then settles against the entry as usual; fails_when=the unreadable record reads as no record, so the removal tells the learner that Codebook did not add a server it did add, or reports nothing installed; no_claim=a real disk error (the read is handed an EIO by loadModule); seam=the bounded read of the record, handed to loadModule, fails once for the record's own path
+test(
+  'Claude Code removal stops and keeps the entry and its record when the record cannot be read once',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUp(paths, SPEC)
+    const entry = await loadEntryWhoseFirstRecordReadFails(
+      paths.receiptPath,
+      'EIO',
+    )
+    const takeAwayWith = () =>
+      entry
+        .removeClaudeMcpEntry(paths.storageRoot, paths.homeRoot)
+        .then((removal) => removal.entry)
+    // Act
+    const failedRead = await messageOf(takeAwayWith())
+    const retry = await takeAwayWith()
+    // Assert
+    assert.equal(
+      failedRead,
+      unreadableRecordSentence(
+        paths.receiptPath,
+        'EIO',
+        'Codebook: Remove Managed Claude Code Setup',
+      ),
+    )
+    assert.equal(retry, 'manual-removal-needed')
+    assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
+    assert.deepEqual(
+      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
+      recordOf(paths, SPEC),
+    )
+    assert.deepEqual(await paths.verbs(), ['add'])
+  },
+)
+
+// Value: protects=a record this account may not read (its mode was changed to 000): the setup in a second configuration file stops with the sentence that names the file and the error, and leaves the first file's record where it is; fails_when=a record that exists but is unreadable counts as no record, so the setup adds the entry in the second file and replaces that record; no_claim=a disk error or a record that loses its read right while it is read; seam=chmod 000 on the record, so a test run by root, which reads anything, and Windows, which has no such mode, skip it
+test(
+  'Claude Code setup stops and keeps the record of the first configuration file when this account may not read it',
+  {
+    skip:
+      process.platform === 'win32' || process.getuid?.() === 0
+        ? 'Windows has no read mode, and root reads every file'
+        : false,
+  },
+  async (context) => {
+    // Arrange
+    const first = await fixture(context)
+    await setUp(first, SPEC)
+    const second = await fixture(context)
+    await chmod(first.receiptPath, 0o000)
+    // Act
+    const message = await messageOf(
+      ensureClaudeMcpEntry(
+        second.program,
+        SPEC,
+        first.storageRoot,
+        first.homeRoot,
+        first.managedFolder,
+      ),
+    )
+    await chmod(first.receiptPath, 0o600)
+    // Assert
+    assert.equal(
+      message,
+      unreadableRecordSentence(
+        first.receiptPath,
+        'EACCES',
+        'Codebook: Set Up AI Chat',
+      ),
+    )
+    assert.deepEqual(
+      JSON.parse(await readFile(first.receiptPath, 'utf8')),
+      recordOf(first, SPEC),
+    )
+    assert.deepEqual(await second.verbs(), [])
+    assert.deepEqual(await second.servers(), {})
+  },
+)
+
+// Value: protects=a setup whose `claude mcp add` failed while another configuration file took over (a .config.json that holds an equal entry appeared after the command): the entry in the file the add aimed at was never confirmed, so the setup says that the file changed and to run it again, drops its record, and the run it asks for finds that entry current; fails_when=an equal entry in another file is reported as the result of this add, so the setup says it is done for a file whose entry was never looked at; no_claim=a real Claude Code program or the real timing (the .config.json is written by a stand-in for the other program, right after the command fails); seam=the child process that runs claude mcp, handed to loadModule
+test(
+  'Claude Code setup does not report a failed add as present when an equal entry stands in another configuration file',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await mergeIntoFakeClaudeConfig(paths.state, { __failAdd: true })
+    const entry = await loadEntryAroundCommands({
+      after: async (verb) => {
+        if (verb === 'add')
+          await writeFakeClaudeConfig(paths.olderState, {
+            mcpServers: { codebook: stdioServer(SPEC.command, SPEC.args) },
+          })
+      },
+    })
+    // Act
+    const failedSetup = await messageOf(
+      entry.ensureClaudeMcpEntry(
+        paths.program,
+        SPEC,
+        paths.storageRoot,
+        paths.homeRoot,
+        paths.managedFolder,
+      ),
+    )
+    const retry = await setUp(paths, SPEC)
+    // Assert
+    assert.equal(
+      failedSetup,
+      `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${paths.state} was replaced, or linked to another file, while Codebook worked on it. Run Codebook: Set Up AI Chat again.`,
+    )
+    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
+    assert.equal(retry, 'current')
+    assert.deepEqual(await paths.verbs(), ['add'])
   },
 )

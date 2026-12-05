@@ -362,3 +362,87 @@ test(
     )
   },
 )
+
+/** What the learner changed in the entry Codebook added, each a way to make the entry in the file differ from the record. */
+const LEARNERS_EDITS = [
+  {
+    name: 'an argument of their own',
+    server: stdioServer(SPEC.command, [...SPEC.args, '--mine']),
+  },
+  {
+    name: 'an environment variable of their own',
+    server: stdioServer(SPEC.command, SPEC.args, { MY_SETTING: 'mine' }),
+  },
+] as const
+
+// Value: protects=a learner who edited the entry Codebook added to the first Claude Code configuration file and then switched to a second, empty one: the removal in the first file clears the record of an entry that is no longer there, leaves the learner's server as they edited it, and the setup in the second file adds its entry afterwards; fails_when=the removal keeps the record because a server named codebook stands, so the setup in the second file stays refused until the learner deletes their own server (or the record) by hand, or the removal edits that server; no_claim=a real Claude Code program (a second stand-in program keeps the second file); the sentence the learner reads after the removal (the claudeCodeSetup tests)
+for (const { name, server } of LEARNERS_EDITS)
+  test(
+    `Claude Code removal clears the record of an entry the learner edited with ${name}, keeps their server, and a setup in another configuration file then adds its entry`,
+    POSIX_ONLY,
+    async (context) => {
+      // Arrange
+      const first = await fixture(context)
+      await setUp(first)
+      await writeFakeClaudeConfig(first.state, {
+        mcpServers: { codebook: server },
+      })
+      const second = await fixture(context)
+      const setUpInSecond = () =>
+        ensureClaudeMcpEntry(
+          second.program,
+          SPEC,
+          first.storageRoot,
+          first.homeRoot,
+          first.managedFolder,
+        )
+      // Act
+      // The second file is in effect, and the record still names the first one.
+      const refusedWhileRecordStands = await outcomeOf(setUpInSecond())
+      // The learner switches back to the first file, as that refusal says, and runs the removal there.
+      pointClaudeConfigAt(context, first.configDirectory)
+      const removal = await outcomeOf(takeAway(first))
+      pointClaudeConfigAt(context, second.configDirectory)
+      const setupAfterRemoval = await outcomeOf(setUpInSecond())
+      // Assert
+      assert.match(
+        refusedWhileRecordStands,
+        /^Codebook added its Claude Code MCP server named codebook to .* and still holds its record of it/,
+      )
+      assert.equal(removal, 'record-cleared-entry-kept')
+      assert.deepEqual((await first.servers()).codebook, server)
+      assert.equal(setupAfterRemoval, 'added')
+      assert.deepEqual(
+        JSON.parse(await readFile(first.receiptPath, 'utf8')),
+        recordOf(second),
+      )
+      assert.deepEqual(await first.verbs(), ['add'])
+      assert.deepEqual(await second.verbs(), ['add'])
+    },
+  )
+
+// Value: protects=a learner who removed Codebook's entry by hand while the local scope of the home folder in the same configuration file is malformed (projects.<home>.mcpServers is null): the removal looks only at the user scope of the file the record names, so it clears the record and reports the entry removed, while the setup keeps refusing that file because it still reads the local scope to decide whether Claude Code uses its entry; fails_when=a local scope the removal does not need makes it refuse as "not shaped like Claude Code's configuration", so the record can never be cleared and no other configuration file can be set up while it stands, or the setup stops reading the local scope; no_claim=a real Claude Code program (the stand-in keeps the entries in .claude.json); a malformed top-level mcpServers, which still refuses
+test(
+  'Claude Code removal clears the record once the learner removed the entry although the local scope of the home folder is malformed, and the setup still refuses that file',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUp(paths)
+    await writeFakeClaudeConfig(paths.state, {
+      mcpServers: {},
+      projects: { [paths.homeRoot]: { mcpServers: null } },
+    })
+    // Act
+    const removal = await outcomeOf(takeAway(paths))
+    const setupAfterRemoval = await outcomeOf(setUp(paths))
+    // Assert
+    assert.equal(removal, 'removed')
+    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
+    assert.equal(
+      setupAfterRemoval,
+      `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${paths.state} is not shaped like Claude Code's configuration. Do not move it: Claude Code keeps your other servers, your sign-in and its per-project state in that file, and a moved file signs you out. Fix it where it stands, or restore it from a backup to the same path, then run Codebook: Set Up AI Chat again.`,
+    )
+    assert.deepEqual(await paths.verbs(), ['add'])
+  },
+)
