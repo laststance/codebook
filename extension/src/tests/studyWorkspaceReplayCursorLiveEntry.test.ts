@@ -5,6 +5,13 @@ import { test } from 'node:test'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { readerSeams, recordedReaderHarness } from './studyWorkspaceHarness'
+import {
+  advanceClock,
+  advanceClockUntilSettled,
+  enableFakeClock,
+  resetFakeClock,
+} from './utils/fakeClock'
+import { saveTwoStopNodeHistory } from './utils/twoStopNodeHistory'
 
 type Harness = Awaited<ReturnType<typeof recordedReaderHarness>>
 
@@ -980,3 +987,188 @@ test('in Cursor, an entry into the closed Study that waits for the work window o
     await harness.close()
   }
 })
+
+// Value: protects=the replay the closed Study holds while an agent's live run still waits for the study library's admission, and after the full library refuses that run (Cycle 0162 ship review pass 3, Codex: a refused run can displace the learner's selected replay): the replay stays the Study's, because a run the library has not admitted takes no Application pane; fails_when=the entry into the closed Study yields the replay to a run whose admission has not answered, so a run the library then refuses has left the learner without the replay; no_claim=the real library read (a held admission read stands in for a slow library); the agent's MCP start (the service's start is called directly)
+test('in Cursor, a live run the full study library refuses leaves the closed Study’s replay the Study’s, also when the Study opens while the library is still asked', async () => {
+  // Arrange: the learner watched a saved replay and closed the Study; the library is full at that study, and its admission answer for an agent's new run waits until the test lets it.
+  const { harness, chat } = await cursorBesideAgentChat()
+  try {
+    chat.focusTab()
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    await harness.reader.close()
+    await harness.controller.settle()
+    harness.setSavedStudyCapacity(1)
+    const recordings = harness.service.recordings!
+    const admitsStudy = recordings.admitsStudy.bind(recordings)
+    let releaseAdmission = (): void => {}
+    const admissionHeld = new Promise<void>((resolve) => {
+      releaseAdmission = resolve
+    })
+    recordings.admitsStudy = async (studyId) => {
+      await admissionHeld
+      return admitsStudy(studyId)
+    }
+    const receipt = harness.service.start({
+      instanceId: harness.service.instanceId,
+      profile: 'repository-browser',
+      configuration: harness.configuration,
+      key: 'live',
+    })
+    const record = harness.service.record(receipt)
+
+    // Act: the learner opens the Study while the library is still asked; then the library refuses the run.
+    await harness.reader.open()
+    await harness.controller.settle()
+    const exclusionWhileOpened = record.historyExcluded
+    releaseAdmission()
+    await record.preparation
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      {
+        exclusionWhileOpened,
+        refusedForFullLibrary:
+          record.error?.message.startsWith('Study library is full.') ?? false,
+        recordingActive: harness.reader['recordingActive'],
+        recordingStudy: harness.controller.state().studyId,
+      },
+      {
+        exclusionWhileOpened: 'awaiting-admission',
+        refusedForFullLibrary: true,
+        recordingActive: true,
+        recordingStudy: harness.studyId,
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a replay the learner chose after an agent's live run started, when the closed Study opens again while that run still runs and no load of the replay is under way (Cycle 0162 ship review pass 3, Codex: the run comparison had no test of its own): the replay stays the Study's, because it became the Study's after that run started; fails_when=the entry into the closed Study yields every replay to an unstopped run that leases an Application pane, whenever the replay became the Study's; no_claim=the real desktop focus (changeWindowFocus stands in; the first Open replay is refused for it, which leaves the Study closed with the run still running); the real ten seconds (a faked clock passes them); the agent's MCP start (the service's start is called directly)
+test(
+  'in Cursor, a replay the learner chose after an agent’s run started stays the Study’s when the closed Study opens again while that run still runs',
+  { timeout: 60_000 },
+  async (context) => {
+    // Arrange: an agent's run is current while the Study is closed; the learner's Open replay is then refused because another window kept the desktop focus, so the Study stays closed with that replay chosen.
+    const { harness, chat } = await cursorBesideAgentChat()
+    try {
+      chat.focusTab()
+      const receipt = harness.service.start({
+        instanceId: harness.service.instanceId,
+        profile: 'repository-browser',
+        configuration: harness.configuration,
+        key: 'live',
+      })
+      const record = harness.service.record(receipt)
+      await record.preparation
+      harness.changeWindowFocus(false)
+      await harness.reader.openRecording(harness.studyId)
+      enableFakeClock(context)
+      await advanceClockUntilSettled(
+        context,
+        harness.controller.settle(),
+        40_000,
+      )
+      resetFakeClock(context)
+      harness.changeWindowFocus(true)
+      const preconditions = {
+        readerOpened: harness.reader.inspect().opened,
+        runStopped: Boolean(record.stopped || record.stopping),
+        explicitLoads: harness.reader['explicitRecordingLoads'],
+        replayChosenAfterRun: harness.reader['recordingRunId'] === record.id,
+        recordingActive: harness.reader['recordingActive'],
+      }
+
+      // Act
+      await harness.reader.open()
+      await harness.controller.settle()
+
+      // Assert
+      assert.deepEqual(
+        {
+          preconditions,
+          recordingActive: harness.reader['recordingActive'],
+          recordingStudy: harness.controller.state().studyId,
+        },
+        {
+          preconditions: {
+            readerOpened: false,
+            runStopped: false,
+            explicitLoads: 0,
+            replayChosenAfterRun: true,
+            recordingActive: true,
+          },
+          recordingActive: true,
+          recordingStudy: harness.studyId,
+        },
+      )
+    } finally {
+      resetFakeClock(context)
+      harness.changeWindowFocus(true)
+      await harness.close()
+    }
+  },
+)
+
+// Value: protects=a test replay's entry while another window keeps the desktop focus, after an agent's run lease once left the replay the closed Study held (Cycle 0162 ship review pass 3, Codex: a past live lease skips later focus waits): the entry still waits its ten seconds for the work window and is then refused with the window to click; fails_when=the mark of that earlier lease outlives the entry it served, so the later entry's wait passes at once and the entry ends before the bound; no_claim=the real ten seconds (a faked clock passes them); the desktop focus itself (changeWindowFocus stands in for the editor's window state); the agent's MCP start (the service's start and the presentation's viewport factory are called directly)
+test(
+  'a test replay opened while another window keeps the desktop focus still waits ten seconds for the work window after an agent’s run lease left the Study’s earlier replay',
+  { timeout: 60_000 },
+  async (context) => {
+    // Arrange: the learner watched a saved replay and closed the Study; an agent's run then took its Application pane, which left that replay; a saved test replay exists, and another window keeps the desktop focus.
+    const harness = await recordedReaderHarness()
+    try {
+      await harness.reader.openRecording(harness.studyId)
+      await harness.controller.settle()
+      await harness.reader.close()
+      await harness.controller.settle()
+      await leaseAgentsRun(harness)
+      const recordingLeftByLease = !harness.reader['recordingActive']
+      const history = await saveTwoStopNodeHistory(
+        harness.service.nodeHistoryStore!,
+      )
+      // The reader lists the saved test replay at its next refresh, as its timer would.
+      await readerSeams(harness).refresh()
+      harness.changeWindowFocus(false)
+      enableFakeClock(context)
+
+      // Act: the status item's Open replay of the test replay runs; the clock passes to just short of the ten-second bound, then past it.
+      let hasEntryEnded = false
+      const opening = harness.reader
+        .openLearningReplay(history.studyId)
+        .then(
+          () => 'completed',
+          (error: unknown) => String(error),
+        )
+        .finally(() => {
+          hasEntryEnded = true
+        })
+      await advanceClock(context, 9_950)
+      const endedBeforeBound = hasEntryEnded
+      await advanceClockUntilSettled(context, opening, 40_000)
+      resetFakeClock(context)
+
+      // Assert
+      assert.deepEqual(
+        {
+          recordingLeftByLease,
+          endedBeforeBound,
+          notices: harness.errorMessages,
+        },
+        {
+          recordingLeftByLease: true,
+          endedBeforeBound: false,
+          notices: [
+            'Codebook could not open the test replay "src/theme.test.ts": Focus the Codebook work window before reading the learning summary: another window kept the desktop focus for 10 s. Click in this editor window, then choose Open replay again. The saved history is unchanged; open it again from Saved studies.',
+          ],
+        },
+      )
+    } finally {
+      resetFakeClock(context)
+      harness.changeWindowFocus(true)
+      await harness.close()
+    }
+  },
+)
