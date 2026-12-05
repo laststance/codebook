@@ -6,7 +6,8 @@ import type { StudyWorkspace } from '../studyWorkspace'
  * Every member forwards to the live {@link StudyWorkspace} member at call time, so a test that replaces a workspace member is seen by the part. Built by {@link createReplayOpeningHost}.
  */
 export interface ReplayOpeningHost {
-  recordingActive: StudyWorkspace['recordingActive']
+  /** Read only here: {@link StudyWorkspace.markRecordingActive} is its one writer, which also notes the current run. */
+  readonly recordingActive: StudyWorkspace['recordingActive']
   selection: StudyWorkspace['selection']
   readonly playback: StudyWorkspace['playback']
   readonly browserReplayShown: StudyWorkspace['browserReplayShown']
@@ -157,9 +158,6 @@ export function createReplayOpeningHost(
   return {
     get recordingActive() {
       return workspace['recordingActive']
-    },
-    set recordingActive(value) {
-      workspace['recordingActive'] = value
     },
     get selection() {
       return workspace['selection']

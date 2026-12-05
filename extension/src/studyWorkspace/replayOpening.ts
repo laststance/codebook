@@ -1788,8 +1788,11 @@ export class ReplayOpening {
     if (
       this.host.recordingRevealedByEntry !==
       this.host.playback!.state().presentationRevision
-    )
+    ) {
+      // A run admitted during the reads above is older than this open: noted again, so the closed reader's open keeps the recording asked for now (Cycle 0162 review round).
+      this.host.markRecordingActive()
       await this.host.open(signal, origin, preserveRecordingKeyboard, forAgent)
+    }
     signal.throwIfAborted()
     await this.host.ensureReplayViewport(signal)
     signal.throwIfAborted()

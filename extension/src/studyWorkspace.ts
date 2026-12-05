@@ -11456,8 +11456,9 @@ export class StudyWorkspace {
   }
 
   /**
-   * Leaves the recording a closed reader still holds once a run that started after that recording became the reader's is current and not stopped; called by {@link open} for an entry into a closed reader, before it presents anything.
+   * Leaves the recording a closed reader still holds once a run that started after that recording became the reader's is current, not stopped, and leases an Application pane; called by {@link open} for an entry into a closed reader, before it presents anything.
    * The service admits a run while the reader is closed, because a closed reader shows nothing, and that run's Application lease leaves such a recording ({@link leaseApplicationViewport}); an entry that comes before the lease, as an agent's open of the closed reader during a slow preparation, presented the recording again into the run's Application group, and beside Cursor's Agent chat part its recorded source opened in front of that pane, then the run's own captured file too (Cycle 0162 N6, native takes of Cursor 3.33.23).
+   * Only the runs whose lease would leave the recording yield it: a repository browser run and a Chrome extension run lease the Application pane; a Node script, test or server run leases none, and the recording stays as before.
    * A recording the learner opened beside the current run (an Open replay at the run's pause) stays: it became the reader's after that run started.
    * @example this.yieldHiddenRecordingToNewerRun() // the reader opens on the run an agent started while it was closed, not on the replay it showed before
    */
@@ -11469,6 +11470,12 @@ export class StudyWorkspace {
       !current ||
       current.stopped ||
       current.id === this.recordingRunId
+    )
+      return
+    // A run that leases no Application pane would leave nothing on its lease, so it leaves nothing here either.
+    if (
+      current.profile !== REPOSITORY_BROWSER_PROFILE &&
+      current.profile !== CHROME_EXTENSION_PROFILE
     )
       return
     this.leavePlayback()
