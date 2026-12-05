@@ -369,3 +369,33 @@ test('the fake editor that replaces its group objects reports a webview opened b
     await harness.close()
   }
 })
+
+// Value: protects=the fake editor's late report of the active text editor starting only when the close really took the tab in front of the active group; fails_when=a close request that names the focused tab, whose own close the editor refuses, but closes the front tab of another group blanks the active text editor of the file that stays open, so a test of a refused close meets an editor state no host produces; why_new=Cycle 0161 final-range review (CodeRabbit CLI, m20); seam=the harness's tabGroups.close, refuseCloseOfTabsShowing and reportTextEditorLateAfterClose; no_claim=the host's own answer to a request that closes tabs of two groups
+test('the fake editor keeps reporting the focused file after a close request whose refused tab is the focused one while another group closes its front tab', async () => {
+  // Arrange: two groups; the file in the active group refuses to close, and the file in front of the other group does not.
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
+    const closing = harness.focusMutableDraft('closing.txt', 2)
+    const focused = harness.focusMutableDraft('focused.txt', 1)
+    harness.reportTextEditorLateAfterClose()
+    harness.refuseCloseOfTabsShowing('focused.txt')
+
+    // Act
+    const closed = await harness.editor.window.tabGroups.close(
+      [focused.tab, closing.tab],
+      true,
+    )
+
+    // Assert
+    assert.equal(closed, false)
+    assert.equal(
+      harness.editor.window.activeTextEditor?.document.uri.path
+        .split('/')
+        .at(-1),
+      'focused.txt',
+    )
+  } finally {
+    await harness.close()
+  }
+})

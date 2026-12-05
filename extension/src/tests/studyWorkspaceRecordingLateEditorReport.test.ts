@@ -61,6 +61,8 @@ test('opening Recording over the focused capture of the same source presents the
       false,
     )
     assert.equal(reportedLearnerFile, true)
+    // The report reached the reader while a layout read was in flight, the order of the take, not by the model's own timer.
+    assert.deepEqual(harness.lateTextEditorReportDeliveries(), ['layout read'])
     assert.deepEqual(
       logged.filter(
         (entry) => entry.surface === 'presentation:placement-refused',
@@ -76,6 +78,54 @@ test('opening Recording over the focused capture of the same source presents the
     assert.equal(harness.reader.presentationState().layoutConfirmed, true)
   } finally {
     for (const subscription of subscriptions) subscription.dispose()
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's own selection of another tab of the group while the editor's late report of the tab a Codebook close put in front is still on its way; fails_when=a placement guard takes the late report of the tab the close put in front for no change although the learner has since selected another tab of that group, and places the recording over the learner's choice; no_claim=the fake editor stands in for the order of the reports (the tab model names the learner's tab, then the stale report of the other tab, then the report of the learner's tab), not their timing; why_new=Cycle 0161 final-range review (CodeRabbit CLI, M6) of the fix above; seam=reportTextEditorLateAfterClose with learnerSelects
+test('opening Recording leaves the tab the learner selected in the group when the editor reports the tab the closed capture left in front only after that selection', async () => {
+  // Arrange: the captured source has the keyboard in front of two learner's files in the same group; closing it puts package.json in front, and the learner selects notes.md before the editor reports package.json as the active text editor.
+  const harness = await articleRecordingLayoutHarness(true, true)
+  try {
+    await harness.reader.openRepositoryEvidence(
+      harness.binding,
+      false,
+      undefined,
+      harness.origin,
+    )
+    const capturedColumn = harness.sourceColumn()
+    assert.ok(capturedColumn)
+    harness.focusMutableDraft('notes.md', capturedColumn)
+    harness.focusMutableDraft('package.json', capturedColumn)
+    harness.moveSource(capturedColumn)
+    harness.reportTextEditorLateAfterClose({ learnerSelects: 'notes.md' })
+    const logged: { surface: string; cause: string }[] = []
+    harness.reader.diagnostics = {
+      log: (entry) => logged.push(entry),
+      show: () => undefined,
+    }
+
+    // Act
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+
+    // Assert: the stale report was delivered during a layout read, and the placement refused over the learner's tab.
+    const state = harness.reader.inspect()
+    assert.deepEqual(harness.lateTextEditorReportDeliveries(), ['layout read'])
+    assert.deepEqual(
+      logged
+        .filter((entry) => entry.surface === 'presentation:placement-refused')
+        .map((entry) => /^Failed checks: (.*)$/m.exec(entry.cause)?.[1]),
+      ['source'],
+    )
+    assert.equal(state.view?.recording?.readiness, 'failed')
+    assert.equal(
+      harness.groups.find((group) =>
+        group.tabs.some((tab) => tab.label === 'notes.md'),
+      )?.activeTab?.label,
+      'notes.md',
+    )
+  } finally {
     await harness.close()
   }
 })

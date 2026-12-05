@@ -314,25 +314,29 @@ test('in Cursor, clicking a Learning Outline item after only the recorded source
   }
 })
 
-// Value: protects=VS Code with a second editor part that holds no chat editor tab (a floating window of other tabs): after View: Close All Editor Groups a Learning Outline click places the Application alone and the recorded source in a group of its own, exactly as before Cycle 0161's N3 fix, which runs only in Cursor; fails_when=the recording's new Application group prepares a destination for the source in VS Code too (stopFileDestinationApplies is true there) and changes the layout or the keyboard; no_claim=Cursor (the redirect of shows into the last active group is not modeled for VS Code, which has none) and the floating window's own tabs
-test('in VS Code beside a window of non-chat tabs, clicking a Learning Outline item after Close All Editor Groups places the recorded source below the Application and leaves the keyboard in that window', async () => {
-  // Arrange: a saved replay is read beside a second editor part that is no chat editor window; then the learner closes every main editor group and that part has the keyboard.
+// Value: protects=VS Code beside a floating window of the learner's own text tab (no chat editor tab): after the learner closed the recorded source and the Application, a Learning Outline click places the Application alone and the recorded source in the group of the learner's main.ts, exactly as before Cycle 0161's N3 fix, which runs only in Cursor, and the floating window's notes.ts stays open in its own group; fails_when=the recording's new Application group prepares a destination for the source in VS Code too (stopFileDestinationApplies is true there), or the arrangement closes or moves the floating window's file; no_claim=Cursor (the redirect of shows into the last active group is not modeled for VS Code, which has none), any pane in the floating window, where the keyboard stands after the click, and Close All Editor Groups beside such a window (the main editor's empty only group needs a focus report there, see isSoleMainGroupBesideChat)
+test('in VS Code beside a floating window of a text tab, clicking a Learning Outline item places the recorded source beside the learner’s file, not over the Application, and leaves the floating window’s file open', async () => {
+  // Arrange: a saved replay is read with the learner's main.ts in the main editor and notes.ts in a floating window; the learner closes the recorded source and the Application, and works in notes.ts.
   const harness = await recordedReaderHarness(true, true)
   try {
     await harness.reader.close()
     harness.useNativeLayout({ orientation: 0, groups: [{}] })
-    const otherPart = harness.addSeparateEditorPart()
-    harness.leaveEmptyGroup(1)
+    harness.focusMutableDraft('main.ts', 1)
     await harness.reader.openRecording(harness.studyId)
     await harness.controller.settle()
+    const floating = harness.addFloatingEditorWindow(['notes.ts'])
+    const floatingTab = harness.groups
+      .flatMap((group) => group.tabs)
+      .find((tab) => tab.label === 'notes.ts')
+    assert.ok(floatingTab)
+    // The floating window's own tab stays out of the tabs the learner closes.
     await harness.editor.window.tabGroups.close(
       harness.groups
-        .filter((group) => !group.tabs.includes(otherPart.tab))
-        .flatMap((group) => group.tabs),
+        .flatMap((group) => group.tabs)
+        .filter((tab) => tab !== floatingTab && tab.label !== 'main.ts'),
       true,
     )
-    await closeEmptiedMainGroups(harness)
-    otherPart.focusTab()
+    floating.focus(0)
 
     // Act: the click runs codebook.selectLearningItem, which calls select.
     await harness.reader.select('repository/interface/theme')
@@ -342,24 +346,19 @@ test('in VS Code beside a window of non-chat tabs, clicking a Learning Outline i
     assert.deepEqual(
       {
         groups: editorGroupTabs(harness),
-        keyboard: keyboardPlace(harness, otherPart),
+        floatingTabStillOpen: harness.groups.some((group) =>
+          group.tabs.includes(floatingTab),
+        ),
         readiness: harness.controller.state().readiness,
         presentedMs: harness.controller.state().presentedMs,
       },
       {
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['Captured-source.mts'] },
-          { column: 3, tabs: ['New Agent'] },
+          { column: 2, tabs: ['main.ts', 'Captured-source.mts'] },
+          { column: 3, tabs: ['notes.ts'] },
         ],
-        keyboard: {
-          activeGroupColumn: 1,
-          activeTab: 'codebook · Recorded application',
-          separatePartHasKeyboard: true,
-          activeTextEditor: undefined,
-          paneWithKeyboard: undefined,
-          lastActiveMainColumn: 1,
-        },
+        floatingTabStillOpen: true,
         readiness: 'ready',
         presentedMs: 100,
       },

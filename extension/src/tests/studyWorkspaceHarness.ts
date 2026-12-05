@@ -102,6 +102,8 @@ function isFakeStackFrame(
 }
 type NativeVariablesHiding =
   'never-opened' | 'missed-the-stop' | 'shows-another-session'
+/** How a late text editor report of `reportTextEditorLateAfterClose` reached the reader: `layout read` while a layout read was in flight, `timer` after the model's own delay. */
+type LateTextEditorReportDelivery = 'layout read' | 'timer'
 
 /** The errors that listeners of `onDidChangeVisibleTextEditors` threw in tests whose harness closed since the last hook run; reported once by the `afterEach` hook below, so the failure stands beside the test's own assertion error and never replaces it (F405). */
 const unreportedListenerErrors: unknown[] = []
@@ -661,7 +663,12 @@ export async function workspaceHarness(
   let lateEditorAfterLeftoverClose = false
   // In the model of `reportTextEditorLateAfterClose`, a close of the focused tab reports the next tab's text editor during the next layout read; the report waiting for it.
   let textEditorReportAtLayoutRead = false
-  let pendingLateTextEditorReport: (() => void) | undefined
+  let pendingLateTextEditorReport:
+    ((delivery: LateTextEditorReportDelivery) => void) | undefined
+  // How each late report of the model reached the reader: while a layout read was in flight, or by the timer that stands in for the host's own delay.
+  const lateTextEditorReportDeliveries: LateTextEditorReportDelivery[] = []
+  // The learner's selection of another tab of the front group that comes before the late report is delivered (`learnerSelects` of `reportTextEditorLateAfterClose`); the report then names the tab that closed's neighbour, no longer the front one.
+  let learnerSelectionBeforeLateTextEditorReport: (() => void) | undefined
   // The captured document the active text editor still reports for a moment after its leftover tab closed.
   let staleEditorAfterLeftoverClose: SourceEditor | undefined
   const deadPaneTabs = new Set<Tab>()
@@ -2800,6 +2807,18 @@ export async function workspaceHarness(
     )
   }
   /**
+   * Says whether a group belongs to the main editor part, whose grid keeps its last group even when empty; the chat part's group and the groups of VS Code's floating window are parts of their own.
+   * @param candidate - The group.
+   * @returns `true` for a group of the main editor part.
+   * @example groups.filter(isMainEditorGroup)
+   */
+  function isMainEditorGroup(candidate: (typeof groups)[number]): boolean {
+    return (
+      candidate !== separateEditorPart?.group &&
+      !floatingEditorWindow?.groups.includes(candidate)
+    )
+  }
+  /**
    * Removes an emptied native group for {@link closeTabs} and pane disposal, modelling the host's editor-part focus restoration.
    * @param emptied - The current group whose last tab closed.
    * @param preserveFocus - Whether the close suppresses native restoration after the grid contracts.
@@ -2810,7 +2829,7 @@ export async function workspaceHarness(
     preserveFocus = true,
   ): void {
     const main = groups
-      .filter((candidate) => candidate !== separateEditorPart?.group)
+      .filter(isMainEditorGroup)
       .toSorted((left, right) => left.viewColumn - right.viewColumn)
     // The editor keeps its last group even when it is empty.
     if (main.length < 2 || !groups.includes(emptied)) return
@@ -2973,9 +2992,7 @@ export async function workspaceHarness(
       .map((group) => group.viewColumn)
       .toSorted((left, right) => right - left)
     for (const emptiedColumn of emptiedColumns) {
-      const mainGroups = groups.filter(
-        (candidate) => candidate !== separateEditorPart?.group,
-      )
+      const mainGroups = groups.filter(isMainEditorGroup)
       if (!nativeLayout || mainGroups.length === 1) break
       const emptied = mainGroups.find(
         (candidate) =>
@@ -3003,15 +3020,31 @@ export async function workspaceHarness(
       tabs.includes(focusedBeforeClose)
     ) {
       // The tab model already names the next tab while the active text editor is unset; the editor reports it during the next layout read, or by itself later.
+      partialFocusEditor = undefined
+      const lateEditor = focusedSourceEditor()
       partialFocusEditor = { value: undefined }
-      const report = (): void => {
+      const report = (delivery: LateTextEditorReportDelivery): void => {
         if (pendingLateTextEditorReport !== report) return
         pendingLateTextEditorReport = undefined
-        partialFocusEditor = undefined
-        activeTextEditorChanged(focusedSourceEditor())
+        lateTextEditorReportDeliveries.push(delivery)
+        const learnerSelection = learnerSelectionBeforeLateTextEditorReport
+        learnerSelectionBeforeLateTextEditorReport = undefined
+        if (!learnerSelection) {
+          partialFocusEditor = undefined
+          activeTextEditorChanged(focusedSourceEditor())
+          return
+        }
+        // The tab model names the learner's tab first; the stale report still names the tab the close put in front, and the editor's report of the learner's tab follows after the host's own delay.
+        learnerSelection()
+        partialFocusEditor = { value: lateEditor }
+        activeTextEditorChanged(lateEditor)
+        runEditorChangeLater(() => {
+          partialFocusEditor = undefined
+          activeTextEditorChanged(focusedSourceEditor())
+        }, 60)
       }
       pendingLateTextEditorReport = report
-      runEditorChangeLater(report, 60)
+      runEditorChangeLater(() => report('timer'), 60)
     } else if (closedActiveLeftover) {
       if (lateEditorAfterLeftoverClose || staleEditorAfterLeftoverClose) {
         // The tab model already names the next tab while the active text editor is still unset, or still shows the document of the tab that closed.
@@ -5163,7 +5196,7 @@ export async function workspaceHarness(
             const deliverLateTextEditorReport = pendingLateTextEditorReport
             if (deliverLateTextEditorReport) {
               await new Promise<void>((resolve) => setImmediate(resolve))
-              deliverLateTextEditorReport()
+              deliverLateTextEditorReport('layout read')
             }
             if (reactivatesPreviousGroupAtLayoutRead) {
               layoutReadsUntilReactivation -= 1
@@ -8451,9 +8484,33 @@ export async function workspaceHarness(
         },
       }
     },
-    /** Makes the editor report the active text editor late after any close that took the front tab of the active group: its tab model names the tab that took its place at once, and the text editor of that tab is reported while the next layout read is in flight, or 60 ms later without one, as VS Code 1.149.0 does (Cycle 0161 take `fresh-recording-open`: package.json named in the tab model 12 ms before the active text editor, during a placement's layout read). @example harness.reportTextEditorLateAfterClose() */
-    reportTextEditorLateAfterClose(): void {
+    /** Makes the editor report the active text editor late after any close that took the front tab of the active group: its tab model names the tab that took its place at once, and the text editor of that tab is reported while the next layout read is in flight, or 60 ms later without one, as VS Code 1.149.0 does (Cycle 0161 take `fresh-recording-open`: package.json named in the tab model 12 ms before the active text editor, during a placement's layout read). `learnerSelects` names a text tab of that group (a part of its document's URI) that the learner selects just before the report: the tab model then names that tab, and the report, now stale, still names the tab the close put in front. @example harness.reportTextEditorLateAfterClose(); harness.reportTextEditorLateAfterClose({ learnerSelects: 'notes.md' }) */
+    reportTextEditorLateAfterClose(
+      options: { learnerSelects?: string } = {},
+    ): void {
       textEditorReportAtLayoutRead = true
+      const { learnerSelects } = options
+      if (learnerSelects === undefined) return
+      learnerSelectionBeforeLateTextEditorReport = (): void => {
+        const group = activeTabGroup
+        const tab = group.tabs.find(
+          (candidate) =>
+            candidate.input instanceof TabInputText &&
+            candidate.input.uri.toString().includes(learnerSelects),
+        )
+        assert.ok(
+          tab,
+          `The front group must hold a text tab of ${learnerSelects}`,
+        )
+        group.activeTab = tab
+        for (const listener of tabChangeListeners)
+          listener({ opened: [], closed: [], changed: [tab] })
+        changedVisibleEditors()
+      }
+    },
+    /** How each late text editor report of `reportTextEditorLateAfterClose` reached the reader, in order: `layout read` while a layout read was in flight (the order the take recorded), `timer` after the model's own 60 ms delay. @example assert.deepEqual(harness.lateTextEditorReportDeliveries(), ['layout read']) */
+    lateTextEditorReportDeliveries(): LateTextEditorReportDelivery[] {
+      return [...lateTextEditorReportDeliveries]
     },
     /** Leaves a captured-source tab in a group as the host restores one after a restart: a text tab without a text editor. `textEditor` gives it a live editor instead, as a first open that failed leaves this host's own tab; `staleTextEditor` lets the editor report its document for a moment after the tab closed; `file` names another captured file of the earlier study than Captured-login-form.tsx, for a second such tab. @example const leftover = harness.restoreLeftoverCapturedSource(); harness.restoreLeftoverCapturedSource({ active: false, authority: 'f'.repeat(64) }) */
     restoreLeftoverCapturedSource(
