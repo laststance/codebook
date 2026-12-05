@@ -4701,6 +4701,13 @@ export async function workspaceHarness(
             throw new Error(`command '${name}' not found`)
           if (name === 'vscode.moveViews') {
             moveViewsCalls.push(structuredClone(layout))
+            // A test may hold the move, as an editor whose move gives no answer does (`holdNextCommand`).
+            const heldMove = nextCommand
+            if (heldMove?.name === name) {
+              nextCommand = undefined
+              heldMove.entered()
+              await heldMove.wait
+            }
             return
           }
           // A context key changes no pane, focus or layout; it is kept apart from the recorded native commands.
