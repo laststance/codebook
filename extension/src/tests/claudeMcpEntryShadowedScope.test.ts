@@ -407,3 +407,137 @@ test(
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
   },
 )
+
+/** What the learner reads when a managed file of the learner's organization provides a server named codebook before any add: Claude Code does not let the learner remove such a server, so the sentence names the administrator and no `claude mcp remove`. */
+const ORGANIZATION_SENTENCE =
+  "Your organization provides a Claude Code MCP server named codebook in a managed file, and Claude Code uses it in place of a server of that name in your user scope, so Codebook adds nothing and keeps your organization's server. Claude Code does not let you remove a server your organization provides: contact your administrator about it, then run Codebook: Set Up AI Chat again."
+
+/** A `managed-settings.json` text of an organization that provides a server named codebook (Claude Code's `managedMcpServers` key). */
+const ORGANIZATION_PROVIDES_CODEBOOK = JSON.stringify({
+  managedMcpServers: {
+    codebook: { type: 'http', url: 'https://mcp.example.com/mcp' },
+  },
+})
+
+/**
+ * Writes the managed files of an organization into the fixture's managed folder.
+ * @param paths - The folders of {@link fixture}.
+ * @param files - File names (relative to the managed folder) and their texts.
+ * @example await writeManagedFiles(paths, { 'managed-settings.json': ORGANIZATION_PROVIDES_CODEBOOK })
+ */
+async function writeManagedFiles(
+  paths: Paths,
+  files: Record<string, string>,
+): Promise<void> {
+  await mkdir(paths.managedFolder)
+  for (const [name, text] of Object.entries(files))
+    await writeFile(join(paths.managedFolder, name), text)
+}
+
+// Value: protects=a learner whose local scope holds a codebook server while the organization provides one too: Claude Code connects the organization's server above the local scope (Claude Code's scope hierarchy), so removing the learner's own server would change nothing, and the setup sends the learner to the administrator and never to claude mcp remove; fails_when=the sentence tells the learner to remove their own server first, which leaves the organization's server in charge and ends with the administrator sentence one run later; no_claim=a real Claude Code program or a managed server that comes from a configuration profile or a registry policy (Codebook reads files only)
+test(
+  'Claude Code setup names the administrator when the local scope and an organization both provide a codebook server',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await writeFakeClaudeConfig(paths.state, {
+      mcpServers: {},
+      projects: {
+        [paths.homeRoot]: { mcpServers: { codebook: OTHER_SCOPE_SERVER } },
+      },
+    })
+    await writeManagedFiles(paths, {
+      'managed-settings.json': ORGANIZATION_PROVIDES_CODEBOOK,
+    })
+    // Act
+    const message = await outcomeOf(setUp(paths))
+    // Assert
+    assert.equal(message, ORGANIZATION_SENTENCE)
+    assert.deepEqual(await paths.verbs(), [])
+  },
+)
+
+// Value: protects=the same learner whose codebook server stands in the .mcp.json of the home folder instead of the local scope: the organization's server is the one Claude Code connects, so the setup names the administrator; fails_when=the home .mcp.json hides the managed files, so the learner is told to remove a server whose removal changes nothing; no_claim=a real Claude Code program
+test(
+  'Claude Code setup names the administrator when the home .mcp.json and an organization both provide a codebook server',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await writeFile(
+      join(paths.homeRoot, '.mcp.json'),
+      JSON.stringify({ mcpServers: { codebook: OTHER_SCOPE_SERVER } }),
+    )
+    await writeManagedFiles(paths, {
+      'managed-settings.json': ORGANIZATION_PROVIDES_CODEBOOK,
+    })
+    // Act
+    const message = await outcomeOf(setUp(paths))
+    // Assert
+    assert.equal(message, ORGANIZATION_SENTENCE)
+    assert.deepEqual(await paths.verbs(), [])
+  },
+)
+
+// Value: protects=a learner whose local scope holds a codebook server while the organization's managed-mcp.json (exclusive control, no codebook in it) stands: Claude Code loads no server of the learner's scopes then, so the setup names the managed-mcp.json and the administrator, never a removal of the learner's own server; fails_when=the local-scope server hides the exclusive file and the learner is told to remove a server that no longer loads; no_claim=a real Claude Code program
+test(
+  'Claude Code setup names the managed-mcp.json when the local scope holds a codebook server and the organization controls the servers exclusively',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await writeFakeClaudeConfig(paths.state, {
+      mcpServers: {},
+      projects: {
+        [paths.homeRoot]: { mcpServers: { codebook: OTHER_SCOPE_SERVER } },
+      },
+    })
+    await writeManagedFiles(paths, {
+      'managed-mcp.json': JSON.stringify({ mcpServers: {} }),
+    })
+    // Act
+    const message = await outcomeOf(setUp(paths))
+    // Assert
+    assert.equal(
+      message,
+      `Your organization's managed-mcp.json at ${join(paths.managedFolder, 'managed-mcp.json')} controls which MCP servers Claude Code loads, so a codebook entry that Codebook adds would not load. Ask your administrator to add Codebook's server to that file.`,
+    )
+    assert.deepEqual(await paths.verbs(), [])
+  },
+)
+
+// Value: protects=an add that worked while the home .mcp.json and an organization's managed settings both came to provide a codebook server: the organization's server is the one Claude Code connects, so the setup is not reported done and the sentence names the administrator, with the record of the entry that stands kept; fails_when=the learner's home server hides the organization's, so the sentence tells the learner to remove a server whose removal changes nothing; no_claim=a real Claude Code program or the real timing (the files are created by a stand-in for the command, right after it ends); seam=the child process that runs claude mcp
+test(
+  'Claude Code setup names the administrator when a home .mcp.json server and an organization server both appear while the add runs',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const entry = await loadEntryChangedAfterAdd(async () => {
+      await writeFile(
+        join(paths.homeRoot, '.mcp.json'),
+        JSON.stringify({ mcpServers: { codebook: OTHER_SCOPE_SERVER } }),
+      )
+      await writeManagedFiles(paths, {
+        'managed-settings.json': ORGANIZATION_PROVIDES_CODEBOOK,
+      })
+    })
+    // Act
+    const message = await outcomeOf(
+      entry.ensureClaudeMcpEntry(
+        paths.program,
+        SPEC,
+        paths.storageRoot,
+        paths.homeRoot,
+        paths.managedFolder,
+      ),
+    )
+    // Assert
+    assert.equal(message, organizationShadowedAddSentence(paths))
+    assert.deepEqual(
+      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
+      recordOf(paths),
+    )
+  },
+)
