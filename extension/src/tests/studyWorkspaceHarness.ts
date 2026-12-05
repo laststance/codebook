@@ -3042,9 +3042,12 @@ export async function workspaceHarness(
         }
         // The tab model names the learner's tab first; the stale report still names the tab the close put in front, and the editor's report of the learner's tab follows after the host's own delay.
         learnerSelection()
-        partialFocusEditor = { value: lateEditor }
+        const staleReceipt = { value: lateEditor }
+        partialFocusEditor = staleReceipt
         activeTextEditorChanged(lateEditor)
         runEditorChangeLater(() => {
+          // A later close's pending report replaced this receipt: its own report ends it, and this timer neither clears it nor tells the listeners early.
+          if (partialFocusEditor && partialFocusEditor !== staleReceipt) return
           partialFocusEditor = undefined
           activeTextEditorChanged(focusedSourceEditor())
         }, 60)
