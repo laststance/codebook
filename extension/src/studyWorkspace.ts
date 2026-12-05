@@ -18493,7 +18493,7 @@ export class StudyWorkspace {
    * The editor keeps a part's last group (VS Code's `removeGroup`), and Cursor 3.30.8 accepts the close of its main editor's only group with no group event and no change, so the retirement used to wait 5 s and refuse (Cycle 0133 D12 Step 0, run 3). The main editor's groups come first, at column 1 on ({@link holdsOnlyChatsBeyond}); beside another part a layout read answers for the part that has the keyboard, so the group is the only one when the editor lists no other group, or when the read counts one group and the other group is another part's ({@link isSoleMainGroupBesideOtherPart}: Cursor's Agent chat, or VS Code's floating window of the learner's text tabs). Beside more groups (VS Code's floating window of two or more groups, Cycle 0162 N9) the read's one group is the main editor's only while the editor names this group with no text editor active and no other group is a chat's ({@link namesMainEditorBesideEditorParts}); without that proof the close is asked for as before, which removes a group that is not its part's last.
    * @param group - The owned group about to be retired.
    * @param rereads - How many more layout reads a change of the listed groups during a read may start (one by default): the count answers for the grid the read began on.
-   * @returns `true` when no close can remove the group; `false` when it is not the first group listed at column 1 (a floating window's group may be), the main editor has other groups, nothing proves which part a read beside three or more groups would count, or the groups kept changing while they were read.
+   * @returns `true` when no close can remove the group; `false` when it is not the first group listed at column 1 (a floating window's group may be), the main editor has other groups, nothing proves which part a read beside three or more groups would count, or the groups (and beside three or more groups, the keyboard) kept changing while they were read.
    * @example await this.isOnlyMainEditorGroup(group) // => true for the empty Application group Close All Editors left beside Cursor's Agent part, or View: Close All Editor Groups left beside VS Code's floating window of notes.ts
    */
   private async isOnlyMainEditorGroup(
@@ -18512,20 +18512,68 @@ export class StudyWorkspace {
     if (groupCount === 1) return true
     // With a third group the read's count of one proves the main editor's grid only while the editor names this group beside parts of editors; asked before the read too, so that no read runs whose answer could prove nothing.
     if (groupCount > 2 && !this.namesMainEditorBesideEditorParts()) return false
-    const groupsAtRead = groups.map((candidate) => ({
-      group: candidate,
-      column: candidate.viewColumn,
-    }))
-    const layout = await this.executeEditorCommand<unknown>(
-      'vscode.getEditorLayout',
-    )
+    const identity = this.editorGroupIdentities.get(group)
+    const watch = this.watchEditorDuringRead(groupCount > 2)
+    let layout: unknown
+    try {
+      layout = await this.executeEditorCommand<unknown>(
+        'vscode.getEditorLayout',
+      )
+    } finally {
+      watch.dispose()
+    }
     // A layout the editor did not answer proves nothing.
     const layoutGroupCount = editorLayoutGroupCount(layout)
     if (layoutGroupCount === undefined) return false
-    // Groups that changed while the layout was read make its count one of the earlier grid: read once more, then give up (CodeRabbit CLI, Cycle 0162 review round).
-    if (!this.sameEditorGroups(groupsAtRead, vscode.window.tabGroups.all))
-      return rereads > 0 && this.isOnlyMainEditorGroup(group, rereads - 1)
+    // A change while the layout was read makes its count one of the earlier editor: read once more for the group as the editor lists it now (Cursor gives a surviving group a new object when another group closes), then give up (Cycle 0162 review round and ship review).
+    if (watch.changed()) {
+      const current = vscode.window.tabGroups.all.find(
+        (candidate) =>
+          identity !== undefined &&
+          this.editorGroupIdentities.get(candidate) === identity,
+      )
+      return (
+        rereads > 0 &&
+        current !== undefined &&
+        this.isOnlyMainEditorGroup(current, rereads - 1)
+      )
+    }
     return this.isSoleMainGroupBesideOtherPart(layoutGroupCount)
+  }
+
+  /**
+   * Watches what a layout read's count depends on, from just before the read until its answer: the listed groups, and with `withFocus` every change of the named group or of the active text editor, also a round trip that is back before the answer comes; asked by {@link isOnlyMainEditorGroup}.
+   * @param withFocus - Also watch the keyboard: beside three or more groups the count proves the main editor's grid only through the group the editor names ({@link namesMainEditorBesideEditorParts}).
+   * @returns `changed`, which says `true` once a group was added, removed or moved or, with `withFocus`, once a group event or a change of the active text editor came during the read; and `dispose`, which ends the watch when the read answered.
+   * @example const watch = this.watchEditorDuringRead(true); try { await read() } finally { watch.dispose() } if (watch.changed()) …
+   */
+  private watchEditorDuringRead(withFocus: boolean): {
+    changed: () => boolean
+    dispose: () => void
+  } {
+    const groupsAtRead = vscode.window.tabGroups.all.map((group) => ({
+      group,
+      column: group.viewColumn,
+    }))
+    let focusMoved = false
+    const markFocusMoved = (): void => {
+      focusMoved = true
+    }
+    // Beside two groups the read of one is the main editor's whichever part answered, so only the groups are watched there.
+    const subscriptions = withFocus
+      ? [
+          vscode.window.tabGroups.onDidChangeTabGroups(markFocusMoved),
+          vscode.window.onDidChangeActiveTextEditor(markFocusMoved),
+        ]
+      : []
+    return {
+      changed: (): boolean =>
+        focusMoved ||
+        !this.sameEditorGroups(groupsAtRead, vscode.window.tabGroups.all),
+      dispose: (): void => {
+        for (const subscription of subscriptions) subscription.dispose()
+      },
+    }
   }
 
   /**

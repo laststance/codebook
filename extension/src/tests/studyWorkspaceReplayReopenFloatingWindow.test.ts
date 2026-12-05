@@ -684,7 +684,7 @@ test('in Cursor beside the Agent chat part whose input holds the keyboard, click
   }
 })
 
-// Value: protects=the learner's Learning Outline click in VS Code after the main window's Recorded application tab was closed beside a floating window of two groups, when the learner closes one floating group while Codebook reads the editor layout for the empty Application group's retirement (Cycle 0162 review round, CodeRabbit CLI: a count read across a change of the groups): the layout is read once more for the groups that remain, the replay plays again in the main window and notes.ts stays in its floating group; fails_when=a change of the listed groups during the read is answered with the close VS Code never performs for a part's last group, so the click ends in "Timed out waiting for owned Codebook group removal", or the earlier count is taken for the new grid; no_claim=VS Code's own timing of a group close against a layout read (a held read stands in for it, armed inside the retirement's own check); the pixels of the placed source
+// Value: protects=the learner's Learning Outline click in VS Code after the main window's Recorded application tab was closed beside a floating window of two groups, when the learner closes one floating group while Codebook reads the editor layout for the empty Application group's retirement (Cycle 0162 review round, CodeRabbit CLI: a count read across a change of the groups): the layout is read once more for the groups that remain, the replay plays again in the main window and notes.ts stays in its floating group; fails_when=a change of the listed groups during the read is answered with the close VS Code never performs for a part's last group, so the click ends in "Timed out waiting for owned Codebook group removal", or the earlier count is taken for the new grid without a second read (the checks list then holds one entry); no_claim=VS Code's own timing of a group close against a layout read (a held read stands in for it, armed inside the retirement's own check); the pixels of the placed source
 test('in VS Code beside a floating window of two groups, a floating group the learner closes while Codebook reads the editor layout still lets the Learning Outline click play the replay again', async () => {
   // Arrange: a saved replay is read at 20 ms beside a floating window of notes.ts and readme.md; the main window's tabs close, the Recorded application tab last; the retirement's layout read waits while the learner closes readme.md's floating group.
   const harness = await recordedReaderHarness(true, true)
@@ -699,10 +699,13 @@ test('in VS Code beside a floating window of two groups, a floating group the le
       harness.reader,
     )
     let readHeld = false
+    // The rereads argument of each check: the first comes from the retirement, a second only from the read once more.
+    const checks: (number | undefined)[] = []
     harness.reader['isOnlyMainEditorGroup'] = async (
       group: Parameters<typeof isOnlyMainEditorGroup>[0],
       rereads?: number,
     ) => {
+      checks.push(rereads)
       // Only the retirement's first check waits; its read once more answers at once.
       if (readHeld) return isOnlyMainEditorGroup(group, rereads)
       readHeld = true
@@ -724,16 +727,18 @@ test('in VS Code beside a floating window of two groups, a floating group the le
     await harness.reader.select('repository/interface/theme')
     await harness.controller.settle()
 
-    // Assert: the replay is ready at the clicked moment in groups of the main window, and notes.ts stays in its own floating group.
+    // Assert: the layout was read once more, the replay is ready at the clicked moment in groups of the main window, and notes.ts stays in its own floating group.
     assert.deepEqual(
       {
         readHeld,
+        checks,
         replay: replayAfterEntry(harness),
         floatingGroupsStillHoldTabs: floatingGroupsStillHoldTabs(harness, kept),
         groups: editorGroupTabs(harness),
       },
       {
         readHeld: true,
+        checks: [undefined, 0],
         replay: {
           readiness: 'ready',
           presentedMs: 100,
@@ -749,6 +754,184 @@ test('in VS Code beside a floating window of two groups, a floating group the le
         ],
       },
     )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the Learning Outline click beside a floating window of two groups when the learner closes a floating group during Codebook's layout read and the editor answers that change with new objects for every group, as Cursor does (Cycle 0162 ship review, Codex P2-5): the read once more is asked for the emptied Application group as the editor lists it now, so the replay plays again; fails_when=the read once more is asked with the group object of before the change, which is no group of the editor any more, so the check answers false, the retirement asks for the close the editor never performs and the click ends in "Timed out waiting for owned Codebook group removal"; no_claim=which hosts rebuild group objects at a floating group's close (replaceGroupObjectsOnTabChanges stands in for Cursor's rebuild beside VS Code's floating window); the pixels of the placed source
+test('in VS Code beside a floating window of two groups, a floating group closed during Codebook’s layout read with every group given a new object still lets the Learning Outline click play the replay again', async () => {
+  // Arrange: as above, and the editor gives every group a new object when the learner closes readme.md during the retirement's held layout read.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await readReplayAt(harness, 20)
+    harness.addFloatingEditorWindow(['notes.ts', 'readme.md'])
+    const [closedDuringRead] = floatingGroupsOf(harness, ['readme.md'])
+    assert.ok(closedDuringRead)
+    await closeMainWindowTabsByHand(harness, ['notes.ts', 'readme.md'])
+    const isOnlyMainEditorGroup = harness.reader['isOnlyMainEditorGroup'].bind(
+      harness.reader,
+    )
+    const checks: (number | undefined)[] = []
+    harness.reader['isOnlyMainEditorGroup'] = async (
+      group: Parameters<typeof isOnlyMainEditorGroup>[0],
+      rereads?: number,
+    ) => {
+      checks.push(rereads)
+      // Only the retirement's first check waits; its read once more answers at once.
+      if (checks.length > 1) return isOnlyMainEditorGroup(group, rereads)
+      const read = harness.holdNextCommand('vscode.getEditorLayout')
+      const answer = isOnlyMainEditorGroup(group, rereads)
+      await read.started
+      // From here on every tab and group change gives every group a new object.
+      harness.replaceGroupObjectsOnTabChanges()
+      harness.closeTabByHand(closedDuringRead.tab)
+      const emptied = harness.groups.find(
+        (candidate) => candidate.viewColumn !== 1 && !candidate.tabs.length,
+      )
+      assert.ok(emptied)
+      await harness.editor.window.tabGroups.close(emptied, true)
+      read.release()
+      return answer
+    }
+
+    // Act: the click on the item runs codebook.selectLearningItem, which calls select.
+    await harness.reader.select('repository/interface/theme')
+    await harness.controller.settle()
+
+    // Assert: the layout was read once more, the replay is ready at the clicked moment and notes.ts keeps its floating group.
+    assert.deepEqual(
+      {
+        checks,
+        replay: replayAfterEntry(harness),
+        groups: editorGroupTabs(harness),
+      },
+      {
+        checks: [undefined, 0],
+        replay: {
+          readiness: 'ready',
+          presentedMs: 100,
+          reason: undefined,
+          errors: [],
+          sourceVisible: true,
+        },
+        groups: [
+          { column: 1, tabs: ['codebook · Recorded application'] },
+          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 3, tabs: ['notes.ts'] },
+        ],
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the Learning Outline click beside a floating window of two groups when the keyboard goes into the floating window and back to the main window while Codebook reads the editor layout (Cycle 0162 ship review, Codex P2-6): beside three or more groups the count proves the main editor's grid only through where the keyboard is, so the layout is read once more and the replay plays again; fails_when=only the listed groups are compared before and after the read, so a keyboard round trip that is back before the answer leaves a count the editor may have taken for the floating window trusted without a second read; no_claim=the stale count itself (the fake editor answers a held read for the keyboard at its release, so only the second read shows here); VS Code's own focus events (floating.focus and clickMainWindowView stand in for them); the pixels of the placed source
+test('in VS Code beside a floating window of two groups, a keyboard round trip into the floating window during Codebook’s layout read makes the read once more before the Learning Outline click plays the replay again', async () => {
+  // Arrange: as above; while the retirement's layout read is held, the keyboard goes to readme.md in the floating window and back to a view of the main window.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await readReplayAt(harness, 20)
+    const floating = harness.addFloatingEditorWindow(['notes.ts', 'readme.md'])
+    const kept = floatingGroupsOf(harness, ['notes.ts', 'readme.md'])
+    await closeMainWindowTabsByHand(harness, ['notes.ts', 'readme.md'])
+    const isOnlyMainEditorGroup = harness.reader['isOnlyMainEditorGroup'].bind(
+      harness.reader,
+    )
+    const checks: (number | undefined)[] = []
+    harness.reader['isOnlyMainEditorGroup'] = async (
+      group: Parameters<typeof isOnlyMainEditorGroup>[0],
+      rereads?: number,
+    ) => {
+      checks.push(rereads)
+      // Only the retirement's first check waits; its read once more answers at once.
+      if (checks.length > 1) return isOnlyMainEditorGroup(group, rereads)
+      const read = harness.holdNextCommand('vscode.getEditorLayout')
+      const answer = isOnlyMainEditorGroup(group, rereads)
+      await read.started
+      floating.focus(1)
+      floating.clickMainWindowView()
+      read.release()
+      return answer
+    }
+
+    // Act: the click on the item runs codebook.selectLearningItem, which calls select.
+    await harness.reader.select('repository/interface/theme')
+    await harness.controller.settle()
+
+    // Assert: the layout was read once more, the replay is ready at the clicked moment and both floating files keep their groups.
+    assert.deepEqual(
+      {
+        checks,
+        replay: replayAfterEntry(harness),
+        floatingGroupsStillHoldTabs: floatingGroupsStillHoldTabs(harness, kept),
+        groups: editorGroupTabs(harness),
+      },
+      {
+        checks: [undefined, 0],
+        replay: {
+          readiness: 'ready',
+          presentedMs: 100,
+          reason: undefined,
+          errors: [],
+          sourceVisible: true,
+        },
+        floatingGroupsStillHoldTabs: true,
+        groups: [
+          { column: 1, tabs: ['codebook · Recorded application'] },
+          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 3, tabs: ['notes.ts'] },
+          { column: 4, tabs: ['readme.md'] },
+        ],
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a bounded check of the empty Application group beside a floating window (Cycle 0162 ship review, specialist testing and Codex P2-9): when the editor changes during the first layout read and again during the read once more (here the keyboard goes into the floating window and back each time), the check gives up after that second read and answers that the group is not provably the main editor's last, today's close-and-wait; fails_when=the read once more reads again without bound, or a count read across a change is trusted; no_claim=the retirement's close that follows a false answer (not run here: the check is asked directly); a group closed during both reads (a close starts the reader's own retirement, whose read would take the held one); VS Code's own focus events (floating.focus and clickMainWindowView stand in for them)
+test('in VS Code beside a floating window of two groups, the emptied Application group’s check gives up after one read more when the editor changes during both reads', async () => {
+  // Arrange: the main window's tabs are closed beside a floating window of notes.ts and readme.md; each check's layout read is held while the keyboard goes into the floating window and back.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await readReplayAt(harness, 20)
+    const floating = harness.addFloatingEditorWindow(['notes.ts', 'readme.md'])
+    await closeMainWindowTabsByHand(harness, ['notes.ts', 'readme.md'])
+    const emptied = harness.editor.window.tabGroups.all.find(
+      (candidate) => candidate.viewColumn === 1 && !candidate.tabs.length,
+    )
+    assert.ok(emptied)
+    const isOnlyMainEditorGroup = harness.reader['isOnlyMainEditorGroup'].bind(
+      harness.reader,
+    )
+    const checks: (number | undefined)[] = []
+    harness.reader['isOnlyMainEditorGroup'] = async (
+      group: Parameters<typeof isOnlyMainEditorGroup>[0],
+      rereads?: number,
+    ) => {
+      // A retirement the reader starts by itself asks without a count: it is no part of the check under test and goes through untouched.
+      if (rereads === undefined) return isOnlyMainEditorGroup(group)
+      checks.push(rereads)
+      const read = harness.holdNextCommand('vscode.getEditorLayout')
+      const answer = isOnlyMainEditorGroup(group, rereads)
+      await read.started
+      // The keyboard goes to readme.md in the floating window and back to a view of the main window during each read.
+      floating.focus(1)
+      floating.clickMainWindowView()
+      read.release()
+      return answer
+    }
+
+    // Act: the retirement's check is asked for the emptied Application group, with its one read more; the fake editor's group has an optional isActive, so it is passed as the check's own parameter type.
+    const isOnly = await harness.reader['isOnlyMainEditorGroup'](
+      emptied as unknown as Parameters<typeof isOnlyMainEditorGroup>[0],
+      1,
+    )
+
+    // Assert: two checks ran, each with its own read, and the second gave up.
+    assert.deepEqual({ isOnly, checks }, { isOnly: false, checks: [1, 0] })
   } finally {
     await harness.close()
   }
