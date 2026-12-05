@@ -157,6 +157,18 @@ test('a session in the checkout that owns the watcher worktree counts as Codeboo
   assert.equal(otherRepository, '/elsewhere/other')
 })
 
+// Value: protects=a failed git read never reported as Codebook alone; fails_when=two folders outside Git (both reads answer '') count as the watcher's own checkout; no_claim=the git command itself
+test('a folder outside Git is another project when the watcher cannot read its own Git directory', () => {
+  // Arrange
+  const commonDirOf = () => ''
+
+  // Act
+  const project = projectOf('/elsewhere/not-a-repository', commonDirOf)
+
+  // Assert
+  assert.equal(project, '/elsewhere/not-a-repository')
+})
+
 // Value: protects=every hook call after an upgrade of the watcher; fails_when=a fresh status.json written by the earlier watcher (verdict.key, no signature) is reused, so the hook writes undefined to its seen file and throws until the next sample; no_claim=the file read itself
 test('a fresh status written by the earlier watcher is sampled again, not reused by the hook', () => {
   // Arrange
