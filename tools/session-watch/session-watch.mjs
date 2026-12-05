@@ -219,7 +219,7 @@ export const treeLoad = (rootPid, processes) => {
  * `unknown` verdict: one VM and one build-running worker, never Codebook alone.
  * @param {{ project: string, cpu: number, rssMb: number, heavy: string[] }[] | null} sessions - Claude Code sessions, or null when the process list could not be read.
  * @param {{ load1: number, cores: number, freePercent: number }} host - Host headroom.
- * @returns {{ mode: 'codebook-alone' | 'shared', vms: 1 | 2, buildCap: number, signature: string }}
+ * @returns {{ mode: 'codebook-alone' | 'shared' | 'unknown', vms: 1 | 2, buildCap: number, signature: string }}
  * @example verdict([{ project: 'codebook', cpu: 10, rssMb: 800, heavy: [] }], { load1: 6, cores: 16, freePercent: 60 }) // => { mode: 'codebook-alone', vms: 2, buildCap: 4, … }
  */
 export const verdict = (sessions, host) => {
