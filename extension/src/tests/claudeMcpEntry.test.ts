@@ -858,9 +858,9 @@ test(
   },
 )
 
-// Value: protects=a failed claude mcp add whose result cannot be read either (the look at the entry afterwards fails: Claude Code's configuration file holds no JSON, as a killed process can leave it): the learner reads that Codebook could not tell and that a second setup settles it, and no record claims an entry that a non-zero exit never proved Codebook added; fails_when=the record stays after the non-zero exit (the removal could then delete a server the learner added), or the learner reads the plain failure sentence; why_new=the test of a failed add keeps its look working; seam=__garbleConfigAfterAdd makes the stand-in leave half a file after the add; no_claim=a file that is unreadable for another reason (the unit cases of the read name them)
+// Value: protects=a failed claude mcp add whose result cannot be read either (the look at the entry afterwards fails: Claude Code's configuration file holds no JSON, as a killed process can leave it): the learner reads that Codebook could not tell and that a second setup settles it, and the record stays pending, so it never claims an entry that a non-zero exit did not prove Codebook added; fails_when=the record is dropped before the look at the entry succeeded (the unknown result is then settled as a learner's entry), the record stays confirmed (the removal could then delete a server the learner added), or the learner reads the plain failure sentence; why_new=the test of a failed add keeps its look working; seam=__garbleConfigAfterAdd makes the stand-in leave half a file after the add; no_claim=a file that is unreadable for another reason (the unit cases of the read name them)
 test(
-  'a failed claude mcp add whose look afterwards fails too drops the record and says the result is unknown',
+  'a failed claude mcp add whose look afterwards fails too keeps the record pending and says the result is unknown',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -885,7 +885,10 @@ test(
       message,
       `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${paths.state} is not JSON. Fix or move that file, then run Codebook: Set Up AI Chat again.`,
     )
-    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
+    assert.deepEqual(JSON.parse(await readFile(paths.receiptPath, 'utf8')), {
+      ...recordOf(paths, SPEC),
+      pending: true,
+    })
   },
 )
 

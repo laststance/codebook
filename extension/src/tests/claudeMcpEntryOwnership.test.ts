@@ -1051,7 +1051,7 @@ test(
   },
 )
 
-// Value: protects=a home .mcp.json that is a link into dotfiles and declares codebook: Claude Code uses it before the user scope, so the removal keeps the user-scope entry and its record although it equals the record; fails_when=the link is not followed, the file reads as absent, and the removal deletes the entry; no_claim=a real Claude Code program (the stand-in removes from .claude.json only)
+// Value: protects=a home .mcp.json that is a link into dotfiles and declares codebook: Claude Code uses it before the user scope, but the entry Codebook recorded still stands in the user scope of the recorded file, so the removal keeps that entry and its record and names the command that takes it out; fails_when=the link is not followed, the file reads as absent, and the removal deletes the entry, or the other server hides the recorded entry and the learner is refused instead of told the command; no_claim=a real Claude Code program (the stand-in removes from .claude.json only)
 test(
   'Claude Code removal keeps the entry when the home .mcp.json is a link to a file that declares codebook',
   POSIX_ONLY,
@@ -1068,10 +1068,14 @@ test(
     )
     await symlink(declaring, join(paths.homeRoot, '.mcp.json'))
     // Act
-    const message = await messageOf(takeAway(paths))
+    const removal = await takeAway(paths).catch((error: Error) => error.message)
     // Assert
-    assert.equal(message, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+    assert.equal(removal, 'manual-removal-needed')
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
+    assert.deepEqual(
+      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
+      recordOf(paths, SPEC),
+    )
     assert.deepEqual(await paths.verbs(), ['add'])
   },
 )
