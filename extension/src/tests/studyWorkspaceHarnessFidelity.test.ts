@@ -515,3 +515,39 @@ test('the fake editor puts the main editor’s new group before the floating win
     await harness.close()
   }
 })
+
+// Value: protects=the fake editor making the main window the active part again when a document is shown in the main editor with the keyboard while the floating window had it, as VS Code does when `showTextDocument` focuses a group of the main window, so a layout command that follows splits the main editor; fails_when=the fake keeps the floating window as the active part after such a show, so a reader that first takes the main editor's keyboard through a shown source still has its split land in the floating window in a test; why_new=Cycle 0161 P7 (CodeRabbit CLI, final range); seam=the harness's addFloatingEditorWindow and its focus, showTextDocument, the fake vscode.setEditorLayout and the tab groups; no_claim=the keyboard events of the focus change
+test('the fake editor splits the main editor when a layout command follows a document shown with the keyboard in the main editor beside the floating window that had it', async () => {
+  // Arrange: the main editor has one group; the floating window holds notes.ts and has the keyboard.
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{}] })
+    harness.addFloatingEditorWindow(['notes.ts']).focus(0)
+    await writeFile(join(harness.directory, 'shown.ts'), 'export {}\n')
+
+    // Act
+    await harness.editor.window.showTextDocument(
+      harness.editor.Uri.file(join(harness.directory, 'shown.ts')),
+      { viewColumn: 1 },
+    )
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 0,
+      groups: [{ size: 1 }, { size: 1 }],
+    })
+
+    // Assert: the main editor gained its second group before the floating window's group, which keeps notes.ts alone.
+    assert.deepEqual(
+      harness.groups.map((group) => ({
+        column: group.viewColumn,
+        tabs: group.tabs.map((tab) => tab.label),
+      })),
+      [
+        { column: 1, tabs: ['article-source.ts', 'shown.ts'] },
+        { column: 2, tabs: [] },
+        { column: 3, tabs: ['notes.ts'] },
+      ],
+    )
+  } finally {
+    await harness.close()
+  }
+})

@@ -5791,6 +5791,10 @@ export async function workspaceHarness(
             innerFocusedPanel = undefined
             leaveChatForMainEditor()
             noteLastActiveMainGroup()
+            // A document shown with the keyboard makes the window of its group the focused one: the main window, or VS Code's floating window.
+            if (floatingEditorWindow)
+              floatingEditorWindow.active =
+                floatingEditorWindow.groups.includes(group)
             // A text document shown with the focus takes the keyboard from the page body.
             keyboardOnBody = false
             keyboardInView = false
