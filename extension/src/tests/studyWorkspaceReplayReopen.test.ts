@@ -2303,29 +2303,38 @@ test('an agent entering the Study workspace after Close All Editor Groups still 
   }
 })
 
+/** How long a test waits for a step it has set up and expects within milliseconds (the controller's answer to an open command, the end of a released read); a longer wait only delays the failure of a step that never comes. */
+const STEP_REACHED_TIMEOUT_MS = 5_000
+
 /**
  * Resolves once the playback controller has accepted its next open command, however it was sent (a learner's Open replay, an agent's open or the reader's own retry); every later command goes through the same wrapper unchanged.
  * @param harness - The recorded-reader harness whose controller is watched.
  * @returns A promise that settles after the controller's answer to the next open command.
- * @example const learnerOpenSent = whenNextOpenCommandIsSent(harness); const opening = harness.reader.openLearningReplay(harness.studyId); await learnerOpenSent
+ * @throws When no open command reached the controller within {@link STEP_REACHED_TIMEOUT_MS}, for an open that ended or was refused before sending one, so the test fails there instead of waiting forever with its held load.
+ * @example const learnerOpenSent = whenNextOpenCommandIsSent(harness); const opening = harness.reader.openLearningReplay(harness.studyId); opening.catch(() => undefined); await learnerOpenSent
  */
-function whenNextOpenCommandIsSent(
+async function whenNextOpenCommandIsSent(
   harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
 ): Promise<void> {
-  return new Promise<void>((resolve) => {
-    const sendCommand = harness.controller.command.bind(harness.controller)
-    harness.controller.command = (input) => {
-      const state = sendCommand(input)
-      if (input.action === 'open') resolve()
-      return state
-    }
-  })
+  let wasOpenCommandSent = false
+  const sendCommand = harness.controller.command.bind(harness.controller)
+  harness.controller.command = (input) => {
+    const state = sendCommand(input)
+    if (input.action === 'open') wasOpenCommandSent = true
+    return state
+  }
+  await waitUntil(
+    () => wasOpenCommandSent,
+    "the controller's answer to the next open command",
+    STEP_REACHED_TIMEOUT_MS,
+  )
 }
 
 // Value: protects=the learner's Open replay while an agent's open is reloading a recording that a refused seek left failed with the source tab closed: the reload is refused for the closed source, and the learner's open, which found it loading, loads the recording again, places the source and shows the moment the learner was reading (100 ms) with no failure told; fails_when=the learner's retry finds no committed moment to present, because the agent's open cleared it, and does nothing, so the replay stays failed with no moment and "Codebook could not open the learning replay" is shown for the learner's own open; no_claim=the agent's MCP transport (the service's playback handler is called directly), the held reload (the harness holds the retirement of the shown stop's native state; a real read is slower) and VS Code's own tab close button (closeTabByHand stands in for it)
 test("the learner's Open replay while an agent's reload is loading loads the recording again for the learner after the reload is refused for the closed source tab", async () => {
   // Arrange: a saved replay is read at 100 ms, the learner closes only the source tab, an agent's seek is refused, and the agent's open reloads the recording and waits in its presentation.
   const harness = await recordedReaderHarness(true, true)
+  let releaseReload = (): void => {}
   try {
     await readReplayAt(harness, 100)
     closeRecordedSourceTab(harness)
@@ -2333,6 +2342,7 @@ test("the learner's Open replay while an agent's reload is loading loads the rec
     await harness.controller.settle()
     assert.equal(harness.controller.state().readiness, 'failed')
     const heldReload = harness.holdNextHistoricalDebugRetire()
+    releaseReload = heldReload.release
     sendAgentControl(harness, { action: 'open' })
     await heldReload.started
     assert.equal(harness.controller.state().readiness, 'loading')
@@ -2340,6 +2350,8 @@ test("the learner's Open replay while an agent's reload is loading loads the rec
 
     // Act: the library's Open replay finds the reload loading and queues nothing; then the reload leaves its hold and is refused for the closed source.
     const opening = harness.reader.openLearningReplay(harness.studyId)
+    // The opening's rejection is observed from its start, so a failure before the open command is sent fails the wait below instead of surfacing later; `await opening` rethrows it.
+    opening.catch(() => undefined)
     await learnerOpenSent
     heldReload.release()
     await opening
@@ -2358,6 +2370,8 @@ test("the learner's Open replay while an agent's reload is loading loads the rec
       },
     )
   } finally {
+    // A test that failed before the learner's open was sent still frees the held reload.
+    releaseReload()
     await harness.close()
   }
 })
@@ -2558,9 +2572,11 @@ async function recordSecondStudy(
 test("the learner's Open replay while a Learning Outline click that found the source shown is loading places the source again after the learner closed its tab", async () => {
   // Arrange: a saved replay is read at 20 ms with its source in front; the click's presentation is held before it reads its source, and the learner closes the source tab while it waits.
   const harness = await recordedReaderHarness(true, true)
+  let releasePresentation = (): void => {}
   try {
     await readReplayAt(harness, 20)
     const heldPresentation = harness.holdNextHistoricalDebugRetire()
+    releasePresentation = heldPresentation.release
     const click = harness.reader.select('repository/interface/theme')
     await heldPresentation.started
     closeRecordedSourceTab(harness)
@@ -2568,6 +2584,8 @@ test("the learner's Open replay while a Learning Outline click that found the so
 
     // Act: the library's Open replay finds the click loading and queues nothing; then the click's presentation goes on and is refused for the closed tab.
     const opening = harness.reader.openLearningReplay(harness.studyId)
+    // The opening's rejection is observed from its start, so a failure before the open command is sent fails the wait below instead of surfacing later; `await opening` rethrows it.
+    opening.catch(() => undefined)
     await learnerOpenSent
     heldPresentation.release()
     await click
@@ -2587,6 +2605,8 @@ test("the learner's Open replay while a Learning Outline click that found the so
       },
     )
   } finally {
+    // A test that failed before the learner's open was sent still frees the held presentation.
+    releasePresentation()
     await harness.close()
   }
 })
@@ -2708,6 +2728,8 @@ test("the learner's Open replay while an agent's load of the same recording is s
 
     // Act: the library's Open replay finds the load reading and queues nothing; then the read ends and the load commits its moment.
     const opening = harness.reader.openLearningReplay(harness.studyId)
+    // The opening's rejection is observed from its start, so a failure before the open command is sent fails the wait below instead of surfacing later; `await opening` rethrows it.
+    opening.catch(() => undefined)
     await learnerOpenSent
     releaseRead()
     await opening
@@ -2775,6 +2797,8 @@ test("the learner's Open replay behind an agent's load that fails reads the reco
 
     // Act: the library's Open replay finds the load reading and queues nothing; then the read fails and the open's retry loads the recording again.
     const opening = harness.reader.openLearningReplay(harness.studyId)
+    // The opening's rejection is observed from its start, so a failure before the open command is sent fails the wait below instead of surfacing later; `await opening` rethrows it.
+    opening.catch(() => undefined)
     await learnerOpenSent
     releaseFirstRead()
     await opening
@@ -2894,6 +2918,7 @@ test("an agent's open whose load restarts after the Application pane was covered
     firstReadEntered = resolve
   })
   let reads = 0
+  let wasFirstReadFinished = false
   try {
     await readReplayAt(harness, 100)
     closeRecordedSourceTab(harness)
@@ -2908,6 +2933,12 @@ test("an agent's open whose load restarts after the Application pane was covered
       if (reads === 1) {
         firstReadEntered()
         await firstReadHeld
+        // The cancelled first read's own end is observable: settle() waits for the current load, not for this read.
+        try {
+          return await read.call(this, studyId)
+        } finally {
+          wasFirstReadFinished = true
+        }
       }
       return read.call(this, studyId)
     }
@@ -2919,6 +2950,11 @@ test("an agent's open whose load restarts after the Application pane was covered
     harness.controller.reveal()
     await harness.controller.settle()
     releaseFirstRead()
+    await waitUntil(
+      () => wasFirstReadFinished,
+      'the first read of the covered load to end',
+      STEP_REACHED_TIMEOUT_MS,
+    )
     await harness.controller.settle()
 
     // Assert: the source stays closed and the refusal is the existing one.
