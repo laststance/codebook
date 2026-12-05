@@ -1075,6 +1075,8 @@ export type SummaryOwnSideBarEntryStatus =
   (typeof SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS)[keyof typeof SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS]
 /** VS Code's internal command that moves views into a container; its argument is {@link SUMMARY_OWN_SIDE_BAR_ENTRY_MOVE_ARGUMENT}. Internal to VS Code, so a missing or refusing command is expected and only reported (F209). */
 export const MOVE_VIEWS_COMMAND = 'vscode.moveViews'
+/** How long the learner's Open waits for {@link MOVE_VIEWS_COMMAND} to answer: the command answers within milliseconds, and an Open that waited for an editor that never answers would never show the Learning summary. At the bound the Open goes on and the learner is told the move is unconfirmed ({@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}); the profile keeps {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.pending}, and a late answer changes nothing (Cycle 0161 final-range review). */
+export const SUMMARY_MOVE_VIEWS_TIMEOUT_MS = PRESENTATION_READY_TIMEOUT_MS
 /**
  * The argument that moves the Learning summary into the empty container `codebookLearningSide` the manifest declares in the secondary side bar: a tab of its own beside the chats, as wide as the column, as the PNG's region 2 shows (Cycle 0161, Issue 405, D1).
  *

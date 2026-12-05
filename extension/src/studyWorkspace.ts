@@ -110,6 +110,7 @@ import {
   SUMMARY_KEEP_PLACE_ACTION,
   SUMMARY_MOVE_REFUSED_NOTICE,
   SUMMARY_MOVE_UNCONFIRMED_NOTICE,
+  SUMMARY_MOVE_VIEWS_TIMEOUT_MS,
   SUMMARY_OWN_SIDE_BAR_ENTRY_KEY,
   SUMMARY_OWN_SIDE_BAR_ENTRY_MOVE_ARGUMENT,
   SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS,
@@ -1188,7 +1189,7 @@ export class StudyWorkspace {
   private readonly summaryPlacementOffersMade = new Set<
     SummaryPlacementOccasion | SummaryOwnTabOccasion
   >()
-  /** Whether this editor session began the Learning summary's move into its own tab ({@link moveSummaryToOwnSideBarEntry}): the `pending` status it wrote is then its own move still running, not an earlier session's move that never answered. */
+  /** Whether this editor session began the Learning summary's move into its own tab ({@link moveSummaryToOwnSideBarEntry}): the `pending` status it wrote is then its own move still running, not an earlier session's move that never answered. It is false again once that move is taken back ({@link takeBackPendingSummaryMove}) or gave no answer in time ({@link tellSummaryMoveUnconfirmed}), so a `pending` status found then is the unanswered kind. */
   private hasStartedSummaryMove = false
   private liveEntryRunId?: string
   /**
@@ -19489,7 +19490,7 @@ export class StudyWorkspace {
       assertCurrent()
       // The learner's own entry gives the summary a tab of its own in the secondary side bar once per profile; an agent's and the Wiki's never move, write the placement status or ask (F209, Issue 405 D1, Cycle 0161 pass 3).
       if (isLearnersOwnEntry) {
-        await this.moveSummaryToOwnSideBarEntryOnce()
+        await this.moveSummaryToOwnSideBarEntryOnce(assertCurrent)
         assertCurrent()
       }
       const focusOptions = preserveFocus ? { preserveFocus: true } : undefined
@@ -19614,9 +19615,13 @@ export class StudyWorkspace {
    *
    * Five profiles differ. A profile that holds a placement status ({@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS} under {@link SUMMARY_OWN_SIDE_BAR_ENTRY_KEY}) is never moved again. Its `refused` status, and its `pending` status (the move gave no answer, because the editor ended during it), tell the learner how to place the summary by hand ({@link tellSummaryOwnTab}) in each editor session until that notice's button answers; `moved` and `answered` tell nothing. Its `shown` status ({@link noteSummaryShown}: the view was shown before this first open, so it may sit where the learner put it with the editor's own Move View command, and no API reports where a view stands) asks the learner ({@link tellSummaryOwnTab}) and never moves by itself. A profile that holds only {@link SUMMARY_BESIDE_CHAT_MOVED_KEY} was moved by the older release, and Codebook cannot tell that placement from one the learner chose afterwards, so it is asked ({@link tellSummaryOwnTab}) and never moved by itself. A fresh profile whose summary was never shown is moved now. Nothing happens in Cursor.
    *
+   * @param assertCurrent - Throws when the entry that asks is no longer the current one ({@link showLearningSummary}'s own check); it is called right before the move command is issued ({@link moveSummaryToOwnSideBarEntry}), so a superseded entry moves nothing. A caller that has no entry to check names none.
+   * @throws What `assertCurrent` throws when the entry was superseded while the placement status was being stored; the move is then not issued and the status that entry wrote is taken back.
    * @example await this.moveSummaryToOwnSideBarEntryOnce()
    */
-  private async moveSummaryToOwnSideBarEntryOnce(): Promise<void> {
+  private async moveSummaryToOwnSideBarEntryOnce(
+    assertCurrent?: () => void,
+  ): Promise<void> {
     const state = this.context.globalState
     if (!state || this.isCursorHost()) return
     const status = state.get<unknown>(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY)
@@ -19640,7 +19645,7 @@ export class StudyWorkspace {
       this.tellSummaryOwnTab('in-chat-container')
       return
     }
-    await this.moveSummaryToOwnSideBarEntry(state)
+    await this.moveSummaryToOwnSideBarEntry(state, assertCurrent)
   }
 
   /**
@@ -19675,11 +19680,16 @@ export class StudyWorkspace {
    *
    * The `pending` status is written before the move and read back, so the move happens once and a place the learner chose afterwards is never overridden; a status that did not persist means no move. `moved` follows the command's return. A refused or missing command leaves the view in the Activity Bar, writes `refused` (no open retries the move), reports to Output › Codebook, and tells the learner in this session ({@link tellSummaryOwnTab}); later editor sessions tell the learner too. If the editor ends between the first write and the last, the profile still holds `pending`, which a later open answers with a notice ({@link moveSummaryToOwnSideBarEntryOnce}). One key holds all of it, so a failed write can never leave a second value that disagrees.
    *
+   * The entry that asks owns the move: `assertCurrent` is called after `pending` is stored and right before the command is issued, so an entry superseded while the status was being stored issues nothing and takes back only the `pending` it wrote, which leaves the next entry the move. The command is bounded by {@link SUMMARY_MOVE_VIEWS_TIMEOUT_MS}: an editor that gives no answer in time leaves `pending` standing, tells the learner the move is unconfirmed ({@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}, not a refusal) and lets the entry go on; an answer that comes later changes nothing.
+   *
    * @param state - The profile-wide state of the extension context.
+   * @param assertCurrent - Throws when the entry that asks is no longer the current one; a caller without an entry (the learner's button) names none.
+   * @throws What `assertCurrent` throws; every failure of the move itself is reported and told, never thrown.
    * @example await this.moveSummaryToOwnSideBarEntry(this.context.globalState)
    */
   private async moveSummaryToOwnSideBarEntry(
     state: NonNullable<WorkspaceContext['globalState']>,
+    assertCurrent: () => void = (): void => {},
   ): Promise<void> {
     this.hasStartedSummaryMove = true
     try {
@@ -19693,23 +19703,97 @@ export class StudyWorkspace {
         SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.pending
       )
         throw new Error('The profile status of the summary move was not saved.')
-      await this.executeEditorCommand(
-        MOVE_VIEWS_COMMAND,
-        SUMMARY_OWN_SIDE_BAR_ENTRY_MOVE_ARGUMENT,
-      )
     } catch (error) {
-      this.logSummaryOwnSideBarEntryFailure(error)
-      this.tellSummaryOwnTab('move-refused')
-      await this.storeSummaryOwnSideBarEntryStatus(
-        state,
-        SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.refused,
+      await this.refuseSummaryMove(state, error)
+      return
+    }
+    // An entry superseded while the status was stored issues no move: the next entry moves, so only the status this one wrote is taken back.
+    try {
+      assertCurrent()
+    } catch (superseded) {
+      await this.takeBackPendingSummaryMove(state)
+      throw superseded
+    }
+    try {
+      const didAnswerInTime = await settledWithin(
+        this.executeEditorCommand(
+          MOVE_VIEWS_COMMAND,
+          SUMMARY_OWN_SIDE_BAR_ENTRY_MOVE_ARGUMENT,
+        ),
+        SUMMARY_MOVE_VIEWS_TIMEOUT_MS,
       )
+      // No answer is not a refusal: nobody knows where the summary sits, so `pending` stays and the learner is told so.
+      if (!didAnswerInTime) {
+        this.tellSummaryMoveUnconfirmed()
+        return
+      }
+    } catch (error) {
+      await this.refuseSummaryMove(state, error)
       return
     }
     await this.storeSummaryOwnSideBarEntryStatus(
       state,
       SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.moved,
     )
+  }
+
+  /**
+   * Ends a move the editor or the profile refused: reports it, tells the learner in this session and writes `refused`; {@link moveSummaryToOwnSideBarEntry} calls it for a missing or rejecting command and for a status that did not persist.
+   * @param state - The profile-wide state of the extension context.
+   * @param error - What refused; the private roots are taken out of its text.
+   * @example await this.refuseSummaryMove(state, new Error("command 'vscode.moveViews' not found"))
+   */
+  private async refuseSummaryMove(
+    state: NonNullable<WorkspaceContext['globalState']>,
+    error: unknown,
+  ): Promise<void> {
+    this.logSummaryOwnSideBarEntryFailure(error)
+    this.tellSummaryOwnTab('move-refused')
+    await this.storeSummaryOwnSideBarEntryStatus(
+      state,
+      SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.refused,
+    )
+  }
+
+  /**
+   * Takes back the `pending` status of a move that was never issued, because its entry was superseded while the status was stored; {@link moveSummaryToOwnSideBarEntry} calls it, so the next entry of the learner finds a profile without a status and moves the summary.
+   *
+   * Only a `pending` status is taken back, never another value. A write that fails is one more Output › Codebook line: the status then stays `pending`, and as this session no longer has a move under way ({@link hasStartedSummaryMove}), a later open tells the learner how to place the summary by hand.
+   *
+   * @param state - The profile-wide state of the extension context.
+   * @example await this.takeBackPendingSummaryMove(state)
+   */
+  private async takeBackPendingSummaryMove(
+    state: NonNullable<WorkspaceContext['globalState']>,
+  ): Promise<void> {
+    this.hasStartedSummaryMove = false
+    if (
+      state.get<unknown>(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY) !==
+      SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.pending
+    )
+      return
+    await Promise.resolve(
+      state.update(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY, undefined),
+    ).catch((writeError: unknown) =>
+      this.logSummaryOwnSideBarEntryFailure(writeError),
+    )
+  }
+
+  /**
+   * Tells the learner that the editor gave no answer to the summary's move within {@link SUMMARY_MOVE_VIEWS_TIMEOUT_MS}; {@link moveSummaryToOwnSideBarEntry} calls it and goes on.
+   *
+   * The profile keeps `pending`, the status a move that gave no answer leaves, so the move is never run again and a later session tells the same notice ({@link moveSummaryToOwnSideBarEntryOnce}). This session's move is no longer under way ({@link hasStartedSummaryMove}), so a reopen in the same reader finds the same state as the next session does.
+   *
+   * @example this.tellSummaryMoveUnconfirmed()
+   */
+  private tellSummaryMoveUnconfirmed(): void {
+    this.hasStartedSummaryMove = false
+    this.logSummaryOwnSideBarEntryFailure(
+      new Error(
+        `The editor gave no answer to ${MOVE_VIEWS_COMMAND} within ${SUMMARY_MOVE_VIEWS_TIMEOUT_MS} ms.`,
+      ),
+    )
+    this.tellSummaryOwnTab('move-unconfirmed')
   }
 
   /**
@@ -19733,7 +19817,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Writes one line to Output › Codebook for a failure of the Learning summary's own tab; {@link moveSummaryToOwnSideBarEntry} and {@link storeSummaryOwnSideBarEntryStatus} call it for the refused move and for a profile status they could not write.
+   * Writes one line to Output › Codebook for a failure of the Learning summary's own tab; {@link refuseSummaryMove}, {@link tellSummaryMoveUnconfirmed}, {@link takeBackPendingSummaryMove} and {@link storeSummaryOwnSideBarEntryStatus} call it for the refused move, the move that gave no answer in time and a profile status they could not write.
    * @param error - The failure; the private roots are taken out of its text.
    * @example this.logSummaryOwnSideBarEntryFailure(new Error("command 'vscode.moveViews' not found"))
    */
@@ -19745,9 +19829,9 @@ export class StudyWorkspace {
   }
 
   /**
-   * Tells VS Code's learner about the Learning summary's own secondary side bar tab in a notification; {@link moveSummaryToOwnSideBarEntryOnce} and {@link moveSummaryToOwnSideBarEntry} call it.
+   * Tells VS Code's learner about the Learning summary's own secondary side bar tab in a notification; {@link moveSummaryToOwnSideBarEntryOnce}, {@link refuseSummaryMove} and {@link tellSummaryMoveUnconfirmed} call it.
    *
-   * `'in-chat-container'` asks a profile the older release moved into the Chat container ({@link SUMMARY_IN_CHAT_OFFER}) with two buttons, {@link SUMMARY_OWN_TAB_ACTION} and {@link SUMMARY_KEEP_PLACE_ACTION}; `'shown-before-first-open'` asks a profile whose summary was shown before the learner's first replay open ({@link noteSummaryShown}) the same, with the same text and buttons. `'move-refused'` follows a refused or missing `vscode.moveViews` ({@link SUMMARY_MOVE_REFUSED_NOTICE}), and `'move-unconfirmed'` a move that gave no answer ({@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}); each has one button, {@link SUMMARY_PLACEMENT_ACTION}.
+   * `'in-chat-container'` asks a profile the older release moved into the Chat container ({@link SUMMARY_IN_CHAT_OFFER}) with two buttons, {@link SUMMARY_OWN_TAB_ACTION} and {@link SUMMARY_KEEP_PLACE_ACTION}; `'shown-before-first-open'` asks a profile whose summary was shown before the learner's first replay open ({@link noteSummaryShown}) the same, with the same text and buttons. `'move-refused'` follows a refused or missing `vscode.moveViews` ({@link SUMMARY_MOVE_REFUSED_NOTICE}), and `'move-unconfirmed'` a move that gave no answer, found as `pending` in the profile at a later open or met when the command did not answer in time ({@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}); each has one button, {@link SUMMARY_PLACEMENT_ACTION}.
    *
    * Each occasion is told at most once per editor session. Only a pressed button is an answer ({@link answerSummaryOwnTab}): an unanswered or closed notification stores nothing, so it returns in the next editor session, as Cursor's offer ({@link offerSummaryPlacement}) does.
    *
