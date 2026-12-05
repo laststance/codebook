@@ -1000,6 +1000,8 @@ export class StudyWorkspace {
     },
   )
   private recordingActive = false
+  /** The run that was current when the active recording became the reader's ({@link markRecordingActive}), `undefined` when none was; {@link yieldHiddenRecordingToNewerRun} tells by it a run that started later. */
+  private recordingRunId?: string
   /** The study whose same-study Reload is loading its recording again: from the Reload's leave until {@link loadPlayback} makes the recording active again or a newer departure supersedes it ({@link leavePlayback}, {@link close}); a failed load keeps it. While it is set the summary composition still shows that browser replay, so the Reload's loading, error and retry messages reach its Learning summary (Cycle 0052 tasks 3 and 18). */
   private recordingReloadStudyId?: string
   /** The captured-source tabs of the browser replay that were open when it was last left, with the address each had, held as the editor's own tab objects (F485): kept until a test replay's first slot show gets the editor to close them (a refused close keeps them for the next show, F484), or until a browser replay starts, the test replay's slot ends or the reader closes (F482). A tab the learner closes by hand leaves it ({@link forgetClosedRetiredBrowserReplayTabs}), so one the learner opens after the replay was left, even at a recorded address, is a different tab and is not in it; an editor that rebuilds its tab objects (Cursor, at a removed group) leaves entries no tab object matches, and those match by their address (F466, F474). */
@@ -6449,6 +6451,8 @@ export class StudyWorkspace {
     const request = ++this.readerOpenNumber,
       historyRequest = this.historyRequest
     const firstOpen = !this.opened
+    // A closed reader opens on the run that started since its recording became the reader's, never on that recording.
+    if (firstOpen) this.yieldHiddenRecordingToNewerRun()
     let unarrangedApp: vscode.WebviewPanel | undefined
     // An entry takes the keyboard from no editor part that holds it (an agent chat): what a measurement borrows goes back at the end. A selection or restore returns it itself, after its own last layout read.
     let returnForeignFocus =
@@ -11440,6 +11444,34 @@ export class StudyWorkspace {
       clearTimeout(paintTimer)
       this.replayPaintWatchers.delete(watchPaint)
     }
+  }
+
+  /**
+   * Makes the loading recording the reader's active one and notes the run that is current at that moment; called by {@link ReplayOpening.loadPlayback} once the recording's load starts.
+   * @example this.markRecordingActive() // recordingActive is true; recordingRunId names the paused run beside which the learner opened the replay
+   */
+  markRecordingActive(): void {
+    this.recordingActive = true
+    this.recordingRunId = this.currentRecord()?.id
+  }
+
+  /**
+   * Leaves the recording a closed reader still holds once a run that started after that recording became the reader's is current and not stopped; called by {@link open} for an entry into a closed reader, before it presents anything.
+   * The service admits a run while the reader is closed, because a closed reader shows nothing, and that run's Application lease leaves such a recording ({@link leaseApplicationViewport}); an entry that comes before the lease, as an agent's open of the closed reader during a slow preparation, presented the recording again into the run's Application group, and beside Cursor's Agent chat part its recorded source opened in front of that pane, then the run's own captured file too (Cycle 0162 N6, native takes of Cursor 3.33.23).
+   * A recording the learner opened beside the current run (an Open replay at the run's pause) stays: it became the reader's after that run started.
+   * @example this.yieldHiddenRecordingToNewerRun() // the reader opens on the run an agent started while it was closed, not on the replay it showed before
+   */
+  private yieldHiddenRecordingToNewerRun(): void {
+    const current = this.currentRecord()
+    // Only a recording that became the reader's before the current, unstopped run started yields to that run.
+    if (
+      !this.recordingActive ||
+      !current ||
+      current.stopped ||
+      current.id === this.recordingRunId
+    )
+      return
+    this.leavePlayback()
   }
 
   /**

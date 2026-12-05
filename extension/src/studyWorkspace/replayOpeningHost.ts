@@ -13,6 +13,7 @@ export interface ReplayOpeningHost {
   readonly assertPresentationIdle: StudyWorkspace['assertPresentationIdle']
   readonly assertStudyNotMoving: StudyWorkspace['assertStudyNotMoving']
   readonly leavePlayback: StudyWorkspace['leavePlayback']
+  readonly markRecordingActive: StudyWorkspace['markRecordingActive']
   recordingReloadStudyId: StudyWorkspace['recordingReloadStudyId']
   readonly openRecording: StudyWorkspace['openRecording']
   readonly lifetime: StudyWorkspace['lifetime']
@@ -175,6 +176,8 @@ export function createReplayOpeningHost(
     assertStudyNotMoving: (...args): void =>
       workspace['assertStudyNotMoving'](...args),
     leavePlayback: (...args): void => workspace['leavePlayback'](...args),
+    markRecordingActive: (...args): void =>
+      workspace['markRecordingActive'](...args),
     get recordingReloadStudyId() {
       return workspace['recordingReloadStudyId']
     },

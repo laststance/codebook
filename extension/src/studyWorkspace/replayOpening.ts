@@ -1713,7 +1713,7 @@ export class ReplayOpening {
       await this.host.retireNodeHistorySelection()
       signal.throwIfAborted()
     }
-    this.host.recordingActive = true
+    this.host.markRecordingActive()
     // A test replay retired for this recording left the summary its placeholder: the recording's loading, failure and retry need the reader's document there (Cycle 0052 task 35).
     if (this.host.summaryComposition) {
       this.host.giveSummaryItsDocument()
