@@ -445,6 +445,43 @@ test('Focus Application from the covered stop leaves the keyboard in the file th
   }
 })
 
+// Value: protects=the learner who selects another tab of the active group and goes back to the first one while Codebook: Focus Application shows the moment again: the learner worked in the tab bar, so the file they went back to keeps the keyboard; fails_when=Focus Application compares only the front tab before and after its wait, so a switch to notes.ts and back reads as nothing and the Application takes the keyboard from the learner; no_claim=Cursor's own report of the cover (notifyViewState stands in for it), the pixels of the pane and a tab click's exact native events (openAnnouncedKeptFile and clickMovedSourceTab stand in for them)
+test('Focus Application from the covered stop leaves the keyboard with the learner who switched to another tab and back while the moment was shown again', async () => {
+  // Arrange: the replay stopped at 228 ms behind the dragged source, and the frame that shows the moment again is held.
+  const harness = await replayFailedBehindDraggedSource()
+  try {
+    const frame = harness.holdNextImage()
+
+    // Act: Focus Application recovers the replay; while its frame is awaited the learner selects notes.ts in the active group and then the source tab they came from.
+    const focusing = harness.reader.action('focus-app')
+    await frame.started
+    const activeColumn =
+      harness.editor.window.tabGroups.activeTabGroup.viewColumn
+    const fileBeforeSwitch = harness.textEditorWithKeyboard()
+    harness.openAnnouncedKeptFile('notes.ts', activeColumn)
+    harness.clickMovedSourceTab(activeColumn)
+    frame.release()
+    await focusing
+    await harness.controller.settle()
+
+    // Assert: the file the learner went back to keeps the keyboard; the Application does not take it.
+    assert.deepEqual(
+      {
+        fileBeforeSwitch,
+        fileWithKeyboard: harness.textEditorWithKeyboard(),
+        paneWithKeyboard: harness.innerFocusedPanel(),
+      },
+      {
+        fileBeforeSwitch: 'Captured-source.mts',
+        fileWithKeyboard: 'Captured-source.mts',
+        paneWithKeyboard: undefined,
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=the keyboard of Codebook: Focus Application when only a command moves the selection of the file in front while the moment is shown again (Go to Line, an extension's own selection): that is no input of the learner, so the Application ends with the keyboard as the command promises; fails_when=Focus Application takes every selection change as the learner's input, so a command's jump keeps the Application from taking the keyboard; no_claim=Cursor's own report of the cover (notifyViewState stands in for it) and the pixels of the pane
 test('Focus Application from the covered stop still gives the Application pane the keyboard when only a command moved the selection meanwhile', async () => {
   // Arrange: the replay stopped at 228 ms behind the dragged source, and the frame that shows the moment again is held.
