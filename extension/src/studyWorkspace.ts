@@ -13659,6 +13659,67 @@ export class StudyWorkspace {
   }
 
   /**
+   * Makes the group beside the Application the main editor's last active group before a recording shows its source, so that Cursor's Agent part does not send that show into the Application's own group; {@link ReplayOpening.presentPlayback} calls it before each moment's source render.
+   *
+   * A recording's new Application group does this when it is allocated ({@link ReplayOpening.ensureReplayViewport}). An Application that stands already (a live run's pane, or the recording's own after the learner closed only the source tab) needs it each time the source is shown again, as a live run's reuse of the kept pane does ({@link prepareRetainedStopFileDestination}).
+   * Nothing is run while this recording's source stands in an editor, when the render would refuse to place it ({@link admitsRecordedSourceReturn}), without a retained Application at Codebook's own placement, in VS Code, beside a chat editor window, and while another main group was active last ({@link keptApplicationNeedsStopFileDestination}).
+   * @param signal - The presentation's cancellation.
+   * @param recordedSourceReturn - How the render was asked for ({@link RecordedSourceReturn}); omitted for a background move.
+   * @throws The signal's reason when the presentation was cancelled; a refused preparation or focus return is reported on the layout line and the moment presents as before.
+   * @example await this.prepareRecordedSourceDestination(signal, 'learner') // focuses the group beside the Application after the learner closed only the source tab
+   */
+  private async prepareRecordedSourceDestination(
+    signal: AbortSignal,
+    recordedSourceReturn: RecordedSourceReturn | undefined,
+  ): Promise<void> {
+    const view = this.sourceView
+    // A display of another study (a live run's source) is another input: it neither stands for this recording's source nor refuses its render.
+    if (view && view.studyId === this.selection.studyId) {
+      // This recording's source stands in an editor: nothing is shown again.
+      if (
+        vscode.window.visibleTextEditors.some(
+          (editor) => editor.document.uri.toString() === view.uri.toString(),
+        )
+      )
+        return
+      // A source the learner hid comes back only for the request that places it again; the render refuses any other move before it shows anything.
+      if (!this.admitsRecordedSourceReturn(view.uri, recordedSourceReturn))
+        return
+    }
+    const owned = this.applicationGroup
+    const retained = this.app
+    const retainedGroup = vscode.window.tabGroups.all.find(
+      (group) => this.editorGroupIdentities.get(group) === owned?.identity,
+    )
+    // Only an Application that stands in the group Codebook allocated has a destination to prepare; a parked or manually placed one is the learner's choice.
+    if (
+      !owned ||
+      !retained ||
+      owned.layout === undefined ||
+      owned.manual ||
+      owned.parked ||
+      retainedGroup?.viewColumn !== retained.viewColumn ||
+      !this.keptApplicationNeedsStopFileDestination(retained)
+    )
+      return
+    try {
+      const restoreFocus = await this.withLayout(
+        signal,
+        async (_lifetime, assertCurrent) =>
+          await this.prepareRetainedStopFileDestination(signal, retained, {
+            assertCurrent,
+            placesStopFileDestination: true,
+          }),
+      )
+      await restoreFocus?.({ proofKeptKeyboard: false, forAgentRun: false })
+    } catch (error) {
+      // A refused preparation leaves the show where it was before this step, so the moment still presents; only the caller's own cancellation ends it.
+      signal.throwIfAborted()
+      this.report('layout', error)
+    }
+  }
+
+  /**
    * Says whether a render of a recorded moment may bring its source back into view, so that {@link renderSelection} does not refuse it as a background move over a source the learner hid.
    * A learner's own reader open ({@link ReplayOpening.sendForLearner}, {@link ReplayOpening.sourceReturnOfEntry}) always may: it places the source again, also when the learner closed only its tab or every tab with View: Close All Editor Groups. A committed-moment return may only while its tab survives ({@link recordedSourceCanReturn}); a background move never may.
    * @param uri - Historical display the render would show.

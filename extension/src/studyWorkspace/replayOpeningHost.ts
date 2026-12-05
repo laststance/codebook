@@ -122,6 +122,7 @@ export interface ReplayOpeningHost {
   replayViewport: StudyWorkspace['replayViewport']
   replayNeedsReveal: StudyWorkspace['replayNeedsReveal']
   readonly prepareApplicationGroup: StudyWorkspace['prepareApplicationGroup']
+  readonly prepareRecordedSourceDestination: StudyWorkspace['prepareRecordedSourceDestination']
   readonly assertApplicationReveal: StudyWorkspace['assertApplicationReveal']
   readonly service: StudyWorkspace['service']
   playbackPending: StudyWorkspace['playbackPending']
@@ -559,6 +560,8 @@ export function createReplayOpeningHost(
     },
     prepareApplicationGroup: (...args) =>
       workspace['prepareApplicationGroup'](...args),
+    prepareRecordedSourceDestination: (...args): Promise<void> =>
+      workspace['prepareRecordedSourceDestination'](...args),
     assertApplicationReveal: (...args): void =>
       workspace['assertApplicationReveal'](...args),
     get service() {

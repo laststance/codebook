@@ -1896,13 +1896,17 @@ export class ReplayOpening {
     const viewport = await this.host.ensureReplayViewport(signal)
     signal.throwIfAborted()
     watch.lap('viewport')
+    const sourceReturn = this.recordedSourceReturnOf(bundle)
+    // A source that is shown again (its tab was closed, or a kept Application stands without it) would land in the Application's group beside Cursor's Agent part when that is the main editor's last active group, so the group for the source is made the last active one first (Cycle 0161).
+    await this.host.prepareRecordedSourceDestination(signal, sourceReturn)
+    signal.throwIfAborted()
     // Opening the workspace may focus context over a manually moved source group; restore only when its native tab is inactive. A learner's own open places the source again even when its tab is gone.
     await this.host.renderSelection(
       true,
       !this.host.sourceReady(),
       signal,
       undefined,
-      this.recordedSourceReturnOf(bundle),
+      sourceReturn,
     )
     signal.throwIfAborted()
     if (!this.host.sourceReady())
