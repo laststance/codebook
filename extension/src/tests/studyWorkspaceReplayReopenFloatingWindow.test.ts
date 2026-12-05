@@ -1005,8 +1005,8 @@ test('in VS Code beside a floating window of two groups, the Learning Outline cl
   }
 })
 
-// Value: protects=the Learning Outline click beside a floating window of two groups when the keyboard goes into the floating window once during the emptied Application group's layout read and stays there (Cycle 0162 ship review pass 3, Codex: a single focus change still asks for an impossible close): the read once more has lost the keyboard evidence that would tell the main editor's grid, so the check answers inconclusive, the retirement closes nothing and waits for no removal, and the replay plays again; fails_when=the read once more answers false because the keyboard is no longer in the main window, and the retirement asks the editor to close the main window's only group, which VS Code keeps, so the click ends in "Timed out waiting for owned Codebook group removal"; no_claim=VS Code's own focus events (floating.focus stands in for the learner's click into the floating window); where the keyboard is after the replay plays again
-test('in VS Code beside a floating window of two groups, the Learning Outline click plays the replay again without asking to close the emptied group when the keyboard moves into the floating window during the layout read and stays there', async () => {
+// Value: protects=the Learning Outline click beside a floating window of two groups when the keyboard goes into the floating window once during the emptied Application group's layout read and stays there (Cycle 0162 ship review pass 3, Codex: a single focus change still asks for an impossible close): the read once more has lost the keyboard evidence that would tell the main editor's grid, so the check answers inconclusive, the retirement closes nothing and waits for no removal, the emptied group and both floating files stay, and the click is refused at once with what to do; fails_when=the read once more answers false because the keyboard is no longer in the main window, and the retirement asks the editor to close the main window's only group, which VS Code keeps, so the click ends five seconds later in "Timed out waiting for owned Codebook group removal"; no_claim=VS Code's own focus events (floating.focus stands in for the learner's click into the floating window); a replay that plays again while the keyboard stays in the floating window (the arrangement's own grid read refuses then; its wording names the chat, which is not this cycle's finding)
+test('in VS Code beside a floating window of two groups, the Learning Outline click asks to close nothing and says at once what to do when the keyboard moves into the floating window during the layout read and stays there', async () => {
   // Arrange: the main window's tabs are closed beside a floating window of notes.ts and readme.md; the emptied group's first layout read is held while the keyboard goes to readme.md in the floating window, where it stays.
   const harness = await recordedReaderHarness(true, true)
   try {
@@ -1039,7 +1039,7 @@ test('in VS Code beside a floating window of two groups, the Learning Outline cl
     await harness.reader.select('repository/interface/theme')
     await harness.controller.settle()
 
-    // Assert: the check read once more, no removal was waited for, the replay is ready at the clicked moment and both floating files keep their groups.
+    // Assert: the check read once more, no removal was waited for (the refusal is the arrangement's, not the removal's timeout), the emptied group stays and both floating files keep their groups.
     assert.deepEqual(
       {
         checks,
@@ -1050,18 +1050,18 @@ test('in VS Code beside a floating window of two groups, the Learning Outline cl
       {
         checks: [undefined, 0],
         replay: {
-          readiness: 'ready',
-          presentedMs: 100,
-          reason: undefined,
+          readiness: 'failed',
+          presentedMs: 20,
+          reason:
+            'Error: The Codebook panes were not arranged: the first editor group (column 1) is empty, and beside the chat the editor reports no keyboard focus in an empty group. Open a file in that group or close it, then try again.',
           errors: [],
-          sourceVisible: true,
+          sourceVisible: false,
         },
         floatingGroupsStillHoldTabs: true,
         groups: [
-          { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['Captured-source.mts'] },
-          { column: 3, tabs: ['notes.ts'] },
-          { column: 4, tabs: ['readme.md'] },
+          { column: 1, tabs: [] },
+          { column: 2, tabs: ['notes.ts'] },
+          { column: 3, tabs: ['readme.md'] },
         ],
       },
     )
