@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { RecordingStore } from '../recordingStore'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { recordedReaderHarness } from './studyWorkspaceHarness'
 import {
@@ -19,18 +20,15 @@ test(
     const harness = await recordedReaderHarness(true, true)
     const read = RecordingStore.prototype.read
     let releaseRead = (): void => {}
-    let readEntered = (): void => {}
+    let wasReadEntered = false
     const readHeld = new Promise<void>((resolve) => {
       releaseRead = resolve
-    })
-    const readStarted = new Promise<void>((resolve) => {
-      readEntered = resolve
     })
     RecordingStore.prototype.read = async function (
       this: RecordingStore,
       studyId,
     ) {
-      readEntered()
+      wasReadEntered = true
       await readHeld
       return read.call(this, studyId)
     }
@@ -43,7 +41,11 @@ test(
         action: 'open',
         expectedRevision: harness.controller.state().revision,
       })
-      await readStarted
+      // The wait runs on the real clock, before the clock is faked, and fails naming the missing read when the agent's open never reaches it.
+      await waitUntil(
+        () => wasReadEntered,
+        "the agent's open to reach RecordingStore.read",
+      )
       enableFakeClock(context)
 
       // Act: the library's Open replay finds the load reading; the faked clock passes until the command ends.

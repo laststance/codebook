@@ -1834,6 +1834,7 @@ test('opening the learning replay from the library after only the source tab was
 test('a second learner open that queues nothing keeps the Learning Outline click placing the recorded source again', async () => {
   // Arrange: a saved replay is read at 20 ms, then the learner closes only the source tab.
   const harness = await recordedReaderHarness(true, true)
+  let releasePresentation = (): void => {}
   try {
     await harness.reader.openRecording(harness.studyId)
     await harness.controller.settle()
@@ -1850,8 +1851,12 @@ test('a second learner open that queues nothing keeps the Learning Outline click
 
     // Act: the click queues its seek and its presentation waits; Open replay then finds the recording loading and queues nothing; only then the click's presentation goes on.
     const heldPresentation = harness.holdNextHistoricalDebugRetire()
+    releasePresentation = heldPresentation.release
     const click = harness.reader.select('repository/interface/theme')
-    await heldPresentation.started
+    await whenStepStarted(
+      heldPresentation.started,
+      "the Learning Outline click's presentation to reach the retirement of the shown stop's native state",
+    )
     await harness.reader.openRecording(harness.studyId)
     heldPresentation.release()
     await click
@@ -1875,6 +1880,8 @@ test('a second learner open that queues nothing keeps the Learning Outline click
       },
     )
   } finally {
+    // A test that failed before the click's presentation was reached or released still frees the held presentation.
+    releasePresentation()
     await harness.close()
   }
 })
@@ -2113,7 +2120,10 @@ test("the learner's Open replay while an agent's seek is loading places the sour
     const heldSeek = harness.holdNextHistoricalDebugRetire()
     releaseSeek = heldSeek.release
     sendAgentControl(harness, { action: 'seek', positionMs: 20 })
-    await heldSeek.started
+    await whenStepStarted(
+      heldSeek.started,
+      "the agent's seek to reach the retirement of the shown stop's native state",
+    )
     const learnerOpenSent = whenNextOpenCommandIsSent(harness)
 
     // Act: the library's Open replay finds the seek loading and queues nothing; then the seek leaves its hold and is refused.
@@ -2148,15 +2158,20 @@ test("the learner's Open replay while an agent's seek is loading places the sour
 test('a source tab the learner closes while a Learning Outline click is loading its source stays closed', async () => {
   // Arrange: a saved replay is read at 20 ms with its source in front; the click's source open is held.
   const harness = await recordedReaderHarness(true, true)
+  let releaseSource = (): void => {}
   try {
     await readReplayAt(harness, 20)
     const heldSource = harness.holdNextSource({
       uri: harness.reader.inspect().sourceUri!,
     })
+    releaseSource = heldSource.release
 
     // Act: the learner clicks the item recorded at 100 ms, closes the source tab while its source loads, and the load ends.
     const click = harness.reader.select('repository/interface/theme')
-    await heldSource.started
+    await whenStepStarted(
+      heldSource.started,
+      "the Learning Outline click's source to start opening",
+    )
     closeRecordedSourceTab(harness)
     heldSource.release()
     await click
@@ -2174,6 +2189,8 @@ test('a source tab the learner closes while a Learning Outline click is loading 
       sourceVisible: false,
     })
   } finally {
+    // A test that failed before the held source was released (the closed tab was not found, for one) still frees it.
+    releaseSource()
     await harness.close()
   }
 })
@@ -2327,6 +2344,25 @@ async function whenNextOpenCommandIsSent(
   )
 }
 
+/**
+ * Waits within {@link STEP_REACHED_TIMEOUT_MS} until a step the test holds has been entered, so a step that is never reached fails the test there and names itself, instead of leaving the test waiting for ever with its other holds.
+ * @param started - The `started` receipt of a harness hold (`holdNextHistoricalDebugRetire()`, `holdNextSource()` and the like), or a promise that a replaced `RecordingStore.read` settles when it is entered.
+ * @param description - The step that is expected to be entered, as the timeout names it after "Timed out waiting for".
+ * @returns A promise that settles once the step was entered.
+ * @throws {@link WaitTimeoutError} when the step was not entered within the bound, for a click, seek or open that never reached the step the test holds.
+ * @example const held = harness.holdNextSource({ uri }); const click = harness.reader.select(id); await whenStepStarted(held.started, "the click's source to start opening")
+ */
+async function whenStepStarted(
+  started: Promise<void>,
+  description: string,
+): Promise<void> {
+  let wasStarted = false
+  void started.then(() => {
+    wasStarted = true
+  })
+  await waitUntil(() => wasStarted, description, STEP_REACHED_TIMEOUT_MS)
+}
+
 // Value: protects=the learner's Open replay while an agent's open is reloading a recording that a refused seek left failed with the source tab closed: the reload is refused for the closed source, and the learner's open, which found it loading, loads the recording again, places the source and shows the moment the learner was reading (100 ms) with no failure told; fails_when=the learner's retry finds no committed moment to present, because the agent's open cleared it, and does nothing, so the replay stays failed with no moment and "Codebook could not open the learning replay" is shown for the learner's own open; no_claim=the agent's MCP transport (the service's playback handler is called directly), the held reload (the harness holds the retirement of the shown stop's native state; a real read is slower) and VS Code's own tab close button (closeTabByHand stands in for it)
 test("the learner's Open replay while an agent's reload is loading loads the recording again for the learner after the reload is refused for the closed source tab", async () => {
   // Arrange: a saved replay is read at 100 ms, the learner closes only the source tab, an agent's seek is refused, and the agent's open reloads the recording and waits in its presentation.
@@ -2341,7 +2377,10 @@ test("the learner's Open replay while an agent's reload is loading loads the rec
     const heldReload = harness.holdNextHistoricalDebugRetire()
     releaseReload = heldReload.release
     sendAgentControl(harness, { action: 'open' })
-    await heldReload.started
+    await whenStepStarted(
+      heldReload.started,
+      "the agent's open to reach the retirement of the shown stop's native state",
+    )
     assert.equal(harness.controller.state().readiness, 'loading')
     const learnerOpenSent = whenNextOpenCommandIsSent(harness)
 
@@ -2377,11 +2416,17 @@ test("the learner's Open replay while an agent's reload is loading loads the rec
 test('a source tab the learner closes while a Learning Outline click is loading its source stays closed after an earlier move failed with the source shown', async () => {
   // Arrange: a saved replay is read at 20 ms, an agent's seek to the recorded stop fails while the source tab stays shown, and the click's source open is held.
   const harness = await recordedReaderHarness(true, true)
+  let releasePresentation = (): void => {}
+  let releaseSource = (): void => {}
   try {
     await readReplayAt(harness, 20)
     const heldPresentation = harness.holdHistoricalDebugPresentation(true)
+    releasePresentation = heldPresentation.release
     sendAgentControl(harness, { action: 'seek', positionMs: 100 })
-    await heldPresentation.started
+    await whenStepStarted(
+      heldPresentation.started,
+      "the agent's seek to reach the presentation of the recorded stop",
+    )
     heldPresentation.reject(new Error('The recorded stop could not be shown.'))
     await harness.controller.settle()
     assert.deepEqual(
@@ -2395,10 +2440,14 @@ test('a source tab the learner closes while a Learning Outline click is loading 
     const heldSource = harness.holdNextSource({
       uri: harness.reader.inspect().sourceUri!,
     })
+    releaseSource = heldSource.release
 
     // Act: the learner clicks the item recorded at 100 ms, closes the source tab while its source loads, and the load ends.
     const click = harness.reader.select('repository/interface/theme')
-    await heldSource.started
+    await whenStepStarted(
+      heldSource.started,
+      "the Learning Outline click's source to start opening",
+    )
     closeRecordedSourceTab(harness)
     heldSource.release()
     await click
@@ -2416,6 +2465,9 @@ test('a source tab the learner closes while a Learning Outline click is loading 
       sourceVisible: false,
     })
   } finally {
+    // A test that failed before the held presentation was rejected or the held source was released (the closed tab was not found, for one) still frees both.
+    releasePresentation()
+    releaseSource()
     await harness.close()
   }
 })
@@ -2575,7 +2627,10 @@ test("the learner's Open replay while a Learning Outline click that found the so
     const heldPresentation = harness.holdNextHistoricalDebugRetire()
     releasePresentation = heldPresentation.release
     const click = harness.reader.select('repository/interface/theme')
-    await heldPresentation.started
+    await whenStepStarted(
+      heldPresentation.started,
+      "the Learning Outline click's presentation to reach the retirement of the shown stop's native state",
+    )
     closeRecordedSourceTab(harness)
     const learnerOpenSent = whenNextOpenCommandIsSent(harness)
 
@@ -2719,7 +2774,10 @@ test("the learner's Open replay while an agent's load of the same recording is s
     await harness.reader.open()
     harness.focusChatInSecondarySideBar()
     sendAgentControl(harness, { action: 'open' })
-    await readStarted
+    await whenStepStarted(
+      readStarted,
+      "the agent's open to reach RecordingStore.read",
+    )
     const focusCommandsBefore = harness.viewFocusCommands.length
     const learnerOpenSent = whenNextOpenCommandIsSent(harness)
 
@@ -2788,7 +2846,10 @@ test("the learner's Open replay behind an agent's load that fails reads the reco
     await harness.reader.open()
     harness.focusChatInSecondarySideBar()
     sendAgentControl(harness, { action: 'open' })
-    await firstReadStarted
+    await whenStepStarted(
+      firstReadStarted,
+      "the agent's open to reach its first RecordingStore.read",
+    )
     const focusCommandsBefore = harness.viewFocusCommands.length
     const learnerOpenSent = whenNextOpenCommandIsSent(harness)
 
@@ -2863,7 +2924,10 @@ test(
       await harness.reader.open()
       harness.focusChatInSecondarySideBar()
       sendAgentControl(harness, { action: 'open' })
-      await readStarted
+      await whenStepStarted(
+        readStarted,
+        "the agent's open to reach RecordingStore.read",
+      )
       const focusCommandsBefore = harness.viewFocusCommands.length
       enableFakeClock(context)
 
@@ -2940,7 +3004,10 @@ test("an agent's open whose load restarts after the Application pane was covered
       return read.call(this, studyId)
     }
     sendAgentControl(harness, { action: 'open' })
-    await firstReadStarted
+    await whenStepStarted(
+      firstReadStarted,
+      "the agent's open to reach its first RecordingStore.read",
+    )
 
     // Act: the pane is covered while the load reads, then uncovered, which starts the load again; the first read ends late.
     harness.controller.hide()
@@ -3006,7 +3073,7 @@ test('opening the Study workspace after only the source tab was closed places th
   }
 })
 
-// Value: protects=the line between a learner's Reload and a later agent seek: the learner's Reload failed at its first frame (the controller kept the recording's data), the learner then closes the source tab, and the agent's seek to a readable frame (20 ms) is still refused with the sentence that names Codebook: Focus Captured Source, so the tab stays closed; fails_when=the failed Reload's permission to place the source (replayLoadAwaitingReady is still set, and the load was the learner's) outlives that load, so the agent's seek recreates the tab the learner closed and the replay is ready beside it; no_claim=the agent's MCP transport (the service's playback handler, which the tool calls, is called directly), the Reload button's pane (action('reload-recording') stands in for it), VS Code's own tab close button (closeTabByHand stands in for it) and the real unreadable frame (a throwing RecordingStore.readFrame stands in for it)
+// Value: protects=the line between a learner's Reload and a later agent seek: the learner's Reload failed at its first frame (the controller kept the recording's data), the learner then closes the source tab, and the agent's seek to a readable frame (20 ms) is still refused with the sentence that names Codebook: Focus Captured Source, so the tab stays closed; fails_when=the failed Reload's permission to place the source (the load was the learner's) outlives that load, so the agent's seek recreates the tab the learner closed and the replay is ready beside it; no_claim=the agent's MCP transport (the service's playback handler, which the tool calls, is called directly), the Reload button's pane (action('reload-recording') stands in for it), VS Code's own tab close button (closeTabByHand stands in for it) and the real unreadable frame (a throwing RecordingStore.readFrame stands in for it)
 test("an agent's seek after the learner's Reload failed at its first frame still refuses to place the source tab the learner closed", async () => {
   // Arrange: a saved replay is read at 100 ms, then the learner's Reload fails because the frame cannot be read; the recording's data stays in the controller.
   const harness = await recordedReaderHarness(true, true)
@@ -3028,8 +3095,17 @@ test("an agent's seek after the learner's Reload failed at its first frame still
     }
     await harness.reader.action('reload-recording')
     await harness.controller.settle()
-    assert.equal(harness.controller.state().readiness, 'failed')
-    assert.equal(harness.reader['replayLoadAwaitingReady'], true)
+    // The Reload ended failed at the unreadable frame, as the controller reports it.
+    assert.deepEqual(
+      {
+        readiness: harness.controller.state().readiness,
+        reason: harness.controller.state().reason,
+      },
+      {
+        readiness: 'failed',
+        reason: 'Error: The recorded frame is unreadable.',
+      },
+    )
     // The frame is readable again, and the learner closes only the source tab.
     framesUnreadable = false
     closeRecordedSourceTab(harness)
@@ -3066,6 +3142,7 @@ test("an agent's seek after the learner's Reload failed at its first frame still
 test('a Wiki recording visit re-entering with its layout receipt does not recreate the source tab the learner closes while the source loads', async () => {
   // Arrange: a first Wiki recording visit and its Return to Wiki leave the replay and its layout receipt behind, with the Wiki holding the keyboard.
   const harness = await articleRecordingLayoutHarness(true)
+  let releaseSource = (): void => {}
   try {
     await harness.openRepositoryWiki()
     await harness.reader.openRepositoryEvidence(
@@ -3080,6 +3157,7 @@ test('a Wiki recording visit re-entering with its layout receipt does not recrea
     const sourceUri = harness.reader.inspect().sourceUri
     assert.ok(sourceUri)
     const sourceDocument = harness.holdNextSource({ uri: sourceUri })
+    releaseSource = sourceDocument.release
     const showsBefore = harness.textDocumentShows().length
 
     // Act: the learner presses View recording in the Wiki again and closes the source's tab while its document is loading.
@@ -3089,7 +3167,10 @@ test('a Wiki recording visit re-entering with its layout receipt does not recrea
         () => 'opened',
         (error: unknown) => String(error),
       )
-    await sourceDocument.started
+    await whenStepStarted(
+      sourceDocument.started,
+      "the Wiki recording visit's source document to start opening",
+    )
     closeRecordedSourceTab(harness)
     sourceDocument.release()
     const outcome = await visit
@@ -3113,6 +3194,8 @@ test('a Wiki recording visit re-entering with its layout receipt does not recrea
       },
     )
   } finally {
+    // A test that failed before the held source was released (the closed tab was not found, for one) still frees it.
+    releaseSource()
     await harness.close()
   }
 })

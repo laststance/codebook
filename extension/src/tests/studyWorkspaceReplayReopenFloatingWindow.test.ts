@@ -131,6 +131,11 @@ for (const keyboard of [
       const floating = harness.addFloatingEditorWindow(['notes.ts'])
       const floatingTab = findTab(harness, 'notes.ts')
       assert.ok(floatingTab)
+      // The floating window's own group, kept to see that notes.ts is still in it, not in another group, after the click.
+      const floatingGroup = harness.groups.find((group) =>
+        group.tabs.includes(floatingTab),
+      )
+      assert.ok(floatingGroup)
       await closeMainWindowEditorGroups(harness, floatingTab)
       if (keyboard.inFloatingWindow) floating.focus(0)
       assert.deepEqual(editorGroupTabs(harness), [
@@ -146,9 +151,9 @@ for (const keyboard of [
       assert.deepEqual(
         {
           replay: replayAfterEntry(harness),
-          floatingTabStillOpen: harness.groups.some((group) =>
-            group.tabs.includes(floatingTab),
-          ),
+          floatingGroupStillHoldsTab:
+            harness.groups.includes(floatingGroup) &&
+            floatingGroup.tabs.includes(floatingTab),
           groups: editorGroupTabs(harness),
         },
         {
@@ -159,7 +164,8 @@ for (const keyboard of [
             errors: [],
             sourceVisible: true,
           },
-          floatingTabStillOpen: true,
+          floatingGroupStillHoldsTab: true,
+          // The floating window's group is renumbered from column 2 to column 3 by the placed groups before it.
           groups: [
             { column: 1, tabs: ['codebook · Recorded application'] },
             { column: 2, tabs: ['Captured-source.mts'] },
