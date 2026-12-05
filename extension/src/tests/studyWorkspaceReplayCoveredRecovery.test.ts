@@ -8,6 +8,7 @@ import {
   articleRecordingLayoutHarness,
   recordedReaderHarness,
 } from './studyWorkspaceHarness'
+import { reachHeldPoint } from './utils/reachHeldPoint'
 
 /** The title of the Application pane of a recording, as the reader names it. */
 const APPLICATION_TAB_LABEL = 'codebook · Recorded application'
@@ -274,12 +275,15 @@ test('Seeking after Restore layout from the covered stop presents the refused mo
 test('Focus Application from the covered stop leaves the keyboard in the file the learner chose while the moment was shown again', async () => {
   // Arrange: the replay stopped at 228 ms behind the dragged source, and the frame that shows the moment again is held.
   const harness = await replayFailedBehindDraggedSource()
+  const frame = harness.holdNextImage()
   try {
-    const frame = harness.holdNextImage()
-
     // Act: Focus Application recovers the replay; while its frame is awaited the learner clicks into notes.ts of the third group.
     const focusing = harness.reader.action('focus-app')
-    await frame.started
+    await reachHeldPoint(
+      frame.started,
+      'the frame that shows the moment again',
+      focusing,
+    )
     harness.focusMutableDraft('notes.ts', 3)
     frame.release()
     await focusing
@@ -309,6 +313,8 @@ test('Focus Application from the covered stop leaves the keyboard in the file th
       },
     )
   } finally {
+    // A test that failed before its release still frees the frame.
+    frame.release()
     await harness.close()
   }
 })
@@ -353,7 +359,11 @@ test('Focus Application whose Restore the learner refused by choosing a file in 
 
     // Act: Focus Application starts its Restore; the learner selects notes.ts in the Application's group meanwhile, so the Restore is refused.
     const focusing = harness.reader.action('focus-app')
-    await held.started
+    await reachHeldPoint(
+      held.started,
+      'the first command of the Restore',
+      focusing,
+    )
     harness.focusMutableDraft('notes.ts', 1)
     release()
     await focusing
@@ -387,12 +397,15 @@ test('Focus Application whose Restore the learner refused by choosing a file in 
 test('Focus Application from the covered stop leaves the keyboard in the text the learner clicked into while the moment was shown again', async () => {
   // Arrange: the replay stopped at 228 ms behind the dragged source, and the frame that shows the moment again is held.
   const harness = await replayFailedBehindDraggedSource()
+  const frame = harness.holdNextImage()
   try {
-    const frame = harness.holdNextImage()
-
     // Act: Focus Application recovers the replay; while its frame is awaited the learner clicks into the text of the file in front of the active group.
     const focusing = harness.reader.action('focus-app')
-    await frame.started
+    await reachHeldPoint(
+      frame.started,
+      'the frame that shows the moment again',
+      focusing,
+    )
     const fileBeforeClick = harness.textEditorWithKeyboard()
     harness.workInActiveTextEditor('mouse')
     frame.release()
@@ -413,6 +426,8 @@ test('Focus Application from the covered stop leaves the keyboard in the text th
       },
     )
   } finally {
+    // A test that failed before its release still frees the frame.
+    frame.release()
     await harness.close()
   }
 })
@@ -421,12 +436,15 @@ test('Focus Application from the covered stop leaves the keyboard in the text th
 test('Focus Application from the covered stop leaves the keyboard in the file the learner typed in while the moment was shown again', async () => {
   // Arrange: the replay stopped at 228 ms behind the dragged source, and the frame that shows the moment again is held.
   const harness = await replayFailedBehindDraggedSource()
+  const frame = harness.holdNextImage()
   try {
-    const frame = harness.holdNextImage()
-
     // Act: Focus Application recovers the replay; while its frame is awaited the learner types in the file in front of the active group.
     const focusing = harness.reader.action('focus-app')
-    await frame.started
+    await reachHeldPoint(
+      frame.started,
+      'the frame that shows the moment again',
+      focusing,
+    )
     harness.workInActiveTextEditor('keyboard')
     frame.release()
     await focusing
@@ -441,6 +459,8 @@ test('Focus Application from the covered stop leaves the keyboard in the file th
       { fileWithKeyboard: 'Captured-source.mts', paneWithKeyboard: undefined },
     )
   } finally {
+    // A test that failed before its release still frees the frame.
+    frame.release()
     await harness.close()
   }
 })
@@ -486,12 +506,15 @@ test('Focus Application from the covered stop leaves the keyboard with the learn
 test('Focus Application from the covered stop still gives the Application pane the keyboard when only a command moved the selection meanwhile', async () => {
   // Arrange: the replay stopped at 228 ms behind the dragged source, and the frame that shows the moment again is held.
   const harness = await replayFailedBehindDraggedSource()
+  const frame = harness.holdNextImage()
   try {
-    const frame = harness.holdNextImage()
-
     // Act: while the frame is awaited a command moves the selection of the file in front of the active group.
     const focusing = harness.reader.action('focus-app')
-    await frame.started
+    await reachHeldPoint(
+      frame.started,
+      'the frame that shows the moment again',
+      focusing,
+    )
     harness.jumpInActiveTextEditor()
     frame.release()
     await focusing
@@ -509,6 +532,8 @@ test('Focus Application from the covered stop still gives the Application pane t
       },
     )
   } finally {
+    // A test that failed before its release still frees the frame.
+    frame.release()
     await harness.close()
   }
 })

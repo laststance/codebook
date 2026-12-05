@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { recordedReaderHarness } from './studyWorkspaceHarness'
+import { reachHeldPoint } from './utils/reachHeldPoint'
 
 /** The title of the Application pane of a recording, as the reader names it. */
 const APPLICATION_TAB_LABEL = 'codebook · Recorded application'
@@ -150,12 +151,11 @@ test('Reload saved recording after the source tab was dragged over the Applicati
 test('Reload saved recording over a covered Application is not cancelled by the editor reporting the cover while the frame paints', async () => {
   // Arrange: the replay stopped at 228 ms behind the dragged source, and the next frame's paint is held.
   const harness = await replayFailedBehindDraggedSource()
+  const paint = harness.holdNextImage()
   try {
-    const paint = harness.holdNextImage()
-
     // Act: Reload starts, and while its frame paints the editor reports the Application as covered.
     await harness.reader.action('reload-recording')
-    await paint.started
+    await reachHeldPoint(paint.started, 'the first paint of the Reload')
     harness
       .nativePanels()
       .find((panel) => panel.kind === 'codebook.scopedBrowser')
@@ -176,6 +176,8 @@ test('Reload saved recording over a covered Application is not cancelled by the 
       sourceVisible: true,
     })
   } finally {
+    // A test that failed before its release still frees the paint, before the harness closes.
+    paint.release()
     await harness.close()
   }
 })
