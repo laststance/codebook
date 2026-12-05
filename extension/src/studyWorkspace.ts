@@ -14278,7 +14278,7 @@ export class StudyWorkspace {
    * @param manualEntry - Explicit Open may reconcile a parked App's later manual placement; background acquisition cannot borrow focus for it.
    * @param cancelEntryFocusReturn - Supplied when {@link open} owns the final foreign focus return; retire that older return when later learner input wins.
    * @param forAgentRun - `true` for a live run's viewport ({@link presentation}'s `createViewport`), which an agent starts while the learner may be typing in a chat view, and for an entry an agent asked for ({@link open}, row 613): beside such a view the focus return gives the keyboard only to a place the learner is known to work in ({@link captureApplicationPreparationReturn}, row 612).
-   * @param placesStopFileDestination - Whether the preparation makes the stop files' destination the main editor's last active group ({@link prepareStopFileDestination}); by default a live run's lease (`forAgentRun` without `manualEntry`), and `true` from {@link open} for the Live entry of an agent's run.
+   * @param placesStopFileDestination - Whether the preparation makes the stop files' destination the main editor's last active group ({@link prepareStopFileDestination}); by default a live run's lease (`forAgentRun` without `manualEntry`), and `true` from {@link open} for the Live entry of an agent's run and from the recording's viewport factory when it allocates a new Application group (`ReplayOpening.ensureReplayViewport`), whose recorded source would otherwise land in front of it beside Cursor's Agent part.
    * @returns The registered App in its new owned group, or its learner-chosen group on explicit manual reentry; original groups remain separate.
    * @throws When native scope, original groups or current lifetime cannot be retained safely.
    * @example const panel = await this.prepareApplicationGroup(signal)
@@ -14316,7 +14316,7 @@ export class StudyWorkspace {
    * @param manualEntry - Whether an explicit Open reconciles a parked App.
    * @param cancelEntryFocusReturn - Supplied when {@link open} owns the final foreign focus return.
    * @param forAgentRun - Whether an agent asked for the preparation.
-   * @param placesStopFileDestination - Whether the preparation makes the stop files' destination the main editor's last active group ({@link prepareStopFileDestination}): a live run's lease, and the reader's Live entry of an agent's run ({@link open}).
+   * @param placesStopFileDestination - Whether the preparation makes the stop files' destination the main editor's last active group ({@link prepareStopFileDestination}): a live run's lease, the reader's Live entry of an agent's run ({@link open}), and a recording's new Application group.
    * @returns The registered App.
    * @throws When native scope, original groups or current lifetime cannot be retained safely.
    * @example const panel = await this.runApplicationPreparation(signal, undefined, false, undefined, true, true)
@@ -14376,7 +14376,7 @@ export class StudyWorkspace {
             retiredContextGroup,
             cancelEntryFocusReturn,
             chatReturn,
-            // Only a live run's lease and the reader's Live entry of an agent's run place their stop files; an entry the learner opens does not.
+            // A live run's lease, the reader's Live entry of an agent's run and a recording's new Application group place the destination for their source; the learner's other entries do not.
             placesStopFileDestination,
           }),
       )
@@ -14811,7 +14811,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Says whether a live run's preparation makes the stop files' destination the main editor's last active group: only in Cursor, whose Agent chat part redirects shows into that group, with another editor part beside the main editor that is not VS Code's chat editor window; read by {@link reserveApplicationGroup} and {@link prepareRetainedStopFileDestination}.
+   * Says whether a preparation that places its source's destination (a live run's, or a recording's new Application group) makes that destination the main editor's last active group: only in Cursor, whose Agent chat part redirects shows into that group, with another editor part beside the main editor that is not VS Code's chat editor window; read by {@link reserveApplicationGroup} and {@link prepareRetainedStopFileDestination}.
    * @param onlyEditorPart - `true` when the main editor is the only editor part, where a chat can only be a view.
    * @returns `true` when {@link prepareStopFileDestination} should run; `false` in VS Code (with or without a floating editor window of non-chat tabs), beside a chat editor window, or without another editor part.
    * @example this.stopFileDestinationApplies(false) // => true in Cursor beside its Agent part

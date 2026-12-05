@@ -1818,7 +1818,15 @@ export class ReplayOpening {
       }
       return this.host.replayViewport
     }
-    const panel = await this.host.prepareApplicationGroup(signal)
+    // A new Application group (none stands, as after View: Close All Editor Groups) can be the main editor's last active group; beside Cursor's Agent part the recorded source's show then lands in front of the Application, so the group for the source is made the last active one first (Cycle 0161).
+    const panel = await this.host.prepareApplicationGroup(
+      signal,
+      undefined,
+      false,
+      undefined,
+      false,
+      this.host.app === undefined,
+    )
     panel.title = RECORDED_APPLICATION_PANE_TITLE
     const viewport = new BrowserViewport(
       this.host.selection.studyId!,
