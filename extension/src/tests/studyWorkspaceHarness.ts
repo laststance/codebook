@@ -5391,10 +5391,9 @@ export async function workspaceHarness(
                 activeColumnBeforeMerge = activeTabGroup.viewColumn
               for (let column = 1; column <= count; column++)
                 nativeGroup(column, true)
+              // Only the main part's groups past the new count merge: a layout applies to the active part, so the floating window's groups (counted after the main editor's) and the separate part stay as they are.
               let removed = groups.filter(
-                (group) =>
-                  group !== separateEditorPart?.group &&
-                  group.viewColumn > count,
+                (group) => isMainEditorGroup(group) && group.viewColumn > count,
               )
               // Preserve the old wrappers' pre-merge tabs so exact-equality matching cannot pass accidentally.
               if (cursorGroupWrappers && removed.length) {
@@ -5404,12 +5403,12 @@ export async function workspaceHarness(
                   ...groups
                     .filter(
                       (group) =>
-                        group === separateEditorPart?.group ||
+                        !isMainEditorGroup(group) ||
                         cursorTwoEventContraction ||
                         group.viewColumn <= count,
                     )
                     .map((group) =>
-                      group === separateEditorPart?.group
+                      !isMainEditorGroup(group)
                         ? group
                         : replacedBy(group, {
                             ...group,
@@ -5420,8 +5419,7 @@ export async function workspaceHarness(
                 if (cursorTwoEventContraction)
                   removed = groups.filter(
                     (group) =>
-                      group !== separateEditorPart?.group &&
-                      group.viewColumn > count,
+                      isMainEditorGroup(group) && group.viewColumn > count,
                   )
               }
               const destination = nativeGroup(count)
@@ -5449,6 +5447,9 @@ export async function workspaceHarness(
                   if (group.tabs.includes(view.nativeTab))
                     view.viewColumn = count
               }
+              // The window's groups follow the main editor's remaining groups in the extension API's columns, as they moved on when the main grid gained groups.
+              for (const group of floatingEditorWindow?.groups ?? [])
+                group.viewColumn += count - previousMainGroupCount
               // Cursor first reports copied tabs in both groups, then closes the emptied source group in a second wrapper resync.
               if (cursorTwoEventContraction && removed.length) {
                 changedGroups({ opened: [], closed: [], changed: [...groups] })
@@ -5462,11 +5463,10 @@ export async function workspaceHarness(
                   ...groups
                     .filter(
                       (group) =>
-                        group === separateEditorPart?.group ||
-                        group.viewColumn <= count,
+                        !isMainEditorGroup(group) || group.viewColumn <= count,
                     )
                     .map((group) =>
-                      group === separateEditorPart?.group
+                      !isMainEditorGroup(group)
                         ? group
                         : replacedBy(group, {
                             ...group,
@@ -5481,24 +5481,24 @@ export async function workspaceHarness(
                 groups.length,
                 ...groups.filter(
                   (group) =>
-                    group === separateEditorPart?.group ||
-                    group.viewColumn <= count,
+                    !isMainEditorGroup(group) || group.viewColumn <= count,
                 ),
               )
               if (separateEditorPart)
                 separateEditorPart.group.viewColumn = count + 1
-              // Cursor can replace wrappers again after the merge; native input and visible editors follow those surviving groups.
-              activeTabGroup =
-                groups.find(
-                  (group) =>
-                    group.viewColumn ===
-                    (removed.some(
-                      (previous) =>
-                        previous.viewColumn === activeColumnBeforeMerge,
-                    )
-                      ? count
-                      : activeColumnBeforeMerge),
-                ) ?? activeTabGroup
+              // Cursor can replace wrappers again after the merge; native input and visible editors follow those surviving groups. A group of the floating window keeps the name it had: its column moved with the merge and no main group was removed from it.
+              if (!floatingEditorWindow?.groups.includes(activeTabGroup))
+                activeTabGroup =
+                  groups.find(
+                    (group) =>
+                      group.viewColumn ===
+                      (removed.some(
+                        (previous) =>
+                          previous.viewColumn === activeColumnBeforeMerge,
+                      )
+                        ? count
+                        : activeColumnBeforeMerge),
+                  ) ?? activeTabGroup
               for (const editor of new Set([
                 ...visibleSourceEditors,
                 lastSourceEditor,
