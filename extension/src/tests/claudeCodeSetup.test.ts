@@ -467,6 +467,7 @@ test(
     // Assert
     assert.deepEqual(removed, {
       entry: 'manual-removal-needed',
+      place: { configPath: paths.state, configFolder: paths.directory },
       skill: 'removed',
     })
     assert.deepEqual(whileEntryStands, {
@@ -492,7 +493,7 @@ test(
   },
 )
 
-// Value: protects=the learner reading only what Remove Managed Claude Code Setup really did: nothing, the skill removed, Codebook's record of an MCP server the learner already removed cleared, and for an MCP server that still stands the command that removes it, which Codebook never runs; fails_when=the sentence claims Codebook removed an MCP server (it never does), names a server when only the skill went, reads as a success when nothing was set up, or omits the command for a server that stands; no_claim=the removal's own work and what reaches the learner's screen (the wording is checked here alone; the window tests show it)
+// Value: protects=the learner reading only what Remove Managed Claude Code Setup really did: nothing, the skill removed, Codebook's record of an MCP server the learner already removed cleared, and for an MCP server that still stands the command that removes it, which Codebook never runs, with the configuration file it edits and the CLAUDE_CONFIG_DIR folder (quoted when it needs it) or the word that the variable must not be set; fails_when=the sentence claims Codebook removed an MCP server (it never does), names a server when only the skill went, reads as a success when nothing was set up, omits the command for a server that stands, or names neither the file nor the CLAUDE_CONFIG_DIR of the command (a terminal with another value would edit another file); no_claim=the removal's own work and what reaches the learner's screen (the wording is checked here alone; the window tests show it)
 test('the Claude Code removal sentence names only what the removal did', () => {
   // Arrange / Act
   const nothing = claudeRemovalMessage({
@@ -510,10 +511,15 @@ test('the Claude Code removal sentence names only what the removal did', () => {
   })
   const entryStands = claudeRemovalMessage({
     entry: 'manual-removal-needed',
+    place: { configPath: '/home/me/.claude.json', configFolder: undefined },
     skill: 'not-installed',
   })
   const skillRemovedEntryStands = claudeRemovalMessage({
     entry: 'manual-removal-needed',
+    place: {
+      configPath: '/data/claude config/.claude.json',
+      configFolder: '/data/claude config',
+    },
     skill: 'removed',
   })
   // Assert
@@ -535,11 +541,11 @@ test('the Claude Code removal sentence names only what the removal did', () => {
   )
   assert.equal(
     entryStands,
-    'Codebook keeps its Claude Code MCP server named codebook, because it never removes a server itself: run claude mcp remove codebook --scope user in a terminal, then run Codebook: Remove Managed Claude Code Setup again so Codebook clears its record.',
+    'Codebook keeps its Claude Code MCP server named codebook, because it never removes a server itself: run claude mcp remove codebook --scope user in a terminal where CLAUDE_CONFIG_DIR is not set (it edits /home/me/.claude.json, the file that holds the server), then run Codebook: Remove Managed Claude Code Setup again so Codebook clears its record.',
   )
   assert.equal(
     skillRemovedEntryStands,
-    'Codebook removed its skill from the Claude Code extension. Codebook keeps its Claude Code MCP server named codebook, because it never removes a server itself: run claude mcp remove codebook --scope user in a terminal, then run Codebook: Remove Managed Claude Code Setup again so Codebook clears its record.',
+    "Codebook removed its skill from the Claude Code extension. Codebook keeps its Claude Code MCP server named codebook, because it never removes a server itself: run CLAUDE_CONFIG_DIR='/data/claude config' claude mcp remove codebook --scope user in a terminal (it edits /data/claude config/.claude.json, the file that holds the server), then run Codebook: Remove Managed Claude Code Setup again so Codebook clears its record.",
   )
 })
 
@@ -898,6 +904,7 @@ test(
     // Assert
     assert.deepEqual(removal, {
       entry: 'manual-removal-needed',
+      place: { configPath: paths.state, configFolder: paths.directory },
       skill: 'removed',
     })
     assert.equal(
@@ -952,7 +959,11 @@ test(
     // The removal ran after the setup placed both pieces, so it found both: it removed the skill and kept the entry for the learner to remove.
     assert.deepEqual(removal, {
       status: 'fulfilled',
-      value: { entry: 'manual-removal-needed', skill: 'removed' },
+      value: {
+        entry: 'manual-removal-needed',
+        place: { configPath: paths.state, configFolder: paths.directory },
+        skill: 'removed',
+      },
     })
     assert.ok((await paths.servers()).codebook)
     await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
@@ -1171,9 +1182,9 @@ test(
   },
 )
 
-// Value: protects=the removal when the home .mcp.json gives no answer (it may declare codebook and Claude Code would use that server): the removal says so with its own command, keeps the entry, its record and the launcher the entry runs, and runs no claude mcp remove; fails_when=an unreadable home .mcp.json reads as declaring nothing, so the removal deletes the entry and the launcher on a guess; no_claim=what the file holds (it holds no JSON); a real Claude Code program (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
+// Value: protects=the removal of a setup that has a record while the home .mcp.json gives no answer: the record is settled against the user scope of the recorded file alone, so the removal keeps the entry, its record and the launcher the entry runs, names the command that takes the entry away (with the file it edits), removes the skill and runs no claude mcp remove; fails_when=an unreadable home .mcp.json makes the removal refuse before the recorded user scope is looked at (the record could then never be cleared), or the removal deletes the entry or the launcher; no_claim=what the file holds (it holds no JSON); the removal without a record (it reads every scope); a real Claude Code program (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
-  'Claude Code removal keeps the entry, its record and the launcher when the home .mcp.json is no JSON',
+  'Claude Code removal keeps the entry, its record and the launcher and names the command when the home .mcp.json is no JSON',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -1182,15 +1193,13 @@ test(
     const mcpPath = join(paths.homeRoot, '.mcp.json')
     await writeFile(mcpPath, '{ "mcpServers": ')
     // Act
-    const removal = await removeClaudeCodeSetup(paths.input).then(
-      () => 'removed',
-      (error: Error) => error.message,
-    )
+    const removal = await removeClaudeCodeSetup(paths.input)
     // Assert
     assert.equal(
-      removal,
-      `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${mcpPath} is not JSON. Fix or move that file, then run Codebook: Remove Managed Claude Code Setup again. The skill was removed.`,
+      claudeRemovalMessage(removal),
+      `Codebook removed its skill from the Claude Code extension. ${removeByHandSentence(paths)}`,
     )
+    assert.equal(await readFile(mcpPath, 'utf8'), '{ "mcpServers": ')
     assert.ok((await paths.servers()).codebook)
     assert.ok(await exists(claudeEntryReceiptPath(paths.storageRoot)))
     assert.ok(await exists(paths.launcherPath))
@@ -1280,6 +1289,7 @@ test(
     // Assert
     assert.deepEqual(removed, {
       entry: 'manual-removal-needed',
+      place: { configPath: paths.state, configFolder: paths.directory },
       skill: 'removed',
     })
     await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })

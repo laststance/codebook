@@ -79,6 +79,18 @@ const unprovenSetupSentence = (file: ConfigFile): string =>
   unprovenSentence(file, SET_UP_COMMAND)
 
 /**
+ * What the learner reads when the removal finds that its record names the `.claude.json` while the older `.config.json` is in effect and holds a `codebook` server that is not Codebook's, written out so a change of its wording fails the tests: the sentence sends the learner to the recorded file and never to the server in front of them.
+ * @param paths - The fixture's `.claude.json` (`state`) and `.config.json` (`olderState`).
+ * @returns The whole sentence.
+ * @example otherFileHoldsServerSentence({ state: '/tmp/x/.claude.json', olderState: '/tmp/x/.config.json' }) // => 'Codebook added its Claude Code MCP server named codebook to /tmp/x/.claude.json, but Claude Code uses /tmp/x/.config.json now, where a server named codebook stands that is not Codebook\'s, …'
+ */
+const otherFileHoldsServerSentence = (paths: {
+  state: string
+  olderState: string
+}): string =>
+  `Codebook added its Claude Code MCP server named codebook to ${paths.state}, but Claude Code uses ${paths.olderState} now, where a server named codebook stands that is not Codebook's, so Codebook leaves that server alone, cannot tell whether its own still stands, and keeps its record: make ${paths.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), run claude mcp remove codebook --scope user there, then run ${REMOVE_COMMAND} again.`
+
+/**
  * Makes the stand-in program, a private storage, a home folder and a managed folder (not created: no organization file stands), and points `CLAUDE_CONFIG_DIR` at the folder of the stand-in's `.claude.json`; the folders are removed and the variable is restored when the test ends.
  * @param context - The test context.
  * @returns The paths, the stand-in's files and the helpers a test reads its results with.
@@ -129,7 +141,9 @@ const setUp = (paths: Paths, spec: ClaudeMcpEntrySpec) =>
 
 /** Runs the removal's entry step with the fixture's folders. */
 const takeAway = (paths: Paths) =>
-  removeClaudeMcpEntry(paths.storageRoot, paths.homeRoot)
+  removeClaudeMcpEntry(paths.storageRoot, paths.homeRoot).then(
+    ({ entry }) => entry,
+  )
 
 /**
  * Turns the end of a step into text a test compares: the sentence of the refusal, or `finished` when none came.
@@ -367,7 +381,7 @@ test(
   },
 )
 
-// Value: protects=the learner's own codebook server in the older .config.json that Claude Code now uses: it equals the entry Codebook recorded for .claude.json in command and arguments, but the record names the other file, so the removal keeps it, runs no claude mcp remove, and keeps the record; fails_when=the record of one file authorizes the removal from another, and the learner's server is deleted from the file Claude Code uses; no_claim=a real Claude Code program (the stand-in removes from the active file the way claude mcp remove does)
+// Value: protects=the learner's own codebook server in the older .config.json that Claude Code now uses: it equals the entry Codebook recorded for .claude.json in command and arguments, but the record names the other file, so the removal keeps it, runs no claude mcp remove, keeps the record and sends the learner to the recorded file instead of to their own server; fails_when=the record of one file authorizes the removal from another, the learner's server is deleted from the file Claude Code uses, or the sentence tells the learner to remove the server in front of them (that never settles the record); no_claim=a real Claude Code program (the stand-in removes from the active file the way claude mcp remove does)
 test(
   'Claude Code removal keeps an equal entry in the older .config.json when the record names the .claude.json',
   POSIX_ONLY,
@@ -382,7 +396,7 @@ test(
     // Act
     const message = await messageOf(takeAway(paths))
     // Assert
-    assert.equal(message, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+    assert.equal(message, otherFileHoldsServerSentence(paths))
     assert.deepEqual(
       (await readFakeClaudeServers(paths.olderState)).codebook,
       learners,
@@ -396,7 +410,7 @@ test(
   },
 )
 
-// Value: protects=a setup that finds an equal entry in another file than the record names: the entry is current but not Codebook's, and the record stays, because the entry it names may still stand in the file it names (the older .config.json that now takes precedence need not be the last word); the removal keeps the equal entry; fails_when=the record is dropped (the entry in .claude.json is then no longer removable through Codebook and its launcher is deleted under it), or the record is rewritten to name the other file (the removal then deletes the learner's equal entry of the older .config.json); no_claim=a real Claude Code program (the stand-in keeps the entries in the active file)
+// Value: protects=a setup that finds an equal entry in another file than the record names: the entry is current but not Codebook's, and the record stays, because the entry it names may still stand in the file it names (the older .config.json that now takes precedence need not be the last word); the removal keeps the equal entry and sends the learner to the recorded file; fails_when=the record is dropped (the entry in .claude.json is then no longer removable through Codebook and its launcher is deleted under it), or the record is rewritten to name the other file (the removal then deletes the learner's equal entry of the older .config.json); no_claim=a real Claude Code program (the stand-in keeps the entries in the active file)
 test(
   'Claude Code setup keeps the record that names another file than the one holding an equal entry',
   POSIX_ONLY,
@@ -417,7 +431,7 @@ test(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
       recordOf(paths, SPEC),
     )
-    assert.equal(removal, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+    assert.equal(removal, otherFileHoldsServerSentence(paths))
     assert.deepEqual(
       (await readFakeClaudeServers(paths.olderState)).codebook,
       learners,
@@ -601,14 +615,14 @@ test(
   },
 )
 
-// Value: protects=a .claude.json that is a dotfiles link re-pointed at another file: the entry Codebook added is in the first target, an equal entry stands in the second, and the removal keeps the second (the record names the first target); fails_when=only the spelled path is compared, so the removal deletes the entry of the file the link leads to now; no_claim=a real Claude Code program; the re-pointing happens before the removal starts, not during it (the next tests re-point during it)
+// Value: protects=a .claude.json that is a dotfiles link re-pointed at another file: the entry Codebook added is in the first target, an equal entry stands in the second, and the removal keeps the second and names the first target as the file to go back to (the record names the first target); fails_when=only the spelled path is compared, so the removal deletes the entry of the file the link leads to now, or the sentence tells the learner to remove the equal entry of the second; no_claim=a real Claude Code program; the re-pointing happens before the removal starts, not during it (the next tests re-point during it)
 test(
   'Claude Code removal keeps an equal entry behind a .claude.json link that now leads to another file',
   POSIX_ONLY,
   async (context) => {
     // Arrange
     const paths = await fixture(context)
-    const { second, relink } = await linkConfigIntoDotfiles(paths, '{}')
+    const { first, second, relink } = await linkConfigIntoDotfiles(paths, '{}')
     await setUp(paths, SPEC)
     await copyFile(
       join(paths.realDirectory, 'dotfiles', 'claude-a.json'),
@@ -618,7 +632,10 @@ test(
     // Act
     const message = await messageOf(takeAway(paths))
     // Assert
-    assert.equal(message, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+    assert.equal(
+      message,
+      `Codebook added its Claude Code MCP server named codebook to ${first} (reached through ${paths.state}), but Claude Code uses ${second} (reached through ${paths.state}) now, where a server named codebook stands that is not Codebook's, so Codebook leaves that server alone, cannot tell whether its own still stands, and keeps its record: make ${paths.state} lead to ${first} again, run claude mcp remove codebook --scope user there, then run Codebook: Remove Managed Claude Code Setup again.`,
+    )
     assert.deepEqual((await readFakeClaudeServers(second)).codebook, {
       type: 'stdio',
       command: '/usr/bin/node',

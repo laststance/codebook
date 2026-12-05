@@ -112,7 +112,9 @@ const recordOf = (
  * @example await takeAway(paths) // => 'manual-removal-needed' while Codebook's entry stands
  */
 const takeAway = (paths: { storageRoot: string; homeRoot: string }) =>
-  removeClaudeMcpEntry(paths.storageRoot, paths.homeRoot)
+  removeClaudeMcpEntry(paths.storageRoot, paths.homeRoot).then(
+    ({ entry }) => entry,
+  )
 
 // Value: protects=the Claude Code setup adding Codebook's MCP server to the user scope through the program's own command, run from the home folder so no project file is touched, and recording what it added; fails_when=no entry stands afterwards, the command runs in another folder, or the record is missing; no_claim=a real Claude Code program or its real .claude.json (the stand-in program writes the file in Claude Code's shape and Codebook reads that same file)
 test(
@@ -1172,7 +1174,7 @@ test(
   },
 )
 
-// Value: protects=the removal never deleting the learner's server (O13-R1): with an active .config.json that holds a codebook server of the learner's, the entry Codebook recorded in the .claude.json is not the one Claude Code uses, so the removal keeps the learner's server and runs no remove; fails_when=the removal judges the .claude.json, finds the recorded entry and runs claude mcp remove, which deletes the learner's server from the file Claude Code uses; no_claim=a real Claude Code program (the stand-in removes from the active file the way claude mcp remove does)
+// Value: protects=the removal never deleting the learner's server (O13-R1): with an active .config.json that holds a codebook server of the learner's, the entry Codebook recorded in the .claude.json is not the one Claude Code uses, so the removal keeps the learner's server, runs no remove and sends the learner to the recorded .claude.json instead of to their own server; fails_when=the removal judges the .claude.json, finds the recorded entry and runs claude mcp remove, which deletes the learner's server from the file Claude Code uses, or the sentence tells the learner to remove the server in front of them; no_claim=a real Claude Code program (the stand-in removes from the active file the way claude mcp remove does)
 test(
   'Claude Code removal keeps a codebook server of the active .config.json although the .claude.json holds the recorded entry',
   POSIX_ONLY,
@@ -1197,7 +1199,10 @@ test(
       (error: Error) => error.message,
     )
     // Assert
-    assert.equal(message, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+    assert.equal(
+      message,
+      `Codebook added its Claude Code MCP server named codebook to ${paths.state}, but Claude Code uses ${paths.olderState} now, where a server named codebook stands that is not Codebook's, so Codebook leaves that server alone, cannot tell whether its own still stands, and keeps its record: make ${paths.state} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), run claude mcp remove codebook --scope user there, then run Codebook: Remove Managed Claude Code Setup again.`,
+    )
     assert.deepEqual(
       (await readFakeClaudeServers(paths.olderState)).codebook,
       own,

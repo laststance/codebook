@@ -96,7 +96,9 @@ const setUp = (paths: Paths, spec: ClaudeMcpEntrySpec) =>
 
 /** Runs the removal's entry step with the fixture's folders. */
 const takeAway = (paths: Paths) =>
-  removeClaudeMcpEntry(paths.storageRoot, paths.homeRoot)
+  removeClaudeMcpEntry(paths.storageRoot, paths.homeRoot).then(
+    ({ entry }) => entry,
+  )
 
 /**
  * Turns the end of a step into text a test compares: the sentence of the refusal, or `finished` when none came.
