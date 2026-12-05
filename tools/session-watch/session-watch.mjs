@@ -15,6 +15,7 @@
  *
  * State lives in $XDG_STATE_HOME/codebook/session-watch (default ~/.local/state/codebook/session-watch). Only process
  * names are read (never command lines), so no secret in an argument is ever recorded.
+ * $SESSION_WATCH_GIT_DEADLINE_MS replaces the default of {@link GIT_LOOKUPS_DEADLINE_MS} (the tests shorten it).
  */
 import { execFileSync } from 'node:child_process'
 import {
@@ -26,9 +27,15 @@ import {
 } from 'node:fs'
 import { cpus, homedir, loadavg } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 
 const STALE_MS = 10 * 60 * 1000
+// The longest one command may run before its read counts as failed.
+const COMMAND_TIMEOUT_MS = 4000
+// Every Git lookup of one sample ends this long after the sample starts. The hook that may run the sample is killed after 5 s (.claude/settings.json), so this leaves the rest of the sample (other reads, the write, the output) 2.5 s.
+const GIT_LOOKUPS_DEADLINE_MS =
+  Number(process.env.SESSION_WATCH_GIT_DEADLINE_MS) || 2500
 const HISTORY_LIMIT_BYTES = 2_000_000
 const HEAVY_TOOLS = [
   'tsc',
@@ -63,6 +70,24 @@ const GIT_REPOSITORY_VARIABLES = [
 ]
 
 /**
+ * Runs a read-only system command and returns its stdout; throws when it fails or exceeds its time limit
+ * (`error.code` is `'ETIMEDOUT'` for the limit). Called by {@link run} and {@link gitCommonDir}, which differ in what a failure means.
+ * @param {string} file - The program.
+ * @param {string[]} args - Its arguments.
+ * @param {NodeJS.ProcessEnv} env - The child's environment.
+ * @param {number} timeoutMs - The limit, in whole milliseconds.
+ * @returns {string} stdout.
+ * @example read('sysctl', ['-n', 'hw.ncpu'], process.env, 4000) // => '16\n'
+ */
+const read = (file, args, env, timeoutMs) =>
+  execFileSync(file, args, {
+    encoding: 'utf8',
+    env,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: timeoutMs,
+  })
+
+/**
  * Runs a read-only system command and returns its stdout, or null when it fails or times out.
  * @param {string} file - The program.
  * @param {string[]} args - Its arguments.
@@ -72,12 +97,7 @@ const GIT_REPOSITORY_VARIABLES = [
  */
 const run = (file, args, env = process.env) => {
   try {
-    return execFileSync(file, args, {
-      encoding: 'utf8',
-      env,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 4000,
-    })
+    return read(file, args, env, COMMAND_TIMEOUT_MS)
   } catch {
     return null
   }
@@ -161,14 +181,16 @@ const workingDirectory = (pid) => {
 }
 
 /**
- * Returns the absolute common Git directory of a folder (shared by a checkout and all its worktrees), or '' outside Git.
+ * Returns the absolute common Git directory of a folder (shared by a checkout and all its worktrees), '' outside Git
+ * or when git fails, and null when git did not answer within its time limit (the folder stays unclassified).
  * @param {string} folder - Any folder.
- * @returns {string} The common Git directory, or ''.
+ * @param {number} [timeoutMs] - How long git may take, in whole milliseconds (default: {@link COMMAND_TIMEOUT_MS}).
+ * @returns {string | null} The common Git directory, '', or null on a timeout.
  * @example gitCommonDir('/Users/me/laststance/codebook/.claude/worktrees/x') // => '/Users/me/laststance/codebook/.git'
  */
-const gitCommonDir = (folder) =>
-  (
-    run(
+const gitCommonDir = (folder, timeoutMs = COMMAND_TIMEOUT_MS) => {
+  try {
+    return read(
       'git',
       ['-C', folder, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
       Object.fromEntries(
@@ -176,14 +198,19 @@ const gitCommonDir = (folder) =>
           ([name]) => !GIT_REPOSITORY_VARIABLES.includes(name),
         ),
       ),
-    ) ?? ''
-  ).trim()
+      timeoutMs,
+    ).trim()
+  } catch (error) {
+    // Only a timeout leaves the folder unclassified; git's own refusal (exit 128 outside a repository) is an answer.
+    return error?.code === 'ETIMEDOUT' ? null : ''
+  }
+}
 
 /**
  * Names the project of a working directory: `codebook` for this repository, its worktrees and, when the watcher runs
  * from a worktree, the checkout the worktree belongs to (same common Git directory); else the path from home.
  * @param {string} cwd - The working directory.
- * @param {(folder: string) => string} [commonDirOf] - Resolves a folder's common Git directory (tests pass a stand-in).
+ * @param {(folder: string) => string | null} [commonDirOf] - Resolves a folder's common Git directory, '' or null when it has none (tests pass a stand-in).
  * @returns {string} The project label.
  * @example projectOf('/Users/me/laststance/codebook') // => 'codebook' (also from a worktree's copy of the watcher)
  */
@@ -231,7 +258,7 @@ export const treeLoad = (rootPid, processes) => {
 /**
  * Decides VM count and build cap from the sessions and host headroom. Unread sessions (null) give the conservative
  * `unknown` verdict: one VM and one build-running worker, never Codebook alone.
- * @param {{ project: string, cpu: number, rssMb: number, heavy: string[] }[] | null} sessions - Claude Code sessions, or null when the process list could not be read.
+ * @param {{ project: string, cpu: number, rssMb: number, heavy: string[] }[] | null} sessions - Claude Code sessions, or null when the process list could not be read or a session's folder could not be classified in time.
  * @param {{ load1: number, cores: number, freePercent: number }} host - Host headroom.
  * @returns {{ mode: 'codebook-alone' | 'shared' | 'unknown', vms: 1 | 2, buildCap: number, signature: string }}
  * @example verdict([{ project: 'codebook', cpu: 10, rssMb: 800, heavy: [] }], { load1: 6, cores: 16, freePercent: 60 }) // => { mode: 'codebook-alone', vms: 2, buildCap: 4, … }
@@ -265,16 +292,32 @@ export const verdict = (sessions, host) => {
 }
 
 /**
- * Takes one sample of sessions, host and VMs, with its verdict.
+ * Takes one sample of sessions, host and VMs, with its verdict. All its Git lookups share one deadline
+ * ({@link GIT_LOOKUPS_DEADLINE_MS} after the sample starts), so a hook that samples synchronously ends before Claude Code
+ * kills it; a lookup the deadline leaves no time for, or cuts short, gives the cautious `unknown` verdict.
  * @returns {object} The status written to status.json.
  * @example sample().verdict.mode // => 'codebook-alone'
  */
 const sample = () => {
+  const lookupDeadline = performance.now() + GIT_LOOKUPS_DEADLINE_MS
   const processes = readProcesses()
   // One sample asks git once per folder: the watcher's own checkout is compared with every session's.
   const commonDirs = new Map()
+  let lookupUnfinished = false
   const commonDirOf = (folder) => {
-    if (!commonDirs.has(folder)) commonDirs.set(folder, gitCommonDir(folder))
+    if (!commonDirs.has(folder)) {
+      const remainingMs = lookupDeadline - performance.now()
+      // No lookup starts once the deadline has passed, and none may run beyond it.
+      const dir =
+        remainingMs > 0
+          ? gitCommonDir(
+              folder,
+              Math.min(COMMAND_TIMEOUT_MS, Math.ceil(remainingMs)),
+            )
+          : null
+      if (dir === null) lookupUnfinished = true
+      commonDirs.set(folder, dir ?? '')
+    }
     return commonDirs.get(folder)
   }
   // An unreadable process list keeps sessions null, so the verdict cannot read it as an idle machine.
@@ -309,7 +352,8 @@ const sample = () => {
     at: new Date().toISOString(),
     sessions,
     host,
-    verdict: verdict(sessions, host),
+    // A folder left unclassified may be another project, so the verdict is as cautious as for an unreadable process list.
+    verdict: verdict(lookupUnfinished ? null : sessions, host),
   }
 }
 

@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -24,6 +24,19 @@ import {
   usableStatus,
   verdict,
 } from '../../../tools/session-watch/session-watch.mjs'
+
+/**
+ * Writes an executable shell script into a folder that a test puts alone on the watcher's PATH, as a stand-in for a system command.
+ * @param {string} folder - The folder.
+ * @param {string} name - The command's name.
+ * @param {string[]} lines - The script's lines after its shebang.
+ * @example writeFakeCommand(binFolder, 'ps', ['exit 1'])
+ */
+const writeFakeCommand = (folder, name, lines) => {
+  const path = join(folder, name)
+  writeFileSync(path, ['#!/bin/sh', ...lines, ''].join('\n'))
+  chmodSync(path, 0o755)
+}
 
 // Value: protects=the owner's rule that Codebook alone gets two QA VMs; fails_when=a lone Codebook session reads as shared; no_claim=how processes are read
 test('a lone Codebook session with headroom gives two QA VMs and four build-running workers', () => {
@@ -504,4 +517,90 @@ test('a subfolder of a sibling worktree is Codebook while the watcher inherits a
 
   // Assert
   assert.equal(project, 'codebook')
+})
+
+// Value: protects=a hook's synchronous sample ending inside Claude Code's 5 s hook limit when git is slow for other projects' folders; fails_when=a lookup keeps its own 4 s limit instead of what the sample's deadline leaves (a 3 s answer then still classifies the folder, so three folders take 9 s and read as Codebook alone), later folders are still asked after the deadline, or the folders left unclassified read as another project (mode shared, two build-running workers) instead of the cautious unknown verdict (one QA VM, one build-running worker); no_claim=the real git, ps, lsof and memory_pressure, and the production deadline of 2.5 s (SESSION_WATCH_GIT_DEADLINE_MS shortens it to 1 s here; scripts stand in for the four commands, the git one runs under the test's own Node)
+test('a sample whose Git lookups of other projects run past the deadline stops them there and gives the cautious unknown verdict', () => {
+  // Arrange: three Claude Code sessions in three other folders; git answers at once for the watcher's own checkout and after 3 s, past the 1 s deadline, for the others.
+  const root = mkdtempSync(join(tmpdir(), 'session-watch-'))
+  const binFolder = join(root, 'bin')
+  const gitAsked = join(root, 'git-asked.txt')
+  const gitAnswered = join(root, 'git-answered.txt')
+  mkdirSync(binFolder)
+  writeFileSync(gitAsked, '')
+  writeFileSync(gitAnswered, '')
+  const watcher = fileURLToPath(
+    new URL('../../../tools/session-watch/session-watch.mjs', import.meta.url),
+  )
+  const watcherCheckout = resolve(dirname(realpathSync(watcher)), '..', '..')
+  writeFakeCommand(binFolder, 'ps', [
+    "echo '100 1 1.0 1024 ttys001 /usr/local/bin/claude'",
+    "echo '101 1 1.0 1024 ttys002 /usr/local/bin/claude'",
+    "echo '102 1 1.0 1024 ttys003 /usr/local/bin/claude'",
+  ])
+  // lsof is called as `lsof -a -p <pid> -d cwd -Fn`.
+  writeFakeCommand(binFolder, 'lsof', ['echo "n/elsewhere/project-$3"'])
+  // Plenty of free memory, so a verdict of mode shared would allow two build-running workers.
+  writeFakeCommand(binFolder, 'memory_pressure', [
+    "echo 'System-wide memory free percentage: 60%'",
+  ])
+  // git is called as `git -C <folder> rev-parse …`. A Node script has no child process that could outlive the watcher's timeout.
+  const fakeGit = join(binFolder, 'git')
+  writeFileSync(
+    fakeGit,
+    [
+      `#!${process.execPath}`,
+      "const { appendFileSync } = require('node:fs')",
+      'const folder = process.argv[3]',
+      `appendFileSync(${JSON.stringify(gitAsked)}, folder + '\\n')`,
+      `if (folder === ${JSON.stringify(watcherCheckout)}) process.stdout.write('/own/.git\\n')`,
+      'else setTimeout(() => {',
+      `  appendFileSync(${JSON.stringify(gitAnswered)}, folder + '\\n')`,
+      "  process.stdout.write('/own/.git\\n')",
+      '}, 3000)',
+      '',
+    ].join('\n'),
+  )
+  chmodSync(fakeGit, 0o755)
+  try {
+    // Act
+    const printed = execFileSync(process.execPath, [watcher, '--print'], {
+      encoding: 'utf8',
+      env: {
+        PATH: binFolder,
+        XDG_STATE_HOME: join(root, 'state'),
+        SESSION_WATCH_GIT_DEADLINE_MS: '1000',
+      },
+    })
+    const status = JSON.parse(
+      readFileSync(
+        join(root, 'state', 'codebook', 'session-watch', 'status-v2.json'),
+        'utf8',
+      ),
+    )
+    const otherFoldersAsked = readFileSync(gitAsked, 'utf8')
+      .split('\n')
+      .filter((folder) => folder !== '' && folder !== watcherCheckout)
+    const foldersAnswered = readFileSync(gitAnswered, 'utf8')
+      .split('\n')
+      .filter((folder) => folder !== '')
+
+    // Assert
+    assert.match(printed, /: unknown\. Claude Code sessions: 3 /)
+    assert.match(printed, /1 QA VM\(s\), at most 1 build-running workers/)
+    assert.deepEqual(status.verdict, {
+      mode: 'unknown',
+      vms: 1,
+      buildCap: 1,
+      signature: 'unknown|vms=1|cap=1',
+    })
+    // The first slow lookup is ended at the deadline, before its 3 s answer, and the other two folders are never asked.
+    assert.deepEqual(foldersAnswered, [])
+    assert.ok(
+      otherFoldersAsked.length <= 1,
+      `git was asked about ${otherFoldersAsked.length} other folders`,
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
