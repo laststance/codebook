@@ -387,7 +387,7 @@ test('the fake editor keeps reporting the focused file after a close request who
       true,
     )
 
-    // Assert
+    // Assert: the refused tab stays open and in front, and the other group's front tab is gone.
     assert.equal(closed, false)
     assert.equal(
       harness.editor.window.activeTextEditor?.document.uri.path
@@ -395,6 +395,60 @@ test('the fake editor keeps reporting the focused file after a close request who
         .at(-1),
       'focused.txt',
     )
+    const remainingTabs = harness.editor.window.tabGroups.all.flatMap(
+      (group) => group.tabs,
+    )
+    assert.equal(remainingTabs.includes(closing.tab), false)
+    assert.equal(remainingTabs.includes(focused.tab), true)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the fake editor's late report of the active text editor reaching the reader once per close, in the order the editor delivers it, when a second close follows the first report while the editor's delayed report of the learner's tab is still on its way; fails_when=the timer of the first close's delayed report clears the pending state of the second close's report and tells the listeners the active text editor before the second report was delivered, so a test of the second close sees a report no host sends at that moment; why_new=Cycle 0161 final-range review (CodeRabbit CLI, F8); seam=the harness's closeTabs, reportTextEditorLateAfterClose with learnerSelects and lateTextEditorReportDeliveries; no_claim=the host's own delay between two reports
+test('the fake editor does not end the pending report of a second close when the delayed report of the first close comes due', async () => {
+  // Arrange: one group with notes.txt, front.txt and closing.txt in front; closing the front tab puts front.txt in front, and the learner selects notes.txt before the editor reports.
+  const harness = await workspaceHarness(false)
+  try {
+    const notes = harness.focusMutableDraft('notes.txt')
+    harness.focusMutableDraft('front.txt')
+    const closing = harness.focusMutableDraft('closing.txt')
+    harness.reportTextEditorLateAfterClose({ learnerSelects: 'notes.txt' })
+    const reports: { file: string | undefined; deliveries: number }[] = []
+    let closedSecondTab: Promise<boolean> | undefined
+    const subscription = harness.editor.window.onDidChangeActiveTextEditor(
+      (editor) => {
+        const deliveries = harness.lateTextEditorReportDeliveries().length
+        reports.push({
+          file: editor?.document.uri.path.split('/').at(-1),
+          deliveries,
+        })
+        // The first report names the tab the close put in front; the learner's tab, notes.txt, closes in the next task, before the first report's delayed follow-up is due.
+        if (deliveries === 1 && !closedSecondTab)
+          setImmediate(() => {
+            closedSecondTab = harness.editor.window.tabGroups.close(
+              [notes.tab],
+              true,
+            )
+          })
+      },
+    )
+
+    // Act
+    await harness.editor.window.tabGroups.close([closing.tab], true)
+    await waitUntil(
+      () => harness.lateTextEditorReportDeliveries().length === 2,
+      'the late report of the second close',
+      2_000,
+    )
+    await closedSecondTab
+    subscription.dispose()
+
+    // Assert: the second report is the only one after the first close's two; nothing named the active text editor before it was delivered.
+    assert.deepEqual(reports, [
+      { file: 'front.txt', deliveries: 1 },
+      { file: 'front.txt', deliveries: 2 },
+    ])
   } finally {
     await harness.close()
   }
