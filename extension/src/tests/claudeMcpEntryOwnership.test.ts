@@ -53,12 +53,30 @@ const NEXT_SPEC: ClaudeMcpEntrySpec = {
 }
 const REMOVE_COMMAND = 'Codebook: Remove Managed Claude Code Setup'
 const SET_UP_COMMAND = 'Codebook: Set Up AI Chat'
+/** What the learner reads when a managed file of the learner's organization provides a server named codebook: Claude Code does not let the learner remove such a server, so the sentence names the administrator and no `claude mcp remove`. */
+const ORGANIZATION_SENTENCE =
+  "Your organization provides a Claude Code MCP server named codebook in a managed file, and Claude Code uses it in place of a server of that name in your user scope, so Codebook adds nothing and keeps your organization's server. Claude Code does not let you remove a server your organization provides: contact your administrator about it, then run Codebook: Set Up AI Chat again."
+/** The configuration file in effect and the folder `CLAUDE_CONFIG_DIR` names, as the stand-in's `state` and `configDirectory` give them. */
+interface ConfigFile {
+  state: string
+  configDirectory: string
+}
+
+/**
+ * What the learner reads when a server equals a record that cannot show that Codebook added it (the record names no file, or is pending), written out so a change of its wording fails the tests: the command that takes the server away names the configuration file it edits and the folder that `CLAUDE_CONFIG_DIR` names.
+ * @param file - The configuration file in effect and its folder.
+ * @param retryCommand - The command the sentence tells the learner to run again.
+ * @returns The whole sentence.
+ * @example unprovenSentence({ state: '/tmp/x/.claude.json', configDirectory: '/tmp/x' }, 'Codebook: Set Up AI Chat') // => 'Codebook keeps the Claude Code MCP server named codebook and its record: … To take it away, run CLAUDE_CONFIG_DIR=/tmp/x claude mcp remove codebook --scope user in a terminal (it edits /tmp/x/.claude.json, the file that holds the server), then run Codebook: Set Up AI Chat again.'
+ */
+const unprovenSentence = (file: ConfigFile, retryCommand: string): string =>
+  `Codebook keeps the Claude Code MCP server named codebook and its record: the record cannot show that Codebook added this server (an earlier release wrote it without a configuration file, or Codebook stopped before it confirmed its own add), so Codebook cannot tell whether an earlier release added the server or you did. To take it away, run CLAUDE_CONFIG_DIR=${file.configDirectory} claude mcp remove codebook --scope user in a terminal (it edits ${file.state}, the file that holds the server), then run ${retryCommand} again.`
 /** What the learner reads when the removal meets a server that equals a record that cannot show that Codebook added it (the record names no file, or is pending). */
-const UNPROVEN_REMOVAL_SENTENCE =
-  'Codebook keeps the Claude Code MCP server named codebook and its record: the record cannot show that Codebook added this server (an earlier release wrote it without a configuration file, or Codebook stopped before it confirmed its own add), so Codebook cannot tell whether an earlier release added the server or you did. To take it away, run claude mcp remove codebook --scope user yourself, then run Codebook: Remove Managed Claude Code Setup again.'
+const unprovenRemovalSentence = (file: ConfigFile): string =>
+  unprovenSentence(file, REMOVE_COMMAND)
 /** What the learner reads when the setup meets a server that equals a record that cannot show that Codebook added it. */
-const UNPROVEN_SETUP_SENTENCE =
-  'Codebook keeps the Claude Code MCP server named codebook and its record: the record cannot show that Codebook added this server (an earlier release wrote it without a configuration file, or Codebook stopped before it confirmed its own add), so Codebook cannot tell whether an earlier release added the server or you did. To take it away, run claude mcp remove codebook --scope user yourself, then run Codebook: Set Up AI Chat again.'
+const unprovenSetupSentence = (file: ConfigFile): string =>
+  unprovenSentence(file, SET_UP_COMMAND)
 
 /**
  * Makes the stand-in program, a private storage, a home folder and a managed folder (not created: no organization file stands), and points `CLAUDE_CONFIG_DIR` at the folder of the stand-in's `.claude.json`; the folders are removed and the variable is restored when the test ends.
@@ -420,7 +438,7 @@ test(
     // Act
     const message = await messageOf(takeAway(paths))
     // Assert
-    assert.equal(message, UNPROVEN_REMOVAL_SENTENCE)
+    assert.equal(message, unprovenRemovalSentence(paths))
     assert.deepEqual((await paths.servers()).codebook, {
       type: 'stdio',
       command: '/usr/bin/node',
@@ -455,7 +473,7 @@ test(
     // Act
     const message = await messageOf(takeAway(paths))
     // Assert
-    assert.equal(message, UNPROVEN_REMOVAL_SENTENCE)
+    assert.equal(message, unprovenRemovalSentence(other))
     assert.deepEqual(
       (await readFakeClaudeServers(other.state)).codebook,
       learners,
@@ -486,7 +504,7 @@ test(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
       SPEC,
     )
-    assert.equal(removal, UNPROVEN_REMOVAL_SENTENCE)
+    assert.equal(removal, unprovenRemovalSentence(paths))
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
     assert.deepEqual(await paths.verbs(), ['add'])
   },
@@ -504,7 +522,7 @@ test(
     // Act
     const message = await messageOf(setUp(paths, NEXT_SPEC))
     // Assert
-    assert.equal(message, UNPROVEN_SETUP_SENTENCE)
+    assert.equal(message, unprovenSetupSentence(paths))
     assert.ok(!message.includes('did not add'))
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
     assert.deepEqual(await paths.verbs(), ['add'])
@@ -936,7 +954,7 @@ test(
   },
 )
 
-// Value: protects=a server an organization provides under the name codebook (managedMcpServers of the managed settings): Claude Code connects that one before the user scope, so setup does not report Codebook's own entry current and refuses with the sentence for a server that is not Codebook's; fails_when=setup returns current while the chat reaches the organization's server and not Codebook's bridge; no_claim=a real Claude Code program or a configuration profile (only the managed-settings.json file is read; a profile or registry policy is no file)
+// Value: protects=a server an organization provides under the name codebook (managedMcpServers of the managed settings): Claude Code connects that one before the user scope, so setup does not report Codebook's own entry current and refuses with the sentence that sends the learner to the administrator (Claude Code does not let a learner remove a server an organization provides, so the sentence names no claude mcp remove); fails_when=setup returns current while the chat reaches the organization's server and not Codebook's bridge, or the sentence tells the learner to run claude mcp remove; no_claim=a real Claude Code program or a configuration profile (only the managed-settings.json file is read; a profile or registry policy is no file)
 test(
   'Claude Code setup refuses when an organization provides a codebook server although Codebook entry matches',
   POSIX_ONLY,
@@ -956,7 +974,7 @@ test(
     // Act
     const message = await messageOf(setUp(paths, SPEC))
     // Assert
-    assert.equal(message, CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)
+    assert.equal(message, ORGANIZATION_SENTENCE)
     assert.deepEqual(await paths.verbs(), ['add'])
   },
 )
@@ -1075,7 +1093,7 @@ test(
   },
 )
 
-// Value: protects=the sentence that fits: a managed-mcp.json that names no codebook beside a managed-settings.json that provides one: the organization's server loads, so the entry is another's and setup says that server is not Codebook's, not that nothing loads; fails_when=the exclusive-control sentence hides that a codebook server of the organization stands; no_claim=a real Claude Code program
+// Value: protects=the sentence that fits: a managed-mcp.json that names no codebook beside a managed-settings.json that provides one: the organization's server loads, so the entry is another's and setup says that the organization provides that server and sends the learner to the administrator, not that nothing loads; fails_when=the exclusive-control sentence hides that a codebook server of the organization stands, or the sentence tells the learner to run claude mcp remove; no_claim=a real Claude Code program
 test(
   'Claude Code setup names the organization server, not exclusive control, when managed-settings.json provides a codebook server',
   POSIX_ONLY,
@@ -1098,7 +1116,7 @@ test(
     // Act
     const message = await messageOf(setUp(paths, SPEC))
     // Assert
-    assert.equal(message, CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)
+    assert.equal(message, ORGANIZATION_SENTENCE)
     assert.deepEqual(await paths.verbs(), [])
   },
 )

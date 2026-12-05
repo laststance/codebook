@@ -206,7 +206,7 @@ test(
     // Assert
     assert.equal(
       message,
-      "Codebook's Claude Code MCP server named codebook runs another Node or another storage than this setup wants, and Codebook never removes or replaces a server itself: run claude mcp remove codebook --scope user in a terminal, then run Codebook: Set Up AI Chat again.",
+      `Codebook's Claude Code MCP server named codebook runs another Node or another storage than this setup wants, and Codebook never removes or replaces a server itself: run CLAUDE_CONFIG_DIR=${paths.directory} claude mcp remove codebook --scope user in a terminal (it edits ${paths.state}, the file that holds the server), then run Codebook: Set Up AI Chat again.`,
     )
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
     assert.deepEqual(

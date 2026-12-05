@@ -31,7 +31,6 @@ import type * as ClaudeCodeSetupModule from '../claudeCodeSetup'
 import {
   CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE,
   CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE,
-  CLAUDE_MCP_ENTRY_REMOVE_BY_HAND_SENTENCE,
   claudeEntryReceiptPath,
 } from '../claudeMcpEntry'
 import * as skillDeployment from '../cursorSkillDeployment'
@@ -54,6 +53,18 @@ const SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetad
 const NEXT_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first.\n`
 const BUSY_SENTENCE =
   'Another Codebook window is changing the Claude Code setup right now. Wait a moment, then run the command again.'
+
+/**
+ * What the learner reads while Codebook's entry still stands after the removal, written out so a change of its wording fails the tests: the command that takes the server away names the configuration file it edits and the folder that `CLAUDE_CONFIG_DIR` names.
+ * @param paths - The folders of {@link fixture}.
+ * @returns The whole sentence.
+ * @example removeByHandSentence(paths) // => 'Codebook keeps its Claude Code MCP server named codebook, because it never removes a server itself: run CLAUDE_CONFIG_DIR=/tmp/x claude mcp remove codebook --scope user in a terminal (it edits /tmp/x/.claude.json, the file that holds the server), then run Codebook: Remove Managed Claude Code Setup again so Codebook clears its record.'
+ */
+const removeByHandSentence = (paths: {
+  directory: string
+  state: string
+}): string =>
+  `Codebook keeps its Claude Code MCP server named codebook, because it never removes a server itself: run CLAUDE_CONFIG_DIR=${paths.directory} claude mcp remove codebook --scope user in a terminal (it edits ${paths.state}, the file that holds the server), then run Codebook: Remove Managed Claude Code Setup again so Codebook clears its record.`
 
 /**
  * Makes a Codebook install folder (bundled skill), a Claude Code extension folder that ships the fake program, a private storage and a home folder.
@@ -858,7 +869,7 @@ test(
     )
     // Assert
     assert.match(message, /edited/)
-    assert.ok(message.endsWith(` ${CLAUDE_MCP_ENTRY_REMOVE_BY_HAND_SENTENCE}`))
+    assert.ok(message.endsWith(` ${removeByHandSentence(paths)}`))
     assert.ok((await paths.servers()).codebook)
     assert.match(await readFile(paths.skillPath, 'utf8'), /my note/)
   },
@@ -891,7 +902,7 @@ test(
     })
     assert.equal(
       claudeRemovalMessage(removal),
-      'Codebook removed its skill from the Claude Code extension. Codebook keeps its Claude Code MCP server named codebook, because it never removes a server itself: run claude mcp remove codebook --scope user in a terminal, then run Codebook: Remove Managed Claude Code Setup again so Codebook clears its record.',
+      `Codebook removed its skill from the Claude Code extension. ${removeByHandSentence(paths)}`,
     )
     assert.deepEqual(
       JSON.parse(
@@ -964,7 +975,7 @@ test(
     // Assert
     assert.equal(
       message,
-      'Codebook removed its skill from the Claude Code extension. Codebook keeps its Claude Code MCP server named codebook, because it never removes a server itself: run claude mcp remove codebook --scope user in a terminal, then run Codebook: Remove Managed Claude Code Setup again so Codebook clears its record.',
+      `Codebook removed its skill from the Claude Code extension. ${removeByHandSentence(paths)}`,
     )
     await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
     assert.deepEqual((await paths.servers()).codebook?.args, [

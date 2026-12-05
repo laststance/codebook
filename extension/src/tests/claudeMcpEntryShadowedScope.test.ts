@@ -15,6 +15,7 @@ import type * as ClaudeMcpEntryModule from '../claudeMcpEntry'
 
 import {
   pointClaudeConfigAt,
+  readFakeClaudeConfig,
   readFakeClaudeServers,
   stdioServer,
   writeFakeClaude,
@@ -30,9 +31,17 @@ const SPEC: ClaudeMcpEntrySpec = {
 }
 /** A server of the learner's own that holds the name codebook in a scope that Claude Code uses before the user scope. */
 const OTHER_SCOPE_SERVER = { command: '/opt/project/own-codebook', args: [] }
-/** What the learner reads when the removal meets a server that equals a record that cannot show that Codebook added it. */
-const UNPROVEN_REMOVAL_SENTENCE =
-  'Codebook keeps the Claude Code MCP server named codebook and its record: the record cannot show that Codebook added this server (an earlier release wrote it without a configuration file, or Codebook stopped before it confirmed its own add), so Codebook cannot tell whether an earlier release added the server or you did. To take it away, run claude mcp remove codebook --scope user yourself, then run Codebook: Remove Managed Claude Code Setup again.'
+/**
+ * What the learner reads when the removal meets a server that equals a record that cannot show that Codebook added it, written out so a change of its wording fails the tests: the command that takes the server away names the configuration file it edits and the folder that `CLAUDE_CONFIG_DIR` names.
+ * @param file - The configuration file in effect and the folder that holds it, as the stand-in's `state` and `configDirectory` give them.
+ * @returns The whole sentence.
+ * @example unprovenRemovalSentence({ state: '/tmp/x/.claude.json', configDirectory: '/tmp/x' }) // => 'Codebook keeps the Claude Code MCP server named codebook and its record: … To take it away, run CLAUDE_CONFIG_DIR=/tmp/x claude mcp remove codebook --scope user in a terminal (it edits /tmp/x/.claude.json, the file that holds the server), then run Codebook: Remove Managed Claude Code Setup again.'
+ */
+const unprovenRemovalSentence = (file: {
+  state: string
+  configDirectory: string
+}): string =>
+  `Codebook keeps the Claude Code MCP server named codebook and its record: the record cannot show that Codebook added this server (an earlier release wrote it without a configuration file, or Codebook stopped before it confirmed its own add), so Codebook cannot tell whether an earlier release added the server or you did. To take it away, run CLAUDE_CONFIG_DIR=${file.configDirectory} claude mcp remove codebook --scope user in a terminal (it edits ${file.state}, the file that holds the server), then run Codebook: Remove Managed Claude Code Setup again.`
 
 /**
  * Makes the stand-in program, a private storage, a home folder and a managed folder (not created: no organization file stands), and points `CLAUDE_CONFIG_DIR` at the folder of the stand-in's `.claude.json`; the folders are removed and the variable is restored when the test ends.
@@ -109,13 +118,22 @@ const recordOf = (paths: Paths) => ({
 })
 
 /**
- * The sentence the learner reads when Codebook's own add worked and a server of another scope with the same name takes its place, written out so a change of its wording fails the tests.
+ * The sentence the learner reads when Codebook's own add worked and a server of the learner's own scope (the local scope of the home folder, the home `.mcp.json`) with the same name takes its place, written out so a change of its wording fails the tests.
  * @param paths - The folders of {@link fixture}.
  * @returns The whole sentence, which names the file the entry was added to.
  * @example shadowedAddSentence(paths) // => 'Codebook added its Claude Code MCP server named codebook to /tmp/x/.claude.json, but another server named codebook …'
  */
 const shadowedAddSentence = (paths: Paths): string =>
-  `Codebook added its Claude Code MCP server named codebook to ${paths.state}, but another server named codebook (in the local scope of your home folder, in a .mcp.json there, or in a file your organization manages) takes its place, so Claude Code does not use Codebook's server and Codebook does not report the setup done. Codebook keeps the entry it added and its record: remove that other server yourself with claude mcp remove codebook (in its own scope), then run Codebook: Set Up AI Chat again.`
+  `Codebook added its Claude Code MCP server named codebook to ${paths.state}, but another server named codebook (in the local scope of your home folder or in a .mcp.json there) takes its place, so Claude Code does not use Codebook's server and Codebook does not report the setup done. Codebook keeps the entry it added and its record: remove that other server yourself with claude mcp remove codebook (in its own scope), then run Codebook: Set Up AI Chat again.`
+
+/**
+ * The sentence the learner reads when Codebook's own add worked and a server that the learner's organization provides (a managed file) with the same name takes its place: Claude Code does not let the learner remove such a server, so the sentence names the administrator and no `claude mcp remove`. Written out so a change of its wording fails the tests.
+ * @param paths - The folders of {@link fixture}.
+ * @returns The whole sentence, which names the file the entry was added to.
+ * @example organizationShadowedAddSentence(paths) // => 'Codebook added its Claude Code MCP server named codebook to /tmp/x/.claude.json, but a server named codebook that your organization provides …'
+ */
+const organizationShadowedAddSentence = (paths: Paths): string =>
+  `Codebook added its Claude Code MCP server named codebook to ${paths.state}, but a server named codebook that your organization provides (in a managed file) takes its place, so Claude Code does not use Codebook's server and Codebook does not report the setup done. Codebook keeps the entry it added and its record. Claude Code does not let you remove a server your organization provides: contact your administrator about it, then run Codebook: Set Up AI Chat again.`
 
 /**
  * Loads a second copy of the entry module whose `claude mcp add` is followed by a change of the files, the way the learner or another program acts while the command runs.
@@ -197,6 +215,13 @@ test(
     assert.equal(removal, 'removed')
     await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
     assert.deepEqual(await paths.verbs(), ['add'])
+    // The removal changed no file of Claude Code: the learner's local-scope server stands as they wrote it.
+    assert.deepEqual(await readFakeClaudeConfig(paths.state), {
+      mcpServers: {},
+      projects: {
+        [paths.homeRoot]: { mcpServers: { codebook: OTHER_SCOPE_SERVER } },
+      },
+    })
   },
 )
 
@@ -352,7 +377,7 @@ test(
       ),
     )
     // Assert
-    assert.equal(message, shadowedAddSentence(paths))
+    assert.equal(message, organizationShadowedAddSentence(paths))
     assert.deepEqual(
       JSON.parse(await readFile(paths.receiptPath, 'utf8')),
       recordOf(paths),
@@ -379,7 +404,7 @@ test(
     // Act
     const message = await outcomeOf(takeAway(paths))
     // Assert
-    assert.equal(message, UNPROVEN_REMOVAL_SENTENCE)
+    assert.equal(message, unprovenRemovalSentence(paths))
     assert.deepEqual((await paths.servers()).codebook?.args, SPEC.args)
   },
 )

@@ -47,7 +47,7 @@ async function loggedVerbs(log: string): Promise<string[]> {
     .map((line) => JSON.parse(line).verb)
 }
 
-// Value: protects=the stand-in's call log as the evidence that a later claude command ran: a get that follows an add which left the file half written (a killed process) is logged although it cannot read the file, so a test that reads the log tells "Codebook ran no later command" from "it ran one that could not read the file"; fails_when=the stand-in parses its file before it logs the call, so the get leaves no line; no_claim=what the real program does with a half-written file
+// Value: protects=the stand-in's call log as the evidence that a later claude command ran: a get that follows an add which left the file half written (a killed process) is logged although it cannot read the file, so a test that reads the log tells "Codebook ran no later command" from "it ran one that could not read the file"; fails_when=the stand-in ignores __garbleConfigAfterAdd (the file is whole JSON after the add and the get reads it), the get does not fail on the half file, or the stand-in parses its file before it logs the call, so the get leaves no line; no_claim=what the real program does with a half-written file
 test(
   'the claude stand-in logs a get that follows an add which left its file half written',
   POSIX_ONLY,
@@ -69,10 +69,19 @@ test(
       '/usr/bin/node',
       '/a',
     ]).catch(() => undefined)
-    await runProgram(fake.program, ['mcp', 'get', 'codebook']).catch(
+    const textAfterAdd = await readFile(fake.state, 'utf8')
+    const getFailure = await runProgram(fake.program, [
+      'mcp',
+      'get',
+      'codebook',
+    ]).then(
       () => undefined,
+      (error: { code: number; stderr: string }) => error,
     )
     // Assert
+    assert.throws(() => JSON.parse(textAfterAdd), SyntaxError)
+    assert.equal(getFailure?.code, 1)
+    assert.match(getFailure?.stderr ?? '', /SyntaxError/)
     assert.deepEqual(await loggedVerbs(fake.log), ['add', 'get'])
   },
 )

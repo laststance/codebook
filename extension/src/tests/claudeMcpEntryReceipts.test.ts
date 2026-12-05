@@ -27,14 +27,23 @@ import {
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 
+const runProgram = promisify(childProcess.execFile)
 const POSIX_ONLY = { skip: process.platform === 'win32' }
 const SPEC: ClaudeMcpEntrySpec = {
   command: '/usr/bin/node',
   args: ['/ext/codebook-0.2.156/dist/claudeMcpBridge.js', '/private/agent'],
 }
-/** What the learner reads when the removal meets a server that equals a record that cannot show that Codebook added it (the record names no file, or is pending). */
-const UNPROVEN_REMOVAL_SENTENCE =
-  'Codebook keeps the Claude Code MCP server named codebook and its record: the record cannot show that Codebook added this server (an earlier release wrote it without a configuration file, or Codebook stopped before it confirmed its own add), so Codebook cannot tell whether an earlier release added the server or you did. To take it away, run claude mcp remove codebook --scope user yourself, then run Codebook: Remove Managed Claude Code Setup again.'
+/**
+ * What the learner reads when the removal meets a server that equals a record that cannot show that Codebook added it (the record names no file, or is pending), written out so a change of its wording fails the tests: the command that takes the server away names the configuration file it edits and the folder that `CLAUDE_CONFIG_DIR` names.
+ * @param file - The configuration file in effect and the folder that holds it, as the stand-in's `state` and `configDirectory` give them.
+ * @returns The whole sentence.
+ * @example unprovenRemovalSentence({ state: '/tmp/x/.claude.json', configDirectory: '/tmp/x' }) // => 'Codebook keeps the Claude Code MCP server named codebook and its record: … To take it away, run CLAUDE_CONFIG_DIR=/tmp/x claude mcp remove codebook --scope user in a terminal (it edits /tmp/x/.claude.json, the file that holds the server), then run Codebook: Remove Managed Claude Code Setup again.'
+ */
+const unprovenRemovalSentence = (file: {
+  state: string
+  configDirectory: string
+}): string =>
+  `Codebook keeps the Claude Code MCP server named codebook and its record: the record cannot show that Codebook added this server (an earlier release wrote it without a configuration file, or Codebook stopped before it confirmed its own add), so Codebook cannot tell whether an earlier release added the server or you did. To take it away, run CLAUDE_CONFIG_DIR=${file.configDirectory} claude mcp remove codebook --scope user in a terminal (it edits ${file.state}, the file that holds the server), then run Codebook: Remove Managed Claude Code Setup again.`
 
 /**
  * Makes the stand-in program, a private storage, a home folder and a managed folder (not created: no organization file stands), and points `CLAUDE_CONFIG_DIR` at the folder of the stand-in's `.claude.json`; the folders are removed and the variable is restored when the test ends.
@@ -227,7 +236,7 @@ test(
   },
 )
 
-// Value: protects=the way out of the refusal above: the learner points CLAUDE_CONFIG_DIR back at the first folder, runs claude mcp remove there, runs Codebook's removal (it clears the record because the file it names no longer holds the entry), and then a setup in the second folder adds the entry and records that file; while the first folder is not in effect the removal keeps the record and names the file; fails_when=the removal in the wrong folder clears the record (the entry in the first file then loses its owner), the removal in the right folder keeps a record whose entry is gone, or the setup stays refused after the record is cleared; no_claim=a real Claude Code program (a second stand-in program keeps the second file)
+// Value: protects=the way out of the refusal above: while the second folder is in effect the removal keeps the record and names the first file and the entry stands untouched there; the learner then points CLAUDE_CONFIG_DIR back at the first folder and runs claude mcp remove codebook --scope user there (the stand-in program), Codebook's removal clears the record because the file it names no longer holds the entry, and a setup in the second folder adds the entry and records that file; fails_when=the removal in the wrong folder clears the record or touches the first file (the entry there then loses its owner), the learner's removal in the first folder does not take the entry out (the steps the sentence names would not work), the removal in the right folder keeps a record whose entry is gone, or the setup stays refused after the record is cleared; no_claim=a real Claude Code program (the stand-in program removes from its own folder's file, and a second stand-in program keeps the second file)
 test(
   'Claude Code setup in another configuration file adds the entry once the removal cleared the record of the first file',
   POSIX_ONLY,
@@ -245,12 +254,19 @@ test(
         first.managedFolder,
       )
     // Act
-    // The learner removed the entry in the first file by hand, but the second folder is still the one in effect.
-    await writeFakeClaudeConfig(first.state, { mcpServers: {} })
+    // The second folder is the one in effect, and the entry still stands in the first file.
     const refusedBeforeClearing = await messageOf(addInSecond())
     const removalInSecondFolder = await messageOf(takeAway(first))
     const recordKept = JSON.parse(await readFile(first.receiptPath, 'utf8'))
+    const firstServersWhileSecondInEffect = await first.servers()
+    // The learner points CLAUDE_CONFIG_DIR back at the first folder and runs claude mcp remove codebook --scope user there.
     pointClaudeConfigAt(context, first.configDirectory)
+    await runProgram(
+      first.program,
+      ['mcp', 'remove', 'codebook', '--scope', 'user'],
+      { cwd: first.homeRoot },
+    )
+    const firstServersAfterLearnersRemoval = await first.servers()
     const removalInFirstFolder = await takeAway(first)
     pointClaudeConfigAt(context, second.configDirectory)
     const change = await addInSecond()
@@ -261,8 +277,11 @@ test(
     )
     assert.match(removalInSecondFolder, /but Claude Code uses .* now/)
     assert.deepEqual(recordKept, recordOf(first, SPEC))
+    assert.deepEqual(firstServersWhileSecondInEffect.codebook?.args, SPEC.args)
+    assert.deepEqual(firstServersAfterLearnersRemoval, {})
     assert.equal(removalInFirstFolder, 'removed')
     assert.equal(change, 'added')
+    assert.deepEqual(await first.verbs(), ['add', 'remove'])
     assert.deepEqual(await second.verbs(), ['add'])
     assert.deepEqual(
       JSON.parse(await readFile(first.receiptPath, 'utf8')),
@@ -425,7 +444,7 @@ test(
     // Act
     const message = await messageOf(takeAway(paths))
     // Assert
-    assert.equal(message, UNPROVEN_REMOVAL_SENTENCE)
+    assert.equal(message, unprovenRemovalSentence(paths))
     assert.deepEqual((await paths.servers()).codebook, learners)
     assert.deepEqual(await paths.verbs(), [])
     assert.deepEqual(JSON.parse(await readFile(paths.receiptPath, 'utf8')), {
