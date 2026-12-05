@@ -176,7 +176,7 @@ test('in Cursor, an agent’s first replay open with the keyboard in the Agent c
   }
 })
 
-// Value: protects=an agent's replay open (codebook_playback open) in Cursor beside the Agent chat part at a live run's pause while the chat holds the keyboard, in the order Cursor 3.33.23 recorded it (fixture cursor-agent-open-replay-at-live-pause-chat-keyboard-cursor-3.33.23.jsonl, Cycle 0162 C6: before the open the run's captured file stands in the group beside the Application and that group is the main editor's last active one; the recorded source opened there): the Application stays alone in its group, the recorded source stands in the group beside it, the chat keeps the keyboard and the replay is ready; fails_when=the open shows the recorded source in the Application's own group while the chat has the keyboard (the pane covered), takes the keyboard from the chat, or the replay fails; no_claim=Cursor's own redirect rule for every column (redirectShowsBesideChatToLastActiveGroup models the observed cases); the agent's MCP transport (the service's playback handler is called directly); the run's debugger stop (the run's lease and Live entry show its captured file, as the take's stop did, without a paused session); how the entry named the file group active (Cursor 3.33.23 named it at the entry's end, the fake leaves the Application's group named, so the Arrange names it by focusSecondEditorGroup)
+// Value: protects=an agent's replay open (codebook_playback open) in Cursor beside the Agent chat part at a live run's pause while the chat holds the keyboard, in the order Cursor 3.33.23 recorded it (fixture cursor-agent-open-replay-at-live-pause-chat-keyboard-cursor-3.33.23.jsonl, Cycle 0162 C6: before the open the run's captured file stands in the group beside the Application and that group is the main editor's last active one; the recorded source opened there): the Application stays alone in its group, the recorded source stands in the group beside it, the chat keeps the keyboard and the replay is ready; fails_when=the open shows the recorded source in the Application's own group while the chat has the keyboard (the pane covered), also when it moves the source beside the pane before the open ends (every tab and group event of the open is watched), takes the keyboard from the chat, or the replay fails; no_claim=Cursor's own redirect rule for every column (redirectShowsBesideChatToLastActiveGroup models the observed cases); the agent's MCP transport (the service's playback handler is called directly); the run's debugger stop (the run's lease and Live entry show its captured file, as the take's stop did, without a paused session); how the entry named the file group active (Cursor 3.33.23 named it at the entry's end, the fake leaves the Application's group named, so the Arrange names it by focusSecondEditorGroup)
 test('in Cursor, an agent’s replay open at a live run’s pause with the keyboard in the Agent chat places the recorded source beside the Application, not over it', async () => {
   // Arrange: a live run's Application stands beside Cursor's Agent chat part with the run's captured file in the group beside it (the take's state at its agent-open-replay mark), and the chat has the keyboard.
   const { harness, chat } = await cursorBesideAgentChat()
@@ -231,6 +231,28 @@ test('in Cursor, an agent’s replay open at a live run’s pause with the keybo
         separatePartHasKeyboard: true,
       },
     )
+    // From before the open, at every tab and group event: each state in which the recorded source stands in the Application pane's group, also one the open leaves again before it ends.
+    const sourceOverApplication: string[] = []
+    const noteSourceOverApplication = (): void => {
+      for (const group of harness.groups) {
+        const labels = group.tabs.map((tab) => tab.label)
+        if (
+          labels.includes('Captured-source.mts') &&
+          labels.some(
+            (label) =>
+              label.startsWith('codebook · Application') ||
+              label === 'codebook · Recorded application',
+          )
+        )
+          sourceOverApplication.push(
+            `${group.viewColumn}: ${labels.join(' | ')}`,
+          )
+      }
+    }
+    harness.editor.window.tabGroups.onDidChangeTabs(noteSourceOverApplication)
+    harness.editor.window.tabGroups.onDidChangeTabGroups(
+      noteSourceOverApplication,
+    )
 
     // Act: the codebook_playback tool's open.
     harness.service.playback({
@@ -241,9 +263,10 @@ test('in Cursor, an agent’s replay open at a live run’s pause with the keybo
     })
     await harness.controller.settle()
 
-    // Assert: the Application stays alone in its group, the recorded source stands in the group beside it, and the chat keeps the keyboard.
+    // Assert: the recorded source never stood in the Application's group, the Application stays alone in its group, the recorded source stands in the group beside it, and the chat keeps the keyboard.
     assert.deepEqual(
       {
+        sourceOverApplication,
         applicationGroup: editorGroupTabs(harness)[0],
         sourceColumn: editorGroupTabs(harness).find((group) =>
           group.tabs.includes('Captured-source.mts'),
@@ -252,6 +275,7 @@ test('in Cursor, an agent’s replay open at a live run’s pause with the keybo
         readiness: harness.controller.state().readiness,
       },
       {
+        sourceOverApplication: [],
         applicationGroup: {
           column: 1,
           tabs: ['codebook · Recorded application'],

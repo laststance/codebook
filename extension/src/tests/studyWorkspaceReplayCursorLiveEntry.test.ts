@@ -11,9 +11,54 @@ import {
   enableFakeClock,
   resetFakeClock,
 } from './utils/fakeClock'
+import { reachHeldPoint } from './utils/reachHeldPoint'
+import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
 import { saveTwoStopNodeHistory } from './utils/twoStopNodeHistory'
 
 type Harness = Awaited<ReturnType<typeof recordedReaderHarness>>
+
+/**
+ * Keeps, for a test's `finally`, each step the test holds together with the operation it holds it in: a step that failed between a hold and its release would otherwise leave the held read, refresh or admission answer waiting for ever while the harness closes.
+ * @returns `keep`, called once the held operation started, with the hold's release callback and the operation; `settle`, called in `finally` before the harness closes, which lets every held step answer and waits for each operation's end.
+ * @example
+ * const held = heldSteps()
+ * try { …; held.keep(read.release, opening); … } finally { await held.settle(); await harness.close() }
+ */
+function heldSteps() {
+  const kept: { release: () => void; operation: Promise<unknown> }[] = []
+  return {
+    keep(release: () => void, operation: Promise<unknown>): void {
+      kept.push({ release, operation })
+    },
+    async settle(): Promise<void> {
+      for (const { release, operation } of kept) {
+        release()
+        let hasEnded = false
+        const markEnded = (): void => {
+          hasEnded = true
+        }
+        void operation.then(markEnded, markEnded)
+        // The operation's outcome is the test's own to read; here only its end counts. An operation that never ends is not reported from a `finally`: it would replace the failure that brought the test here.
+        await waitUntil(
+          () => hasEnded,
+          'the held operation to end',
+          READER_RESULT_BOUND_MS,
+        ).catch(() => undefined)
+      }
+    },
+  }
+}
+
+/**
+ * Turns the promise of the reader's Open replay (`openRecording`) into the operation a held step of its load is waited against ({@link reachHeldPoint}).
+ * Why: that promise resolves once the playback controller accepted the open, while the load goes on in the controller, so its resolution says nothing about the held step; only a refusal means the load never reaches it.
+ * @param open - The Open replay's own promise.
+ * @returns A promise that rejects with the open's refusal and never settles for an accepted open, so the wait for the held step ends by the step, the refusal or its budget.
+ * @example await reachHeldPoint(read.entered, 'the held index read', refusalOf(open))
+ */
+function refusalOf(open: Promise<void>): Promise<never> {
+  return open.then(() => new Promise<never>(() => undefined))
+}
 
 /**
  * Starts a saved replay's window beside Cursor's Agent chat part, as the native takes of Cursor 3.33.23 had it (Cycle 0162, N6): Cursor 3.30.14's model of the editor (an emptied first group closes when a group is added above it; a show goes into the main editor's last active group while the chat has the keyboard), the reader closed, its timer stopped (each refresh is the test's own step), and the chat part standing with its tab.
@@ -222,6 +267,7 @@ test('in Cursor, a replay the learner opened beside the current run is shown aga
 test('in Cursor, a replay the learner opens while the Study is closed stays the reader’s when an agent’s run is admitted while it loads', async () => {
   // Arrange: the Study is closed; the recording's index read of the learner's Open replay waits until the test lets it answer.
   const { harness, chat } = await cursorBesideAgentChat()
+  const held = heldSteps()
   try {
     chat.focusTab()
     const recordings = harness.reader['recordings']!
@@ -242,11 +288,17 @@ test('in Cursor, a replay the learner opens while the Study is closed stays the 
       }
       return read(studyId)
     }
-    const opening = harness.reader.openRecording(harness.studyId).then(
+    const open = harness.reader.openRecording(harness.studyId)
+    const opening = open.then(
       () => undefined,
       (error: unknown) => (error instanceof Error ? error.message : 'refused'),
     )
-    await entered
+    held.keep(() => releaseRead(), opening)
+    await reachHeldPoint(
+      entered,
+      'the held index read of the learner’s Open replay',
+      refusalOf(open),
+    )
     // An agent's run is admitted while the replay still loads.
     const receipt = harness.service.start({
       instanceId: harness.service.instanceId,
@@ -280,6 +332,7 @@ test('in Cursor, a replay the learner opens while the Study is closed stays the 
       },
     )
   } finally {
+    await held.settle()
     await harness.close()
   }
 })
@@ -288,14 +341,21 @@ test('in Cursor, a replay the learner opens while the Study is closed stays the 
 test('in Cursor, a replay the learner opens while the Study is closed gives way to an agent’s run that takes its Application pane while the replay loads, and the Study says so', async () => {
   // Arrange: the Study is closed; the recording's index read of the learner's Open replay waits until the test lets it answer.
   const { harness, chat } = await cursorBesideAgentChat()
+  const held = heldSteps()
   try {
     chat.focusTab()
     const read = holdRecordingRead(harness)
-    const opening = harness.reader.openRecording(harness.studyId).then(
+    const open = harness.reader.openRecording(harness.studyId)
+    const opening = open.then(
       () => undefined,
       (error: unknown) => (error instanceof Error ? error.message : 'refused'),
     )
-    await read.entered
+    held.keep(read.release, opening)
+    await reachHeldPoint(
+      read.entered,
+      'the held index read of the learner’s Open replay',
+      refusalOf(open),
+    )
     const seen = watchApplicationGroup(harness)
 
     // Act: an agent's run takes its Application pane while the replay still loads; then the read answers.
@@ -330,6 +390,7 @@ test('in Cursor, a replay the learner opens while the Study is closed gives way 
       },
     )
   } finally {
+    await held.settle()
     await harness.close()
   }
 })
@@ -338,6 +399,7 @@ test('in Cursor, a replay the learner opens while the Study is closed gives way 
 test('in Cursor, a replay open that an agent’s run displaced while the Study was closed never writes its failure over the run’s Application', async () => {
   // Arrange: the learner's Open replay waits in its index read, which fails once the test lets it answer; an agent's run takes the Application pane meanwhile.
   const { harness, chat } = await cursorBesideAgentChat()
+  const held = heldSteps()
   try {
     chat.focusTab()
     const recordings = harness.reader['recordings']!
@@ -359,11 +421,17 @@ test('in Cursor, a replay open that an agent’s run displaced while the Study w
       }
       return read(studyId)
     }
-    const opening = harness.reader.openRecording(harness.studyId).then(
+    const open = harness.reader.openRecording(harness.studyId)
+    const opening = open.then(
       () => undefined,
       (error: unknown) => (error instanceof Error ? error.message : 'refused'),
     )
-    await entered
+    held.keep(() => releaseRead(), opening)
+    await reachHeldPoint(
+      entered,
+      'the held index read of the learner’s Open replay',
+      refusalOf(open),
+    )
     const applicationTab = await leaseAgentsRun(harness)
     const liveDocument = harness.reader['app']!.webview.html
 
@@ -386,6 +454,7 @@ test('in Cursor, a replay open that an agent’s run displaced while the Study w
       },
     )
   } finally {
+    await held.settle()
     await harness.close()
   }
 })
@@ -394,11 +463,17 @@ test('in Cursor, a replay open that an agent’s run displaced while the Study w
 test('in Cursor, the learning library’s Open replay tells the learner when an agent’s run took the Application pane while the replay loaded', async () => {
   // Arrange: the Study is closed; the command's index read waits until the test lets it answer.
   const { harness, chat } = await cursorBesideAgentChat()
+  const held = heldSteps()
   try {
     chat.focusTab()
     const read = holdRecordingRead(harness)
     const opening = harness.reader.openLearningReplay(harness.studyId)
-    await read.entered
+    held.keep(read.release, opening)
+    await reachHeldPoint(
+      read.entered,
+      'the held index read of the learning library’s Open replay',
+      opening,
+    )
 
     // Act: an agent's run takes its Application pane while the replay still loads; then the read answers.
     await leaseAgentsRun(harness)
@@ -411,6 +486,7 @@ test('in Cursor, the learning library’s Open replay tells the learner when an 
       'Codebook could not open the learning replay: A live run took the Application pane while this replay was loading, so the pane shows the run. Open the replay again to watch it beside the run.',
     ])
   } finally {
+    await held.settle()
     await harness.close()
   }
 })
@@ -419,6 +495,7 @@ test('in Cursor, the learning library’s Open replay tells the learner when an 
 test('in Cursor, a replay the learner opens while the Study is closed is still opened when an agent’s run is admitted while the load opens the Study', async () => {
   // Arrange: the Study is closed; the progress refresh of the entry that the learner's Open replay makes into the closed Study waits until the test lets it answer.
   const { harness, chat } = await cursorBesideAgentChat()
+  const held = heldSteps()
   try {
     chat.focusTab()
     const refreshProgress = harness.reader['refreshProgress'].bind(
@@ -446,11 +523,17 @@ test('in Cursor, a replay the learner opens while the Study is closed is still o
       }
       return refreshProgress()
     }
-    const opening = harness.reader.openRecording(harness.studyId).then(
+    const open = harness.reader.openRecording(harness.studyId)
+    const opening = open.then(
       () => undefined,
       (error: unknown) => (error instanceof Error ? error.message : 'refused'),
     )
-    await entered
+    held.keep(() => releaseRefresh(), opening)
+    await reachHeldPoint(
+      entered,
+      'the held progress refresh of the entry the Open replay makes',
+      refusalOf(open),
+    )
     // An agent's run is admitted while the load's entry waits.
     const receipt = harness.service.start({
       instanceId: harness.service.instanceId,
@@ -479,6 +562,7 @@ test('in Cursor, a replay the learner opens while the Study is closed is still o
       },
     )
   } finally {
+    await held.settle()
     await harness.close()
   }
 })
@@ -640,6 +724,7 @@ test('in Cursor, a Chrome extension run an agent starts while the closed Study h
 test('in Cursor, a live run admitted while an agent’s entry into the closed Study is still on its way never shows the Study’s replay over the run’s Application', async () => {
   // Arrange: the learner watched a saved replay beside the Agent chat part, then closed the Study; the entry's progress refresh waits until the test lets it answer.
   const { harness, chat } = await cursorBesideAgentChat()
+  const held = heldSteps()
   try {
     chat.focusTab()
     await harness.reader.openRecording(harness.studyId)
@@ -670,11 +755,17 @@ test('in Cursor, a live run admitted while an agent’s entry into the closed St
       return refreshProgress()
     }
     // An agent's entry into the closed reader starts while no run is current yet.
-    const entry = harness.reader.open(undefined, 'study', false, true).then(
+    const entering = harness.reader.open(undefined, 'study', false, true)
+    const entry = entering.then(
       () => undefined,
       (error: unknown) => (error instanceof Error ? error.message : 'refused'),
     )
-    await entered
+    held.keep(() => releaseRefresh(), entry)
+    await reachHeldPoint(
+      entered,
+      'the held progress refresh of the agent’s entry',
+      entering,
+    )
     // An agent's run is admitted while the entry waits.
     const receipt = harness.service.start({
       instanceId: harness.service.instanceId,
@@ -716,6 +807,7 @@ test('in Cursor, a live run admitted while an agent’s entry into the closed St
       },
     )
   } finally {
+    await held.settle()
     await harness.close()
   }
 })
@@ -777,7 +869,7 @@ test('in Cursor, a live run that is being stopped while the closed Study holds a
  * Holds the recording-store read that a learner's Open replay makes once the load made the recording the reader's, until the test lets it answer.
  * @param harness - The harness whose recording store is held.
  * @returns `entered`, which settles when the held read began, and `release`, which lets it answer.
- * @example const read = holdRecordingRead(harness); … await read.entered; … read.release()
+ * @example const read = holdRecordingRead(harness); … await reachHeldPoint(read.entered, 'the held index read', refusalOf(open)); … read.release()
  */
 function holdRecordingRead(harness: Harness) {
   const recordings = harness.reader['recordings']!
@@ -831,14 +923,21 @@ async function leaseAgentsRun(harness: Harness): Promise<string> {
 test('in Cursor, a replay open the learner cancels by closing the Study while it loads never comes back over the Application of an agent’s run that takes its pane afterwards', async () => {
   // Arrange: the Study is closed; the learner's Open replay waits in its held store read, and the learner closes the Study meanwhile.
   const { harness, chat } = await cursorBesideAgentChat()
+  const held = heldSteps()
   try {
     chat.focusTab()
     const read = holdRecordingRead(harness)
-    const opening = harness.reader.openRecording(harness.studyId).then(
+    const open = harness.reader.openRecording(harness.studyId)
+    const opening = open.then(
       () => undefined,
       (error: unknown) => (error instanceof Error ? error.message : 'refused'),
     )
-    await read.entered
+    held.keep(read.release, opening)
+    await reachHeldPoint(
+      read.entered,
+      'the held store read of the learner’s Open replay',
+      refusalOf(open),
+    )
     await harness.reader.close()
     const seen = watchApplicationGroup(harness)
 
@@ -865,6 +964,7 @@ test('in Cursor, a replay open the learner cancels by closing the Study while it
       },
     )
   } finally {
+    await held.settle()
     await harness.close()
   }
 })
@@ -873,6 +973,7 @@ test('in Cursor, a replay open the learner cancels by closing the Study while it
 test('in Cursor, a replay the learner opens while the Study is closed gives way to an agent’s run that takes its Application pane while the load opens the Study', async () => {
   // Arrange: the Study is closed; the progress refresh of the entry that the learner's Open replay makes waits until the test lets it answer.
   const { harness, chat } = await cursorBesideAgentChat()
+  const held = heldSteps()
   try {
     chat.focusTab()
     // Every store read of the recording is counted: one explicit open reads it once.
@@ -908,11 +1009,17 @@ test('in Cursor, a replay the learner opens while the Study is closed gives way 
       }
       return refreshProgress()
     }
-    const opening = harness.reader.openRecording(harness.studyId).then(
+    const open = harness.reader.openRecording(harness.studyId)
+    const opening = open.then(
       () => undefined,
       (error: unknown) => (error instanceof Error ? error.message : 'refused'),
     )
-    await entered
+    held.keep(() => releaseRefresh(), opening)
+    await reachHeldPoint(
+      entered,
+      'the held progress refresh of the entry the Open replay makes',
+      refusalOf(open),
+    )
     // An agent's run takes its Application pane while the load's entry waits.
     const applicationTab = await leaseAgentsRun(harness)
 
@@ -945,6 +1052,7 @@ test('in Cursor, a replay the learner opens while the Study is closed gives way 
       },
     )
   } finally {
+    await held.settle()
     await harness.close()
   }
 })
@@ -992,6 +1100,7 @@ test('in Cursor, an entry into the closed Study that waits for the work window o
 test('in Cursor, a live run the full study library refuses leaves the closed Study’s replay the Study’s, also when the Study opens while the library is still asked', async () => {
   // Arrange: the learner watched a saved replay and closed the Study; the library is full at that study, and its admission answer for an agent's new run waits until the test lets it.
   const { harness, chat } = await cursorBesideAgentChat()
+  const held = heldSteps()
   try {
     chat.focusTab()
     await harness.reader.openRecording(harness.studyId)
@@ -1016,6 +1125,7 @@ test('in Cursor, a live run the full study library refuses leaves the closed Stu
       key: 'live',
     })
     const record = harness.service.record(receipt)
+    held.keep(() => releaseAdmission(), record.preparation)
 
     // Act: the learner opens the Study while the library is still asked; then the library refuses the run.
     await harness.reader.open()
@@ -1042,6 +1152,7 @@ test('in Cursor, a live run the full study library refuses leaves the closed Stu
       },
     )
   } finally {
+    await held.settle()
     await harness.close()
   }
 })

@@ -303,6 +303,31 @@ function floatingGroupsStillHoldTabs(
   )
 }
 
+/**
+ * Counts, from now on, the reader's requests to close the main window's emptied first group as a whole group, so a test states that the retirement asked the editor to close nothing: VS Code keeps a part's last group, so a request the reader does not wait for leaves the same layout as no request.
+ * @param harness - The recorded-reader harness, its main window's first group emptied.
+ * @returns A reader of the number of such requests so far.
+ * @example const emptiedGroupCloseRequests = countEmptiedMainGroupCloseRequests(harness); … emptiedGroupCloseRequests() // => 0
+ */
+function countEmptiedMainGroupCloseRequests(
+  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
+): () => number {
+  const tabGroups = harness.editor.window.tabGroups
+  const close = tabGroups.close
+  let requests = 0
+  tabGroups.close = async (target, preserveFocus) => {
+    // A whole-group request for column 1 while it holds no tab is the close the editor never performs for the main window's last group.
+    if (
+      !Array.isArray(target) &&
+      target.viewColumn === 1 &&
+      !target.tabs.length
+    )
+      requests += 1
+    return close(target, preserveFocus)
+  }
+  return () => requests
+}
+
 for (const keyboard of [
   {
     name: 'the main window holds the keyboard',
@@ -711,15 +736,19 @@ test('in VS Code beside a floating window of two groups, a floating group the le
       readHeld = true
       const read = harness.holdNextCommand('vscode.getEditorLayout')
       const answer = isOnlyMainEditorGroup(group, rereads)
-      await read.started
-      // The learner closes readme.md; VS Code removes the floating group its last tab left (takes of 2026-12-05).
-      harness.closeTabByHand(closedDuringRead.tab)
-      const emptied = harness.groups.find(
-        (candidate) => candidate.viewColumn !== 1 && !candidate.tabs.length,
-      )
-      assert.ok(emptied)
-      await harness.editor.window.tabGroups.close(emptied, true)
-      read.release()
+      try {
+        await read.started
+        // The learner closes readme.md; VS Code removes the floating group its last tab left (takes of 2026-12-05).
+        harness.closeTabByHand(closedDuringRead.tab)
+        const emptied = harness.groups.find(
+          (candidate) => candidate.viewColumn !== 1 && !candidate.tabs.length,
+        )
+        assert.ok(emptied)
+        await harness.editor.window.tabGroups.close(emptied, true)
+      } finally {
+        // A failed step above still lets the held layout read answer, so the check and the click end.
+        read.release()
+      }
       return answer
     }
 
@@ -782,16 +811,20 @@ test('in VS Code beside a floating window of two groups, a floating group closed
       if (checks.length > 1) return isOnlyMainEditorGroup(group, rereads)
       const read = harness.holdNextCommand('vscode.getEditorLayout')
       const answer = isOnlyMainEditorGroup(group, rereads)
-      await read.started
-      // From here on every tab and group change gives every group a new object.
-      harness.replaceGroupObjectsOnTabChanges()
-      harness.closeTabByHand(closedDuringRead.tab)
-      const emptied = harness.groups.find(
-        (candidate) => candidate.viewColumn !== 1 && !candidate.tabs.length,
-      )
-      assert.ok(emptied)
-      await harness.editor.window.tabGroups.close(emptied, true)
-      read.release()
+      try {
+        await read.started
+        // From here on every tab and group change gives every group a new object.
+        harness.replaceGroupObjectsOnTabChanges()
+        harness.closeTabByHand(closedDuringRead.tab)
+        const emptied = harness.groups.find(
+          (candidate) => candidate.viewColumn !== 1 && !candidate.tabs.length,
+        )
+        assert.ok(emptied)
+        await harness.editor.window.tabGroups.close(emptied, true)
+      } finally {
+        // A failed step above still lets the held layout read answer, so the check and the click end.
+        read.release()
+      }
       return answer
     }
 
@@ -940,7 +973,7 @@ test('in VS Code beside a floating window of two groups, the emptied Application
   }
 })
 
-// Value: protects=the Learning Outline click beside a floating window of two groups when the editor changes during the emptied Application group's layout read and again during the read once more (Cycle 0162 ship review pass 2, Codex: an inconclusive read authorizes a close): the retirement closes nothing and waits for no removal, and the replay plays again; fails_when=the exhausted check answers false and the retirement asks the editor to close the main window's only group, which VS Code keeps, so the click ends in "Timed out waiting for owned Codebook group removal"; no_claim=VS Code's own focus events (floating.focus and clickMainWindowView stand in for them); how often a learner's keyboard moves twice within two layout reads
+// Value: protects=the Learning Outline click beside a floating window of two groups when the editor changes during the emptied Application group's layout read and again during the read once more (Cycle 0162 ship review pass 2, Codex: an inconclusive read authorizes a close): the retirement closes nothing and waits for no removal, and the replay plays again; fails_when=the exhausted check answers false and the retirement asks the editor to close the main window's only group, which VS Code keeps, so the click ends in "Timed out waiting for owned Codebook group removal", or the retirement sends that close request and does not wait for the removal (the request itself is counted); no_claim=VS Code's own focus events (floating.focus and clickMainWindowView stand in for them); how often a learner's keyboard moves twice within two layout reads
 test('in VS Code beside a floating window of two groups, the Learning Outline click plays the replay again without asking to close the emptied group when the editor changes during both of its layout reads', async () => {
   // Arrange: the main window's tabs are closed beside a floating window of notes.ts and readme.md; every layout read of the emptied group's check is held while the keyboard goes into the floating window and back.
   const harness = await recordedReaderHarness(true, true)
@@ -949,6 +982,8 @@ test('in VS Code beside a floating window of two groups, the Learning Outline cl
     const floating = harness.addFloatingEditorWindow(['notes.ts', 'readme.md'])
     const kept = floatingGroupsOf(harness, ['notes.ts', 'readme.md'])
     await closeMainWindowTabsByHand(harness, ['notes.ts', 'readme.md'])
+    const emptiedGroupCloseRequests =
+      countEmptiedMainGroupCloseRequests(harness)
     const isOnlyMainEditorGroup = harness.reader['isOnlyMainEditorGroup'].bind(
       harness.reader,
     )
@@ -974,16 +1009,18 @@ test('in VS Code beside a floating window of two groups, the Learning Outline cl
     await harness.reader.select('repository/interface/theme')
     await harness.controller.settle()
 
-    // Assert: both reads ran, no removal was waited for, the replay is ready at the clicked moment and both floating files keep their groups.
+    // Assert: both reads ran, the editor was never asked to close the emptied group, the replay is ready at the clicked moment and both floating files keep their groups.
     assert.deepEqual(
       {
         checks,
+        emptiedGroupCloseRequests: emptiedGroupCloseRequests(),
         replay: replayAfterEntry(harness),
         floatingGroupsStillHoldTabs: floatingGroupsStillHoldTabs(harness, kept),
         groups: editorGroupTabs(harness),
       },
       {
         checks: [undefined, 0],
+        emptiedGroupCloseRequests: 0,
         replay: {
           readiness: 'ready',
           presentedMs: 100,
@@ -1005,7 +1042,7 @@ test('in VS Code beside a floating window of two groups, the Learning Outline cl
   }
 })
 
-// Value: protects=the Learning Outline click beside a floating window of two groups when the keyboard goes into the floating window once during the emptied Application group's layout read and stays there (Cycle 0162 ship review pass 3, Codex: a single focus change still asks for an impossible close): the read once more has lost the keyboard evidence that would tell the main editor's grid, so the check answers inconclusive, the retirement closes nothing and waits for no removal, the emptied group and both floating files stay, and the click is refused at once with what to do; fails_when=the read once more answers false because the keyboard is no longer in the main window, and the retirement asks the editor to close the main window's only group, which VS Code keeps, so the click ends five seconds later in "Timed out waiting for owned Codebook group removal"; no_claim=VS Code's own focus events (floating.focus stands in for the learner's click into the floating window); a replay that plays again while the keyboard stays in the floating window (the arrangement's own grid read refuses then; its wording names the chat, which is not this cycle's finding)
+// Value: protects=the Learning Outline click beside a floating window of two groups when the keyboard goes into the floating window once during the emptied Application group's layout read and stays there (Cycle 0162 ship review pass 3, Codex: a single focus change still asks for an impossible close): the read once more has lost the keyboard evidence that would tell the main editor's grid, so the check answers inconclusive, the retirement closes nothing and waits for no removal, the emptied group and both floating files stay, and the click is refused at once with what to do; fails_when=the read once more answers false because the keyboard is no longer in the main window, and the retirement asks the editor to close the main window's only group, which VS Code keeps, so the click ends five seconds later in "Timed out waiting for owned Codebook group removal", or the retirement sends that close request and does not wait for the removal (the request itself is counted); no_claim=VS Code's own focus events (floating.focus stands in for the learner's click into the floating window); a replay that plays again while the keyboard stays in the floating window (the arrangement's own grid read refuses then; its wording names the chat, which is not this cycle's finding)
 test('in VS Code beside a floating window of two groups, the Learning Outline click asks to close nothing and says at once what to do when the keyboard moves into the floating window during the layout read and stays there', async () => {
   // Arrange: the main window's tabs are closed beside a floating window of notes.ts and readme.md; the emptied group's first layout read is held while the keyboard goes to readme.md in the floating window, where it stays.
   const harness = await recordedReaderHarness(true, true)
@@ -1014,6 +1051,8 @@ test('in VS Code beside a floating window of two groups, the Learning Outline cl
     const floating = harness.addFloatingEditorWindow(['notes.ts', 'readme.md'])
     const kept = floatingGroupsOf(harness, ['notes.ts', 'readme.md'])
     await closeMainWindowTabsByHand(harness, ['notes.ts', 'readme.md'])
+    const emptiedGroupCloseRequests =
+      countEmptiedMainGroupCloseRequests(harness)
     const isOnlyMainEditorGroup = harness.reader['isOnlyMainEditorGroup'].bind(
       harness.reader,
     )
@@ -1039,16 +1078,18 @@ test('in VS Code beside a floating window of two groups, the Learning Outline cl
     await harness.reader.select('repository/interface/theme')
     await harness.controller.settle()
 
-    // Assert: the check read once more, no removal was waited for (the refusal is the arrangement's, not the removal's timeout), the emptied group stays and both floating files keep their groups.
+    // Assert: the check read once more, the editor was never asked to close the emptied group (the refusal is the arrangement's, not the removal's timeout), the emptied group stays and both floating files keep their groups.
     assert.deepEqual(
       {
         checks,
+        emptiedGroupCloseRequests: emptiedGroupCloseRequests(),
         replay: replayAfterEntry(harness),
         floatingGroupsStillHoldTabs: floatingGroupsStillHoldTabs(harness, kept),
         groups: editorGroupTabs(harness),
       },
       {
         checks: [undefined, 0],
+        emptiedGroupCloseRequests: 0,
         replay: {
           readiness: 'failed',
           presentedMs: 20,

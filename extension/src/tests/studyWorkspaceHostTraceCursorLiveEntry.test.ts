@@ -44,7 +44,7 @@ function takeTrace(name: string): ParsedHostTrace {
 }
 
 /**
- * Lists, in order and without repeats, what the Application pane's group held in each recorded state of a window, starting with the state the window starts from.
+ * Lists, in order and without repeats, what the Application pane's group held in each recorded state of a window, starting with the state the window starts from and ending with the state at the window's end mark (the take's last state for a window that runs to the take's end).
  * @param window - A window of {@link hostTraceWindow}.
  * @returns One `tab | tab` line per change of the group's tabs.
  * @example applicationGroupStates(window) // => ['codebook · Application', 'codebook · Application | Captured-source.mts', …]
@@ -56,6 +56,8 @@ function applicationGroupStates(window: HostTraceWindow): string[] {
     ...window.trace.segments.flatMap((segment) =>
       segment.events.map((event) => event.snapshot),
     ),
+    // The end mark's own state: a change no listener event carried would show only here.
+    window.trace.finalSnapshot,
   ]
   for (const snapshot of snapshots) {
     const group = snapshot?.groups.find((candidate) =>
@@ -156,7 +158,7 @@ const CONTRAST_TAKES = [
 ]
 
 for (const take of CONTRAST_TAKES) {
-  // Value: protects=the contrast of N6 in the native takes: a live entry while the reader had last shown no replay keeps the Application alone in its group; fails_when=the committed take changes or the reading of it finds another tab in the Application's group; no_claim=what the Study showed beside it; later Cursor versions
+  // Value: protects=the contrast of N6 in the native takes: a live entry while the reader had last shown no replay keeps the Application alone in its group; fails_when=the committed take changes or the reading of it finds another tab in the Application's group, at an event or in the state the end mark recorded; no_claim=what the Study showed beside it; later Cursor versions
   test(`Cursor 3.33.23’s take of a live entry after the reader showed ${take.shown} keeps the Application alone in its group`, () => {
     // Arrange
     const trace = takeTrace(take.name)

@@ -84,18 +84,21 @@ const TWO_FLOATING_GROUP_TAKES = [
   {
     chat: 'not selected',
     name: 'vscode-close-application-tab-two-floating-groups-chat-closed-vscode-1.149.0.jsonl',
-    // This take goes on to Reload saved recording, which the click's window ends at.
+    // This take goes on to Reload saved recording, which the click's window ends at; the reload's own window runs to the take's end and holds no event.
     afterClick: 'reload-saved-recording',
+    reloadEvents: {},
   },
   {
     chat: 'shown',
     name: 'vscode-close-application-tab-two-floating-groups-chat-open-vscode-1.149.0.jsonl',
+    // This take ends after the click: it has no reload window.
     afterClick: undefined,
+    reloadEvents: undefined,
   },
 ]
 
 for (const take of TWO_FLOATING_GROUP_TAKES) {
-  // Value: protects=the recorded order the N9 window tests' fake editor rests on: in VS Code 1.149.0 the close of only the main window's Recorded application tab beside a floating window of two groups is one tab event and no group event, column 1 stays, empty and active, a layout read answers one group, and the Learning Outline click that follows produced no editor event with Codebook 0.2.156 (the failing state); fails_when=the committed take is replaced or edited so that it shows a removed group, another active group, a layout read of the floating window or any event after the click, in which case the fake's kept empty group is no longer what the editor recorded; no_claim=the Study's own behavior (no Study runs here), other VS Code versions, and why the click produced no event (the panel's error text is in the private run notes, not in the take)
+  // Value: protects=the recorded order the N9 window tests' fake editor rests on: in VS Code 1.149.0 the close of only the main window's Recorded application tab beside a floating window of two groups is one tab event and no group event, column 1 stays, empty and active, a layout read answers one group, and the Learning Outline click that follows, and Reload saved recording after it in the take that goes on to it, produced no editor event with Codebook 0.2.156 (the failing state); fails_when=the committed take is replaced or edited so that it shows a removed group, another active group, a layout read of the floating window or any event after the click or after the reload, in which case the fake's kept empty group is no longer what the editor recorded; no_claim=the Study's own behavior (no Study runs here), other VS Code versions, and why the click produced no event (the panel's error text is in the private run notes, not in the take)
   test(`VS Code 1.149.0’s take of a closed Recorded application tab beside two floating groups keeps column 1 empty with one tab event and no event after the Learning Outline click, the Chat view ${take.chat}`, () => {
     // Arrange
     const trace = takeTrace(take.name)
@@ -107,6 +110,10 @@ for (const take of TWO_FLOATING_GROUP_TAKES) {
       'outline-click',
     )
     const clickWindow = hostTraceWindow(trace, 'outline-click', take.afterClick)
+    // The window from Reload saved recording to the take's end, in the take that has that mark.
+    const reloadWindow = take.afterClick
+      ? hostTraceWindow(trace, take.afterClick, undefined)
+      : undefined
 
     // Assert
     assert.deepEqual(
@@ -118,6 +125,7 @@ for (const take of TWO_FLOATING_GROUP_TAKES) {
         layoutAfterClose: closeWindow.trace.finalLayout,
         clickEvents: eventCounts(clickWindow),
         afterClick: groupsOf(clickWindow.trace.finalSnapshot),
+        reloadEvents: reloadWindow && eventCounts(reloadWindow),
       },
       {
         host: 'Visual Studio Code 1.149.0',
@@ -155,6 +163,7 @@ for (const take of TWO_FLOATING_GROUP_TAKES) {
             tabs: ['Captured-source.mts', 'package.json'],
           },
         ],
+        reloadEvents: take.reloadEvents,
       },
     )
   })
