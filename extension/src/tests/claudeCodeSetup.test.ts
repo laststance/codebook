@@ -548,6 +548,28 @@ test('the Claude Code removal sentence names only what the removal did', () => {
   )
 })
 
+// Value: protects=the learner reading, after Remove Managed Claude Code Setup cleared the record of an entry they had edited, that the server of that name is theirs, that Codebook keeps it and that nothing was removed; fails_when=the sentence says the server is gone or removed (Codebook never removes one), so the learner takes the record's clearing for a removal, or says nothing about the record, so the command looks as if it did nothing; no_claim=the removal's own work (the entry tests show the record cleared and the server untouched)
+test('the Claude Code removal sentence says nothing was removed when the record of an edited entry is cleared', () => {
+  // Arrange / Act
+  const skillRemoved = claudeRemovalMessage({
+    entry: 'record-cleared-entry-kept',
+    skill: 'removed',
+  })
+  const skillNotInstalled = claudeRemovalMessage({
+    entry: 'record-cleared-entry-kept',
+    skill: 'not-installed',
+  })
+  // Assert
+  assert.equal(
+    skillRemoved,
+    'Codebook removed its skill from the Claude Code extension. Codebook cleared its record of the Claude Code MCP server named codebook that it added: the configuration file Claude Code uses now holds a server of that name that is not the one Codebook added (it was changed or replaced since), so that server is yours, Codebook keeps it, and nothing was removed.',
+  )
+  assert.equal(
+    skillNotInstalled,
+    'Codebook cleared its record of the Claude Code MCP server named codebook that it added: the configuration file Claude Code uses now holds a server of that name that is not the one Codebook added (it was changed or replaced since), so that server is yours, Codebook keeps it, and nothing was removed.',
+  )
+})
+
 /**
  * Makes the Codebook install folder of a later version, which holds the next bundled skill.
  * @param directory - The test's temporary folder.

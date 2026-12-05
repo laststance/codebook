@@ -488,7 +488,7 @@ test(
   },
 )
 
-// Value: protects=an entry whose only environment variable is named __proto__: JSON.parse keeps it as an own key and a record schema drops it, so reading the schema's result would make the entry look like Codebook's variable-free one; the setup and the removal both keep it as the learner's; fails_when=the entry equals the record, so the setup reports it current (or replaces it) and the removal takes it for Codebook's; no_claim=other names the schema might drop (only __proto__ is a special key of an object); seam=the .claude.json written as text, because an object literal cannot hold the key as an own property of parsed JSON
+// Value: protects=an entry whose only environment variable is named __proto__: JSON.parse keeps it as an own key and a record schema drops it, so reading the schema's result would make the entry look like Codebook's variable-free one; the setup and the removal both keep it as the learner's; fails_when=the entry equals the record, so the setup reports it current (or replaces it) and the removal takes it for Codebook's (it would then name the command that deletes the learner's server instead of clearing the record and leaving the server alone); no_claim=other names the schema might drop (only __proto__ is a special key of an object); seam=the .claude.json written as text, because an object literal cannot hold the key as an own property of parsed JSON
 test(
   'Claude Code setup and removal keep an entry whose only environment variable is named __proto__',
   POSIX_ONLY,
@@ -500,10 +500,11 @@ test(
     await writeFile(paths.state, entryWithVariable)
     // Act
     const setup = await messageOf(setUp(paths, SPEC))
-    const removal = await messageOf(takeAway(paths))
+    const removal = await takeAway(paths)
     // Assert
     assert.equal(setup, CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE)
-    assert.equal(removal, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+    assert.equal(removal, 'record-cleared-entry-kept')
+    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
     assert.equal(await readFile(paths.state, 'utf8'), entryWithVariable)
     assert.deepEqual(await paths.verbs(), ['add'])
   },

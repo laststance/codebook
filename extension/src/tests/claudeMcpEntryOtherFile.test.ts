@@ -139,7 +139,7 @@ test(
   },
 )
 
-// Value: protects=the first step the new sentence names: with the recorded file back in effect and a codebook server of the learner's own standing in it, the removal keeps that server and never shows a command that takes it away as Codebook's own; fails_when=the removal in the recorded file treats the learner's server as the entry Codebook added; no_claim=a real Claude Code program (the stand-in uses the active file)
+// Value: protects=the first step the new sentence names: with the recorded file back in effect and a codebook server of the learner's own standing in it, the removal keeps that server untouched, never shows a command that takes it away as Codebook's own, and clears the record of the entry Codebook added, which is gone; fails_when=the removal in the recorded file treats the learner's server as the entry Codebook added, or edits that server; no_claim=a real Claude Code program (the stand-in uses the active file)
 test(
   'Claude Code removal in the recorded file keeps a codebook server of the learner that replaced the entry',
   POSIX_ONLY,
@@ -153,14 +153,17 @@ test(
       },
     })
     // Act
-    const message = await messageOf(
-      removeClaudeMcpEntry(paths.storageRoot, paths.homeRoot),
+    const removal = await removeClaudeMcpEntry(
+      paths.storageRoot,
+      paths.homeRoot,
     )
     // Assert
-    assert.match(
-      message,
-      /^Codebook keeps the Claude Code MCP server named codebook: it did not add it/,
+    assert.deepEqual(removal, { entry: 'record-cleared-entry-kept' })
+    assert.deepEqual(
+      (await readFakeClaudeServers(paths.state)).codebook?.command,
+      LEARNERS_SERVER.command,
     )
+    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
   },
 )
 

@@ -375,7 +375,7 @@ async function removeUnderLock(
   return { ...removal, skill }
 }
 
-/** What the learner reads about the MCP entry when the removal left nothing to take away by hand: the entry is gone and the record was cleared (`removed`), a record of an earlier release was cleared without showing a removal (`record-cleared`: it names no file, so the sentence claims no more than the file in effect holds), or there was nothing to clear (`not-installed`, no sentence). */
+/** What the learner reads about the MCP entry when the removal left nothing to take away by hand: the entry is gone and the record was cleared (`removed`), a record of an earlier release was cleared without showing a removal (`record-cleared`: it names no file, so the sentence claims no more than the file in effect holds), the entry Codebook added was edited or replaced and the record was cleared while the learner's server stays (`record-cleared-entry-kept`: nothing was removed), or there was nothing to clear (`not-installed`, no sentence). */
 const SETTLED_ENTRY_SENTENCES: Record<
   Exclude<ClaudeMcpEntryRemoval['entry'], 'manual-removal-needed'>,
   string | undefined
@@ -384,6 +384,8 @@ const SETTLED_ENTRY_SENTENCES: Record<
     "Codebook's Claude Code MCP server named codebook is gone, so Codebook cleared its record of it. A Claude Code chat that is already open keeps the server until you start a new chat.",
   'record-cleared':
     'Codebook cleared its record of a Claude Code MCP server named codebook that an earlier release added: the configuration file Claude Code uses now holds no such server, and the record names no file, so Codebook cannot tell whether that server still stands in another configuration file.',
+  'record-cleared-entry-kept':
+    'Codebook cleared its record of the Claude Code MCP server named codebook that it added: the configuration file Claude Code uses now holds a server of that name that is not the one Codebook added (it was changed or replaced since), so that server is yours, Codebook keeps it, and nothing was removed.',
   'not-installed': undefined,
 }
 

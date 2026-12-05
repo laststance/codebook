@@ -308,9 +308,9 @@ async function linkConfigIntoDotfiles(paths: Paths, text: string) {
   }
 }
 
-// Value: protects=a learner's edit of Codebook's own entry: the server still names Codebook's command and arguments but carries "alwaysLoad": true, so the removal keeps it and its record and runs no claude mcp remove; fails_when=a field outside type, command, args and env is dropped on read, the entry then equals the record, and the removal deletes the learner's edit (alwaysLoad is lost); no_claim=a real Claude Code program or the fields a later Claude Code may add to a server itself (the VM check of 2.1.336 found exactly type, command, args and env); the stand-in keeps the entries in .claude.json
+// Value: protects=a learner's edit of Codebook's own entry: the server still names Codebook's command and arguments but carries "alwaysLoad": true, so the removal keeps it exactly as it is, runs no claude mcp remove, and clears the record of the entry Codebook added, which is no longer there; fails_when=a field outside type, command, args and env is dropped on read, the entry then equals the record, and the removal deletes the learner's edit (alwaysLoad is lost); no_claim=a real Claude Code program or the fields a later Claude Code may add to a server itself (the VM check of 2.1.336 found exactly type, command, args and env); the stand-in keeps the entries in .claude.json
 test(
-  'Claude Code removal keeps an entry the learner extended with a field of their own, and its record',
+  'Claude Code removal keeps an entry the learner extended with a field of their own, and clears the record of the entry it replaced',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -322,9 +322,9 @@ test(
       },
     })
     // Act
-    const message = await messageOf(takeAway(paths))
+    const removal = await takeAway(paths)
     // Assert
-    assert.equal(message, CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE)
+    assert.equal(removal, 'record-cleared-entry-kept')
     assert.deepEqual((await readFakeClaudeConfig(paths.state)).mcpServers, {
       codebook: {
         type: 'stdio',
@@ -338,10 +338,7 @@ test(
       },
     })
     assert.deepEqual(await paths.verbs(), ['add'])
-    assert.deepEqual(
-      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
-      recordOf(paths, SPEC),
-    )
+    await assert.rejects(readFile(paths.receiptPath), { code: 'ENOENT' })
   },
 )
 
