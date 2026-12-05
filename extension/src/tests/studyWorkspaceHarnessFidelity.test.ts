@@ -551,3 +551,70 @@ test('the fake editor splits the main editor when a layout command follows a doc
     await harness.close()
   }
 })
+
+// Value: protects=the fake editor leaving the floating window's group alone when the main grid gains a group and then loses it by `vscode.setEditorLayout` while the main window is the active part: VS Code merges only the main part's groups (`EditorParts.applyLayout` calls `activePart.applyLayout`, 1.149.0 `editorParts.ts` 1089), so notes.ts stays in the window's group, which the extension API counts after the main editor's; fails_when=the shrink merges every group past the new count, so notes.ts moves into the main editor's group and the window's group disappears from the tab groups, and a reader that reads the learner's floating tab back after a restored layout passes its test on a state the editor never reaches; why_new=Cycle 0161 Q27 (CodeRabbit CLI, fifth final-range pass); seam=the harness's addFloatingEditorWindow, the fake vscode.setEditorLayout and the tab groups; no_claim=the sizes of the groups after the merge or a floating window that merges its own groups
+test('the fake editor keeps the floating window’s tab in its own group when the main grid grows and then shrinks again', async () => {
+  // Arrange: the main editor has one group; the floating window holds notes.ts in its one group.
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{}] })
+    harness.addFloatingEditorWindow(['notes.ts'])
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 0,
+      groups: [{ size: 1 }, { size: 1 }],
+    })
+
+    // Act: the main editor takes its one group back.
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 0,
+      groups: [{ size: 1 }],
+    })
+
+    // Assert: the main editor has one group, and notes.ts alone is still in the window's group, now the second column.
+    assert.deepEqual(
+      harness.groups.map((group) => ({
+        column: group.viewColumn,
+        tabs: group.tabs.map((tab) => tab.label),
+      })),
+      [
+        { column: 1, tabs: ['article-source.ts'] },
+        { column: 2, tabs: ['notes.ts'] },
+      ],
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the fake editor merging only the main grid's removed groups into the main grid's last kept group when the main grid shrinks beside the floating window, so the Repository Wiki tab of the removed second group joins the source tab of the first while notes.ts stays alone in the window's group; fails_when=the shrink also merges the window's group, so notes.ts joins the main editor's group next to the source and the Wiki tab; why_new=Cycle 0161 Q27 (CodeRabbit CLI, fifth final-range pass); seam=the harness's addFloatingEditorWindow, the fake vscode.setEditorLayout and the tab groups; no_claim=the sizes of the groups after the merge or a floating window that merges its own groups
+test('the fake editor merges the main editor’s removed group into its first group and not the floating window’s group', async () => {
+  // Arrange: the main editor has two groups, the second one showing the Repository Wiki; the floating window holds notes.ts in the group after them.
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
+    harness.addFloatingEditorWindow(['notes.ts'])
+
+    // Act: the main editor shrinks to one group.
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 0,
+      groups: [{ size: 1 }],
+    })
+
+    // Assert: the removed group's tab joined the first group, and notes.ts alone is still in the window's group, now the second column.
+    assert.deepEqual(
+      harness.groups.map((group) => ({
+        column: group.viewColumn,
+        tabs: group.tabs.map((tab) => tab.label),
+      })),
+      [
+        {
+          column: 1,
+          tabs: ['article-source.ts', 'codebook · Repository Wiki'],
+        },
+        { column: 2, tabs: ['notes.ts'] },
+      ],
+    )
+  } finally {
+    await harness.close()
+  }
+})
