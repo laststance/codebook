@@ -247,11 +247,11 @@ export class ReplayOpening {
   }
 
   /**
-   * Registers a learner's Open replay that found a move (an agent's seek, a Play tick, or the learner's own Learning Outline click that was sent with the source shown) still loading, so that the committed moment is presented again for the learner if that move fails.
+   * Registers a learner's Open replay that found a move (an agent's seek, a Play tick, or the learner's own Learning Outline click that was sent with the source shown) or the first load of the same study still loading, so that the committed moment is presented again for the learner, or the recording loaded again when there is none, if that request fails.
    * Called by {@link openRecording}. The controller answers an open while a request is loading with nothing queued, so the learner's open would otherwise end with the failure of a move that the closed source refuses (Cycle 0161 review, P2). A request that the learner sent with the source gone carries its own placement and needs no registration; one sent with the source shown does not, and the learner who closed the tab meanwhile and asked again would never see it placed (Cycle 0161 pass 3).
    * @param studyId - The study the learner opened.
    * @param revision - The control revision the open was sent at; the retry holds only while it is the controller's revision, so a later seek, play, pause or open of anyone is not overridden.
-   * @example this.retryLearnerOpenIfPendingMoveFails(id, revision)
+   * @example this.retryLearnerOpenIfPendingMoveFails(id, revision) // the agent's first load of the study is still starting: the learner's open loads the recording again if that load fails
    */
   private retryLearnerOpenIfPendingMoveFails(
     studyId: string,
@@ -262,11 +262,15 @@ export class ReplayOpening {
     const carriesLearnersPlacement =
       this.learnerPresentationRevision === state.presentationRevision &&
       this.learnerFoundSourceHidden
+    // The first load of this study is no active recording yet, so {@link sourceReturnOfEntry} finds no source to place and no moment to present again; the learner's open still waits behind that load and loads the recording again if it fails.
+    const isFirstLoadOfStudy =
+      !this.host.recordingActive && state.studyId === studyId
     if (
       state.revision !== revision ||
       state.readiness !== 'loading' ||
       carriesLearnersPlacement ||
-      this.sourceReturnOfEntry('study', false) === undefined
+      (!isFirstLoadOfStudy &&
+        this.sourceReturnOfEntry('study', false) === undefined)
     )
       return
     this.learnerRetryAfterPending = { studyId, revision }
