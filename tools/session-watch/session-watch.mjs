@@ -374,16 +374,23 @@ const writeSample = () => {
  * A status without every field the hook and {@link describe} read (an older watcher's `key` in place of `signature`, or a record cut short) is no current status.
  * @param {unknown} status - The parsed status file.
  * @param {number} nowMs - The current time.
- * @returns {boolean} `true` when the status is younger than the stale bound and holds the sessions (a list, or null for an unread one), the host's numbers and the verdict's mode, VM count, build cap and signature.
+ * @returns {boolean} `true` when the status is younger than the stale bound and holds the sessions (a list of complete entries, or null for an unread one), the host's numbers and the verdict's mode, VM count, build cap and signature.
  * @example usableStatus({ at: '2026-12-05T08:40:00.000Z', verdict: { signature: 'shared|vms=1|cap=1' } }, Date.parse('2026-12-05T08:41:00.000Z')) // => false (no sessions or host)
  */
 export const usableStatus = (status, nowMs) => {
   const isNumber = (value) =>
     typeof value === 'number' && Number.isFinite(value)
+  // Each entry needs what describe() reads of it: the project's name, its load and its heavy tools.
+  const isSession = (session) =>
+    typeof session?.project === 'string' &&
+    isNumber(session.cpu) &&
+    isNumber(session.rssMb) &&
+    Array.isArray(session.heavy)
   return (
     typeof status?.at === 'string' &&
     nowMs - Date.parse(status.at) < STALE_MS &&
-    (status.sessions === null || Array.isArray(status.sessions)) &&
+    (status.sessions === null ||
+      (Array.isArray(status.sessions) && status.sessions.every(isSession))) &&
     ['load1', 'cores', 'freePercent', 'swapUsedMb', 'qaVms'].every((name) =>
       isNumber(status.host?.[name]),
     ) &&
