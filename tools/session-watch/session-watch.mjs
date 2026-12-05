@@ -1,0 +1,349 @@
+#!/usr/bin/env node
+/**
+ * Watches what else runs on this Mac so the driving agent sizes QA VMs and parallel work to it (owner, 2026-12-05).
+ *
+ * The owner works only through Claude Code, so other `claude` sessions tell whether another project is using the
+ * machine. Each sample records every Claude Code session (its project from the working directory, its process tree's
+ * CPU and memory, heavy tools under it), host load, memory pressure, swap and the QA VMs, then states a verdict:
+ * Codebook alone → two QA VMs and a higher build cap; another project → one VM and a lower cap (AGENTS.md Native QA).
+ *
+ *   node tools/session-watch/session-watch.mjs --sample   launchd every 10 minutes: writes status.json, appends history.jsonl
+ *   node tools/session-watch/session-watch.mjs --hook     Claude Code hook (SessionStart, UserPromptSubmit, PostToolUse):
+ *                                                         re-samples when the status is older than 10 minutes and prints
+ *                                                         hookSpecificOutput.additionalContext only when the verdict changed
+ *   node tools/session-watch/session-watch.mjs --print    prints the current verdict line
+ *
+ * State lives in $XDG_STATE_HOME/codebook/session-watch (default ~/.local/state/codebook/session-watch). Only process
+ * names are read (never command lines), so no secret in an argument is ever recorded.
+ */
+import { execFileSync } from 'node:child_process'
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { cpus, homedir, loadavg } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const STALE_MS = 10 * 60 * 1000
+const HISTORY_LIMIT_BYTES = 2_000_000
+const HEAVY_TOOLS = [
+  'tsc',
+  'esbuild',
+  'docker',
+  'com.docker.backend',
+  'xcodebuild',
+  'swift-frontend',
+  'cargo',
+  'rustc',
+  'java',
+  'gradle',
+  'qemu-system-aarch64',
+  'playwright',
+  'Google Chrome for Testing',
+]
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const STATE_DIR = join(
+  process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'),
+  'codebook',
+  'session-watch',
+)
+
+/**
+ * Runs a read-only system command and returns its stdout, or '' when it fails.
+ * @param {string} file - The program.
+ * @param {string[]} args - Its arguments.
+ * @returns {string} stdout, or '' on any failure.
+ * @example run('sysctl', ['-n', 'hw.ncpu']) // => '16\n'
+ */
+const run = (file, args) => {
+  try {
+    return execFileSync(file, args, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 4000,
+    })
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Reads every process as pid, parent, CPU percent, resident MiB, terminal and executable name (no command lines).
+ * @returns {{ pid: number, ppid: number, cpu: number, rssMb: number, tty: string, name: string }[]}
+ * @example readProcesses()[0] // => { pid: 1, ppid: 0, cpu: 0.4, rssMb: 25, tty: '??', name: 'launchd' }
+ */
+const readProcesses = () =>
+  run('ps', ['-Ao', 'pid=,ppid=,pcpu=,rss=,tty=,comm='])
+    .split('\n')
+    .map((line) =>
+      line.trim().match(/^(\d+)\s+(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.+)$/),
+    )
+    .filter(Boolean)
+    .map(([, pid, ppid, cpu, rss, tty, comm]) => ({
+      pid: Number(pid),
+      ppid: Number(ppid),
+      cpu: Number(cpu),
+      rssMb: Math.round(Number(rss) / 1024),
+      tty,
+      name: basename(comm),
+    }))
+
+/**
+ * Picks the interactive Claude Code sessions: `claude` processes with a terminal and no `claude` ancestor. A `claude -p`
+ * that a session's script started (no terminal, or under another `claude`) is that session's work, counted in its tree.
+ * @param {ReturnType<typeof readProcesses>} processes - All processes.
+ * @returns {ReturnType<typeof readProcesses>} The session roots.
+ * @example sessionRoots(processes).length // => 1
+ */
+export const sessionRoots = (processes) => {
+  const byPid = new Map(processes.map((entry) => [entry.pid, entry]))
+  const hasClaudeAncestor = (entry) => {
+    for (
+      let parent = byPid.get(entry.ppid);
+      parent;
+      parent = byPid.get(parent.ppid)
+    ) {
+      if (parent.name === 'claude') return true
+      if (parent.pid <= 1) break
+    }
+    return false
+  }
+  return processes.filter(
+    (entry) =>
+      entry.name === 'claude' &&
+      entry.tty !== '??' &&
+      !hasClaudeAncestor(entry),
+  )
+}
+
+/**
+ * Returns a process's working directory through lsof, or '' when it cannot be read.
+ * @param {number} pid - The process.
+ * @returns {string} The absolute working directory, or ''.
+ * @example workingDirectory(28880) // => '/Users/me/laststance/codebook'
+ */
+const workingDirectory = (pid) => {
+  const line = run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'])
+    .split('\n')
+    .find((entry) => entry.startsWith('n'))
+  return line ? line.slice(1) : ''
+}
+
+/**
+ * Names the project of a working directory: `codebook` for this repository and its worktrees, else the path from home.
+ * @param {string} cwd - The working directory.
+ * @returns {string} The project label.
+ * @example projectOf('/Users/me/laststance/codebook/.claude/worktrees/x') // => 'codebook'
+ */
+export const projectOf = (cwd) => {
+  if (!cwd) return 'unknown'
+  if (cwd === REPO_ROOT || cwd.startsWith(REPO_ROOT + '/')) return 'codebook'
+  return cwd.startsWith(homedir()) ? '~' + cwd.slice(homedir().length) : cwd
+}
+
+/**
+ * Sums a process tree: CPU, memory, node processes and heavy tools under a root process.
+ * @param {number} rootPid - The tree's root.
+ * @param {ReturnType<typeof readProcesses>} processes - All processes.
+ * @returns {{ cpu: number, rssMb: number, nodes: number, heavy: string[] }}
+ * @example treeLoad(28880, processes) // => { cpu: 120.5, rssMb: 2048, nodes: 6, heavy: ['tsc'] }
+ */
+export const treeLoad = (rootPid, processes) => {
+  const children = new Map()
+  for (const entry of processes)
+    children.set(entry.ppid, [...(children.get(entry.ppid) ?? []), entry])
+  const seen = []
+  const stack = processes.filter((entry) => entry.pid === rootPid)
+  while (stack.length) {
+    const entry = stack.pop()
+    seen.push(entry)
+    stack.push(...(children.get(entry.pid) ?? []))
+  }
+  return {
+    cpu: Math.round(seen.reduce((sum, entry) => sum + entry.cpu, 0)),
+    rssMb: seen.reduce((sum, entry) => sum + entry.rssMb, 0),
+    nodes: seen.filter((entry) => entry.name === 'node').length,
+    heavy: [
+      ...new Set(
+        seen
+          .map((entry) => entry.name)
+          .filter((name) => HEAVY_TOOLS.includes(name)),
+      ),
+    ],
+  }
+}
+
+/**
+ * Decides VM count and build cap from the sessions and host headroom.
+ * @param {{ project: string, cpu: number, rssMb: number, heavy: string[] }[]} sessions - Claude Code sessions.
+ * @param {{ load1: number, cores: number, freePercent: number }} host - Host headroom.
+ * @returns {{ mode: 'codebook-alone' | 'shared', vms: 1 | 2, buildCap: number, key: string }}
+ * @example verdict([{ project: 'codebook', cpu: 10, rssMb: 800, heavy: [] }], { load1: 6, cores: 16, freePercent: 60 }) // => { mode: 'codebook-alone', vms: 2, buildCap: 4, … }
+ */
+export const verdict = (sessions, host) => {
+  const others = sessions.filter((session) => session.project !== 'codebook')
+  const mode = others.length === 0 ? 'codebook-alone' : 'shared'
+  const heavyOther = others.some(
+    (session) =>
+      session.cpu > 150 || session.rssMb > 6000 || session.heavy.length > 0,
+  )
+  const roomy = host.freePercent >= 40 && host.load1 < host.cores * 1.25
+  let buildCap =
+    mode === 'codebook-alone' ? (roomy ? 4 : 3) : heavyOther ? 1 : 2
+  // Little free memory lowers the cap whatever the mode.
+  if (host.freePercent < 25) buildCap = Math.max(1, buildCap - 1)
+  const vms = mode === 'codebook-alone' ? 2 : 1
+  const key = `${mode}|vms=${vms}|cap=${buildCap}|others=${others
+    .map((session) => session.project)
+    .sort()
+    .join(',')}`
+  return { mode, vms, buildCap, key }
+}
+
+/**
+ * Takes one sample of sessions, host and VMs, with its verdict.
+ * @returns {object} The status written to status.json.
+ * @example sample().verdict.mode // => 'codebook-alone'
+ */
+const sample = () => {
+  const processes = readProcesses()
+  const sessions = sessionRoots(processes).map((entry) => {
+    const cwd = workingDirectory(entry.pid)
+    return {
+      pid: entry.pid,
+      project: projectOf(cwd),
+      ...treeLoad(entry.pid, processes),
+    }
+  })
+  const freeMatch = run('memory_pressure', []).match(
+    /free percentage:\s*(\d+)%/,
+  )
+  const swapMatch = run('sysctl', ['vm.swapusage']).match(/used = ([\d.]+)M/)
+  const vmProcesses = processes.filter((entry) =>
+    entry.name.includes('Virtualization.VirtualMachine'),
+  )
+  const host = {
+    load1: Math.round(loadavg()[0] * 100) / 100,
+    cores: cpus().length,
+    freePercent: freeMatch ? Number(freeMatch[1]) : 0,
+    swapUsedMb: swapMatch ? Math.round(Number(swapMatch[1])) : 0,
+    qaVms: vmProcesses.length,
+    qaVmRssMb: vmProcesses.reduce((sum, entry) => sum + entry.rssMb, 0),
+  }
+  return {
+    at: new Date().toISOString(),
+    sessions,
+    host,
+    verdict: verdict(sessions, host),
+  }
+}
+
+/**
+ * Words the verdict for the driving agent's context.
+ * @param {ReturnType<typeof sample>} status - A sample.
+ * @returns {string} One factual paragraph.
+ * @example describe(status) // => 'Session watch (2026-12-05T08:40:00Z): codebook-alone. …'
+ */
+export const describe = (status) => {
+  const { sessions, host, verdict: decision } = status
+  const others = sessions.filter((session) => session.project !== 'codebook')
+  const otherText = others.length
+    ? others
+        .map(
+          (session) =>
+            `${session.project} (cpu ${session.cpu}%, ${session.rssMb} MiB${session.heavy.length ? `, ${session.heavy.join('/')}` : ''})`,
+        )
+        .join('; ')
+    : 'none'
+  return `Session watch (${status.at}): ${decision.mode}. Claude Code sessions: ${sessions.length} (codebook ${sessions.length - others.length}; other projects: ${otherText}). Host load ${host.load1} on ${host.cores} cores, memory free ${host.freePercent}%, swap ${host.swapUsedMb} MiB, QA VMs running ${host.qaVms}. AGENTS.md Native QA for this state: ${decision.vms} QA VM(s), at most ${decision.buildCap} build-running workers at once.`
+}
+
+/**
+ * Writes a sample to status.json and history.jsonl (history restarts past its size limit).
+ * @returns {ReturnType<typeof sample>} The sample written.
+ * @example writeSample().verdict.vms // => 2
+ */
+const writeSample = () => {
+  mkdirSync(STATE_DIR, { recursive: true })
+  const status = sample()
+  writeFileSync(join(STATE_DIR, 'status.json'), JSON.stringify(status, null, 2))
+  const history = join(STATE_DIR, 'history.jsonl')
+  let size = 0
+  try {
+    size = statSync(history).size
+  } catch {}
+  // A history past its limit starts over, so the folder never grows without bound.
+  if (size > HISTORY_LIMIT_BYTES) writeFileSync(history, '')
+  appendFileSync(
+    history,
+    JSON.stringify({
+      at: status.at,
+      key: status.verdict.key,
+      load1: status.host.load1,
+      free: status.host.freePercent,
+      sessions: status.sessions.map((s) => ({
+        project: s.project,
+        cpu: s.cpu,
+        rssMb: s.rssMb,
+        heavy: s.heavy,
+      })),
+    }) + '\n',
+  )
+  return status
+}
+
+/**
+ * Reads the last status, or samples anew when it is missing or older than the stale bound.
+ * @returns {ReturnType<typeof sample>} A current status.
+ * @example currentStatus().at // => '2026-12-05T08:40:00.000Z'
+ */
+const currentStatus = () => {
+  try {
+    const status = JSON.parse(
+      readFileSync(join(STATE_DIR, 'status.json'), 'utf8'),
+    )
+    if (Date.now() - Date.parse(status.at) < STALE_MS) return status
+  } catch {}
+  return writeSample()
+}
+
+/**
+ * Hook mode: prints additionalContext for the hook's event only when the verdict differs from the last one this session saw.
+ * @returns {void}
+ * @example // stdin {"session_id":"abc","hook_event_name":"PostToolUse"} → stdout {"hookSpecificOutput":{…}} or nothing
+ */
+const hook = () => {
+  let input = {}
+  try {
+    input = JSON.parse(readFileSync(0, 'utf8') || '{}')
+  } catch {}
+  const event = input.hook_event_name || 'PostToolUse'
+  const session = String(input.session_id || 'unknown').replace(/[^\w-]/g, '')
+  const status = currentStatus()
+  const seenPath = join(STATE_DIR, `seen-${session}.txt`)
+  let seen = ''
+  try {
+    seen = readFileSync(seenPath, 'utf8')
+  } catch {}
+  // Stay silent while nothing changed; a session start always gets the state.
+  if (event !== 'SessionStart' && seen === status.verdict.key) return
+  writeFileSync(seenPath, status.verdict.key)
+  process.stdout.write(
+    JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: event,
+        additionalContext: describe(status),
+      },
+    }),
+  )
+}
+
+const mode = process.argv[2]
+if (mode === '--sample') writeSample()
+else if (mode === '--hook') hook()
+else if (mode === '--print')
+  process.stdout.write(describe(currentStatus()) + '\n')
