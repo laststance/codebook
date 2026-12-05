@@ -118,7 +118,7 @@ function findTab(
 for (const keyboard of [
   { name: 'the Learning Outline holds the keyboard', inFloatingWindow: false },
   {
-    name: 'the learner’s notes.ts in the floating window holds the keyboard',
+    name: 'the learner’s notes.ts in the floating window held the keyboard until the click',
     inFloatingWindow: true,
   },
 ]) {

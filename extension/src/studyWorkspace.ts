@@ -17956,7 +17956,7 @@ export class StudyWorkspace {
         primary === vscode.window.tabGroups.activeTabGroup &&
         !primary.activeTab) ||
       // Beside Cursor's Agent chat the empty main group reports no focus and the chat's group stays the named one (rows 673, F389): that shape is the proof, as for the grid read.
-      this.isSoleMainGroupBesideChat(mainCount)
+      this.isSoleMainGroupBesideOtherPart(mainCount)
     )
   }
 
@@ -18353,10 +18353,10 @@ export class StudyWorkspace {
 
   /**
    * Says whether a group is the main editor's only group, which no close removes; asked by {@link retireEmptyOwnedGroup} before it closes an owned group.
-   * The editor keeps a part's last group (VS Code's `removeGroup`), and Cursor 3.30.8 accepts the close of its main editor's only group with no group event and no change, so the retirement used to wait 5 s and refuse (Cycle 0133 D12 Step 0, run 3). The main editor's groups come first, at column 1 on ({@link holdsOnlyChatsBeyond}); beside another part a layout read answers for the part that has the keyboard, so the group is the only one when the editor lists no other group, or when the read counts one group and the other group is another part's ({@link isSoleMainGroupBesideChat}).
+   * The editor keeps a part's last group (VS Code's `removeGroup`), and Cursor 3.30.8 accepts the close of its main editor's only group with no group event and no change, so the retirement used to wait 5 s and refuse (Cycle 0133 D12 Step 0, run 3). The main editor's groups come first, at column 1 on ({@link holdsOnlyChatsBeyond}); beside another part a layout read answers for the part that has the keyboard, so the group is the only one when the editor lists no other group, or when the read counts one group and the other group is another part's ({@link isSoleMainGroupBesideOtherPart}: Cursor's Agent chat, or VS Code's floating window of the learner's text tabs).
    * @param group - The owned group about to be retired.
    * @returns `true` when no close can remove the group; `false` when it is not the first group listed at column 1 (a floating window's group may be) or the main editor has other groups.
-   * @example await this.isOnlyMainEditorGroup(group) // => true for the empty Application group Close All Editors left beside Cursor's Agent part
+   * @example await this.isOnlyMainEditorGroup(group) // => true for the empty Application group Close All Editors left beside Cursor's Agent part, or View: Close All Editor Groups left beside VS Code's floating window of notes.ts
    */
   private async isOnlyMainEditorGroup(
     group: vscode.TabGroup,
@@ -18380,7 +18380,7 @@ export class StudyWorkspace {
     const layoutGroupCount = editorLayoutGroupCount(layout)
     return (
       layoutGroupCount !== undefined &&
-      this.isSoleMainGroupBesideChat(layoutGroupCount)
+      this.isSoleMainGroupBesideOtherPart(layoutGroupCount)
     )
   }
 
@@ -20790,13 +20790,13 @@ export class StudyWorkspace {
   }
 
   /**
-   * Says that the editor holds exactly two groups, the main editor's one group with no learner's editor (empty, or holding only Codebook's own panes: an entry places its Application pane there before it measures) and one group of another part that holds no editor tab (only a chat, or no tab at all: Cursor 3.30.8 keeps listing its Agent part's group after Close All Editors closed the chat's tab, Cycle 0133 D12), so that a layout read of either part counts one group and the main editor's grid is known without a focus report (F389). With two groups and a read of one, the second group cannot be the main editor's: two main groups would read two.
-   * Cursor reports no keyboard focus for an empty group or a Codebook pane beside its Agent chat part, so the wait of {@link readMainEditorGrid} could never end for an empty main editor. With one group on each side the count a read answers is the main editor's whichever part answered, which is the proof the focus report gives elsewhere. Any other shape (a learner's tab in the first group, more groups, a second part with editors) still needs the report.
+   * Says that the editor holds exactly two groups, the main editor's one group with no learner's editor (empty, or holding only Codebook's own panes: an entry places its Application pane there before it measures) and one group of another part, so that a layout read of either part counts one group and the main editor's grid is known without a focus report (F389). With two groups and a read of one, the second group cannot be the main editor's: two main groups would read two.
+   * The other part may hold a chat only, or no tab at all (Cursor 3.30.8 keeps listing its Agent part's group after Close All Editors closed the chat's tab, Cycle 0133 D12), or the learner's own text tab (VS Code's floating window, Cycle 0161 N7: after View: Close All Editor Groups the main window keeps one empty group, which no focus command reports). Cursor reports no keyboard focus for an empty group or a Codebook pane beside its Agent chat part, and VS Code reports none for an empty group, so the wait of {@link readMainEditorGrid} could never end for an empty main editor. With one group on each side the count a read answers is the main editor's whichever part answered, which is the proof the focus report gives elsewhere. Any other shape (a learner's tab in the first group, more groups) still needs the report.
    * @param count - The group count the layout read answered.
    * @returns `true` for that shape; `false` otherwise.
-   * @example this.isSoleMainGroupBesideChat(1) // => true with an empty first group and Cursor's Agent chat in the second
+   * @example this.isSoleMainGroupBesideOtherPart(1) // => true with an empty first group and Cursor's Agent chat, or VS Code's floating window that shows notes.ts, in the second
    */
-  private isSoleMainGroupBesideChat(count: number): boolean {
+  private isSoleMainGroupBesideOtherPart(count: number): boolean {
     const groups = vscode.window.tabGroups.all
     if (count !== 1 || groups.length !== 2) return false
     // Found by column: Cursor lists its groups in the order they were created, not by column (Cycle 0133 D12 Step 0).
@@ -20807,9 +20807,7 @@ export class StudyWorkspace {
     return Boolean(
       first &&
       other &&
-      first.tabs.every((tab) => this.isCodebookPaneInput(tab.input)) &&
-      // A chat part holds only its chat tab, or no tab at all once Close All Editors closed it (Cursor 3.30.8, Cycle 0133 D12).
-      !holdsEditorTab(other, editorTabInputKinds(vscode)),
+      first.tabs.every((tab) => this.isCodebookPaneInput(tab.input)),
     )
   }
 
@@ -21108,7 +21106,7 @@ export class StudyWorkspace {
         !useCitation &&
         !sourceBorrow &&
         emptyFirstGroup &&
-        !this.isSoleMainGroupBesideChat(count)
+        !this.isSoleMainGroupBesideOtherPart(count)
       )
         throw new StudyError(
           'PRESENTATION_UNAVAILABLE',
@@ -21221,7 +21219,7 @@ export class StudyWorkspace {
         sourceEditorReported() ||
         paneFocusReportedBesideChat ||
         paneFocusedBesideChat() ||
-        this.isSoleMainGroupBesideChat(count)
+        this.isSoleMainGroupBesideOtherPart(count)
       this.mainEditorFocusBorrows++
       // How long the probe after the focus command waited; the only time of the borrow that counts against the primary-focus wait.
       let probeElapsedMs = 0
