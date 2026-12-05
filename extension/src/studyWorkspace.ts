@@ -6528,17 +6528,22 @@ export class StudyWorkspace {
             learnerSignAtMs: this.learnerWorkedInEditorAtMs,
           }
       }
+      // A run admitted during the waits above makes the closed reader's recording yield too, right before the composition is planned: a closed reader has no Study pane to wait for, so no await lets that run's lease find the reader still closed after this decision (Cycle 0162 ship review, Codex P1-1).
+      const changeComposition = async () => {
+        if (firstOpen) this.yieldHiddenRecordingToNewerRun()
+        return await this.changeCompositionForEntry(signal)
+      }
       // The composition change disposes the Study pane and waits for its tab to close: a run's own Application preparation can be inside the layout queue meanwhile (a run codebook_start started leases its view while the reader's Live entry follows it), and a pane that closes between that transaction's effects shifts the groups it reads, so the view was refused as unconfirmed (Cycle 0134 N2). The change therefore runs in the queue, reading the groups only after an earlier transaction drained.
       const { compositionChanged, retiredContextGroup } = disposesStudyPane
         ? await this.withLayout(
             signal,
             async (_queuedLifetime, assertCurrent) => {
-              const change = await this.changeCompositionForEntry(signal)
+              const change = await changeComposition()
               assertCurrent()
               return change
             },
           )
-        : await this.changeCompositionForEntry(signal)
+        : await changeComposition()
       // A Close or a newer Open that completed during the wait owns the reader's state: this Open writes none of it (Cycle 0056 pt3, CX1).
       this.assertLifetime(lifetime)
       signal?.throwIfAborted()
@@ -11456,7 +11461,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Leaves the recording a closed reader still holds once a run that started after that recording became the reader's is current, not stopped, and leases an Application pane; called by {@link open} for an entry into a closed reader, before it presents anything.
+   * Leaves the recording a closed reader still holds once a run that started after that recording became the reader's is current, neither stopped nor stopping, and leases an Application pane; called by {@link open} for an entry into a closed reader at its start and again right before it plans its composition, so a run admitted during the entry's waits yields it too.
    * The service admits a run while the reader is closed, because a closed reader shows nothing, and that run's Application lease leaves such a recording ({@link leaseApplicationViewport}); an entry that comes before the lease, as an agent's open of the closed reader during a slow preparation, presented the recording again into the run's Application group, and beside Cursor's Agent chat part its recorded source opened in front of that pane, then the run's own captured file too (Cycle 0162 N6, native takes of Cursor 3.33.23).
    * Only the runs whose lease would leave the recording yield it: a repository browser run and a Chrome extension run lease the Application pane; a Node script, test or server run leases none, and the recording stays as before.
    * A recording the learner opened beside the current run (an Open replay at the run's pause) stays: it became the reader's after that run started.
@@ -11464,11 +11469,12 @@ export class StudyWorkspace {
    */
   private yieldHiddenRecordingToNewerRun(): void {
     const current = this.currentRecord()
-    // Only a recording that became the reader's before the current, unstopped run started yields to that run.
+    // Only a recording that became the reader's before the current run started yields to that run, and only while the run is neither stopped nor being stopped (a stopping run acquires no Application any more).
     if (
       !this.recordingActive ||
       !current ||
       current.stopped ||
+      current.stopping ||
       current.id === this.recordingRunId
     )
       return

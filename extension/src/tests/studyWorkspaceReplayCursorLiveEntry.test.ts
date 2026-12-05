@@ -427,3 +427,140 @@ test('in Cursor, a Chrome extension run an agent starts while the closed Study h
     await harness.close()
   }
 })
+
+// Value: protects=Cycle 0162 ship review (Codex P1-1): a live run admitted while an agent's entry into the closed Study is still on its way (after the entry's start, before its composition) never shows the replay the closed Study held over the run's Application; fails_when=only the entry's start asks whether a newer run is current, so the run admitted during the entry's waits finds the reader opened when its lease comes and the remembered replay is presented; no_claim=the agent's MCP calls (the reader's open stands for codebook_presentation's select); the real length of the entry's waits (a held progress refresh stands in); the run's stop files (the fake run reveals none)
+test('in Cursor, a live run admitted while an agent’s entry into the closed Study is still on its way never shows the Study’s replay over the run’s Application', async () => {
+  // Arrange: the learner watched a saved replay beside the Agent chat part, then closed the Study; the entry's progress refresh waits until the test lets it answer.
+  const { harness, chat } = await cursorBesideAgentChat()
+  try {
+    chat.focusTab()
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    await harness.reader.close()
+    await harness.controller.settle()
+    chat.focusTab()
+    const seen = watchApplicationGroup(harness)
+    const refreshProgress = harness.reader['refreshProgress'].bind(
+      harness.reader,
+    )
+    let refreshEntered = (): void => {}
+    let releaseRefresh = (): void => {}
+    const entered = new Promise<void>((resolve) => {
+      refreshEntered = resolve
+    })
+    const released = new Promise<void>((resolve) => {
+      releaseRefresh = resolve
+    })
+    let holdsNextRefresh = true
+    harness.reader['refreshProgress'] = async (): Promise<void> => {
+      // Only the entry's own refresh waits, once.
+      if (holdsNextRefresh) {
+        holdsNextRefresh = false
+        refreshEntered()
+        await released
+      }
+      return refreshProgress()
+    }
+    // An agent's entry into the closed reader starts while no run is current yet.
+    const entry = harness.reader.open(undefined, 'study', false, true).then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error.message : 'refused'),
+    )
+    await entered
+    // An agent's run is admitted while the entry waits.
+    const receipt = harness.service.start({
+      instanceId: harness.service.instanceId,
+      profile: 'repository-browser',
+      configuration: harness.configuration,
+      key: 'live',
+    })
+    const record = harness.service.record(receipt)
+    await record.preparation
+    const runtimeId = record.runtime?.id
+    assert.ok(runtimeId, 'The service refused the run.')
+
+    // Act: the entry goes on; then the run's lease takes the Application pane and the reader's refresh follows the run.
+    releaseRefresh()
+    const entryRefusal = await entry
+    await harness.controller.settle()
+    await harness.reader.presentation.createViewport(
+      runtimeId,
+      () => {},
+      () => {},
+      'normal',
+    )
+    await readerSeams(harness).refresh()
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      {
+        entryRefusal,
+        covered: seen.covered,
+        recordedShown: seen.recordedShown,
+        recordingStudy: harness.controller.state().studyId,
+      },
+      {
+        entryRefusal: undefined,
+        covered: [],
+        recordedShown: [],
+        recordingStudy: undefined,
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=Cycle 0162 ship review (Codex P2-4): a held replay when the learner opens the closed Study again while the newer live run is being stopped (its stop began, its release has not ended): the replay stays the reader's; fails_when=the yield reads only the stopped flag, so a run that can no longer acquire the Application pane still makes the closed Study drop the replay; no_claim=the service's own stop (a copy of a started record marked as stopping stands for the interval between the stop's start and its end); the run's panes
+test('in Cursor, a live run that is being stopped while the closed Study holds a replay leaves that replay the Study’s', async () => {
+  // Arrange: the learner watched a saved replay and closed the Study; then the window's current run is one whose stop has begun.
+  const { harness, chat } = await cursorBesideAgentChat()
+  try {
+    chat.focusTab()
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    await harness.reader.close()
+    await harness.controller.settle()
+    const receipt = harness.service.start({
+      instanceId: harness.service.instanceId,
+      profile: 'repository-browser',
+      configuration: harness.configuration,
+      key: 'live',
+    })
+    const started = harness.service.record(receipt)
+    await started.preparation
+    const stoppingRunId = randomUUID()
+    // A stand-in, as the Node script test above builds one: the entry reads only the identity, the profile and the two stop flags.
+    const stoppingRun = {
+      ...started,
+      id: `${harness.service.instanceId}_${stoppingRunId}`,
+      stopping: true,
+      stopped: false,
+    }
+    harness.service.records.set(stoppingRunId, stoppingRun)
+
+    // Act: the learner opens the Study again.
+    await harness.reader.open()
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      {
+        recordingStudy: harness.controller.state().studyId,
+        applicationGroup: editorGroupTabs(harness).find((group) =>
+          group.tabs.some(isApplicationTab),
+        ),
+      },
+      {
+        recordingStudy: harness.studyId,
+        applicationGroup: {
+          column: 1,
+          tabs: ['codebook · Recorded application'],
+        },
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
