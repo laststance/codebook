@@ -11514,7 +11514,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Leaves the recording a closed reader still holds once a run that started after that recording became the reader's is current, neither stopped nor stopping, and leases an Application pane; called by {@link open} for an entry into a closed reader at its start and again right before it plans its composition, so a run admitted during the entry's waits yields it too.
+   * Leaves the recording a closed reader still holds once a run that started after that recording became the reader's is current, admitted by the study library, neither stopped nor stopping, and leases an Application pane; called by {@link open} for an entry into a closed reader at its start and again right before it plans its composition, so a run admitted during the entry's waits yields it too.
    * The service admits a run while the reader is closed, because a closed reader shows nothing, and that run's Application lease leaves such a recording ({@link leaseApplicationViewport}); an entry that comes before the lease, as an agent's open of the closed reader during a slow preparation, presented the recording again into the run's Application group, and beside Cursor's Agent chat part its recorded source opened in front of that pane, then the run's own captured file too (Cycle 0162 N6, native takes of Cursor 3.33.23).
    * Only the runs whose lease would leave the recording yield it: a repository browser run and a Chrome extension run lease the Application pane; a Node script, test or server run leases none, and the recording stays as before.
    * A recording the learner opened beside the current run (an Open replay at the run's pause) stays: it became the reader's after that run started. So does a recording an explicit open is still loading ({@link explicitRecordingLoads}), whichever run started meanwhile.
@@ -11522,12 +11522,14 @@ export class StudyWorkspace {
    */
   private yieldHiddenRecordingToNewerRun(): void {
     const current = this.currentRecord()
-    // Only a recording that became the reader's before the current run started yields to that run, and only while the run is neither stopped nor being stopped (a stopping run acquires no Application any more).
+    // Only a recording that became the reader's before the current run started yields to that run, and only while the run is admitted and neither stopped nor being stopped: a stopping run acquires no Application any more, and neither does a run the study library has not admitted yet or refused (Cycle 0162 ship review pass 3).
     if (
       !this.recordingActive ||
       !current ||
       current.stopped ||
       current.stopping ||
+      current.historyExcluded === 'awaiting-admission' ||
+      current.historyExcluded === 'refused-at-admission' ||
       current.id === this.recordingRunId ||
       this.explicitRecordingLoads > 0
     )
