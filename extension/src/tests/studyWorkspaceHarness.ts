@@ -710,6 +710,8 @@ export async function workspaceHarness(
   let redirectsShowsToLastActiveMainGroup = false
   /** See `failNewGroupBelow`. */
   let newGroupBelowFails = false
+  /** See `refuseShowsIntoAgentPartGroup`. */
+  let refusesShowsIntoAgentPartGroup = false
   /** The main editor's last active group, as {@link noteLastActiveMainGroup} followed it; only read by the model of `redirectShowsBesideChatToLastActiveGroup` and by `lastActiveMainColumn`. */
   let lastActiveMainGroup: (typeof groups)[number] | undefined
   /** See `holdNextTabCloseEffect`. */
@@ -5723,6 +5725,17 @@ export async function workspaceHarness(
             if (lastActive && options.viewColumn !== lastActive.viewColumn)
               options = { ...options, viewColumn: lastActive.viewColumn }
           }
+          // In the model of `refuseShowsIntoAgentPartGroup`, a show that still names the Agent part's group is refused: the editor opens nothing and the extension host rejects the call.
+          if (
+            refusesShowsIntoAgentPartGroup &&
+            separateEditorPart &&
+            !separateEditorPart.floatingVsCodeChat &&
+            options &&
+            options.viewColumn === separateEditorPart.group.viewColumn
+          )
+            throw new Error(
+              `Could NOT open editor for "${sourceDocument.uri.toString()}"`,
+            )
           textDocumentShows.push({
             name: basename(sourceDocument.uri.path),
             viewColumn: options?.viewColumn,
@@ -8777,6 +8790,13 @@ export async function workspaceHarness(
      */
     failNewGroupBelow(): void {
       newGroupBelowFails = true
+    },
+    /**
+     * Models Cursor 3.33.23 refusing a `showTextDocument` whose `viewColumn` names the Agent chat part's group, which is the column after the main editor's last group (Cycle 0161 native check on QA build ce121c0d7: Codebook's Restore of a covered Application showed the recorded source at column 2 while the main editor held one group, and the extension host rejected the call with `Could NOT open editor for "codebook-source://…/Captured-source.mts"`). The shows that the model of `redirectShowsBesideChatToLastActiveGroup` redirects while the chat has the keyboard reach a main group first and are not refused. A refused show opens no tab and is not listed in `textDocumentShows`. Needs {@link addSeparateEditorPart} with Cursor's Agent chat part; off unless a test calls it. The refusal is inferred from that error and the group numbering, not from a recorded take of the editor's own decision.
+     * @example harness.refuseShowsIntoAgentPartGroup()
+     */
+    refuseShowsIntoAgentPartGroup(): void {
+      refusesShowsIntoAgentPartGroup = true
     },
     /**
      * Names the column of the main editor's last active group, as the model of `redirectShowsBesideChatToLastActiveGroup` follows it.
