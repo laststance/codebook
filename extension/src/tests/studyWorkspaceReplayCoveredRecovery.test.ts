@@ -469,12 +469,15 @@ test('Focus Application from the covered stop leaves the keyboard in the file th
 test('Focus Application from the covered stop leaves the keyboard with the learner who switched to another tab and back while the moment was shown again', async () => {
   // Arrange: the replay stopped at 228 ms behind the dragged source, and the frame that shows the moment again is held.
   const harness = await replayFailedBehindDraggedSource()
+  const frame = harness.holdNextImage()
   try {
-    const frame = harness.holdNextImage()
-
     // Act: Focus Application recovers the replay; while its frame is awaited the learner selects notes.ts in the active group and then the source tab they came from.
     const focusing = harness.reader.action('focus-app')
-    await frame.started
+    await reachHeldPoint(
+      frame.started,
+      'the frame that shows the moment again',
+      focusing,
+    )
     const activeColumn =
       harness.editor.window.tabGroups.activeTabGroup.viewColumn
     const fileBeforeSwitch = harness.textEditorWithKeyboard()
@@ -498,6 +501,8 @@ test('Focus Application from the covered stop leaves the keyboard with the learn
       },
     )
   } finally {
+    // A test that failed before its release still frees the frame.
+    frame.release()
     await harness.close()
   }
 })
