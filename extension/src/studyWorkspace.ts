@@ -7659,7 +7659,7 @@ export class StudyWorkspace {
    * @returns
    * - `'left-as-is'` when the Application did not stand behind another tab and the layout was left as it is.
    * - `'uncovered'` when the Restore ran and no tab stands in front of the Application any more.
-   * - `'still-covered'` when another tab still stands in front of the Application after the Restore, as after a refused Restore ({@link restoreLayoutForLearner} shows the refusal and returns normally): the Reload does not start, and {@link focusApplication} presents no moment.
+   * - `'still-covered'` when another tab still stands in front of the Application after the Restore, as after a refused Restore ({@link restoreLayoutForLearner} shows the refusal and returns normally): the Reload does not start, and {@link focusApplication} presents no moment and reveals no pane.
    * @example await this.restoreLayoutOfCoveredApplication(true) // 'uncovered': the source tab left the Application's group, so the Reload loads
    */
   private async restoreLayoutOfCoveredApplication(
@@ -14317,18 +14317,21 @@ export class StudyWorkspace {
    * Brings the Application pane to the front, building it again first when the learner closed it while a test replay is selected, so Show recorded output and Focus application show the selected moment's recorded output (DS7); called for the Study pane's `focus-app` action.
    * The reader's own entry ({@link open}) rebuilds the closed pane and draws the selected moment into it, after {@link prepareApplicationGroup} gave the pane a group of its own above the source's when the editor removed the emptied one. Outside a test replay a closed pane stays closed: a browser replay and a live run own their pane's lifecycle, and a browser recording that loads retires the selected test replay (D20), so no test replay is selected during one.
    * A browser replay whose Application stands behind another tab of its group (the learner dragged the recorded source's tab there) gets the Restore layout first, so the source's tab leaves the group, and then its committed moment again ({@link presentCommittedMomentAfterUncover}): the sentence of {@link assertApplicationReveal} names this action as a way out, and fronting the pane alone left the source behind it with the replay failed (Cycle 0161 native check). A live run, a test replay and an Application in front keep the plain reveal.
-   * The recovery awaits the moment's frame ({@link presentCommittedMomentAfterUncover}); a tab the learner selected meanwhile keeps the keyboard, so the Application is not revealed with it afterwards.
+   * The recovery awaits the moment's frame ({@link presentCommittedMomentAfterUncover}); a tab the learner selected meanwhile, and a click or key press of the learner in the text of the tab in front, keep the keyboard, so the Application is not revealed with it afterwards.
+   * A Restore that leaves the Application behind a tab ({@link restoreLayoutOfCoveredApplication} answers `'still-covered'`, as after the learner chose a file in the Application's group while the Restore ran) ends the action there: its refusal stays shown, and the reveal below would put the Application back in front of the learner's choice.
    * @param fromPane - `true` for the Study pane's button, `false` for Codebook: Focus Application ({@link restoreLayoutForLearner}).
    * @example await this.focusApplication(false)
    */
   private async focusApplication(fromPane: boolean): Promise<void> {
     const restored = await this.restoreLayoutOfCoveredApplication(fromPane)
-    if (restored === 'uncovered') {
-      const tabBeforeWait = this.frontTabOfActiveGroup()
-      await this.presentCommittedMomentAfterUncover()
-      // A tab the learner selected while the frame was awaited keeps the keyboard: the reveal below would take it back.
-      if (this.frontTabOfActiveGroup() !== tabBeforeWait) return
-    }
+    // The refusal the Restore reported stays the answer: the learner's tab in front of the Application is not taken back by the reveal below.
+    if (restored === 'still-covered') return
+    // A tab the learner selected, or text the learner clicked into or typed in, while the frame was awaited keeps the keyboard: the reveal below would take it back.
+    if (
+      restored === 'uncovered' &&
+      !(await this.presentCommittedMomentKeepingLearnersKeyboard())
+    )
+      return
     if (!this.app && this.selectedNodeHistory) {
       // With `workbench.editor.closeEmptyGroups` off the editor keeps the emptied Application group as the first one, and `open` puts the pane back into it (F137); otherwise the first group is the source's (the emptied one is gone), and `open` alone would rebuild the pane there as a second tab before the stop's source, with the Study arrangement unable to move it because its receipt already says `study`. The pane then gets a group of its own above the source's, as a live run's and a replay's does, and nothing else moves.
       const firstGroup = vscode.window.tabGroups.all.find(
@@ -14339,6 +14342,25 @@ export class StudyWorkspace {
       await this.open()
     }
     this.revealPane(this.app, undefined, false)
+  }
+
+  /**
+   * Shows the committed moment again after an uncover ({@link presentCommittedMomentAfterUncover}) and says whether the learner kept hold of the keyboard while its frame was awaited; called by {@link focusApplication} before it reveals the Application with the keyboard.
+   *
+   * The learner's input is a tab of the active group the learner selected (the front tab differs, named as {@link frontTabOfActiveGroup} names it) or a click or key press in a text editor ({@link learnerWorkedInEditorAtMs}, which a click into the text of the tab already in front moves without changing any tab). Codebook's own reveals of the recovery keep the keyboard (`preserveFocus`) and move neither.
+   *
+   * @returns `true` when the learner did neither, so the Application may take the keyboard; `false` when the learner did either.
+   * @throws A `PRESENTATION_UNAVAILABLE` {@link StudyError} when the frame does not finish presenting ({@link presentCommittedMomentAfterUncover}).
+   * @example if (!(await this.presentCommittedMomentKeepingLearnersKeyboard())) return // the learner clicked into notes.ts meanwhile
+   */
+  private async presentCommittedMomentKeepingLearnersKeyboard(): Promise<boolean> {
+    const tabBeforeWait = this.frontTabOfActiveGroup(),
+      learnerSignBefore = this.learnerWorkedInEditorAtMs
+    await this.presentCommittedMomentAfterUncover()
+    return (
+      this.frontTabOfActiveGroup() === tabBeforeWait &&
+      this.learnerWorkedInEditorAtMs === learnerSignBefore
+    )
   }
 
   /**
@@ -15819,7 +15841,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Names the tab in front of the group the editor names as active, with that group's column, so two reads tell whether the learner selected another tab between them; asked by {@link focusApplication} around the wait of its recovery.
+   * Names the tab in front of the group the editor names as active, with that group's column, so two reads tell whether the learner selected another tab between them; asked by {@link presentCommittedMomentKeepingLearnersKeyboard} around the wait of {@link focusApplication}'s recovery.
    * The tab is named by what it shows ({@link tabIdentity}), so Cursor's new tab objects do not read as a move. Codebook's own reveals of the recovery keep the keyboard (`preserveFocus`), so they change neither the group nor its front tab.
    * @returns The active group's column and its front tab's identity, or `none` for a group without a tab.
    * @example this.frontTabOfActiveGroup() // => '3:text:file:///workspace/notes.ts' after the learner's click into notes.ts in the third group
