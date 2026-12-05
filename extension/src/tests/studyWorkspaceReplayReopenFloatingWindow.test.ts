@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { recordedReaderHarness } from './studyWorkspaceHarness'
+import { reachHeldPoint } from './utils/reachHeldPoint'
 
 /**
  * Reads a saved replay at a moment, as the learner does before closing the editor groups: opens the recording and seeks to the position.
@@ -737,7 +738,11 @@ test('in VS Code beside a floating window of two groups, a floating group the le
       const read = harness.holdNextCommand('vscode.getEditorLayout')
       const answer = isOnlyMainEditorGroup(group, rereads)
       try {
-        await read.started
+        await reachHeldPoint(
+          read.started,
+          'the editor layout read of the retirement’s first check',
+          answer,
+        )
         // The learner closes readme.md; VS Code removes the floating group its last tab left (takes of 2026-12-05).
         harness.closeTabByHand(closedDuringRead.tab)
         const emptied = harness.groups.find(
@@ -812,7 +817,11 @@ test('in VS Code beside a floating window of two groups, a floating group closed
       const read = harness.holdNextCommand('vscode.getEditorLayout')
       const answer = isOnlyMainEditorGroup(group, rereads)
       try {
-        await read.started
+        await reachHeldPoint(
+          read.started,
+          'the editor layout read of the retirement’s first check',
+          answer,
+        )
         // From here on every tab and group change gives every group a new object.
         harness.replaceGroupObjectsOnTabChanges()
         harness.closeTabByHand(closedDuringRead.tab)
@@ -882,10 +891,18 @@ test('in VS Code beside a floating window of two groups, a keyboard round trip i
       if (checks.length > 1) return isOnlyMainEditorGroup(group, rereads)
       const read = harness.holdNextCommand('vscode.getEditorLayout')
       const answer = isOnlyMainEditorGroup(group, rereads)
-      await read.started
-      floating.focus(1)
-      floating.clickMainWindowView()
-      read.release()
+      try {
+        await reachHeldPoint(
+          read.started,
+          'the editor layout read of the retirement’s first check',
+          answer,
+        )
+        floating.focus(1)
+        floating.clickMainWindowView()
+      } finally {
+        // A failed step above still lets the held layout read answer, so the check and the click end.
+        read.release()
+      }
       return answer
     }
 
@@ -949,11 +966,19 @@ test('in VS Code beside a floating window of two groups, the emptied Application
       checks.push(rereads)
       const read = harness.holdNextCommand('vscode.getEditorLayout')
       const answer = isOnlyMainEditorGroup(group, rereads)
-      await read.started
-      // The keyboard goes to readme.md in the floating window and back to a view of the main window during each read.
-      floating.focus(1)
-      floating.clickMainWindowView()
-      read.release()
+      try {
+        await reachHeldPoint(
+          read.started,
+          'the editor layout read of the emptied group’s check',
+          answer,
+        )
+        // The keyboard goes to readme.md in the floating window and back to a view of the main window during each read.
+        floating.focus(1)
+        floating.clickMainWindowView()
+      } finally {
+        // A failed step above still lets the held layout read answer, so the check ends.
+        read.release()
+      }
       return answer
     }
 
@@ -997,11 +1022,19 @@ test('in VS Code beside a floating window of two groups, the Learning Outline cl
       checks.push(rereads)
       const read = harness.holdNextCommand('vscode.getEditorLayout')
       const answer = isOnlyMainEditorGroup(group, rereads)
-      await read.started
-      // The keyboard goes to readme.md in the floating window and back to a view of the main window during each read.
-      floating.focus(1)
-      floating.clickMainWindowView()
-      read.release()
+      try {
+        await reachHeldPoint(
+          read.started,
+          'the editor layout read of the emptied group’s check',
+          answer,
+        )
+        // The keyboard goes to readme.md in the floating window and back to a view of the main window during each read.
+        floating.focus(1)
+        floating.clickMainWindowView()
+      } finally {
+        // A failed step above still lets the held layout read answer, so the check and the click end.
+        read.release()
+      }
       return answer
     }
 
@@ -1067,10 +1100,18 @@ test('in VS Code beside a floating window of two groups, the Learning Outline cl
       if (checks.length > 1) return isOnlyMainEditorGroup(group, rereads)
       const read = harness.holdNextCommand('vscode.getEditorLayout')
       const answer = isOnlyMainEditorGroup(group, rereads)
-      await read.started
-      // The keyboard goes to readme.md in the floating window and stays there.
-      floating.focus(1)
-      read.release()
+      try {
+        await reachHeldPoint(
+          read.started,
+          'the first editor layout read of the emptied group’s check',
+          answer,
+        )
+        // The keyboard goes to readme.md in the floating window and stays there.
+        floating.focus(1)
+      } finally {
+        // A failed step above still lets the held layout read answer, so the check and the click end.
+        read.release()
+      }
       return answer
     }
 
