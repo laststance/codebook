@@ -32,6 +32,7 @@ import { answeredAtOnce } from './utils/answeredAtOnce'
 import {
   mergeIntoFakeClaudeConfig,
   pointClaudeConfigAt,
+  readFakeClaudeCalls,
   readFakeClaudeConfig,
   readFakeClaudeServers,
   stdioServer,
@@ -67,13 +68,7 @@ async function fixture(context: {
   // Codebook reads the file the stand-in writes, never the learner's own.
   pointClaudeConfigAt(context, fake.configDirectory)
   const servers = () => readFakeClaudeServers(fake.state)
-  const calls = async (): Promise<
-    Array<{ verb: string; cwd: string; isSetupCheck: boolean }>
-  > =>
-    (await readFile(fake.log, 'utf8').catch(() => ''))
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
+  const calls = () => readFakeClaudeCalls(fake.log)
   const receiptPath = join(storageRoot, 'claude-mcp', 'entry.json')
   return {
     ...fake,

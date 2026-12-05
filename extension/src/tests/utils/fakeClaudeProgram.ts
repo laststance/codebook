@@ -47,6 +47,38 @@ export async function readFakeClaudeConfig(
   return JSON.parse(await readFile(state, 'utf8').catch(() => '{}'))
 }
 
+/** One command the stand-in logged: its verb, its working folder and whether it carried the setup-check variable. */
+export interface FakeClaudeCall {
+  verb: string
+  cwd: string
+  isSetupCheck: boolean
+}
+
+/**
+ * Reads the stand-in's call log, which holds one line for every command the program ran.
+ * @param log - The path of the call log ({@link writeFakeClaude}'s `log`).
+ * @returns The calls in the order they ran; none when the stand-in never ran.
+ * @example await readFakeClaudeCalls(fake.log) // => [{ verb: 'add', cwd: '/work', isSetupCheck: true }]
+ */
+export async function readFakeClaudeCalls(
+  log: string,
+): Promise<FakeClaudeCall[]> {
+  return (await readFile(log, 'utf8').catch(() => ''))
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+}
+
+/**
+ * Reads the verbs of the stand-in's call log, in the order of the calls.
+ * @param log - The path of the call log ({@link writeFakeClaude}'s `log`).
+ * @returns The verbs; none when the stand-in never ran.
+ * @example await readFakeClaudeVerbs(fake.log) // => ['add', 'get']
+ */
+export async function readFakeClaudeVerbs(log: string): Promise<string[]> {
+  return (await readFakeClaudeCalls(log)).map((call) => call.verb)
+}
+
 /**
  * Replaces the stand-in's state with the given file content, the way a learner's own `.claude.json` stands before Codebook's setup runs.
  * @param state - The path of the file ({@link writeFakeClaude}'s `state`).

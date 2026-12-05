@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -9,6 +9,10 @@ import { promisify } from 'node:util'
 import {
   LOCAL_SCOPE,
   USER_SCOPE,
+  mergeIntoFakeClaudeConfig,
+  readFakeClaudeConfig,
+  readFakeClaudeServers,
+  readFakeClaudeVerbs,
   stdioServer,
   writeFakeClaude,
   writeFakeClaudeConfig,
@@ -31,20 +35,6 @@ async function standInFixture(context: {
   context.after(() => removeTestFolder(directory))
   const fake = await writeFakeClaude(directory)
   return { fake, realDirectory: await realpath(directory) }
-}
-
-/**
- * Reads the verbs the stand-in logged, in the order of the calls.
- * @param log - The path of the stand-in's call log ({@link writeFakeClaude}'s `log`).
- * @returns The verbs; none when the stand-in never ran.
- * @example await loggedVerbs(fake.log) // => ['add', 'get']
- */
-async function loggedVerbs(log: string): Promise<string[]> {
-  const text = await readFile(log, 'utf8').catch(() => '')
-  return text
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => JSON.parse(line).verb)
 }
 
 // Value: protects=the stand-in's call log as the evidence that a later claude command ran: a get that follows an add which left the file half written (a killed process) is logged although it cannot read the file, so a test that reads the log tells "Codebook ran no later command" from "it ran one that could not read the file"; fails_when=the stand-in ignores __garbleConfigAfterAdd (the file is whole JSON after the add and the get reads it), the get does not fail on the half file, or the stand-in parses its file before it logs the call, so the get leaves no line; no_claim=what the real program does with a half-written file
@@ -82,7 +72,7 @@ test(
     assert.throws(() => JSON.parse(textAfterAdd), SyntaxError)
     assert.equal(getFailure?.code, 1)
     assert.match(getFailure?.stderr ?? '', /SyntaxError/)
-    assert.deepEqual(await loggedVerbs(fake.log), ['add', 'get'])
+    assert.deepEqual(await readFakeClaudeVerbs(fake.log), ['add', 'get'])
   },
 )
 
@@ -124,5 +114,90 @@ test(
     assert.ok(!fromProjectB.stdout.includes('/usr/bin/local-server'))
     assert.ok(fromProjectA.stdout.includes(`Scope: ${LOCAL_SCOPE}`))
     assert.ok(fromProjectA.stdout.includes('Command: /usr/bin/local-server'))
+  },
+)
+
+// Value: protects=a test that asserts "the claude stand-in ran no command" or "it ran add then get" from its call log: a log that exists but cannot be read must stop the test with that read error, never read as an empty log that answers "no command ran"; fails_when=the log reader turns every read error into an empty log (a folder at the log path, a permission) so an unobservable log passes a no-call assertion; no_claim=the read error code on Windows (the stand-in runs on POSIX only)
+test(
+  'the claude stand-in call log reader fails when the log exists but cannot be read',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { fake } = await standInFixture(context)
+    await mkdir(fake.log)
+    // Act
+    const reading = readFakeClaudeVerbs(fake.log)
+    // Assert
+    await assert.rejects(reading, { code: 'EISDIR' })
+  },
+)
+
+// Value: protects=the no-call assertions of the Claude Code setup tests: a stand-in that never ran has no log file, and that reads as no calls; fails_when=the reader's stricter handling of read errors also rejects a log that was never created; no_claim=a log with a half written last line
+test(
+  'the claude stand-in call log reader reports no calls when the stand-in never ran',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { fake } = await standInFixture(context)
+    // Act
+    const verbs = await readFakeClaudeVerbs(fake.log)
+    // Assert
+    assert.deepEqual(verbs, [])
+  },
+)
+
+// Value: protects=the stand-in's state as Claude Code's own file: a state file that exists but cannot be read must stop the test with that read error, never read as an empty configuration; fails_when=the config reader turns every read error into {} so a merge that follows writes only its new keys; no_claim=the read error code on Windows
+test(
+  'the claude stand-in config reader fails when the state file exists but cannot be read',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { fake } = await standInFixture(context)
+    await mkdir(fake.state)
+    // Act
+    const reading = readFakeClaudeConfig(fake.state)
+    // Assert
+    await assert.rejects(reading, { code: 'EISDIR' })
+  },
+)
+
+// Value: protects=the setup tests that start from a state file the stand-in never wrote: an absent file reads as an empty configuration; fails_when=the config reader's stricter handling of read errors also rejects a file that does not exist; no_claim=a state file that holds half written JSON
+test(
+  'the claude stand-in config reader reports an empty configuration when the state file was never written',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { fake } = await standInFixture(context)
+    // Act
+    const config = await readFakeClaudeConfig(fake.state)
+    // Assert
+    assert.deepEqual(config, {})
+  },
+)
+
+// Value: protects=the servers a test put into the stand-in's state before a merge: a state file that is writable but cannot be read is never replaced by a file that holds only the merged keys; fails_when=the merge reads an unreadable file as {} and writes the new keys over the existing servers; no_claim=a runner that is root (it reads any file, so the case is skipped there)
+test(
+  'merging into the claude stand-in state keeps the existing servers when the file cannot be read',
+  { skip: process.platform === 'win32' || process.getuid?.() === 0 },
+  async (context) => {
+    // Arrange
+    const { fake } = await standInFixture(context)
+    const existing = stdioServer('/usr/bin/own-server', ['--own'])
+    await writeFakeClaudeConfig(fake.state, {
+      mcpServers: { codebook: existing },
+    })
+    await chmod(fake.state, 0o200)
+    // Act
+    const merging = mergeIntoFakeClaudeConfig(fake.state, { __failAdd: true })
+    const failure = await merging.then(
+      () => undefined,
+      (error: NodeJS.ErrnoException) => error,
+    )
+    await chmod(fake.state, 0o600)
+    // Assert
+    assert.equal(failure?.code, 'EACCES')
+    assert.deepEqual(await readFakeClaudeServers(fake.state), {
+      codebook: existing,
+    })
   },
 )

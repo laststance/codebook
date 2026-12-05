@@ -20,6 +20,7 @@ import * as readLinkedFile from '../utils/readLinkedFileWithinLimit'
 import {
   pointClaudeConfigAt,
   readFakeClaudeServers,
+  readFakeClaudeVerbs,
   stdioServer,
   writeFakeClaude,
   writeFakeClaudeConfig,
@@ -63,11 +64,7 @@ async function fixture(context: {
   await mkdir(homeRoot)
   const fake = await writeFakeClaude(directory)
   pointClaudeConfigAt(context, fake.configDirectory)
-  const verbs = async (): Promise<string[]> =>
-    (await readFile(fake.log, 'utf8').catch(() => ''))
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line).verb)
+  const verbs = () => readFakeClaudeVerbs(fake.log)
   return {
     ...fake,
     directory,

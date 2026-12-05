@@ -38,6 +38,7 @@ import * as skillDeployment from '../cursorSkillDeployment'
 import {
   mergeIntoFakeClaudeConfig,
   pointClaudeConfigAt,
+  readFakeClaudeCalls,
   readFakeClaudeServers,
   stdioServer,
   writeFakeClaude,
@@ -104,20 +105,10 @@ async function fixture(context: {
     // A folder that holds no managed file, so no file of the machine the test runs on decides.
     managedFolder,
   }
-  // Only a file the fake program never wrote is empty; any other read error (a permission, a folder at the path) goes on to the test.
-  const readOrWhenMissing = (path: string, whenMissing: string) =>
-    readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return whenMissing
-      throw error
-    })
   // Codebook reads the file the stand-in writes (CLAUDE_CONFIG_DIR), never the learner's own.
   pointClaudeConfigAt(context, fake.configDirectory)
   const servers = () => readFakeClaudeServers(fake.state)
-  const calls = async (): Promise<Array<{ verb?: string }>> =>
-    (await readOrWhenMissing(fake.log, ''))
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
+  const calls = () => readFakeClaudeCalls(fake.log)
   return {
     input,
     managedFolder,
