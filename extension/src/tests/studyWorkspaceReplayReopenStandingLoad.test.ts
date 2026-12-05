@@ -4,6 +4,11 @@ import { test } from 'node:test'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { readerSeams, recordedReaderHarness } from './studyWorkspaceHarness'
+import {
+  advanceClockUntilSettled,
+  enableFakeClock,
+  resetFakeClock,
+} from './utils/fakeClock'
 import { openByOpenReplay } from './utils/testReplayCompositionHarness'
 
 type RecordedHarness = Awaited<ReturnType<typeof recordedReaderHarness>>
@@ -128,3 +133,54 @@ test("the learner's Open replay while a test replay stands and an agent's load o
     await harness.close()
   }
 })
+
+// Value: protects=the bound of the status bar's Open replay while a test replay stands and an agent's load of the recording never gets past its debugger start: the wait for that load, which the standing test replay's composition used to skip, shares the command's one deadline with the result check, so the command ends within one wait (the half minute its README sentence promises) quietly, instead of waiting twice; fails_when=the summary's wait for the starting load and the result check each start a full OPEN_REPLAY_RESULT_WAIT_MS, so the command stays pending for twice that long (Cycle 0161 final-range CodeRabbit CLI pass 4, P11's fix); seam=recordedReaderHarness (VS Code) with a saved test replay shown by its Open replay, the service's playback as the agent's open held at its debugger replacement for ever, the fake clock, the reader's openLearningReplay; no_claim=the real half minute (the faked clock passes it), the held debugger start (a real start is slower) and the agent's MCP transport (the service's playback handler is called directly)
+test(
+  "the learner's Open replay while a test replay stands and an agent's load never gets past its debugger start waits for it once and ends without an error or a notice",
+  { timeout: 60_000 },
+  async (context) => {
+    // Arrange: a test replay is shown by its Open replay, the chat is in front, and an agent's open of the saved recording waits at its debugger replacement for ever.
+    const harness = await recordedReaderHarness(true, true)
+    let releaseLoad = (): void => {}
+    try {
+      await openByOpenReplay(harness)
+      harness.focusChatInSecondarySideBar()
+      const load = holdNextRecordingLoad(harness)
+      releaseLoad = load.release
+      sendAgentOpen(harness)
+      // The wait runs on the real clock, before the clock is faked.
+      await load.hasEntered
+      enableFakeClock(context)
+
+      // Act: the library's Open replay finds the load starting; the faked clock passes until the command ends.
+      const opening = harness.reader.openLearningReplay(harness.studyId).then(
+        () => 'completed',
+        (error: unknown) => String(error),
+      )
+      const elapsedMs = await advanceClockUntilSettled(
+        context,
+        opening,
+        100_000,
+      )
+      resetFakeClock(context)
+
+      // Assert: the command ended within one wait (33 s and one 50 ms step of the faked clock), quietly, with the load still starting.
+      assert.ok(
+        elapsedMs <= 33_050,
+        `The command waited ${elapsedMs} ms of faked time; one wait is 33,000 ms.`,
+      )
+      assert.deepEqual(
+        {
+          outcome: await opening,
+          readiness: harness.controller.state().readiness,
+          notices: harness.errorMessages,
+        },
+        { outcome: 'completed', readiness: 'loading', notices: [] },
+      )
+    } finally {
+      resetFakeClock(context)
+      releaseLoad()
+      await harness.close()
+    }
+  },
+)

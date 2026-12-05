@@ -312,7 +312,7 @@ export class ReplayOpening {
   /**
    * Reveals the Learning summary for a learner's Open replay that left the replay as it was (the recording is shown already, or an agent's load of it is still running, so no load's entry reveals it for the learner): the summary comes to the front and, once per profile, gets its own side bar tab, as the learner's first open of a replay does ({@link StudyWorkspace.showLearningSummary}).
    * Called by {@link openRecording}. Only the learner's summary path runs; an agent's open never comes here, and the move of the summary and its profile keys stay with {@link StudyWorkspace.showLearningSummary}.
-   * A load that has not composed the summary yet (an agent's open that the learner's open found running, which the controller answers with nothing queued) is waited for, bounded by {@link OPEN_REPLAY_RESULT_WAIT_MS} counted from the caller's deadline ({@link resultWaitLeftMs}), so the command that asked ({@link openLearningReplay}) does not start the same wait again for its own result check; the summary is revealed once that same replay is ready, so the learner's open is kept across the load and its success path (Cycle 0161 pass 3). A load that fails or outlasts the bound reveals nothing: {@link openLearningReplay} tells a failure.
+   * A load whose recording has not arrived yet (an agent's open that the learner's open found running, which the controller answers with nothing queued; a summary composition that a test replay, another recording or a Reload left standing does not end the wait) is waited for, bounded by {@link OPEN_REPLAY_RESULT_WAIT_MS} counted from the caller's deadline ({@link resultWaitLeftMs}), so the command that asked ({@link openLearningReplay}) does not start the same wait again for its own result check; the summary is revealed once that same replay is ready, so the learner's open is kept across the load and its success path (Cycle 0161 pass 3). A load that fails or outlasts the bound reveals nothing: {@link openLearningReplay} tells a failure.
    * A window that does not have the focus is waited for as a recording's own open waits ({@link StudyWorkspace.waitForRecordingWindow}): the reveal needs the focus, and an Open replay clicked as the focus returns still brings the summary forward.
    * The request is the replay it found: its study and control revision are read before any wait, and a reveal whose study or revision changed meanwhile (an agent opened another study, or sought, played, paused or opened) ends without revealing, so one study's request never brings another study's summary forward.
    * @param studyId - The study the learner's open named, which the controller shows.
@@ -341,11 +341,13 @@ export class ReplayOpening {
       this.host.summaryComposition &&
       !this.host.closing &&
       isAskedReplayShown()
-    // A load that has not composed the summary yet is an agent's: the controller took the learner's open as a duplicate, so the learner's reveal waits for the load and follows its success.
+    // The controller keeps a recording's data through a seek or a Play tick, so only a load, which clears it, has none: the recording's own load state decides, never a summary composition that stands already (a test replay's, another recording's or a Reload's).
+    const { readiness, range } = playback.state()
+    // A load whose recording has not arrived yet is another's (an agent's or the Wiki's): the controller took the learner's open as a duplicate, so the learner's reveal waits for the load and follows its success.
     if (
-      !this.host.summaryComposition &&
       isAskedReplayShown() &&
-      playback.state().readiness === 'loading'
+      readiness === 'loading' &&
+      range === undefined
     ) {
       await playback
         .settle(signal, this.resultWaitLeftMs(resultWaitEndsAtMs))
