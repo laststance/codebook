@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { sessionRoots, treeLoad, verdict } from './session-watch.mjs'
+import {
+  sessionRoots,
+  treeLoad,
+  verdict,
+} from '../../../tools/session-watch/session-watch.mjs'
 
 // Value: protects=the owner's rule that Codebook alone gets two QA VMs; fails_when=a lone Codebook session reads as shared; no_claim=how processes are read
 test('a lone Codebook session with headroom gives two QA VMs and four build-running workers', () => {
@@ -76,7 +80,7 @@ test('the repository hooks run the session watch and keep the compaction restore
   // Arrange
   const settings = JSON.parse(
     readFileSync(
-      new URL('../../.claude/settings.json', import.meta.url),
+      new URL('../../../.claude/settings.json', import.meta.url),
       'utf8',
     ),
   )
