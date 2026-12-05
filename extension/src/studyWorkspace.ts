@@ -1002,8 +1002,10 @@ export class StudyWorkspace {
   private recordingActive = false
   /** The run that was current when the active recording became the reader's ({@link markRecordingActive}), `undefined` when none was; {@link yieldHiddenRecordingToNewerRun} tells by it a run that started later. */
   private recordingRunId?: string
-  /** How many explicit opens of a recording are loading now ({@link loadPlayback}, not the read an entry's reveal restarts): while one loads, a run's Application lease and an entry leave the closed reader's recording alone, so the open the learner or an agent asked for wins over a run that started meanwhile (Cycle 0162 ship review, Codex P1-2, decision D3). */
+  /** How many explicit opens of a recording are loading now and not cancelled ({@link loadPlayback}, not the read an entry's reveal restarts): while one loads, a run's Application lease and an entry leave the closed reader's recording alone, and the lease neither hides nor reveals the playback that open owns, so the open the learner or an agent asked for wins over a run that started meanwhile (Cycle 0162 ship review, Codex P1-2, decision D3). */
   private explicitRecordingLoads = 0
+  /** Set when a run's Application lease left the closed reader's recording ({@link leaseApplicationViewport}): an entry that still waits for that recording's work window then needs it no more ({@link waitForRecordingWindow}); a recording that becomes the reader's again clears it ({@link markRecordingActive}). */
+  private recordingLeftForRunLease = false
   /** The study whose same-study Reload is loading its recording again: from the Reload's leave until {@link loadPlayback} makes the recording active again or a newer departure supersedes it ({@link leavePlayback}, {@link close}); a failed load keeps it. While it is set the summary composition still shows that browser replay, so the Reload's loading, error and retry messages reach its Learning summary (Cycle 0052 tasks 3 and 18). */
   private recordingReloadStudyId?: string
   /** The captured-source tabs of the browser replay that were open when it was last left, with the address each had, held as the editor's own tab objects (F485): kept until a test replay's first slot show gets the editor to close them (a refused close keeps them for the next show, F484), or until a browser replay starts, the test replay's slot ends or the reader closes (F482). A tab the learner closes by hand leaves it ({@link forgetClosedRetiredBrowserReplayTabs}), so one the learner opens after the replay was left, even at a recorded address, is a different tab and is not in it; an editor that rebuilds its tab objects (Cursor, at a removed group) leaves entries no tab object matches, and those match by their address (F466, F474). */
@@ -7119,7 +7121,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Waits for this recording's work window before native preparation and again before Summary; {@link open} preserves the existing bounded recovery.
+   * Waits for this recording's work window before native preparation and again before Summary, and ends at once when a run's lease left the recording meanwhile ({@link recordingLeftForRunLease}); {@link open} preserves the existing bounded recovery.
    * @param signal - The recorded entry's cancellation, including Close and a newer selection.
    * @param lifetime - The reader opening that must still own the wait.
    * @throws The existing presentation-unavailable notice after the unchanged ten-second bound, or the caller's cancellation/lifetime failure.
@@ -7133,7 +7135,11 @@ export class StudyWorkspace {
       await waitUntil(
         () => {
           this.assertLifetime(lifetime)
-          return vscode.window.state.focused
+          // A run's lease that left the recording meanwhile ends the need for the recording's window (Cycle 0162 ship review pass 2); a Close, a Return or a newer open still ends the entry through its own cancellation.
+          return (
+            (this.recordingLeftForRunLease && !this.recordingActive) ||
+            vscode.window.state.focused
+          )
         },
         'Codebook work window focus',
         RECORDING_WINDOW_FOCUS_WAIT_MS,
@@ -8544,7 +8550,12 @@ export class StudyWorkspace {
   }): Promise<BrowserViewport> {
     const { runId, keepsEndedPane } = input
     // A new run may replace a closed reader, but an open recording keeps its independently selected film, and so does a closed reader's recording that an explicit open is still loading (Codex P1-2, decision D3).
-    if (!this.opened && this.explicitRecordingLoads === 0) this.leavePlayback()
+    if (!this.opened && this.explicitRecordingLoads === 0) {
+      const leavesRecording = this.recordingActive
+      this.leavePlayback()
+      // An entry that waits for the recording's work window needs it no more (Cycle 0162 ship review pass 2).
+      if (leavesRecording) this.recordingLeftForRunLease = true
+    }
     const panel = await this.prepareApplicationGroup(
         input.signal,
         undefined,
@@ -8638,8 +8649,8 @@ export class StudyWorkspace {
     this.viewport = viewport
     if (this.opened && !this.selection.follow && this.baselines)
       viewport.showHistory(this.applicationHtml(this.message()))
-    // A new live lease cannot replace the independently selected recording renderer.
-    if (this.recordingActive) {
+    // A new live lease cannot replace the independently selected recording renderer; an explicit open still loading presents its recording against this pane itself, so a hide and reveal here would cancel it for a replacement load (Cycle 0162 ship review pass 2).
+    if (this.recordingActive && this.explicitRecordingLoads === 0) {
       this.dropReplayViewport()
       this.playback?.hide()
       this.playback?.reveal()
@@ -11346,7 +11357,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Forwards to {@link ReplayOpening.loadPlayback}, where this member's body moved (Cycle 0094 task 13), and counts an explicit open in {@link explicitRecordingLoads} until its load ends or fails.
+   * Forwards to {@link ReplayOpening.loadPlayback}, where this member's body moved (Cycle 0094 task 13), and counts an explicit open in {@link explicitRecordingLoads} until its load ends, fails or is cancelled.
    * @param studyId - The study whose recording loads.
    * @param signal - Cancels the load when a newer control supersedes it.
    * @param restartsHiddenLoad - `true` for the read an entry's reveal restarted; it is no new open and is not counted.
@@ -11362,10 +11373,20 @@ export class StudyWorkspace {
     if (restartsHiddenLoad)
       return await this.replayOpening.loadPlayback(studyId, signal, true)
     this.explicitRecordingLoads += 1
+    let counted = true
+    const stopCounting = (): void => {
+      if (!counted) return
+      counted = false
+      this.explicitRecordingLoads -= 1
+    }
+    // A cancelled open (Close of the Study, a newer control) stops winning at once, not when its pending read settles (Cycle 0162 ship review pass 2).
+    signal.addEventListener('abort', stopCounting, { once: true })
     try {
+      if (signal.aborted) stopCounting()
       return await this.replayOpening.loadPlayback(studyId, signal, false)
     } finally {
-      this.explicitRecordingLoads -= 1
+      signal.removeEventListener('abort', stopCounting)
+      stopCounting()
     }
   }
 
@@ -11475,6 +11496,7 @@ export class StudyWorkspace {
   markRecordingActive(): void {
     this.recordingActive = true
     this.recordingRunId = this.currentRecord()?.id
+    this.recordingLeftForRunLease = false
   }
 
   /**
@@ -18464,7 +18486,7 @@ export class StudyWorkspace {
    * Retires only a verified empty created group; Context retirement, Return and final App cleanup share the issued-removal identity boundary.
    * A group that is the main editor's only group cannot be removed, so it is released in place instead of closed ({@link retireOnlyMainGroupInPlace}, Cycle 0133 D12).
    * @param identity - The allocation identity retained by this reader, never a borrowed parking group.
-   * @returns Whether the allocation is gone (closed, or released in place); a newly adopted nonempty group stays intact.
+   * @returns Whether the allocation is gone (closed, or released in place); a newly adopted nonempty group stays intact, and so does an empty one whose layout check stayed inconclusive ({@link isOnlyMainEditorGroup}).
    * @throws When the host refuses an empty-group close or never publishes its accepted removal.
    * @example await this.retireEmptyOwnedGroup(owned.identity)
    */
@@ -18491,6 +18513,8 @@ export class StudyWorkspace {
       )
       if (!current) return true
       if (current.tabs.length) return false
+      // The editor changed during both layout reads: neither a close (which the editor may never perform) nor a release in place is proved, so the empty group stays as it is, as a group that holds a tab does.
+      if (isOnlyMainGroup === 'inconclusive') return false
       if (isOnlyMainGroup) this.retireOnlyMainGroupInPlace(current)
       else
         await this.closeKnownNativeGroup(current, identity, {
@@ -18511,13 +18535,13 @@ export class StudyWorkspace {
    * The editor keeps a part's last group (VS Code's `removeGroup`), and Cursor 3.30.8 accepts the close of its main editor's only group with no group event and no change, so the retirement used to wait 5 s and refuse (Cycle 0133 D12 Step 0, run 3). The main editor's groups come first, at column 1 on ({@link holdsOnlyChatsBeyond}); beside another part a layout read answers for the part that has the keyboard, so the group is the only one when the editor lists no other group, or when the read counts one group and the other group is another part's ({@link isSoleMainGroupBesideOtherPart}: Cursor's Agent chat, or VS Code's floating window of the learner's text tabs). Beside more groups (VS Code's floating window of two or more groups, Cycle 0162 N9) the read's one group is the main editor's only while the editor names this group with no text editor active and no other group is a chat's ({@link namesMainEditorBesideEditorParts}); without that proof the close is asked for as before, which removes a group that is not its part's last.
    * @param group - The owned group about to be retired.
    * @param rereads - How many more layout reads a change of the listed groups during a read may start (one by default): the count answers for the grid the read began on.
-   * @returns `true` when no close can remove the group; `false` when it is not the first group listed at column 1 (a floating window's group may be), the main editor has other groups, nothing proves which part a read beside three or more groups would count, or the groups (and beside three or more groups, the keyboard) kept changing while they were read.
+   * @returns `true` when no close can remove the group; `false` when it is not the first group listed at column 1 (a floating window's group may be), the main editor has other groups, or nothing proves which part a read beside three or more groups would count; `'inconclusive'` when the groups (and beside three or more groups, the keyboard) changed during the read and again during the read once more, or the group is gone after a change, so no answer may authorize a close.
    * @example await this.isOnlyMainEditorGroup(group) // => true for the empty Application group Close All Editors left beside Cursor's Agent part, or View: Close All Editor Groups left beside VS Code's floating window of notes.ts
    */
   private async isOnlyMainEditorGroup(
     group: vscode.TabGroup,
     rereads = 1,
-  ): Promise<boolean> {
+  ): Promise<boolean | 'inconclusive'> {
     const groups = vscode.window.tabGroups.all
     // The main editor's first group: a floating window's groups count their columns from 1 too.
     if (
@@ -18550,11 +18574,9 @@ export class StudyWorkspace {
           identity !== undefined &&
           this.editorGroupIdentities.get(candidate) === identity,
       )
-      return (
-        rereads > 0 &&
-        current !== undefined &&
-        this.isOnlyMainEditorGroup(current, rereads - 1)
-      )
+      // Changed again during the read once more, or the group is gone: the count proves nothing either way, so it authorizes no close (Cycle 0162 ship review pass 2).
+      if (rereads === 0 || current === undefined) return 'inconclusive'
+      return this.isOnlyMainEditorGroup(current, rereads - 1)
     }
     return this.isSoleMainGroupBesideOtherPart(layoutGroupCount)
   }

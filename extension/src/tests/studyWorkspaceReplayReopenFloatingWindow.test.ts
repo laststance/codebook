@@ -891,7 +891,7 @@ test('in VS Code beside a floating window of two groups, a keyboard round trip i
   }
 })
 
-// Value: protects=a bounded check of the empty Application group beside a floating window (Cycle 0162 ship review, specialist testing and Codex P2-9): when the editor changes during the first layout read and again during the read once more (here the keyboard goes into the floating window and back each time), the check gives up after that second read and answers that the group is not provably the main editor's last, today's close-and-wait; fails_when=the read once more reads again without bound, or a count read across a change is trusted; no_claim=the retirement's close that follows a false answer (not run here: the check is asked directly); a group closed during both reads (a close starts the reader's own retirement, whose read would take the held one); VS Code's own focus events (floating.focus and clickMainWindowView stand in for them)
+// Value: protects=a bounded check of the empty Application group beside a floating window (Cycle 0162 ship review, specialist testing and Codex P2-9): when the editor changes during the first layout read and again during the read once more (here the keyboard goes into the floating window and back each time), the check gives up after that second read and answers inconclusive, which authorizes no close (Cycle 0162 ship review pass 2); fails_when=the read once more reads again without bound, a count read across a change is trusted, or the exhausted check answers false, which the retirement takes for a close; no_claim=the retirement that follows the answer (not run here: the check is asked directly; the next test runs it through the click); a group closed during both reads (a close starts the reader's own retirement, whose read would take the held one); VS Code's own focus events (floating.focus and clickMainWindowView stand in for them)
 test('in VS Code beside a floating window of two groups, the emptied Application group’s check gives up after one read more when the editor changes during both reads', async () => {
   // Arrange: the main window's tabs are closed beside a floating window of notes.ts and readme.md; each check's layout read is held while the keyboard goes into the floating window and back.
   const harness = await recordedReaderHarness(true, true)
@@ -931,7 +931,75 @@ test('in VS Code beside a floating window of two groups, the emptied Application
     )
 
     // Assert: two checks ran, each with its own read, and the second gave up.
-    assert.deepEqual({ isOnly, checks }, { isOnly: false, checks: [1, 0] })
+    assert.deepEqual(
+      { isOnly, checks },
+      { isOnly: 'inconclusive', checks: [1, 0] },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the Learning Outline click beside a floating window of two groups when the editor changes during the emptied Application group's layout read and again during the read once more (Cycle 0162 ship review pass 2, Codex: an inconclusive read authorizes a close): the retirement closes nothing and waits for no removal, and the replay plays again; fails_when=the exhausted check answers false and the retirement asks the editor to close the main window's only group, which VS Code keeps, so the click ends in "Timed out waiting for owned Codebook group removal"; no_claim=VS Code's own focus events (floating.focus and clickMainWindowView stand in for them); how often a learner's keyboard moves twice within two layout reads
+test('in VS Code beside a floating window of two groups, the Learning Outline click plays the replay again without asking to close the emptied group when the editor changes during both of its layout reads', async () => {
+  // Arrange: the main window's tabs are closed beside a floating window of notes.ts and readme.md; every layout read of the emptied group's check is held while the keyboard goes into the floating window and back.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await readReplayAt(harness, 20)
+    const floating = harness.addFloatingEditorWindow(['notes.ts', 'readme.md'])
+    const kept = floatingGroupsOf(harness, ['notes.ts', 'readme.md'])
+    await closeMainWindowTabsByHand(harness, ['notes.ts', 'readme.md'])
+    const isOnlyMainEditorGroup = harness.reader['isOnlyMainEditorGroup'].bind(
+      harness.reader,
+    )
+    const checks: (number | undefined)[] = []
+    harness.reader['isOnlyMainEditorGroup'] = async (
+      group: Parameters<typeof isOnlyMainEditorGroup>[0],
+      rereads?: number,
+    ) => {
+      // Only the emptied group's check and its read once more are held; a later retirement goes through untouched.
+      if (checks.length >= 2) return isOnlyMainEditorGroup(group, rereads)
+      checks.push(rereads)
+      const read = harness.holdNextCommand('vscode.getEditorLayout')
+      const answer = isOnlyMainEditorGroup(group, rereads)
+      await read.started
+      // The keyboard goes to readme.md in the floating window and back to a view of the main window during each read.
+      floating.focus(1)
+      floating.clickMainWindowView()
+      read.release()
+      return answer
+    }
+
+    // Act: the click on the item runs codebook.selectLearningItem, which calls select.
+    await harness.reader.select('repository/interface/theme')
+    await harness.controller.settle()
+
+    // Assert: both reads ran, no removal was waited for, the replay is ready at the clicked moment and both floating files keep their groups.
+    assert.deepEqual(
+      {
+        checks,
+        replay: replayAfterEntry(harness),
+        floatingGroupsStillHoldTabs: floatingGroupsStillHoldTabs(harness, kept),
+        groups: editorGroupTabs(harness),
+      },
+      {
+        checks: [undefined, 0],
+        replay: {
+          readiness: 'ready',
+          presentedMs: 100,
+          reason: undefined,
+          errors: [],
+          sourceVisible: true,
+        },
+        floatingGroupsStillHoldTabs: true,
+        groups: [
+          { column: 1, tabs: ['codebook · Recorded application'] },
+          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 3, tabs: ['notes.ts'] },
+          { column: 4, tabs: ['readme.md'] },
+        ],
+      },
+    )
   } finally {
     await harness.close()
   }

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+
 import { readerSeams, recordedReaderHarness } from './studyWorkspaceHarness'
 
 type Harness = Awaited<ReturnType<typeof recordedReaderHarness>>
@@ -704,6 +706,220 @@ test('in Cursor, a live run that is being stopped while the closed Study holds a
           tabs: ['codebook · Recorded application'],
         },
       },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+/**
+ * Holds the recording-store read that a learner's Open replay makes once the load made the recording the reader's, until the test lets it answer.
+ * @param harness - The harness whose recording store is held.
+ * @returns `entered`, which settles when the held read began, and `release`, which lets it answer.
+ * @example const read = holdRecordingRead(harness); … await read.entered; … read.release()
+ */
+function holdRecordingRead(harness: Harness) {
+  const recordings = harness.reader['recordings']!
+  const read = recordings.read.bind(recordings)
+  let readEntered = (): void => {}
+  let releaseRead = (): void => {}
+  const entered = new Promise<void>((resolve) => {
+    readEntered = resolve
+  })
+  const released = new Promise<void>((resolve) => {
+    releaseRead = resolve
+  })
+  recordings.read = async (studyId) => {
+    // Only the read made once the load made the recording the reader's waits.
+    if (harness.reader['recordingActive']) {
+      readEntered()
+      await released
+    }
+    return read(studyId)
+  }
+  return { entered, release: (): void => releaseRead() }
+}
+
+/**
+ * Starts an agent's repository-browser run and has its viewport lease take the Application pane, as {@link runAgentsLiveRunWhileReaderClosed} does without an entry of its own.
+ * @param harness - The harness whose service starts the run.
+ * @returns The run's Application tab label.
+ * @example const applicationTab = await leaseAgentsRun(harness)
+ */
+async function leaseAgentsRun(harness: Harness): Promise<string> {
+  const receipt = harness.service.start({
+    instanceId: harness.service.instanceId,
+    profile: 'repository-browser',
+    configuration: harness.configuration,
+    key: 'live',
+  })
+  const record = harness.service.record(receipt)
+  await record.preparation
+  const runtimeId = record.runtime?.id
+  assert.ok(runtimeId, 'The service refused the run.')
+  await harness.reader.presentation.createViewport(
+    runtimeId,
+    () => {},
+    () => {},
+    'normal',
+  )
+  return `codebook · Application ${runtimeId.slice(0, 8)}`
+}
+
+// Value: protects=an agent's run that takes its Application pane after the learner cancelled an Open replay by closing the Study while the replay still loaded (Cycle 0162 ship review pass 2, Codex: cancelled load keeps ownership): the cancelled replay never comes back over the run's Application; fails_when=the explicit open still counts until its cancelled read settles, so the run's lease keeps the closed reader's recording and reveals it again in the run's pane; no_claim=the real length of the store read (a held read stands in); the agent's MCP start (the service's start is called directly)
+test('in Cursor, a replay open the learner cancels by closing the Study while it loads never comes back over the Application of an agent’s run that takes its pane afterwards', async () => {
+  // Arrange: the Study is closed; the learner's Open replay waits in its held store read, and the learner closes the Study meanwhile.
+  const { harness, chat } = await cursorBesideAgentChat()
+  try {
+    chat.focusTab()
+    const read = holdRecordingRead(harness)
+    const opening = harness.reader.openRecording(harness.studyId).then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error.message : 'refused'),
+    )
+    await read.entered
+    await harness.reader.close()
+    const seen = watchApplicationGroup(harness)
+
+    // Act: an agent's run takes its Application pane while the cancelled read still waits; then the read answers.
+    const applicationTab = await leaseAgentsRun(harness)
+    await harness.controller.settle()
+    read.release()
+    await opening
+    await harness.controller.settle()
+
+    // Assert: the recorded Application never showed, and the run's pane stands alone.
+    assert.deepEqual(
+      {
+        recordedShown: seen.recordedShown,
+        covered: seen.covered,
+        applicationGroup: editorGroupTabs(harness).find((group) =>
+          group.tabs.some(isApplicationTab),
+        ),
+      },
+      {
+        recordedShown: [],
+        covered: [],
+        applicationGroup: { column: 1, tabs: [applicationTab] },
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's Open replay while the Study is closed, when an agent's run takes its Application pane while the load's own entry into the closed Study still waits (Cycle 0162 ship review pass 2, Codex: the lease hides and reveals an explicit open): the first load finishes against the leased pane, reading the recording once, and the Study opens on the replay; fails_when=the lease hides the playback the explicit open owns and reveals a replacement load (a second read of the recording), which waits for the cancelled entry's reservation and fails with BUSY once that entry takes longer than its five-second bound to unwind; no_claim=the BUSY itself (the held entry is released at once here, so only the replacement read shows); the real length of the entry's waits (a held progress refresh stands in); the agent's MCP start (the service's start is called directly)
+test('in Cursor, a replay the learner opens while the Study is closed is still opened when an agent’s run takes its Application pane while the load opens the Study', async () => {
+  // Arrange: the Study is closed; the progress refresh of the entry that the learner's Open replay makes waits until the test lets it answer.
+  const { harness, chat } = await cursorBesideAgentChat()
+  try {
+    chat.focusTab()
+    // Every store read of the recording is counted: one explicit open reads it once.
+    const recordings = harness.reader['recordings']!
+    const read = recordings.read.bind(recordings)
+    let recordingReads = 0
+    recordings.read = async (studyId) => {
+      recordingReads += 1
+      return read(studyId)
+    }
+    const refreshProgress = harness.reader['refreshProgress'].bind(
+      harness.reader,
+    )
+    let refreshEntered = (): void => {}
+    let releaseRefresh = (): void => {}
+    const entered = new Promise<void>((resolve) => {
+      refreshEntered = resolve
+    })
+    const released = new Promise<void>((resolve) => {
+      releaseRefresh = resolve
+    })
+    let holdsNextRefresh = true
+    harness.reader['refreshProgress'] = async (): Promise<void> => {
+      // Only the refresh of the load's own entry waits, once.
+      if (
+        holdsNextRefresh &&
+        harness.reader['recordingActive'] &&
+        harness.reader['explicitRecordingLoads'] > 0
+      ) {
+        holdsNextRefresh = false
+        refreshEntered()
+        await released
+      }
+      return refreshProgress()
+    }
+    const opening = harness.reader.openRecording(harness.studyId).then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error.message : 'refused'),
+    )
+    await entered
+    // An agent's run takes its Application pane while the load's entry waits.
+    await leaseAgentsRun(harness)
+
+    // Act: the entry goes on.
+    releaseRefresh()
+    const openRefusal = await opening
+    await harness.controller.settle()
+
+    // Assert: the one explicit open read the recording once and opened it; no replacement load ran beside it.
+    assert.deepEqual(
+      {
+        openRefusal,
+        recordingReads,
+        recordingStudy: harness.controller.state().studyId,
+        readiness: harness.controller.state().readiness,
+        applicationGroup: editorGroupTabs(harness).find((group) =>
+          group.tabs.some(isApplicationTab),
+        ),
+      },
+      {
+        openRefusal: undefined,
+        recordingReads: 1,
+        recordingStudy: harness.studyId,
+        readiness: 'ready',
+        applicationGroup: {
+          column: 1,
+          tabs: ['codebook · Recorded application'],
+        },
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=an entry into the closed Study while another window has the desktop focus, when an agent's run takes its Application pane during the entry's wait for the work window (Cycle 0162 ship review pass 2, Codex: focus wait after the replay left): the run's lease left the held replay, so the entry needs no recording focus any more and is not refused for the replay; fails_when=the wait keeps asking only for the window focus and ends after ten seconds with "choose Open replay again" for a replay that is gone; no_claim=what the entry shows next while the window still has no focus (the lease's own preparation may refuse then, and the entry may meet another focus refusal); the real desktop focus (the harness's window state stands in); the agent's MCP start (the service's start is called directly)
+test('in Cursor, an entry into the closed Study that waits for the work window opens once an agent’s run lease left the replay the Study held', async () => {
+  // Arrange: the learner watched a saved replay and closed the Study; another window has the desktop focus.
+  const { harness, chat } = await cursorBesideAgentChat()
+  try {
+    chat.focusTab()
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    await harness.reader.close()
+    await harness.controller.settle()
+    harness.changeWindowFocus(false)
+    const entry = harness.reader.open(undefined, 'study', false, true).then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error.message : 'refused'),
+    )
+    await waitUntil(
+      () => harness.unfocusedWindowReads() > 0,
+      'the entry waiting for the work window',
+      5_000,
+    )
+
+    // Act: an agent's run asks for its Application pane while the entry waits; the lease leaves the held replay first, and its preparation may refuse while another window has the desktop focus.
+    await leaseAgentsRun(harness).catch(() => undefined)
+    const entryRefusal = await entry
+    await harness.controller.settle()
+
+    // Assert: the replay is no longer the reader's, and the entry was not refused for it.
+    assert.deepEqual(
+      {
+        refusedForReplay: entryRefusal?.includes('Open replay again') ?? false,
+        recordingActive: harness.reader['recordingActive'],
+      },
+      { refusedForReplay: false, recordingActive: false },
     )
   } finally {
     await harness.close()
