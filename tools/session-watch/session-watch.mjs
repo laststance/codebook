@@ -7,7 +7,7 @@
  * CPU and memory, heavy tools under it), host load, memory pressure, swap and the QA VMs, then states a verdict:
  * Codebook alone → two QA VMs and a higher build cap; another project → one VM and a lower cap (AGENTS.md Native QA).
  *
- *   node tools/session-watch/session-watch.mjs --sample   launchd every 10 minutes: writes status.json, appends history.jsonl
+ *   node tools/session-watch/session-watch.mjs --sample   launchd every 10 minutes: writes status-v2.json, appends history.jsonl
  *   node tools/session-watch/session-watch.mjs --hook     Claude Code hook (SessionStart, UserPromptSubmit, PostToolUse):
  *                                                         re-samples when the status is older than 10 minutes and prints
  *                                                         hookSpecificOutput.additionalContext only when the verdict changed
@@ -51,18 +51,29 @@ const STATE_DIR = join(
   'codebook',
   'session-watch',
 )
+// The status file of this format (the verdict's `signature`): a checkout still on the earlier watcher reads and writes its own `status.json` (the verdict's `key`) and never meets this one. Seen files keep one shared name, as both formats write the same string there.
+const STATUS_FILE = 'status-v2.json'
+// Variables that make git pick a repository whatever `-C` names; a lookup of a folder's own repository runs without them.
+const GIT_REPOSITORY_VARIABLES = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_INDEX_FILE',
+]
 
 /**
  * Runs a read-only system command and returns its stdout, or null when it fails or times out.
  * @param {string} file - The program.
  * @param {string[]} args - Its arguments.
+ * @param {NodeJS.ProcessEnv} [env] - The child's environment (default: this process's).
  * @returns {string | null} stdout, or null on any failure, so a failed read never passes for an empty one.
  * @example run('sysctl', ['-n', 'hw.ncpu']) // => '16\n'
  */
-const run = (file, args) => {
+const run = (file, args, env = process.env) => {
   try {
     return execFileSync(file, args, {
       encoding: 'utf8',
+      env,
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 4000,
     })
@@ -156,13 +167,15 @@ const workingDirectory = (pid) => {
  */
 const gitCommonDir = (folder) =>
   (
-    run('git', [
-      '-C',
-      folder,
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-common-dir',
-    ]) ?? ''
+    run(
+      'git',
+      ['-C', folder, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+      Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) => !GIT_REPOSITORY_VARIABLES.includes(name),
+        ),
+      ),
+    ) ?? ''
   ).trim()
 
 /**
@@ -257,13 +270,19 @@ export const verdict = (sessions, host) => {
  */
 const sample = () => {
   const processes = readProcesses()
+  // One sample asks git once per folder: the watcher's own checkout is compared with every session's.
+  const commonDirs = new Map()
+  const commonDirOf = (folder) => {
+    if (!commonDirs.has(folder)) commonDirs.set(folder, gitCommonDir(folder))
+    return commonDirs.get(folder)
+  }
   // An unreadable process list keeps sessions null, so the verdict cannot read it as an idle machine.
   const sessions = processes
     ? sessionRoots(processes).map((entry) => {
         const cwd = workingDirectory(entry.pid)
         return {
           pid: entry.pid,
-          project: projectOf(cwd),
+          project: projectOf(cwd, commonDirOf),
           ...treeLoad(entry.pid, processes),
         }
       })
@@ -317,14 +336,14 @@ export const describe = (status) => {
 }
 
 /**
- * Writes a sample to status.json and history.jsonl (history restarts past its size limit).
+ * Writes a sample to the status file ({@link STATUS_FILE}) and history.jsonl (history restarts past its size limit).
  * @returns {ReturnType<typeof sample>} The sample written.
  * @example writeSample().verdict.vms // => 2
  */
 const writeSample = () => {
   mkdirSync(STATE_DIR, { recursive: true })
   const status = sample()
-  writeFileSync(join(STATE_DIR, 'status.json'), JSON.stringify(status, null, 2))
+  writeFileSync(join(STATE_DIR, STATUS_FILE), JSON.stringify(status, null, 2))
   const history = join(STATE_DIR, 'history.jsonl')
   let size = 0
   try {
@@ -351,27 +370,39 @@ const writeSample = () => {
 }
 
 /**
- * Says whether a stored status can stand for the current one; asked by {@link currentStatus} before it reuses `status.json`.
- * A status written before the verdict's `signature` field existed (an older watcher's `key`) is no current status: the hook writes the signature to its seen file.
- * @param {unknown} status - The parsed `status.json`.
+ * Says whether a stored status can stand for the current one; asked by {@link currentStatus} before it reuses the status file.
+ * A status without every field the hook and {@link describe} read (an older watcher's `key` in place of `signature`, or a record cut short) is no current status.
+ * @param {unknown} status - The parsed status file.
  * @param {number} nowMs - The current time.
- * @returns {boolean} `true` when the status is younger than the stale bound and its verdict has a string signature.
- * @example usableStatus({ at: '2026-12-05T08:40:00.000Z', verdict: { key: 'shared|vms=1|cap=1' } }, Date.parse('2026-12-05T08:41:00.000Z')) // => false
+ * @returns {boolean} `true` when the status is younger than the stale bound and holds the sessions (a list, or null for an unread one), the host's numbers and the verdict's mode, VM count, build cap and signature.
+ * @example usableStatus({ at: '2026-12-05T08:40:00.000Z', verdict: { signature: 'shared|vms=1|cap=1' } }, Date.parse('2026-12-05T08:41:00.000Z')) // => false (no sessions or host)
  */
-export const usableStatus = (status, nowMs) =>
-  typeof status?.at === 'string' &&
-  nowMs - Date.parse(status.at) < STALE_MS &&
-  typeof status.verdict?.signature === 'string'
+export const usableStatus = (status, nowMs) => {
+  const isNumber = (value) =>
+    typeof value === 'number' && Number.isFinite(value)
+  return (
+    typeof status?.at === 'string' &&
+    nowMs - Date.parse(status.at) < STALE_MS &&
+    (status.sessions === null || Array.isArray(status.sessions)) &&
+    ['load1', 'cores', 'freePercent', 'swapUsedMb', 'qaVms'].every((name) =>
+      isNumber(status.host?.[name]),
+    ) &&
+    typeof status.verdict?.mode === 'string' &&
+    isNumber(status.verdict.vms) &&
+    isNumber(status.verdict.buildCap) &&
+    typeof status.verdict.signature === 'string'
+  )
+}
 
 /**
- * Reads the last status, or samples anew when it is missing, older than the stale bound, or written in an older format.
+ * Reads the last status, or samples anew when it is missing, older than the stale bound, or incomplete.
  * @returns {ReturnType<typeof sample>} A current status.
  * @example currentStatus().at // => '2026-12-05T08:40:00.000Z'
  */
 const currentStatus = () => {
   try {
     const status = JSON.parse(
-      readFileSync(join(STATE_DIR, 'status.json'), 'utf8'),
+      readFileSync(join(STATE_DIR, STATUS_FILE), 'utf8'),
     )
     if (usableStatus(status, Date.now())) return status
   } catch {}
