@@ -53,10 +53,10 @@ const STATE_DIR = join(
 )
 
 /**
- * Runs a read-only system command and returns its stdout, or '' when it fails.
+ * Runs a read-only system command and returns its stdout, or null when it fails or times out.
  * @param {string} file - The program.
  * @param {string[]} args - Its arguments.
- * @returns {string} stdout, or '' on any failure.
+ * @returns {string | null} stdout, or null on any failure, so a failed read never passes for an empty one.
  * @example run('sysctl', ['-n', 'hw.ncpu']) // => '16\n'
  */
 const run = (file, args) => {
@@ -67,17 +67,20 @@ const run = (file, args) => {
       timeout: 4000,
     })
   } catch {
-    return ''
+    return null
   }
 }
 
 /**
- * Reads every process as pid, parent, CPU percent, resident MiB, terminal and executable name (no command lines).
- * @returns {{ pid: number, ppid: number, cpu: number, rssMb: number, tty: string, name: string }[]}
- * @example readProcesses()[0] // => { pid: 1, ppid: 0, cpu: 0.4, rssMb: 25, tty: '??', name: 'launchd' }
+ * Parses `ps -Ao pid=,ppid=,pcpu=,rss=,tty=,comm=` output; null when the read failed or listed no process (ps always
+ * lists at least itself, so an empty list is a failed read, never an idle machine).
+ * @param {string | null} output - The ps stdout, or null when ps failed.
+ * @returns {{ pid: number, ppid: number, cpu: number, rssMb: number, tty: string, name: string }[] | null}
+ * @example parseProcesses('    1     0   0.4  25600 ??       /sbin/launchd')[0] // => { pid: 1, ppid: 0, cpu: 0.4, rssMb: 25, tty: '??', name: 'launchd' }
  */
-const readProcesses = () =>
-  run('ps', ['-Ao', 'pid=,ppid=,pcpu=,rss=,tty=,comm='])
+export const parseProcesses = (output) => {
+  if (output === null) return null
+  const processes = output
     .split('\n')
     .map((line) =>
       line.trim().match(/^(\d+)\s+(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.+)$/),
@@ -91,6 +94,16 @@ const readProcesses = () =>
       tty,
       name: basename(comm),
     }))
+  return processes.length ? processes : null
+}
+
+/**
+ * Reads every process as pid, parent, CPU percent, resident MiB, terminal and executable name (no command lines).
+ * @returns {ReturnType<typeof parseProcesses>} The processes, or null when they could not be read.
+ * @example readProcesses()?.length // => 812
+ */
+const readProcesses = () =>
+  parseProcesses(run('ps', ['-Ao', 'pid=,ppid=,pcpu=,rss=,tty=,comm=']))
 
 /**
  * Picks the interactive Claude Code sessions: `claude` processes with a terminal and no `claude` ancestor. A `claude -p`
@@ -127,21 +140,45 @@ export const sessionRoots = (processes) => {
  * @example workingDirectory(28880) // => '/Users/me/laststance/codebook'
  */
 const workingDirectory = (pid) => {
-  const line = run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'])
+  const line = (
+    run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn']) ?? ''
+  )
     .split('\n')
     .find((entry) => entry.startsWith('n'))
   return line ? line.slice(1) : ''
 }
 
 /**
- * Names the project of a working directory: `codebook` for this repository and its worktrees, else the path from home.
- * @param {string} cwd - The working directory.
- * @returns {string} The project label.
- * @example projectOf('/Users/me/laststance/codebook/.claude/worktrees/x') // => 'codebook'
+ * Returns the absolute common Git directory of a folder (shared by a checkout and all its worktrees), or '' outside Git.
+ * @param {string} folder - Any folder.
+ * @returns {string} The common Git directory, or ''.
+ * @example gitCommonDir('/Users/me/laststance/codebook/.claude/worktrees/x') // => '/Users/me/laststance/codebook/.git'
  */
-export const projectOf = (cwd) => {
+const gitCommonDir = (folder) =>
+  (
+    run('git', [
+      '-C',
+      folder,
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-common-dir',
+    ]) ?? ''
+  ).trim()
+
+/**
+ * Names the project of a working directory: `codebook` for this repository, its worktrees and, when the watcher runs
+ * from a worktree, the checkout the worktree belongs to (same common Git directory); else the path from home.
+ * @param {string} cwd - The working directory.
+ * @param {(folder: string) => string} [commonDirOf] - Resolves a folder's common Git directory (tests pass a stand-in).
+ * @returns {string} The project label.
+ * @example projectOf('/Users/me/laststance/codebook') // => 'codebook' (also from a worktree's copy of the watcher)
+ */
+export const projectOf = (cwd, commonDirOf = gitCommonDir) => {
   if (!cwd) return 'unknown'
   if (cwd === REPO_ROOT || cwd.startsWith(REPO_ROOT + '/')) return 'codebook'
+  // A checkout and its worktrees share one common Git directory; an unrelated repository has its own.
+  const ownCommonDir = commonDirOf(REPO_ROOT)
+  if (ownCommonDir && commonDirOf(cwd) === ownCommonDir) return 'codebook'
   return cwd.startsWith(homedir()) ? '~' + cwd.slice(homedir().length) : cwd
 }
 
@@ -178,13 +215,22 @@ export const treeLoad = (rootPid, processes) => {
 }
 
 /**
- * Decides VM count and build cap from the sessions and host headroom.
- * @param {{ project: string, cpu: number, rssMb: number, heavy: string[] }[]} sessions - Claude Code sessions.
+ * Decides VM count and build cap from the sessions and host headroom. Unread sessions (null) give the conservative
+ * `unknown` verdict: one VM and one build-running worker, never Codebook alone.
+ * @param {{ project: string, cpu: number, rssMb: number, heavy: string[] }[] | null} sessions - Claude Code sessions, or null when the process list could not be read.
  * @param {{ load1: number, cores: number, freePercent: number }} host - Host headroom.
- * @returns {{ mode: 'codebook-alone' | 'shared', vms: 1 | 2, buildCap: number, key: string }}
+ * @returns {{ mode: 'codebook-alone' | 'shared', vms: 1 | 2, buildCap: number, signature: string }}
  * @example verdict([{ project: 'codebook', cpu: 10, rssMb: 800, heavy: [] }], { load1: 6, cores: 16, freePercent: 60 }) // => { mode: 'codebook-alone', vms: 2, buildCap: 4, … }
  */
 export const verdict = (sessions, host) => {
+  // A failed process read proves nothing about other projects, so it takes the cautious state.
+  if (sessions === null)
+    return {
+      mode: 'unknown',
+      vms: 1,
+      buildCap: 1,
+      signature: 'unknown|vms=1|cap=1',
+    }
   const others = sessions.filter((session) => session.project !== 'codebook')
   const mode = others.length === 0 ? 'codebook-alone' : 'shared'
   const heavyOther = others.some(
@@ -197,11 +243,11 @@ export const verdict = (sessions, host) => {
   // Little free memory lowers the cap whatever the mode.
   if (host.freePercent < 25) buildCap = Math.max(1, buildCap - 1)
   const vms = mode === 'codebook-alone' ? 2 : 1
-  const key = `${mode}|vms=${vms}|cap=${buildCap}|others=${others
+  const signature = `${mode}|vms=${vms}|cap=${buildCap}|others=${others
     .map((session) => session.project)
     .sort()
     .join(',')}`
-  return { mode, vms, buildCap, key }
+  return { mode, vms, buildCap, signature }
 }
 
 /**
@@ -211,19 +257,24 @@ export const verdict = (sessions, host) => {
  */
 const sample = () => {
   const processes = readProcesses()
-  const sessions = sessionRoots(processes).map((entry) => {
-    const cwd = workingDirectory(entry.pid)
-    return {
-      pid: entry.pid,
-      project: projectOf(cwd),
-      ...treeLoad(entry.pid, processes),
-    }
-  })
-  const freeMatch = run('memory_pressure', []).match(
+  // An unreadable process list keeps sessions null, so the verdict cannot read it as an idle machine.
+  const sessions = processes
+    ? sessionRoots(processes).map((entry) => {
+        const cwd = workingDirectory(entry.pid)
+        return {
+          pid: entry.pid,
+          project: projectOf(cwd),
+          ...treeLoad(entry.pid, processes),
+        }
+      })
+    : null
+  const freeMatch = (run('memory_pressure', []) ?? '').match(
     /free percentage:\s*(\d+)%/,
   )
-  const swapMatch = run('sysctl', ['vm.swapusage']).match(/used = ([\d.]+)M/)
-  const vmProcesses = processes.filter((entry) =>
+  const swapMatch = (run('sysctl', ['vm.swapusage']) ?? '').match(
+    /used = ([\d.]+)M/,
+  )
+  const vmProcesses = (processes ?? []).filter((entry) =>
     entry.name.includes('Virtualization.VirtualMachine'),
   )
   const host = {
@@ -250,6 +301,9 @@ const sample = () => {
  */
 export const describe = (status) => {
   const { sessions, host, verdict: decision } = status
+  // An unreadable process list is said plainly, with the cautious limits.
+  if (sessions === null)
+    return `Session watch (${status.at}): unknown. The process list could not be read, so other Claude Code sessions are unknown. Host load ${host.load1} on ${host.cores} cores, memory free ${host.freePercent}%, swap ${host.swapUsedMb} MiB. AGENTS.md Native QA until the next sample: ${decision.vms} QA VM, at most ${decision.buildCap} build-running worker at once.`
   const others = sessions.filter((session) => session.project !== 'codebook')
   const otherText = others.length
     ? others
@@ -282,10 +336,10 @@ const writeSample = () => {
     history,
     JSON.stringify({
       at: status.at,
-      verdict: status.verdict.key,
+      verdict: status.verdict.signature,
       load1: status.host.load1,
       free: status.host.freePercent,
-      sessions: status.sessions.map((s) => ({
+      sessions: (status.sessions ?? []).map((s) => ({
         project: s.project,
         cpu: s.cpu,
         rssMb: s.rssMb,
@@ -330,8 +384,8 @@ const hook = () => {
     seen = readFileSync(seenPath, 'utf8')
   } catch {}
   // Stay silent while nothing changed; a session start always gets the state.
-  if (event !== 'SessionStart' && seen === status.verdict.key) return
-  writeFileSync(seenPath, status.verdict.key)
+  if (event !== 'SessionStart' && seen === status.verdict.signature) return
+  writeFileSync(seenPath, status.verdict.signature)
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {

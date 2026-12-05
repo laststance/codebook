@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import {
+  describe,
+  parseProcesses,
+  projectOf,
   sessionRoots,
   treeLoad,
   verdict,
@@ -41,15 +44,15 @@ test('another project running a heavy build gives one QA VM and one build-runnin
   )
 })
 
-// Value: protects=the notice firing only on a real change; fails_when=two equal states produce different keys; no_claim=state file handling
-test('the same sessions and headroom give the same verdict key', () => {
+// Value: protects=the notice firing only on a real change; fails_when=two equal states produce different signatures; no_claim=state file handling
+test('the same sessions and headroom give the same verdict signature', () => {
   // Arrange
   const sessions = [{ project: 'codebook', cpu: 5, rssMb: 800, heavy: [] }]
   const host = { load1: 4, cores: 16, freePercent: 70 }
 
   // Act
-  const first = verdict(sessions, host).key
-  const second = verdict(sessions, host).key
+  const first = verdict(sessions, host).signature
+  const second = verdict(sessions, host).signature
 
   // Assert
   assert.equal(first, second)
@@ -105,4 +108,50 @@ test('the repository hooks run the session watch and keep the compaction restore
   assert.deepEqual(postTool, [
     'node "$CLAUDE_PROJECT_DIR/tools/session-watch/session-watch.mjs" --hook',
   ])
+})
+
+// Value: protects=a failed process read never reported as Codebook alone; fails_when=a ps failure or empty output yields sessions and two VMs; no_claim=the real ps timeout
+test('an unreadable process list gives the cautious verdict of one QA VM and one build-running worker', () => {
+  // Arrange
+  const host = { load1: 4, cores: 16, freePercent: 70, swapUsedMb: 0, qaVms: 0 }
+
+  // Act
+  const failedRead = parseProcesses(null)
+  const emptyRead = parseProcesses('')
+  const result = verdict(failedRead, host)
+  const notice = describe({
+    at: '2026-12-05T10:00:00.000Z',
+    sessions: failedRead,
+    host,
+    verdict: result,
+  })
+
+  // Assert
+  assert.equal(failedRead, null)
+  assert.equal(emptyRead, null)
+  assert.deepEqual(result, {
+    mode: 'unknown',
+    vms: 1,
+    buildCap: 1,
+    signature: 'unknown|vms=1|cap=1',
+  })
+  assert.match(notice, /unknown\. The process list could not be read/)
+  assert.match(notice, /1 QA VM, at most 1 build-running worker/)
+})
+
+// Value: protects=a watcher run from a worktree still counting the main checkout as Codebook; fails_when=the parent checkout reads as another project; no_claim=git's own common-dir answer
+test('a session in the checkout that owns the watcher worktree counts as Codebook, and another repository does not', () => {
+  // Arrange
+  const commonDirOf = (folder) =>
+    folder.startsWith('/elsewhere/other')
+      ? '/elsewhere/other/.git'
+      : '/elsewhere/main/.git'
+
+  // Act
+  const parentCheckout = projectOf('/elsewhere/main/extension', commonDirOf)
+  const otherRepository = projectOf('/elsewhere/other', commonDirOf)
+
+  // Assert
+  assert.equal(parentCheckout, 'codebook')
+  assert.equal(otherRepository, '/elsewhere/other')
 })
