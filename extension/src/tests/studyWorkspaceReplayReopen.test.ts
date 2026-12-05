@@ -2106,26 +2106,21 @@ test('playing the replay after only the source tab was closed stops at the first
 test("the learner's Open replay while an agent's seek is loading places the source again after the seek is refused and shows no failure", async () => {
   // Arrange: a saved replay is read at 100 ms, the learner closes only the source tab, and an agent's seek to 20 ms waits in its presentation.
   const harness = await recordedReaderHarness(true, true)
+  let releaseSeek = (): void => {}
   try {
     await readReplayAt(harness, 100)
     closeRecordedSourceTab(harness)
     const heldSeek = harness.holdNextHistoricalDebugRetire()
+    releaseSeek = heldSeek.release
     sendAgentControl(harness, { action: 'seek', positionMs: 20 })
     await heldSeek.started
-    let learnerOpenSent = (): void => {}
-    const learnerOpenWasSent = new Promise<void>((resolve) => {
-      learnerOpenSent = resolve
-    })
-    const sendCommand = harness.controller.command.bind(harness.controller)
-    harness.controller.command = (input) => {
-      const state = sendCommand(input)
-      if (input.action === 'open') learnerOpenSent()
-      return state
-    }
+    const learnerOpenSent = whenNextOpenCommandIsSent(harness)
 
     // Act: the library's Open replay finds the seek loading and queues nothing; then the seek leaves its hold and is refused.
     const opening = harness.reader.openLearningReplay(harness.studyId)
-    await learnerOpenWasSent
+    // The opening's rejection is observed from its start, so a failure before the open command is sent fails the wait below instead of surfacing later; `await opening` rethrows it.
+    opening.catch(() => undefined)
+    await learnerOpenSent
     heldSeek.release()
     await opening
     await harness.controller.settle()
@@ -2143,6 +2138,8 @@ test("the learner's Open replay while an agent's seek is loading places the sour
       },
     )
   } finally {
+    // A test that failed before the learner's open was sent still frees the held seek.
+    releaseSeek()
     await harness.close()
   }
 })

@@ -6602,6 +6602,17 @@ export async function workspaceHarness(
       return { observed, release }
     },
     innerFocusedPanel: () => innerFocusedPanel,
+    /**
+     * Names the file whose text editor has the keyboard: the editor is the active text editor, stands in front of the active group, and neither a pane, a view, a side bar, the page body nor a chat has the keyboard ({@link textEditorHasKeyboardIn}); the active group and the active text editor alone do not tell, since a view takes the keyboard without changing either.
+     * @returns The file's name, or `undefined` while no text editor has the keyboard.
+     * @example harness.focusMutableDraft('notes.ts', 3); harness.textEditorWithKeyboard() // => 'notes.ts'
+     */
+    textEditorWithKeyboard: (): string | undefined => {
+      const editor = focusedSourceEditor()
+      return editor && textEditorHasKeyboardIn(activeTabGroup)
+        ? fileNameOf(editor.document.uri.toString())
+        : undefined
+    },
     changeWindowFocus(focused: boolean): void {
       windowState.focused = focused
       for (const listener of windowListeners) listener(windowState)
