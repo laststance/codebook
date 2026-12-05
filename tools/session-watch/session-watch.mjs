@@ -53,12 +53,13 @@ const STATE_DIR = join(
 )
 // The status file of this format (the verdict's `signature`): a checkout still on the earlier watcher reads and writes its own `status.json` (the verdict's `key`) and never meets this one. Seen files keep one shared name, as both formats write the same string there.
 const STATUS_FILE = 'status-v2.json'
-// Variables that make git pick a repository whatever `-C` names; a lookup of a folder's own repository runs without them.
+// Variables that make git pick a repository whatever `-C` names, or stop its search above a folder (a ceiling at a checkout's root hides the repository from the checkout's subfolders); a lookup of a folder's own repository runs without them.
 const GIT_REPOSITORY_VARIABLES = [
   'GIT_DIR',
   'GIT_WORK_TREE',
   'GIT_COMMON_DIR',
   'GIT_INDEX_FILE',
+  'GIT_CEILING_DIRECTORIES',
 ]
 
 /**

@@ -2,16 +2,18 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import {
   describe,
@@ -387,7 +389,7 @@ test('the watcher keeps its status in its own file and leaves the earlier watche
   }
 })
 
-// Value: protects=a session of another repository counted as another project while the watcher's own environment names a repository through GIT_DIR (a hook started from a git command's environment); fails_when=git's repository variables pick the repository for both lookups, so two unrelated folders share one common Git directory and another project reads as Codebook (two QA VMs while another project is active); no_claim=git versions below 2.31 (--path-format), and the other repository variables (GIT_WORK_TREE, GIT_COMMON_DIR, GIT_INDEX_FILE) are removed with GIT_DIR but not exercised one by one
+// Value: protects=a session of another repository counted as another project while the watcher's own environment names a repository through GIT_DIR (a hook started from a git command's environment); fails_when=git's repository variables pick the repository for both lookups, so two unrelated folders share one common Git directory and another project reads as Codebook (two QA VMs while another project is active); no_claim=git versions below 2.31 (--path-format), and the other repository variables (GIT_WORK_TREE, GIT_COMMON_DIR, GIT_INDEX_FILE) are removed with GIT_DIR but not exercised one by one (GIT_CEILING_DIRECTORIES has its own test below)
 test('a folder of another repository is another project while the watcher inherits a GIT_DIR naming some repository', () => {
   // Arrange: two unrelated repositories; the watcher's process names the first through GIT_DIR.
   const root = mkdtempSync(join(tmpdir(), 'session-watch-git-'))
@@ -420,4 +422,86 @@ test('a folder of another repository is another project while the watcher inheri
     { project, isCodebook: project === 'codebook' },
     { project: labelWithoutGitDir, isCodebook: false },
   )
+})
+
+// Value: protects=a Codebook session in a subfolder of a sibling worktree counted as Codebook while the watcher's own environment carries GIT_CEILING_DIRECTORIES naming that worktree's root; fails_when=git's lookup of the subfolder inherits the ceiling, stops below the worktree's root and answers nothing, so the same repository's worktree reads as another project (one QA VM and a lower cap while Codebook is alone); no_claim=git versions below 2.31 (--path-format); a ceiling given as a symbolic link's path (the test passes the folder's real path)
+test('a subfolder of a sibling worktree is Codebook while the watcher inherits a GIT_CEILING_DIRECTORIES naming that worktree', () => {
+  // Arrange: a repository that holds a copy of the watcher, a worktree of it with a subfolder, and a ceiling at the worktree's root.
+  const root = realpathSync(
+    mkdtempSync(join(tmpdir(), 'session-watch-ceiling-')),
+  )
+  const checkout = join(root, 'checkout')
+  const worktree = join(root, 'worktree')
+  const watcherCopy = join(
+    checkout,
+    'tools',
+    'session-watch',
+    'session-watch.mjs',
+  )
+  const gitEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
+  )
+  let project
+  try {
+    execFileSync('git', ['init', '-q', checkout], { env: gitEnv })
+    mkdirSync(join(checkout, 'tools', 'session-watch'), { recursive: true })
+    copyFileSync(
+      fileURLToPath(
+        new URL(
+          '../../../tools/session-watch/session-watch.mjs',
+          import.meta.url,
+        ),
+      ),
+      watcherCopy,
+    )
+    // A worktree needs a commit to stand on; no hook and no signing of the machine's own configuration takes part.
+    execFileSync(
+      'git',
+      [
+        '-C',
+        checkout,
+        '-c',
+        'user.name=Session watch test',
+        '-c',
+        'user.email=session-watch@example.invalid',
+        '-c',
+        'commit.gpgsign=false',
+        '-c',
+        'core.hooksPath=/dev/null',
+        'commit',
+        '-q',
+        '--allow-empty',
+        '-m',
+        'start',
+      ],
+      { env: gitEnv },
+    )
+    execFileSync(
+      'git',
+      ['-C', checkout, 'worktree', 'add', '-q', '--detach', worktree],
+      { env: gitEnv },
+    )
+    mkdirSync(join(worktree, 'extension'))
+
+    // Act: the copy names the subfolder's project in a process that inherits the ceiling.
+    project = execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        'const { projectOf } = await import(process.argv[1]); process.stdout.write(projectOf(process.argv[2]))',
+        pathToFileURL(watcherCopy).href,
+        join(worktree, 'extension'),
+      ],
+      {
+        encoding: 'utf8',
+        env: { ...gitEnv, GIT_CEILING_DIRECTORIES: worktree },
+      },
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+
+  // Assert
+  assert.equal(project, 'codebook')
 })
