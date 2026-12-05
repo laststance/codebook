@@ -1194,6 +1194,8 @@ export class StudyWorkspace {
   >()
   /** Whether this editor session began the Learning summary's move into its own tab ({@link moveSummaryToOwnSideBarEntry}): the `pending` status it wrote is then its own move still running, not an earlier session's move that never answered. It is false again once that move is taken back ({@link takeBackPendingSummaryMove}) or gave no answer in time ({@link tellSummaryMoveUnconfirmed}), so a `pending` status found then is the unanswered kind. */
   private hasStartedSummaryMove = false
+  /** Whether the editor showed the Learning summary view in the window of this session's move that opens when it begins to store `pending` and closes when it issues the move command ({@link moveSummaryToOwnSideBarEntry}); `undefined` outside that window. {@link noteSummaryShown} sets it, and {@link takeBackPendingSummaryMove} keeps such a show as `shown` instead of forgetting it, so the learner's next first open asks instead of moving (Issue 405, O9). A show after the command was issued is never kept here: that move is past its take-back. */
+  private summaryShownBeforeMoveCommand: boolean | undefined
   private liveEntryRunId?: string
   /**
    * The tab outside the text editors and the Study panes that had the keyboard when the editor last showed one (Cursor's Agent chat as a tab of another editor part), kept by {@link sampleKeyboardOutsideEditors} for {@link returnsKeyboardToChatAtPause}: `giveBack` is what {@link retainForeignTabFocus} answered then, and `leftAtMs` the moment a text editor or a Study pane became active afterwards. `pause` is set from a stack frame of the editor's debugger until the next frame or the end of the pause ({@link judgeKeyboardAtPauseBegin}, {@link judgeKeyboardAtPauseEnd}): `openedByDebugger` names the document the debugger had opened with the keyboard when the frame was reported, `undefined` when no text editor was active then, and `state` says whether the reader's one return of that pause is still owed (`'unsettled'`), running (`'settling'`, {@link owedPauseOf}) or done (`'settled'`). The whole record is `undefined` while a text editor or a Study pane is known to have the keyboard, which is also what a side-view chat reads as.
@@ -19753,7 +19755,7 @@ export class StudyWorkspace {
   /**
    * Keeps in the profile that the Learning summary view was shown before the learner's own first replay open, so that open asks instead of moving; the summary view's resolve and visibility listeners ({@link installReaders}) call it with the view's visibility.
    *
-   * No API tells where a view stands, and the editor's own Move View command opens the view where it lands, so a view that became visible while the profile holds no placement status may sit where the learner put it (the learner's click on the view's Activity Bar icon, that command, or an editor window that restored the view open). An agent's open in VS Code leaves a view that is not shown behind the chat ({@link keepsSummaryBehindSideBarFront}), so it shows nothing itself; when the view is shown already, it was recorded when it first showed. The Wiki's evidence open and the learner's actions that only show the view (Show Learning Summary, Focus Explanation, Read Explanation) show the view without moving it ({@link isLearnersOwnReplayEntry}, {@link showLearningSummary}), so the event of that reveal records it, and the learner's first own open then asks instead of moving. The learner's own first open does not reach this: {@link moveSummaryToOwnSideBarEntryOnce} runs before {@link showLearningSummary} reveals the view and writes `pending` first, so the events of that reveal find a status. Nothing is written in Cursor, which never moves, for a profile that holds any status, or for a profile of the older release, which is asked by its own flag. A write that fails is one more Output › Codebook line; the profile then holds no status, as if the view had not been shown.
+   * No API tells where a view stands, and the editor's own Move View command opens the view where it lands, so a view that became visible while the profile holds no placement status may sit where the learner put it (the learner's click on the view's Activity Bar icon, that command, or an editor window that restored the view open). An agent's open in VS Code leaves a view that is not shown behind the chat ({@link keepsSummaryBehindSideBarFront}), so it shows nothing itself; when the view is shown already, it was recorded when it first showed. The Wiki's evidence open and the learner's actions that only show the view (Show Learning Summary, Focus Explanation, Read Explanation) show the view without moving it ({@link isLearnersOwnReplayEntry}, {@link showLearningSummary}), so the event of that reveal records it, and the learner's first own open then asks instead of moving. The learner's own first open does not reach this: {@link moveSummaryToOwnSideBarEntryOnce} runs before {@link showLearningSummary} reveals the view and writes `pending` first, so the events of that reveal find a status. Nothing is written in Cursor, which never moves, for a profile that holds any status, or for a profile of the older release, which is asked by its own flag. A write that fails is one more Output › Codebook line; the profile then holds no status, as if the view had not been shown. A show while this session's own move stores its `pending` status, before the move command is issued, is kept in {@link summaryShownBeforeMoveCommand} instead: the status is not this method's to write then, and {@link takeBackPendingSummaryMove} records it as `shown` if that move is taken back.
    *
    * @param isVisible - Whether the summary view is visible now.
    * @example this.noteSummaryShown(view.visible)
@@ -19761,6 +19763,11 @@ export class StudyWorkspace {
   private noteSummaryShown(isVisible: boolean): void {
     const state = this.context.globalState
     if (!isVisible || !state || this.isCursorHost()) return
+    // A show while this session's move waits to issue its command is kept for the take-back of that move, which must not forget it.
+    if (this.summaryShownBeforeMoveCommand !== undefined) {
+      this.summaryShownBeforeMoveCommand = true
+      return
+    }
     // A stored status or the older release's flag already decides the learner's first open.
     if (
       state.get<unknown>(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY) !== undefined ||
@@ -19782,7 +19789,7 @@ export class StudyWorkspace {
    *
    * The `pending` status is written before the move and read back, so the move happens once and a place the learner chose afterwards is never overridden; a status that did not persist means no move. `moved` follows the command's return. A refused or missing command leaves the view in the Activity Bar, writes `refused` (no open retries the move), reports to Output › Codebook, and tells the learner in this session ({@link tellSummaryOwnTab}); later editor sessions tell the learner too. If the editor ends between the first write and the last, the profile still holds `pending`, which a later open answers with a notice ({@link moveSummaryToOwnSideBarEntryOnce}). One key holds all of it, so a failed write can never leave a second value that disagrees.
    *
-   * The entry that asks owns the move: `assertCurrent` is called after `pending` is stored and right before the command is issued, so an entry superseded while the status was being stored issues nothing and takes back only the `pending` it wrote, which leaves the next entry the move. The command is bounded by {@link SUMMARY_MOVE_VIEWS_TIMEOUT_MS}: an editor that gives no answer in time leaves `pending` standing, tells the learner the move is unconfirmed ({@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}, not a refusal) and lets the entry go on; an answer that comes later changes nothing.
+   * The entry that asks owns the move: `assertCurrent` is called after `pending` is stored and right before the command is issued, so an entry superseded while the status was being stored issues nothing and takes back only the `pending` it wrote, which leaves the next entry the move (or, when the editor showed the summary while the status was being stored, the question: {@link takeBackPendingSummaryMove}). The command is bounded by {@link SUMMARY_MOVE_VIEWS_TIMEOUT_MS}: an editor that gives no answer in time leaves `pending` standing, tells the learner the move is unconfirmed ({@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}, not a refusal) and lets the entry go on; an answer that comes later changes nothing.
    *
    * @param state - The profile-wide state of the extension context.
    * @param assertCurrent - Throws when the entry that asks is no longer the current one; a caller without an entry (the learner's button) names none.
@@ -19794,6 +19801,7 @@ export class StudyWorkspace {
     assertCurrent: () => void = (): void => {},
   ): Promise<void> {
     this.hasStartedSummaryMove = true
+    this.summaryShownBeforeMoveCommand = false
     try {
       await state.update(
         SUMMARY_OWN_SIDE_BAR_ENTRY_KEY,
@@ -19806,16 +19814,19 @@ export class StudyWorkspace {
       )
         throw new Error('The profile status of the summary move was not saved.')
     } catch (error) {
+      this.summaryShownBeforeMoveCommand = undefined
       await this.refuseSummaryMove(state, error)
       return
     }
-    // An entry superseded while the status was stored issues no move: the next entry moves, so only the status this one wrote is taken back.
+    // An entry superseded while the status was stored issues no move: the next entry moves, so only the status this one wrote is taken back (and a show of the summary during the write is kept as `shown`).
     try {
       assertCurrent()
     } catch (superseded) {
       await this.takeBackPendingSummaryMove(state)
       throw superseded
     }
+    // The command is issued from here: a later show belongs to the move's own reveal, never to the window that a take-back reads.
+    this.summaryShownBeforeMoveCommand = undefined
     try {
       const didAnswerInTime = await settledWithin(
         this.executeEditorCommand(
@@ -19860,6 +19871,8 @@ export class StudyWorkspace {
   /**
    * Takes back the `pending` status of a move that was never issued, because its entry was superseded while the status was stored; {@link moveSummaryToOwnSideBarEntry} calls it, so the next entry of the learner finds a profile without a status and moves the summary.
    *
+   * When the editor showed the summary while that status was stored ({@link summaryShownBeforeMoveCommand}), the take-back writes `shown` instead of removing the status: {@link noteSummaryShown} ignored that show, and the learner's next first open asks instead of moving a view that may sit where the learner put it (Issue 405, O9). A show after the command was issued is not part of this.
+   *
    * Only a `pending` status is taken back, never another value. A write that fails is one more Output › Codebook line: the status then stays `pending`, and as this session no longer has a move under way ({@link hasStartedSummaryMove}), a later open tells the learner how to place the summary by hand.
    *
    * @param state - The profile-wide state of the extension context.
@@ -19869,13 +19882,20 @@ export class StudyWorkspace {
     state: NonNullable<WorkspaceContext['globalState']>,
   ): Promise<void> {
     this.hasStartedSummaryMove = false
+    const didShowWhilePending = this.summaryShownBeforeMoveCommand === true
+    this.summaryShownBeforeMoveCommand = undefined
     if (
       state.get<unknown>(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY) !==
       SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.pending
     )
       return
     await Promise.resolve(
-      state.update(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY, undefined),
+      state.update(
+        SUMMARY_OWN_SIDE_BAR_ENTRY_KEY,
+        didShowWhilePending
+          ? SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.shown
+          : undefined,
+      ),
     ).catch((writeError: unknown) =>
       this.logSummaryOwnSideBarEntryFailure(writeError),
     )
