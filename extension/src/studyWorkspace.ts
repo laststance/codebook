@@ -1005,8 +1005,8 @@ export class StudyWorkspace {
   private recordingRunId?: string
   /** How many explicit opens of a recording are loading now and not cancelled ({@link loadPlayback}, not the read an entry's reveal restarts): while one loads, an entry into the closed reader leaves its recording alone whichever run was admitted meanwhile ({@link yieldHiddenRecordingToNewerRun}), and a run's Application lease that cancels it tells the learner so ({@link leaseApplicationViewport}; Cycle 0162 ship review pass 3, decision D5). */
   private explicitRecordingLoads = 0
-  /** Set when a run's Application lease left the closed reader's recording ({@link leaseApplicationViewport}): an entry that still waits for that recording's work window then needs it no more ({@link waitForRecordingWindow}); a recording that becomes the reader's again clears it ({@link markRecordingActive}). */
-  private recordingLeftForRunLease = false
+  /** How many times a run's Application lease left the closed reader's recording ({@link leaseApplicationViewport}): an entry that waits for its recording's work window compares it with the count at the wait's start, so only a departure during that wait ends it early ({@link waitForRecordingWindow}; Cycle 0162 ship review pass 3). */
+  private recordingRunLeaseDepartures = 0
   /** The study whose same-study Reload is loading its recording again: from the Reload's leave until {@link loadPlayback} makes the recording active again or a newer departure supersedes it ({@link leavePlayback}, {@link close}); a failed load keeps it. While it is set the summary composition still shows that browser replay, so the Reload's loading, error and retry messages reach its Learning summary (Cycle 0052 tasks 3 and 18). */
   private recordingReloadStudyId?: string
   /** The captured-source tabs of the browser replay that were open when it was last left, with the address each had, held as the editor's own tab objects (F485): kept until a test replay's first slot show gets the editor to close them (a refused close keeps them for the next show, F484), or until a browser replay starts, the test replay's slot ends or the reader closes (F482). A tab the learner closes by hand leaves it ({@link forgetClosedRetiredBrowserReplayTabs}), so one the learner opens after the replay was left, even at a recorded address, is a different tab and is not in it; an editor that rebuilds its tab objects (Cursor, at a removed group) leaves entries no tab object matches, and those match by their address (F466, F474). */
@@ -7122,7 +7122,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Waits for this recording's work window before native preparation and again before Summary, and ends at once when a run's lease left the recording meanwhile ({@link recordingLeftForRunLease}); {@link open} preserves the existing bounded recovery.
+   * Waits for this recording's work window before native preparation and again before Summary, and ends at once when a run's lease left the recording during this wait ({@link recordingRunLeaseDepartures}); {@link open} preserves the existing bounded recovery.
    * @param signal - The recorded entry's cancellation, including Close and a newer selection.
    * @param lifetime - The reader opening that must still own the wait.
    * @throws The existing presentation-unavailable notice after the unchanged ten-second bound, or the caller's cancellation/lifetime failure.
@@ -7132,13 +7132,16 @@ export class StudyWorkspace {
     signal: AbortSignal | undefined,
     lifetime: number,
   ): Promise<void> {
+    // Only a lease during this wait counts: an earlier one served the entry it ended, and a test replay's entry, which holds no recording, waits its full bound (Cycle 0162 ship review pass 3).
+    const departuresAtStart = this.recordingRunLeaseDepartures
     if (!vscode.window.state.focused)
       await waitUntil(
         () => {
           this.assertLifetime(lifetime)
           // A run's lease that left the recording meanwhile ends the need for the recording's window (Cycle 0162 ship review pass 2); a Close, a Return or a newer open still ends the entry through its own cancellation.
           return (
-            (this.recordingLeftForRunLease && !this.recordingActive) ||
+            (this.recordingRunLeaseDepartures !== departuresAtStart &&
+              !this.recordingActive) ||
             vscode.window.state.focused
           )
         },
@@ -8557,7 +8560,7 @@ export class StudyWorkspace {
         leavesRecording && this.explicitRecordingLoads > 0
       this.leavePlayback()
       // An entry that waits for the recording's work window needs it no more (Cycle 0162 ship review pass 2).
-      if (leavesRecording) this.recordingLeftForRunLease = true
+      if (leavesRecording) this.recordingRunLeaseDepartures += 1
       // The open the lease cancelled is told, never dropped silently: the Study shows the line, and the learning library's Open replay tells it ({@link ReplayOpening.openLearningReplay}); the next accepted open retires it.
       if (cancelsExplicitOpen) {
         this.errors.set('replay-control', REPLAY_YIELDED_TO_LIVE_RUN_MESSAGE)
@@ -11508,7 +11511,6 @@ export class StudyWorkspace {
   markRecordingActive(): void {
     this.recordingActive = true
     this.recordingRunId = this.currentRecord()?.id
-    this.recordingLeftForRunLease = false
   }
 
   /**
