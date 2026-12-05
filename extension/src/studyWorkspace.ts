@@ -7405,7 +7405,7 @@ export class StudyWorkspace {
       if (this.testReplayHoldsComposition()) await this.focusNodeSourceSlot()
       else await this.renderSelection(false)
     }
-    if (action === 'focus-app') await this.focusApplication()
+    if (action === 'focus-app') await this.focusApplication(fromPane)
     if (action === 'focus-context') {
       if (this.summaryComposition) await this.showLearningSummary()
       // A Study composition without its pane (closed, or lost to an earlier Live composition) gets it back (F208).
@@ -7436,7 +7436,7 @@ export class StudyWorkspace {
         this.isShowingNativeVariables = false
       }
     }
-    if (action === 'arrange') await this.restoreLayoutForLearner(fromPane)
+    if (action === 'arrange') await this.restoreLayoutOfControl(fromPane)
     if (action === 'current-file') {
       const study = this.selectedStudy()
       const path =
@@ -7647,19 +7647,68 @@ export class StudyWorkspace {
    * A Reload loads the recording into the pane and then shows the recorded source in its group. When the source's tab stands in the Application's group, as after the learner dragged it there, that show covers the pane again and the editor's report of the cover cancels the load, which nothing restarts while the pane stays covered. {@link action}'s `reload-recording` calls this first; a recording that is not covered keeps the learner's layout as it is.
    *
    * @param fromPane - Whether a control of a Study pane asked for the Reload ({@link restoreLayoutForLearner}).
+   * @returns `true` when the Application stood behind another tab and the Restore ran; `false` when the layout was left as it is.
    * @example await this.restoreLayoutOfCoveredApplication(true) // the source tab leaves the Application's group, then the Reload loads
    */
   private async restoreLayoutOfCoveredApplication(
     fromPane: boolean,
-  ): Promise<void> {
-    const app = this.app
-    if (
-      !app ||
-      !this.browserReplayShown() ||
-      !(this.replayApplicationCovered || this.isApplicationCoveredByTab(app))
-    )
-      return
+  ): Promise<boolean> {
+    if (!this.isReplayApplicationBehindTab()) return false
     await this.restoreLayoutForLearner(fromPane)
+    return true
+  }
+
+  /**
+   * Says whether a browser replay's Application pane stands behind another tab of its group, as after the learner dragged the recorded source's tab there; asked by {@link restoreLayoutOfCoveredApplication} and {@link restoreLayoutOfControl} before the layout is touched.
+   * An Application that stands parked in the learner's own group after an article Return belongs to no Study layout: a Restore there would put the recorded source in front of the Wiki, so it is never taken as covered here.
+   * @returns `true` while the replay is shown and the editor reported its pane covered, or the pane's group shows another tab in front of it; `false` for a live run, a test replay, a parked Application and a replay whose Application is in front.
+   * @example this.isReplayApplicationBehindTab() // => true right after the source's tab was dragged into the Application's group
+   */
+  private isReplayApplicationBehindTab(): boolean {
+    const app = this.app
+    return Boolean(
+      app &&
+      this.browserReplayShown() &&
+      !this.applicationGroup?.parked &&
+      (this.replayApplicationCovered || this.isApplicationCoveredByTab(app)),
+    )
+  }
+
+  /**
+   * Applies the Study's Restore layout for the learner's control or command, and shows the committed moment again when the Restore took a covering tab off the replay's Application (Cycle 0161 native check, defect 2: Restore layout repaired the layout but the replay stayed failed with its line "The recording is not shown").
+   *
+   * {@link action}'s `arrange` (the Study pane's Restore layout and Codebook: Restore Layout) calls it. An Application that stood in front already keeps the plain Restore of {@link restoreLayoutForLearner}.
+   *
+   * @param fromPane - `true` for a control the learner pressed in a Study pane; `false` for a command ({@link restoreLayoutForLearner}).
+   * @example await this.restoreLayoutOfControl(true) // the source tab leaves the Application's group and the replay reads ready at the moment being read
+   */
+  private async restoreLayoutOfControl(fromPane: boolean): Promise<void> {
+    const wasCovered = this.isReplayApplicationBehindTab()
+    await this.restoreLayoutForLearner(fromPane)
+    if (wasCovered) await this.presentCommittedMomentAfterUncover()
+  }
+
+  /**
+   * Presents the recording's committed moment again once the learner's Restore layout or Focus Application took the covering tab off its Application, so the replay does not stay failed with the refusal the cover caused (Cycle 0161 native check: "Application ownership changed" ended a seek, and neither named action brought the replay back).
+   *
+   * A refused move leaves the replay failed; the learner's own control is an explicit replay control, so it presents the committed moment as a learner's Open replay does ({@link PlaybackController.reveal} with `retriesFailure`), and a recording with no committed moment loads again. When the layout is confirmed with that moment shown, the layout and presentation lines the covered state left are retired ({@link retireRefusalLines}). Nothing is presented while the Application still stands behind a tab, as after a Restore the editor refused.
+   *
+   * @throws A `PRESENTATION_UNAVAILABLE` {@link StudyError} when the frame does not finish presenting ({@link settleOwnedPlayback}).
+   * @example await this.presentCommittedMomentAfterUncover() // the replay reads ready at 100 ms again and the Study pane shows no layout failure line
+   */
+  private async presentCommittedMomentAfterUncover(): Promise<void> {
+    const playback = this.playback,
+      app = this.app
+    if (!playback || !app || !this.recordingActive) return
+    if (this.isApplicationCoveredByTab(app)) return
+    if (playback.state().readiness === 'failed')
+      this.replayOpening.sendForLearner(() => playback.reveal(true))
+    await this.settleOwnedPlayback()
+    // The moment that shows now answers the layout line the failed replay left behind.
+    if (this.presentationState().layoutConfirmed) {
+      this.retireRefusalLines()
+      this.publish()
+    }
   }
 
   /**
@@ -14230,9 +14279,13 @@ export class StudyWorkspace {
   /**
    * Brings the Application pane to the front, building it again first when the learner closed it while a test replay is selected, so Show recorded output and Focus application show the selected moment's recorded output (DS7); called for the Study pane's `focus-app` action.
    * The reader's own entry ({@link open}) rebuilds the closed pane and draws the selected moment into it, after {@link prepareApplicationGroup} gave the pane a group of its own above the source's when the editor removed the emptied one. Outside a test replay a closed pane stays closed: a browser replay and a live run own their pane's lifecycle, and a browser recording that loads retires the selected test replay (D20), so no test replay is selected during one.
-   * @example await this.focusApplication()
+   * A browser replay whose Application stands behind another tab of its group (the learner dragged the recorded source's tab there) gets the Restore layout first, so the source's tab leaves the group, and then its committed moment again ({@link presentCommittedMomentAfterUncover}): the sentence of {@link assertApplicationReveal} names this action as a way out, and fronting the pane alone left the source behind it with the replay failed (Cycle 0161 native check). A live run, a test replay and an Application in front keep the plain reveal.
+   * @param fromPane - `true` for the Study pane's button, `false` for Codebook: Focus Application ({@link restoreLayoutForLearner}).
+   * @example await this.focusApplication(false)
    */
-  private async focusApplication(): Promise<void> {
+  private async focusApplication(fromPane: boolean): Promise<void> {
+    if (await this.restoreLayoutOfCoveredApplication(fromPane))
+      await this.presentCommittedMomentAfterUncover()
     if (!this.app && this.selectedNodeHistory) {
       // With `workbench.editor.closeEmptyGroups` off the editor keeps the emptied Application group as the first one, and `open` puts the pane back into it (F137); otherwise the first group is the source's (the emptied one is gone), and `open` alone would rebuild the pane there as a second tab before the stop's source, with the Study arrangement unable to move it because its receipt already says `study`. The pane then gets a group of its own above the source's, as a live run's and a replay's does, and nothing else moves.
       const firstGroup = vscode.window.tabGroups.all.find(

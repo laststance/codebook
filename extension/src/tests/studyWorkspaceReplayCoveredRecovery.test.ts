@@ -4,7 +4,10 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
-import { recordedReaderHarness } from './studyWorkspaceHarness'
+import {
+  articleRecordingLayoutHarness,
+  recordedReaderHarness,
+} from './studyWorkspaceHarness'
 
 /** The title of the Application pane of a recording, as the reader names it. */
 const APPLICATION_TAB_LABEL = 'codebook · Recorded application'
@@ -162,6 +165,26 @@ test('Focus Application after the source tab was dragged over the Application fr
   }
 })
 
+// Value: protects=the same recovery for the Study pane's Focus application button, whose press follows the pane's own focus rule (fromPane) and not the command's; fails_when=the pane's press only fronts the Application, so the replay stays failed with the source behind the pane; no_claim=Cursor's own report of the cover (notifyViewState stands in for it), the pixels of the pane and VS Code's own drag of a tab (moveSource stands in for it)
+test('Focus application in the Study pane after the source tab was dragged over the Application shows the recording again beside the source', async () => {
+  // Arrange: the replay stopped at 228 ms with "Application ownership changed", the source tab stands in front of the Application.
+  const harness = await replayFailedBehindDraggedSource()
+  try {
+    // Act: the learner presses Focus application in the Study pane.
+    await harness.reader.action('focus-app', true)
+    await harness.controller.settle()
+
+    // Assert
+    await expectReplay(
+      harness,
+      REPLAY_RECOVERED_AT_100_MS,
+      'the committed moment shown again after the Study pane pressed Focus application',
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=the next move after Codebook: Focus Application from the covered stop: a seek to the stop that was refused (228 ms) presents it with the source beside the Application, with no "Recorded source has not reached the matching native reader" and no "Run Codebook: Focus Captured Source" line; fails_when=Focus Application leaves the source behind the Application, so the next seek fails on the source and its line sends the learner to Focus Captured Source, which covers the Application again; no_claim=Cursor's own report of the cover (notifyViewState stands in for it) and the pixels of the pane
 test('Seeking after Focus Application from the covered stop presents the refused moment without a source error', async () => {
   // Arrange: the replay stopped at 228 ms behind the dragged source and the learner ran Focus Application.
@@ -252,6 +275,63 @@ test('Focus Application on a recording whose Application is in front leaves ever
     assert.equal(harness.controller.state().readiness, 'ready')
     assert.equal(harness.controller.state().presentedMs, 100)
     assert.equal(isRecordedSourceVisible(harness), true)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's Repository Wiki after an article Return that parked the recording's Application in the learner's own group: Codebook: Focus Application on an Application a file of the learner covers there fronts the Application and moves no tab, so the recorded source does not land in front of the Wiki's group; fails_when=Focus Application restores the Study layout for an Application parked in the learner's group, putting Captured-source.mts into the Wiki's group in front of the Wiki; no_claim=the Study layout of an Application that has its own group (the tests above) and the pixels of the panes
+test('Focus Application on a parked Application covered by a learner file fronts it and leaves the Wiki group alone', async () => {
+  // Arrange: the article Return parked the recording's Application in the learner's group (column 1) beside the Wiki (column 2), and the learner's notes stand in front of it.
+  const harness = await articleRecordingLayoutHarness(true, true)
+  const notes = harness.focusMutableDraft()
+  try {
+    await harness.reader.openRepositoryEvidence(
+      harness.binding,
+      true,
+      undefined,
+      harness.origin,
+    )
+    await harness.controller.settle()
+    await harness.reader.action('focus-app')
+    await harness.reader.action('return-wiki')
+    const parkedGroup = harness.groups.find((group) =>
+      group.tabs.some((tab) => tab.label === APPLICATION_TAB_LABEL),
+    )!
+    parkedGroup.activeTab = notes.tab
+    harness
+      .nativePanels()
+      .find((panel) => panel.kind === 'codebook.scopedBrowser')
+      ?.notifyViewState()
+    await harness.controller.settle()
+
+    // Act
+    await harness.reader.action('focus-app')
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      harness.groups.map((group) => ({
+        column: group.viewColumn,
+        tabs: group.tabs.map((tab) => tab.label),
+      })),
+      [
+        {
+          column: 1,
+          tabs: [
+            'article-source.ts',
+            'mutable-notes.txt',
+            'Captured-source.mts',
+            APPLICATION_TAB_LABEL,
+          ],
+        },
+        { column: 2, tabs: ['codebook · Repository Wiki'] },
+      ],
+    )
+    assert.equal(
+      harness.groups.find((group) => group.viewColumn === 1)?.activeTab?.label,
+      APPLICATION_TAB_LABEL,
+    )
   } finally {
     await harness.close()
   }
