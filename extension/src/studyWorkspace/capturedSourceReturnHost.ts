@@ -26,6 +26,7 @@ export interface CapturedSourceReturnHost {
   readonly message: StudyWorkspace['message']
   readonly ownsCapturedSourceTab: StudyWorkspace['ownsCapturedSourceTab']
   readonly placeOfRememberedGroup: StudyWorkspace['placeOfRememberedGroup']
+  readonly prepareDestinationBesideRetainedApplication: StudyWorkspace['prepareDestinationBesideRetainedApplication']
   presentationConfirmed: StudyWorkspace['presentationConfirmed']
   presentationControlRevision: StudyWorkspace['presentationControlRevision']
   readonly presentationId: StudyWorkspace['presentationId']
@@ -115,6 +116,8 @@ export function createCapturedSourceReturnHost(
       workspace['ownsCapturedSourceTab'](...args),
     placeOfRememberedGroup: (...args) =>
       workspace['placeOfRememberedGroup'](...args),
+    prepareDestinationBesideRetainedApplication: (...args): Promise<void> =>
+      workspace['prepareDestinationBesideRetainedApplication'](...args),
     get presentationConfirmed() {
       return workspace['presentationConfirmed']
     },

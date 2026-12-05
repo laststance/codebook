@@ -49,7 +49,7 @@ export interface ReplayOpeningHost {
   readonly openNodeHistory: StudyWorkspace['openNodeHistory']
   readonly revision: StudyWorkspace['revision']
   readonly dropChoiceRetiredErrors: StudyWorkspace['dropChoiceRetiredErrors']
-  readonly moveSummaryBesideChatOnce: StudyWorkspace['moveSummaryBesideChatOnce']
+  readonly moveSummaryToOwnSideBarEntryOnce: StudyWorkspace['moveSummaryToOwnSideBarEntryOnce']
   heldBackReplay: StudyWorkspace['heldBackReplay']
   readonly isHeldBackSelection: StudyWorkspace['isHeldBackSelection']
   readonly closing: StudyWorkspace['closing']
@@ -122,12 +122,14 @@ export interface ReplayOpeningHost {
   replayViewport: StudyWorkspace['replayViewport']
   replayNeedsReveal: StudyWorkspace['replayNeedsReveal']
   readonly prepareApplicationGroup: StudyWorkspace['prepareApplicationGroup']
+  readonly prepareRecordedSourceDestination: StudyWorkspace['prepareRecordedSourceDestination']
   readonly assertApplicationReveal: StudyWorkspace['assertApplicationReveal']
   readonly service: StudyWorkspace['service']
   playbackPending: StudyWorkspace['playbackPending']
   playbackPresentingReady: StudyWorkspace['playbackPresentingReady']
   readonly renderSelection: StudyWorkspace['renderSelection']
   readonly sourceReady: StudyWorkspace['sourceReady']
+  readonly recordedSourceInputHidden: StudyWorkspace['recordedSourceInputHidden']
   readonly sourceUri: StudyWorkspace['sourceUri']
   replayUninspectedSnapshot: StudyWorkspace['replayUninspectedSnapshot']
   replayApplicationCovered: StudyWorkspace['replayApplicationCovered']
@@ -283,8 +285,8 @@ export function createReplayOpeningHost(
     },
     dropChoiceRetiredErrors: (...args) =>
       workspace['dropChoiceRetiredErrors'](...args),
-    moveSummaryBesideChatOnce: (...args): Promise<void> =>
-      workspace['moveSummaryBesideChatOnce'](...args),
+    moveSummaryToOwnSideBarEntryOnce: (...args): Promise<void> =>
+      workspace['moveSummaryToOwnSideBarEntryOnce'](...args),
     get heldBackReplay() {
       return workspace['heldBackReplay']
     },
@@ -558,6 +560,8 @@ export function createReplayOpeningHost(
     },
     prepareApplicationGroup: (...args) =>
       workspace['prepareApplicationGroup'](...args),
+    prepareRecordedSourceDestination: (...args): Promise<void> =>
+      workspace['prepareRecordedSourceDestination'](...args),
     assertApplicationReveal: (...args): void =>
       workspace['assertApplicationReveal'](...args),
     get service() {
@@ -578,6 +582,8 @@ export function createReplayOpeningHost(
     renderSelection: (...args): Promise<void> =>
       workspace['renderSelection'](...args),
     sourceReady: (...args) => workspace['sourceReady'](...args),
+    recordedSourceInputHidden: (...args) =>
+      workspace['recordedSourceInputHidden'](...args),
     get sourceUri() {
       return workspace['sourceUri']
     },

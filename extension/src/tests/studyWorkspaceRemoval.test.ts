@@ -2820,16 +2820,15 @@ test('the browser-replay refusal of a Node test history offers no Retry storage 
     const refusal = 'Error: Close browser replay before opening a test replay.'
     const refused = structuredClone(harness.reader.inspect().view!)
 
-    // Act: the learner chooses a tab in the pane.
-    harness.receive({
-      type: 'tab',
-      revision: harness.reader.inspect().view!.revision,
-      tab: 'overview',
-    })
-    await waitUntil(
-      () => !harness.reader.inspect().view!.errors.includes(refusal),
-      'the retired refusal',
-      1_000,
+    // Act: the learner chooses a tab in the summary pane; the reader's reply-owing route retires the refusal once it has handled the choice, so the test awaits that handling rather than polling under a fixed budget.
+    await readerSeams(harness).receiveFromPanel(
+      {
+        type: 'tab',
+        revision: harness.reader.inspect().view!.revision,
+        tab: 'overview',
+      },
+      'context',
+      harness.summary,
     )
 
     // Assert: the measured recording layout is confirmed; only the refused Node-history choice needs a notice.

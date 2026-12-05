@@ -23,7 +23,6 @@ import {
   claudeLauncherPath,
   hasClaudeLauncher,
   placeClaudeLauncher,
-  removeClaudeLauncher,
 } from '../claudeMcpLauncher'
 import { CLAUDE_SETUP_CHECK_ENV } from '../constants'
 
@@ -152,9 +151,9 @@ test(
   },
 )
 
-// Value: protects=the window load costing nothing when nothing changed, and an update reaching the entry: each file is written only when its bytes differ, a changed pointer and an edited launcher are put back, and the removal deletes both; fails_when=an unchanged file is rewritten at every window load, a changed pointer stays, or a file survives the removal
+// Value: protects=the window load costing nothing when nothing changed, and an update reaching the entry: each file is written only when its bytes differ, and a changed pointer and an edited launcher are put back; fails_when=an unchanged file is rewritten at every window load, or a changed pointer or an edited launcher stays
 test(
-  'the Claude Code launcher and its pointer are rewritten only when their bytes differ, and removed together',
+  'the Claude Code launcher and its pointer are rewritten only when their bytes differ',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -175,7 +174,6 @@ test(
     await placeClaudeLauncher(paths.storageRoot, '/next/claudeMcpBridge.js')
     const launcherAfterEdit = await readFile(launcherPath, 'utf8')
     const hadLauncher = await hasClaudeLauncher(paths.storageRoot)
-    await removeClaudeLauncher(paths.storageRoot)
     // Assert
     assert.equal(unchanged.ino, firstWrite.ino)
     assert.equal(unchanged.mtimeMs, firstWrite.mtimeMs)
@@ -184,8 +182,6 @@ test(
     assert.equal(pointerAfterUpdate, '{"bridge":"/next/claudeMcpBridge.js"}')
     assert.equal(launcherAfterEdit, launcherText)
     assert.equal(hadLauncher, true)
-    assert.equal(await hasClaudeLauncher(paths.storageRoot), false)
-    await assert.rejects(readFile(pointerPath), { code: 'ENOENT' })
   },
 )
 

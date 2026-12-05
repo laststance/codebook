@@ -2,11 +2,11 @@ import { access, constants as fileModes } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
-  claudeEntryReceiptPath,
   claudeProgramMissingSentence,
   ensureClaudeMcpEntry,
   locateClaudeProgram,
   readReceipt,
+  removeByHandSentence,
   removeClaudeMcpEntry,
   type ClaudeMcpEntryRemoval,
   type ClaudeMcpEntrySpec,
@@ -16,7 +16,6 @@ import {
   claudeMcpFolder,
   hasClaudeLauncher,
   placeClaudeLauncher,
-  removeClaudeLauncher,
 } from './claudeMcpLauncher'
 import { AGENT_STORAGE_DIRECTORY, CLAUDE_MCP_SERVER_NAME } from './constants'
 import {
@@ -43,6 +42,8 @@ export interface ClaudeCodeSetupInput {
   workspaceFolders?: readonly string[]
   /** The home folder; tests pass a temporary one. */
   homeRoot?: string
+  /** The folder where an organization deploys Claude Code's managed files (`managed-mcp.json`, `managed-settings.json`); tests pass a temporary one, so no file of the machine they run on decides. */
+  managedFolder?: string
   /** The operating system; tests pass their own. */
   platform?: NodeJS.Platform
 }
@@ -194,7 +195,13 @@ async function setUpInOrder(
       claudeBridgePath(input.extensionPath),
     )
     if (!program) throw new Error(claudeProgramMissingSentence(spec))
-    await ensureClaudeMcpEntry(program, spec, input.storageRoot, input.homeRoot)
+    await ensureClaudeMcpEntry(
+      program,
+      spec,
+      input.storageRoot,
+      input.homeRoot,
+      input.managedFolder,
+    )
   })
   const declaring = await Promise.all(
     (input.workspaceFolders ?? []).map((folder) =>
@@ -207,18 +214,6 @@ async function setUpInOrder(
       : undefined,
   }
 }
-
-/**
- * Tells whether a file Codebook wrote for Claude Code exists.
- * @param path - The record's path.
- * @returns `true` when the file exists.
- * @example await hasRecord('/storage/claude-mcp/entry.json') // => false
- */
-const hasRecord = (path: string): Promise<boolean> =>
-  access(path).then(
-    () => true,
-    () => false,
-  )
 
 /**
  * Brings an earlier Claude Code setup to this installation after an extension update, with no `claude` command and no Node lookup.
@@ -319,36 +314,30 @@ async function refreshInOrder(
   return hadLauncher || hadSkill ? 'refreshed' : 'none'
 }
 
-/** What **Codebook: Remove Managed Claude Code Setup** did: the state of the entry (`unreachable` when Codebook holds a record of it but found no Claude Code program to remove it with) and of the skill. */
-interface ClaudeCodeRemoval {
-  entry: ClaudeMcpEntryRemoval | 'unreachable'
+/** What **Codebook: Remove Managed Claude Code Setup** did: the state of the entry (`manual-removal-needed` while Codebook's entry still stands: Codebook never removes it itself, and the result then names the file the learner's command must act on) and of the skill. */
+type ClaudeCodeRemoval = ClaudeMcpEntryRemoval & {
   skill: Awaited<ReturnType<typeof removeManagedClaudeSkill>>['status']
 }
 
 /**
- * Removes what Codebook installed for the Claude Code extension: its skill, its MCP entry and its launcher, each only when Codebook's record names it.
- * Called by the removal command after the learner confirmed. The three steps run under one lock across windows. The skill and the entry are independent: both are tried, and a refusal of one is thrown after the other was removed, saying so. The launcher and its pointer go only once the entry is gone; while the entry stays (refused, failed, or no Claude Code program to ask) it may still run them.
+ * Removes what Codebook installed for the Claude Code extension: its skill, and its record of the MCP entry once the entry is gone. Codebook never removes the entry itself and never deletes the launcher.
+ * Called by the removal command after the learner confirmed. The two steps run under one lock across windows. The skill and the entry are independent: both are tried, and a refusal of one is thrown after the other was attempted, saying so. The entry is only read (as data, with no `claude` command and so with no program lookup): while the entry Codebook added stands, it and its record stay and the learner reads the command that removes it ({@link claudeRemovalMessage}); the next removal finds it gone and clears the record. The launcher stays in Codebook's own storage: it starts nothing by itself, and an entry in another configuration, or one an earlier release added, may still point to it; the next setup rewrites it.
  * @param input - See {@link ClaudeCodeSetupInput}.
  * @returns The state of the entry and of the skill after removal.
- * @throws The first refusal (an edited skill, a server Codebook does not own, a failed `claude` command, the busy sentence), after the other piece was attempted.
- * @example await removeClaudeCodeSetup(input) // => { entry: 'removed', skill: 'removed' }
+ * @throws The first refusal (an edited skill, a server Codebook does not own, a file that gives no answer, the busy sentence), after the other piece was attempted.
+ * @example await removeClaudeCodeSetup(input) // => { entry: 'manual-removal-needed', place: { configPath: '/home/me/.claude.json', configFolder: undefined }, skill: 'removed' }
  */
 export function removeClaudeCodeSetup(
   input: ClaudeCodeSetupInput,
 ): Promise<ClaudeCodeRemoval> {
-  return inStepOrder(async () => {
-    // The program lookup can run `claude --version`: it happens before the lock, which no other window should wait on.
-    const program = await locateClaudeProgram(input.claudeExtensionPath)
-    return underSetupLock(input.storageRoot, () =>
-      removeUnderLock(input, program),
-    )
-  })
+  return inStepOrder(() =>
+    underSetupLock(input.storageRoot, () => removeUnderLock(input)),
+  )
 }
 
-/** The body of {@link removeClaudeCodeSetup}, run under the lock; `program` is the answer of {@link locateClaudeProgram}. */
+/** The body of {@link removeClaudeCodeSetup}, run under the lock. */
 async function removeUnderLock(
   input: ClaudeCodeSetupInput,
-  program: string | undefined,
 ): Promise<ClaudeCodeRemoval> {
   let skillFailure: Error | undefined, entryFailure: Error | undefined
   const skill = await removeManagedClaudeSkill(
@@ -361,50 +350,65 @@ async function removeUnderLock(
       return 'not-installed' as const
     },
   )
-  let entry: ClaudeCodeRemoval['entry'] = 'not-installed'
-  if (program)
-    entry = await removeClaudeMcpEntry(
-      program,
-      input.storageRoot,
-      input.homeRoot,
-    ).catch((error: Error) => {
-      entryFailure = error
-      return 'not-installed' as const
-    })
-  // Without a program nothing can be asked of Claude Code: a record of the entry stays and the learner is told.
-  else if (await hasRecord(claudeEntryReceiptPath(input.storageRoot)))
-    entry = 'unreachable'
-  // The entry is known to be gone: nothing runs the launcher any more.
-  if (program && !entryFailure) await removeClaudeLauncher(input.storageRoot)
+  const removal = await removeClaudeMcpEntry(
+    input.storageRoot,
+    input.homeRoot,
+  ).catch((error: Error): ClaudeMcpEntryRemoval => {
+    entryFailure = error
+    return { entry: 'not-installed' }
+  })
   const failure = skillFailure ?? entryFailure
   if (failure) {
-    // The refusal says which other piece did go.
-    const removedPiece =
-      skillFailure && !entryFailure && entry === 'removed'
+    // The refusal says what happened to the other piece.
+    const otherPiece =
+      skillFailure && !entryFailure && removal.entry === 'removed'
         ? ' The MCP server was removed.'
-        : entryFailure && !skillFailure && skill === 'removed'
-          ? ' The skill was removed.'
-          : ''
-    throw new Error(`${failure.message}${removedPiece}`)
+        : skillFailure &&
+            !entryFailure &&
+            removal.entry === 'manual-removal-needed'
+          ? ` ${removeByHandSentence(removal.place)}`
+          : entryFailure && !skillFailure && skill === 'removed'
+            ? ' The skill was removed.'
+            : ''
+    throw new Error(`${failure.message}${otherPiece}`)
   }
-  return { entry, skill }
+  return { ...removal, skill }
+}
+
+/** What the learner reads about the MCP entry when the removal left nothing to take away by hand: the entry is gone and the record was cleared (`removed`), a record of an earlier release was cleared without showing a removal (`record-cleared`: it names no file, so the sentence claims no more than the file in effect holds), the entry Codebook added was edited or replaced and the record was cleared while the learner's server stays (`record-cleared-entry-kept`: nothing was removed), or there was nothing to clear (`not-installed`, no sentence). */
+const SETTLED_ENTRY_SENTENCES: Record<
+  Exclude<ClaudeMcpEntryRemoval['entry'], 'manual-removal-needed'>,
+  string | undefined
+> = {
+  removed:
+    "Codebook's Claude Code MCP server named codebook is gone, so Codebook cleared its record of it. A Claude Code chat that is already open keeps the server until you start a new chat.",
+  'record-cleared':
+    'Codebook cleared its record of a Claude Code MCP server named codebook that an earlier release added: the configuration file Claude Code uses now holds no such server, and the record names no file, so Codebook cannot tell whether that server still stands in another configuration file.',
+  'record-cleared-entry-kept':
+    'Codebook cleared its record of the Claude Code MCP server named codebook that it added: the configuration file Claude Code uses now holds a server of that name that is not the one Codebook added (it was changed or replaced since), so that server is yours, Codebook keeps it, and nothing was removed.',
+  'not-installed': undefined,
 }
 
 /**
- * Words what the learner reads after **Codebook: Remove Managed Claude Code Setup** ended, naming only what was taken away.
+ * Words what the learner reads after **Codebook: Remove Managed Claude Code Setup** ended, naming only what the removal did. Codebook never removes its MCP server, so no sentence says it did: an entry found gone is the learner's removal, and Codebook only cleared its record of it.
  * @param removal - What {@link removeClaudeCodeSetup} did.
- * @returns One sentence: nothing set up, or the pieces removed (skill, MCP server, both), and when the MCP server could not be reached, the command that removes it.
- * @example claudeRemovalMessage({ entry: 'not-installed', skill: 'not-installed' }) // => 'Codebook had set up nothing in the Claude Code extension.'
+ * @returns Nothing set up; or the skill removed, the record of an entry the learner already removed cleared (or the record of an earlier release, with no claim that the entry is gone), or both; and while Codebook's MCP server still stands, the command that removes it, the configuration file that command must edit (with the `CLAUDE_CONFIG_DIR` of Codebook's own reads) and the removal to run again.
+ * @example claudeRemovalMessage({ entry: 'removed', skill: 'not-installed' }) // => "Codebook's Claude Code MCP server named codebook is gone, so Codebook cleared its record of it. A Claude Code chat that is already open keeps the server until you start a new chat."
  */
 export function claudeRemovalMessage(removal: ClaudeCodeRemoval): string {
-  if (removal.entry === 'unreachable')
-    return `Codebook ${removal.skill === 'removed' ? 'removed its skill, but ' : ''}could not find the Claude Code program to remove its MCP server. Remove it yourself with claude mcp remove codebook --scope user.`
-  const removed = [
-    removal.skill === 'removed' ? 'its skill' : undefined,
-    removal.entry === 'removed' ? 'its MCP server' : undefined,
-  ].filter((piece) => piece !== undefined)
-  // Neither piece was removed: say so, so the command never looks like it did nothing silently.
-  if (removed.length === 0)
+  const skillSentence =
+    removal.skill === 'removed'
+      ? 'Codebook removed its skill from the Claude Code extension.'
+      : undefined
+  const entrySentence =
+    removal.entry === 'manual-removal-needed'
+      ? removeByHandSentence(removal.place)
+      : SETTLED_ENTRY_SENTENCES[removal.entry]
+  const sentences = [skillSentence, entrySentence].filter(
+    (sentence) => sentence !== undefined,
+  )
+  // Nothing was done: say so, so the command never looks like it did nothing silently.
+  if (sentences.length === 0)
     return 'Codebook had set up nothing in the Claude Code extension.'
-  return `Codebook removed ${removed.join(' and ')} from the Claude Code extension. A Claude Code chat that is already open keeps the server until you start a new chat.`
+  return sentences.join(' ')
 }

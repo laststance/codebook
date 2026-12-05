@@ -105,11 +105,20 @@ import {
   REFUSAL_REPORT_EFFECTS,
   SHOWN_DOCUMENTS_KEPT,
   REFUSAL_REPORT_GROUP_TABS,
-  SUMMARY_BESIDE_CHAT_MOVE_ARGUMENT,
   SUMMARY_BESIDE_CHAT_MOVED_KEY,
+  SUMMARY_IN_CHAT_OFFER,
+  SUMMARY_KEEP_PLACE_ACTION,
+  SUMMARY_MOVE_REFUSED_NOTICE,
+  SUMMARY_MOVE_UNCONFIRMED_NOTICE,
+  SUMMARY_MOVE_VIEWS_TIMEOUT_MS,
+  SUMMARY_OWN_SIDE_BAR_ENTRY_KEY,
+  SUMMARY_OWN_SIDE_BAR_ENTRY_MOVE_ARGUMENT,
+  SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS,
+  SUMMARY_OWN_TAB_ACTION,
   SUMMARY_PLACEMENT_ANSWERED_KEY,
   SUMMARY_PLACEMENT_CONTEXT_KEY,
   SUMMARY_PLACEMENT_OFFER,
+  type SummaryOwnSideBarEntryStatus,
   UNRETRYABLE_READER_ERROR_KINDS,
   UNSAVED_STUDY_HANDED_OVER_REASON,
   UNSAVED_UNDERSTANDING_WAITS_MESSAGE,
@@ -254,6 +263,7 @@ import {
 import {
   type NodeHistoryOpening,
   recordedFrameLabel,
+  type RecordedSourceReturn,
   type LeftoverTabClose,
   type KeyboardPauseOfRecord,
   type ChatKeyboardReturnCause,
@@ -503,6 +513,35 @@ const SUMMARY_PLACEMENT_OFFER_TEXTS: Record<SummaryPlacementOccasion, string> =
     'summary-shown': SUMMARY_PLACEMENT_OFFER,
     'summary-displaced': SUMMARY_DISPLACED_OFFER,
   }
+/** When {@link StudyWorkspace} tells VS Code's learner about the Learning summary's own secondary side bar tab: a profile the older release moved into the Chat container, or whose summary was shown before the learner's first replay open, is asked, and a profile whose move the editor refused, or whose move gave no answer, is told, in every editor session until it answers, how to place the summary by hand (Cycle 0161, Issue 405, D1). */
+type SummaryOwnTabOccasion =
+  | 'in-chat-container'
+  | 'shown-before-first-open'
+  | 'move-refused'
+  | 'move-unconfirmed'
+/** What each {@link SummaryOwnTabOccasion}'s notification says and the buttons it offers, in the order shown. */
+const SUMMARY_OWN_TAB_NOTICES: Record<
+  SummaryOwnTabOccasion,
+  { text: string; actions: string[] }
+> = {
+  'in-chat-container': {
+    text: SUMMARY_IN_CHAT_OFFER,
+    actions: [SUMMARY_OWN_TAB_ACTION, SUMMARY_KEEP_PLACE_ACTION],
+  },
+  // The same question for a view Codebook saw shown before the learner's first open: it may sit where the learner put it.
+  'shown-before-first-open': {
+    text: SUMMARY_IN_CHAT_OFFER,
+    actions: [SUMMARY_OWN_TAB_ACTION, SUMMARY_KEEP_PLACE_ACTION],
+  },
+  'move-refused': {
+    text: SUMMARY_MOVE_REFUSED_NOTICE,
+    actions: [SUMMARY_PLACEMENT_ACTION],
+  },
+  'move-unconfirmed': {
+    text: SUMMARY_MOVE_UNCONFIRMED_NOTICE,
+    actions: [SUMMARY_PLACEMENT_ACTION],
+  },
+}
 const FIRST_REPLAY_POSITION_WARNING =
   'Wait for the first confirmed replay position before selecting a presentation.'
 const revisionShape = { revision: z.number().int().nonnegative() }
@@ -513,6 +552,9 @@ const NODE_HISTORY_READER_PAGE_SIZE = 20
 type NodeTestHistoryStop = Extract<NodeTestHistoryEntry, { type: 'stop' }>
 /** How {@link StudyWorkspace}'s return to a test replay's committed moment ended: the slot shows that moment again, a newer selection took over, or the slot could not show it (its row says why). */
 type NodeMomentReturn = 'returned' | 'superseded' | 'not-shown'
+
+/** What {@link StudyWorkspace}'s Restore before a Reload or a Focus Application left of a browser replay's Application: the layout was left as it is (the Application stood in front, or no browser replay is shown), the Restore ran and the Application is in front now, or another tab still stands in front of it (the Restore was refused, or the editor kept the tab). */
+type CoveredApplicationRestore = 'left-as-is' | 'uncovered' | 'still-covered'
 
 /** Where a file a paused-file watch left behind the Application pane stands in its skip ({@link StudyWorkspace}'s `refreshLeftBehindFiles`): `until-hidden` while the pane has not yet been seen in front of it, `until-front` while it stays behind the pane. */
 type LeftBehindFileState = 'until-hidden' | 'until-front'
@@ -1146,9 +1188,14 @@ export class StudyWorkspace {
   private summaryFocusRelease?: ReturnType<typeof setTimeout>
   // Set while Show Variables runs its commands: Run and Debug takes the focus on purpose then, also where its view hides the summary.
   private isShowingNativeVariables = false
-  /** The Move View offers {@link offerSummaryPlacement} made in this editor session; each occasion is offered at most once per session. */
-  private readonly summaryPlacementOffersMade =
-    new Set<SummaryPlacementOccasion>()
+  /** The Move View offers {@link offerSummaryPlacement} and the own tab notices {@link tellSummaryOwnTab} made in this editor session; each occasion is made at most once per session. */
+  private readonly summaryPlacementOffersMade = new Set<
+    SummaryPlacementOccasion | SummaryOwnTabOccasion
+  >()
+  /** Whether this editor session began the Learning summary's move into its own tab ({@link moveSummaryToOwnSideBarEntry}): the `pending` status it wrote is then its own move still running, not an earlier session's move that never answered. It is false again once that move is taken back ({@link takeBackPendingSummaryMove}) or gave no answer in time ({@link tellSummaryMoveUnconfirmed}), so a `pending` status found then is the unanswered kind. */
+  private hasStartedSummaryMove = false
+  /** Whether the editor showed the Learning summary view in the window of this session's move that opens when it begins to store `pending` and closes when it issues the move command ({@link moveSummaryToOwnSideBarEntry}); `undefined` outside that window. {@link noteSummaryShown} sets it, and {@link takeBackPendingSummaryMove} keeps such a show as `shown` instead of forgetting it, so the learner's next first open asks instead of moving (Issue 405, O9). A show after the command was issued is never kept here: that move is past its take-back. */
+  private summaryShownBeforeMoveCommand: boolean | undefined
   private liveEntryRunId?: string
   /**
    * The tab outside the text editors and the Study panes that had the keyboard when the editor last showed one (Cursor's Agent chat as a tab of another editor part), kept by {@link sampleKeyboardOutsideEditors} for {@link returnsKeyboardToChatAtPause}: `giveBack` is what {@link retainForeignTabFocus} answered then, and `leftAtMs` the moment a text editor or a Study pane became active afterwards. `pause` is set from a stack frame of the editor's debugger until the next frame or the end of the pause ({@link judgeKeyboardAtPauseBegin}, {@link judgeKeyboardAtPauseEnd}): `openedByDebugger` names the document the debugger had opened with the keyboard when the frame was reported, `undefined` when no text editor was active then, and `state` says whether the reader's one return of that pause is still owed (`'unsettled'`), running (`'settling'`, {@link owedPauseOf}) or done (`'settled'`). The whole record is `undefined` while a text editor or a Study pane is known to have the keyboard, which is also what a side-view chat reads as.
@@ -1451,8 +1498,26 @@ export class StudyWorkspace {
     })
   }
 
-  /** Set from the start of a recording load until its first ready position, which retires a replay control's reported failure. */
-  private replayLoadAwaitingReady = false
+  /**
+   * The controller's control revision at the start of the recording load that has not reached its first ready position, from the load's start until that position, which retires a replay control's reported failure; `undefined` while no load awaits one.
+   * It binds the load to the controller request it serves: only that request may place the recorded source for the learner's own load ({@link learnerLoadPlacesRecordedSource}). A failed load keeps it, but no request after the failure has the same revision (a seek, a newer open, a pause and a hide take another one), so the failure and a cancellation end the learner's permission without a flag of their own.
+   */
+  private replayLoadRevision?: number
+
+  /**
+   * Whether a recording load awaits its first ready position; {@link ReplayOpening.loadPlayback} sets it through the host when a load starts, and the playback controller's `changed` callback clears it at that position.
+   * Setting it binds the load to the controller's current request ({@link replayLoadRevision}).
+   */
+  private get replayLoadAwaitingReady(): boolean {
+    return this.replayLoadRevision !== undefined
+  }
+
+  private set replayLoadAwaitingReady(awaiting: boolean) {
+    this.replayLoadRevision = awaiting
+      ? (this.playback?.state().revision ?? 0)
+      : undefined
+  }
+
   /** The ledger write {@link saveShownRecordingSelection} started for the recording shown last; the playback controller's position save waits for it, so an unbounded {@link PlaybackController.settle} (tests, {@link PlaybackController.dispose}) ends after it, and {@link openLearningReplay} awaits it after its bounded one. It never rejects. */
   private shownRecordingSelectionSaved: Promise<void> = Promise.resolve()
   /** The playback presentation revision of the read that {@link open}'s reveal restarted, for {@link loadPlayback}: that read leaves the arrangement to the entry. */
@@ -2993,6 +3058,27 @@ export class StudyWorkspace {
     return tab?.input instanceof vscode.TabInputText
       ? tab.input.uri.toString()
       : undefined
+  }
+
+  /**
+   * Says whether the editor's late report of a text tab still describes what its group shows; asked by the guard of {@link retainPresentationPlacement} before it takes the active text editor's change to the tab the tab model already named in front as no change of the learner's.
+   * The report is late, and so is stale once the learner selects another tab of that group before it arrives: the report then names a tab no longer in front.
+   * @param front - The document and column of the text tab in front when the guard noted that the editor reported no text editor for it.
+   * @returns `true` when the active text editor sits in that column and the group there still shows a text tab of that document in front; `false` otherwise, as after the learner's selection of another tab of the group.
+   * @example this.isFrontTextTabReportedInColumn({ uri: 'file:///repo/package.json', column: 1 }) // => false after the learner selected notes.md in column 1
+   */
+  private isFrontTextTabReportedInColumn(front: {
+    uri: string
+    column: vscode.ViewColumn
+  }): boolean {
+    // The group is looked up by its column: the editor may have replaced its object since the guard noted it.
+    const group = vscode.window.tabGroups.all.find(
+      (candidate) => candidate.viewColumn === front.column,
+    )
+    return (
+      vscode.window.activeTextEditor?.viewColumn === front.column &&
+      this.textTabUri(group?.activeTab) === front.uri
+    )
   }
 
   /**
@@ -4628,6 +4714,13 @@ export class StudyWorkspace {
         ? undefined
         : vscode.window.activeTextEditor?.document.uri.toString()
     const source = focusedSource()
+    // The text tab the tab model already names in front of the active group while the editor still reports no text editor for it, or the one of a tab that closed: VS Code 1.149.0 reports it some milliseconds after a close put it in front, also after the close answered (Cycle 0161 take `fresh-recording-open`). That report only catches up with the state seen here.
+    const frontTextUri = this.textTabUri(focusedTab),
+      unreportedFront =
+        frontTextUri !== undefined &&
+        vscode.window.activeTextEditor?.document.uri.toString() !== frontTextUri
+          ? { uri: frontTextUri, column: nativeGroup.viewColumn }
+          : undefined
     let appActive = appActivity(),
       contextActive = contextActivity()
     // What the panes report once the editor told them of the own pane whose group's change was taken for no change; none was yet.
@@ -4644,6 +4737,9 @@ export class StudyWorkspace {
     // The cold app may clear its covered text receipt after registration, while the same native Wiki survives this passive read.
     const isSameSource = (): boolean =>
       source === focusedSource() ||
+      (unreportedFront !== undefined &&
+        focusedSource() === unreportedFront.uri &&
+        this.isFrontTextTabReportedInColumn(unreportedFront)) ||
       (coveredBackgroundSource &&
         registeringApp === this.app &&
         focusedSource() === undefined)
@@ -5813,6 +5909,7 @@ export class StudyWorkspace {
 
   /**
    * Measures the main editor for a cold Wiki and splits it into the Wiki's two columns where it has fewer; the body of {@link arrangeRepositoryLayout}'s cold path, inside its layout queue.
+   * `vscode.setEditorLayout` acts on the active part (VS Code 1.149.0 `EditorParts.applyLayout`), so a keyboard the measurement borrowed from a text editor of VS Code's floating window stays in the main editor's first group while the split runs, and goes back to that editor afterwards, also when the split is refused (Cycle 0161 P7).
    * @param signal - Cancellation of the Wiki entry.
    * @param focus - The reader's focus receipts, for the citation a measurement may acquire.
    * @param assertColdCurrent - The queue's check together with the reader's current focus receipt.
@@ -5833,11 +5930,43 @@ export class StudyWorkspace {
       assertColdCurrent,
       focus?.acquireSourceFocus,
       beforeScopeFocus,
+      true,
     )
-    grid.assertUnchanged()
-    retainFocusAfterMeasurement()
-    assertColdCurrent()
-    if (grid.groups.length >= REPOSITORY_MIN_EDITOR_GROUP_COUNT) return
+    let mainGroupCount = grid.groups.length
+    try {
+      grid.assertUnchanged()
+      retainFocusAfterMeasurement()
+      assertColdCurrent()
+      if (mainGroupCount < REPOSITORY_MIN_EDITOR_GROUP_COUNT)
+        await this.reserveRepositoryColumns(grid, assertColdCurrent, () => {
+          mainGroupCount = REPOSITORY_MIN_EDITOR_GROUP_COUNT
+        })
+    } catch (error) {
+      // A refusal gives the kept keyboard back too, unless the entry went stale or the learner moved, which the queue's check names; the refusal itself is what the learner is told.
+      await Promise.resolve()
+        .then(() => {
+          assertColdCurrent()
+          return grid.returnKeyboardBeyondMain(mainGroupCount)
+        })
+        .catch(() => undefined)
+      throw error
+    }
+    await grid.returnKeyboardBeyondMain(mainGroupCount)
+  }
+
+  /**
+   * Splits the main editor into the Wiki's columns by one layout command and checks that the editor took it as given and left every other part as it was; the layout step of {@link arrangeColdRepositoryGrid}.
+   * @param grid - The main editor as {@link readMainEditorGrid} measured it.
+   * @param assertColdCurrent - The queue's check together with the reader's current focus receipt.
+   * @param noteLayoutApplied - Called once the editor answered the layout command, so a refusal after it gives the keyboard back with the main editor's new count of columns.
+   * @throws When the grid changed, or the editor could not reserve the Wiki's columns.
+   * @example await this.reserveRepositoryColumns(grid, assertColdCurrent, () => {})
+   */
+  private async reserveRepositoryColumns(
+    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    assertColdCurrent: () => void,
+    noteLayoutApplied: () => void,
+  ): Promise<void> {
     const layout = {
       orientation: HORIZONTAL_EDITOR_ORIENTATION,
       groups: Array.from({ length: REPOSITORY_MIN_EDITOR_GROUP_COUNT }, () => ({
@@ -5846,6 +5975,7 @@ export class StudyWorkspace {
     }
     grid.assertUnchanged()
     await this.executeEditorCommand('vscode.setEditorLayout', layout)
+    noteLayoutApplied()
     assertColdCurrent()
     grid.assertFocused()
     const actual = await this.executeEditorCommand<unknown>(
@@ -6437,9 +6567,7 @@ export class StudyWorkspace {
                 }
               : borrowedFromForeignTab && selectionOwnsForeignReturn,
           forAgent,
-          // The Live entry of an agent's run places the stop files' destination as the run's lease does, so the debugger's shows of a run without a lease open beside the view (Cycle 0134 N2).
-          // A Live Return (origin presentation) keeps its own handoff and the command order its tests pin.
-          forAgent && this.liveComposition && origin === 'study',
+          this.entryPlacesSourceDestination(forAgent, origin),
         )
       else createsApp = await this.createEntryApplication(signal, firstOpen)
       if (createsApp) unarrangedApp = this.app
@@ -6578,8 +6706,15 @@ export class StudyWorkspace {
           sourcePlacement?.sourceTargetColumn !== undefined,
         signal,
         sourcePlacement
-          ? { kind: 'reentry', receipt: sourcePlacement }
+          ? {
+              kind: 'reentry',
+              receipt: sourcePlacement,
+              // The receipt names the column of a source that is shown; the Wiki's and an agent's entry never place a tab the learner closed (Cycle 0161 review).
+              keepsClosedSourceClosed: origin === 'repository' || forAgent,
+            }
           : undefined,
+        // A learner's own entry places the recorded source again when its tab is gone, so the render does not refuse the entry as a background move (Cycle 0161 R11, decision O4).
+        this.replayOpening.sourceReturnOfEntry(origin, forAgent),
       )
       // Study embeds outline and moment controls; keep the learner's side and bottom panels as arranged.
       this.assertLifetime(lifetime)
@@ -6665,10 +6800,15 @@ export class StudyWorkspace {
       // Article Return retains the viewport but clears its frame; explicit reentry must present that committed moment again.
       if (
         this.recordingActive &&
-        (firstOpen || !this.replayViewport || this.playback?.state().cleared)
+        (firstOpen ||
+          !this.replayViewport ||
+          this.playback?.state().cleared ||
+          // Only the source tab was closed: nothing was cleared, yet the learner's entry shows the moment again with its source.
+          this.replayOpening.sourceReturnOfEntry(origin, forAgent) !==
+            undefined)
       ) {
         const pendingBefore = this.playback?.state().presentationRevision
-        this.playback?.reveal()
+        this.replayOpening.revealPlaybackForEntry(origin, forAgent)
         const pending = this.playback?.state().presentationRevision
         // The reveal of a recording that was never read to its end reads it again; this entry arranges that recording's panes, so the read does not open the reader a second time.
         if (pending !== pendingBefore) this.recordingRevealedByEntry = pending
@@ -6760,6 +6900,7 @@ export class StudyWorkspace {
           origin !== 'repository' && (firstOpen || compositionChanged),
           preserveRecordingKeyboard || forAgent,
           forAgent,
+          this.isLearnersOwnReplayEntry(origin, forAgent),
         )
       }
       if (request === this.readerOpenNumber)
@@ -6838,6 +6979,26 @@ export class StudyWorkspace {
       signal?.throwIfAborted()
     }
     return waited
+  }
+
+  /**
+   * Says whether the Application preparation of {@link open} makes the group for its source the main editor's last active group ({@link prepareStopFileDestination}), so a source shown while Cursor's Agent chat holds the keyboard does not land in front of the new Application.
+   *
+   * Asked by {@link open} for every entry that prepares an Application group: the learner's Open Study Workspace and replay entries, and an agent's Live entry of a run.
+   * @param forAgent - Whether an agent asked for the entry.
+   * @param origin - The entry's origin, as {@link open} takes it.
+   * @returns
+   * - `true` for the Live entry of an agent's run, which places the stop files' destination as the run's lease does, so the debugger's shows of a run without a lease open beside the view (Cycle 0134 N2); a Live Return (origin `presentation`) keeps its own handoff and the command order its tests pin
+   * - `true` for the learner's own entry of a recording's replay that has no Application yet, as after View: Close All Editor Groups: the recorded source's show would open in the new Application's group, which is the main editor's last active one, and cover the pane (Cycle 0161 N3, as {@link ReplayOpening.ensureReplayViewport} does for the viewport it allocates)
+   * - `false` otherwise: for a kept Application, and for an agent's replay entry, whose keyboard handoff and command order its tests pin
+   * @example this.entryPlacesSourceDestination(false, 'study') // => true in the replay entry of a closed Application
+   */
+  private entryPlacesSourceDestination(
+    forAgent: boolean,
+    origin: 'study' | 'repository' | 'presentation',
+  ): boolean {
+    if (forAgent && this.liveComposition && origin === 'study') return true
+    return !forAgent && this.summaryComposition && this.app === undefined
   }
 
   /**
@@ -7289,6 +7450,13 @@ export class StudyWorkspace {
       return
     }
     if (action === 'reload-recording') {
+      // A recording whose Application stands behind another tab is loaded into a layout that would cover it again, so the Restore the status line names comes first.
+      // A Restore that was refused leaves the tab in front of the Application: the load would end behind it or idle, so the refusal stays shown as the layout line and the learner's next press loads.
+      if (
+        (await this.restoreLayoutOfCoveredApplication(fromPane)) ===
+        'still-covered'
+      )
+        return
       await this.reloadShownRecording()
       return
     }
@@ -7302,7 +7470,7 @@ export class StudyWorkspace {
       if (this.testReplayHoldsComposition()) await this.focusNodeSourceSlot()
       else await this.renderSelection(false)
     }
-    if (action === 'focus-app') await this.focusApplication()
+    if (action === 'focus-app') await this.focusApplication(fromPane)
     if (action === 'focus-context') {
       if (this.summaryComposition) await this.showLearningSummary()
       // A Study composition without its pane (closed, or lost to an earlier Live composition) gets it back (F208).
@@ -7333,34 +7501,7 @@ export class StudyWorkspace {
         this.isShowingNativeVariables = false
       }
     }
-    if (action === 'arrange') {
-      try {
-        // A Study click can precede Cursor's native focus notification after unmaximizing Application.
-        if (this.contextPanel)
-          await this.focusPaneForGridCommand(this.contextPanel)
-        const state = this.presentationState()
-        // A command's Restore was pressed in no pane: beside Cursor's chat part the named pane's tab is the chat's place (row 638).
-        await this.changePresentation(
-          {
-            presentationId: state.presentationId,
-            expectedRevision: state.presentationControlRevision,
-            mode: state.mode,
-            action: 'restore',
-          },
-          'learner',
-          fromPane,
-        )
-      } catch (error) {
-        if (this.closing || this.disposed) throw error
-        // The line begins with one error name, which the report adds: the cause's own is taken off.
-        const cause = withoutErrorName(
-          error instanceof StudyError ? error.causeDetail : String(error),
-        )
-        // A refusal the presentation reason already shows (the status line outside the controls) is not told a second time as an error row; both are retired together by {@link retireRefusalLines} (F400).
-        if (isShownRefusal(this.presentationReason, cause)) this.publish()
-        else this.report('layout', new Error(cause))
-      }
-    }
+    if (action === 'arrange') await this.restoreLayoutOfControl(fromPane)
     if (action === 'current-file') {
       const study = this.selectedStudy()
       const path =
@@ -7526,6 +7667,120 @@ export class StudyWorkspace {
   /** Forwards to {@link ReplayOpening.reloadShownRecording}, where this member's body moved (Cycle 0094 task 13). */
   private reloadShownRecording(): Promise<void> {
     return this.replayOpening.reloadShownRecording()
+  }
+
+  /**
+   * Applies the Study's Restore layout as the learner's own control, and tells a refusal as the layout line instead of failing the control.
+   *
+   * The Study pane's Restore layout and Codebook: Restore Layout call it through {@link action}'s `arrange`, and {@link restoreLayoutOfCoveredApplication} calls it before a Reload.
+   *
+   * @param fromPane - `true` for a control the learner pressed in a Study pane, whose focus rule the arrangement follows; `false` for a command, which was pressed in no pane (beside Cursor's chat part the named pane's tab is the chat's place, row 638).
+   * @throws The error of a closing or disposed reader; every other refusal is shown as the layout line.
+   * @example await this.restoreLayoutForLearner(true)
+   */
+  private async restoreLayoutForLearner(fromPane: boolean): Promise<void> {
+    try {
+      // A Study click can precede Cursor's native focus notification after unmaximizing Application.
+      if (this.contextPanel)
+        await this.focusPaneForGridCommand(this.contextPanel)
+      const state = this.presentationState()
+      await this.changePresentation(
+        {
+          presentationId: state.presentationId,
+          expectedRevision: state.presentationControlRevision,
+          mode: state.mode,
+          action: 'restore',
+        },
+        'learner',
+        fromPane,
+      )
+    } catch (error) {
+      if (this.closing || this.disposed) throw error
+      // The line begins with one error name, which the report adds: the cause's own is taken off.
+      const cause = withoutErrorName(
+        error instanceof StudyError ? error.causeDetail : String(error),
+      )
+      // A refusal the presentation reason already shows (the status line outside the controls) is not told a second time as an error row; both are retired together by {@link retireRefusalLines} (F400).
+      if (isShownRefusal(this.presentationReason, cause)) this.publish()
+      else this.report('layout', new Error(cause))
+    }
+  }
+
+  /**
+   * Restores the Study layout before a Reload loads a recording whose Application stands behind another tab, so the Reload ends with the Application in front and not behind the source it shows (Cycle 0161 native check, Cursor 3.33.23: the covered Application's Reload stayed on "Loading the selected observation…").
+   *
+   * A Reload loads the recording into the pane and then shows the recorded source in its group. When the source's tab stands in the Application's group, as after the learner dragged it there, that show covers the pane again and the editor's report of the cover cancels the load, which nothing restarts while the pane stays covered. {@link action}'s `reload-recording` calls this first; a recording that is not covered keeps the learner's layout as it is.
+   *
+   * @param fromPane - Whether a control of a Study pane asked for the Reload ({@link restoreLayoutForLearner}).
+   * @returns
+   * - `'left-as-is'` when the Application did not stand behind another tab and the layout was left as it is.
+   * - `'uncovered'` when the Restore ran and no tab stands in front of the Application any more.
+   * - `'still-covered'` when another tab still stands in front of the Application after the Restore, as after a refused Restore ({@link restoreLayoutForLearner} shows the refusal and returns normally): the Reload does not start, and {@link focusApplication} presents no moment and reveals no pane.
+   * @example await this.restoreLayoutOfCoveredApplication(true) // 'uncovered': the source tab left the Application's group, so the Reload loads
+   */
+  private async restoreLayoutOfCoveredApplication(
+    fromPane: boolean,
+  ): Promise<CoveredApplicationRestore> {
+    if (!this.isReplayApplicationBehindTab()) return 'left-as-is'
+    await this.restoreLayoutForLearner(fromPane)
+    // The tabs tell the result, not the attempt: a refused Restore returns normally.
+    const app = this.app
+    return app && this.isApplicationCoveredByTab(app)
+      ? 'still-covered'
+      : 'uncovered'
+  }
+
+  /**
+   * Says whether a browser replay's Application pane stands behind another tab of its group, as after the learner dragged the recorded source's tab there; asked by {@link restoreLayoutOfCoveredApplication} and {@link restoreLayoutOfControl} before the layout is touched.
+   * An Application that stands parked in the learner's own group after an article Return belongs to no Study layout: a Restore there would put the recorded source in front of the Wiki, so it is never taken as covered here.
+   * @returns `true` while the replay is shown and the editor reported its pane covered, or the pane's group shows another tab in front of it; `false` for a live run, a test replay, a parked Application and a replay whose Application is in front.
+   * @example this.isReplayApplicationBehindTab() // => true right after the source's tab was dragged into the Application's group
+   */
+  private isReplayApplicationBehindTab(): boolean {
+    const app = this.app
+    return Boolean(
+      app &&
+      this.browserReplayShown() &&
+      !this.applicationGroup?.parked &&
+      (this.replayApplicationCovered || this.isApplicationCoveredByTab(app)),
+    )
+  }
+
+  /**
+   * Applies the Study's Restore layout for the learner's control or command, and shows the committed moment again when the Restore took a covering tab off the replay's Application (Cycle 0161 native check, defect 2: Restore layout repaired the layout but the replay stayed failed with its line "The recording is not shown").
+   *
+   * {@link action}'s `arrange` (the Study pane's Restore layout and Codebook: Restore Layout) calls it. An Application that stood in front already keeps the plain Restore of {@link restoreLayoutForLearner}.
+   *
+   * @param fromPane - `true` for a control the learner pressed in a Study pane; `false` for a command ({@link restoreLayoutForLearner}).
+   * @example await this.restoreLayoutOfControl(true) // the source tab leaves the Application's group and the replay reads ready at the moment being read
+   */
+  private async restoreLayoutOfControl(fromPane: boolean): Promise<void> {
+    const wasCovered = this.isReplayApplicationBehindTab()
+    await this.restoreLayoutForLearner(fromPane)
+    if (wasCovered) await this.presentCommittedMomentAfterUncover()
+  }
+
+  /**
+   * Presents the recording's committed moment again once the learner's Restore layout or Focus Application took the covering tab off its Application, so the replay does not stay failed with the refusal the cover caused (Cycle 0161 native check: "Application ownership changed" ended a seek, and neither named action brought the replay back).
+   *
+   * A refused move leaves the replay failed; the learner's own control is an explicit replay control, so it presents the committed moment as a learner's Open replay does ({@link PlaybackController.reveal} with `retriesFailure`), and a recording with no committed moment loads again. When the layout is confirmed with that moment shown, the layout and presentation lines the covered state left are retired ({@link retireRefusalLines}). Nothing is presented while the Application still stands behind a tab, as after a Restore the editor refused.
+   *
+   * @throws A `PRESENTATION_UNAVAILABLE` {@link StudyError} when the frame does not finish presenting ({@link settleOwnedPlayback}).
+   * @example await this.presentCommittedMomentAfterUncover() // the replay reads ready at 100 ms again and the Study pane shows no layout failure line
+   */
+  private async presentCommittedMomentAfterUncover(): Promise<void> {
+    const playback = this.playback,
+      app = this.app
+    if (!playback || !app || !this.recordingActive) return
+    if (this.isApplicationCoveredByTab(app)) return
+    if (playback.state().readiness === 'failed')
+      this.replayOpening.sendForLearner(() => playback.reveal(true))
+    await this.settleOwnedPlayback()
+    // The moment that shows now answers the layout line the failed replay left behind.
+    if (this.presentationState().layoutConfirmed) {
+      this.retireRefusalLines()
+      this.publish()
+    }
   }
 
   /**
@@ -7723,7 +7978,14 @@ export class StudyWorkspace {
     )
   }
 
-  /** Selects a learner-owned item while turning off automatic following of later pauses. @example await workspace.select('repository/interface/theme') */
+  /**
+   * Selects a learner-owned item while turning off automatic following of later pauses.
+   * The Learning Outline's click (`codebook.selectLearningItem`) and the Study pane's item list call it. During a recording it seeks to the item's recorded moment as a learner's own reader open ({@link ReplayOpening.sendForLearner}): the replay places the recorded source again when the learner closed it.
+   * @param itemId - The learning item the learner chose.
+   * @returns Once the render of the selection is saved; during a recording, once the seek is accepted, the controller presenting it afterwards.
+   * @throws When the item is not in the selected study, a recording has no observation of the item, or a load or presentation change is pending.
+   * @example await workspace.select('repository/interface/theme')
+   */
   async select(itemId: RetainedStudySelection['itemId']): Promise<void> {
     this.assertPresentationIdle()
     const lifetime = this.lifetime
@@ -7753,12 +8015,15 @@ export class StudyWorkspace {
         ?.context?.study.observations.find((value) => value.itemId === selected)
       if (!observed)
         throw new Error('This item has no recorded observation to seek to.')
-      this.playback!.command({
-        studyId: this.selection.studyId!,
-        action: 'seek',
-        expectedRevision: this.playback!.state().revision,
-        positionMs: observed.elapsedMs,
-      })
+      // The learner's own click is a reader open: it places the recorded source again when the learner closed it.
+      this.replayOpening.sendForLearner(() =>
+        this.playback!.command({
+          studyId: this.selection.studyId!,
+          action: 'seek',
+          expectedRevision: this.playback!.state().revision,
+          positionMs: observed.elapsedMs,
+        }),
+      )
       return
     }
     this.selection = retainedStudySelectionSchema.parse({
@@ -9872,7 +10137,8 @@ export class StudyWorkspace {
       // An unreadable Node history store stays visible without blocking browser studies, progress or playback.
       await this.listNodeHistoryCatalog(this.nodeHistoryRepository)
       this.playback = new PlaybackController({
-        load: (studyId, signal) => this.loadPlayback(studyId, signal),
+        load: (studyId, signal, restartsHiddenLoad) =>
+          this.loadPlayback(studyId, signal, restartsHiddenLoad),
         frame: async (studyId, hash, signal) => {
           signal.throwIfAborted()
           const bytes = await this.recordings!.readFrame(studyId, hash)
@@ -9882,6 +10148,8 @@ export class StudyWorkspace {
         present: (bundle, signal) => this.presentPlayback(bundle, signal),
         presented: (timing) => this.journalPresentation(timing),
         readerOpen: () => this.replayReaderOpen,
+        // A Play tick over a source the learner closed is presented, so the source's refusal reaches the replay (Cycle 0161 review).
+        sourceShown: () => !this.recordedSourceInputHidden(),
         // A debugger that was never created is started by the next presentation; only one that ended needs the reload.
         presentable: () =>
           this.replayReaderOpen &&
@@ -9947,6 +10215,8 @@ export class StudyWorkspace {
           }
           this.flushDeferredOpenReplies()
           this.publish()
+          // A learner's Open replay that waited behind a move that failed presents the committed moment again, queued while the controller still serves requests.
+          this.replayOpening.retryLearnerOpenAfterFailure()
         },
         save: async (bundle) => {
           // The first position save of a shown recording also carries the selection write that showing it started, so a settled playback has both on disk.
@@ -10867,8 +11137,14 @@ export class StudyWorkspace {
     studyId: string,
     signal?: AbortSignal,
     origin?: 'study' | 'repository',
+    resultWaitEndsAtMs?: number,
   ): Promise<void> {
-    return this.replayOpening.openRecording(studyId, signal, origin)
+    return this.replayOpening.openRecording(
+      studyId,
+      signal,
+      origin,
+      resultWaitEndsAtMs,
+    )
   }
 
   /** Forwards to {@link ReplayOpening.openLearningReplay}, where this member's body moved (Cycle 0094 task 13). */
@@ -11062,8 +11338,9 @@ export class StudyWorkspace {
   private loadPlayback(
     studyId: string,
     signal: AbortSignal,
+    restartsHiddenLoad?: boolean,
   ): Promise<PlaybackData> {
-    return this.replayOpening.loadPlayback(studyId, signal)
+    return this.replayOpening.loadPlayback(studyId, signal, restartsHiddenLoad)
   }
 
   /** Whether the replay reader's panes exist, for {@link PlaybackController}'s reload and control guards and for {@link showSavedStudy} before it asks whether the editor area is hidden: open and not closing. @example this.replayReaderOpen */
@@ -12739,8 +13016,8 @@ export class StudyWorkspace {
    * @param preserveFocus - Whether the keyboard focus stays where it is; `false` moves it into the source.
    * @param forceSource - Renders also when the selection did not change.
    * @param signal - The caller's cancellation; an aborted render ends its loading state without an error line.
-   * @param placement - The layout receipt an explicit reentry may restore the source into ({@link open}); without it the source stays in the group that shows it. No arrangement passes a column of its own (row 630): the Arrange control is a Restore, which shows no source.
-   * @param restoreRecordedSource - The controller is re-presenting its committed moment after a recorded-surface return; permits source visibility recovery, never a new seek over a learner-hidden input.
+   * @param placement - The layout receipt an explicit reentry may restore the source into ({@link open}); without it the source stays in the group that shows it. No arrangement passes a column of its own (row 630): the Arrange control is a Restore, which shows no source. `keepsClosedSourceClosed` is set for the Wiki's evidence open and an agent's entry: the receipt then only names the destination column, and the render still refuses to place a source whose tab the learner closed ({@link historicalInputGuard}).
+   * @param recordedSourceReturn - `committed` when the controller is re-presenting its committed moment after a recorded-surface return: it permits source visibility recovery, never a new seek over a learner-hidden input. `learner` when a learner's own reader open asks for the moment ({@link RecordedSourceReturn}): it places the source again also when the learner closed only its tab or every tab. Omitted for a background move, which refuses to recreate a source the learner hid.
    * @returns Once the source is shown, the render was superseded, or its failure was reported as the reader's `reader` line with the loading state ended.
    * @throws The signal's reason when it aborted before the render was queued, or the lifetime error when the reader closed meanwhile.
    * @example await this.renderSelection(true, !this.sourceReady(), signal)
@@ -12752,8 +13029,9 @@ export class StudyWorkspace {
     placement?: {
       kind: 'reentry'
       receipt: NonNullable<StudyWorkspace['layoutReceipt']>
+      keepsClosedSourceClosed?: boolean
     },
-    restoreRecordedSource = false,
+    recordedSourceReturn?: RecordedSourceReturn,
   ): Promise<void> {
     signal?.throwIfAborted()
     if (
@@ -12867,20 +13145,20 @@ export class StudyWorkspace {
           (this.liveComposition && message.model.selection.follow)
         const currentView = this.sourceView
         // Historical background updates protect the current native input before provider bytes can change.
-        const protectsHistoricalInput = Boolean(
-          this.recordingActive &&
-          preserveFocus &&
-          !placement &&
-          !this.replayLoadAwaitingReady &&
-          currentView &&
-          currentView.studyId === study?.id &&
-          this.sourceUri?.toString() === currentView.uri.toString(),
+        const inputGuard = this.historicalInputGuard(
+          preserveFocus,
+          placement,
+          currentView,
+          study?.id,
         )
-        if (protectsHistoricalInput && currentView)
+        if (inputGuard !== 'off' && currentView)
           this.assertRecordedSourceInput(
             currentView.uri,
-            restoreRecordedSource &&
-              this.recordedSourceCanReturn(currentView.uri),
+            this.admitsRecordedSourceReturn(
+              currentView.uri,
+              recordedSourceReturn,
+            ),
+            inputGuard,
           )
         const uri =
           followsSourceView && study
@@ -12892,11 +13170,18 @@ export class StudyWorkspace {
           isLiveSourceViewUri(uri) && previousViewText !== undefined
         if (!updatesExistingView)
           this.documents.set(uri.toString(), source.text)
-        /** Rechecks the native historical input before this render's effects, restoring its cached capture on refusal. @param canRestore - Current native tabs admit the controller's committed-moment return. @example recheckHistoricalInput(false) */
-        const recheckHistoricalInput = (canRestore: boolean): void => {
-          if (!protectsHistoricalInput) return
+        /** Rechecks the native historical input that the guard protects before this render's effects, restoring its cached capture on refusal. The input is the view the render began with, also when a pinned copy makes the render show a new display ({@link sourceViewUri}): that display has no tab before it is shown, so only the original's tab tells whether the learner closed it. @example recheckHistoricalInput() */
+        const recheckHistoricalInput = (): void => {
+          if (inputGuard === 'off' || !currentView) return
           try {
-            this.assertRecordedSourceInput(uri, canRestore)
+            this.assertRecordedSourceInput(
+              currentView.uri,
+              this.admitsRecordedSourceReturn(
+                currentView.uri,
+                recordedSourceReturn,
+              ),
+              inputGuard,
+            )
           } catch (error) {
             // A rejected late update retains the provider bytes of the protected prior capture too.
             if (previousViewText !== undefined)
@@ -12936,9 +13221,7 @@ export class StudyWorkspace {
         )
           return
         // Native I/O can outlive a learner's replacement or pin; recheck before any reveal or content event.
-        recheckHistoricalInput(
-          restoreRecordedSource && this.recordedSourceCanReturn(uri),
-        )
+        recheckHistoricalInput()
         let sourceColumn: vscode.ViewColumn | undefined
         // Reentry cannot overwrite a learner move during source I/O: it shows the source at the receipt's column only while the receipt still holds.
         if (placement?.kind === 'reentry') {
@@ -13006,9 +13289,7 @@ export class StudyWorkspace {
         const confirmedLayout = await this.confirmedLayoutBehindHiddenArea(
           Boolean(placement),
         )
-        recheckHistoricalInput(
-          restoreRecordedSource && this.recordedSourceCanReturn(uri),
-        )
+        recheckHistoricalInput()
         // Same-input updates do not reveal a hidden editor area; an owned recorded seek restores the panel explicitly.
         if (this.recordingActive && confirmedLayout) {
           await this.executeEditorCommand(
@@ -13019,9 +13300,7 @@ export class StudyWorkspace {
           if (revision !== this.revision) return
         }
         if (this.closing || lifetime !== this.lifetime) return
-        recheckHistoricalInput(
-          restoreRecordedSource && this.recordedSourceCanReturn(uri),
-        )
+        recheckHistoricalInput()
         // A selected native frame can own either source or list input; replacing its editor cannot safely preserve both.
         if (
           preserveFocus &&
@@ -13146,6 +13425,8 @@ export class StudyWorkspace {
           )
         const previousUri = this.sourceUri
         this.sourceUri = uri
+        // A display that replaced a pinned copy becomes the reader's view only now that it is shown.
+        this.adoptSourceView(uri, study?.id, followsSourceView)
         // Every visible copy of the admitted source input describes the same selected capture.
         if (this.highlight)
           for (const visibleEditor of vscode.window.visibleTextEditors) {
@@ -13373,7 +13654,7 @@ export class StudyWorkspace {
    * @param canonicalUri - Immutable captured-source identity; provider events never change its bytes.
    * @param studyId - Current selected study owning this display, independently of its captured resources.
    * @param preserveFocus - False for an explicit source entry that may reveal a new input.
-   * @returns An unpinned display URI, a newly primed historical view, or the canonical resource for an unprimed live view.
+   * @returns An unpinned display URI, a newly primed historical view, or the canonical resource for an unprimed live view. A view that replaces the displayed one because a pinned copy keeps it is not the reader's source view yet: {@link adoptSourceView} makes it so once the display is shown, so a render that fails first leaves the pinned copy as the input the next render protects.
    * @example const uri = this.sourceViewUri(capturedUri, study.id, false)
    */
   private sourceViewUri(
@@ -13401,35 +13682,229 @@ export class StudyWorkspace {
       authority: canonicalUri.authority,
       path: `/source-view/${randomUUID()}/Captured-source.mts`,
     })
-    this.sourceView = { uri, studyId }
+    // A pinned copy stays the reader's view until the new display is shown ({@link adoptSourceView}); a first display replaces nothing and is retained at once.
+    if (!current) this.sourceView = { uri, studyId }
     return uri
+  }
+
+  /**
+   * Makes the display that {@link renderSelection} has just shown the reader's source view, so that a display which replaced a pinned copy ({@link sourceViewUri}) takes over only once it stands.
+   * Until then the pinned copy is the view that the next render's guard protects ({@link historicalInputGuard}), also after a refusal; a render that failed first therefore never leaves the guard looking at a display that was never shown.
+   * @param uri - The display the render showed.
+   * @param studyId - The study the render shows; `undefined` when no study is selected.
+   * @param followsSourceView - Whether the render follows the reader's native source view; a render of an immutable resource changes no view.
+   * @example this.adoptSourceView(uri, study?.id, followsSourceView)
+   */
+  private adoptSourceView(
+    uri: vscode.Uri,
+    studyId: string | undefined,
+    followsSourceView: boolean,
+  ): void {
+    if (!followsSourceView || studyId === undefined) return
+    if (isLiveSourceViewUri(uri)) this.sourceView = { uri, studyId }
   }
 
   /**
    * Protects a historical native input before {@link renderSelection} changes provider bytes for a background moment.
    * @param uri - Current display identity, checked against every pinned copy and actual visible editor.
-   * @param restoreRecordedSource - The controller is restoring its committed moment and native tabs still admit its owned return; only visibility recovery is allowed.
+   * @param admitsReturn - {@link admitsRecordedSourceReturn} said the render may bring the source back into view: the controller restores its committed moment beside a surviving tab, or a learner's own open places the source again. Only a pinned copy still refuses then.
+   * @param guard - `hidden-only` guards only the input the learner closed ({@link historicalInputGuard}): a load that an agent or the Wiki asked for keeps showing a new display beside a pinned copy, and beside a source tab that waits behind the Wiki, as it always did; only a source with no tab at all counts as closed then.
    * @throws When any copy is pinned, or a new moment would recreate a learner-hidden input.
-   * @example this.assertRecordedSourceInput(currentView.uri, false)
+   * @example this.assertRecordedSourceInput(currentView.uri, false, 'full')
    */
   private assertRecordedSourceInput(
     uri: vscode.Uri,
-    restoreRecordedSource: boolean,
+    admitsReturn: boolean,
+    guard: 'hidden-only' | 'full',
   ): void {
-    if (this.isPinnedSourceView(uri.toString()))
+    if (guard === 'full' && this.isPinnedSourceView(uri.toString()))
       throw new Error(
         'The recorded source view is pinned. Unpin it and Retry to follow the selected recorded moment.',
       )
-    // A committed-moment return may reopen its source; a new background seek may not.
-    if (
-      !restoreRecordedSource &&
-      !vscode.window.visibleTextEditors.some(
-        (editor) => editor.document.uri.toString() === uri.toString(),
-      )
-    )
+    // A committed-moment return or a learner's open may reopen its source; a new background seek may not.
+    const sourceStillThere =
+      guard === 'full'
+        ? vscode.window.visibleTextEditors.some(
+            (editor) => editor.document.uri.toString() === uri.toString(),
+          )
+        : vscode.window.tabGroups.all.some((group) =>
+            group.tabs.some(
+              (tab) =>
+                tab.input instanceof vscode.TabInputText &&
+                tab.input.uri.toString() === uri.toString(),
+            ),
+          )
+    if (!admitsReturn && !sourceStillThere)
       throw new Error(
         'The recorded source input is no longer visible. Run Codebook: Focus Captured Source (Focus source in the Study pane) to reopen it.',
       )
+  }
+
+  /**
+   * Tells which checks of the displayed historical native input {@link renderSelection} runs for this render.
+   * @param preserveFocus - Whether the render keeps the keyboard where it is; only such a (background or learner) update is guarded.
+   * @param placement - The explicit reentry placement that drives the render, if any ({@link renderSelection}). A learner's placement is never guarded; the Wiki's and an agent's keeps the closed-tab check, because its layout receipt names the destination column and never gives permission to reopen a tab the learner closed.
+   * @param currentView - The reader's displayed source view.
+   * @param studyId - The study the render shows.
+   * @returns
+   * - `off` when the render is no update of the shown recording's own input, for a learner's placement, and for a load that the learner asked for ({@link learnerLoadPlacesRecordedSource}), which may place the source and replace a pinned copy
+   * - `hidden-only` for a placement that the Wiki or an agent asked for, and for a load that an agent or the Wiki asked for ({@link ReplayOpening.loadKeepsClosedSourceClosed}) or that the learner's own load no longer serves: it still refuses to place a source the learner closed, and leaves a pinned copy as it always did
+   * - `full` for every other render of the shown recording, which refuses a pinned copy too
+   * @example this.historicalInputGuard(true, undefined, this.sourceView, study.id) // => 'hidden-only' during an agent's open after a refused seek
+   */
+  private historicalInputGuard(
+    preserveFocus: boolean,
+    placement: Parameters<StudyWorkspace['renderSelection']>[3],
+    currentView: StudyWorkspace['sourceView'],
+    studyId: string | undefined,
+  ): 'off' | 'hidden-only' | 'full' {
+    const guardsShownInput =
+      this.recordingActive &&
+      preserveFocus &&
+      (!placement || placement.keepsClosedSourceClosed === true) &&
+      currentView !== undefined &&
+      currentView.studyId === studyId &&
+      this.sourceUri?.toString() === currentView.uri.toString()
+    if (!guardsShownInput) return 'off'
+    // A layout receipt only says where the source goes; the Wiki's or an agent's request never places a tab that the learner closed.
+    if (placement) return 'hidden-only'
+    if (!this.replayLoadAwaitingReady) return 'full'
+    return this.learnerLoadPlacesRecordedSource() ? 'off' : 'hidden-only'
+  }
+
+  /**
+   * Tells whether the render that runs now belongs to the learner's own recording load, which may place the recorded source again until the load's first ready position.
+   * The permission is bound to the controller request the learner's load serves ({@link replayLoadRevision}): it ends when a seek, a newer open, a pause or a hide took another control revision, which every request after a failed or cancelled load does. A seek that follows a failed load is no part of the learner's load, so the closed source stays closed.
+   * Asked by {@link historicalInputGuard} while a load awaits its first ready position.
+   * @returns `true` while the load that awaits its first ready position is the learner's own and no later control took over; `false` for an agent's or the Wiki's load and for every request after the learner's load failed or was superseded.
+   * @example this.learnerLoadPlacesRecordedSource() // => false for an agent's seek that follows the learner's Reload that failed at its first frame
+   */
+  private learnerLoadPlacesRecordedSource(): boolean {
+    return (
+      !this.replayOpening.loadKeepsClosedSourceClosed() &&
+      this.replayLoadRevision !== undefined &&
+      this.playback?.state().revision === this.replayLoadRevision
+    )
+  }
+
+  /**
+   * Tells whether the recording's displayed source input is the reader's current one but no editor shows it, which means the learner closed its tab; the playback controller asks it for each request ({@link PlaybackDependencies.sourceShown}) so a Play tick over an unchanged moment still reaches the source's refusal.
+   * @returns `true` when a recording is shown, its source view is the displayed one and no visible editor holds it.
+   * @example this.recordedSourceInputHidden() // => true after the learner closed only the source tab
+   */
+  private recordedSourceInputHidden(): boolean {
+    const view = this.sourceView
+    if (
+      !this.recordingActive ||
+      !view ||
+      view.studyId !== this.selection.studyId ||
+      this.sourceUri?.toString() !== view.uri.toString()
+    )
+      return false
+    return !vscode.window.visibleTextEditors.some(
+      (editor) => editor.document.uri.toString() === view.uri.toString(),
+    )
+  }
+
+  /**
+   * Makes the group beside the Application the main editor's last active group before a recording shows its source, so that Cursor's Agent part does not send that show into the Application's own group; {@link ReplayOpening.presentPlayback} calls it before each moment's source render.
+   *
+   * A recording's new Application group does this when it is allocated ({@link ReplayOpening.ensureReplayViewport}). An Application that stands already (a live run's pane, or the recording's own after the learner closed only the source tab) needs it each time the source is shown again, as a live run's reuse of the kept pane does ({@link prepareRetainedStopFileDestination}).
+   * Nothing is run while this recording's source stands in an editor, when the render would refuse to place it ({@link admitsRecordedSourceReturn}), without a retained Application at Codebook's own placement, in VS Code, beside a chat editor window, and while another main group was active last ({@link keptApplicationNeedsStopFileDestination}).
+   * @param signal - The presentation's cancellation.
+   * @param recordedSourceReturn - How the render was asked for ({@link RecordedSourceReturn}); omitted for a background move.
+   * @throws The signal's reason when the presentation was cancelled; a refused preparation or focus return is reported on the layout line and the moment presents as before.
+   * @example await this.prepareRecordedSourceDestination(signal, 'learner') // focuses the group beside the Application after the learner closed only the source tab
+   */
+  private async prepareRecordedSourceDestination(
+    signal: AbortSignal,
+    recordedSourceReturn: RecordedSourceReturn | undefined,
+  ): Promise<void> {
+    const view = this.sourceView
+    // A display of another study (a live run's source) is another input: it neither stands for this recording's source nor refuses its render.
+    if (view && view.studyId === this.selection.studyId) {
+      // This recording's source stands in an editor: nothing is shown again.
+      if (
+        vscode.window.visibleTextEditors.some(
+          (editor) => editor.document.uri.toString() === view.uri.toString(),
+        )
+      )
+        return
+      // A source the learner hid comes back only for the request that places it again; the render refuses any other move before it shows anything.
+      if (!this.admitsRecordedSourceReturn(view.uri, recordedSourceReturn))
+        return
+    }
+    await this.prepareDestinationBesideRetainedApplication(signal)
+  }
+
+  /**
+   * Makes the group beside the retained Application the main editor's last active group (creating it below a lone Application group), so that a show of the recording's source at the Study's source column does not meet Cursor's Agent part instead of a group of the main editor; the body of {@link prepareRecordedSourceDestination}, which decides whether the source needs showing, and the preparation {@link CapturedSourceReturn.returnDisplacedCapturedSourceThenAdmit} runs before it shows a displaced source again.
+   *
+   * The Restore of a covered Application needs it too: the learner's Move Editor into Previous Group puts the source into the Application's group and the emptied group closes, so the main editor holds one group and the source column names the Agent part's group, which Cursor 3.33.23 refuses with `Could NOT open editor` (Cycle 0161 native check).
+   * Nothing is run without a retained Application at Codebook's own placement, in VS Code, beside a chat editor window, and while another main group was active last ({@link keptApplicationNeedsStopFileDestination}).
+   * @param signal - The presentation's or the return's cancellation.
+   * @param assertLearnersPlaceHeld - Asked after each native step of the preparation with the layout queue's own guard, and throws when the learner changed what the caller keeps (the displaced source's return, which names the tabs of the group it restores); the preparation then ends before its focus return, which would otherwise show the earlier text editor over the learner's choice. Left out, nothing more is asked.
+   * @throws The signal's reason when it was cancelled; a refused preparation or focus return is reported on the layout line and the caller shows the source as it would have before this step.
+   * @example await this.prepareDestinationBesideRetainedApplication(signal) // creates the group below the Application after the source covered it
+   */
+  private async prepareDestinationBesideRetainedApplication(
+    signal: AbortSignal,
+    assertLearnersPlaceHeld?: () => void,
+  ): Promise<void> {
+    const owned = this.applicationGroup
+    const retained = this.app
+    const retainedGroup = vscode.window.tabGroups.all.find(
+      (group) => this.editorGroupIdentities.get(group) === owned?.identity,
+    )
+    // Only an Application that stands in the group Codebook allocated has a destination to prepare; a parked or manually placed one is the learner's choice.
+    if (
+      !owned ||
+      !retained ||
+      owned.layout === undefined ||
+      owned.manual ||
+      owned.parked ||
+      retainedGroup?.viewColumn !== retained.viewColumn ||
+      !this.keptApplicationNeedsStopFileDestination(retained)
+    )
+      return
+    try {
+      const restoreFocus = await this.withLayout(
+        signal,
+        async (_lifetime, assertCurrent) =>
+          await this.prepareRetainedStopFileDestination(signal, retained, {
+            assertCurrent: () => {
+              assertCurrent()
+              assertLearnersPlaceHeld?.()
+            },
+            placesStopFileDestination: true,
+          }),
+      )
+      await restoreFocus?.({ proofKeptKeyboard: false, forAgentRun: false })
+    } catch (error) {
+      // A refused preparation leaves the show where it was before this step, so the moment still presents; only the caller's own cancellation ends it.
+      signal.throwIfAborted()
+      this.report('layout', error)
+    }
+  }
+
+  /**
+   * Says whether a render of a recorded moment may bring its source back into view, so that {@link renderSelection} does not refuse it as a background move over a source the learner hid.
+   * A learner's own reader open ({@link ReplayOpening.sendForLearner}, {@link ReplayOpening.sourceReturnOfEntry}) always may: it places the source again, also when the learner closed only its tab or every tab with View: Close All Editor Groups. A committed-moment return may only while its tab survives ({@link recordedSourceCanReturn}); a background move never may.
+   * @param uri - Historical display the render would show.
+   * @param recordedSourceReturn - How the presentation was asked for; omitted for a background move.
+   * @returns `true` when the source may return into view; `false` when its absence must refuse the render.
+   * @example this.admitsRecordedSourceReturn(currentView.uri, 'learner') // => true after Close All Editor Groups, and after closing only the source tab
+   * @example this.admitsRecordedSourceReturn(currentView.uri, undefined) // => false: a background seek never recreates a hidden source
+   */
+  private admitsRecordedSourceReturn(
+    uri: vscode.Uri,
+    recordedSourceReturn: RecordedSourceReturn | undefined,
+  ): boolean {
+    // A learner's open is its own placement; only a committed-moment return depends on the surviving tab.
+    if (recordedSourceReturn === 'learner') return true
+    return (
+      recordedSourceReturn === 'committed' && this.recordedSourceCanReturn(uri)
+    )
   }
 
   /**
@@ -13923,9 +14398,22 @@ export class StudyWorkspace {
   /**
    * Brings the Application pane to the front, building it again first when the learner closed it while a test replay is selected, so Show recorded output and Focus application show the selected moment's recorded output (DS7); called for the Study pane's `focus-app` action.
    * The reader's own entry ({@link open}) rebuilds the closed pane and draws the selected moment into it, after {@link prepareApplicationGroup} gave the pane a group of its own above the source's when the editor removed the emptied one. Outside a test replay a closed pane stays closed: a browser replay and a live run own their pane's lifecycle, and a browser recording that loads retires the selected test replay (D20), so no test replay is selected during one.
-   * @example await this.focusApplication()
+   * A browser replay whose Application stands behind another tab of its group (the learner dragged the recorded source's tab there) gets the Restore layout first, so the source's tab leaves the group, and then its committed moment again ({@link presentCommittedMomentAfterUncover}): the sentence of {@link assertApplicationReveal} names this action as a way out, and fronting the pane alone left the source behind it with the replay failed (Cycle 0161 native check). A live run, a test replay and an Application in front keep the plain reveal.
+   * The recovery awaits the moment's frame ({@link presentCommittedMomentAfterUncover}); a tab the learner selected meanwhile (also one they went back from), and a click or key press of the learner in the text of the tab in front, keep the keyboard, so the Application is not revealed with it afterwards.
+   * A Restore that leaves the Application behind a tab ({@link restoreLayoutOfCoveredApplication} answers `'still-covered'`, as after the learner chose a file in the Application's group while the Restore ran) ends the action there: its refusal stays shown, and the reveal below would put the Application back in front of the learner's choice.
+   * @param fromPane - `true` for the Study pane's button, `false` for Codebook: Focus Application ({@link restoreLayoutForLearner}).
+   * @example await this.focusApplication(false)
    */
-  private async focusApplication(): Promise<void> {
+  private async focusApplication(fromPane: boolean): Promise<void> {
+    const restored = await this.restoreLayoutOfCoveredApplication(fromPane)
+    // The refusal the Restore reported stays the answer: the learner's tab in front of the Application is not taken back by the reveal below.
+    if (restored === 'still-covered') return
+    // A tab the learner selected, or text the learner clicked into or typed in, while the frame was awaited keeps the keyboard: the reveal below would take it back.
+    if (
+      restored === 'uncovered' &&
+      !(await this.presentCommittedMomentKeepingLearnersKeyboard())
+    )
+      return
     if (!this.app && this.selectedNodeHistory) {
       // With `workbench.editor.closeEmptyGroups` off the editor keeps the emptied Application group as the first one, and `open` puts the pane back into it (F137); otherwise the first group is the source's (the emptied one is gone), and `open` alone would rebuild the pane there as a second tab before the stop's source, with the Study arrangement unable to move it because its receipt already says `study`. The pane then gets a group of its own above the source's, as a live run's and a replay's does, and nothing else moves.
       const firstGroup = vscode.window.tabGroups.all.find(
@@ -13936,6 +14424,29 @@ export class StudyWorkspace {
       await this.open()
     }
     this.revealPane(this.app, undefined, false)
+  }
+
+  /**
+   * Shows the committed moment again after an uncover ({@link presentCommittedMomentAfterUncover}) and says whether the learner kept hold of the keyboard while its frame was awaited; called by {@link focusApplication} before it reveals the Application with the keyboard.
+   *
+   * The learner's input is a tab of the active group the learner selected at any moment of the wait, even one the learner went back from (the front tab, named as {@link frontTabOfActiveGroup} names it, differed at an editor report: {@link watchFrontTabSwitchOfActiveGroup}), or a click or key press in a text editor ({@link learnerWorkedInEditorAtMs}, which a click into the text of the tab already in front moves without changing any tab). Codebook's own reveals of the recovery keep the keyboard (`preserveFocus`) and move neither.
+   *
+   * @returns `true` when the learner did neither, so the Application may take the keyboard; `false` when the learner did either.
+   * @throws A `PRESENTATION_UNAVAILABLE` {@link StudyError} when the frame does not finish presenting ({@link presentCommittedMomentAfterUncover}).
+   * @example if (!(await this.presentCommittedMomentKeepingLearnersKeyboard())) return // the learner clicked into notes.ts meanwhile, or switched to it and back
+   */
+  private async presentCommittedMomentKeepingLearnersKeyboard(): Promise<boolean> {
+    const learnerSignBefore = this.learnerWorkedInEditorAtMs,
+      tabWatch = this.watchFrontTabSwitchOfActiveGroup()
+    try {
+      await this.presentCommittedMomentAfterUncover()
+      return (
+        !tabWatch.didSwitch() &&
+        this.learnerWorkedInEditorAtMs === learnerSignBefore
+      )
+    } finally {
+      tabWatch.dispose()
+    }
   }
 
   /**
@@ -14083,7 +14594,7 @@ export class StudyWorkspace {
    * @param manualEntry - Explicit Open may reconcile a parked App's later manual placement; background acquisition cannot borrow focus for it.
    * @param cancelEntryFocusReturn - Supplied when {@link open} owns the final foreign focus return; retire that older return when later learner input wins.
    * @param forAgentRun - `true` for a live run's viewport ({@link presentation}'s `createViewport`), which an agent starts while the learner may be typing in a chat view, and for an entry an agent asked for ({@link open}, row 613): beside such a view the focus return gives the keyboard only to a place the learner is known to work in ({@link captureApplicationPreparationReturn}, row 612).
-   * @param placesStopFileDestination - Whether the preparation makes the stop files' destination the main editor's last active group ({@link prepareStopFileDestination}); by default a live run's lease (`forAgentRun` without `manualEntry`), and `true` from {@link open} for the Live entry of an agent's run.
+   * @param placesStopFileDestination - Whether the preparation makes the stop files' destination the main editor's last active group ({@link prepareStopFileDestination}); by default a live run's lease (`forAgentRun` without `manualEntry`), and `true` from {@link open} for the Live entry of an agent's run and from the recording's viewport factory when it allocates a new Application group (`ReplayOpening.ensureReplayViewport`), whose recorded source would otherwise land in front of it beside Cursor's Agent part.
    * @returns The registered App in its new owned group, or its learner-chosen group on explicit manual reentry; original groups remain separate.
    * @throws When native scope, original groups or current lifetime cannot be retained safely.
    * @example const panel = await this.prepareApplicationGroup(signal)
@@ -14121,7 +14632,7 @@ export class StudyWorkspace {
    * @param manualEntry - Whether an explicit Open reconciles a parked App.
    * @param cancelEntryFocusReturn - Supplied when {@link open} owns the final foreign focus return.
    * @param forAgentRun - Whether an agent asked for the preparation.
-   * @param placesStopFileDestination - Whether the preparation makes the stop files' destination the main editor's last active group ({@link prepareStopFileDestination}): a live run's lease, and the reader's Live entry of an agent's run ({@link open}).
+   * @param placesStopFileDestination - Whether the preparation makes the stop files' destination the main editor's last active group ({@link prepareStopFileDestination}): a live run's lease, the reader's Live entry of an agent's run ({@link open}), and a recording's new Application group.
    * @returns The registered App.
    * @throws When native scope, original groups or current lifetime cannot be retained safely.
    * @example const panel = await this.runApplicationPreparation(signal, undefined, false, undefined, true, true)
@@ -14181,7 +14692,7 @@ export class StudyWorkspace {
             retiredContextGroup,
             cancelEntryFocusReturn,
             chatReturn,
-            // Only a live run's lease and the reader's Live entry of an agent's run place their stop files; an entry the learner opens does not.
+            // A live run's lease, the reader's Live entry of an agent's run and a recording's new Application group place the destination for their source; the learner's other entries do not.
             placesStopFileDestination,
           }),
       )
@@ -14616,7 +15127,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Says whether a live run's preparation makes the stop files' destination the main editor's last active group: only in Cursor, whose Agent chat part redirects shows into that group, with another editor part beside the main editor that is not VS Code's chat editor window; read by {@link reserveApplicationGroup} and {@link prepareRetainedStopFileDestination}.
+   * Says whether a preparation that places its source's destination (a live run's, or a recording's new Application group) makes that destination the main editor's last active group: only in Cursor, whose Agent chat part redirects shows into that group, with another editor part beside the main editor that is not VS Code's chat editor window; read by {@link reserveApplicationGroup} and {@link prepareRetainedStopFileDestination}.
    * @param onlyEditorPart - `true` when the main editor is the only editor part, where a chat can only be a view.
    * @returns `true` when {@link prepareStopFileDestination} should run; `false` in VS Code (with or without a floating editor window of non-chat tabs), beside a chat editor window, or without another editor part.
    * @example this.stopFileDestinationApplies(false) // => true in Cursor beside its Agent part
@@ -15413,6 +15924,49 @@ export class StudyWorkspace {
       (group) => group.viewColumn === vscode.ViewColumn.One,
     )?.activeTab
     return tab ? this.tabIdentity(tab) : 'none'
+  }
+
+  /**
+   * Latches whether the tab in front of the active group ({@link frontTabOfActiveGroup}) differs from the one at arming at any editor report since, so a learner who selects another tab and goes back to the first one is seen although two reads of the front tab are equal; asked by {@link presentCommittedMomentKeepingLearnersKeyboard} around the wait of {@link focusApplication}'s recovery.
+   * Each report of the tabs, the groups or the active text editor reads the front tab at once, and `didSwitch` reads it once more for a switch the editor reported with no event. Codebook's own reveals of the recovery keep the keyboard (`preserveFocus`), so none of their reports shows another front tab.
+   * @returns `didSwitch`, which says whether the front tab of the active group differed at any read since arming, and `dispose`, which ends the watch.
+   * @example const tabWatch = this.watchFrontTabSwitchOfActiveGroup() // tabWatch.didSwitch() is true after the learner selected notes.ts and came back, tabWatch.dispose() ends it
+   */
+  private watchFrontTabSwitchOfActiveGroup(): {
+    didSwitch(): boolean
+    dispose(): void
+  } {
+    const tabAtArming = this.frontTabOfActiveGroup()
+    let hasSwitched = false
+    const observe = (): void => {
+      // Latched at the report: a later return to the first tab does not clear it.
+      if (this.frontTabOfActiveGroup() !== tabAtArming) hasSwitched = true
+    }
+    const subscriptions = [
+      vscode.window.tabGroups.onDidChangeTabs(observe),
+      vscode.window.tabGroups.onDidChangeTabGroups(observe),
+      vscode.window.onDidChangeActiveTextEditor(observe),
+    ]
+    return {
+      didSwitch: (): boolean => {
+        observe()
+        return hasSwitched
+      },
+      dispose: (): void => {
+        for (const subscription of subscriptions) subscription.dispose()
+      },
+    }
+  }
+
+  /**
+   * Names the tab in front of the group the editor names as active, with that group's column, so two reads tell whether the learner selected another tab between them; asked by {@link watchFrontTabSwitchOfActiveGroup} for the wait of {@link focusApplication}'s recovery.
+   * The tab is named by what it shows ({@link tabIdentity}), so Cursor's new tab objects do not read as a move. Codebook's own reveals of the recovery keep the keyboard (`preserveFocus`), so they change neither the group nor its front tab.
+   * @returns The active group's column and its front tab's identity, or `none` for a group without a tab.
+   * @example this.frontTabOfActiveGroup() // => '3:text:file:///workspace/notes.ts' after the learner's click into notes.ts in the third group
+   */
+  private frontTabOfActiveGroup(): string {
+    const group = vscode.window.tabGroups.activeTabGroup
+    return `${group.viewColumn}:${group.activeTab ? this.tabIdentity(group.activeTab) : 'none'}`
   }
 
   /**
@@ -17494,7 +18048,7 @@ export class StudyWorkspace {
         primary === vscode.window.tabGroups.activeTabGroup &&
         !primary.activeTab) ||
       // Beside Cursor's Agent chat the empty main group reports no focus and the chat's group stays the named one (rows 673, F389): that shape is the proof, as for the grid read.
-      this.isSoleMainGroupBesideChat(mainCount)
+      this.isSoleMainGroupBesideOtherPart(mainCount)
     )
   }
 
@@ -17891,10 +18445,10 @@ export class StudyWorkspace {
 
   /**
    * Says whether a group is the main editor's only group, which no close removes; asked by {@link retireEmptyOwnedGroup} before it closes an owned group.
-   * The editor keeps a part's last group (VS Code's `removeGroup`), and Cursor 3.30.8 accepts the close of its main editor's only group with no group event and no change, so the retirement used to wait 5 s and refuse (Cycle 0133 D12 Step 0, run 3). The main editor's groups come first, at column 1 on ({@link holdsOnlyChatsBeyond}); beside another part a layout read answers for the part that has the keyboard, so the group is the only one when the editor lists no other group, or when the read counts one group and the other group is another part's ({@link isSoleMainGroupBesideChat}).
+   * The editor keeps a part's last group (VS Code's `removeGroup`), and Cursor 3.30.8 accepts the close of its main editor's only group with no group event and no change, so the retirement used to wait 5 s and refuse (Cycle 0133 D12 Step 0, run 3). The main editor's groups come first, at column 1 on ({@link holdsOnlyChatsBeyond}); beside another part a layout read answers for the part that has the keyboard, so the group is the only one when the editor lists no other group, or when the read counts one group and the other group is another part's ({@link isSoleMainGroupBesideOtherPart}: Cursor's Agent chat, or VS Code's floating window of the learner's text tabs).
    * @param group - The owned group about to be retired.
    * @returns `true` when no close can remove the group; `false` when it is not the first group listed at column 1 (a floating window's group may be) or the main editor has other groups.
-   * @example await this.isOnlyMainEditorGroup(group) // => true for the empty Application group Close All Editors left beside Cursor's Agent part
+   * @example await this.isOnlyMainEditorGroup(group) // => true for the empty Application group Close All Editors left beside Cursor's Agent part, or View: Close All Editor Groups left beside VS Code's floating window of notes.ts
    */
   private async isOnlyMainEditorGroup(
     group: vscode.TabGroup,
@@ -17918,7 +18472,7 @@ export class StudyWorkspace {
     const layoutGroupCount = editorLayoutGroupCount(layout)
     return (
       layoutGroupCount !== undefined &&
-      this.isSoleMainGroupBesideChat(layoutGroupCount)
+      this.isSoleMainGroupBesideOtherPart(layoutGroupCount)
     )
   }
 
@@ -19083,13 +19637,17 @@ export class StudyWorkspace {
    * @param revealPlayback - Reveals the bottom controls for explicit recording entry only.
    * @param preserveFocus - Reveals both native views without taking the current keyboard; an explicit Summary command keeps its default focus behavior.
    * @param keepsViewsInFront - `true` for an entry an agent asked for ({@link open} with `forAgent`): Observed moments comes to the front of the bottom panel only where it is shown already ({@link revealsObservedMoments}, row 621), and in VS Code a summary that is not shown yet stays behind the view in front of the secondary side bar, where VS Code puts its chat, because opening either container removes the element in front with the keyboard inside even when the focus is kept; the summary's document is made ready, and the learner is told once where the replay's controls wait ({@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}).
-   * @example await workspace.showLearningSummary(signal, true, true)
+   * @param isLearnersOwnEntry - Whether the entry is the learner's own replay entry (a Learning Outline click, the library's or the status bar's Open replay, the Activity Bar entry, the Recording tab), the only one that may give the summary a tab of its own in the secondary side bar ({@link moveSummaryToOwnSideBarEntryOnce}) and ask about it. A caller that names no entry is an action that only shows the summary (Show Learning Summary, Focus Explanation, Read Explanation, the Study pane's button) and moves nothing: the editor's showing of the view then records `shown` in the profile ({@link noteSummaryShown}) and the learner's own first replay open offers the move instead of making it (Issue 405, O9). {@link open} names the answer for every load, so the Wiki's evidence open, which keeps the agent flag off, neither moves the summary nor spends the profile's first move ({@link isLearnersOwnReplayEntry}).
+   * @example await workspace.showLearningSummary() // Show Learning Summary: the summary shows and nothing moves
+   * @example await workspace.showLearningSummary(signal, true, true, false, true) // the learner's Open replay of a replay that stands already
+   * @example await workspace.showLearningSummary(signal, false, true, false, false) // the Wiki's evidence open: the summary shows and nothing moves
    */
   async showLearningSummary(
     signal?: AbortSignal,
     revealPlayback = false,
     preserveFocus = false,
     keepsViewsInFront = false,
+    isLearnersOwnEntry = false,
   ): Promise<void> {
     if (!this.summaryComposition || this.closing)
       throw new StudyError(
@@ -19124,9 +19682,9 @@ export class StudyWorkspace {
     }
     try {
       assertCurrent()
-      // The learner's own entry moves the summary beside the chat once per profile; an agent's never does (F209).
-      if (!keepsViewsInFront) {
-        await this.moveSummaryBesideChatOnce()
+      // The learner's own replay entry gives the summary a tab of its own in the secondary side bar once per profile; an agent's, the Wiki's and an action that only shows the summary never move, write the placement status or ask (F209, Issue 405 D1, Cycle 0161 pass 3, O9).
+      if (isLearnersOwnEntry) {
+        await this.moveSummaryToOwnSideBarEntryOnce(assertCurrent)
         assertCurrent()
       }
       const focusOptions = preserveFocus ? { preserveFocus: true } : undefined
@@ -19192,6 +19750,23 @@ export class StudyWorkspace {
   }
 
   /**
+   * Decides whether an entry of {@link open} is the learner's own replay entry, the only one that gives the Learning summary a tab of its own in the secondary side bar once per profile ({@link moveSummaryToOwnSideBarEntryOnce}); {@link open} asks it for every load and passes the answer to {@link showLearningSummary}.
+   *
+   * The Wiki's evidence open keeps the agent flag off, because it asks for no agent's placement rules, but it is no learner's choice of where the summary goes either; a move for it would spend the profile's first move, and the status that follows, on a visit the learner made to read the Wiki. Its reveal still shows the summary, and the summary view's own visibility event then records `shown` ({@link noteSummaryShown}), so the learner's own first open asks instead of moving, as after an agent's open the learner followed.
+   * @param origin - The entry's origin ({@link open}): `study` for the learner's own opens, `presentation` for a selection or a Return, `repository` for the Wiki's evidence.
+   * @param forAgent - Whether an agent asked for the entry ({@link open} with `forAgent`).
+   * @returns `true` for the learner's own entry, `false` for an agent's and for the Wiki's.
+   * @example this.isLearnersOwnReplayEntry('repository', false) // => false: the Wiki's evidence open moves no view
+   * @example this.isLearnersOwnReplayEntry('study', false) // => true: the learner's Open replay may give the summary its own tab
+   */
+  private isLearnersOwnReplayEntry(
+    origin: NonNullable<Parameters<StudyWorkspace['open']>[1]>,
+    forAgent: boolean,
+  ): boolean {
+    return !forAgent && origin !== 'repository'
+  }
+
+  /**
    * Decides whether {@link showLearningSummary} brings Observed moments to the front of the bottom panel: its focus command opens the view's container there even with `preserveFocus` (VS Code 1.140.0 `workbench.desktop.main.js` 1639:157156 -> 1639:152215; Cursor 3.23.12 18332:33062), which hides the container in front, the learner's terminal or a chat moved into the panel, and removes its element with the keyboard inside (1106:186495, 1106:190002; Cursor 17501:98812). No API tells what the panel shows, and the replay's transport is also in the Learning summary.
    * @param revealPlayback - Whether the entry reveals the bottom controls at all (an explicit replay entry).
    * @param forAgent - Whether the entry is an agent's ({@link open} with `forAgent`).
@@ -19228,33 +19803,319 @@ export class StudyWorkspace {
   }
 
   /**
-   * Moves the Learning summary beside VS Code's chat, once per profile, at the learner's own first replay open; {@link showLearningSummary} (the learner's entry, not an agent's) and {@link openNodeHistoryFromHost} call it.
+   * Gives the Learning summary a tab of its own in the secondary side bar, once per profile, at the learner's own first replay open; {@link showLearningSummary} (the learner's own entry, not an agent's or the Wiki's: {@link isLearnersOwnReplayEntry}) and the replay opening (through `ReplayOpeningHost.moveSummaryToOwnSideBarEntryOnce`) call it.
    *
-   * The manifest contributes the summary's container to the Activity Bar, because Cursor refuses a secondary side bar container. VS Code's internal `vscode.moveViews` puts the view into the Chat container, as the product image's region 2 shows. The profile flag is written before the move and read back, so the move happens once and a place the learner chose afterwards is never overridden; a refused or missing command leaves the view in the Activity Bar and is reported to Output › Codebook. Nothing happens in Cursor.
+   * The manifest declares the summary view in an Activity Bar container, because Cursor puts a view of a secondary side bar container into its primary side bar, and an empty container `codebookLearningSide` in the secondary side bar; VS Code's internal `vscode.moveViews` moves the view into that container ({@link moveSummaryToOwnSideBarEntry}). The move used to go to VS Code's Chat container, where the summary showed 120-140 px under the Chat view and hid its controls (Issue 405, D1).
    *
-   * @example await this.moveSummaryBesideChatOnce()
+   * Five profiles differ. A profile that holds a placement status ({@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS} under {@link SUMMARY_OWN_SIDE_BAR_ENTRY_KEY}) is never moved again. Its `refused` status, and its `pending` status (the move gave no answer, because the editor ended during it), tell the learner how to place the summary by hand ({@link tellSummaryOwnTab}) in each editor session until that notice's button answers; `moved` and `answered` tell nothing. Its `shown` status ({@link noteSummaryShown}: the view was shown before this first open, so it may sit where the learner put it with the editor's own Move View command, and no API reports where a view stands) asks the learner ({@link tellSummaryOwnTab}) and never moves by itself. A profile that holds only {@link SUMMARY_BESIDE_CHAT_MOVED_KEY} was moved by the older release, and Codebook cannot tell that placement from one the learner chose afterwards, so it is asked ({@link tellSummaryOwnTab}) and never moved by itself. A fresh profile whose summary was never shown is moved now. Nothing happens in Cursor.
+   *
+   * @param assertCurrent - Throws when the entry that asks is no longer the current one ({@link showLearningSummary}'s own check); it is called right before the move command is issued ({@link moveSummaryToOwnSideBarEntry}), so a superseded entry moves nothing. A caller that has no entry to check names none.
+   * @throws What `assertCurrent` throws when the entry was superseded while the placement status was being stored; the move is then not issued and the status that entry wrote is taken back.
+   * @example await this.moveSummaryToOwnSideBarEntryOnce()
    */
-  private async moveSummaryBesideChatOnce(): Promise<void> {
+  private async moveSummaryToOwnSideBarEntryOnce(
+    assertCurrent?: () => void,
+  ): Promise<void> {
     const state = this.context.globalState
     if (!state || this.isCursorHost()) return
-    if (state.get<boolean>(SUMMARY_BESIDE_CHAT_MOVED_KEY)) return
-    const surface = 'layout:summary-beside-chat'
-    try {
-      await state.update(SUMMARY_BESIDE_CHAT_MOVED_KEY, true)
-      // A flag that did not persist would repeat the move at every open: no move without it.
-      if (state.get<boolean>(SUMMARY_BESIDE_CHAT_MOVED_KEY) !== true)
-        throw new Error('The profile flag of the summary move was not saved.')
-      await this.executeEditorCommand(
-        MOVE_VIEWS_COMMAND,
-        SUMMARY_BESIDE_CHAT_MOVE_ARGUMENT,
+    const status = state.get<unknown>(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY)
+    if (status !== undefined) {
+      // A refused move stays owed to the learner as a notice, never as another automatic move.
+      if (status === SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.refused)
+        this.tellSummaryOwnTab('move-refused')
+      // A pending status written by this session is its own move still running; one from an earlier session never got its answer, so the learner chooses the place.
+      else if (
+        status === SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.pending &&
+        !this.hasStartedSummaryMove
       )
-    } catch (error) {
-      const roots = this.privateRoots()
-      this.diagnostics?.log({
-        surface,
-        cause: sanitizeCause(error, roots),
-      })
+        this.tellSummaryOwnTab('move-unconfirmed')
+      // A view shown before this open may sit where the learner put it: ask, never move by itself.
+      else if (status === SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.shown)
+        this.tellSummaryOwnTab('shown-before-first-open')
+      return
     }
+    // A place the older release chose may be one the learner kept: ask, never move by itself.
+    if (state.get<boolean>(SUMMARY_BESIDE_CHAT_MOVED_KEY)) {
+      this.tellSummaryOwnTab('in-chat-container')
+      return
+    }
+    await this.moveSummaryToOwnSideBarEntry(state, assertCurrent, true)
+  }
+
+  /**
+   * Keeps in the profile that the Learning summary view was shown before the learner's own first replay open, so that open asks instead of moving; the summary view's resolve and visibility listeners ({@link installReaders}) call it with the view's visibility.
+   *
+   * No API tells where a view stands, and the editor's own Move View command opens the view where it lands, so a view that became visible while the profile holds no placement status may sit where the learner put it (the learner's click on the view's Activity Bar icon, that command, or an editor window that restored the view open). An agent's open in VS Code leaves a view that is not shown behind the chat ({@link keepsSummaryBehindSideBarFront}), so it shows nothing itself; when the view is shown already, it was recorded when it first showed. The Wiki's evidence open and the learner's actions that only show the view (Show Learning Summary, Focus Explanation, Read Explanation) show the view without moving it ({@link isLearnersOwnReplayEntry}, {@link showLearningSummary}), so the event of that reveal records it, and the learner's first own open then asks instead of moving. The learner's own first open does not reach this: {@link moveSummaryToOwnSideBarEntryOnce} runs before {@link showLearningSummary} reveals the view and writes `pending` first, so the events of that reveal find a status. Nothing is written in Cursor, which never moves, for a profile that holds any status, or for a profile of the older release, which is asked by its own flag. A write that fails is one more Output › Codebook line; the profile then holds no status, as if the view had not been shown. A show while this session's own move stores its `pending` status, before the move command is issued, is kept in {@link summaryShownBeforeMoveCommand} instead: the status is not this method's to write then, and {@link takeBackPendingSummaryMove} records it as `shown` if that move is taken back.
+   *
+   * @param isVisible - Whether the summary view is visible now.
+   * @example this.noteSummaryShown(view.visible)
+   */
+  private noteSummaryShown(isVisible: boolean): void {
+    const state = this.context.globalState
+    if (!isVisible || !state || this.isCursorHost()) return
+    // A show while this session's move waits to issue its command is kept for the take-back of that move, which must not forget it.
+    if (this.summaryShownBeforeMoveCommand !== undefined) {
+      this.summaryShownBeforeMoveCommand = true
+      return
+    }
+    // A stored status or the older release's flag already decides the learner's first open.
+    if (
+      state.get<unknown>(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY) !== undefined ||
+      state.get<boolean>(SUMMARY_BESIDE_CHAT_MOVED_KEY)
+    )
+      return
+    void Promise.resolve(
+      state.update(
+        SUMMARY_OWN_SIDE_BAR_ENTRY_KEY,
+        SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.shown,
+      ),
+    ).catch((writeError: unknown) =>
+      this.logSummaryOwnSideBarEntryFailure(writeError),
+    )
+  }
+
+  /**
+   * Moves the Learning summary into its own secondary side bar container and keeps the placement status of {@link SUMMARY_OWN_SIDE_BAR_ENTRY_KEY} true to what happened; {@link moveSummaryToOwnSideBarEntryOnce} calls it for a fresh profile, and {@link answerSummaryOwnTab} calls it when the learner presses {@link SUMMARY_OWN_TAB_ACTION}.
+   *
+   * The `pending` status is written before the move and read back, so the move happens once and a place the learner chose afterwards is never overridden; a status that did not persist means no move. `moved` follows the command's return. A refused or missing command leaves the view in the Activity Bar, writes `refused` (no open retries the move), reports to Output › Codebook, and tells the learner in this session ({@link tellSummaryOwnTab}); later editor sessions tell the learner too. If the editor ends between the first write and the last, the profile still holds `pending`, which a later open answers with a notice ({@link moveSummaryToOwnSideBarEntryOnce}). One key holds all of it, so a failed write can never leave a second value that disagrees.
+   *
+   * The entry that asks owns the move: `assertCurrent` is called after `pending` is stored and right before the command is issued, so an entry superseded while the status was being stored issues nothing and takes back only the `pending` it wrote, which leaves the next entry the move (or, when the editor showed the summary while the status was being stored, the question: {@link takeBackPendingSummaryMove}). An automatic move whose entry stays current is held to the same question: the editor's showing of the view while the status was stored may be the learner's own placement, so no command is issued, `shown` is stored and the learner is asked as for a summary shown before the first open (Issue 405, O9); the learner's own answer to that question moves whatever the editor showed meanwhile. The command is bounded by {@link SUMMARY_MOVE_VIEWS_TIMEOUT_MS}: an editor that gives no answer in time leaves `pending` standing, tells the learner the move is unconfirmed ({@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}, not a refusal) and lets the entry go on; an answer that comes later changes nothing.
+   *
+   * @param state - The profile-wide state of the extension context.
+   * @param assertCurrent - Throws when the entry that asks is no longer the current one; a caller without an entry (the learner's button) names none.
+   * @param isAutomatic - `true` for the move {@link moveSummaryToOwnSideBarEntryOnce} makes by itself at the learner's first replay open, which asks instead when the editor showed the summary while its status was stored; `false` (the default) for the learner's own answer ({@link answerSummaryOwnTab}), which always moves.
+   * @throws What `assertCurrent` throws; every failure of the move itself is reported and told, never thrown.
+   * @example await this.moveSummaryToOwnSideBarEntry(this.context.globalState)
+   */
+  private async moveSummaryToOwnSideBarEntry(
+    state: NonNullable<WorkspaceContext['globalState']>,
+    assertCurrent: () => void = (): void => {},
+    isAutomatic = false,
+  ): Promise<void> {
+    this.hasStartedSummaryMove = true
+    this.summaryShownBeforeMoveCommand = false
+    try {
+      await state.update(
+        SUMMARY_OWN_SIDE_BAR_ENTRY_KEY,
+        SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.pending,
+      )
+      // A status that did not persist would repeat the move at every open: no move without it.
+      if (
+        state.get<unknown>(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY) !==
+        SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.pending
+      )
+        throw new Error('The profile status of the summary move was not saved.')
+    } catch (error) {
+      this.summaryShownBeforeMoveCommand = undefined
+      await this.refuseSummaryMove(state, error)
+      return
+    }
+    // An entry superseded while the status was stored issues no move: the next entry moves, so only the status this one wrote is taken back (and a show of the summary during the write is kept as `shown`).
+    try {
+      assertCurrent()
+    } catch (superseded) {
+      await this.takeBackPendingSummaryMove(state)
+      throw superseded
+    }
+    // An automatic move over a summary the editor showed while its status was stored asks instead; nothing is awaited between this check and the command below.
+    if (isAutomatic && this.wasSummaryShownWhileMoveStatusStored()) {
+      await this.takeBackPendingSummaryMove(state)
+      this.tellSummaryOwnTab('shown-before-first-open')
+      return
+    }
+    // The command is issued from here: a later show belongs to the move's own reveal, never to the window that a take-back reads.
+    this.summaryShownBeforeMoveCommand = undefined
+    try {
+      const didAnswerInTime = await settledWithin(
+        this.executeEditorCommand(
+          MOVE_VIEWS_COMMAND,
+          SUMMARY_OWN_SIDE_BAR_ENTRY_MOVE_ARGUMENT,
+        ),
+        SUMMARY_MOVE_VIEWS_TIMEOUT_MS,
+      )
+      // No answer is not a refusal: nobody knows where the summary sits, so `pending` stays and the learner is told so.
+      if (!didAnswerInTime) {
+        this.tellSummaryMoveUnconfirmed()
+        return
+      }
+    } catch (error) {
+      await this.refuseSummaryMove(state, error)
+      return
+    }
+    await this.storeSummaryOwnSideBarEntryStatus(
+      state,
+      SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.moved,
+    )
+  }
+
+  /**
+   * Ends a move the editor or the profile refused: reports it, tells the learner in this session and writes `refused`; {@link moveSummaryToOwnSideBarEntry} calls it for a missing or rejecting command and for a status that did not persist.
+   * @param state - The profile-wide state of the extension context.
+   * @param error - What refused; the private roots are taken out of its text.
+   * @example await this.refuseSummaryMove(state, new Error("command 'vscode.moveViews' not found"))
+   */
+  private async refuseSummaryMove(
+    state: NonNullable<WorkspaceContext['globalState']>,
+    error: unknown,
+  ): Promise<void> {
+    this.logSummaryOwnSideBarEntryFailure(error)
+    this.tellSummaryOwnTab('move-refused')
+    await this.storeSummaryOwnSideBarEntryStatus(
+      state,
+      SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.refused,
+    )
+  }
+
+  /**
+   * Tells whether the editor showed the Learning summary while the `pending` status of this session's own move was being stored, the show {@link noteSummaryShown} kept in {@link summaryShownBeforeMoveCommand} instead of writing it; {@link moveSummaryToOwnSideBarEntry} asks it right before it would issue an automatic move, and {@link takeBackPendingSummaryMove} asks it for a move that was taken back.
+   *
+   * It is a method of its own, because the move's own assignments narrow the field's type inside {@link moveSummaryToOwnSideBarEntry}, while the editor's events change it during the awaited write.
+   *
+   * @returns `true` when a show was recorded since the move's status write began and the command was not issued yet, `false` otherwise.
+   * @example if (this.wasSummaryShownWhileMoveStatusStored()) return // the learner is asked instead of the summary being moved
+   */
+  private wasSummaryShownWhileMoveStatusStored(): boolean {
+    return this.summaryShownBeforeMoveCommand === true
+  }
+
+  /**
+   * Takes back the `pending` status of a move that was never issued, because its entry was superseded while the status was stored; {@link moveSummaryToOwnSideBarEntry} calls it, so the next entry of the learner finds a profile without a status and moves the summary.
+   *
+   * When the editor showed the summary while that status was stored ({@link summaryShownBeforeMoveCommand}), the take-back writes `shown` instead of removing the status: {@link noteSummaryShown} ignored that show, and the learner's next first open asks instead of moving a view that may sit where the learner put it (Issue 405, O9). A show after the command was issued is not part of this. {@link moveSummaryToOwnSideBarEntry} also calls it for an automatic move that stays current but met such a show, which then asks at once.
+   *
+   * Only a `pending` status is taken back, never another value. A write that fails is one more Output › Codebook line: the status then stays `pending`, and as this session no longer has a move under way ({@link hasStartedSummaryMove}), a later open tells the learner how to place the summary by hand.
+   *
+   * @param state - The profile-wide state of the extension context.
+   * @example await this.takeBackPendingSummaryMove(state)
+   */
+  private async takeBackPendingSummaryMove(
+    state: NonNullable<WorkspaceContext['globalState']>,
+  ): Promise<void> {
+    this.hasStartedSummaryMove = false
+    const didShowWhilePending = this.wasSummaryShownWhileMoveStatusStored()
+    this.summaryShownBeforeMoveCommand = undefined
+    if (
+      state.get<unknown>(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY) !==
+      SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.pending
+    )
+      return
+    await Promise.resolve(
+      state.update(
+        SUMMARY_OWN_SIDE_BAR_ENTRY_KEY,
+        didShowWhilePending
+          ? SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.shown
+          : undefined,
+      ),
+    ).catch((writeError: unknown) =>
+      this.logSummaryOwnSideBarEntryFailure(writeError),
+    )
+  }
+
+  /**
+   * Tells the learner that the editor gave no answer to the summary's move within {@link SUMMARY_MOVE_VIEWS_TIMEOUT_MS}; {@link moveSummaryToOwnSideBarEntry} calls it and goes on.
+   *
+   * The profile keeps `pending`, the status a move that gave no answer leaves, so the move is never run again and a later session tells the same notice ({@link moveSummaryToOwnSideBarEntryOnce}). This session's move is no longer under way ({@link hasStartedSummaryMove}), so a reopen in the same reader finds the same state as the next session does.
+   *
+   * @example this.tellSummaryMoveUnconfirmed()
+   */
+  private tellSummaryMoveUnconfirmed(): void {
+    this.hasStartedSummaryMove = false
+    this.logSummaryOwnSideBarEntryFailure(
+      new Error(
+        `The editor gave no answer to ${MOVE_VIEWS_COMMAND} within ${SUMMARY_MOVE_VIEWS_TIMEOUT_MS} ms.`,
+      ),
+    )
+    this.tellSummaryOwnTab('move-unconfirmed')
+  }
+
+  /**
+   * Writes the placement status that follows a move's result; {@link moveSummaryToOwnSideBarEntry} calls it after the command returned or failed.
+   *
+   * A write that fails is one more Output › Codebook line and no error of the open: the status then stays at what it was (`pending`), which a later open answers with a notice, so the learner is never left without the way to place the summary.
+   *
+   * @param state - The profile-wide state of the extension context.
+   * @param status - The status to keep.
+   * @example await this.storeSummaryOwnSideBarEntryStatus(state, SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.moved)
+   */
+  private async storeSummaryOwnSideBarEntryStatus(
+    state: NonNullable<WorkspaceContext['globalState']>,
+    status: SummaryOwnSideBarEntryStatus,
+  ): Promise<void> {
+    await Promise.resolve(
+      state.update(SUMMARY_OWN_SIDE_BAR_ENTRY_KEY, status),
+    ).catch((writeError: unknown) =>
+      this.logSummaryOwnSideBarEntryFailure(writeError),
+    )
+  }
+
+  /**
+   * Writes one line to Output › Codebook for a failure of the Learning summary's own tab; {@link refuseSummaryMove}, {@link tellSummaryMoveUnconfirmed}, {@link takeBackPendingSummaryMove} and {@link storeSummaryOwnSideBarEntryStatus} call it for the refused move, the move that gave no answer in time and a profile status they could not write.
+   * @param error - The failure; the private roots are taken out of its text.
+   * @example this.logSummaryOwnSideBarEntryFailure(new Error("command 'vscode.moveViews' not found"))
+   */
+  private logSummaryOwnSideBarEntryFailure(error: unknown): void {
+    this.diagnostics?.log({
+      surface: 'layout:summary-own-side-bar-entry',
+      cause: sanitizeCause(error, this.privateRoots()),
+    })
+  }
+
+  /**
+   * Tells VS Code's learner about the Learning summary's own secondary side bar tab in a notification; {@link moveSummaryToOwnSideBarEntryOnce}, {@link refuseSummaryMove} and {@link tellSummaryMoveUnconfirmed} call it.
+   *
+   * `'in-chat-container'` asks a profile the older release moved into the Chat container ({@link SUMMARY_IN_CHAT_OFFER}) with two buttons, {@link SUMMARY_OWN_TAB_ACTION} and {@link SUMMARY_KEEP_PLACE_ACTION}; `'shown-before-first-open'` asks a profile whose summary was shown before the learner's first replay open ({@link noteSummaryShown}) the same, with the same text and buttons. `'move-refused'` follows a refused or missing `vscode.moveViews` ({@link SUMMARY_MOVE_REFUSED_NOTICE}), and `'move-unconfirmed'` a move that gave no answer, found as `pending` in the profile at a later open or met when the command did not answer in time ({@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}); each has one button, {@link SUMMARY_PLACEMENT_ACTION}.
+   *
+   * Each occasion is told at most once per editor session. Only a pressed button is an answer ({@link answerSummaryOwnTab}): an unanswered or closed notification stores nothing, so it returns in the next editor session, as Cursor's offer ({@link offerSummaryPlacement}) does.
+   *
+   * @param occasion - Which of the notices to tell.
+   * @example this.tellSummaryOwnTab('in-chat-container')
+   */
+  private tellSummaryOwnTab(occasion: SummaryOwnTabOccasion): void {
+    if (this.summaryPlacementOffersMade.has(occasion)) return
+    this.summaryPlacementOffersMade.add(occasion)
+    const { text, actions } = SUMMARY_OWN_TAB_NOTICES[occasion]
+    void (async (): Promise<void> => {
+      const choice = await showPlainNotice(
+        vscode.window,
+        'information',
+        text,
+        ...actions,
+      )
+      if (choice) await this.answerSummaryOwnTab(occasion, choice)
+    })().catch((error: unknown) => this.report('layout', error))
+  }
+
+  /**
+   * Carries out the learner's answer to a notice of {@link tellSummaryOwnTab} and stores it in the profile, so the notice does not come back; {@link tellSummaryOwnTab} calls it with the pressed button.
+   *
+   * For `'move-refused'` and `'move-unconfirmed'` the button opens the editor's own Move View list ({@link moveLearningSummary}), because a refused command cannot usefully run again, and only then writes the `answered` status: a list that did not open leaves the status as it was, so the notice returns in the next session, and {@link tellSummaryOwnTab} reports the failure as a `layout` error. For `'in-chat-container'` and `'shown-before-first-open'`, {@link SUMMARY_KEEP_PLACE_ACTION} writes the `answered` status and moves nothing, and {@link SUMMARY_OWN_TAB_ACTION} runs the move ({@link moveSummaryToOwnSideBarEntry}).
+   *
+   * @param occasion - The notice that was told.
+   * @param choice - The label of the button the learner pressed.
+   * @throws Whatever the profile state or the editor's Move View command rejects with; {@link tellSummaryOwnTab} reports it.
+   * @example await this.answerSummaryOwnTab('in-chat-container', 'Keep Current Place')
+   */
+  private async answerSummaryOwnTab(
+    occasion: SummaryOwnTabOccasion,
+    choice: string,
+  ): Promise<void> {
+    const state = this.context.globalState
+    if (occasion === 'move-refused' || occasion === 'move-unconfirmed') {
+      await this.moveLearningSummary()
+      // The list opened: the learner took the step, so later sessions tell nothing.
+      await state?.update(
+        SUMMARY_OWN_SIDE_BAR_ENTRY_KEY,
+        SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.answered,
+      )
+      return
+    }
+    if (!state) return
+    if (choice === SUMMARY_KEEP_PLACE_ACTION)
+      await state.update(
+        SUMMARY_OWN_SIDE_BAR_ENTRY_KEY,
+        SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.answered,
+      )
+    else await this.moveSummaryToOwnSideBarEntry(state)
   }
 
   /**
@@ -19262,7 +20123,7 @@ export class StudyWorkspace {
    *
    * The manifest contributes the summary's container to the Activity Bar in both hosts (F209), so the summary stands in the primary side bar
    * in Cursor, whose own chat containers refuse added views: no command of this extension can place the summary on the right.
-   * VS Code moves the summary beside its chat by itself at the learner's first replay open ({@link moveSummaryBesideChatOnce}), so nothing is offered there.
+   * VS Code gives the summary a tab of its own by itself at the learner's first replay open ({@link moveSummaryToOwnSideBarEntryOnce}), so nothing is offered there.
    *
    * Each occasion is offered at most once per editor session. Only the pressed button is an answer: Cursor removes an unanswered
    * notification by itself, so nothing is stored for it and the offer returns in the next editor session.
@@ -19629,6 +20490,7 @@ export class StudyWorkspace {
             view.onDidChangeVisibility(() => {
               // Collapsing the summary never moves the playhead or borrows a live debugger.
               if (this.isSummaryViewInState(view, true)) {
+                this.noteSummaryShown(true)
                 // The Study panel is visible again: the step decisions are read again (another window may have changed them).
                 this.stepUnderstanding.refresh()
                 this.lastPublished = undefined
@@ -19637,6 +20499,8 @@ export class StudyWorkspace {
               if (this.isSummaryViewInState(view, false))
                 this.releaseHiddenSummaryFocus()
             })
+            // The editor resolves a view when it first shows it, and sends no visibility event for that first showing.
+            this.noteSummaryShown(Boolean(view.visible))
             if (this.summaryComposition) {
               this.summaryDocumentActive = true
               view.webview.html = studyHtml('context')
@@ -20056,13 +20920,13 @@ export class StudyWorkspace {
   }
 
   /**
-   * Says that the editor holds exactly two groups, the main editor's one group with no learner's editor (empty, or holding only Codebook's own panes: an entry places its Application pane there before it measures) and one group of another part that holds no editor tab (only a chat, or no tab at all: Cursor 3.30.8 keeps listing its Agent part's group after Close All Editors closed the chat's tab, Cycle 0133 D12), so that a layout read of either part counts one group and the main editor's grid is known without a focus report (F389). With two groups and a read of one, the second group cannot be the main editor's: two main groups would read two.
-   * Cursor reports no keyboard focus for an empty group or a Codebook pane beside its Agent chat part, so the wait of {@link readMainEditorGrid} could never end for an empty main editor. With one group on each side the count a read answers is the main editor's whichever part answered, which is the proof the focus report gives elsewhere. Any other shape (a learner's tab in the first group, more groups, a second part with editors) still needs the report.
+   * Says that the editor holds exactly two groups, the main editor's one group with no learner's editor (empty, or holding only Codebook's own panes: an entry places its Application pane there before it measures) and one group of another part, so that a layout read of either part counts one group and the main editor's grid is known without a focus report (F389). With two groups and a read of one, the second group cannot be the main editor's: two main groups would read two.
+   * The other part may hold a chat only, or no tab at all (Cursor 3.30.8 keeps listing its Agent part's group after Close All Editors closed the chat's tab, Cycle 0133 D12), or the learner's own text tab (VS Code's floating window, Cycle 0161 N7: after View: Close All Editor Groups the main window keeps one empty group, which no focus command reports). Cursor reports no keyboard focus for an empty group or a Codebook pane beside its Agent chat part, and VS Code reports none for an empty group, so the wait of {@link readMainEditorGrid} could never end for an empty main editor. With one group on each side the count a read answers is the main editor's whichever part answered, which is the proof the focus report gives elsewhere. Any other shape (a learner's tab in the first group, more groups) still needs the report.
    * @param count - The group count the layout read answered.
    * @returns `true` for that shape; `false` otherwise.
-   * @example this.isSoleMainGroupBesideChat(1) // => true with an empty first group and Cursor's Agent chat in the second
+   * @example this.isSoleMainGroupBesideOtherPart(1) // => true with an empty first group and Cursor's Agent chat, or VS Code's floating window that shows notes.ts, in the second
    */
-  private isSoleMainGroupBesideChat(count: number): boolean {
+  private isSoleMainGroupBesideOtherPart(count: number): boolean {
     const groups = vscode.window.tabGroups.all
     if (count !== 1 || groups.length !== 2) return false
     // Found by column: Cursor lists its groups in the order they were created, not by column (Cycle 0133 D12 Step 0).
@@ -20073,9 +20937,7 @@ export class StudyWorkspace {
     return Boolean(
       first &&
       other &&
-      first.tabs.every((tab) => this.isCodebookPaneInput(tab.input)) &&
-      // A chat part holds only its chat tab, or no tab at all once Close All Editors closed it (Cursor 3.30.8, Cycle 0133 D12).
-      !holdsEditorTab(other, editorTabInputKinds(vscode)),
+      first.tabs.every((tab) => this.isCodebookPaneInput(tab.input)),
     )
   }
 
@@ -20165,14 +21027,28 @@ export class StudyWorkspace {
     }
   }
 
-  /** Measures the main editor part before {@link arrange} or presentation placement; global chat/floating groups remain protected outside its leaves. @example const grid = await this.readMainEditorGrid(signal, assertCurrent) */
+  /**
+   * Measures the main editor part before {@link arrange} or presentation placement; global chat/floating groups remain protected outside its leaves.
+   * @param signal - Cancellation of the measurement.
+   * @param assertCurrent - The caller's check that its entry is still current.
+   * @param acquireSourceFocus - Takes the main editor's keyboard through the requested citation where the first group has no identifiable tab.
+   * @param beforeScopeFocus - Hands the reader a measurement's announced focus target.
+   * @param keepKeyboardBeyondMain - `true` when the caller runs a layout command next: `vscode.setEditorLayout` acts on the active part, so a keyboard the measurement borrowed from a text editor beyond the main editor (VS Code's floating window) stays in the main editor's first group until the caller gives it back with the grid's `returnKeyboardBeyondMain`, after its command (Cycle 0161 P7); left out, the measurement gives it back before it returns.
+   * @returns The measured main grid; its `returnKeyboardBeyondMain` gives back the keyboard kept for the caller, and does nothing when none was kept.
+   * @example const grid = await this.readMainEditorGrid(signal, assertCurrent)
+   */
   private async readMainEditorGrid(
     signal: AbortSignal | undefined,
     assertCurrent: () => void,
     acquireSourceFocus?: () => Promise<() => void>,
     beforeScopeFocus?: (acquire?: RepositoryFocusTarget) => void,
+    keepKeyboardBeyondMain = false,
   ) {
     let assertAcquiredFocus = (): void => {}
+    // The give-back of a keyboard kept beyond the main editor, set where the borrow found a text editor of another part.
+    let returnKeyboardBeyondMain: (
+      mainGroupCount: number,
+    ) => Promise<void> = async () => {}
     // A preview the run's own debugger opened would keep Cursor from reporting main-editor focus; keep it before anything is measured.
     await this.keepRunOwnedPreviews(signal)
     const assertInitial = this.retainPresentationPlacement(
@@ -20374,7 +21250,7 @@ export class StudyWorkspace {
         !useCitation &&
         !sourceBorrow &&
         emptyFirstGroup &&
-        !this.isSoleMainGroupBesideChat(count)
+        !this.isSoleMainGroupBesideOtherPart(count)
       )
         throw new StudyError(
           'PRESENTATION_UNAVAILABLE',
@@ -20487,7 +21363,7 @@ export class StudyWorkspace {
         sourceEditorReported() ||
         paneFocusReportedBesideChat ||
         paneFocusedBesideChat() ||
-        this.isSoleMainGroupBesideChat(count)
+        this.isSoleMainGroupBesideOtherPart(count)
       this.mainEditorFocusBorrows++
       // How long the probe after the focus command waited; the only time of the borrow that counts against the primary-focus wait.
       let probeElapsedMs = 0
@@ -20794,15 +21670,30 @@ export class StudyWorkspace {
           throw new Error(
             'The focused document changed during native scope measurement.',
           )
-        await this.giveKeyboardBackBeyondMainEditor(
-          editor,
-          editorColumn,
-          count,
-          beforeScopeFocus,
-          signal,
-        )
-        assertCurrent()
-        assertGroups()
+        if (keepKeyboardBeyondMain) {
+          // The caller's layout command acts on the active part, which this give-back would make the floating window; the editor's column is read anew then, since the main editor's new groups move the window's groups to later columns.
+          returnKeyboardBeyondMain = async (mainGroupCount): Promise<void> => {
+            const column = this.textEditorColumnOf(editor)
+            if (column === undefined) return
+            await this.giveKeyboardBackBeyondMainEditor(
+              editor,
+              column,
+              mainGroupCount,
+              beforeScopeFocus,
+              signal,
+            )
+          }
+        } else {
+          await this.giveKeyboardBackBeyondMainEditor(
+            editor,
+            editorColumn,
+            count,
+            beforeScopeFocus,
+            signal,
+          )
+          assertCurrent()
+          assertGroups()
+        }
       }
     }
     const groups = [...vscode.window.tabGroups.all],
@@ -20853,6 +21744,7 @@ export class StudyWorkspace {
       groups: mainGroups,
       assertUnchanged,
       assertFocused: assertAcquiredFocus,
+      returnKeyboardBeyondMain,
       preservesOtherParts: (mainCount: number) => {
         const currentOutside = vscode.window.tabGroups.all
           .filter((group) => group.viewColumn > mainCount)

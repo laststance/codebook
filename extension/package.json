@@ -3,7 +3,7 @@
   "displayName": "codebook",
   "description": "Connect an external agent to source-grounded codebase studies.",
   "publisher": "laststance",
-  "version": "0.2.156",
+  "version": "0.2.157",
   "private": true,
   "engines": {
     "vscode": "^1.120.0",
@@ -346,6 +346,13 @@
           "title": "codebook",
           "icon": "src/assets/book.svg"
         }
+      ],
+      "secondarySidebar": [
+        {
+          "id": "codebookLearningSide",
+          "title": "Learning summary",
+          "icon": "src/assets/learning.svg"
+        }
       ]
     },
     "views": {
@@ -682,11 +689,11 @@
     "@vscode/debugprotocol": "1.68.0",
     "@vscode/vsce": "4.0.0",
     "c8": "12.0.0",
-    "devtools-protocol": "0.0.1759784",
+    "devtools-protocol": "0.0.1761130",
     "esbuild": "0.28.2",
     "eslint": "10.16.0",
     "eslint-config-ts-prefixer": "5.1.0",
-    "fallow": "3.52.0",
+    "fallow": "3.53.0",
     "lint-staged": "17.6.3",
     "typescript": "6.0.3",
     "webpack": "5.113.0",

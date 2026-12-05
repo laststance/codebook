@@ -369,3 +369,252 @@ test('the fake editor that replaces its group objects reports a webview opened b
     await harness.close()
   }
 })
+
+// Value: protects=the fake editor's late report of the active text editor starting only when the close really took the tab in front of the active group; fails_when=a close request that names the focused tab, whose own close the editor refuses, but closes the front tab of another group blanks the active text editor of the file that stays open, so a test of a refused close meets an editor state no host produces; why_new=Cycle 0161 final-range review (CodeRabbit CLI, m20); seam=the harness's tabGroups.close, refuseCloseOfTabsShowing and reportTextEditorLateAfterClose; no_claim=the host's own answer to a request that closes tabs of two groups
+test('the fake editor keeps reporting the focused file after a close request whose refused tab is the focused one while another group closes its front tab', async () => {
+  // Arrange: two groups; the file in the active group refuses to close, and the file in front of the other group does not.
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
+    const closing = harness.focusMutableDraft('closing.txt', 2)
+    const focused = harness.focusMutableDraft('focused.txt', 1)
+    harness.reportTextEditorLateAfterClose()
+    harness.refuseCloseOfTabsShowing('focused.txt')
+
+    // Act
+    const closed = await harness.editor.window.tabGroups.close(
+      [focused.tab, closing.tab],
+      true,
+    )
+
+    // Assert: the refused tab stays open and in front, and the other group's front tab is gone.
+    assert.equal(closed, false)
+    assert.equal(
+      harness.editor.window.activeTextEditor?.document.uri.path
+        .split('/')
+        .at(-1),
+      'focused.txt',
+    )
+    const remainingTabs = harness.editor.window.tabGroups.all.flatMap(
+      (group) => group.tabs,
+    )
+    assert.equal(remainingTabs.includes(closing.tab), false)
+    assert.equal(remainingTabs.includes(focused.tab), true)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the fake editor's late report of the active text editor reaching the reader once per close, in the order the editor delivers it, when a second close follows the first report while the editor's delayed report of the learner's tab is still on its way; fails_when=the timer of the first close's delayed report clears the pending state of the second close's report and tells the listeners the active text editor before the second report was delivered, so a test of the second close sees a report no host sends at that moment; why_new=Cycle 0161 final-range review (CodeRabbit CLI, F8); seam=the harness's closeTabs, reportTextEditorLateAfterClose with learnerSelects and lateTextEditorReportDeliveries; no_claim=the host's own delay between two reports
+test('the fake editor does not end the pending report of a second close when the delayed report of the first close comes due', async () => {
+  // Arrange: one group with notes.txt, front.txt and closing.txt in front; closing the front tab puts front.txt in front, and the learner selects notes.txt before the editor reports.
+  const harness = await workspaceHarness(false)
+  try {
+    const notes = harness.focusMutableDraft('notes.txt')
+    harness.focusMutableDraft('front.txt')
+    const closing = harness.focusMutableDraft('closing.txt')
+    harness.reportTextEditorLateAfterClose({ learnerSelects: 'notes.txt' })
+    const reports: { file: string | undefined; deliveries: number }[] = []
+    let closedSecondTab: Promise<boolean> | undefined
+    const subscription = harness.editor.window.onDidChangeActiveTextEditor(
+      (editor) => {
+        const deliveries = harness.lateTextEditorReportDeliveries().length
+        reports.push({
+          file: editor?.document.uri.path.split('/').at(-1),
+          deliveries,
+        })
+        // The first report names the tab the close put in front; the learner's tab, notes.txt, closes in the next task, before the first report's delayed follow-up is due.
+        if (deliveries === 1 && !closedSecondTab)
+          setImmediate(() => {
+            closedSecondTab = harness.editor.window.tabGroups.close(
+              [notes.tab],
+              true,
+            )
+          })
+      },
+    )
+
+    // Act
+    await harness.editor.window.tabGroups.close([closing.tab], true)
+    await waitUntil(
+      () => harness.lateTextEditorReportDeliveries().length === 2,
+      'the late report of the second close',
+      2_000,
+    )
+    await closedSecondTab
+    subscription.dispose()
+
+    // Assert: the second report is the only one after the first close's two; nothing named the active text editor before it was delivered.
+    assert.deepEqual(reports, [
+      { file: 'front.txt', deliveries: 1 },
+      { file: 'front.txt', deliveries: 2 },
+    ])
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the fake editor applying `vscode.setEditorLayout` to the active part, as VS Code 1.149.0 does (`EditorParts.applyLayout` calls `activePart.applyLayout`), so a test of a layout command sent while a text editor of the floating window has the keyboard sees the window's grid change and the main editor's groups stay; fails_when=the fake applies the layout to the main grid whichever window is focused, so a reader that sends the command with the keyboard in the floating window passes its test and splits the learner's floating window in the editor; why_new=Cycle 0161 P7 (CodeRabbit CLI, final range); seam=the harness's addFloatingEditorWindow and its focus, the fake vscode.setEditorLayout and the tab groups; no_claim=how the editor sizes the new group or a floating window that merges groups
+test('the fake editor splits the floating window, not the main editor, when a layout command comes while a text editor of the floating window has the keyboard', async () => {
+  // Arrange: the main editor has one group; the floating window holds notes.ts in its one group and has the keyboard.
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{}] })
+    harness.addFloatingEditorWindow(['notes.ts']).focus(0)
+
+    // Act
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 0,
+      groups: [{ size: 1 }, { size: 1 }],
+    })
+
+    // Assert: the floating window gained an empty group after notes.ts; the main editor still has its one group.
+    assert.deepEqual(
+      harness.groups.map((group) => ({
+        column: group.viewColumn,
+        tabs: group.tabs.map((tab) => tab.label),
+      })),
+      [
+        { column: 1, tabs: ['article-source.ts'] },
+        { column: 2, tabs: ['notes.ts'] },
+        { column: 3, tabs: [] },
+      ],
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the fake editor keeping the floating window's groups after the main editor's when the main grid gains a group by `vscode.setEditorLayout` while the main window is the active part: the new group takes the next column and the window's groups move on, as the extension API counts the main editor's groups first (1.140.0 `workbench.desktop.main.js` 699:19807); fails_when=the fake takes the floating window's group for the main editor's new second group, so the main editor looks split while its second column holds notes.ts and the window has no group; why_new=Cycle 0161 P7 (CodeRabbit CLI, final range); seam=the harness's addFloatingEditorWindow, the fake vscode.setEditorLayout and the tab groups; no_claim=the new group's size
+test('the fake editor puts the main editor’s new group before the floating window’s group when the main editor has the active part', async () => {
+  // Arrange: the main editor has one group and the keyboard; the floating window holds notes.ts in its one group.
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{}] })
+    harness.addFloatingEditorWindow(['notes.ts'])
+
+    // Act
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 0,
+      groups: [{ size: 1 }, { size: 1 }],
+    })
+
+    // Assert: the main editor has two groups, the second one empty, and notes.ts moved to column 3.
+    assert.deepEqual(
+      harness.groups.map((group) => ({
+        column: group.viewColumn,
+        tabs: group.tabs.map((tab) => tab.label),
+      })),
+      [
+        { column: 1, tabs: ['article-source.ts'] },
+        { column: 2, tabs: [] },
+        { column: 3, tabs: ['notes.ts'] },
+      ],
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the fake editor making the main window the active part again when a document is shown in the main editor with the keyboard while the floating window had it, as VS Code does when `showTextDocument` focuses a group of the main window, so a layout command that follows splits the main editor; fails_when=the fake keeps the floating window as the active part after such a show, so a reader that first takes the main editor's keyboard through a shown source still has its split land in the floating window in a test; why_new=Cycle 0161 P7 (CodeRabbit CLI, final range); seam=the harness's addFloatingEditorWindow and its focus, showTextDocument, the fake vscode.setEditorLayout and the tab groups; no_claim=the keyboard events of the focus change
+test('the fake editor splits the main editor when a layout command follows a document shown with the keyboard in the main editor beside the floating window that had it', async () => {
+  // Arrange: the main editor has one group; the floating window holds notes.ts and has the keyboard.
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{}] })
+    harness.addFloatingEditorWindow(['notes.ts']).focus(0)
+    await writeFile(join(harness.directory, 'shown.ts'), 'export {}\n')
+
+    // Act
+    await harness.editor.window.showTextDocument(
+      harness.editor.Uri.file(join(harness.directory, 'shown.ts')),
+      { viewColumn: 1 },
+    )
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 0,
+      groups: [{ size: 1 }, { size: 1 }],
+    })
+
+    // Assert: the main editor gained its second group before the floating window's group, which keeps notes.ts alone.
+    assert.deepEqual(
+      harness.groups.map((group) => ({
+        column: group.viewColumn,
+        tabs: group.tabs.map((tab) => tab.label),
+      })),
+      [
+        { column: 1, tabs: ['article-source.ts', 'shown.ts'] },
+        { column: 2, tabs: [] },
+        { column: 3, tabs: ['notes.ts'] },
+      ],
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the fake editor leaving the floating window's group alone when the main grid gains a group and then loses it by `vscode.setEditorLayout` while the main window is the active part: VS Code merges only the main part's groups (`EditorParts.applyLayout` calls `activePart.applyLayout`, 1.149.0 `editorParts.ts` 1089), so notes.ts stays in the window's group, which the extension API counts after the main editor's; fails_when=the shrink merges every group past the new count, so notes.ts moves into the main editor's group and the window's group disappears from the tab groups, and a reader that reads the learner's floating tab back after a restored layout passes its test on a state the editor never reaches; why_new=Cycle 0161 Q27 (CodeRabbit CLI, fifth final-range pass); seam=the harness's addFloatingEditorWindow, the fake vscode.setEditorLayout and the tab groups; no_claim=the sizes of the groups after the merge or a floating window that merges its own groups
+test('the fake editor keeps the floating window’s tab in its own group when the main grid grows and then shrinks again', async () => {
+  // Arrange: the main editor has one group; the floating window holds notes.ts in its one group.
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{}] })
+    harness.addFloatingEditorWindow(['notes.ts'])
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 0,
+      groups: [{ size: 1 }, { size: 1 }],
+    })
+
+    // Act: the main editor takes its one group back.
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 0,
+      groups: [{ size: 1 }],
+    })
+
+    // Assert: the main editor has one group, and notes.ts alone is still in the window's group, now the second column.
+    assert.deepEqual(
+      harness.groups.map((group) => ({
+        column: group.viewColumn,
+        tabs: group.tabs.map((tab) => tab.label),
+      })),
+      [
+        { column: 1, tabs: ['article-source.ts'] },
+        { column: 2, tabs: ['notes.ts'] },
+      ],
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the fake editor merging only the main grid's removed groups into the main grid's last kept group when the main grid shrinks beside the floating window, so the Repository Wiki tab of the removed second group joins the source tab of the first while notes.ts stays alone in the window's group; fails_when=the shrink also merges the window's group, so notes.ts joins the main editor's group next to the source and the Wiki tab; why_new=Cycle 0161 Q27 (CodeRabbit CLI, fifth final-range pass); seam=the harness's addFloatingEditorWindow, the fake vscode.setEditorLayout and the tab groups; no_claim=the sizes of the groups after the merge or a floating window that merges its own groups
+test('the fake editor merges the main editor’s removed group into its first group and not the floating window’s group', async () => {
+  // Arrange: the main editor has two groups, the second one showing the Repository Wiki; the floating window holds notes.ts in the group after them.
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
+    harness.addFloatingEditorWindow(['notes.ts'])
+
+    // Act: the main editor shrinks to one group.
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 0,
+      groups: [{ size: 1 }],
+    })
+
+    // Assert: the removed group's tab joined the first group, and notes.ts alone is still in the window's group, now the second column.
+    assert.deepEqual(
+      harness.groups.map((group) => ({
+        column: group.viewColumn,
+        tabs: group.tabs.map((tab) => tab.label),
+      })),
+      [
+        {
+          column: 1,
+          tabs: ['article-source.ts', 'codebook · Repository Wiki'],
+        },
+        { column: 2, tabs: ['notes.ts'] },
+      ],
+    )
+  } finally {
+    await harness.close()
+  }
+})

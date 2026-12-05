@@ -1,4 +1,4 @@
-import { access, chmod, mkdir, rm, stat } from 'node:fs/promises'
+import { access, chmod, mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
@@ -15,13 +15,13 @@ export const CLAUDE_LAUNCHER_GONE_SENTENCE = `Codebook is no longer installed wh
 
 /**
  * The text of the launcher: plain CommonJS with no dependency, so any Node can run it and no Codebook update changes it.
- * It ends at once for the setup check of Codebook's own `claude mcp get` (any value of the variable, the empty one too), says {@link CLAUDE_LAUNCHER_GONE_SENTENCE} and exits 1 when `current.json` is unreadable (also no regular file, or larger than {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}) or names a file that is gone or that cannot be loaded (also one that vanished or lost its read right after the pointer was read), and otherwise loads that bridge file, which reads the agent folder from the same `process.argv`. An error of the bridge's own code is not caught: a broken bundle never reads as "not installed".
+ * It ends at once for a start that carries the setup-check variable, a health check of a `claude mcp` command that Codebook's setup ran (any value of the variable, the empty one too), says {@link CLAUDE_LAUNCHER_GONE_SENTENCE} and exits 1 when `current.json` is unreadable (also no regular file, or larger than {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}) or names a file that is gone or that cannot be loaded (also one that vanished or lost its read right after the pointer was read), and otherwise loads that bridge file, which reads the agent folder from the same `process.argv`. An error of the bridge's own code is not caught: a broken bundle never reads as "not installed".
  */
 const LAUNCHER_TEXT = `'use strict'
 // Starts the Claude Code bridge of the Codebook installation that loaded last. Codebook writes this file; do not edit it.
 const fs = require('node:fs')
 const path = require('node:path')
-// claude mcp get starts this server as a health check, not as a chat session.
+// A claude mcp command of Codebook's setup may start this server as a health check, which is no chat session.
 if (process.env.${CLAUDE_SETUP_CHECK_ENV} !== undefined) process.exit(0)
 const isReadableFile = (file) => {
   try {
@@ -192,13 +192,3 @@ export const hasClaudeLauncher = (storageRoot: string): Promise<boolean> =>
     () => true,
     () => false,
   )
-
-/**
- * Deletes the launcher and its pointer, for the removal once no entry of Claude Code runs them.
- * @param storageRoot - Codebook's private storage.
- * @example await removeClaudeLauncher('/storage')
- */
-export async function removeClaudeLauncher(storageRoot: string): Promise<void> {
-  await rm(claudeLauncherPath(storageRoot), { force: true })
-  await rm(claudeBridgePointerPath(storageRoot), { force: true })
-}

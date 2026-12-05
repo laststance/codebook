@@ -426,7 +426,7 @@ test('Remove Managed Claude Code Setup asks first, removes nothing when the ques
   })
   const question = {
     message:
-      'Remove the Codebook skill and MCP server from the Claude Code extension? Every Claude Code session of yours shares them.',
+      'Remove the Codebook skill from the Claude Code extension? Every Claude Code session of yours shares it. Codebook never removes its MCP server; the result names the command that does.',
     options: { modal: true },
     actions: [REMOVAL_ACTION],
   }
@@ -457,7 +457,7 @@ test('Remove Managed Claude Code Setup asks first, removes nothing when the ques
     },
   ])
   assert.deepEqual(vscodeWindow.informations, [
-    'Codebook removed its skill and its MCP server from the Claude Code extension. A Claude Code chat that is already open keeps the server until you start a new chat.',
+    "Codebook removed its skill from the Claude Code extension. Codebook's Claude Code MCP server named codebook is gone, so Codebook cleared its record of it. A Claude Code chat that is already open keeps the server until you start a new chat.",
   ])
   assert.equal(cursorOutcome, 'This command is available in VS Code only.')
   assert.deepEqual(cursorWindow.questions, [])
@@ -519,7 +519,7 @@ test('Remove Managed Claude Code Setup confirmed during Set Up AI Chat removes a
   )
   assert.match(
     window.shown[2] ?? '',
-    /^information: Codebook removed its skill and its MCP server from the Claude Code extension\./,
+    /^information: Codebook removed its skill from the Claude Code extension\. Codebook's Claude Code MCP server named codebook is gone, so Codebook cleared its record of it\./,
   )
   // The question was asked and answered while the Copilot Chat part was held, and the removal had not run.
   assert.deepEqual(whileCopilotPartHeld, {

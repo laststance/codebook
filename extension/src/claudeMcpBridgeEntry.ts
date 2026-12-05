@@ -8,7 +8,7 @@ import { exitAfterBridgeRefusal } from './utils/exitAfterBridgeRefusal'
 import { parentPidOf } from './utils/parentPidOf'
 
 const agentDir = process.argv[2]
-// `claude mcp get` runs this entry as a health check, not as a chat session: end at once instead of waiting for a window. Any value counts, the empty one too, as in the launcher.
+// A health check of a `claude mcp` command that Codebook's setup ran starts this entry, not a chat session: end at once instead of waiting for a window. Any value counts, the empty one too, as in the launcher.
 if (process.env[CLAUDE_SETUP_CHECK_ENV] !== undefined)
   exitAfterBridgeRefusal(
     'Codebook Claude Code bridge: this start is Codebook checking its own setup, not a chat session.',

@@ -435,7 +435,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.156'
+export const EXTENSION_VERSION = '0.2.157'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -529,12 +529,31 @@ export const CLAUDE_BRIDGE_SELECT_TIMEOUT_MS = 15_000
 export const CLAUDE_BRIDGE_CONNECT_TIMEOUT_MS = 10_000
 /** The longest the Claude Code bridge waits for the process listing that names the parent of its own parent, the window's extension host. */
 export const CLAUDE_PARENT_PID_TIMEOUT_MS = 3_000
-/** The longest one `claude mcp` command (`get`, `add`, `remove`) may run before the setup treats it as failed. */
+/** The longest one `claude mcp` command (`add`, `remove`) may run before the setup treats it as failed. */
 export const CLAUDE_CLI_TIMEOUT_MS = 30_000
-/** The environment variable every `claude mcp` command of the setup carries: `claude mcp get` starts the entry's server as a health check, and a bridge that sees this variable ends at once, because the check is no chat session and names no window. */
+/** The environment variable every `claude mcp` command of the setup carries: Claude Code can start an entry's server as a health check, and a bridge that sees this variable ends at once, because the check is no chat session and names no window. Codebook reads the entry from Claude Code's configuration file and runs no `claude mcp get` or `claude mcp list`, which both start the server. */
 export const CLAUDE_SETUP_CHECK_ENV = 'CODEBOOK_CLAUDE_SETUP_CHECK'
-/** The largest `.mcp.json` of an opened project that the Claude Code setup reads to find a `codebook` server declared there; a larger file is skipped unread, because a real one holds a few servers. */
+/** The largest `.mcp.json` that the Claude Code setup reads to find a `codebook` server declared there, in an opened project (a larger file is skipped unread: it declares nothing) and in the home folder (a larger file is no answer, so the setup and the removal refuse); a real one holds a few servers. */
 export const CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES = 1_048_576
+/** The largest managed file of an organization (`managed-mcp.json`, `managed-settings.json`, a file of `managed-settings.d`) that the Claude Code setup reads to find a `codebook` server the organization provides; a larger file is no answer, so the setup and the removal refuse. A real one holds a policy of a few kilobytes. */
+export const CLAUDE_MANAGED_FILE_MAX_BYTES = 1_048_576
+/** The largest configuration file of Claude Code (`.claude.json` in the home folder or in `CLAUDE_CONFIG_DIR`, or the older `.config.json` in `.claude` or in `CLAUDE_CONFIG_DIR`, which Claude Code uses in its place when it exists) that the Claude Code setup reads to find the `codebook` entry, after it follows a link at the path; a larger file is no answer. 64 MiB, because Claude Code keeps per-project history in this file, which grows far past the few kilobytes of its server entries. */
+export const CLAUDE_USER_CONFIG_MAX_BYTES = 67_108_864
+/** The most links Codebook follows, one after the other, from a Claude Code configuration file that does not exist yet (a dotfiles link to a file that Claude Code has not created) to the path where Claude Code will create it; a longer chain, or a loop, ends at the last path reached. 40 is the number of links Linux follows in one path resolution. */
+export const CLAUDE_CONFIG_LINK_HOPS_MAX = 40
+/** How many more times the bounded read of a file of another program (`readLinkedFileWithinLimit`) repeats the whole read when only its re-check found that the path leads to another file by then. Claude Code replaces `.claude.json` by a rename at every write, so a benign write between the read and the re-check reads as a change, and a second read sees the new file; a file that still changes after this many repeats is refused as `changed`. */
+export const LINKED_FILE_REREAD_ATTEMPTS_MAX = 2
+/**
+ * What the learner reads when a `managed-mcp.json` of an organization stands and declares no `codebook` server: with that file, Claude Code loads only the servers it defines (plus `managedMcpServers`), so no entry in the user scope, Codebook's included, ever loads.
+ * Called by the Claude Code setup (`ensureClaudeMcpEntry`) instead of reporting an entry ready or adding one; the removal never shows it, because taking away an entry that never loads is harmless (Claude Code's "Exclusive control with managed-mcp.json", https://code.claude.com/docs/en/managed-mcp).
+ * @param managedFilePath - The `managed-mcp.json` as Codebook found it.
+ * @returns The refusal sentence, which names that file and the one way out.
+ * @example claudeManagedExclusiveSentence('/etc/claude-code/managed-mcp.json') // => "Your organization's managed-mcp.json at /etc/claude-code/managed-mcp.json controls which MCP servers Claude Code loads, so a codebook entry that Codebook adds would not load. Ask your administrator to add Codebook's server to that file."
+ */
+export const claudeManagedExclusiveSentence = (
+  managedFilePath: string,
+): string =>
+  `Your organization's managed-mcp.json at ${managedFilePath} controls which MCP servers Claude Code loads, so a ${CLAUDE_MCP_SERVER_NAME} entry that Codebook adds would not load. Ask your administrator to add Codebook's server to that file.`
 /** The largest record of the entry Codebook added to Claude Code (`claude-mcp/entry.json`: one command and its arguments) that is read; a larger file is no record, because the one Codebook writes is a few hundred bytes. The launcher reads its pointer (`claude-mcp/current.json`: one path) within the same bound. */
 export const CLAUDE_MCP_RECORD_LIMIT_BYTES = 16_384
 /** Longest wait for the receipts check the Devin Desktop bridge runs before it opens a new upstream session after the first one expired. */
@@ -1028,16 +1047,58 @@ export const FOREIGN_PREVIEW_ACTION = {
   keepOpen: 'Keep Tab Open',
   close: 'Close Tab',
 } as const
-/** Profile-wide (global state) key recording that Codebook moved the Learning summary beside VS Code's chat once, at the learner's first replay open; it keeps that move to once, so a place the learner chose afterwards is never overridden (F209, D31). */
+/** Profile-wide (global state) key that a release before Cycle 0161 wrote after it moved the Learning summary into VS Code's Chat container at the learner's first replay open (F209, D31). It is read only now: a profile that carries it is never moved again by itself, because Codebook cannot tell its own earlier placement from a place the learner chose afterwards (Issue 405, D1, owner decision O2); the learner is asked instead ({@link SUMMARY_IN_CHAT_OFFER}). */
 export const SUMMARY_BESIDE_CHAT_MOVED_KEY =
   'codebook.summaryBesideChatMoved.v1'
-/** VS Code's internal command that moves views into a container; its argument is {@link SUMMARY_BESIDE_CHAT_MOVE_ARGUMENT}. Internal to VS Code, so a missing or refusing command is expected and only reported (F209). */
-export const MOVE_VIEWS_COMMAND = 'vscode.moveViews'
-/** The argument that moves the Learning summary into VS Code's Chat container, the secondary side bar the PNG's region 2 shows (F209, D31). */
-export const SUMMARY_BESIDE_CHAT_MOVE_ARGUMENT = {
-  viewIds: ['codebook.learningSummary'],
-  destinationId: 'workbench.panel.chat',
+/**
+ * Profile-wide (global state) key holding the one placement status of the Learning summary's own tab in the secondary side bar ({@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS}); a profile that holds no value was never moved by this release (Cycle 0161, Issue 405, D1).
+ *
+ * One key holds the whole state, so no second key can disagree with it: a write that fails for one value cannot leave another value standing that undoes the learner's placement. The move runs automatically only in a profile with no value, so it runs at most once per profile; a profile whose summary was shown before the learner's first replay open holds {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.shown} and is offered the move instead. A value this release does not know (a newer Codebook's) is left alone: nothing is moved and nothing is told.
+ */
+export const SUMMARY_OWN_SIDE_BAR_ENTRY_KEY =
+  'codebook.summaryOwnSideBarEntry.v1'
+/** The values of {@link SUMMARY_OWN_SIDE_BAR_ENTRY_KEY}, in the order a placement passes through them. */
+export const SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS = {
+  /** Written, when the profile holds no status and not the older release's flag, the first time the Learning summary view became visible outside the learner's own first replay open (the learner opened its Activity Bar icon, or moved it with the editor's own Move View command, which opens the view where it lands). Codebook cannot tell where the learner left the view, so the learner's first open moves nothing and offers the move instead ({@link SUMMARY_IN_CHAT_OFFER}), in each editor session until a button answers (v9 contract 5A: a manual layout choice is kept). No API reports where a view stands. */
+  shown: 'shown',
+  /** Written, and read back, before `vscode.moveViews` runs. Found at a later open it means the move gave no answer (the editor ended during it, or the answer was not stored): nobody knows where the summary sits, so the learner is told ({@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}) in each editor session until a button answers, and the move is never run again. */
+  pending: 'pending',
+  /** Written after `vscode.moveViews` returned. Nothing is moved or told at later opens, and the learner's own place is never changed back. */
+  moved: 'moved',
+  /** Written when the editor refused or lacked `vscode.moveViews`, or when the profile did not keep {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.pending}. Each editor session tells the learner once how to place the summary by hand ({@link SUMMARY_MOVE_REFUSED_NOTICE}) until a button answers; the move is never run again. */
+  refused: 'refused',
+  /** Written after the learner answered a notice: {@link SUMMARY_KEEP_PLACE_ACTION} (nothing is moved), or the Move View list a notice's {@link SUMMARY_PLACEMENT_ACTION} opened. Nothing is moved or told at later opens. */
+  answered: 'answered',
 } as const
+/** One value of {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS}. */
+export type SummaryOwnSideBarEntryStatus =
+  (typeof SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS)[keyof typeof SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS]
+/** VS Code's internal command that moves views into a container; its argument is {@link SUMMARY_OWN_SIDE_BAR_ENTRY_MOVE_ARGUMENT}. Internal to VS Code, so a missing or refusing command is expected and only reported (F209). */
+export const MOVE_VIEWS_COMMAND = 'vscode.moveViews'
+/** How long the learner's Open waits for {@link MOVE_VIEWS_COMMAND} to answer: the command answers within milliseconds, and an Open that waited for an editor that never answers would never show the Learning summary. At the bound the Open goes on and the learner is told the move is unconfirmed ({@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}); the profile keeps {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.pending}, and a late answer changes nothing (Cycle 0161 final-range review). */
+export const SUMMARY_MOVE_VIEWS_TIMEOUT_MS = PRESENTATION_READY_TIMEOUT_MS
+/**
+ * The argument that moves the Learning summary into the empty container `codebookLearningSide` the manifest declares in the secondary side bar: a tab of its own beside the chats, as wide as the column, as the PNG's region 2 shows (Cycle 0161, Issue 405, D1).
+ *
+ * Why not `workbench.panel.chat` as before: that moved the view into VS Code's Chat container as a pane of about 120-140 px under its Chat view, which hid Open article, the question, the sequence, the steps and I understand this step. Why an empty container: Cursor puts a container with a view in the secondary side bar into its primary side bar as a 120 px Explorer section, so the summary view stays declared in the Activity Bar container `codebookLearning` and only VS Code and Devin Desktop move it (E1, Issue 405).
+ */
+export const SUMMARY_OWN_SIDE_BAR_ENTRY_MOVE_ARGUMENT = {
+  viewIds: ['codebook.learningSummary'],
+  destinationId: 'workbench.view.extension.codebookLearningSide',
+} as const
+/** What a profile the older release moved into VS Code's Chat container, or one whose summary was shown before the learner's first replay open ({@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.shown}), is asked at the learner's replay open, once per editor session and until a button answers, with {@link SUMMARY_OWN_TAB_ACTION} and {@link SUMMARY_KEEP_PLACE_ACTION} as its two buttons. The text claims nothing about where the summary sits now: Codebook cannot tell the older release's move, or a view it never saw placed, from a place the learner chose, and the older move may have been refused (Cycle 0161, Issue 405, D1, R7, owner decision O2). */
+export const SUMMARY_IN_CHAT_OFFER =
+  'Codebook can give the Learning summary a tab of its own in the secondary side bar, beside the chats, where all of it shows.'
+/** The button of {@link SUMMARY_IN_CHAT_OFFER} that answers yes: it runs the move, which writes {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS} `pending` before it and `moved` or `refused` after it. */
+export const SUMMARY_OWN_TAB_ACTION = 'Move to Own Tab'
+/** The button of {@link SUMMARY_IN_CHAT_OFFER} that answers no: it writes {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS} `answered` and moves nothing, so neither the notice nor the move comes again. */
+export const SUMMARY_KEEP_PLACE_ACTION = 'Keep Current Place'
+/** What the learner of a profile whose move the editor refused or lacked (`vscode.moveViews`) is told, once per editor session until the button answers; its button, {@link SUMMARY_PLACEMENT_ACTION}, opens the editor's own Move View list, because a refused command cannot usefully be run again, and then writes {@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.answered}. */
+export const SUMMARY_MOVE_REFUSED_NOTICE =
+  'Codebook could not give the Learning summary a tab of its own in the secondary side bar. To place it yourself, choose "New Secondary Side Bar Entry" in the list that opens.'
+/** What the learner of a profile whose move gave no answer ({@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.pending} found at a later open) is told, once per editor session until the button answers. It claims nothing about where the summary sits: the move may have finished before the editor ended. Its button is {@link SUMMARY_PLACEMENT_ACTION}, as for {@link SUMMARY_MOVE_REFUSED_NOTICE}. */
+export const SUMMARY_MOVE_UNCONFIRMED_NOTICE =
+  'Codebook could not confirm that the Learning summary moved into a tab of its own in the secondary side bar. If it is not there, choose "New Secondary Side Bar Entry" in the list that opens to place it yourself.'
 /** The Application pane's own title: at its creation, and again when another writer takes its document after a browser replay retitled it (Cycle 0052 task 4). */
 export const APPLICATION_PANE_TITLE = 'codebook · Application'
 /** The Application pane's title while it shows a browser replay's recorded frames. */

@@ -102,6 +102,8 @@ function isFakeStackFrame(
 }
 type NativeVariablesHiding =
   'never-opened' | 'missed-the-stop' | 'shows-another-session'
+/** How a late text editor report of `reportTextEditorLateAfterClose` reached the reader: `layout read` while a layout read was in flight, `timer` after the model's own delay. */
+type LateTextEditorReportDelivery = 'layout read' | 'timer'
 
 /** The errors that listeners of `onDidChangeVisibleTextEditors` threw in tests whose harness closed since the last hook run; reported once by the `afterEach` hook below, so the failure stands beside the test's own assertion error and never replaces it (F405). */
 const unreportedListenerErrors: unknown[] = []
@@ -659,6 +661,14 @@ export async function workspaceHarness(
     SourceEditor & { group: (typeof groups)[number] }
   >()
   let lateEditorAfterLeftoverClose = false
+  // In the model of `reportTextEditorLateAfterClose`, a close of the focused tab reports the next tab's text editor during the next layout read; the report waiting for it.
+  let textEditorReportAtLayoutRead = false
+  let pendingLateTextEditorReport:
+    ((delivery: LateTextEditorReportDelivery) => void) | undefined
+  // How each late report of the model reached the reader: while a layout read was in flight, or by the timer that stands in for the host's own delay.
+  const lateTextEditorReportDeliveries: LateTextEditorReportDelivery[] = []
+  // The learner's selection of another tab of the front group that comes before the late report is delivered (`learnerSelects` of `reportTextEditorLateAfterClose`); the report then names the tab that closed's neighbour, no longer the front one.
+  let learnerSelectionBeforeLateTextEditorReport: (() => void) | undefined
   // The captured document the active text editor still reports for a moment after its leftover tab closed.
   let staleEditorAfterLeftoverClose: SourceEditor | undefined
   const deadPaneTabs = new Set<Tab>()
@@ -700,6 +710,8 @@ export async function workspaceHarness(
   let redirectsShowsToLastActiveMainGroup = false
   /** See `failNewGroupBelow`. */
   let newGroupBelowFails = false
+  /** See `refuseShowsIntoAgentPartGroup`. */
+  let refusesShowsIntoAgentPartGroup = false
   /** The main editor's last active group, as {@link noteLastActiveMainGroup} followed it; only read by the model of `redirectShowsBesideChatToLastActiveGroup` and by `lastActiveMainColumn`. */
   let lastActiveMainGroup: (typeof groups)[number] | undefined
   /** See `holdNextTabCloseEffect`. */
@@ -977,6 +989,9 @@ export async function workspaceHarness(
     | undefined
   let nextHistoricalDebugDisposal:
     { wait: Promise<void>; entered(): void } | undefined
+  /** The hold of {@link TestReplayDebugger.retire}, the first await of a recorded presentation, set by `holdNextHistoricalDebugRetire`. */
+  let nextHistoricalDebugRetire:
+    { wait: Promise<void>; entered(): void } | undefined
   let nextRecordingReveal: { wait: Promise<void>; entered(): void } | undefined
   let registeredHistoricalDebuggers = 0
   /** The source document of the stop the fake historical debugger presented last with values, which the fake editor's {@link NATIVE_DEBUG_FOCUS_SESSION_COMMAND} reveals (`revealHistoricalStopSource`, row 721). */
@@ -1182,12 +1197,19 @@ export async function workspaceHarness(
         check()
       })
     }
-    /** Mirrors the real owner's cancellable retirement of a different recorded stop; no native session exists here. @example await debuggerView.retire(snapshot, signal) */
+    /** Mirrors the real owner's cancellable retirement of a different recorded stop; no native session exists here. A held retirement (`holdNextHistoricalDebugRetire`) models the editor still stopping the earlier stop, before the presentation reads its source. @example await debuggerView.retire(snapshot, signal) */
     async retire(
       _snapshot: ReplayDebugSnapshot | undefined,
       signal: AbortSignal,
     ): Promise<void> {
       signal.throwIfAborted()
+      const held = nextHistoricalDebugRetire
+      if (held) {
+        nextHistoricalDebugRetire = undefined
+        held.entered()
+        await held.wait
+        signal.throwIfAborted()
+      }
     }
     invalidate(label = 'Not recorded at this moment'): void {
       historicalDebugInvalidations++
@@ -1999,6 +2021,35 @@ export async function workspaceHarness(
       : 1
   }
   /**
+   * Gives VS Code's floating window of text editors a layout as its own grid, as `vscode.setEditorLayout` does while that window is the active part: a layout that names more leaves than the window has adds empty groups after its last group, and no group of the main editor is touched.
+   * @param floating - The floating window the layout is applied to.
+   * @param layout - The layout the command was given.
+   * @throws When the layout names fewer leaves than the window has groups, which the fake editor does not model (a merge of the window's tabs).
+   * @example applyLayoutToFloatingWindow(floatingEditorWindow, { orientation: 0, groups: [{}, {}] }) // a window of one group gets a second, empty one at the next column
+   */
+  function applyLayoutToFloatingWindow(
+    floating: NonNullable<typeof floatingEditorWindow>,
+    layout: unknown,
+  ): void {
+    const count = nativeGroupCount(layout)
+    assert.ok(
+      count >= floating.groups.length,
+      'The fake editor does not model a floating window that merges groups.',
+    )
+    const opened: typeof groups = []
+    // New groups follow the window's last group, which is the last group of the editor.
+    for (let index = floating.groups.length; index < count; index++) {
+      const created = nativeGroup(
+        Math.max(...groups.map((group) => group.viewColumn)) + 1,
+        true,
+      )
+      floating.groups.push(created)
+      opened.push(created)
+    }
+    floating.layout = structuredClone(layout)
+    if (opened.length) changedGroups({ opened, closed: [], changed: [] })
+  }
+  /**
    * Removes one leaf of a measured editor layout, as the editor does when it closes an emptied group: a branch left with one child is replaced by that child.
    * @param layout - The layout the editor reports, with nested `groups`.
    * @param leafIndex - The zero-based position of the removed group among the layout's leaves.
@@ -2787,6 +2838,18 @@ export async function workspaceHarness(
     )
   }
   /**
+   * Says whether a group belongs to the main editor part, whose grid keeps its last group even when empty; the chat part's group and the groups of VS Code's floating window are parts of their own.
+   * @param candidate - The group.
+   * @returns `true` for a group of the main editor part.
+   * @example groups.filter(isMainEditorGroup)
+   */
+  function isMainEditorGroup(candidate: (typeof groups)[number]): boolean {
+    return (
+      candidate !== separateEditorPart?.group &&
+      !floatingEditorWindow?.groups.includes(candidate)
+    )
+  }
+  /**
    * Removes an emptied native group for {@link closeTabs} and pane disposal, modelling the host's editor-part focus restoration.
    * @param emptied - The current group whose last tab closed.
    * @param preserveFocus - Whether the close suppresses native restoration after the grid contracts.
@@ -2797,7 +2860,7 @@ export async function workspaceHarness(
     preserveFocus = true,
   ): void {
     const main = groups
-      .filter((candidate) => candidate !== separateEditorPart?.group)
+      .filter(isMainEditorGroup)
       .toSorted((left, right) => left.viewColumn - right.viewColumn)
     // The editor keeps its last group even when it is empty.
     if (main.length < 2 || !groups.includes(emptied)) return
@@ -2919,7 +2982,9 @@ export async function workspaceHarness(
    */
   function closeTabs(tabs: Tab[], preserveFocus = true): boolean {
     let accepted = true,
-      closedActiveLeftover = false
+      closedActiveLeftover = false,
+      closedFocusedTab = false
+    const focusedBeforeClose = activeTabGroup.activeTab
     const emptiedByDeadPane: typeof groups = [],
       groupCountBefore = groups.length
     for (const group of groups) {
@@ -2933,6 +2998,12 @@ export async function workspaceHarness(
       const active = group.activeTab,
         heldDeadPane = requested.some((tab) => deadPaneTabs.has(tab))
       group.tabs = group.tabs.filter((tab) => !tabs.includes(tab))
+      // The focused tab is closed only where the editor took it out of its group; a request that names it while its close is refused leaves it open.
+      if (
+        focusedBeforeClose !== undefined &&
+        requested.includes(focusedBeforeClose)
+      )
+        closedFocusedTab = true
       // The model of `closeEmptiedGroupAtInsertion` remembers every group a tab close left empty.
       if (!group.tabs.length) groupsEmptiedByClose.add(group)
       // The group shows another editor, or none, once the tab it showed is closed.
@@ -2959,9 +3030,7 @@ export async function workspaceHarness(
       .map((group) => group.viewColumn)
       .toSorted((left, right) => right - left)
     for (const emptiedColumn of emptiedColumns) {
-      const mainGroups = groups.filter(
-        (candidate) => candidate !== separateEditorPart?.group,
-      )
+      const mainGroups = groups.filter(isMainEditorGroup)
       if (!nativeLayout || mainGroups.length === 1) break
       const emptied = mainGroups.find(
         (candidate) =>
@@ -2982,7 +3051,41 @@ export async function workspaceHarness(
       tabs.some((tab) => !groups.some((group) => group.tabs.includes(tab)))
     )
       replaceGroupObjects([], undefined, true, false, true)
-    if (closedActiveLeftover) {
+    if (
+      closedActiveLeftover &&
+      textEditorReportAtLayoutRead &&
+      closedFocusedTab
+    ) {
+      // The tab model already names the next tab while the active text editor is unset; the editor reports it during the next layout read, or by itself later.
+      partialFocusEditor = undefined
+      const lateEditor = focusedSourceEditor()
+      partialFocusEditor = { value: undefined }
+      const report = (delivery: LateTextEditorReportDelivery): void => {
+        if (pendingLateTextEditorReport !== report) return
+        pendingLateTextEditorReport = undefined
+        lateTextEditorReportDeliveries.push(delivery)
+        const learnerSelection = learnerSelectionBeforeLateTextEditorReport
+        learnerSelectionBeforeLateTextEditorReport = undefined
+        if (!learnerSelection) {
+          partialFocusEditor = undefined
+          activeTextEditorChanged(focusedSourceEditor())
+          return
+        }
+        // The tab model names the learner's tab first; the stale report still names the tab the close put in front, and the editor's report of the learner's tab follows after the host's own delay.
+        learnerSelection()
+        const staleReceipt = { value: lateEditor }
+        partialFocusEditor = staleReceipt
+        activeTextEditorChanged(lateEditor)
+        runEditorChangeLater(() => {
+          // A later close's pending report replaced this receipt: its own report ends it, and this timer neither clears it nor tells the listeners early.
+          if (partialFocusEditor && partialFocusEditor !== staleReceipt) return
+          partialFocusEditor = undefined
+          activeTextEditorChanged(focusedSourceEditor())
+        }, 60)
+      }
+      pendingLateTextEditorReport = report
+      runEditorChangeLater(() => report('timer'), 60)
+    } else if (closedActiveLeftover) {
       if (lateEditorAfterLeftoverClose || staleEditorAfterLeftoverClose) {
         // The tab model already names the next tab while the active text editor is still unset, or still shows the document of the tab that closed.
         partialFocusEditor = { value: staleEditorAfterLeftoverClose }
@@ -4671,6 +4774,13 @@ export async function workspaceHarness(
             throw new Error(`command '${name}' not found`)
           if (name === 'vscode.moveViews') {
             moveViewsCalls.push(structuredClone(layout))
+            // A test may hold the move, as an editor whose move gives no answer does (`holdNextCommand`).
+            const heldMove = nextCommand
+            if (heldMove?.name === name) {
+              nextCommand = undefined
+              heldMove.entered()
+              await heldMove.wait
+            }
             return
           }
           // A context key changes no pane, focus or layout; it is kept apart from the recorded native commands.
@@ -5122,6 +5232,12 @@ export async function workspaceHarness(
               await new Promise<void>((resolve) => setImmediate(resolve))
               deliverNextTabActivation()
             }
+            // VS Code reports the text editor of the tab a close put in front while a layout read armed after that close is in flight.
+            const deliverLateTextEditorReport = pendingLateTextEditorReport
+            if (deliverLateTextEditorReport) {
+              await new Promise<void>((resolve) => setImmediate(resolve))
+              deliverLateTextEditorReport('layout read')
+            }
             if (reactivatesPreviousGroupAtLayoutRead) {
               layoutReadsUntilReactivation -= 1
               if (layoutReadsUntilReactivation <= 0) {
@@ -5205,6 +5321,11 @@ export async function workspaceHarness(
             return layout
           }
           if (name === 'vscode.setEditorLayout') {
+            // VS Code applies the layout to the active part (`EditorParts.applyLayout` calls `activePart.applyLayout`, 1.149.0 `editorParts.ts` 1089): the focused floating window takes it as its own grid, and the main window's groups stay as they are.
+            if (floatingEditorWindow?.active) {
+              applyLayoutToFloatingWindow(floatingEditorWindow, layout)
+              return
+            }
             const previousMainGroupCount = nativeGroupCount(editorLayout)
             explicitEditorLayout = true
             maximizedEditorGroup = false
@@ -5245,8 +5366,26 @@ export async function workspaceHarness(
                 }
               : structuredClone(settledLayout)
             settlementPending = transientLayout
-            // Native applyLayout preserves group identities when only their geometry changes, including every other editor part.
+            // A main grid that gains groups beside VS Code's floating window creates them after its last group, and the window's groups move to the columns after them (the extension API counts the main editor's groups first).
             if (
+              nativeLayout &&
+              floatingEditorWindow &&
+              nativeGroupCount(layout) > previousMainGroupCount
+            ) {
+              const count = nativeGroupCount(layout)
+              for (const group of floatingEditorWindow.groups)
+                group.viewColumn += count - previousMainGroupCount
+              const opened: typeof groups = []
+              for (
+                let column = previousMainGroupCount + 1;
+                column <= count;
+                column++
+              )
+                opened.push(nativeGroup(column, true))
+              changedGroups({ opened, closed: [], changed: [] })
+            }
+            // Native applyLayout preserves group identities when only their geometry changes, including every other editor part.
+            else if (
               nativeLayout &&
               nativeGroupCount(layout) !== previousMainGroupCount
             ) {
@@ -5254,10 +5393,9 @@ export async function workspaceHarness(
                 activeColumnBeforeMerge = activeTabGroup.viewColumn
               for (let column = 1; column <= count; column++)
                 nativeGroup(column, true)
+              // Only the main part's groups past the new count merge: a layout applies to the active part, so the floating window's groups (counted after the main editor's) and the separate part stay as they are.
               let removed = groups.filter(
-                (group) =>
-                  group !== separateEditorPart?.group &&
-                  group.viewColumn > count,
+                (group) => isMainEditorGroup(group) && group.viewColumn > count,
               )
               // Preserve the old wrappers' pre-merge tabs so exact-equality matching cannot pass accidentally.
               if (cursorGroupWrappers && removed.length) {
@@ -5267,12 +5405,12 @@ export async function workspaceHarness(
                   ...groups
                     .filter(
                       (group) =>
-                        group === separateEditorPart?.group ||
+                        !isMainEditorGroup(group) ||
                         cursorTwoEventContraction ||
                         group.viewColumn <= count,
                     )
                     .map((group) =>
-                      group === separateEditorPart?.group
+                      !isMainEditorGroup(group)
                         ? group
                         : replacedBy(group, {
                             ...group,
@@ -5283,8 +5421,7 @@ export async function workspaceHarness(
                 if (cursorTwoEventContraction)
                   removed = groups.filter(
                     (group) =>
-                      group !== separateEditorPart?.group &&
-                      group.viewColumn > count,
+                      isMainEditorGroup(group) && group.viewColumn > count,
                   )
               }
               const destination = nativeGroup(count)
@@ -5312,6 +5449,9 @@ export async function workspaceHarness(
                   if (group.tabs.includes(view.nativeTab))
                     view.viewColumn = count
               }
+              // The window's groups follow the main editor's remaining groups in the extension API's columns, as they moved on when the main grid gained groups.
+              for (const group of floatingEditorWindow?.groups ?? [])
+                group.viewColumn += count - previousMainGroupCount
               // Cursor first reports copied tabs in both groups, then closes the emptied source group in a second wrapper resync.
               if (cursorTwoEventContraction && removed.length) {
                 changedGroups({ opened: [], closed: [], changed: [...groups] })
@@ -5325,11 +5465,10 @@ export async function workspaceHarness(
                   ...groups
                     .filter(
                       (group) =>
-                        group === separateEditorPart?.group ||
-                        group.viewColumn <= count,
+                        !isMainEditorGroup(group) || group.viewColumn <= count,
                     )
                     .map((group) =>
-                      group === separateEditorPart?.group
+                      !isMainEditorGroup(group)
                         ? group
                         : replacedBy(group, {
                             ...group,
@@ -5344,24 +5483,24 @@ export async function workspaceHarness(
                 groups.length,
                 ...groups.filter(
                   (group) =>
-                    group === separateEditorPart?.group ||
-                    group.viewColumn <= count,
+                    !isMainEditorGroup(group) || group.viewColumn <= count,
                 ),
               )
               if (separateEditorPart)
                 separateEditorPart.group.viewColumn = count + 1
-              // Cursor can replace wrappers again after the merge; native input and visible editors follow those surviving groups.
-              activeTabGroup =
-                groups.find(
-                  (group) =>
-                    group.viewColumn ===
-                    (removed.some(
-                      (previous) =>
-                        previous.viewColumn === activeColumnBeforeMerge,
-                    )
-                      ? count
-                      : activeColumnBeforeMerge),
-                ) ?? activeTabGroup
+              // Cursor can replace wrappers again after the merge; native input and visible editors follow those surviving groups. A group of the floating window keeps the name it had: its column moved with the merge and no main group was removed from it.
+              if (!floatingEditorWindow?.groups.includes(activeTabGroup))
+                activeTabGroup =
+                  groups.find(
+                    (group) =>
+                      group.viewColumn ===
+                      (removed.some(
+                        (previous) =>
+                          previous.viewColumn === activeColumnBeforeMerge,
+                      )
+                        ? count
+                        : activeColumnBeforeMerge),
+                  ) ?? activeTabGroup
               for (const editor of new Set([
                 ...visibleSourceEditors,
                 lastSourceEditor,
@@ -5586,6 +5725,17 @@ export async function workspaceHarness(
             if (lastActive && options.viewColumn !== lastActive.viewColumn)
               options = { ...options, viewColumn: lastActive.viewColumn }
           }
+          // In the model of `refuseShowsIntoAgentPartGroup`, a show that still names the Agent part's group is refused: the editor opens nothing and the extension host rejects the call.
+          if (
+            refusesShowsIntoAgentPartGroup &&
+            separateEditorPart &&
+            !separateEditorPart.floatingVsCodeChat &&
+            options &&
+            options.viewColumn === separateEditorPart.group.viewColumn
+          )
+            throw new Error(
+              `Could NOT open editor for "${sourceDocument.uri.toString()}"`,
+            )
           textDocumentShows.push({
             name: basename(sourceDocument.uri.path),
             viewColumn: options?.viewColumn,
@@ -5654,6 +5804,10 @@ export async function workspaceHarness(
             innerFocusedPanel = undefined
             leaveChatForMainEditor()
             noteLastActiveMainGroup()
+            // A document shown with the keyboard makes the window of its group the focused one: the main window, or VS Code's floating window.
+            if (floatingEditorWindow)
+              floatingEditorWindow.active =
+                floatingEditorWindow.groups.includes(group)
             // A text document shown with the focus takes the keyboard from the page body.
             keyboardOnBody = false
             keyboardInView = false
@@ -6179,6 +6333,20 @@ export async function workspaceHarness(
       summary.visible = false
       for (const listener of summaryVisibilityListeners) listener()
     },
+    /**
+     * Models the editor showing the Learning summary view with no command of the reader: the learner opens its Activity Bar icon, or the editor's own Move View command opens the view where it lands. As VS Code does, the editor resolves the view at its first showing and sends a visibility event only for a change after that.
+     * @example await harness.showSummaryViewByEditor()
+     */
+    async showSummaryViewByEditor(): Promise<void> {
+      assert.ok(summaryProvider)
+      summary.visible = true
+      if (!summaryResolved) {
+        summaryResolved = true
+        await summaryProvider.resolveWebviewView(summary)
+        return
+      }
+      for (const listener of summaryVisibilityListeners) listener()
+    },
     /** Changes the Saved Study Limit setting and tells the reader, as the editor does when the learner edits Settings. @example harness.setSavedStudyCapacity(2) */
     setSavedStudyCapacity(value: unknown): void {
       savedStudyCapacity = value
@@ -6545,6 +6713,17 @@ export async function workspaceHarness(
       return { observed, release }
     },
     innerFocusedPanel: () => innerFocusedPanel,
+    /**
+     * Names the file whose text editor has the keyboard: the editor is the active text editor, stands in front of the active group, and neither a pane, a view, a side bar, the page body nor a chat has the keyboard ({@link textEditorHasKeyboardIn}); the active group and the active text editor alone do not tell, since a view takes the keyboard without changing either.
+     * @returns The file's name, or `undefined` while no text editor has the keyboard.
+     * @example harness.focusMutableDraft('notes.ts', 3); harness.textEditorWithKeyboard() // => 'notes.ts'
+     */
+    textEditorWithKeyboard: (): string | undefined => {
+      const editor = focusedSourceEditor()
+      return editor && textEditorHasKeyboardIn(activeTabGroup)
+        ? fileNameOf(editor.document.uri.toString())
+        : undefined
+    },
     changeWindowFocus(focused: boolean): void {
       windowState.focused = focused
       for (const listener of windowListeners) listener(windowState)
@@ -6831,7 +7010,7 @@ export async function workspaceHarness(
       activeTextEditorChanged(editor)
       changedGroups({ opened: [], closed: [], changed: [group] })
     },
-    /** The arguments of every `vscode.moveViews` the reader ran. @example harness.moveViewsCalls() // => [{ viewIds: ['codebook.learningSummary'], destinationId: 'workbench.panel.chat' }] */
+    /** The arguments of every `vscode.moveViews` the reader ran. @example harness.moveViewsCalls() // => [{ viewIds: ['codebook.learningSummary'], destinationId: 'workbench.view.extension.codebookLearningSide' }] */
     moveViewsCalls: () => [...moveViewsCalls],
     /** What the listeners of `onDidChangeVisibleTextEditors` threw; the fake isolates a throwing listener as the extension host does and keeps its error here. @example assert.deepEqual(harness.visibleEditorListenerErrors, []) */
     visibleEditorListenerErrors,
@@ -6839,7 +7018,7 @@ export async function workspaceHarness(
     workspaceState,
     /** The fake `globalState` of the extension context, as the reader gets it: values are kept as JSON and a missing key answers the default. @example harness.globalState.get('key', false) */
     globalState,
-    /** The fake profile-wide state (`globalState`) of the extension context. @example harness.profileState.get('codebook.summaryBesideChatMoved.v1') */
+    /** The fake profile-wide state (`globalState`) of the extension context. @example harness.profileState.get('codebook.summaryOwnSideBarEntry.v1') */
     profileState,
     movePanel(kind: string, column: number): void {
       const panel = [...panels].find((panel) => panel.kind === kind)
@@ -8383,6 +8562,34 @@ export async function workspaceHarness(
         },
       }
     },
+    /** Makes the editor report the active text editor late after any close that took the front tab of the active group: its tab model names the tab that took its place at once, and the text editor of that tab is reported while the next layout read is in flight, or 60 ms later without one, as VS Code 1.149.0 does (Cycle 0161 take `fresh-recording-open`: package.json named in the tab model 12 ms before the active text editor, during a placement's layout read). `learnerSelects` names a text tab of that group (a part of its document's URI) that the learner selects just before the report: the tab model then names that tab, and the report, now stale, still names the tab the close put in front. @example harness.reportTextEditorLateAfterClose(); harness.reportTextEditorLateAfterClose({ learnerSelects: 'notes.md' }) */
+    reportTextEditorLateAfterClose(
+      options: { learnerSelects?: string } = {},
+    ): void {
+      textEditorReportAtLayoutRead = true
+      const { learnerSelects } = options
+      if (learnerSelects === undefined) return
+      learnerSelectionBeforeLateTextEditorReport = (): void => {
+        const group = activeTabGroup
+        const tab = group.tabs.find(
+          (candidate) =>
+            candidate.input instanceof TabInputText &&
+            candidate.input.uri.toString().includes(learnerSelects),
+        )
+        assert.ok(
+          tab,
+          `The front group must hold a text tab of ${learnerSelects}`,
+        )
+        group.activeTab = tab
+        for (const listener of tabChangeListeners)
+          listener({ opened: [], closed: [], changed: [tab] })
+        changedVisibleEditors()
+      }
+    },
+    /** How each late text editor report of `reportTextEditorLateAfterClose` reached the reader, in order: `layout read` while a layout read was in flight (the order the take recorded), `timer` after the model's own 60 ms delay. @example assert.deepEqual(harness.lateTextEditorReportDeliveries(), ['layout read']) */
+    lateTextEditorReportDeliveries(): LateTextEditorReportDelivery[] {
+      return [...lateTextEditorReportDeliveries]
+    },
     /** Leaves a captured-source tab in a group as the host restores one after a restart: a text tab without a text editor. `textEditor` gives it a live editor instead, as a first open that failed leaves this host's own tab; `staleTextEditor` lets the editor report its document for a moment after the tab closed; `file` names another captured file of the earlier study than Captured-login-form.tsx, for a second such tab. @example const leftover = harness.restoreLeftoverCapturedSource(); harness.restoreLeftoverCapturedSource({ active: false, authority: 'f'.repeat(64) }) */
     restoreLeftoverCapturedSource(
       options: {
@@ -8583,6 +8790,13 @@ export async function workspaceHarness(
      */
     failNewGroupBelow(): void {
       newGroupBelowFails = true
+    },
+    /**
+     * Models Cursor 3.33.23 refusing a `showTextDocument` whose `viewColumn` names the Agent chat part's group, which is the column after the main editor's last group (Cycle 0161 native check on QA build ce121c0d7: Codebook's Restore of a covered Application showed the recorded source at column 2 while the main editor held one group, and the extension host rejected the call with `Could NOT open editor for "codebook-source://…/Captured-source.mts"`). The shows that the model of `redirectShowsBesideChatToLastActiveGroup` redirects while the chat has the keyboard reach a main group first and are not refused. A refused show opens no tab and is not listed in `textDocumentShows`. Needs {@link addSeparateEditorPart} with Cursor's Agent chat part; off unless a test calls it. The refusal is inferred from that error and the group numbering, not from a recorded take of the editor's own decision.
+     * @example harness.refuseShowsIntoAgentPartGroup()
+     */
+    refuseShowsIntoAgentPartGroup(): void {
+      refusesShowsIntoAgentPartGroup = true
     },
     /**
      * Names the column of the main editor's last active group, as the model of `redirectShowsBesideChatToLastActiveGroup` follows it.
@@ -9324,6 +9538,24 @@ export async function workspaceHarness(
       })
       nextRecordingReveal = { wait, entered }
       return { started, release, fail }
+    },
+    /**
+     * Keeps the next recorded presentation at its first await, the retirement of the shown stop's native state, until released: the presentation has read neither its learner mark ({@link ReplayOpening.recordedSourceReturnOf}) nor its source yet, so a test can send another control while it waits.
+     * Only a presentation that finds a historical debugger reaches it, as one of a recording with recorded debugger history does.
+     * @returns `started` settles when the presentation waits; `release` lets it go on.
+     * @example const held = harness.holdNextHistoricalDebugRetire(); const click = harness.reader.select(itemId); await held.started; held.release()
+     */
+    holdNextHistoricalDebugRetire() {
+      let release = (): void => {},
+        entered = (): void => {}
+      const started = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      const wait = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      nextHistoricalDebugRetire = { wait, entered }
+      return { started, release }
     },
     /** Keeps the next historical debugger disposal pending until released, as an editor that is slow to stop the owned session does; its registration stays live meanwhile. @example const held = harness.holdHistoricalDebugDisposal(); await held.started; held.release() */
     holdHistoricalDebugDisposal() {

@@ -32,7 +32,17 @@ export interface PlaybackBundle {
   image?: Buffer
 }
 export interface PlaybackDependencies {
-  load(studyId: string, signal: AbortSignal): Promise<PlaybackData>
+  /**
+   * Reads the recording the controller was asked to open.
+   * @param studyId - The study whose recording loads.
+   * @param signal - Cancels the load when a newer control supersedes it.
+   * @param restartsHiddenLoad - `true` when this read starts a load again that a visibility change (a hidden Application pane) cancelled before any moment committed, so the reader keeps the origin of the open that started it (agent, Wiki or learner) instead of treating the restart as a new open; omitted for every open.
+   */
+  load(
+    studyId: string,
+    signal: AbortSignal,
+    restartsHiddenLoad?: boolean,
+  ): Promise<PlaybackData>
   frame(studyId: string, hash: string, signal: AbortSignal): Promise<Buffer>
   present(bundle: PlaybackBundle, signal: AbortSignal): Promise<void>
   /** Retires the displayed moment's native state. `keepPixels` is true only when the same recording is reloaded, when Play leaves a stop for no stop with a recorded frame on both sides (the end of the stop's pause), or when Pause finds no frame in flight: the frame on screen stays until the next moment paints, instead of a blank pane. */
@@ -48,6 +58,8 @@ export interface PlaybackDependencies {
   presentable?(): boolean
   /** Whether the replay reader's panes exist (open and not closing); without them only `open` and `pause` are accepted. Defaults to true. */
   readerOpen?(): boolean
+  /** Whether the recorded source's native input is still shown for the committed moment; `false` once the learner closed its tab. A Play tick whose frame and stop are unchanged is presented anyway then, so the source's refusal reaches the replay instead of the playhead advancing past a closed source, and so is the moment that an open of the recording on screen shows again, so the open is refused for the closed tab (an agent's or the Wiki's) or places it again (the learner's) instead of answering ready beside a hidden source (Cycle 0161). Defaults to true. */
+  sourceShown?(): boolean
   now?(): number
   manualTicks?: boolean
   /** How long a read of the next frame may keep the shown pixels before the pane blanks; defaults to {@link PLAYBACK_FRAME_READ_BOUND_MS}. */
@@ -80,6 +92,8 @@ interface PresentationRequest {
   positionMs?: number
   restore?: PlaybackBundle
   save: boolean
+  /** `true` for the read that {@link PlaybackController.reveal} queues again for a hidden first load ({@link PlaybackDependencies.load}'s `restartsHiddenLoad`). */
+  restartsHiddenLoad?: boolean
   /** Why the request was queued ({@link PlaybackPresentationTiming.trigger}). */
   trigger: PlaybackPresentationTiming['trigger']
   /** The controller's clock when the request was queued, where its presentation time starts. */
@@ -142,8 +156,12 @@ export class PlaybackController {
         this.readiness !== 'failed' &&
         !needsReload
       ) {
-        // A hidden or timed-out frame left the confirmed moment unpainted; opening the same recording shows it again.
-        if (this.readiness === 'ready' && this.cleared) this.reveal()
+        // A hidden or timed-out frame left the confirmed moment unpainted, and a closed source tab left it without its source; opening the same recording shows it again. The presentation then reaches the source's own check: a learner's open (sent through ReplayOpening.sendForLearner) places the tab again, an agent's or the Wiki's open is refused for the closed tab as a seek is (Cycle 0161).
+        if (
+          this.readiness === 'ready' &&
+          (this.cleared || !(this.dependencies.sourceShown?.() ?? true))
+        )
+          this.reveal()
         return this.state()
       }
       this.remember()
@@ -350,29 +368,42 @@ export class PlaybackController {
 
   /**
    * Names the selected history eligible for a native visibility presentation; {@link reveal} calls it before queuing work.
+   * @param retriesFailure - `true` for a learner's own entry ({@link reveal}), which is an explicit replay control and so may present a failed recording's committed moment again, or load the recording again when no committed moment survives.
    * @returns The selected study ID, or `undefined` when disposal, a pending request or a failure owns the presentation.
-   * @example this.visibilityStudyId() // => undefined while the recording is failed
+   * @example this.visibilityStudyId(false) // => undefined while the recording is failed
+   * @example this.visibilityStudyId(true) // => the study ID while the recording is failed, with or without a committed moment
    */
-  private visibilityStudyId(): string | undefined {
-    // Pending and failed requests wait for their existing owner or an explicit replay control.
-    if (this.disposed || ['loading', 'failed'].includes(this.readiness))
-      return undefined
+  private visibilityStudyId(retriesFailure: boolean): string | undefined {
+    if (this.disposed || this.readiness === 'loading') return undefined
+    // A failed request waits for an explicit replay control; only a learner's entry is one.
+    if (this.readiness === 'failed' && !retriesFailure) return undefined
     return this.studyId
   }
 
   /**
    * Re-presents committed history when {@link StudyWorkspace} reports Application visibility, opens a replay or restores a moved renderer.
    *
-   * A request that is still loading keeps ownership of its requested moment instead; a hidden first load restarts its read.
+   * A request that is still loading keeps ownership of its requested moment instead; a hidden first load restarts its read. A failed recording is presented again only for a learner's own entry (`retriesFailure`), which then shows the committed moment, not the move that failed; with no committed moment left (an agent's open or reload failed and cleared it) the learner's entry loads the recording again as an open of its own, so the replay is not left failed once its source can be read again (Cycle 0161).
+   * @param retriesFailure - `true` when a learner's own entry asks (Open Study Workspace, or the retry that follows a request that failed while the learner's open waited); omitted for a visibility change, which never retries a failure.
    * @example controller.reveal()
+   * @example controller.reveal(true) // the learner's Open Study Workspace after a refused move: ready again, so the next Play advances
+   * @example controller.reveal(true) // the learner's Open Study Workspace after an agent's open failed with no moment: the recording loads again at the current revision
    */
-  reveal(): void {
-    const studyId = this.visibilityStudyId()
+  reveal(retriesFailure = false): void {
+    const studyId = this.visibilityStudyId(retriesFailure)
     // Only an admitted selected history may recover from an ordinary visibility change.
     if (!studyId) return
-    // A hidden first load has no committed bundle; revealing explicitly restarts that cancelled read.
+    // A hidden first load has no committed bundle; revealing explicitly restarts that cancelled read. A visibility change or a background entry restarts the open that was running, whose origin the load keeps; a learner's own entry (`retriesFailure`) is an open of its own.
     if (!this.presented) {
-      if (this.readiness === 'idle') this.queue({ studyId, save: true })
+      if (this.readiness === 'idle')
+        this.queue({ studyId, save: true, restartsHiddenLoad: !retriesFailure })
+      // Only a learner's entry reaches a failure here (visibilityStudyId): the open command bumps the revision and starts a fresh load, as a Reload does, so no earlier open's mark can serve it.
+      else if (this.readiness === 'failed')
+        this.command({
+          studyId,
+          action: 'open',
+          expectedRevision: this.controlRevision,
+        })
       return
     }
     this.queue({
@@ -501,7 +532,11 @@ export class PlaybackController {
           if (!data) {
             // Every dependency wait leaves with the request's abort, so a stalled read cannot hold later requests.
             data = await untilAborted(
-              this.dependencies.load(request.studyId, abort.signal),
+              this.dependencies.load(
+                request.studyId,
+                abort.signal,
+                request.restartsHiddenLoad,
+              ),
               abort.signal,
             )
             if (!current() || !data) continue
@@ -575,10 +610,11 @@ export class PlaybackController {
             projection,
             image,
           }
-          // Explicit seeks clear pixels even when their frame/context matches the last committed bundle.
+          // Explicit seeks clear pixels even when their frame/context matches the last committed bundle; a moment whose source the learner closed is presented again, so the source's own check runs for it.
           const changed =
             this.cleared ||
             Boolean(request.restore) ||
+            !(this.dependencies.sourceShown?.() ?? true) ||
             this.presentationKey(bundle) !==
               (this.presented && this.presentationKey(this.presented))
           // Explanations shown for the stop on screen reach the Study pane through the publication below; only another stop (or none) retires the image and the native values.

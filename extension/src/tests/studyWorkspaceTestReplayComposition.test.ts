@@ -89,7 +89,7 @@ async function appendDeclaredStop(
 
 const SUMMARY_MOVE = {
   viewIds: ['codebook.learningSummary'],
-  destinationId: 'workbench.panel.chat',
+  destinationId: 'workbench.view.extension.codebookLearningSide',
 }
 
 /**
@@ -381,7 +381,7 @@ for (const [rebuild, shown] of [
   })
 
 for (const entry of ['Open replay', 'Saved studies'] as const) {
-  // Value: protects=the learner's entry into a test replay in VS Code gives region 2's composition: the Study pane closes, the Application pane and the recorded source stay, and the Learning summary shows in the chat's place, moved beside the chat once per profile; fails_when=the Study pane stays open with the replay in its Test replay section, the summary keeps its placeholder, or the move does not run; why_new=Cycle 0051 DS-A (AC1): a test replay entered the Study composition; seam=workspaceHarness (VS Code), openLearningReplay and the Study pane's node-history message, the fake vscode.moveViews; no_claim=the native placement, which N51 (a) checks
+  // Value: protects=the learner's entry into a test replay in VS Code gives region 2's composition: the Study pane closes, the Application pane and the recorded source stay, and the Learning summary shows in the chat's place, moved into a tab of its own beside the chat once per profile; fails_when=the Study pane stays open with the replay in its Test replay section, the summary keeps its placeholder, or the move does not run; why_new=Cycle 0051 DS-A (AC1): a test replay entered the Study composition; seam=workspaceHarness (VS Code), openLearningReplay and the Study pane's node-history message, the fake vscode.moveViews; no_claim=the native placement, which N51 (a) checks
   test(`${entry} in VS Code opens a test replay with the Study pane closed and the Learning summary beside the chat`, async () => {
     // Arrange
     const harness = await workspaceHarness()

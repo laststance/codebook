@@ -1437,3 +1437,133 @@ for (const host of ['VS Code', 'Cursor'] as const)
       await harness.close()
     }
   })
+
+// Value: protects=the learner's floating window of text editors when an agent's cold Wiki open has to split the main editor into the Wiki's two columns while a text editor of that window has the keyboard: VS Code applies `vscode.setEditorLayout` to the active part (1.149.0 `EditorParts.applyLayout` calls `activePart.applyLayout`), so the split runs only while the main editor's first group is the active part, the Wiki gets the second column of the main editor, notes.ts keeps the floating window's one group and gets the keyboard back (Cycle 0161 P7); fails_when=the split runs after the measurement gave the keyboard back to notes.ts, so the floating window is split instead of the main editor, gains an empty group and the open is refused with "could not reserve separate Wiki/source panes"; no_claim=VS Code's own applyLayout (the fake editor models it from the 1.149.0 source), Cursor's chat part and the pixels of the split; seam=useNativeLayout with one main group, addFloatingEditorWindow and its focus, createRepositoryWikiReader, openFromAgent, the native commands, focusedSource and the information messages
+test("an agent's cold Wiki open while a text editor of VS Code's floating window has the keyboard splits the main editor, keeps the floating window's one group and gives notes.ts the keyboard back", async () => {
+  // Arrange: the main editor has one group, the learner works in notes.ts, the only group of a floating window; no Wiki is open.
+  const harness = await workspaceHarness(false)
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  harness.addFloatingEditorWindow(['notes.ts']).focus(0)
+  const { selection, books } = await publishTwoCitationWiki(harness)
+  const wiki = harness.createRepositoryWikiReader()
+  try {
+    // Act
+    const refusal = await wiki
+      .openFromAgent({ instanceId: harness.service.instanceId, ...selection })
+      .then(
+        () => undefined,
+        (error: unknown) => String(error),
+      )
+
+    // Assert: the main editor has the Wiki's second column, the floating window's group follows it with notes.ts alone, and notes.ts has the keyboard.
+    assert.deepEqual(
+      {
+        refusal,
+        groups: harness.groups.map((group) => ({
+          column: group.viewColumn,
+          tabs: group.tabs.map((tab) => tab.label),
+        })),
+        keyboard: harness.focusedSource()?.document.uri.path.split('/').at(-1),
+        notices: harness.informationMessages.map((notice) => notice.message),
+      },
+      {
+        refusal: undefined,
+        groups: [
+          { column: 1, tabs: ['article-source.ts', 'module.ts'] },
+          { column: 2, tabs: ['codebook · Repository Wiki'] },
+          { column: 3, tabs: ['notes.ts'] },
+        ],
+        keyboard: 'notes.ts',
+        notices: [],
+      },
+    )
+  } finally {
+    await books.dispose()
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's keyboard in VS Code's floating window of text editors when the editor refuses the split of a cold Wiki's main editor: the measurement borrowed the main editor's first group for the split, the refusal ends the open, and notes.ts gets the keyboard back before the open fails, with the floating window's one group and the main editor's one group as they were (Cycle 0161 P7); fails_when=a refused split leaves the keyboard in the main editor's first group because the give-back runs only after a split that succeeded, so the learner who typed in notes.ts finds the keyboard elsewhere with only the refusal told; no_claim=the sentence the learner is told for the refusal and the pixels of the main editor; seam=useNativeLayout with one main group, addFloatingEditorWindow and its focus, failNextCommand on vscode.setEditorLayout, createRepositoryWikiReader, openFromAgent, focusedSource and the tab groups
+test("an agent's cold Wiki open whose split the editor refuses while a text editor of VS Code's floating window had the keyboard gives notes.ts the keyboard back and leaves both windows' groups as they were", async () => {
+  // Arrange: the main editor has one group, the learner works in notes.ts, the only group of a floating window, and the editor refuses the next layout command.
+  const harness = await workspaceHarness(false)
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  harness.addFloatingEditorWindow(['notes.ts']).focus(0)
+  harness.failNextCommand('vscode.setEditorLayout')
+  const { selection, books } = await publishTwoCitationWiki(harness)
+  const wiki = harness.createRepositoryWikiReader()
+  try {
+    // Act
+    const refusal = await wiki
+      .openFromAgent({ instanceId: harness.service.instanceId, ...selection })
+      .then(
+        () => undefined,
+        (error: unknown) => String(error),
+      )
+
+    // Assert: the open was refused, both windows keep their groups and notes.ts has the keyboard again.
+    assert.deepEqual(
+      {
+        opened: refusal === undefined,
+        groups: harness.groups.map((group) => ({
+          column: group.viewColumn,
+          tabs: group.tabs.map((tab) => tab.label),
+        })),
+        keyboard: harness.focusedSource()?.document.uri.path.split('/').at(-1),
+      },
+      {
+        opened: false,
+        groups: [
+          { column: 1, tabs: ['article-source.ts'] },
+          { column: 2, tabs: ['notes.ts'] },
+        ],
+        keyboard: 'notes.ts',
+      },
+    )
+  } finally {
+    await books.dispose()
+    await harness.close()
+  }
+})
+
+// Value: protects=an agent's cold Wiki open when the main editor's one group is empty and a text editor of VS Code's floating window has the keyboard: the empty group reports no focus (so the group count alone cannot prove the main part), but the article's cited source takes the first group's keyboard before the split, so the main editor is the active part when `vscode.setEditorLayout` runs (Cycle 0161 P7: no defect on this shape); fails_when=the split runs while the floating window is still the active part, so the window gains an empty group, the Wiki has no second column of the main editor and the open is refused with "could not reserve separate Wiki/source panes"; no_claim=where the keyboard stays afterwards (the agent entry tests of row 620 hold it) and the pixels of the split; seam=useNativeLayout with one main group, leaveEmptyGroup, addFloatingEditorWindow and its focus, createRepositoryWikiReader, openFromAgent, the native commands and the tab groups
+test("an agent's cold Wiki open with an empty first group while a text editor of VS Code's floating window has the keyboard splits the main editor and leaves the floating window's group alone", async () => {
+  // Arrange: the main editor's one group is empty, the learner works in notes.ts, the only group of a floating window; no Wiki is open.
+  const harness = await workspaceHarness(false)
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  harness.leaveEmptyGroup(1)
+  harness.addFloatingEditorWindow(['notes.ts']).focus(0)
+  const { selection, books } = await publishTwoCitationWiki(harness)
+  const wiki = harness.createRepositoryWikiReader()
+  try {
+    // Act
+    const refusal = await wiki
+      .openFromAgent({ instanceId: harness.service.instanceId, ...selection })
+      .then(
+        () => undefined,
+        (error: unknown) => String(error),
+      )
+
+    // Assert: the cited source and the Wiki stand in the main editor's two columns, and the floating window keeps its one group with notes.ts.
+    assert.deepEqual(
+      {
+        refusal,
+        groups: harness.groups.map((group) => ({
+          column: group.viewColumn,
+          tabs: group.tabs.map((tab) => tab.label),
+        })),
+      },
+      {
+        refusal: undefined,
+        groups: [
+          { column: 1, tabs: ['module.ts'] },
+          { column: 2, tabs: ['codebook · Repository Wiki'] },
+          { column: 3, tabs: ['notes.ts'] },
+        ],
+      },
+    )
+  } finally {
+    await books.dispose()
+    await harness.close()
+  }
+})
