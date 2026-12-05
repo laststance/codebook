@@ -158,30 +158,82 @@ export const CLAUDE_MCP_ENTRY_REPLACE_BY_HAND_SENTENCE = `Codebook's Claude Code
 const unprovenEntrySentence = (retryCommand: RetryCommandTitle): string =>
   `Codebook keeps the Claude Code MCP server named ${CLAUDE_MCP_SERVER_NAME} and its record: the record cannot show that Codebook added this server (an earlier release wrote it without a configuration file, or Codebook stopped before it confirmed its own add), so Codebook cannot tell whether an earlier release added the server or you did. To take it away, run ${MANUAL_REMOVE_COMMAND} yourself, then run ${retryCommand} again.`
 
+/** How a refusal that a record names another configuration file than the one in effect spells the two files, and what the learner does to switch from one to the other. */
+interface OtherConfigWords {
+  /** The file the record names, as the sentence calls it. */
+  recorded: string
+  /** The file Claude Code uses now, as the sentence calls it. */
+  active: string
+  /** What the learner does to make the recorded file the one in effect again. */
+  makeRecordedCurrent: string
+  /** What the learner does to put the file in effect now back in effect after that. */
+  makeActiveCurrent: string
+}
+
+/**
+ * Words the two files of a refusal that a record names another configuration file than the one in effect, and the steps between them.
+ * Called by {@link otherFileSentence} and {@link otherConfigSetupSentence}. When the two files have the same path (a dotfiles link was re-pointed), naming that path twice would send the learner to a place where `CLAUDE_CONFIG_DIR` cannot bring the recorded file back, so each file is named by what the link leads to, and the way back is to make the link lead there again.
+ * @param recordedPath - The configuration file the record names, as Codebook spelled it.
+ * @param recordedTarget - The file behind the links of `recordedPath` when the record was written (`undefined` only for a record that names no file, which no caller passes).
+ * @param active - The configuration file Claude Code uses now.
+ * @returns The words of both files and of the two steps.
+ * @example otherConfigWords('/home/me/.claude.json', '/data/a.json', { path: '/home/me/.claude.json', target: '/data/b.json', fileId: '1:2' }).makeRecordedCurrent // => 'make /home/me/.claude.json lead to /data/a.json again'
+ */
+function otherConfigWords(
+  recordedPath: string,
+  recordedTarget: string | undefined,
+  active: ClaudeConfigIdentity,
+): OtherConfigWords {
+  if (recordedPath === active.path && recordedTarget !== undefined)
+    return {
+      recorded: `${recordedTarget} (reached through ${recordedPath})`,
+      active: `${active.target} (reached through ${active.path})`,
+      makeRecordedCurrent: `make ${recordedPath} lead to ${recordedTarget} again`,
+      makeActiveCurrent: `make ${active.path} lead to ${active.target} again`,
+    }
+  return {
+    recorded: recordedPath,
+    active: active.path,
+    makeRecordedCurrent: `make ${recordedPath} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside)`,
+    makeActiveCurrent: `make ${active.path} the configuration file Claude Code uses again`,
+  }
+}
+
 /**
  * Words the refusal of a removal whose record names another configuration file than the one Claude Code uses now: nothing stands in the file in effect, but the entry may still stand in the recorded one, so Codebook does not clear the record.
  * Called by {@link removeClaudeMcpEntry}.
  * @param recordedPath - The configuration file the record names.
- * @param activePath - The configuration file Claude Code uses now.
- * @returns The sentence, which names the file that must be in effect for the removal.
- * @example otherFileSentence('/home/me/.claude.json', '/home/me/.claude/.config.json') // => 'Codebook added its Claude Code MCP server named codebook to /home/me/.claude.json, but Claude Code uses /home/me/.claude/.config.json now …'
+ * @param recordedTarget - The file behind the links of `recordedPath` that the record names.
+ * @param active - The configuration file Claude Code uses now.
+ * @returns The sentence, which names the file that must be in effect for the removal: the recorded path, or, when the same path now leads to another file, the file the link has to lead to again.
+ * @example otherFileSentence('/home/me/.claude.json', '/home/me/.claude.json', { path: '/home/me/.claude/.config.json', target: '/home/me/.claude/.config.json', fileId: '1:2' }) // => 'Codebook added its Claude Code MCP server named codebook to /home/me/.claude.json, but Claude Code uses /home/me/.claude/.config.json now …'
  */
-const otherFileSentence = (recordedPath: string, activePath: string): string =>
-  `Codebook added its Claude Code MCP server named ${CLAUDE_MCP_SERVER_NAME} to ${recordedPath}, but Claude Code uses ${activePath} now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record: make ${recordedPath} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), run ${MANUAL_REMOVE_COMMAND} there, then run ${REMOVE_COMMAND_TITLE} again.`
+const otherFileSentence = (
+  recordedPath: string,
+  recordedTarget: string | undefined,
+  active: ClaudeConfigIdentity,
+): string => {
+  const words = otherConfigWords(recordedPath, recordedTarget, active)
+  return `Codebook added its Claude Code MCP server named ${CLAUDE_MCP_SERVER_NAME} to ${words.recorded}, but Claude Code uses ${words.active} now, where no such server stands, so Codebook cannot tell whether it still stands and keeps its record: ${words.makeRecordedCurrent}, run ${MANUAL_REMOVE_COMMAND} there, then run ${REMOVE_COMMAND_TITLE} again.`
+}
 
 /**
  * Words the refusal of a setup that would add the entry while the record names another configuration file than the one Claude Code uses now: a second add would overwrite the one record, and the entry in the recorded file would lose it.
- * Called by {@link ensureClaudeMcpEntry}.
+ * Called by {@link ensureClaudeMcpEntry}. The way out has one more step than the removal's: after the entry is gone from the recorded file, the removal must run while that file is in effect, because it is the removal that clears the record; a setup run there instead adds the entry to the recorded file again, and a setup run in the other file stays refused while the record stands.
  * @param recordedPath - The configuration file the record names.
- * @param activePath - The configuration file Claude Code uses now.
- * @returns The sentence, which names the recorded file, tells the learner to make it the one in effect and to remove the entry there first.
- * @example otherConfigSetupSentence('/home/me/.claude.json', '/data/claude-b/.claude.json') // => 'Codebook added its Claude Code MCP server named codebook to /home/me/.claude.json and still holds its record of it …'
+ * @param recordedTarget - The file behind the links of `recordedPath` that the record names.
+ * @param active - The configuration file Claude Code uses now.
+ * @returns The sentence, which names the recorded file and tells the learner to make it the one in effect, remove the entry there, run the removal that clears the record, and only then set up in the file in effect now.
+ * @example otherConfigSetupSentence('/home/me/.claude.json', '/home/me/.claude.json', { path: '/data/claude-b/.claude.json', target: '/data/claude-b/.claude.json', fileId: '1:2' }) // => 'Codebook added its Claude Code MCP server named codebook to /home/me/.claude.json and still holds its record of it …'
  */
 const otherConfigSetupSentence = (
   recordedPath: string,
-  activePath: string,
-): string =>
-  `Codebook added its Claude Code MCP server named ${CLAUDE_MCP_SERVER_NAME} to ${recordedPath} and still holds its record of it, but Claude Code uses ${activePath} now, so Codebook adds nothing there: a second server would overwrite that record. Make ${recordedPath} the configuration file Claude Code uses (point CLAUDE_CONFIG_DIR back at its folder, or move the other file aside), run ${MANUAL_REMOVE_COMMAND} there, then run ${SET_UP_COMMAND_TITLE} again.`
+  recordedTarget: string | undefined,
+  active: ClaudeConfigIdentity,
+): string => {
+  const words = otherConfigWords(recordedPath, recordedTarget, active)
+  return `Codebook added its Claude Code MCP server named ${CLAUDE_MCP_SERVER_NAME} to ${words.recorded} and still holds its record of it, but Claude Code uses ${words.active} now, so Codebook adds nothing there: a second server would overwrite that record. To set up there instead, ${words.makeRecordedCurrent}, run ${MANUAL_REMOVE_COMMAND} there, run ${REMOVE_COMMAND_TITLE} while that file is in effect so that Codebook clears its record, then ${words.makeActiveCurrent} and run ${SET_UP_COMMAND_TITLE}.`
+}
 
 /** What the read of Claude Code's configuration file says about the file when it gives no answer, each as the end of "its configuration file <path> …": one clause for the one case that happened. */
 const CONFIG_FILE_NO_READ_RIGHT_CLAUSE = 'is not readable by your account'
@@ -194,12 +246,13 @@ const CONFIG_FILE_CHANGED_CLAUSE =
   'was replaced, or linked to another file, while Codebook worked on it'
 const CONFIG_FILE_CHANGED_WHILE_READ_CLAUSE = 'changed while Codebook read it'
 
-/** What the learner does after a refusal: `fix-or-move` suits a file that can be repaired or put aside, `leave-in-place` the one file whose move costs the learner the Claude Code sign-in, `run-again` a file that was fine and only changed under Codebook's hands. */
-type ConfigRemedy = 'fix-or-move' | 'leave-in-place' | 'run-again'
+/** What the learner does after a refusal: `fix-or-move` suits a file that can be repaired or put aside, `fix-in-place` Claude Code's own configuration file when it exists but gives no answer (it holds the learner's other servers, sign-in and per-project state, so it is repaired where it stands or restored from a backup to the same path, never moved), `leave-in-place` the same file when it is only too large, `run-again` a file that was fine and only changed under Codebook's hands. */
+type ConfigRemedy =
+  'fix-or-move' | 'fix-in-place' | 'leave-in-place' | 'run-again'
 
 /**
  * Words what the learner does after a refusal, as the sentence that ends it.
- * Called by {@link unreadableConfigError}. A move of `.claude.json` signs the learner out of Claude Code and drops its per-project state, so the one refusal about that file's size never tells the learner to move it.
+ * Called by {@link unreadableConfigError}. A move of `.claude.json` signs the learner out of Claude Code and drops its other servers and per-project state, so no refusal about that file that stands and holds data tells the learner to move it: a file that is too large is made smaller, any other is repaired where it stands or restored from a backup to the same path.
  * @param remedy - Which way out the refusal names.
  * @param retryCommand - The command that ended with the refusal, which the learner runs again.
  * @returns The closing sentence.
@@ -210,6 +263,8 @@ function remedyWords(
   retryCommand: RetryCommandTitle,
 ): string {
   if (remedy === 'run-again') return `Run ${retryCommand} again.`
+  if (remedy === 'fix-in-place')
+    return `Do not move it: Claude Code keeps your other servers, your sign-in and its per-project state in that file, and a moved file signs you out. Fix it where it stands, or restore it from a backup to the same path, then run ${retryCommand} again.`
   if (remedy === 'leave-in-place')
     return `Do not move it: Claude Code keeps your sign-in and its per-project state in that file, and a moved file signs you out. Make it smaller (its per-project history is what grows it), then run ${retryCommand} again.`
   return `Fix or move that file, then run ${retryCommand} again.`
@@ -221,9 +276,10 @@ function remedyWords(
  * @param path - The file as Codebook spells it (a link is named, not its target).
  * @param clause - The one case that happened: one of the `CONFIG_FILE_…_CLAUSE` texts, or the clause of {@link refusalWords}.
  * @param retryCommand - The command that ended with this refusal, which the learner runs again.
- * @param remedy - The way out the sentence names; `fix-or-move` unless the file must not be moved or only changed meanwhile.
+ * @param remedy - The way out the sentence names; `fix-or-move` unless the file is Claude Code's own configuration file (`fix-in-place`, `leave-in-place` when it is too large) or only changed meanwhile (`run-again`).
  * @returns The error whose message is the sentence the learner reads.
- * @example unreadableConfigError('/home/me/.claude.json', 'is not JSON', 'Codebook: Set Up AI Chat').message // => "Codebook could not tell whether Claude Code has a server named codebook: its configuration file /home/me/.claude.json is not JSON. Fix or move that file, then run Codebook: Set Up AI Chat again."
+ * @example unreadableConfigError('/home/me/.mcp.json', 'is not JSON', 'Codebook: Set Up AI Chat').message // => "Codebook could not tell whether Claude Code has a server named codebook: its configuration file /home/me/.mcp.json is not JSON. Fix or move that file, then run Codebook: Set Up AI Chat again."
+ * @example unreadableConfigError('/home/me/.claude.json', 'is not JSON', 'Codebook: Set Up AI Chat', 'fix-in-place').message // => "… its configuration file /home/me/.claude.json is not JSON. Do not move it: … Fix it where it stands, or restore it from a backup to the same path, then run Codebook: Set Up AI Chat again."
  */
 const unreadableConfigError = (
   path: string,
@@ -235,27 +291,32 @@ const unreadableConfigError = (
     `Codebook could not tell whether Claude Code has a server named ${CLAUDE_MCP_SERVER_NAME}: its configuration file ${path} ${clause}. ${remedyWords(remedy, retryCommand)}`,
   )
 
-/** The size limit and the remedy of one kind of JSON file that Codebook reads of Claude Code. */
+/** The size limit and the remedies of one kind of JSON file that Codebook reads of Claude Code. */
 interface JsonFileKind {
   limitBytes: number
+  /** The way out when the file is a regular file that stands and gives no answer (no read right, a failed read, no JSON, not shaped like Claude Code's). */
+  damagedRemedy: ConfigRemedy
   tooLargeRemedy: ConfigRemedy
 }
 
-/** Claude Code's own configuration file: large because it keeps per-project history, and never to be moved (the sign-in lives in it). */
+/** Claude Code's own configuration file: large because it keeps per-project history, and never to be moved (the sign-in, the learner's other servers and the per-project state live in it): a damaged one is fixed where it stands or restored from a backup to the same path. */
 const CLAUDE_CONFIG_KIND: JsonFileKind = {
   limitBytes: CLAUDE_USER_CONFIG_MAX_BYTES,
+  damagedRemedy: 'fix-in-place',
   tooLargeRemedy: 'leave-in-place',
 }
 
 /** A `.mcp.json` of the home folder, which holds a few servers. */
 const HOME_MCP_FILE_KIND: JsonFileKind = {
   limitBytes: CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES,
+  damagedRemedy: 'fix-or-move',
   tooLargeRemedy: 'fix-or-move',
 }
 
 /** A managed file of an organization (`managed-mcp.json`, `managed-settings.json`, a file of `managed-settings.d`). */
 const MANAGED_FILE_KIND: JsonFileKind = {
   limitBytes: CLAUDE_MANAGED_FILE_MAX_BYTES,
+  damagedRemedy: 'fix-or-move',
   tooLargeRemedy: 'fix-or-move',
 }
 
@@ -263,7 +324,7 @@ const MANAGED_FILE_KIND: JsonFileKind = {
  * Words why a file that exists gave no bytes, as the clause and the remedy of its refusal.
  * Called by {@link readClaudeJsonFile}.
  * @param refusal - What {@link readLinkedFileWithinLimit} found.
- * @param kind - The kind of file, which names its size limit and the remedy of a file that is too large.
+ * @param kind - The kind of file, which names its size limit and the remedies of a file that is damaged and of one that is too large.
  * @returns The end of "its configuration file <path> …" and the way out.
  * @example refusalWords('too-large', HOME_MCP_FILE_KIND) // => { clause: 'is larger than 1 MiB', remedy: 'fix-or-move' }
  */
@@ -272,7 +333,11 @@ function refusalWords(
   kind: JsonFileKind,
 ): { clause: string; remedy: ConfigRemedy } {
   if (refusal === 'no-read-right')
-    return { clause: CONFIG_FILE_NO_READ_RIGHT_CLAUSE, remedy: 'fix-or-move' }
+    return {
+      clause: CONFIG_FILE_NO_READ_RIGHT_CLAUSE,
+      remedy: kind.damagedRemedy,
+    }
+  // A folder, a pipe or a device at the path holds none of the learner's data, so putting it aside costs nothing.
   if (refusal === 'not-regular')
     return { clause: CONFIG_FILE_NOT_REGULAR_CLAUSE, remedy: 'fix-or-move' }
   if (refusal === 'too-large')
@@ -286,7 +351,7 @@ function refusalWords(
       clause: CONFIG_FILE_CHANGED_WHILE_READ_CLAUSE,
       remedy: 'run-again',
     }
-  return { clause: CONFIG_FILE_FAILED_READ_CLAUSE, remedy: 'fix-or-move' }
+  return { clause: CONFIG_FILE_FAILED_READ_CLAUSE, remedy: kind.damagedRemedy }
 }
 
 /**
@@ -477,7 +542,12 @@ async function readClaudeJsonFile(
       json: JSON.parse(read.bytes.toString('utf8')),
     }
   } catch {
-    throw unreadableConfigError(path, CONFIG_FILE_NOT_JSON_CLAUSE, retryCommand)
+    throw unreadableConfigError(
+      path,
+      CONFIG_FILE_NOT_JSON_CLAUSE,
+      retryCommand,
+      kind.damagedRemedy,
+    )
   }
 }
 
@@ -623,7 +693,12 @@ async function declarationInJsonFile(
   const file = await readClaudeJsonFile(path, kind, retryCommand, true)
   if (file === undefined) return 'absent'
   const wrongShape = () =>
-    unreadableConfigError(path, CONFIG_FILE_WRONG_SHAPE_CLAUSE, retryCommand)
+    unreadableConfigError(
+      path,
+      CONFIG_FILE_WRONG_SHAPE_CLAUSE,
+      retryCommand,
+      kind.damagedRemedy,
+    )
   const top = jsonObjectSchema.safeParse(file.json)
   if (!top.success) throw wrongShape()
   // A file without the key declares nothing; a key that holds no object is a file that is not shaped like one of Claude Code's.
@@ -807,6 +882,7 @@ async function inspectClaudeMcp(
       config.identity.path,
       CONFIG_FILE_WRONG_SHAPE_CLAUSE,
       retryCommand,
+      CLAUDE_CONFIG_KIND.damagedRemedy,
     )
   const isInOtherScope =
     servers.hasLocalEntry ||
@@ -1222,7 +1298,13 @@ export async function ensureClaudeMcpEntry(
       receipt.pending !== true &&
       !receiptNamesConfig(receipt, config, homeRoot)
     )
-      throw new Error(otherConfigSetupSentence(receipt.configPath, config.path))
+      throw new Error(
+        otherConfigSetupSentence(
+          receipt.configPath,
+          receipt.configTarget,
+          config,
+        ),
+      )
     const outcome = await addRecordedEntry(program, spec, storageRoot, place)
     return outcome === 'added' ? 'added' : 'current'
   }
@@ -1292,7 +1374,9 @@ export async function removeClaudeMcpEntry(
       receipt.pending !== true &&
       !receiptNamesConfig(receipt, config, homeRoot)
     )
-      throw new Error(otherFileSentence(receipt.configPath, config.path))
+      throw new Error(
+        otherFileSentence(receipt.configPath, receipt.configTarget, config),
+      )
     await dropReceipt(storageRoot)
     return receipt.pending !== true &&
       receiptNamesConfig(receipt, config, homeRoot)
