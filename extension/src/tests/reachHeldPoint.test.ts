@@ -45,7 +45,6 @@ test('fails at once when the operation ends without reaching the held point', as
   // Arrange
   const never = defer<void>()
   const operation = defer<void>()
-  const startedAtMs = performance.now()
 
   // Act
   const waiting = reachHeldPoint(
@@ -55,12 +54,11 @@ test('fails at once when the operation ends without reaching the held point', as
   )
   operation.resolve()
 
-  // Assert: far below the default budget of 10 s.
+  // Assert: the operation's end, not the budget's timeout ("Timed out waiting for …"), ends the wait.
   await assert.rejects(
     waiting,
     /The operation ended before it reached the held frame/,
   )
-  assert.ok(performance.now() - startedAtMs < 2_000)
 })
 
 // Value: protects=the error of an operation that fails before the hold reaching the test as that error; fails_when=the wait swallows the operation's failure and reports a timeout, so a test names no cause for the missing hold; why_new=Cycle 0161 final-range review (CodeRabbit CLI, F10 and F16); seam=reachHeldPoint; no_claim=how the operation reports its failure
