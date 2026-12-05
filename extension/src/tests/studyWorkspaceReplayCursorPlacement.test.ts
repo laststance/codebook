@@ -1,0 +1,359 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { recordedReaderHarness } from './studyWorkspaceHarness'
+
+/**
+ * Starts a saved replay's window as the learner has it beside Cursor's Agent chat part: Cursor 3.30.14's model (an emptied first group closes when a group is added above it; a show goes into the main editor's last active group while the chat has the keyboard), the reader closed, and the chat part standing with its tab.
+ * @returns The harness and the chat part's handle; nothing is opened yet.
+ * @example const { harness, chat } = await cursorBesideAgentChat()
+ */
+async function cursorBesideAgentChat() {
+  const harness = await recordedReaderHarness(true, true)
+  harness.useHostAppName('Cursor')
+  harness.closeEmptiedGroupAtInsertion()
+  harness.redirectShowsBesideChatToLastActiveGroup()
+  await harness.reader.close()
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  const chat = harness.addSeparateEditorPart()
+  harness.leaveEmptyGroup(1)
+  return { harness, chat }
+}
+
+/**
+ * Lists what each editor group holds, in column order, so a test compares the whole layout.
+ * @param harness - The harness whose groups are listed.
+ * @returns One entry per group: its column and its tab labels.
+ * @example editorGroupTabs(harness) // => [{ column: 1, tabs: ['codebook · Recorded application'] }]
+ */
+function editorGroupTabs(
+  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
+) {
+  return harness.groups.map((group) => ({
+    column: group.viewColumn,
+    tabs: group.tabs.map((tab) => tab.label),
+  }))
+}
+
+/**
+ * Reads where the keyboard is: the group the editor names active and its front tab, whether the separate editor part (Cursor's Agent chat, or a window of tabs beside the main editor) has it, the active text editor, the pane that has it and the main editor's last active group.
+ * @param harness - The harness whose editor is read.
+ * @param separatePart - The separate part's handle.
+ * @returns The named active group's column and front tab, the part's focus, the active text editor's file name, the pane with the keyboard and the main editor's last active column.
+ * @example keyboardPlace(harness, chat) // => { activeGroupColumn: 1, activeTab: 'codebook · Recorded application', separatePartHasKeyboard: true, … }
+ */
+function keyboardPlace(
+  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
+  separatePart: ReturnType<
+    Awaited<ReturnType<typeof recordedReaderHarness>>['addSeparateEditorPart']
+  >,
+) {
+  const activeGroup = harness.editor.window.tabGroups.activeTabGroup
+  return {
+    activeGroupColumn: activeGroup.viewColumn,
+    activeTab: activeGroup.activeTab?.label,
+    separatePartHasKeyboard: separatePart.focused(),
+    activeTextEditor: harness.editor.window.activeTextEditor?.document.uri.path
+      .split('/')
+      .at(-1),
+    paneWithKeyboard: harness.innerFocusedPanel(),
+    lastActiveMainColumn: harness.lastActiveMainColumn(),
+  }
+}
+
+/**
+ * Closes only the recorded source's tab, as the learner does with the tab's close button; the Application pane and the reader stay open.
+ * @param harness - The recorded-reader harness whose source tab is closed.
+ * @example closeRecordedSourceTab(harness)
+ */
+function closeRecordedSourceTab(
+  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
+): void {
+  const sourceUri = harness.reader.inspect().sourceUri
+  const sourceTab = harness.groups
+    .flatMap((group) => group.tabs)
+    .find((tab) => 'uri' in tab.input && tab.input.uri.toString() === sourceUri)
+  assert.ok(sourceTab)
+  harness.closeTabByHand(sourceTab)
+}
+
+/**
+ * Closes every group the editor closes once its last tab left, as the default `workbench.editor.closeEmptyGroups` does for a group that is not locked.
+ * @param harness - The recorded-reader harness whose emptied groups close.
+ * @example await closeEmptiedMainGroups(harness)
+ */
+async function closeEmptiedMainGroups(
+  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
+): Promise<void> {
+  for (const group of harness.groups.filter(
+    (candidate) => !candidate.tabs.length && !candidate.locked,
+  ))
+    await harness.editor.window.tabGroups.close(group, true)
+}
+
+// Value: protects=the learner's first replay open in Cursor beside the Agent chat part with the keyboard in the chat (no Close All Editor Groups), which Cycle 0161's N3 fix (a recording's new Application group makes the source's group the last active one first) must not change: the Application alone in its group, the recorded source in a group of its own, the chat part last, and the keyboard where it was; fails_when=the first open takes the keyboard from the chat, leaves it in a group of the main editor or arranges the groups differently than before the N3 fix; no_claim=Cursor's own focus handling (the model of 3.30.14 stands in for it); the information messages; the pixels
+test('in Cursor, a learner’s first replay open with the keyboard in the Agent chat shows the Application alone and the source in its own group and leaves the keyboard in the chat', async () => {
+  // Arrange: a saved replay is not open yet; Cursor's Agent chat part stands beside the main editor and has the keyboard.
+  const { harness, chat } = await cursorBesideAgentChat()
+  try {
+    chat.focusTab()
+
+    // Act: the learner's Open replay reads the recording at its first recorded stop.
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      {
+        groups: editorGroupTabs(harness),
+        keyboard: keyboardPlace(harness, chat),
+        readiness: harness.controller.state().readiness,
+      },
+      {
+        groups: [
+          { column: 1, tabs: ['codebook · Recorded application'] },
+          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 3, tabs: ['New Agent'] },
+        ],
+        keyboard: {
+          activeGroupColumn: 1,
+          activeTab: 'codebook · Recorded application',
+          separatePartHasKeyboard: true,
+          activeTextEditor: undefined,
+          paneWithKeyboard: undefined,
+          lastActiveMainColumn: 1,
+        },
+        readiness: 'ready',
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=an agent's first replay open (codebook_playback open) in Cursor beside the Agent chat part with the keyboard in the chat, which Cycle 0161's N3 fix must not change: the same layout as the learner's open and the keyboard left in the chat; fails_when=the agent's first open takes the keyboard from the chat, leaves it in a group of the main editor or arranges the groups differently than before the N3 fix; no_claim=Cursor's own focus handling (the model of 3.30.14 stands in for it); the information messages; the pixels
+test('in Cursor, an agent’s first replay open with the keyboard in the Agent chat shows the Application alone and the source in its own group and leaves the keyboard in the chat', async () => {
+  // Arrange: a saved replay is not open yet; Cursor's Agent chat part stands beside the main editor and has the keyboard.
+  const { harness, chat } = await cursorBesideAgentChat()
+  try {
+    chat.focusTab()
+
+    // Act: the codebook_playback tool's open.
+    harness.service.playback({
+      instanceId: harness.service.instanceId,
+      studyId: harness.studyId,
+      action: 'open',
+      expectedRevision: harness.controller.state().revision,
+    })
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      {
+        groups: editorGroupTabs(harness),
+        keyboard: keyboardPlace(harness, chat),
+        readiness: harness.controller.state().readiness,
+      },
+      {
+        groups: [
+          { column: 1, tabs: ['codebook · Recorded application'] },
+          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 3, tabs: ['New Agent'] },
+        ],
+        keyboard: {
+          activeGroupColumn: 1,
+          activeTab: 'codebook · Recorded application',
+          separatePartHasKeyboard: true,
+          activeTextEditor: undefined,
+          paneWithKeyboard: undefined,
+          lastActiveMainColumn: 1,
+        },
+        readiness: 'ready',
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a replay opened in Cursor beside the Agent chat part while a live run's Application pane stands (a kept Application, so the N3 fix's new-group preparation does not run for it): the recorded source opens in a group beside the Application, not in front of it; fails_when=the source's group is not the main editor's last active one when the show comes, so Cursor shows the source in the Application's own group while the chat has the keyboard and the pane is covered ("Recorded application is covered by another tab"); no_claim=Cursor's own redirect rule for every column (redirectShowsBesideChatToLastActiveGroup models the observed cases); the live run's own stop files
+test('in Cursor, opening a replay while a live run’s Application pane stands places the recorded source in a group beside the Application, not over it', async () => {
+  // Arrange: a live run and the Study's Live entry stand beside Cursor's Agent chat part, and the chat has the keyboard.
+  const { harness, chat } = await cursorBesideAgentChat()
+  try {
+    harness.service.start({
+      instanceId: harness.service.instanceId,
+      profile: 'repository-browser',
+      configuration: harness.configuration,
+      key: 'live-run-before-replay',
+    })
+    await [...harness.service.records.values()].at(-1)!.preparation
+    await harness.reader.open()
+    await harness.controller.settle()
+    chat.focusTab()
+
+    // Act: the learner's Open replay of the saved recording.
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+
+    // Assert: the Application stays alone in its group, the recorded source stands in the group beside it, and the chat keeps the keyboard.
+    assert.deepEqual(
+      {
+        groups: editorGroupTabs(harness),
+        separatePartHasKeyboard: chat.focused(),
+        readiness: harness.controller.state().readiness,
+      },
+      {
+        groups: [
+          { column: 1, tabs: ['codebook · Recorded application'] },
+          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 3, tabs: ['New Agent'] },
+        ],
+        separatePartHasKeyboard: true,
+        readiness: 'ready',
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+for (const closedTab of [
+  {
+    name: 'the editor closed the emptied group',
+    prepare: closeEmptiedMainGroups,
+  },
+  {
+    name: 'the editor kept the emptied group',
+    prepare: async (): Promise<void> => {},
+  },
+]) {
+  // Value: protects=the learner's Learning Outline click in Cursor beside the Agent chat part after only the recorded source's tab was closed: the source comes back in a group beside the Application, so the application stays in view; fails_when=the group beside the Application is not the main editor's last active one when the show comes (or none stands), so Cursor shows the source in the Application's own group while the chat has the keyboard and the pane is covered, as after View: Close All Editor Groups before Cycle 0161's N3 fix; no_claim=VS Code (it has no such redirect) and Cursor's own redirect rule for every column (redirectShowsBesideChatToLastActiveGroup models the observed cases)
+  test(`in Cursor, clicking a Learning Outline item after only the recorded source tab was closed places the source in a group beside the Application, not over it, when ${closedTab.name}`, async () => {
+    // Arrange: a saved replay is open beside Cursor's Agent chat part; the learner closes only the recorded source's tab, and the chat has the keyboard.
+    const { harness, chat } = await cursorBesideAgentChat()
+    try {
+      await harness.reader.openRecording(harness.studyId)
+      await harness.controller.settle()
+      closeRecordedSourceTab(harness)
+      await closedTab.prepare(harness)
+      chat.focusTab()
+
+      // Act: the click runs codebook.selectLearningItem, which calls select; the item lies at the recorded stop (100 ms).
+      await harness.reader.select('repository/interface/theme')
+      await harness.controller.settle()
+
+      // Assert
+      assert.deepEqual(
+        {
+          groups: editorGroupTabs(harness),
+          readiness: harness.controller.state().readiness,
+          presentedMs: harness.controller.state().presentedMs,
+        },
+        {
+          groups: [
+            { column: 1, tabs: ['codebook · Recorded application'] },
+            { column: 2, tabs: ['Captured-source.mts'] },
+            { column: 3, tabs: ['New Agent'] },
+          ],
+          readiness: 'ready',
+          presentedMs: 100,
+        },
+      )
+    } finally {
+      await harness.close()
+    }
+  })
+}
+
+// Value: protects=the learner's Learning Outline click in Cursor beside the Agent chat part after only the recorded source's tab was closed while the learner's own file keeps the group beside the Application open: the source comes back in that group and the Application stays alone in its own; fails_when=the preparation for the source's destination moves the source into the Application's group or closes the learner's file; no_claim=Cursor's own redirect rule for every column (redirectShowsBesideChatToLastActiveGroup models the observed cases)
+test('in Cursor, clicking a Learning Outline item after only the recorded source tab was closed brings the source back beside the learner’s own file, not over the Application', async () => {
+  // Arrange: a saved replay is open beside Cursor's Agent chat part and the learner opened notes.ts in the group beside the Application; the learner closes only the recorded source's tab, and the chat has the keyboard.
+  const { harness, chat } = await cursorBesideAgentChat()
+  try {
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    harness.openAnnouncedKeptFile('notes.ts', 2)
+    closeRecordedSourceTab(harness)
+    chat.focusTab()
+
+    // Act: the click runs codebook.selectLearningItem, which calls select.
+    await harness.reader.select('repository/interface/theme')
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      {
+        groups: editorGroupTabs(harness),
+        readiness: harness.controller.state().readiness,
+        presentedMs: harness.controller.state().presentedMs,
+      },
+      {
+        groups: [
+          { column: 1, tabs: ['codebook · Recorded application'] },
+          { column: 2, tabs: ['notes.ts', 'Captured-source.mts'] },
+          { column: 3, tabs: ['New Agent'] },
+        ],
+        readiness: 'ready',
+        presentedMs: 100,
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=VS Code with a second editor part that holds no chat editor tab (a floating window of other tabs): after View: Close All Editor Groups a Learning Outline click places the Application alone and the recorded source in a group of its own, exactly as before Cycle 0161's N3 fix, which runs only in Cursor; fails_when=the recording's new Application group prepares a destination for the source in VS Code too (stopFileDestinationApplies is true there) and changes the layout or the keyboard; no_claim=Cursor (the redirect of shows into the last active group is not modeled for VS Code, which has none) and the floating window's own tabs
+test('in VS Code beside a window of non-chat tabs, clicking a Learning Outline item after Close All Editor Groups places the recorded source below the Application and leaves the keyboard in that window', async () => {
+  // Arrange: a saved replay is read beside a second editor part that is no chat editor window; then the learner closes every main editor group and that part has the keyboard.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await harness.reader.close()
+    harness.useNativeLayout({ orientation: 0, groups: [{}] })
+    const otherPart = harness.addSeparateEditorPart()
+    harness.leaveEmptyGroup(1)
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    await harness.editor.window.tabGroups.close(
+      harness.groups
+        .filter((group) => !group.tabs.includes(otherPart.tab))
+        .flatMap((group) => group.tabs),
+      true,
+    )
+    await closeEmptiedMainGroups(harness)
+    otherPart.focusTab()
+
+    // Act: the click runs codebook.selectLearningItem, which calls select.
+    await harness.reader.select('repository/interface/theme')
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(
+      {
+        groups: editorGroupTabs(harness),
+        keyboard: keyboardPlace(harness, otherPart),
+        readiness: harness.controller.state().readiness,
+        presentedMs: harness.controller.state().presentedMs,
+      },
+      {
+        groups: [
+          { column: 1, tabs: ['codebook · Recorded application'] },
+          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 3, tabs: ['New Agent'] },
+        ],
+        keyboard: {
+          activeGroupColumn: 1,
+          activeTab: 'codebook · Recorded application',
+          separatePartHasKeyboard: true,
+          activeTextEditor: undefined,
+          paneWithKeyboard: undefined,
+          lastActiveMainColumn: 1,
+        },
+        readiness: 'ready',
+        presentedMs: 100,
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
