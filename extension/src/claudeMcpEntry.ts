@@ -1084,17 +1084,51 @@ const isSameEntry = (
   entry.args.length === spec.args.length &&
   entry.args.every((argument, index) => argument === spec.args[index])
 
+/** The system errors that tell Codebook holds no record at the record's path: nothing there (`ENOENT`), a link (`ELOOP`, which is never followed) and something that is no regular file on a system that cannot refuse it at the open (`ENOTREG`). Any other failure of the read leaves the record unknown. */
+const RECORD_ABSENT_CODES: ReadonlySet<string> = new Set([
+  'ENOENT',
+  'ELOOP',
+  'ENOTREG',
+])
+
+/**
+ * Words the refusal for a record that exists and cannot be read, so the command stops with the record untouched instead of treating it as no record.
+ * Called by {@link readRecordBytes}. A record that read as none would let a setup in another configuration file add its entry and overwrite the confirmed record of the first (the entry there would lose its owner), and would let a removal call Codebook's own entry the learner's.
+ * @param path - The record's path.
+ * @param code - The system error code of the failed read; empty when the failure had none.
+ * @param retryCommand - The command that ended with this refusal, which the learner runs again.
+ * @returns The error whose message is the sentence the learner reads.
+ * @example unreadableRecordError('/private/claude-mcp/entry.json', 'EIO', 'Codebook: Set Up AI Chat').message // => 'Codebook could not read its record of its Claude Code MCP server named codebook (/private/claude-mcp/entry.json: EIO), so it changes nothing and keeps the record. Run Codebook: Set Up AI Chat again; if it fails again, make that file readable by your account.'
+ */
+const unreadableRecordError = (
+  path: string,
+  code: string,
+  retryCommand: RetryCommandTitle,
+): Error =>
+  new Error(
+    `Codebook could not read its record of its Claude Code MCP server named ${CLAUDE_MCP_SERVER_NAME} (${path}: ${code || 'read failed'}), so it changes nothing and keeps the record. Run ${retryCommand} again; if it fails again, make that file readable by your account.`,
+  )
+
 /**
  * Reads the bytes of the record through one open that follows no link and waits on no pipe ({@link readRegularFileWithinLimit}); called by {@link readReceipt}. {@link readLinkedFileWithinLimit} reads Claude Code's own configuration file through the same bounded open, but only after it resolved a link there, because Codebook writes nothing in that file; the record is Codebook's own file, so a link at it is never followed.
- * A link at the record would let a file the learner points it at name the entry Codebook owns, and a pipe would hold the read, the window-load refresh and every setup and removal queued behind it for ever.
+ * A link at the record would let a file the learner points it at name the entry Codebook owns, and a pipe would hold the read, the window-load refresh and every setup and removal queued behind it for ever. A record that exists and cannot be read (a disk error, no read right) is no such case: reading it as no record would let a setup in another configuration file add its entry and overwrite the confirmed record, so that read stops the command and leaves the file as it is.
  * @param path - The record's path ({@link claudeEntryReceiptPath}).
- * @returns The bytes of a regular file within {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}; `undefined` for a missing file, a link, a pipe, a device, a folder, a larger file and a file that cannot be read.
- * @example await readRecordBytes('/private/claude-mcp/entry.json') // => <Buffer 7b 22 63 6f …> for a regular file; undefined for a link or a pipe at that path
+ * @param retryCommand - The command the refusal of an unreadable record names as the one to run again.
+ * @returns The bytes of a regular file within {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}; `undefined` for a missing file, a link, a pipe, a device, a folder and a larger file.
+ * @throws The sentence of {@link unreadableRecordError} when the file system fails the read with any error but a missing path, a link or a non-regular file.
+ * @example await readRecordBytes('/private/claude-mcp/entry.json', 'Codebook: Set Up AI Chat') // => <Buffer 7b 22 63 6f …> for a regular file; undefined for a link or a pipe at that path
  */
-const readRecordBytes = (path: string): Promise<Buffer | undefined> =>
-  // A record that cannot be opened or read owns nothing.
+const readRecordBytes = (
+  path: string,
+  retryCommand: RetryCommandTitle,
+): Promise<Buffer | undefined> =>
   readRegularFileWithinLimit(path, CLAUDE_MCP_RECORD_LIMIT_BYTES).catch(
-    () => undefined,
+    (error: unknown) => {
+      const code = systemErrorCode(error)
+      // Nothing at the path, a link or something that is no regular file holds no record of Codebook's.
+      if (RECORD_ABSENT_CODES.has(code)) return undefined
+      throw unreadableRecordError(path, code, retryCommand)
+    },
   )
 
 /** The shape of the record: the entry, the two fields of the configuration file it was added to, which stand together or not at all (a record of one without the other is no record), and the mark of a record written before the add ({@link ClaudeMcpReceipt}). */
@@ -1113,14 +1147,21 @@ const receiptSchema = z
 
 /**
  * Reads the record of the entry Codebook added to Claude Code's user scope.
+ * Called by {@link ensureClaudeMcpEntry}, {@link removeClaudeMcpEntry} and the window-load check of the recorded Node. A record that exists and cannot be read is no answer: the read refuses ({@link unreadableRecordError}) and never reads as no record.
  * @param storageRoot - Codebook's private storage.
+ * @param retryCommand - The command a refusal of an unreadable record names as the one to run again; the setup by default.
  * @returns The recorded command and arguments, the configuration file the entry was added to when the record names it, and `pending: true` when the record was written before the add and never confirmed; `undefined` when no record exists, the path holds no regular file (a link, a pipe, a folder), the file is larger than {@link CLAUDE_MCP_RECORD_LIMIT_BYTES} or it is not a record of this shape.
+ * @throws The sentence of {@link unreadableRecordError} when the record exists and the file system fails its read (an `EIO`, an `EACCES`).
  * @example await readReceipt('/private') // => { command: '/usr/bin/node', args: ['/ext/dist/claudeMcpBridge.js', '/private/agent'], configPath: '/home/me/.claude.json', configTarget: '/home/me/.claude.json' }
  */
 export async function readReceipt(
   storageRoot: string,
+  retryCommand: RetryCommandTitle = SET_UP_COMMAND_TITLE,
 ): Promise<ClaudeMcpReceipt | undefined> {
-  const bytes = await readRecordBytes(claudeEntryReceiptPath(storageRoot))
+  const bytes = await readRecordBytes(
+    claudeEntryReceiptPath(storageRoot),
+    retryCommand,
+  )
   if (bytes === undefined) return undefined
   try {
     const parsed = receiptSchema.safeParse(JSON.parse(bytes.toString('utf8')))
@@ -1440,7 +1481,7 @@ const isRecordGone = (
  * @param homeRoot - The folder the claude commands run in; tests pass a temporary one.
  * @param managedFolder - The folder of an organization's managed files ({@link claudeManagedFolder}); tests pass a temporary one.
  * @returns What happened ({@link ClaudeMcpEntryChange}).
- * @throws {@link claudeManagedExclusiveSentence} when a readable `managed-mcp.json` that declares no `codebook` stands, at the first read, before the add or after it (nothing is added, whether or not an entry already stands); {@link CLAUDE_MCP_ENTRY_ORGANIZATION_SENTENCE} when a managed file of the organization provides a `codebook` server (nothing is added, the learner is sent to the administrator, whatever the user scope holds); {@link CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE} for an entry that is the learner's (it stays); {@link replaceByHandSentence} for Codebook's own entry that differs from `spec` (it names the file the entry stands in); the unproven sentence for an entry that equals a record that cannot show that Codebook added it; the sentence that names the recorded file when a confirmed record names another file than the one in effect and no entry stands; the refusal of {@link unreadableConfigError} (it names the file and the case, and the setup command) when a file that decides the answer cannot be read or the configuration file or the entry changed under the setup; and a fixed sentence when `claude mcp add` failed.
+ * @throws {@link claudeManagedExclusiveSentence} when a readable `managed-mcp.json` that declares no `codebook` stands, at the first read, before the add or after it (nothing is added, whether or not an entry already stands); {@link CLAUDE_MCP_ENTRY_ORGANIZATION_SENTENCE} when a managed file of the organization provides a `codebook` server (nothing is added, the learner is sent to the administrator, whatever the user scope holds); {@link CLAUDE_MCP_ENTRY_FOREIGN_SENTENCE} for an entry that is the learner's (it stays); {@link replaceByHandSentence} for Codebook's own entry that differs from `spec` (it names the file the entry stands in); the unproven sentence for an entry that equals a record that cannot show that Codebook added it; the sentence that names the recorded file when a confirmed record names another file than the one in effect and no entry stands; the refusal of {@link unreadableConfigError} (it names the file and the case, and the setup command) when a file that decides the answer cannot be read or the configuration file or the entry changed under the setup; a fixed sentence when `claude mcp add` failed; and {@link unreadableRecordError} when the record exists and cannot be read (nothing is added and the record stays).
  * @example await ensureClaudeMcpEntry('claude', spec, '/private') // => 'added'
  */
 export async function ensureClaudeMcpEntry(
@@ -1450,7 +1491,7 @@ export async function ensureClaudeMcpEntry(
   homeRoot = homedir(),
   managedFolder = claudeManagedFolder(),
 ): Promise<ClaudeMcpEntryChange> {
-  const receipt = await readReceipt(storageRoot)
+  const receipt = await readReceipt(storageRoot, SET_UP_COMMAND_TITLE)
   const {
     entry: existing,
     config,
@@ -1526,14 +1567,14 @@ const unrecordedRemovalSentence = (
  * @param storageRoot - Codebook's private storage, which holds the record.
  * @param homeRoot - The folder the claude commands run in.
  * @returns `manual-removal-needed` (with the file and `CLAUDE_CONFIG_DIR` the learner's command must act on) while the entry the record names stands (entry and record stay), `removed` when the entry is gone from the file the record names and the record was cleared, `record-cleared` when a record of an earlier release (it names no file) was cleared because the file in effect holds no entry (no removal is reported: the entry may stand in the file of another configuration folder), `not-installed` when neither an entry nor a record existed (a pending record, which proved nothing, is cleared too).
- * @throws {@link CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE} when an entry named codebook exists that the record does not name in the configuration file the record names, and the unproven sentence when the record names no file or is pending and its entry stands (it stays, with the record); a sentence that names the recorded file when a confirmed record names another file than the one in effect, whether the file in effect holds no server or a server that is not Codebook's (the record stays); the refusal of {@link unreadableConfigError} (it names the file and the case, and the removal command) when a file that decides the answer cannot be read.
+ * @throws {@link CLAUDE_MCP_ENTRY_FOREIGN_REMOVAL_SENTENCE} when an entry named codebook exists that the record does not name in the configuration file the record names, and the unproven sentence when the record names no file or is pending and its entry stands (it stays, with the record); a sentence that names the recorded file when a confirmed record names another file than the one in effect, whether the file in effect holds no server or a server that is not Codebook's (the record stays); the refusal of {@link unreadableConfigError} (it names the file and the case, and the removal command) when a file that decides the answer cannot be read; {@link unreadableRecordError} when the record exists and cannot be read (nothing is settled and the record stays).
  * @example await removeClaudeMcpEntry('/private') // => { entry: 'manual-removal-needed', place: { configPath: '/home/me/.claude.json', configFolder: undefined } } while the entry stands, { entry: 'removed' } once the learner removed it
  */
 export async function removeClaudeMcpEntry(
   storageRoot: string,
   homeRoot = homedir(),
 ): Promise<ClaudeMcpEntryRemoval> {
-  const receipt = await readReceipt(storageRoot)
+  const receipt = await readReceipt(storageRoot, REMOVE_COMMAND_TITLE)
   if (receipt === undefined) {
     const { entry } = await inspectClaudeMcp(
       homeRoot,
