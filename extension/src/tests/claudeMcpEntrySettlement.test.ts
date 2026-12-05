@@ -14,6 +14,7 @@ import {
 import type * as ClaudeMcpEntryModule from '../claudeMcpEntry'
 
 import {
+  mergeIntoFakeClaudeConfig,
   pointClaudeConfigAt,
   readFakeClaudeServers,
   readFakeClaudeVerbs,
@@ -281,6 +282,51 @@ test(
     assert.equal(
       firstSetup,
       `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${mcpFile} is not JSON. Fix or move that file, then run Codebook: Set Up AI Chat again.`,
+    )
+    assert.deepEqual(recordAfterFirstSetup, recordOf(paths))
+    assert.equal(secondSetup, 'current')
+    assert.deepEqual(
+      JSON.parse(await readFile(paths.receiptPath, 'utf8')),
+      recordOf(paths),
+    )
+    assert.equal(removal, 'manual-removal-needed')
+    assert.deepEqual(await paths.verbs(), ['add'])
+  },
+)
+
+// Value: protects=an add that worked while the local scope of the home folder in the same configuration file turned malformed (projects.<home>.mcpServers is null): the entry stands in the user scope of the recorded file, so the record is confirmed before the local scope is checked, the setup refuses with the sentence for a file that is not shaped like Claude Code's and reports no setup done, and once the learner repaired the file a later setup finds the entry current, keeps the confirmed record, and the removal still treats the entry as Codebook's; fails_when=the first read-back after the add also validates the local scope, so the record stays pending, the next setup drops it as one that never showed an add, and the removal then calls Codebook's own entry the learner's; no_claim=a real Claude Code program or the real timing (the file is changed by a stand-in for another program, right after the command ends); seam=the child process that runs claude mcp
+test(
+  'Claude Code setup keeps its confirmed record when the local scope of the home folder turns malformed while the add runs, so a later setup does not drop it',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const entry = await loadEntryChangedAfterAdd(() =>
+      mergeIntoFakeClaudeConfig(paths.state, {
+        projects: { [paths.homeRoot]: { mcpServers: null } },
+      }),
+    )
+    // Act
+    const firstSetup = await outcomeOf(
+      entry.ensureClaudeMcpEntry(
+        paths.program,
+        SPEC,
+        paths.storageRoot,
+        paths.homeRoot,
+        paths.managedFolder,
+      ),
+    )
+    const recordAfterFirstSetup = JSON.parse(
+      await readFile(paths.receiptPath, 'utf8'),
+    )
+    // The learner repaired the local scope; the user scope still holds the entry the add wrote.
+    await mergeIntoFakeClaudeConfig(paths.state, { projects: {} })
+    const secondSetup = await outcomeOf(setUp(paths))
+    const removal = await outcomeOf(takeAway(paths))
+    // Assert
+    assert.equal(
+      firstSetup,
+      `Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${paths.state} is not shaped like Claude Code's configuration. Do not move it: Claude Code keeps your other servers, your sign-in and its per-project state in that file, and a moved file signs you out. Fix it where it stands, or restore it from a backup to the same path, then run Codebook: Set Up AI Chat again.`,
     )
     assert.deepEqual(recordAfterFirstSetup, recordOf(paths))
     assert.equal(secondSetup, 'current')
