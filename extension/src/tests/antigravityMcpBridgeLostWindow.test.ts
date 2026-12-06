@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -12,6 +14,7 @@ import { McpError } from '@modelcontextprotocol/sdk/types.js'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { startServer } from '../server'
+import { currentStorageOwner } from '../utils/currentStorageOwner'
 
 import { createHarness } from './helpers'
 import {
@@ -448,6 +451,17 @@ test(
 )
 
 /**
+ * Starts a short program, waits for it to end and returns its process id: no process has that id afterwards, which is what the id of a crashed extension host reads like.
+ * @returns The id of a process that has ended.
+ */
+async function endedProcessId(): Promise<number> {
+  const ended = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' })
+  await once(ended, 'exit')
+  assert.notEqual(ended.pid, undefined)
+  return ended.pid!
+}
+
+/**
  * Starts the Antigravity bridge entry on the descriptor of a fake window and connects an MCP client to it, so a test can change the descriptor after the connection stands and watch what the fake window receives.
  * @param context - The test context; its cleanup closes the fake window and the client.
  * @returns The connected client, the descriptor's path and the folder it sits in, the methods the fake window received, and a rewrite of the descriptor.
@@ -538,6 +552,113 @@ test(
       instanceId: IDS[2],
       url: 'http://127.0.0.1:1/mcp',
     })
+    // Act
+    const result = await client.callTool({
+      name: 'codebook_status',
+      arguments: {},
+    })
+    // Assert
+    assert.deepEqual(result, {
+      isError: true,
+      content: [{ type: 'text', text: NOT_RUN_TEXT }],
+    })
+    assert.deepEqual(receivedMethods, [
+      'initialize',
+      'notifications/initialized',
+    ])
+  },
+)
+
+// Value: protects=an Antigravity learner whose Codebook server restarted on the same endpoint under another instance id: the next tool call answers the did-not-run result and sends nothing to the old session, whose id the restarted server does not know; fails_when=the bridge compares the endpoint only, so the fake window receives a tools/call; no_claim=that the new instance is reached (the window's reload starts a bridge for it)
+test(
+  'a tool call after the descriptor of the connected Antigravity window names another instance at the same endpoint answers the did-not-run result and sends nothing',
+  { ...POSIX_ONLY, timeout: 40_000 },
+  async (context) => {
+    // Arrange
+    const { client, receivedMethods, rewriteDescriptor } =
+      await connectAntigravityBridgeToFakeWindow(context)
+    await rewriteDescriptor({ instanceId: IDS[2] })
+    // Act
+    const result = await client.callTool({
+      name: 'codebook_status',
+      arguments: {},
+    })
+    // Assert
+    assert.deepEqual(result, {
+      isError: true,
+      content: [{ type: 'text', text: NOT_RUN_TEXT }],
+    })
+    assert.deepEqual(receivedMethods, [
+      'initialize',
+      'notifications/initialized',
+    ])
+  },
+)
+
+// Value: protects=an Antigravity learner whose descriptor now names the same instance id at another endpoint (another program holds the old port's place): the next tool call answers the did-not-run result and sends nothing to the endpoint the bridge connected to; fails_when=the bridge compares the instance id only, so the old endpoint receives the call and the bearer token; no_claim=that the new endpoint is reached
+test(
+  'a tool call after the descriptor of the connected Antigravity window names another endpoint of the same instance answers the did-not-run result and sends nothing to its old endpoint',
+  { ...POSIX_ONLY, timeout: 40_000 },
+  async (context) => {
+    // Arrange
+    const { client, receivedMethods, rewriteDescriptor } =
+      await connectAntigravityBridgeToFakeWindow(context)
+    await rewriteDescriptor({ url: 'http://127.0.0.1:1/mcp' })
+    // Act
+    const result = await client.callTool({
+      name: 'codebook_status',
+      arguments: {},
+    })
+    // Assert
+    assert.deepEqual(result, {
+      isError: true,
+      content: [{ type: 'text', text: NOT_RUN_TEXT }],
+    })
+    assert.deepEqual(receivedMethods, [
+      'initialize',
+      'notifications/initialized',
+    ])
+  },
+)
+
+// Value: protects=an Antigravity learner whose extension host crashed (the descriptor of the dead host stays beside the endpoint it named, and another program may now hold that port): the next tool call answers the did-not-run result and sends nothing to that endpoint, so neither the arguments nor the bearer token reach it; fails_when=the bridge compares the instance id and the endpoint only (a descriptor that is still there passes), so the fake window receives a tools/call; no_claim=the moment between a stop's close of the server and its removal of the descriptor, which the bridge cannot see; a process id that another process took
+test(
+  'a tool call after the extension host that wrote the descriptor of the connected Antigravity window ended answers the did-not-run result and sends nothing to its old endpoint',
+  { ...POSIX_ONLY, timeout: 40_000 },
+  async (context) => {
+    // Arrange
+    const { client, receivedMethods, rewriteDescriptor } =
+      await connectAntigravityBridgeToFakeWindow(context)
+    await rewriteDescriptor({ pid: await endedProcessId() })
+    // Act
+    const result = await client.callTool({
+      name: 'codebook_status',
+      arguments: {},
+    })
+    // Assert
+    assert.deepEqual(result, {
+      isError: true,
+      content: [{ type: 'text', text: NOT_RUN_TEXT }],
+    })
+    assert.deepEqual(receivedMethods, [
+      'initialize',
+      'notifications/initialized',
+    ])
+  },
+)
+
+// Value: protects=an Antigravity learner who restarted the computer while the descriptor of the earlier boot stayed in Codebook's storage (its process id may now belong to any program): the next tool call answers the did-not-run result and sends nothing; fails_when=a descriptor recorded under another boot id counts as a standing window because its process id is in use, so the fake window receives a tools/call; no_claim=a system that names no boot id (Windows)
+test(
+  'a tool call after the descriptor of the connected Antigravity window names an earlier boot answers the did-not-run result and sends nothing to its old endpoint',
+  { ...POSIX_ONLY, timeout: 40_000 },
+  async (context) => {
+    // Arrange
+    const thisBoot = (await currentStorageOwner()).boot
+    if (thisBoot === undefined || !('id' in thisBoot))
+      return context.skip('this system names no boot id')
+    const { client, receivedMethods, rewriteDescriptor } =
+      await connectAntigravityBridgeToFakeWindow(context)
+    await rewriteDescriptor({ boot: { id: `${thisBoot.id}-before-restart` } })
     // Act
     const result = await client.callTool({
       name: 'codebook_status',

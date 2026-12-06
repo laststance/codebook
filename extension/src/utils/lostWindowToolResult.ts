@@ -5,13 +5,13 @@ import {
 } from '@modelcontextprotocol/sdk/types.js'
 
 /**
- * The three sentences an editor's agent reads when the Codebook window behind an established stdio connection has gone away; {@link lostWindowToolResult} picks one, and the bridge ({@link runCursorMcpBridge}) throws `closed` for requests that are not tool calls.
+ * The three sentences an editor's agent reads when the Codebook window behind an established stdio connection has gone away; {@link lostWindowToolResult} picks one, and the bridge ({@link runCursorMcpBridge}) throws `closed` for requests that are not tool calls and `notRun` for a request it held back because the window's instance is gone.
  * Each one says what failed, whether the call ran, and the fix.
  */
 export interface LostWindowWords {
   /** The error of a request refused because the bridge's stop began; replaces the Cursor bridge's sentence for every request, and answers a tool call that was never sent. */
   closed: string
-  /** The answer to a tool call the window's server refused before any byte of it was sent: it did not run. */
+  /** The answer to a request that was never sent, because the window's server refused the connection or the bridge saw that the window's instance is gone: it did not run. The bridge throws it as the error of a request that is no tool call, and a tool call is answered with it as an error result. */
   notRun: string
   /** The answer to a tool call whose connection was cut while it was in flight: the window may or may not have run it. */
   outcomeUnknown: string
@@ -50,7 +50,7 @@ function networkFailureCode(error: Error): string | undefined {
  * @param error - What the forwarded request threw.
  * @param words - The sentences of the editor the bridge serves.
  * @returns
- * - `words.notRun` for the bridge's own stop (nothing was sent) and for a refused connection
+ * - `words.notRun` for the bridge's own stop (nothing was sent), for a request the bridge held back because the window's instance is gone (its error carries `words.notRun` itself) and for a refused connection
  * - `words.outcomeUnknown` for a connection cut while the request was in flight (a network failure whose cause is a code of {@link CONNECTION_CUT_CODES}, or the stop closing the client under it)
  * - `undefined` for everything else: an HTTP refusal (401, 403), a server answer, a timeout, a cancelled call, a network failure with any other cause (a descriptor shortage, an invalid url), a `TypeError` without a cause
  */
@@ -63,7 +63,8 @@ function lostWindowSentence(
       ? words.outcomeUnknown
       : undefined
   if (!(error instanceof Error)) return undefined
-  if (error.message === words.closed) return words.notRun
+  if (error.message === words.closed || error.message === words.notRun)
+    return words.notRun
   // The SDK passes the network failure of `fetch` on as it is: a `TypeError` that names its system error as the cause. A `TypeError` without a cause is a defect of the code, and one whose cause is no cut connection is a failure of this machine, not of the window.
   if (!(error instanceof TypeError)) return undefined
   const code = networkFailureCode(error)
@@ -74,18 +75,8 @@ function lostWindowSentence(
 }
 
 /**
- * Builds the error result an agent reads for a `tools/call` that was not run because its Codebook window is gone; called by {@link runCursorMcpBridge} for a call it holds back because the window's descriptor no longer names the instance the bridge connected to.
- * @param words - The sentences of the editor the bridge serves.
- * @returns The error result (`isError: true`, one text content with `words.notRun`).
- * @example
- * notRunToolResult(words) // => { isError: true, content: [{ type: 'text', text: words.notRun }] }
- */
-export function notRunToolResult(words: LostWindowWords): CallToolResult {
-  return { isError: true, content: [{ type: 'text', text: words.notRun }] }
-}
-
-/**
  * Turns the failure of a forwarded `tools/call` into an MCP error result when the Codebook window behind the connection is gone, so the agent reads what failed, whether the call ran and the fix instead of a transport message; called by {@link runCursorMcpBridge} for the editors that pass {@link LostWindowWords}.
+ * A call the bridge held back, because the window's instance is gone or a session it tried to reopen for the call found none, arrives here as the error that carries `words.notRun`, and is answered with that sentence.
  * @param error - What the forwarded call threw.
  * @param words - The sentences of the editor the bridge serves.
  * @returns The error result (`isError: true`, one text content) for a window that is gone.

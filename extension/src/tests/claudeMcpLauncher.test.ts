@@ -28,6 +28,7 @@ import {
   type LauncherHost,
 } from '../claudeMcpLauncher'
 import { CLAUDE_SETUP_CHECK_ENV } from '../constants'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -541,6 +542,108 @@ test(
       stdout: `bridge started with ${join(paths.storageRoot, 'agent')}`,
       stderr: '',
     })
+  },
+)
+
+/** Source of a preload that removes the bridge file named by `CODEBOOK_TEST_BRIDGE_TO_REMOVE` right after the launcher's first look at it and writes the file named by `CODEBOOK_TEST_REMOVED_MARK`, the way an update that replaces the installation removes the bridge between the launcher finding it and loading it. */
+const REMOVE_BRIDGE_AFTER_LOOK_PRELOAD = `const fs = require('node:fs')
+const look = fs.statSync
+let hasRemoved = false
+fs.statSync = function (path, ...rest) {
+  const status = look.call(this, path, ...rest)
+  if (!hasRemoved && path === process.env.CODEBOOK_TEST_BRIDGE_TO_REMOVE) {
+    hasRemoved = true
+    fs.unlinkSync(path)
+    fs.writeFileSync(process.env.CODEBOOK_TEST_REMOVED_MARK, '')
+  }
+  return status
+}
+`
+
+// Value: protects=an Antigravity learner whose window loads while an update of Codebook replaces the installation: the launcher found the old bridge file, the update removed it before the launcher loaded it, and the launcher reads the pointer again and starts the bridge the window's refresh names instead of saying Codebook is gone and ending the server for the whole window; fails_when=the launcher says Codebook is gone as soon as the load of a bridge that vanished after the look fails; no_claim=a bridge that is missing for the whole wait (the test below); the length of the wait
+test(
+  'the Antigravity launcher starts the bridge the window points it at after the bridge it had found was removed before it loaded it',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const removedBridge = join(
+      paths.directory,
+      'installation-before-update',
+      'claudeMcpBridge.js',
+    )
+    const removedMark = join(paths.directory, 'bridge-removed.mark')
+    const preloadPath = join(paths.directory, 'remove-bridge-after-look.cjs')
+    await mkdir(join(paths.directory, 'installation-before-update'))
+    await writeFile(removedBridge, "process.stdout.write('the old bridge')\n")
+    await writeFile(preloadPath, REMOVE_BRIDGE_AFTER_LOOK_PRELOAD)
+    await placeClaudeLauncher(
+      paths.storageRoot,
+      removedBridge,
+      ANTIGRAVITY_LAUNCHER_HOST,
+    )
+    // Act
+    const running = runLauncher(
+      paths.storageRoot,
+      {
+        NODE_OPTIONS: `--require ${preloadPath}`,
+        CODEBOOK_TEST_BRIDGE_TO_REMOVE: removedBridge,
+        CODEBOOK_TEST_REMOVED_MARK: removedMark,
+      },
+      ANTIGRAVITY_LAUNCHER_HOST,
+    )
+    // The window's refresh points the launcher at the updated installation once the old one is gone.
+    await waitUntil(
+      () =>
+        lstat(removedMark).then(
+          () => true,
+          () => false,
+        ),
+      'the old bridge file to be removed after the look',
+      10_000,
+    )
+    await placeClaudeLauncher(
+      paths.storageRoot,
+      paths.bridgePath,
+      ANTIGRAVITY_LAUNCHER_HOST,
+    )
+    const result = await running
+    // Assert
+    assert.deepEqual(result, {
+      code: 0,
+      stdout: `bridge started with ${join(paths.storageRoot, 'agent')}`,
+      stderr: '',
+    })
+  },
+)
+
+// Value: protects=a broken bundle staying visible for an Antigravity learner too: a module the bridge itself requires that is missing surfaces as the error it is, and the launcher's new read of the pointer for a bridge that vanished does not turn it into "not installed" or into a wait; fails_when=the Antigravity launcher reads every missing-module failure as a vanished bridge (it then waits out the whole limit and says Codebook is gone); no_claim=a bridge file that is gone
+test(
+  'the Antigravity launcher lets a missing module of the bridge itself surface as the error it is',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await writeFile(paths.bridgePath, "require('./a-module-the-bundle-lost')\n")
+    await placeClaudeLauncher(
+      paths.storageRoot,
+      paths.bridgePath,
+      ANTIGRAVITY_LAUNCHER_HOST,
+    )
+    // Act
+    const result = await runLauncher(
+      paths.storageRoot,
+      {},
+      ANTIGRAVITY_LAUNCHER_HOST,
+    )
+    // Assert
+    assert.equal(result.code, 1)
+    assert.equal(result.stdout, '')
+    assert.match(
+      result.stderr,
+      /Cannot find module '\.\/a-module-the-bundle-lost'/,
+    )
+    assert.ok(!result.stderr.includes(ANTIGRAVITY_GONE_LINE))
   },
 )
 

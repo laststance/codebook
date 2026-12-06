@@ -567,7 +567,7 @@ export const claudeManagedExclusiveSentence = (
   `Your organization's managed-mcp.json at ${managedFilePath} controls which MCP servers Claude Code loads, so a ${CLAUDE_MCP_SERVER_NAME} entry that Codebook adds would not load. Ask your administrator to add Codebook's server to that file.`
 /** The largest record of the entry Codebook added to Claude Code (`claude-mcp/entry.json`: one command and its arguments) that is read; a larger file is no record, because the one Codebook writes is a few hundred bytes. The launcher reads its pointer (`claude-mcp/current.json`: one path) within the same bound. */
 export const CLAUDE_MCP_RECORD_LIMIT_BYTES = 16_384
-/** How long a launcher that waits (Antigravity's) keeps reading its pointer while the pointer names a bridge file that is gone, before it says Codebook is gone: Antigravity starts the configured server at window load, which can come before the window's Codebook has pointed the launcher at the installation an update put in place of the removed one. */
+/** How long a launcher that waits (Antigravity's) keeps reading its pointer while the pointer names a bridge file that is gone, or the bridge file it found is gone before it loaded it, before it says Codebook is gone: Antigravity starts the configured server at window load, which can come before the window's Codebook has pointed the launcher at the installation an update put in place of the removed one. */
 export const LAUNCHER_POINTER_WAIT_MS = 10_000
 /** How often that launcher reads its pointer again during {@link LAUNCHER_POINTER_WAIT_MS}. */
 export const LAUNCHER_POINTER_POLL_MS = 250
