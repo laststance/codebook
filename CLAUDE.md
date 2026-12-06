@@ -222,7 +222,7 @@ No decision log; delivery chain and ship limit: [Delivery](#delivery).
 - **The owner cannot answer:** every decision point → recommended option, named in Issue's Owner decisions. Owner-directed pause → stop at once; only owner's explicit message lifts it. Conditional pause ("when X is done, stop") not immediate.
 - **Dedicated Windows development machine:** setup and repair (IME settings, QA reinstall/reset, needed data removal) need no new permission. Spend time on live explanation, save, synchronized replay. Remedy truly needing owner → research it, finish independent preparation, give concrete verified steps. Outcomes and gates still govern.
 - **Never without the owner:** buying credits, subscription or billing changes, new or changed credentials, permanent deletion, security settings, repository visibility.
-  - Signing in with owner's existing sessions to what work needs = agent's job, no asking.
+  - Signing in with owner's existing sessions to what work needs = agent's job, no asking. Work runs signed in to owner's account; "can't sign in" never skips a step. QA VM's Claude Code extension: agent opens its sign-in URL in owner's Mac Chrome, approves, pastes code into VM itself.
   - Preserve owner's and others' edits, profiles, extensions, skills, settings, tabs, drafts, learning, target source, credentials.
 - **Varied questions; learning fits the question:** learners study many processes in many codebases.
   - Trials, evaluations, examples ask natural questions about different code paths and processes of target, varied across rounds and hosts; never one fixed prompt (cart, login or invoice example) round after round.
