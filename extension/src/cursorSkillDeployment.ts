@@ -1632,6 +1632,24 @@ export async function deployClaudeSkill(
 }
 
 /**
+ * Installs or updates only a receipted user skill in Antigravity's skills when its setup is requested; the same work as {@link deployCursorSkill}, for `~/.gemini/config/skills/codebook/SKILL.md` and the `antigravity-skill` receipt. Called by the Antigravity setup of **Codebook: Set Up AI Chat**.
+ * That folder is shared by Antigravity's App, CLI and IDE, so a skill another installation placed stays untouched and the setup refuses with the same sentence as for any skill Codebook does not own.
+ * @param extensionPath - The running installation, whose bundled skill is deployed.
+ * @param storageRoot - Codebook's private storage, which holds the receipt (`antigravity-skill`) and the storage lock.
+ * @param homeRoot - The home folder whose `.gemini/config/skills/codebook/SKILL.md` is managed; tests pass a temporary one.
+ * @returns What was done ({@link CursorSkillResult}): `installed`, `updated`, `restored` or `current`.
+ * @throws As {@link deployCursorSkill}, with sentences that name Antigravity.
+ * @example await deployAntigravitySkill('/ext', '/private', '/home') // => { status: 'installed', path, sha256, version }
+ */
+export async function deployAntigravitySkill(
+  extensionPath: string,
+  storageRoot: string,
+  homeRoot = homedir(),
+): Promise<CursorSkillResult> {
+  return deployForHost('antigravity', extensionPath, storageRoot, homeRoot)
+}
+
+/**
  * Runs the learner's setup of the skill for one host, for {@link deployCursorSkill} and {@link deployDevinSkill}.
  * @param host - The editor the setup is for.
  * @returns What was done ({@link CursorSkillResult}).
@@ -1957,6 +1975,23 @@ export async function verifyManagedClaudeSkill(
 }
 
 /**
+ * Checks a prior Antigravity setup before it is relied on again; the same work as {@link verifyManagedCursorSkill}, for the Antigravity skill and its `antigravity-skill` receipt. Called by the window-load refresh of the Antigravity setup.
+ * @param extensionPath - The running installation.
+ * @param storageRoot - Codebook's private storage.
+ * @param homeRoot - The home folder whose `.gemini/config/skills/codebook/SKILL.md` is managed.
+ * @returns `current` for this installation's or a newer window's skill, `updated` after the implicit update.
+ * @throws As {@link verifyManagedCursorSkill}, with sentences that name Antigravity.
+ * @example await verifyManagedAntigravitySkill('/ext', '/private', '/home')
+ */
+export async function verifyManagedAntigravitySkill(
+  extensionPath: string,
+  storageRoot: string,
+  homeRoot = homedir(),
+): Promise<CursorSkillResult> {
+  return verifyForHost('antigravity', extensionPath, storageRoot, homeRoot)
+}
+
+/**
  * Tells whether the receipt of the Claude Code skill says Codebook has the skill installed, so the refresh at window load checks the skill only when there is one: a removal leaves the receipt with `installed: false`, and checking then would warn about a skill the learner removed on purpose.
  * @param storageRoot - Codebook's private storage, which holds the `claude-skill` receipt.
  * @param homeRoot - The home folder whose `.claude/skills/codebook/SKILL.md` is managed.
@@ -1968,7 +2003,36 @@ export function hasInstalledClaudeSkill(
   storageRoot: string,
   homeRoot = homedir(),
 ): Promise<boolean> {
-  return runForSkillHost('claude', () =>
+  return hasInstalledForHost('claude', storageRoot, homeRoot)
+}
+
+/**
+ * Tells whether the receipt of the Antigravity skill says Codebook has the skill installed, so the refresh at window load checks the skill only when there is one, as {@link hasInstalledClaudeSkill} does for Claude Code.
+ * @param storageRoot - Codebook's private storage, which holds the `antigravity-skill` receipt.
+ * @param homeRoot - The home folder whose `.gemini/config/skills/codebook/SKILL.md` is managed.
+ * @returns `true` when the receipt says `installed`; `false` without a receipt and after a removal.
+ * @throws With the sentence of an invalid record, as the reconnect does for a receipt it cannot read.
+ * @example await hasInstalledAntigravitySkill('/private', '/home') // => false after Codebook: Remove Antigravity Setup
+ */
+export function hasInstalledAntigravitySkill(
+  storageRoot: string,
+  homeRoot = homedir(),
+): Promise<boolean> {
+  return hasInstalledForHost('antigravity', storageRoot, homeRoot)
+}
+
+/**
+ * Reads the receipt of one host's skill for {@link hasInstalledClaudeSkill} and {@link hasInstalledAntigravitySkill}.
+ * @param host - The editor whose receipt is read.
+ * @returns Whether the receipt says `installed`.
+ * @example await hasInstalledForHost('antigravity', '/private', '/home')
+ */
+function hasInstalledForHost(
+  host: SkillHost,
+  storageRoot: string,
+  homeRoot: string,
+): Promise<boolean> {
+  return runForSkillHost(host, () =>
     wordingUnopenedFiles(SET_UP_AI_CHAT_COMMAND, async () => {
       const receipt = await readReceipt(
         join(storageRoot, currentSkillHost().receiptFolderName, 'receipt.json'),
@@ -2200,6 +2264,21 @@ export async function removeManagedClaudeSkill(
   homeRoot = homedir(),
 ): Promise<CursorSkillRemoval> {
   return removeForHost('claude', storageRoot, homeRoot)
+}
+
+/**
+ * Removes only the exact receipted Antigravity skill after an explicit user command; the same work as {@link removeManagedCursorSkill}, for the Antigravity skill and its `antigravity-skill` receipt. Called by **Codebook: Remove Antigravity Setup**.
+ * @param storageRoot - Codebook's private storage, which holds the receipt and the storage lock.
+ * @param homeRoot - The home folder whose `.gemini/config/skills/codebook/SKILL.md` is managed.
+ * @returns How the removal ended ({@link CursorSkillRemoval}): `removed`, `already-removed` or `not-installed`.
+ * @throws As {@link removeManagedCursorSkill}, with sentences that name Antigravity.
+ * @example await removeManagedAntigravitySkill('/private', '/home') // => { status: 'removed', path, sha256, version }
+ */
+export async function removeManagedAntigravitySkill(
+  storageRoot: string,
+  homeRoot = homedir(),
+): Promise<CursorSkillRemoval> {
+  return removeForHost('antigravity', storageRoot, homeRoot)
 }
 
 /**
