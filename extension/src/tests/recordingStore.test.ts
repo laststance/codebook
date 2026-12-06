@@ -513,6 +513,33 @@ test('orphan blobs count against storage and nonregular frame files cannot follo
   )
 })
 
+// Value: protects=a sealed recording that loses a frame image between its folder's listing and the look at that file still failing its inventory with the missing file, now that only the store's own temporary files may leave the folder that way; fails_when=the inventory skips every entry gone since the listing, so a recording missing a real file reads as a complete one; pins unchanged behavior: shown red with a mutant inventory that skips every entry answering ENOENT; seam=node:fs/promises lstat removes the frame file just before the inventory looks at it; no_claim=a frame removed before the listing (the read's own frame check covers that)
+test('a sealed recording whose frame image disappears between the folder listing and its look fails its inventory with that missing file', async (context) => {
+  // Arrange
+  const { store, binding } = await recordingHarness(context),
+    writer = await store.start(binding, 0)
+  writer.frame({ bytes: png, elapsedMs: 10, kind: 'stream' })
+  await writer.finish(100)
+  const frameName = `${sha256(png)}.png`,
+    lstat = fsPromises.lstat.bind(fsPromises)
+  context.mock.method(
+    fsPromises,
+    'lstat',
+    async (...parameters: Parameters<typeof fsPromises.lstat>) => {
+      // The frame image leaves the folder after the listing named it, right before the inventory looks at it.
+      if (String(parameters[0]).endsWith(frameName))
+        await rm(parameters[0], { force: true })
+      return lstat(...parameters)
+    },
+  )
+
+  // Act
+  const inventory = store.inventory(binding.studyId)
+
+  // Assert
+  await assert.rejects(inventory, { code: 'ENOENT', syscall: 'lstat' })
+})
+
 test('simultaneous editor reservations cannot overfill a one-slot recording library', async (context) => {
   // Arrange
   const { directory, store, binding } = await recordingHarness(context, {

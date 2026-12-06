@@ -80,6 +80,7 @@ import {
   type ProcessStartsOfList,
 } from './utils/isRecordingWriterLive'
 import { rememberOwnRecordingSession } from './utils/ownRecordingSessions'
+import { passIfMissing } from './utils/passIfMissing'
 import { readBoundedFile } from './utils/readBoundedFile'
 import { readPngDimensions } from './utils/readPngDimensions'
 import { recordingOfDirectory } from './utils/readRecordingWriterRecord'
@@ -88,6 +89,10 @@ import { recordingPhases } from './utils/recordingPhases'
 import { savedStudyLimit } from './utils/savedStudyLimit'
 import { validateRecordingContext } from './utils/validateRecordingContext'
 import { withStorageLock } from './utils/withStorageLock'
+
+/** The name of a temporary file an atomic write of a recording's header, context or seal makes beside its file before it renames it into place ({@link atomicPrivateWrite}). */
+const ATOMIC_TEMPORARY_NAME_PATTERN =
+  /^(?:header|context|sealed)\.json\.[a-f0-9-]{36}\.tmp$/
 
 const defaultLimits = {
   slots: MAX_SAVED_STUDIES,
@@ -890,10 +895,11 @@ export class RecordingStore {
 
   /**
    * Counts blobs, orphan files and atomic temporaries before validating the full recording budget; called by {@link read} and before a context is saved.
+   * A temporary file that its write renamed into place or removed after the listing named it is skipped: {@link saveContext} replaces a context also while the run's stop reads its sealed recording back (Cycle 0165: that read-back answered `HISTORY_SEAL_FAILED` with ENOENT on `context.json.<uuid>.tmp`).
    * @param studyId - The recording to inspect.
    * @param expectedVersion - The recording format its header named.
    * @returns The bytes of all frame files, the bytes of all files, and the size of each frame file by its hash, so {@link read} can tell that a frame its writer measured is still on disk.
-   * @throws When the directory holds a non-regular or unknown file, too many files, or more bytes than a recording may use.
+   * @throws When the directory holds a non-regular or unknown file, too many files, or more bytes than a recording may use; and when any entry but a temporary file is gone between the listing and the look at it.
    * @example await store.inventory(studyId) // => { pngBytes: 35812, totalBytes: 36400, frameBytes: Map { '<hash>' => 35812 } }
    */
   async inventory(
@@ -912,7 +918,16 @@ export class RecordingStore {
     for await (const entry of await opendir(directory)) {
       if (++fileCount > MAX_RECORDING_FRAMES + MAX_RECORDING_METADATA_FILES)
         throw new Error('Recording directory has excess files.')
-      const stat = await lstat(join(directory, entry.name))
+      const stat = await lstat(join(directory, entry.name)).catch(
+        (error: unknown) => {
+          // Only this store's own temporary file may leave the folder between the listing and this look: its write renamed it into place (a context saved while the run's stop reads its sealed recording back) or removed it. Any other missing entry is a lost file of the recording.
+          if (ATOMIC_TEMPORARY_NAME_PATTERN.test(entry.name))
+            return passIfMissing(error)
+          throw error
+        },
+      )
+      // A temporary file gone since the listing holds none of the recording's bytes.
+      if (!stat) continue
       if (!stat.isFile())
         throw new Error('Recording contains a non-regular file.')
       totalBytes += stat.size
@@ -926,9 +941,7 @@ export class RecordingStore {
           RECORDING_SEAL_FILE,
           RECORDING_CONTEXT_FILE,
         ].includes(entry.name) &&
-        !/^(?:header|context|sealed)\.json\.[a-f0-9-]{36}\.tmp$/.test(
-          entry.name,
-        )
+        !ATOMIC_TEMPORARY_NAME_PATTERN.test(entry.name)
       )
         throw new Error('Recording contains unknown files.')
       if (

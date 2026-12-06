@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import fsPromises, { readFile, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import fsPromises, { readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { mock, test } from 'node:test'
 
 import { StudyClient } from '../client'
-import { IMAGE_LIMIT_BYTES } from '../constants'
+import { IMAGE_LIMIT_BYTES, RECORDING_CONTEXT_FILE } from '../constants'
 import { LearningLibrary } from '../learningLibrary'
 import {
   RecordingStore,
@@ -476,6 +477,106 @@ test('a delayed context checkpoint cannot certify newer explanations and does no
     )
   } finally {
     release()
+    await harness.close()
+  }
+})
+
+// Value: protects=a complete explained browser run saving a complete replay when the reader's checkpoint replaces the recording's context while the run stops: codebook_stop answers no HISTORY_SEAL_FAILED, the recording reads finalized and sealed complete, and the stopped run's checkpoint makes its recorded study demonstrated; fails_when=the stop's read-back of its sealed recording lists the context write's temporary file, the write renames it before the read-back looks at it, and the stop answers HISTORY_SEAL_FAILED with ENOENT on `context.json.<uuid>.tmp`, so the learner reads "Learning partially saved" (Cycle 0165 native check, Cursor run 0a60168f); why_new=no test let a context write publish between the recording folder's listing and the look at each listed file; seam=the store's io.json stand-in holds the context write between its temporary file and its rename, and node:fs/promises lstat lets that rename finish when the read-back looks at the temporary file; no_claim=the native timing of the reader's checkpoint, Windows rename semantics, a replay opened by another window during a context write
+test('a browser run that stops while its saved study’s recording context is being replaced seals its recording complete instead of answering HISTORY_SEAL_FAILED', async (context) => {
+  // Arrange: the checkpoint's context write stops between its temporary file and its rename.
+  let heldTemporary: string | undefined,
+    publish: () => void = () => undefined,
+    announceTemporary: () => void = () => undefined,
+    announcePublished: () => void = () => undefined
+  const publication = new Promise<void>((resolve) => {
+      publish = resolve
+    }),
+    temporaryWritten = new Promise<void>((resolve) => {
+      announceTemporary = resolve
+    }),
+    published = new Promise<void>((resolve) => {
+      announcePublished = resolve
+    })
+  const harness = await contextHarness({
+    ...recordingDiskIo,
+    async json(path, value, limit) {
+      if (!path.endsWith(RECORDING_CONTEXT_FILE))
+        return recordingDiskIo.json(path, value, limit)
+      const temporary = `${path}.${randomUUID()}.tmp`
+      await writeFile(temporary, JSON.stringify(value), {
+        flag: 'wx',
+        mode: 0o600,
+      })
+      heldTemporary = temporary
+      announceTemporary()
+      await publication
+      await rename(temporary, path)
+      announcePublished()
+    },
+  })
+  const lstat = fsPromises.lstat.bind(fsPromises)
+  context.mock.method(
+    fsPromises,
+    'lstat',
+    async (...parameters: Parameters<typeof fsPromises.lstat>) => {
+      // The read-back looks at the temporary file it listed: the held context write publishes first, between the listing and this look.
+      if (String(parameters[0]) === heldTemporary) {
+        publish()
+        await published
+      }
+      return lstat(...parameters)
+    },
+  )
+  const stopRuntime = harness.runtime.stop.bind(harness.runtime)
+  let releasedCheckpoint: Promise<unknown> = Promise.resolve()
+  harness.runtime.stop = async (): Promise<void> => {
+    await stopRuntime()
+    // The reader checkpoints the released run, as the workspace does when the run's state changes, and that checkpoint's context write reaches its temporary file before the stop seals the recording.
+    releasedCheckpoint = harness.checkpoint()
+    await temporaryWritten
+  }
+  try {
+    harness.record.recording!.frame({
+      bytes: png,
+      elapsedMs: 20,
+      kind: 'stream',
+    })
+    harness.clock(100)
+    harness.service.action({
+      ...harness.receipt,
+      key: 'input',
+      action: 'repository-click',
+    })
+    harness.clock(200)
+
+    // Act
+    const answer = await harness.service.stopForTool(harness.receipt)
+    await releasedCheckpoint
+    await harness.checkpoint()
+    const index = await harness.store.read(
+      harness.record.recording!.header.studyId,
+    )
+
+    // Assert
+    assert.deepEqual(
+      {
+        sealFailure: answer.sealFailure?.causeDetail,
+        recording: answer.state.recording.status,
+        reason: answer.state.recording.reason,
+        seal: index.seal?.status,
+        recordedStudyOutcome: harness.service.state(harness.record)
+          .recordedStudyOutcome,
+      },
+      {
+        sealFailure: undefined,
+        recording: 'finalized',
+        reason: undefined,
+        seal: 'complete',
+        recordedStudyOutcome: 'demonstrated',
+      },
+    )
+  } finally {
+    publish()
     await harness.close()
   }
 })
