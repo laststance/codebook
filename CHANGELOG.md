@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.160.0] - 2026-12-06 (development candidate)
+
+Cycle 0164 ([Issue #415](https://github.com/laststance/codebook/issues/415)), a bug-fix cycle. **Codebook's launcher stays in its own folder when a link takes that folder's place, and a stalled Antigravity setup no longer erases the setup you run after it.**
+
+### Fixed
+
+- **When a link or another folder takes the place of Codebook's launcher folder (`claude-mcp`, or Antigravity's `antigravity-mcp`) while Set Up AI Chat or a window load writes the launcher, Codebook refuses with one sentence that names that folder's path and writes nothing more there.** A swap that lands between Codebook's check and the read or write right after it is not caught. Before, the folder's mode change and both of its files followed the link.
+- **On macOS, Codebook removes the access control entries of its launcher folder and of the folder of its private connection descriptors, because such an entry lets another account change a folder whose mode is owner-only, and writes the launcher and its pointer again when that folder or either file carried one;** when it cannot read or remove them, it refuses with one sentence that names the folder and that step, and writes nothing there.
+- **In Antigravity, while an earlier setup of the window still waits on the editor's storage, Codebook: Set Up AI Chat and a paste notice's Check Again refuse at once with one sentence that says to wait for Codebook's Output line or reload the window, so that earlier setup never clears the save of a setup you run after it;** Codebook: Remove Antigravity Setup still runs.
+- **In Antigravity, a Codebook: Remove Antigravity Setup you confirm in a window ends a setup of that window that still waits on the editor's storage and stops the agent server that setup brought up, and Codebook's Output says that your removal ended it, not another window.**
+- **In Antigravity, a window that loads with a saved setup whose skill Codebook no longer has installed starts no agent server, clears that saved setup and says so in Codebook's Output;** a window that loads with its saved setup also starts no agent server when you run Codebook: Stop Agent Server, change its workspace folder or confirm Codebook: Remove Antigravity Setup while it still reads the skill's receipt, and a receipt it cannot read gives one warning. In Devin Desktop, a window that loads with its saved setup also starts no agent server when its workspace folders change, or a Codebook: Remove Devin Desktop Setup begins, while it checks that setup.
+
 ## [0.2.159.0] - 2026-12-06 (development candidate)
 
 Cycle 0163 ([Issue #412](https://github.com/laststance/codebook/issues/412)), a feature cycle. **Codebook installs in Antigravity IDE, and Codebook: Set Up AI Chat connects its Agent panel, so `/codebook` there answers with `codebook_status` for the repository you opened.**

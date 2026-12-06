@@ -1,4 +1,4 @@
-import { access, chmod, mkdir, stat } from 'node:fs/promises'
+import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
@@ -7,9 +7,15 @@ import {
   CLAUDE_SETUP_CHECK_ENV,
   LAUNCHER_POINTER_POLL_MS,
   LAUNCHER_POINTER_WAIT_MS,
-  PRIVATE_DIRECTORY_MODE,
 } from './constants'
 import { atomicPrivateBytes } from './utils/atomicPrivateBytes'
+import { carriesAccessControlEntries } from './utils/carriesAccessControlEntries'
+import {
+  assertFolderEntryStands,
+  makePrivateAgentFolder,
+  type LimitedFolder,
+  type PrivateFolderWording,
+} from './utils/makePrivateAgentFolder'
 import { openWithoutFollowing } from './utils/openWithoutFollowing'
 import { StorageLockHeldError } from './utils/storageLockHeldError'
 import { withStorageLock } from './utils/withStorageLock'
@@ -227,8 +233,8 @@ const claudeBridgePointerPath = (
 /** The mode bits that let a group or others write a file; a file with one of them set is no file only its owner can change. */
 const GROUP_OR_OTHERS_WRITE_BITS = 0o022
 
-/** The mode bits that give a group or others any right on a folder, which is every right another account can have there. */
-const GROUP_OR_OTHERS_ANY_BITS = 0o077
+/** The mode bits that give a group or others any right on a folder, which is every right another account can have there; a `bigint`, as the folder step reads modes. */
+const GROUP_OR_OTHERS_ANY_BITS = 0o077n
 
 /**
  * Tells whether a path holds a file Codebook can trust for its bytes: a regular file with one name, owned by this user and writable by no other account, that holds exactly the given text, read without following a link; called by {@link placeClaudeLauncher} for the launcher and its pointer.
@@ -266,27 +272,38 @@ async function holdsPlainFileWithText(
 }
 
 /**
- * Tells whether a folder exists with any right for a group or others, which is looked at before {@link placeClaudeLauncher} makes it private; where the system has no user ids (Windows) its mode bits say nothing, so the answer is `false`.
- * @param folder - The folder of the editor's entry.
- * @returns `true` for an existing folder whose mode gives a group or others any right; `false` for a missing folder, a private one, or a system without user ids.
- * @example await folderWasOpenToOtherAccounts('/storage/claude-mcp') // => false before the first setup
+ * Tells whether the launcher's folder gave other accounts any right before the folder step limited it, read from the folder that step opened and limited, so the answer is about the very folder whose files are kept or written again: a group or others mode bit, or a macOS access control entry, which the step removed; where the system has no user ids (Windows) its mode bits say nothing.
+ * @param limitedFolder - The answer of {@link makePrivateAgentFolder} for the launcher's folder.
+ * @returns `true` for a folder whose mode before the limit gave a group or others any right, or that carried macOS access control entries; `false` for a folder the step made, a private one, or a system without user ids and without those entries.
+ * @example wasOpenToOtherAccounts({ dev: 12n, ino: 3456n, modeBeforeLimit: 0o40770n, carriedAccessControlEntries: false }) // => true on macOS and Linux
  */
-async function folderWasOpenToOtherAccounts(folder: string): Promise<boolean> {
-  const status = await stat(folder).catch(() => undefined)
-  return (
-    process.getuid !== undefined &&
-    status !== undefined &&
-    (status.mode & GROUP_OR_OTHERS_ANY_BITS) !== 0
-  )
+const wasOpenToOtherAccounts = ({
+  modeBeforeLimit,
+  carriedAccessControlEntries,
+}: LimitedFolder): boolean =>
+  carriedAccessControlEntries ||
+  (process.getuid !== undefined &&
+    (modeBeforeLimit & GROUP_OR_OTHERS_ANY_BITS) !== 0n)
+
+/** How the refusals of the folder step name the launcher's folder: the learner reads "Codebook's launcher folder", not the name of the agent folder, whose refusals the folder step otherwise words; a real folder that took the path is told as such. */
+const LAUNCHER_FOLDER_WORDING: PrivateFolderWording = {
+  subject: "Codebook's launcher folder",
+  saysAnotherFolderTookThePath: true,
 }
 
 /**
  * Makes the launcher and its pointer say what this installation writes, each file only when it is not already a plain file with those bytes.
- * Called by the Claude Code setup (also when no `claude` program was found, so the command the learner runs by hand works), by the Antigravity setup, and by the refresh at window load, where it is the only change an update of Codebook makes for either editor. Each file is replaced in one step, so a session of the editor that starts meanwhile reads a whole file; the pointer comes first, so the launcher never stands without it. A link or a second name at either path is replaced itself, never its target ({@link holdsPlainFileWithText}), and the folder is made private when it existed with wider rights. A folder that existed with any right for a group or others had its files open to that group or those others: another account may still hold a write handle on either file, so both are written again whatever their bytes, and the new file no old handle reaches.
+ * Called by the Claude Code setup (also when no `claude` program was found, so the command the learner runs by hand works), by the Antigravity setup, and by the refresh at window load, where it is the only change an update of Codebook makes for either editor. Each file is replaced in one step, so a session of the editor that starts meanwhile reads a whole file; the pointer comes first, so the launcher never stands without it. A link or a second name at either path is replaced itself, never its target ({@link holdsPlainFileWithText}), and the folder is made private when it existed with wider rights. A folder that existed with any right for a group or others had its files open to that group or those others: another account may still hold a write handle on either file, so both are written again in this same call whatever their bytes, and the new file no old handle reaches. That mode is read from the folder the folder step opened and limited ({@link wasOpenToOtherAccounts}), not from an earlier look at the path, so a folder that took the path before the step is judged by its own mode.
+ * The folder is made and limited to its owner through {@link makePrivateAgentFolder}, which opens it without following a link and changes its mode through that handle, and the path's own entry must still be that folder before each file is compared with its bytes, right before each file is written, and once more before the placement ends ({@link assertFolderEntryStands}). A link swapped in at the folder (also one that leads to the original folder moved elsewhere), or another folder, before one of those checks is refused with the sentence of {@link makePrivateAgentFolder}, which names "Codebook's launcher folder" and not the agent folder ({@link LAUNCHER_FOLDER_WORDING}): the folder that took the path keeps its mode and receives no further file, a file it already holds with the right bytes is not taken for Codebook's, and a file written before the swap stays in the original private folder that the swap moved away from the path. The folder step keeps the limited folder open until the placement's last check ({@link writeEntryFiles} runs inside it), so a folder that takes the path cannot get the limited folder's device and inode number meanwhile.
+ * On macOS the folder step also removes the folder's access control entries, which a mode of 0o700 leaves in force, and a pointer or launcher that carries such entries (read with {@link carriesAccessControlEntries}) is treated like a folder that was open to other accounts: both files are written again in this same call, as new files that inherit no entry from the folder. Entries that cannot be read or removed refuse the placement with one sentence that names the folder and that step.
+ * Three residuals are named, not closed:
+ * - As for the agent folder, a swap that lands after one of those checks and before the comparison or the write right after it is not caught (also a swap that is put back before the next check, so the comparison read a file of the folder that took the path), because the comparison opens the file by its path, the temporary file's creation and the rename both go by path, and Node has no read, write or rename relative to an opened folder. What is guaranteed is that a swap that stands at a check is refused; nothing is claimed for the window between a check and the read or write right after it.
+ * - The checks cover the pointer and the launcher only: the other files Codebook keeps in this folder, the entry's record (`entry.json`, written and removed by the setups and the removals) and the lock of the setup, are written and removed by their paths without them.
+ * - A placement that fails after the folder step limited a folder that was open to other accounts (a full disk on the launcher's write, for one) forgets that the folder was shared: nothing in the folder records it, so the next placement reads a private folder and keeps a file whose bytes match. That is accepted because every file Codebook writes there is created with mode 0o600, and {@link holdsPlainFileWithText} refuses a file that a group or others may write, that another user owns or that has a second name: a write handle another account opened while the folder was shared still reaches a kept file only when that file's own mode let a group or others write it then and was tightened again since.
  * @param storageRoot - Codebook's private storage.
  * @param bridgePath - The absolute path of this installation's `dist/claudeMcpBridge.js`.
  * @param host - The editor the launcher is for; the Claude Code extension when left out. Antigravity's setup passes its own, so its launcher, pointer and folder are separate files.
- * @throws When the folder's mode cannot be set (Codebook does not own it) or a file cannot be written.
+ * @throws The sentence of {@link makePrivateAgentFolder}, naming the launcher's folder, when a link or a file stands at the folder (also a link that leads nowhere), when another folder than the limited one stands there at a check, or when nothing stands there any more; an error that names the folder and keeps the system's `code` when the folder cannot be opened or its mode cannot be set (Codebook does not own it); on macOS, the sentence that names the folder and the step when the access control entries of the folder or its files cannot be read or removed; what a look at the folder throws for another reason; what a file's write throws.
  * @example await placeClaudeLauncher('/storage', '/ext/codebook-0.2.156/dist/claudeMcpBridge.js')
  */
 export async function placeClaudeLauncher(
@@ -295,20 +312,59 @@ export async function placeClaudeLauncher(
   host: LauncherHost = CLAUDE_LAUNCHER_HOST,
 ): Promise<void> {
   const folder = claudeMcpFolder(storageRoot, host)
-  // Looked at before the chmod below, which hides that another account could reach the files here.
-  const wasOpenToOtherAccounts = await folderWasOpenToOtherAccounts(folder)
-  await mkdir(folder, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-  // mkdir leaves a folder that already existed as it was.
-  await chmod(folder, PRIVATE_DIRECTORY_MODE)
-  for (const [path, text] of [
+  const entryFiles: EntryFiles = [
     [
       claudeBridgePointerPath(storageRoot, host),
       JSON.stringify({ bridge: bridgePath }),
     ],
     [claudeLauncherPath(storageRoot, host), launcherText(host)],
-  ] as const)
-    if (wasOpenToOtherAccounts || !(await holdsPlainFileWithText(path, text)))
+  ]
+  // The folder is opened without following a link and limited through that handle, which stays open while the files are placed; the open flags are the system's own (`undefined` takes the default), and the refusals name the launcher's folder.
+  await makePrivateAgentFolder(
+    folder,
+    undefined,
+    LAUNCHER_FOLDER_WORDING,
+    (limitedFolder) => writeEntryFiles(folder, limitedFolder, entryFiles),
+  )
+}
+
+/** The pointer and the launcher, each with the text Codebook writes there, in the order they are placed: the pointer first, so the launcher never stands without it. */
+type EntryFiles = readonly (readonly [path: string, text: string])[]
+
+/**
+ * Places the pointer and the launcher in the launcher's folder, which the folder step limited and still holds open; called by {@link placeClaudeLauncher} through {@link makePrivateAgentFolder}, after every check of the folder step passed.
+ * @param folder - The launcher's folder.
+ * @param limitedFolder - The folder step's answer for it.
+ * @param entryFiles - The pointer and the launcher with their texts ({@link EntryFiles}).
+ * @throws What {@link assertFolderEntryStands} throws when the folder's path no longer names the limited folder at a check; the refusal of {@link carriesAccessControlEntries}; what a file's write throws.
+ * @example await writeEntryFiles('/storage/claude-mcp', limitedFolder, [['/storage/claude-mcp/current.json', '{"bridge":"/x.js"}'], ['/storage/claude-mcp/launcher.cjs', launcherText(host)]])
+ */
+async function writeEntryFiles(
+  folder: string,
+  limitedFolder: LimitedFolder,
+  entryFiles: EntryFiles,
+): Promise<void> {
+  // Every file here goes by the folder's path, so the path's own entry must still be the limited folder before each step that reads or writes there.
+  const assertFolderStands = (): Promise<void> =>
+    assertFolderEntryStands(folder, limitedFolder, LAUNCHER_FOLDER_WORDING)
+  // Decided once, from the folder before the limit (a later placement no longer sees it) and from the files as they stand: a file with macOS access control entries can be changed by another account whatever its bytes are now.
+  const mustRewriteBoth =
+    wasOpenToOtherAccounts(limitedFolder) ||
+    (await carriesAccessControlEntries(
+      entryFiles.map(([path]) => path),
+      { subject: LAUNCHER_FOLDER_WORDING.subject, directory: folder },
+    ))
+  for (const [path, text] of entryFiles) {
+    // Checked before the comparison too: a folder that took the path and already holds a file with these bytes would otherwise pass for Codebook's.
+    await assertFolderStands()
+    if (mustRewriteBoth || !(await holdsPlainFileWithText(path, text))) {
+      // Checked again right before the write: a folder swapped in since the check above, or since the write before, would receive this file.
+      await assertFolderStands()
       await atomicPrivateBytes(path, text)
+    }
+  }
+  // A folder swapped in after the last write would leave the editor's entry without its pointer or launcher, so the placement ends only while the limited folder stands.
+  await assertFolderStands()
 }
 
 /**
