@@ -463,3 +463,59 @@ test(
     })
   },
 )
+
+// Value: protects=the learner whose folder path cannot be resolved for a reason that is no link and no vanished folder (EACCES): the caller gets the system's own error, not "Nothing stands at that path"; fails_when=every resolution error is worded as a folder that is gone or a link; why_new=the tests above throw only ENOENT, the code of a link to nothing or a removed folder; seam=none; no_claim=a real parent without search rights (a stand-in throws the error)
+test(
+  'a resolution of the folder path that fails with EACCES reaches the caller as the system worded it, not as a folder that is gone',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { agentFolder } = await agentPaths(context)
+    const { makePrivateAgentFolder } = await loadWith({
+      realpath: () =>
+        Promise.reject(
+          Object.assign(
+            new Error(`EACCES: permission denied, lstat '${agentFolder}'`),
+            { code: 'EACCES' },
+          ),
+        ),
+    })
+    // Act
+    const failure = await failureOf(
+      makePrivateAgentFolder(agentFolder, constants, LAUNCHER_WORDING),
+    )
+    // Assert
+    assert.deepEqual(failure, {
+      message: `EACCES: permission denied, lstat '${agentFolder}'`,
+      code: 'EACCES',
+    })
+  },
+)
+
+// Value: protects=the learner whose folder was swapped after its checks for a link that leads round to itself: the refusal is the folder's sentence for a link, not the raw `ELOOP: too many symbolic links`; fails_when=ELOOP stops counting as a path that leads nowhere; why_new=the swap tests above lead the link to nothing (ENOENT) or to a folder; seam=none; no_claim=Windows junctions
+test(
+  'a folder swapped for a link that leads round to itself after its checks is refused with the folder sentence, not a raw ELOOP error',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { agentFolder } = await agentPaths(context)
+    let swapped = false
+    const { makePrivateAgentFolder } = await loadWith({
+      realpath: async (real, ...args) => {
+        if (!swapped) {
+          swapped = true
+          // not cleanup: the race swaps the checked folder for a link to its own path at this step.
+          await rm(agentFolder, { recursive: true })
+          await symlink(agentFolder, agentFolder)
+        }
+        return real(...args)
+      },
+    })
+    // Act
+    const failure = await messageOf(
+      makePrivateAgentFolder(agentFolder, constants, LAUNCHER_WORDING),
+    )
+    // Assert
+    assert.equal(failure, launcherLinkSentence(agentFolder))
+  },
+)

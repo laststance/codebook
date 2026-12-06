@@ -552,6 +552,83 @@ test(
   },
 )
 
+/** The sentence of a launcher folder path where a file stands. @example notFolderSentence('/storage/claude-mcp') // => "Codebook's launcher folder is not a regular directory: /storage/claude-mcp. What stands at that path is not a folder. …" */
+const notFolderSentence = (path: string): string =>
+  `Codebook's launcher folder is not a regular directory: ${path}. What stands at that path is not a folder. Rename it or move it elsewhere, then try again.`
+
+// Value: protects=the learner with a file where the launcher folder belongs: setup ends with the launcher folder's not-a-folder sentence and the file stays as it was; fails_when=a file is worded as another folder that took the path, or the system's EEXIST shows; why_new=the tests above put links and folders there; seam=none; no_claim=Windows
+test(
+  'a file at the launcher folder path ends the setup with the launcher folder sentence for a file and stays as it was',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp')
+    await writeFile(folderPath, 'not a folder')
+    // Act
+    const failure = await messageOf(
+      placeClaudeLauncher(paths.storageRoot, paths.bridgePath),
+    )
+    // Assert
+    assert.equal(failure, notFolderSentence(folderPath))
+    assert.equal(await readFile(folderPath, 'utf8'), 'not a folder')
+  },
+)
+
+// Value: protects=the Antigravity learner's private storage: a link that takes the antigravity-mcp folder's path right before its first file is refused with the launcher folder's sentence and nothing is written through it; fails_when=the check looks at the Claude Code folder, or the Antigravity folder is not checked; why_new=the swap tests above place only the Claude Code launcher; seam=none; no_claim=a swap after the check and before the write; Windows
+test(
+  'a link swapped in at the Antigravity launcher folder right before its first file is written is refused and nothing is written through it',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'antigravity-mcp')
+    const elsewhere = await folderBehindLink(paths.directory)
+    const { placeClaudeLauncher: placeWithSwap } = await loadLauncherWithSteps({
+      beforeFirstCheck: () => swapFolderForLink(folderPath, elsewhere),
+    })
+    // Act
+    const failure = await messageOf(
+      placeWithSwap(
+        paths.storageRoot,
+        paths.bridgePath,
+        ANTIGRAVITY_LAUNCHER_HOST,
+      ),
+    )
+    // Assert
+    assert.equal(failure, linkSentence(folderPath))
+    assert.equal((await stat(elsewhere)).mode & 0o777, 0o755)
+    assert.deepEqual(await readdir(elsewhere), [])
+    assert.deepEqual(await readdir(`${folderPath}.moved`), [])
+  },
+)
+
+// Value: protects=the learner whose Codebook storage path passes through a link (an editor folder moved to another disk and linked back): setup writes both files into the real folder and is not refused as a changed folder; fails_when=the check compares path text, so the resolved path differs from the path; why_new=every other test here stands on a path that no link crosses; seam=none; no_claim=Windows junctions; a link at the launcher folder itself (the tests above)
+test(
+  'the launcher is placed in the real folder when Codebook storage is reached through a link in its path',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const linkedStorage = join(paths.directory, 'linked-storage')
+    await symlink(paths.storageRoot, linkedStorage)
+    // Act
+    const failure = await messageOf(
+      placeClaudeLauncher(linkedStorage, paths.bridgePath),
+    )
+    // Assert
+    assert.equal(failure, undefined)
+    assert.deepEqual(
+      (await readdir(join(paths.storageRoot, 'claude-mcp'))).sort(),
+      ['current.json', 'launcher.cjs'],
+    )
+    assert.equal(
+      (await stat(join(paths.storageRoot, 'claude-mcp'))).mode & 0o777,
+      0o700,
+    )
+  },
+)
+
 // Value: protects=the program every Claude Code session starts when a file of the entry has a mode others can write: a launcher or pointer with the right bytes but mode 0o666 is not kept, it becomes a new private file, so a write handle another account still holds on the old one reaches nothing; fails_when=a file with the right bytes and a group or others write bit stays, so its old inode keeps the mode and the open handle still changes what Claude Code runs
 test(
   'the Claude Code launcher and its pointer with the right bytes but a mode others can write are replaced by new private files',
