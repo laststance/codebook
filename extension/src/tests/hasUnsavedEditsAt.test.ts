@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { hasUnsavedEditsAt } from '../utils/hasUnsavedEditsAt'
+
+import { removeTestFolder } from './utils/removeTestFolder'
 
 /** Where the learner's MCP config lives in these tests. */
 const CONFIG_PATH = '/work/learner/.gemini/config/mcp_config.json'
@@ -109,6 +114,70 @@ test('an empty untitled editor document of the config is no unsaved edit', () =>
   // Assert
   assert.equal(hasUnsavedEdits, false)
 })
+
+/**
+ * Makes a learner's MCP config that is a link to a file kept elsewhere (a dotfiles folder), as Antigravity reads it through the link, in a temporary folder removed when the test ends.
+ * @param context - The test, which removes the folder afterwards.
+ * @returns `configPath` the link the setup names, `linkedFile` the file it leads to.
+ * @example const { configPath, linkedFile } = await linkedConfig(context)
+ */
+async function linkedConfig(context: {
+  after: (callback: () => Promise<void>) => void
+}): Promise<{ configPath: string; linkedFile: string }> {
+  const home = await mkdtemp(join(tmpdir(), 'codebook-linked-config-'))
+  context.after(() => removeTestFolder(home))
+  const linkedFile = join(home, 'dotfiles', 'mcp_config.json')
+  const configPath = join(home, '.gemini', 'config', 'mcp_config.json')
+  await mkdir(join(home, 'dotfiles'))
+  await mkdir(join(home, '.gemini', 'config'), { recursive: true })
+  await writeFile(linkedFile, '')
+  await symlink(linkedFile, configPath)
+  return { configPath, linkedFile }
+}
+
+// Value: protects=Copy Entry's refusal for a config that is a link the learner edits through the file it leads to: that dirty document holds the config's text, so it counts; fails_when=only a document at the link's own path counts, so Copy Entry hands out text for the saved file beside the learner's unsaved servers; no_claim=Windows (a link there needs a right the test runner may lack)
+test(
+  'a dirty editor document of the file a linked config leads to counts as unsaved edits',
+  { skip: process.platform === 'win32' },
+  async (context) => {
+    // Arrange
+    const { configPath, linkedFile } = await linkedConfig(context)
+    const documents = [
+      openDocument({
+        scheme: 'file',
+        fsPath: linkedFile,
+        isDirty: true,
+        text: '{"mcpServers":{"other":{"command":"other-server"}}}',
+      }),
+    ]
+    // Act
+    const hasUnsavedEdits = hasUnsavedEditsAt(documents, configPath)
+    // Assert
+    assert.equal(hasUnsavedEdits, true)
+  },
+)
+
+// Value: protects=Copy Entry beside a saved document of the file a linked config leads to: a clean document of the same file is no reason to refuse; fails_when=a matched real path counts without the document being dirty; why_new=pairs the test above, so a check that counts every document of the linked file is caught; no_claim=Windows
+test(
+  'a saved editor document of the file a linked config leads to is no unsaved edit',
+  { skip: process.platform === 'win32' },
+  async (context) => {
+    // Arrange
+    const { configPath, linkedFile } = await linkedConfig(context)
+    const documents = [
+      openDocument({
+        scheme: 'file',
+        fsPath: linkedFile,
+        isDirty: false,
+        text: '',
+      }),
+    ]
+    // Act
+    const hasUnsavedEdits = hasUnsavedEditsAt(documents, configPath)
+    // Assert
+    assert.equal(hasUnsavedEdits, false)
+  },
+)
 
 // Value: protects=Copy Entry beside a dirty document of another scheme (a diff or settings view bound to the same path): only the file itself and its untitled stand-in count; fails_when=any scheme of the same path counts; no_claim=which schemes the editor makes
 test('a dirty document of another scheme at the config path is no unsaved edit', () => {
