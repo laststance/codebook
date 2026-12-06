@@ -519,3 +519,72 @@ test(
     assert.equal(failure, launcherLinkSentence(agentFolder))
   },
 )
+
+// Value: protects=the folder step against a real folder that takes the path between the look and the mode change, on either way the system opens a path: the folder that is limited must be the one the look found, so the other folder is refused with the sentence that another folder took the path and keeps its mode; fails_when=the opened folder (or, without O_NOFOLLOW, the folder the path names) is limited and trusted though the look found another one; why_new=the swap tests above swap in a link or a file, which the open or the look refuses by kind; seam=the look at the path (stand-in) moves the folder aside and makes another folder with mode 0o755 in its place right after it answers; no_claim=Windows itself, whose way is taken by handing the function the flags Windows has
+for (const [way, flags] of [
+  ['with O_NOFOLLOW', constants],
+  ['without O_NOFOLLOW', FLAGS_WITHOUT_NOFOLLOW],
+] as const) {
+  test(
+    `a real folder that takes the path between the look and the mode change is refused and keeps its mode, ${way}`,
+    POSIX_ONLY,
+    async (context) => {
+      // Arrange
+      const { agentFolder } = await agentPaths(context)
+      await mkdir(agentFolder, { recursive: true })
+      let swapped = false
+      const { makePrivateAgentFolder } = await loadWith({
+        lstat: async (real, ...args) => {
+          const answer = await real(...args)
+          if (!swapped) {
+            swapped = true
+            // not cleanup: the race moves the looked-at folder away and puts another folder in its place at this step.
+            await rename(agentFolder, `${agentFolder}-moved-aside`)
+            await mkdir(agentFolder)
+            await chmod(agentFolder, 0o755)
+          }
+          return answer
+        },
+      })
+      // Act
+      const failure = await messageOf(
+        makePrivateAgentFolder(agentFolder, flags, LAUNCHER_WORDING),
+      )
+      // Assert
+      assert.equal(failure, launcherTakenSentence(agentFolder))
+      assert.equal((await stat(agentFolder)).mode & 0o777, 0o755)
+    },
+  )
+}
+
+// Value: protects=the learner whose folder path cannot be looked at after its resolution failed, because a parent of the path became a link that leads round to itself: the error is the system's own, which names the path and keeps ELOOP, not "Nothing stands at that path", whose retry cannot mend a loop in a parent; fails_when=every failure of the look after the resolution reads as a folder that is gone; why_new=the tests above remove the folder (ENOENT of the look) or loop the folder's own entry, which the look reads as a link; seam=the resolution of the path (stand-in) moves the folder's parent away and puts a link to its own path there right before it answers; no_claim=EACCES of the look, which takes the same branch; Windows
+test(
+  'a folder whose parent became a link loop after its checks is refused with the system ELOOP that names the path, not as a folder that is gone',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { agentFolder } = await agentPaths(context)
+    const parent = join(agentFolder, '..')
+    let swapped = false
+    const { makePrivateAgentFolder } = await loadWith({
+      realpath: async (real, ...args) => {
+        if (!swapped) {
+          swapped = true
+          // not cleanup: the race moves the folder's parent away and puts a link to its own path there at this step.
+          await rename(parent, `${parent}-moved-aside`)
+          await symlink(parent, parent)
+        }
+        return real(...args)
+      },
+    })
+    // Act
+    const failure = await failureOf(
+      makePrivateAgentFolder(agentFolder, constants, LAUNCHER_WORDING),
+    )
+    // Assert
+    assert.deepEqual(failure, {
+      message: `ELOOP: too many symbolic links encountered, lstat '${agentFolder}'`,
+      code: 'ELOOP',
+    })
+  },
+)

@@ -18,7 +18,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
@@ -35,6 +35,7 @@ import {
 import { CLAUDE_SETUP_CHECK_ENV } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { atomicPrivateBytes } from '../utils/atomicPrivateBytes'
+import type * as FolderStepModule from '../utils/makePrivateAgentFolder'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -347,16 +348,22 @@ async function swapFolderForLink(
   await symlink(elsewhere, folder)
 }
 
+/** The two files of the entry's folder that the write steps of {@link loadLauncherWithSteps} count; the marker that both are to be written again is not one of them. */
+const ENTRY_FILE_NAMES: readonly string[] = ['current.json', 'launcher.cjs']
+
 /**
- * Loads the launcher module with stand-ins that run a step once at one chosen point of {@link placeClaudeLauncher}, as a second process would between its calls: right after the look at the folder's mode, right before the first look at where the folder leads, and right after the first file was published.
- * @param steps - The steps; one that is left out leaves its point as it is.
+ * Loads the launcher module with stand-ins that run a step once at one chosen point of {@link placeClaudeLauncher}, as a second process would between its calls: right before the folder step, right after the folder step's look at the path, right before the first check that the folder still stands, and right after the first or the second file of the entry was published. A write of one named file can also be made to fail, as a full disk would.
+ * @param steps - The steps; one that is left out leaves its point as it is. `refuseWriteOf` names the file (`launcher.cjs`) whose every write fails with `ENOSPC` before anything is written.
  * @returns The loaded module, whose own `placeClaudeLauncher` runs the steps.
  * @example const { placeClaudeLauncher: place } = await loadLauncherWithSteps({ afterFirstWrite: () => swapFolderForLink(folder, elsewhere) })
  */
 async function loadLauncherWithSteps(steps: {
+  beforeFolderStep?: () => Promise<void>
   afterLook?: () => Promise<void>
   beforeFirstCheck?: () => Promise<void>
   afterFirstWrite?: () => Promise<void>
+  afterSecondWrite?: () => Promise<void>
+  refuseWriteOf?: string
 }) {
   // Each step runs on the first arrival at its point only.
   const once = (
@@ -369,37 +376,69 @@ async function loadLauncherWithSteps(steps: {
       await step()
     }
   }
+  const beforeFolderStep = once(steps.beforeFolderStep)
   const afterLook = once(steps.afterLook)
   const beforeFirstCheck = once(steps.beforeFirstCheck)
   const afterFirstWrite = once(steps.afterFirstWrite)
-  return loadModule<typeof LauncherModule>(
-    resolve(__dirname, '../claudeMcpLauncher.js'),
+  const afterSecondWrite = once(steps.afterSecondWrite)
+  // The folder step runs as it is; its first look at the path that answers is followed by the step after the look.
+  const folderStep = await loadModule<typeof FolderStepModule>(
+    resolve(__dirname, '../utils/makePrivateAgentFolder.js'),
     {
       'node:fs/promises': {
         ...fileSystem,
-        stat: async (...args: Parameters<typeof fileSystem.stat>) => {
-          const answer = await fileSystem.stat(...args)
+        lstat: async (...args: Parameters<typeof fileSystem.lstat>) => {
+          const answer = await fileSystem.lstat(...args)
           await afterLook()
           return answer
         },
-        realpath: async (...args: Parameters<typeof fileSystem.realpath>) => {
+      },
+    },
+    { Error },
+  )
+  let entryFilesWritten = 0
+  return loadModule<typeof LauncherModule>(
+    resolve(__dirname, '../claudeMcpLauncher.js'),
+    {
+      './utils/makePrivateAgentFolder': {
+        ...folderStep,
+        makePrivateAgentFolder: async (
+          ...args: Parameters<typeof folderStep.makePrivateAgentFolder>
+        ) => {
+          await beforeFolderStep()
+          return folderStep.makePrivateAgentFolder(...args)
+        },
+        assertFolderEntryStands: async (
+          ...args: Parameters<typeof folderStep.assertFolderEntryStands>
+        ) => {
           await beforeFirstCheck()
-          return fileSystem.realpath(...args)
+          return folderStep.assertFolderEntryStands(...args)
         },
       },
       './utils/atomicPrivateBytes': {
         atomicPrivateBytes: async (
           ...args: Parameters<typeof atomicPrivateBytes>
         ) => {
+          const fileName = basename(args[0])
+          if (fileName === steps.refuseWriteOf)
+            throw Object.assign(
+              new Error('ENOSPC: no space left on device, write'),
+              { code: 'ENOSPC' },
+            )
           await atomicPrivateBytes(...args)
-          await afterFirstWrite()
+          // Only the pointer and the launcher count as the entry's files.
+          if (!ENTRY_FILE_NAMES.includes(fileName)) return
+          entryFilesWritten += 1
+          await (entryFilesWritten === 1
+            ? afterFirstWrite()
+            : afterSecondWrite())
         },
       },
     },
   )
 }
 
-// Value: protects=the learner's private storage against a link swapped in at the launcher folder between the look at its mode and the folder step: the call ends with the folder sentence, the folder the link leads to keeps its mode and receives neither `current.json` nor `launcher.cjs`; fails_when=the mode change or either write follows the link into another folder (the launcher that every chat session starts then stands outside Codebook's private storage); no_claim=a swap after the folder step's own checks and before a write (the two tests below take the swaps before each check, and the residual after a check is named in the function's docstring); Windows, which has no `O_NOFOLLOW`; the swap is made by a stand-in for the mode look
+// Value: protects=the learner's private storage against a link swapped in at the launcher folder between the folder step's look at the path and its mode change: the call ends with the folder sentence, the folder the link leads to keeps its mode and receives neither `current.json` nor `launcher.cjs`; fails_when=the mode change or either write follows the link into another folder (the launcher that every chat session starts then stands outside Codebook's private storage); no_claim=a swap after the folder step's own checks and before a write (the two tests below take the swaps before each check, and the residual after a check is named in the function's docstring); Windows, which has no `O_NOFOLLOW`; the swap is made by a stand-in for the folder step's look at the path, right after it answers (the launcher's own look at the folder's mode, where this swap was made before, is gone: that mode is read from the folder the step opened)
 test(
   'a link swapped in at the launcher folder after the look is refused and the folder it leads to keeps its mode and stays empty',
   POSIX_ONLY,
@@ -626,6 +665,164 @@ test(
       (await stat(join(paths.storageRoot, 'claude-mcp'))).mode & 0o777,
       0o700,
     )
+  },
+)
+
+// Value: protects=the editor's entry after setup reports success: a real folder that takes the launcher folder path after the pointer was written, and already holds a launcher with the same bytes and no pointer, is refused with the sentence that another folder took the path, and nothing is written into it; fails_when=the matching launcher is kept without a check of the folder, so setup succeeds and the next chat session finds no pointer; why_new=the swap tests above put a link or an empty folder there, so the launcher still has to be written and the check right before that write catches them; seam=a stand-in for the pointer's write moves the folder aside and puts the other folder in its place right after the write; no_claim=a swap after the check and before the comparison; Windows
+test(
+  'a folder that takes the launcher folder path after the pointer write and already holds the same launcher is refused instead of reported placed',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp')
+    const earlier = await fixture(context)
+    await placeClaudeLauncher(earlier.storageRoot, paths.bridgePath)
+    const launcherBytes = await readFile(
+      claudeLauncherPath(earlier.storageRoot),
+      'utf8',
+    )
+    const { placeClaudeLauncher: placeWithSwap } = await loadLauncherWithSteps({
+      afterFirstWrite: async () => {
+        await rename(folderPath, `${folderPath}.moved`)
+        await mkdir(folderPath)
+        await writeFile(join(folderPath, 'launcher.cjs'), launcherBytes)
+        await chmod(join(folderPath, 'launcher.cjs'), 0o600)
+      },
+    })
+    // Act
+    const failure = await messageOf(
+      placeWithSwap(paths.storageRoot, paths.bridgePath),
+    )
+    // Assert
+    assert.equal(failure, takenSentence(folderPath))
+    assert.deepEqual(await readdir(folderPath), ['launcher.cjs'])
+    assert.deepEqual(await readdir(`${folderPath}.moved`), ['current.json'])
+  },
+)
+
+// Value: protects=the editor's entry after setup reports success: a link that takes the launcher folder path after both files were written ends the call with the folder sentence, so the learner is not told that the launcher stands while the path leads to a folder that holds neither file; fails_when=the placement returns without a last check of the folder, so setup reports ready; why_new=the swap tests above swap before a write, where the check right before it refuses; seam=a stand-in for the launcher's write swaps the folder for a link right after the write; no_claim=a swap after that last check; Windows
+test(
+  'a launcher folder swapped for a link after both files were written is refused instead of reported placed',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp')
+    const elsewhere = await folderBehindLink(paths.directory)
+    const { placeClaudeLauncher: placeWithSwap } = await loadLauncherWithSteps({
+      afterSecondWrite: () => swapFolderForLink(folderPath, elsewhere),
+    })
+    // Act
+    const failure = await messageOf(
+      placeWithSwap(paths.storageRoot, paths.bridgePath),
+    )
+    // Assert
+    assert.equal(failure, linkSentence(folderPath))
+    assert.deepEqual(await readdir(elsewhere), [])
+    assert.deepEqual((await readdir(`${folderPath}.moved`)).sort(), [
+      'current.json',
+      'launcher.cjs',
+    ])
+  },
+)
+
+// Value: protects=the launcher folder's own entry at its path: a link that takes the path after the pointer write and leads to the original folder moved elsewhere is refused before the launcher is written through it, as the folder step refuses a link at that path; fails_when=the check resolves the path, finds the limited folder behind the link and writes the launcher through it, so a placement succeeds through a link that the next window load's lock refuses; why_new=the link tests above lead to another folder, whose identity differs from the limited one; seam=a stand-in for the pointer's write moves the folder aside and links its path to it; no_claim=a link in a parent of the path, which stays allowed (the linked storage test above); Windows
+test(
+  'a link at the launcher folder path that leads to the moved original folder is refused before the launcher is written through it',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp')
+    const { placeClaudeLauncher: placeWithSwap } = await loadLauncherWithSteps({
+      afterFirstWrite: async () => {
+        await rename(folderPath, `${folderPath}.moved`)
+        await symlink(`${folderPath}.moved`, folderPath)
+      },
+    })
+    // Act
+    const failure = await messageOf(
+      placeWithSwap(paths.storageRoot, paths.bridgePath),
+    )
+    // Assert
+    assert.equal(failure, linkSentence(folderPath))
+    assert.deepEqual(await readdir(`${folderPath}.moved`), ['current.json'])
+  },
+)
+
+// Value: protects=the program every chat session starts when a folder open to a group replaces the private launcher folder before the folder step: whether both files are written again is read from the folder that step opened and limited, so both become new files that no write handle opened while that folder was shared reaches; fails_when=the decision comes from an earlier look at the private folder, so the shared folder's files with the right bytes keep their old inodes; why_new=the shared-folder test below has no swap, so a look at the path and the limited folder agree there; seam=a stand-in for the folder step swaps the private folder for the shared one right before the step starts; no_claim=a swap between the folder step's look and its open (the folder step's own tests refuse that); Windows, which has no user ids
+test(
+  'a folder open to a group that takes the launcher folder path before the folder step gets both files written again',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp'),
+      sharedPath = join(paths.directory, 'shared-claude-mcp')
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    await mkdir(sharedPath)
+    await copyFile(
+      join(folderPath, 'current.json'),
+      join(sharedPath, 'current.json'),
+    )
+    await copyFile(
+      join(folderPath, 'launcher.cjs'),
+      join(sharedPath, 'launcher.cjs'),
+    )
+    await chmod(sharedPath, 0o770)
+    const pointerBefore = await stat(join(sharedPath, 'current.json'))
+    const launcherBefore = await stat(join(sharedPath, 'launcher.cjs'))
+    const { placeClaudeLauncher: placeWithSwap } = await loadLauncherWithSteps({
+      beforeFolderStep: async () => {
+        await rename(folderPath, `${folderPath}.moved`)
+        await rename(sharedPath, folderPath)
+      },
+    })
+    // Act
+    const failure = await messageOf(
+      placeWithSwap(paths.storageRoot, paths.bridgePath),
+    )
+    // Assert
+    assert.equal(failure, undefined)
+    assert.equal((await stat(folderPath)).mode & 0o777, 0o700)
+    assert.notEqual(
+      (await stat(join(folderPath, 'current.json'))).ino,
+      pointerBefore.ino,
+    )
+    assert.notEqual(
+      (await stat(join(folderPath, 'launcher.cjs'))).ino,
+      launcherBefore.ino,
+    )
+  },
+)
+
+// Value: protects=the program every chat session starts after a folder open to a group was made private: when that placement fails between the pointer write and the launcher write, the next placement still writes the launcher again, so a write handle a group member opened on the old launcher while the folder was shared reaches nothing, and nothing of the requirement is left in the folder afterwards; fails_when=the retry sees the folder's private mode and keeps the old launcher for its bytes, so the old handle can still change what chat sessions start; why_new=the shared-folder test below succeeds in one placement; seam=a stand-in for the write makes the launcher's write fail with ENOSPC in the first placement; no_claim=a failure before the folder step; Windows, which has no user ids
+test(
+  'a placement that fails before the launcher write in a folder open to a group still writes the launcher again on the next placement',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp'),
+      launcherPath = claudeLauncherPath(paths.storageRoot)
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    await chmod(folderPath, 0o770)
+    const launcherBefore = await stat(launcherPath)
+    const { placeClaudeLauncher: placeWithFullDisk } =
+      await loadLauncherWithSteps({ refuseWriteOf: 'launcher.cjs' })
+    const firstFailure = await messageOf(
+      placeWithFullDisk(paths.storageRoot, paths.bridgePath),
+    )
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Assert
+    assert.equal(firstFailure, 'ENOSPC: no space left on device, write')
+    assert.notEqual((await stat(launcherPath)).ino, launcherBefore.ino)
+    assert.deepEqual((await readdir(folderPath)).sort(), [
+      'current.json',
+      'launcher.cjs',
+    ])
   },
 )
 
