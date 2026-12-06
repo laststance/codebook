@@ -450,6 +450,93 @@ test('the packaged tool inventory records actual pnpm and resolved compiler vers
   })
 })
 
+/** Reads a dotted `major.minor.patch` version as numbers, so two floors compare as versions and not as text. @example versionParts('1.107.0') // => [1, 107, 0] */
+const versionParts = (version) => version.split('.').map(Number)
+
+/** The VS Code version Antigravity IDE 2.10.0 is built on, which is the oldest editor the install floor may sit above (Issue 412, decision D2). */
+const OLDEST_SUPPORTED_EDITOR_BASE = '1.107.0'
+
+// Value: protects=the one install floor of Codebook: the extension's `engines.vscode`, its `@types/vscode` pin and the private host-event recorder's `engines.vscode` name the same version, so the types the code compiles against never describe an API above what the manifest lets an editor install; fails_when=the three versions differ (the code compiles against newer types than the manifest admits, or the recorder installs where Codebook does not); no_claim=that an editor of that version runs Codebook (the native check installs the VSIX there); reads the manifests on disk, not an installed editor
+test('the extension manifest, its @types/vscode pin and the host-event recorder name one install floor', async () => {
+  // Arrange
+  const extension = JSON.parse(
+    await readFile(join(repository, 'extension/package.json'), 'utf8'),
+  )
+  const recorder = JSON.parse(
+    await readFile(
+      join(repository, 'tools/host-event-recorder/package.json'),
+      'utf8',
+    ),
+  )
+  // Act
+  const floors = {
+    engine: extension.engines.vscode,
+    types: `^${extension.devDependencies['@types/vscode']}`,
+    recorder: recorder.engines.vscode,
+  }
+  // Assert
+  assert.equal(floors.types, floors.engine)
+  assert.equal(floors.recorder, floors.engine)
+})
+
+// Value: protects=Antigravity IDE's installability: its VS Code base is 1.107.0 and its install path refuses an extension whose `engines.vscode` is above that, so a floor above it makes the VSIX uninstallable there (measured in Issue 412's experiment E1); fails_when=the extension's `engines.vscode` names a version above 1.107.0, or a range that is no caret range of a full version; no_claim=support of any editor between 1.107 and 1.119, which are not tested, or that Codebook runs in Antigravity (the native check does)
+test('the install floor is not above the VS Code version Antigravity IDE is built on', async () => {
+  // Arrange
+  const extension = JSON.parse(
+    await readFile(join(repository, 'extension/package.json'), 'utf8'),
+  )
+  // Act
+  const floor = /^\^(\d+\.\d+\.\d+)$/.exec(extension.engines.vscode)?.[1]
+  // Assert
+  assert.ok(
+    floor,
+    `engines.vscode is a caret range: ${extension.engines.vscode}`,
+  )
+  const [major, minor, patch] = versionParts(floor)
+  const [baseMajor, baseMinor, basePatch] = versionParts(
+    OLDEST_SUPPORTED_EDITOR_BASE,
+  )
+  assert.ok(
+    major < baseMajor ||
+      (major === baseMajor &&
+        (minor < baseMinor || (minor === baseMinor && patch <= basePatch))),
+    `engines.vscode ${extension.engines.vscode} is above ${OLDEST_SUPPORTED_EDITOR_BASE}`,
+  )
+})
+
+/** What the extension host of Antigravity IDE 2.10.0 (Node 22.21.1) lacks and Node 23 to 25 added: language and runtime APIs the extension's own bundle must never call, because the host has no such function or class and the call throws at run time. A name here appears in the bundle only as code that runs. */
+const NODE_23_TO_25_ADDITIONS = [
+  { name: 'RegExp.escape', pattern: /\bRegExp\.escape\b/ },
+  { name: 'Error.isError', pattern: /\bError\.isError\b/ },
+  { name: 'Float16Array', pattern: /\bFloat16Array\b/ },
+  { name: 'Math.f16round', pattern: /\bMath\.f16round\b/ },
+  { name: 'Math.sumPrecise', pattern: /\bMath\.sumPrecise\b/ },
+  { name: 'Atomics.pause', pattern: /\bAtomics\.pause\b/ },
+  { name: 'Promise.try', pattern: /\bPromise\.try\b/ },
+  { name: 'Intl.DurationFormat', pattern: /\bIntl\.DurationFormat\b/ },
+  { name: 'URLPattern', pattern: /\bURLPattern\b/ },
+  {
+    name: 'Uint8Array.fromBase64 or fromHex',
+    pattern: /\bUint8Array\.from(?:Base64|Hex)\b/,
+  },
+  {
+    name: 'toBase64, toHex, setFromBase64 or setFromHex',
+    pattern: /\.(?:toBase64|toHex|setFromBase64|setFromHex)\(/,
+  },
+]
+
+// Value: protects=Codebook activating in an editor whose extension host runs Node 22 (Antigravity IDE 2.10.0): the bundle that host loads names none of the Node 23 to 25 additions in the list, so no call to a function that host lacks hides in code the install floor lets through; fails_when=the shipped `dist/extension.js` names one of the listed APIs (a dependency's feature check included, which is then to be judged by hand); no_claim=every Node 23+ API (the list is the additions the bundle could reach, not all of them) and the bridges, which run on the learner's own Node 24 or newer, not on the host's
+test('the extension bundle names no API that Node 22 lacks and Node 23 to 25 added', () => {
+  // Arrange
+  const bundle = original.get('extension/dist/extension.js').toString('utf8')
+  // Act
+  const named = NODE_23_TO_25_ADDITIONS.filter(({ pattern }) =>
+    pattern.test(bundle),
+  ).map(({ name }) => name)
+  // Assert
+  assert.deepEqual(named, [])
+})
+
 for (const [label, revision] of [
   ['short-sha1', 'a'.repeat(39)],
   ['long-sha1', 'a'.repeat(41)],

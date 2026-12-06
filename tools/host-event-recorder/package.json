@@ -7,7 +7,7 @@
   "private": true,
   "license": "UNLICENSED",
   "engines": {
-    "vscode": "^1.120.0"
+    "vscode": "^1.107.0"
   },
   "activationEvents": [
     "*"

@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { editorTabInputKinds } from '../utils/editorTabInputKinds'
 import { holdsEditorTab } from '../utils/holdsEditorTab'
 
-/** A tab input class of the editor API; each is named as `vscode` exports it (`@types/vscode` 1.120.0 `index.d.ts`). */
+/** A tab input class of the editor API; each is named as `vscode` exports it (`@types/vscode` 1.107.0 `index.d.ts`). */
 class TabInputText {}
 class TabInputWebview {}
 class TabInputTextDiff {}
