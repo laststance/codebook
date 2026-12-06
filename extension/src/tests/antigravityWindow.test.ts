@@ -90,7 +90,7 @@ async function newRepository(context: {
  * Loads the real activation boundary as one editor window whose server, studies and readers are stand-ins, so a test reads what the window registered and what the learner was told, without touching a user profile.
  * @param context - The test, which deactivates the window and removes its temporary folder afterwards.
  * @param editor - Which editor the window is ({@link EDITORS}).
- * @param options - `isClaudeCodeInstalled` whether the Claude Code extension is installed; `setUpAnswers` what the stand-in Antigravity setup answers, one per call (a thrown value is rejected); `pressButtons` the button the learner presses on each notification with buttons, one per notification (none is a dismissed notification; a function runs first, as another tool of the learner's changing a file while the notice stays open, and answers the button); `removalAnswer` the button of the removal's modal question; `removalFailure` what the stand-in removal throws; `isSkillRemovedByRemoval` whether the stand-in removal also takes the skill's receipt away, as the real removal does (the receipt stands when left out); `learnerHome` the home folder whose `mcp_config.json` the Copy Entry button reads (the window's own home folder when none); `nodeSetting` the value of `codebook.nodeExecutable`; `refreshFailure` what the stand-in refresh at load throws; `folder` the repository folder an earlier window opened, which this window opens again (a new folder holding only `README.md` when none); `initialState` what the workspace storage holds when the window loads, as a window that was set up before holds its saved setup; `textDocuments` the documents the editor has open, which a test changes while a notice stays open (none when left out); `workspaceFolders` the folders the editor reports open (none when left out); `remoteName` the editor's `env.remoteName`, as an SSH, WSL or container window reports it (a local window when left out); `afterAgentFolderMade` what happens to the private agent folder once the real check made and limited it, before the start resolves its path; `duringServerStart` what happens while the stand-in server starts, after the start resolved that path and before it writes the descriptor; `savedSetupBudgetMs` how long a command of the window waits for a write of its saved setup before it answers (the product's own budget when left out), so a test of a write the storage never answers ends in a fraction of a second.
+ * @param options - `isClaudeCodeInstalled` whether the Claude Code extension is installed; `setUpAnswers` what the stand-in Antigravity setup answers, one per call (a thrown value is rejected); `pressButtons` the button the learner presses on each notification with buttons, one per notification (none is a dismissed notification; a function runs first, as another tool of the learner's changing a file while the notice stays open, and answers the button); `removalAnswer` the button of the removal's modal question; `removalFailure` what the stand-in removal throws; `isSkillRemovedByRemoval` whether the stand-in removal also takes the skill's receipt away, as the real removal does (the receipt stands when left out); `isSkillRemovedBeforeLoad` whether the skill's receipt already says removed when the window loads, as a removal of an earlier load of the window left it (the receipt says installed when left out); `learnerHome` the home folder whose `mcp_config.json` the Copy Entry button reads (the window's own home folder when none); `nodeSetting` the value of `codebook.nodeExecutable`; `refreshFailure` what the stand-in refresh at load throws; `folder` the repository folder an earlier window opened, which this window opens again (a new folder holding only `README.md` when none); `initialState` what the workspace storage holds when the window loads, as a window that was set up before holds its saved setup; `textDocuments` the documents the editor has open, which a test changes while a notice stays open (none when left out); `workspaceFolders` the folders the editor reports open (none when left out); `remoteName` the editor's `env.remoteName`, as an SSH, WSL or container window reports it (a local window when left out); `afterAgentFolderMade` what happens to the private agent folder once the real check made and limited it, before the start resolves its path; `duringServerStart` what happens while the stand-in server starts, after the start resolved that path and before it writes the descriptor; `savedSetupBudgetMs` how long a command of the window waits for a write of its saved setup before it answers (the product's own budget when left out), so a test of a write the storage never answers ends in a fraction of a second.
  * @returns The window's commands, the context keys it set, the provider registrations it made, what its Claude Code and Antigravity steps were asked, what the learner was shown and the clipboard; `directory` is the repository folder the window opened, and its extension and storage folders lie elsewhere, as an editor keeps them outside the repository.
  * @example const window = await editorWindow(context, 'antigravity', { setUpAnswers: [READY] })
  */
@@ -106,6 +106,7 @@ async function editorWindow(
     removalAnswer?: string
     removalFailure?: Error
     isSkillRemovedByRemoval?: boolean
+    isSkillRemovedBeforeLoad?: boolean
     learnerHome?: string
     nodeSetting?: string
     refreshFailure?: Error
@@ -135,16 +136,17 @@ async function editorWindow(
   /** How many held reads of the skill's receipt have reached their wait. */
   let skillReceiptReadsWaiting = 0
   /** Whether the skill the setup placed still stands for Antigravity: another window's removal turns it off. */
-  let isSkillInstalled = true
+  let isSkillInstalled = !options.isSkillRemovedBeforeLoad
   const commands = new Map<string, Command>(),
     state = new Map<string, unknown>(
       Object.entries(options.initialState ?? {}),
     ),
     folderListeners: Array<() => void> = [],
     heldSetUps: Array<Promise<void>> = [],
+    heldRemovals: Array<Promise<void>> = [],
     heldStateWrites: Array<Promise<void>> = [],
     heldSkillReceiptReads: Array<Promise<void>> = [],
-    failingStateWrites: Error[] = [],
+    failingStateWrites: unknown[] = [],
     heldReaderDisposals: Array<Promise<void>> = [],
     savedSetupWrites: unknown[] = []
   const contextKeys: Array<[string, unknown]> = [],
@@ -442,6 +444,9 @@ async function editorWindow(
         },
         removeAntigravitySetup: async () => {
           antigravityCalls.push('remove')
+          // A test that holds this call keeps the confirmed removal from the skill's receipt, where a setup run's late save can land first.
+          const held = heldRemovals.shift()
+          if (held) await held
           if (options.isSkillRemovedByRemoval) isSkillInstalled = false
           if (options.removalFailure) throw options.removalFailure
           return { entry: 'removed', skill: 'removed' }
@@ -531,9 +536,19 @@ async function editorWindow(
     },
     /** How many held writes of the workspace storage are waiting now or were released. */
     waitingStateWrites: (): number => stateWritesWaiting,
-    /** Makes the next write of the saved setup that the storage has not begun yet fail with `failure`, as a storage that does not answer does; the value stays what it was. */
-    failNextStateWrite: (failure: Error): void => {
+    /** Makes the next write of the saved setup that the storage has not begun yet fail with `failure` (any thrown value, also one with no string form), as a storage that does not answer does; the value stays what it was. */
+    failNextStateWrite: (failure: unknown): void => {
       failingStateWrites.push(failure)
+    },
+    /** Keeps the next removal of this window inside its stand-in, after the learner confirmed it and before it takes the skill's receipt, until the returned function is called. */
+    holdNextRemoval: (): (() => void) => {
+      let release = (): void => {}
+      heldRemovals.push(
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+      )
+      return release
     },
     /** Keeps the next read of the skill's receipt waiting until the returned function is called, where the setup's last check of itself has not run yet. */
     holdNextSkillReceiptRead: (): (() => void) => {
@@ -834,6 +849,10 @@ const STOP_HONORED_SENTENCE =
 const SERVER_RESTARTED_SENTENCE =
   'Codebook restarted its agent server. Reload this window so the Agent panel connects to the new server.'
 
+/** What a setup run ends with when the learner confirmed Remove Antigravity Setup in its window while it ran, whether or not that removal has run yet. */
+const REMOVAL_CONFIRMED_HERE_SENTENCE =
+  'You confirmed Codebook: Remove Antigravity Setup in this window, so this setup ended: nothing is ready and this window saved no setup.'
+
 /**
  * Runs Set Up AI Chat in a window while its stand-in setup is held inside its await, lets `duringSetup` act on the window, then releases the setup.
  * @param window - An Antigravity window from {@link editorWindow}.
@@ -1098,23 +1117,23 @@ test('a Check Again that still finds the entry missing shows the paste notice ag
   assert.deepEqual(window.antigravityCalls, ['refresh', 'set up', 'set up'])
 })
 
-// Value: protects=a removal that is run while Set Up AI Chat still works: the removal waits for the setup, so the setup cannot place again what the removal took away or save a setup after the removal cleared it; fails_when=the removal runs while the setup is held, or the saved setup stands after both ended; no_claim=what the removal does to the files (the setup tests)
-test('Remove Antigravity Setup waits for a setup that is still running and clears its saved setup last', async (context) => {
+// Value: protects=a removal that is run while Set Up AI Chat still works: the removal waits for the setup, so the setup cannot place again what the removal took away or save a setup after the removal cleared it, and the setup, which sees the confirmed removal at its next check, ends with the sentence that the learner confirmed the removal in this window (the removal has not run yet, so the sentence never says it removed anything), starts no agent server and offers no ready sentence; fails_when=the removal runs while the setup is held, the setup says ready or starts a server after the learner confirmed the removal, its sentence claims a removal that has not run, or the saved setup stands after both ended; no_claim=what the removal does to the files (the setup tests); the setup, the removal and the server are stand-ins
+test('Remove Antigravity Setup waits for a setup that is still running, which ends with the confirmed-removal sentence, and clears its saved setup last', async (context) => {
   // Arrange
   const window = await editorWindow(context, 'antigravity', {
     setUpAnswers: [READY],
     removalAnswer: REMOVAL_ACTION,
   })
   const release = window.holdNextSetUp()
-  const setup = window.commands.get('codebook.setupAiChat')!()
+  const setup = outcomeOf(window.commands.get('codebook.setupAiChat')!())
   await waitUntil(
     () => window.antigravityCalls.includes('set up'),
     'the setup to reach its await',
   )
   // Act
-  const removal = window.commands.get(
-    'codebook.removeManagedAntigravitySetup',
-  )!()
+  const removal = outcomeOf(
+    window.commands.get('codebook.removeManagedAntigravitySetup')!(),
+  )
   await waitUntil(
     () => window.questions.length === 1,
     'the removal to ask its question',
@@ -1122,8 +1141,13 @@ test('Remove Antigravity Setup waits for a setup that is still running and clear
   await window.settle()
   const callsWhileSetupRuns = [...window.antigravityCalls]
   release()
-  await Promise.all([setup, removal])
+  const answers = await Promise.all([setup, removal])
   // Assert
+  assert.deepEqual(answers, [REMOVAL_CONFIRMED_HERE_SENTENCE, 'resolved'])
+  assert.deepEqual(window.serverStarts, [])
+  assert.deepEqual(window.notices, [
+    { text: 'THE REMOVAL MESSAGE', actions: [] },
+  ])
   assert.deepEqual(callsWhileSetupRuns, ['refresh', 'set up'])
   assert.deepEqual(window.antigravityCalls, ['refresh', 'set up', 'remove'])
   assert.equal(window.savedSetup(), undefined)
@@ -1878,7 +1902,7 @@ function outcomeOf(command: Promise<unknown>): Promise<string> {
   )
 }
 
-// Value: protects=the learner whose editor storage never answers the save of the Antigravity setup: Set Up AI Chat answers once the save outlasted its budget with one sentence that names the pending save and what to do, a second Set Up AI Chat joins that answer, and Remove Antigravity Setup is held by neither: it removes, and answers with its result and the sentence of its own pending clear; once the storage answers, the setup's late save lands before the removal's clear, so the removal is never overwritten, and the late setup shows nothing; fails_when=the command waits for the save for ever (and the second command and the removal with it), or the late save lands after the removal's clear; no_claim=the 10-second budget itself (a stand-in constant shortens it to 300 ms, while the sentences name the product's 10 seconds); the storage is a stand-in that holds the write
+// Value: protects=the learner whose editor storage never answers the save of the Antigravity setup: Set Up AI Chat answers once the save outlasted its budget with one sentence that names the pending save and what to do, a second Set Up AI Chat joins that answer, and Remove Antigravity Setup is held by neither: it removes, and answers with its result and the sentence of its own pending clear; once the storage answers, the setup's late save lands before the removal's clear, so the removal is never overwritten, and the late setup, which sees the removal confirmed meanwhile, takes itself back (its clear lands last and its server is stopped) and shows nothing; fails_when=the command waits for the save for ever (and the second command and the removal with it), the late save lands after the removal's clear, or a saved setup stands once every write landed; no_claim=the 10-second budget itself (a stand-in constant shortens it to 300 ms, while the sentences name the product's 10 seconds); the storage is a stand-in that holds the write
 test("a save the storage never answers ends Set Up AI Chat and the removal within the budget, and lands before the removal's clear", async (context) => {
   // Arrange
   const window = await editorWindow(context, 'antigravity', {
@@ -1908,8 +1932,8 @@ test("a save the storage never answers ends Set Up AI Chat and the removal withi
   const writesWhileHeld = window.savedSetupWrites()
   releaseSave()
   await waitUntil(
-    () => window.savedSetupWrites().length === 2,
-    "the late save and the removal's clear to land",
+    () => window.outputLines.length >= 2,
+    "the removal's clear and the late setup's take-back to reach the Output",
   )
   await window.settle()
   // Assert
@@ -1919,8 +1943,10 @@ test("a save the storage never answers ends Set Up AI Chat and the removal withi
   assert.deepEqual(window.savedSetupWrites(), [
     { workspace: window.directory },
     undefined,
+    undefined,
   ])
   assert.equal(window.savedSetup(), undefined)
+  assert.deepEqual(window.openServerFolders(), [])
   assert.deepEqual(window.antigravityCalls, ['refresh', 'set up', 'remove'])
   assert.deepEqual(window.notices, [
     { text: `THE REMOVAL MESSAGE ${CLEAR_PENDING_SENTENCE}`, actions: [] },
@@ -1931,7 +1957,7 @@ test("a save the storage never answers ends Set Up AI Chat and the removal withi
 const EARLIER_SETUP_PENDING_SENTENCE =
   "An earlier Antigravity setup of this window is still waiting on the editor's storage, so Codebook started no new setup. Wait until Codebook's Output shows the line \"Codebook's Antigravity setup ended\", then run Codebook: Set Up AI Chat again, or reload the window."
 
-// Value: protects=the learner whose Antigravity setup answered at a lapse of its save and who then runs Stop Agent Server and Set Up AI Chat again in the same folder: that second setup refuses at once, while the first save is still held, with one sentence that says to wait for the earlier setup's line in the Output and run the setup again; once the storage answered and the first run took itself back, a third Set Up AI Chat says ready and its save still stands after every queued write landed, so the next window load starts the agent server; fails_when=the second setup runs, its save queues behind the first one, and the first run's late take-back clears the saved setup of the same folder after that save, so the window said ready and the next load starts no agent server (Issue 415, Defect 2); no_claim=two windows on one workspace (the guard is window-local), the 10-second budget itself (a stand-in constant shortens it to 300 ms) or the Output line itself (the stand-in window has no Output channel); the storage is a stand-in that holds the write, and the server and the setup are stand-ins
+// Value: protects=the learner whose Antigravity setup answered at a lapse of its save and who then runs Stop Agent Server and Set Up AI Chat again in the same folder: that second setup refuses at once, while the first save is still held, with one sentence that says to wait for the earlier setup's line in the Output and run the setup again; once the storage answered and the first run took itself back, a third Set Up AI Chat says ready and its save still stands after every queued write landed, so the next window load starts the agent server; fails_when=the second setup runs, its save queues behind the first one, and the first run's late take-back clears the saved setup of the same folder after that save, so the window said ready and the next load starts no agent server (Issue 415, Defect 2); no_claim=two windows on one workspace (the guard is window-local) or the 10-second budget itself (a stand-in constant shortens it to 300 ms); the Output is a stand-in channel that keeps the window's plain lines, where the earlier setup's late end line (its stop sentence) is read; the storage is a stand-in that holds the write, and the server and the setup are stand-ins
 test('a Set Up AI Chat while an earlier Antigravity setup still waits on storage refuses, so that setup never erases a later save', async (context) => {
   // Arrange
   const window = await editorWindow(context, 'antigravity', {
@@ -1972,6 +1998,9 @@ test('a Set Up AI Chat while an earlier Antigravity setup still waits on storage
   await window.settle()
   // Assert
   assert.equal(thirdAnswer, 'resolved')
+  assert.deepEqual(window.outputLines, [
+    `Codebook's Antigravity setup ended after the editor's storage answered: ${STOP_HONORED_SENTENCE}`,
+  ])
   assert.deepEqual(window.savedSetupWrites(), [
     { workspace: window.directory },
     undefined,
@@ -2127,7 +2156,7 @@ test('Set Up AI Chat runs again once an earlier Antigravity setup that waited on
   ])
 })
 
-// Value: protects=the learner who confirms Remove Antigravity Setup in this window while that window's earlier setup, whose command answered at a lapse of its save, still waits on the editor's storage (no Stop Agent Server): once the storage answered, the setup's run finds the skill gone and the line it writes to the Output says that this window's own removal ended it, with no word of another window and no invitation to run the setup again; the saved setup is cleared and the server the setup alone started is stopped; fails_when=the line blames another window's removal or asks the learner to set up again what the learner just removed; why_new=the removal test above stops the agent server first, so its run ends with the stop sentence and never reaches the sentence of a skill that is gone; no_claim=the 10-second budget itself (a stand-in constant shortens it to 300 ms), the removal's own result (a stand-in answers) and the skill's receipt (a stand-in turns it off as the real removal does); the storage is a stand-in that holds the write
+// Value: protects=the learner who confirms Remove Antigravity Setup in this window while that window's earlier setup, whose command answered at a lapse of its save, still waits on the editor's storage (no Stop Agent Server): once the storage answered, the setup's run ends and the line it writes to the Output says that the learner confirmed the removal in this window, with no word of another window and no invitation to run the setup again; the saved setup is cleared and the server the setup alone started is stopped; fails_when=the line blames another window's removal or asks the learner to set up again what the learner just removed; why_new=the removal test above stops the agent server first, so its run ends with the stop sentence and never reaches the sentence of a skill that is gone; no_claim=the 10-second budget itself (a stand-in constant shortens it to 300 ms), the removal's own result (a stand-in answers) and the skill's receipt (a stand-in turns it off as the real removal does); the storage is a stand-in that holds the write
 test("the Output line of an Antigravity setup that this window's own removal ended does not blame another window", async (context) => {
   // Arrange
   const window = await editorWindow(context, 'antigravity', {
@@ -2157,7 +2186,7 @@ test("the Output line of an Antigravity setup that this window's own removal end
   assert.equal(removalAnswer, 'resolved')
   assert.deepEqual(window.outputLines, [
     "Codebook's clear of the saved Antigravity setup ended now that the editor's storage answered; run Codebook: Remove Antigravity Setup again to see where it stands.",
-    "Codebook's Antigravity setup ended after the editor's storage answered: Codebook: Remove Antigravity Setup, which you ran in this window, removed Codebook's Antigravity setup while this window was setting it up, so the setup ended: nothing is ready and this window saved no setup.",
+    `Codebook's Antigravity setup ended after the editor's storage answered: ${REMOVAL_CONFIRMED_HERE_SENTENCE}`,
   ])
   assert.deepEqual(window.savedSetupWrites(), [
     { workspace: window.directory },
@@ -2167,6 +2196,113 @@ test("the Output line of an Antigravity setup that this window's own removal end
   assert.equal(window.savedSetup(), undefined)
   assert.deepEqual(window.openServerFolders(), [])
   assert.deepEqual(window.antigravityCalls, ['refresh', 'set up', 'remove'])
+})
+
+// Value: protects=the learner who confirms Remove Antigravity Setup in this window while that window's earlier setup, whose command answered at a lapse of its save, still waits on the editor's storage, when the save lands before the removal took the skill's receipt (the receipt still says installed when the setup reads it): the setup's run still ends on the confirmed removal, so its Output line says that the learner confirmed the removal here and the agent server it alone started is stopped before the removal goes on, and once the removal ran no saved setup remains; fails_when=the run decides by the receipt alone, takes the success path ("ended now that the editor's storage answered") and leaves its server running after the removal cleared the saved setup (Cycle 0164 pass 1, Codex outside voice finding 6 and structured review P1); why_new=the test above lets the removal take the receipt before the save lands, so a run that honors the removal only through a skill that is gone passes it; no_claim=the 10-second budget itself (a stand-in constant shortens it to 300 ms), the removal's own result (a stand-in answers) and the skill's receipt (a stand-in that the held removal turns off only once released); the storage is a stand-in that holds the write
+test('a removal confirmed here ends an earlier Antigravity setup that waited on storage and stops its server, also when the save lands before the removal takes the skill', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY],
+    removalAnswer: REMOVAL_ACTION,
+    isSkillRemovedByRemoval: true,
+    savedSetupBudgetMs: 300,
+  })
+  const releaseSave = window.holdNextStateWrite()
+  const setupAnswer = await within(
+    outcomeOf(window.commands.get('codebook.setupAiChat')!()),
+    5_000,
+  )
+  const releaseRemoval = window.holdNextRemoval()
+  const removal = within(
+    outcomeOf(window.commands.get('codebook.removeManagedAntigravitySetup')!()),
+    5_000,
+  )
+  await waitUntil(
+    () => window.antigravityCalls.includes('remove'),
+    'the confirmed removal to reach its hold before the skill receipt',
+  )
+  // Act
+  releaseSave()
+  await waitUntil(
+    () => window.outputLines.length >= 1,
+    "the earlier setup's late end to reach the Output",
+  )
+  const linesBeforeRemovalRan = [...window.outputLines]
+  const serversBeforeRemovalRan = window.openServerFolders()
+  releaseRemoval()
+  // The removal answers once its own clear landed, within the budget: nothing holds the storage any more.
+  const removalAnswer = await removal
+  // Assert
+  assert.equal(setupAnswer, SAVE_PENDING_SENTENCE)
+  assert.deepEqual(linesBeforeRemovalRan, [
+    `Codebook's Antigravity setup ended after the editor's storage answered: ${REMOVAL_CONFIRMED_HERE_SENTENCE}`,
+  ])
+  assert.deepEqual(serversBeforeRemovalRan, [])
+  assert.equal(removalAnswer, 'resolved')
+  assert.deepEqual(window.savedSetupWrites(), [
+    { workspace: window.directory },
+    undefined,
+    undefined,
+  ])
+  assert.equal(window.savedSetup(), undefined)
+  assert.deepEqual(window.openServerFolders(), [])
+  assert.deepEqual(window.antigravityCalls, ['refresh', 'set up', 'remove'])
+})
+
+// Value: protects=the learner who reloads an Antigravity window after a removal took the skill while its clear of the saved setup still waited behind a save the editor's storage did not answer (the reload drops that queue, so the saved setup outlives the removal): the window that loads starts no agent server for the removed setup, clears that saved setup and says so in one Output line that names the way back; fails_when=the window starts the agent server from the saved setup without reading the skill's receipt (Cycle 0164 pass 1, Codex outside voice finding 7), keeps the saved setup, or stays silent; no_claim=the receipt's own reading (the skill deployment tests; a stand-in says removed here) and that the Agent panel's bridge then finds no server (native check); the storage and the server are stand-ins
+test('a window that loads with a saved Antigravity setup whose skill was removed starts no agent server and clears that setup', async (context) => {
+  // Arrange
+  const repository = await newRepository(context)
+  // Act
+  const window = await editorWindow(context, 'antigravity', {
+    folder: repository,
+    initialState: { 'codebook.aiChatSetup': { workspace: repository } },
+    isSkillRemovedBeforeLoad: true,
+  })
+  await window.whenReconnected()
+  // Assert
+  assert.deepEqual(window.serverStarts, [])
+  assert.deepEqual(window.savedSetupWrites(), [undefined])
+  assert.equal(window.savedSetup(), undefined)
+  assert.deepEqual(window.outputLines, [
+    "Codebook's Antigravity setup was removed (its skill is no longer installed), so this window started no agent server for the setup it had saved and clears that saved setup. Run Codebook: Set Up AI Chat to set up Antigravity again.",
+  ])
+  assert.deepEqual(window.notices, [])
+})
+
+// Value: protects=the learner whose Antigravity setup answered at a lapse of its save and whose late run then failed with a value Codebook cannot put into words (a thrown value with no string form): the refusal that guards the window still lifts, the Output still shows the line the learner was told to wait for, and the next Set Up AI Chat runs and says ready; fails_when=wording the failure throws inside the run's late end, so the guard stays set (Set Up AI Chat refuses until the window reloads), the line never comes and the rejection goes unhandled (Cycle 0164 pass 1, adversarial review finding 4); no_claim=how the editor's storage could fail that way (a stand-in throws a prototype-less object), the 10-second budget itself (a stand-in constant shortens it to 300 ms) and the real setup (a stand-in answers)
+test('an earlier Antigravity setup whose late failure has no words still writes its line and lets Set Up AI Chat run again', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY, READY],
+    savedSetupBudgetMs: 300,
+  })
+  const releaseFirstSave = window.holdNextStateWrite()
+  window.failNextStateWrite(Object.create(null))
+  const firstAnswer = await within(
+    outcomeOf(window.commands.get('codebook.setupAiChat')!()),
+    5_000,
+  )
+  // Act
+  releaseFirstSave()
+  await waitUntil(
+    () => window.outputLines.length >= 1,
+    "the earlier setup's late end to reach the Output",
+  )
+  const secondAnswer = await within(
+    outcomeOf(window.commands.get('codebook.setupAiChat')!()),
+    5_000,
+  )
+  await window.settle()
+  // Assert
+  assert.equal(firstAnswer, SAVE_PENDING_SENTENCE)
+  assert.deepEqual(window.outputLines, [
+    "Codebook's Antigravity setup ended now that the editor's storage answered; run Codebook: Set Up AI Chat again to see where it stands.",
+  ])
+  assert.equal(secondAnswer, 'resolved')
+  assert.deepEqual(window.savedSetupWrites(), [{ workspace: window.directory }])
+  assert.deepEqual(window.savedSetup(), { workspace: window.directory })
+  assert.deepEqual(window.antigravityCalls, ['refresh', 'set up', 'set up'])
 })
 
 // Value: protects=the learner whose removal of the Antigravity setup succeeded while the editor's storage refused the clear of the saved setup: the result still names what became of the skill and the entry, followed by the sentence that the saved setup stands and how to clear it; fails_when=the storage's failure replaces the removal's result, so the learner never reads the command that removes the entry; no_claim=the result's own words (the setup tests; a stand-in answers here)

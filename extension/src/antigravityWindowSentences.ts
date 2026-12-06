@@ -60,24 +60,27 @@ export const ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE = `The workspace folder o
 /** What Set Up AI Chat answers in an Antigravity window whose agent server was asked to stop while the setup ran (Stop Agent Server, or the closing window): Codebook keeps the stop: the agent server stays stopped (one the setup had already started is stopped by that stop) and no setup is saved, which would start the server again at the next window load. */
 export const ANTIGRAVITY_SETUP_STOPPED_SENTENCE = `Codebook honored a stop of the agent server that was asked for while Antigravity setup was running (Codebook: Stop Agent Server, or the window closing): the agent server stays stopped and no setup is saved. Run ${SET_UP_AI_CHAT_COMMAND} again to set up Antigravity again.`
 
-/** What Set Up AI Chat answers in an Antigravity window when another window removed Codebook's Antigravity setup (the skill every window shares) between the moment this setup placed it and the moment this window saved its own setup: nothing is ready, so this window saved no setup and offers no reload, and the learner runs the setup again. */
+/** What Set Up AI Chat answers in an Antigravity window when Codebook's Antigravity setup (the skill every window shares) was removed between the moment this setup placed it and the moment this window saved its own setup, with no removal confirmed in this window meanwhile, so another window's removal took it: nothing is ready, so this window saved no setup and offers no reload, and the learner runs the setup again. */
 const ANTIGRAVITY_SETUP_REMOVED_ELSEWHERE_SENTENCE = `Another window removed Codebook's Antigravity setup while this window was setting it up, so nothing is ready and this window saved no setup. Run ${SET_UP_AI_CHAT_COMMAND} again to set up Antigravity again.`
 
-/** What the setup's run ends with in an Antigravity window when the learner's own {@link REMOVE_ANTIGRAVITY_SETUP_COMMAND} of this window removed the skill between the moment the setup placed it and the moment it saved its own setup (a removal the setup does not wait for once its command answered at a lapse): nothing is ready and this window saved no setup, which is what the learner asked for, so the sentence invites no new setup. */
-const ANTIGRAVITY_SETUP_REMOVED_HERE_SENTENCE = `${REMOVE_ANTIGRAVITY_SETUP_COMMAND}, which you ran in this window, removed Codebook's Antigravity setup while this window was setting it up, so the setup ended: nothing is ready and this window saved no setup.`
+/** What the setup's run ends with in an Antigravity window when the learner confirmed {@link REMOVE_ANTIGRAVITY_SETUP_COMMAND} in this window while that run was still going: whether the removal has run yet (it waits for a setup command that has not answered) or not, the run takes itself back, so nothing is ready and this window saved no setup, which is what the learner asked for; the sentence names only the confirmation, never that the removal already removed anything, and invites no new setup. */
+const ANTIGRAVITY_SETUP_REMOVAL_CONFIRMED_HERE_SENTENCE = `You confirmed ${REMOVE_ANTIGRAVITY_SETUP_COMMAND} in this window, so this setup ended: nothing is ready and this window saved no setup.`
 
 /**
- * Words why an Antigravity setup that found its skill gone ended, by whose removal took it: the learner's own removal in this window says so and invites no new setup, another window's says that and asks to run the setup again. Called by the setup's last check of itself ({@link ANTIGRAVITY_SETUP_REMOVED_HERE_SENTENCE}, {@link ANTIGRAVITY_SETUP_REMOVED_ELSEWHERE_SENTENCE}).
- * @param isRemovedHere - Whether this window confirmed a removal since the setup's command ran.
+ * Words why an Antigravity setup ended for a removal: a removal the learner confirmed in this window while the setup ran names that confirmation and invites no new setup; a skill gone with no removal confirmed here was another window's removal, which asks to run the setup again. Called by the setup's checks of itself ({@link ANTIGRAVITY_SETUP_REMOVAL_CONFIRMED_HERE_SENTENCE}, {@link ANTIGRAVITY_SETUP_REMOVED_ELSEWHERE_SENTENCE}).
+ * @param isRemovalConfirmedHere - Whether the learner confirmed a removal in this window since the setup's command ran.
  * @returns The sentence the setup fails with.
- * @example antigravitySetupRemovedSentence(false) // => "Another window removed Codebook's Antigravity setup while this window was setting it up, so nothing is ready and this window saved no setup. Run Codebook: Set Up AI Chat again to set up Antigravity again."
+ * @example antigravitySetupRemovedSentence(true) // => "You confirmed Codebook: Remove Antigravity Setup in this window, so this setup ended: nothing is ready and this window saved no setup."
  */
 export const antigravitySetupRemovedSentence = (
-  isRemovedHere: boolean,
+  isRemovalConfirmedHere: boolean,
 ): string =>
-  isRemovedHere
-    ? ANTIGRAVITY_SETUP_REMOVED_HERE_SENTENCE
+  isRemovalConfirmedHere
+    ? ANTIGRAVITY_SETUP_REMOVAL_CONFIRMED_HERE_SENTENCE
     : ANTIGRAVITY_SETUP_REMOVED_ELSEWHERE_SENTENCE
+
+/** The Output line of an Antigravity window that loads with a saved setup whose skill Codebook's receipt no longer names as installed: a removal took it (also one whose clear of the saved setup had not landed before the window reloaded), so the window starts no agent server for that setup and clears it, and the learner runs the setup again to use the Agent panel. */
+export const ANTIGRAVITY_SETUP_REMOVED_AT_LOAD_LINE = `Codebook's Antigravity setup was removed (its skill is no longer installed), so this window started no agent server for the setup it had saved and clears that saved setup. Run ${SET_UP_AI_CHAT_COMMAND} to set up Antigravity again.`
 
 /** What Set Up AI Chat adds after the sentence of its refusal when the window's storage could not clear the saved setup the setup had written: that setup stands, so the next window load may start the agent server, and the removal command clears it. */
 export const ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE =

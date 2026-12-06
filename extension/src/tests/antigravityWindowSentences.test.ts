@@ -62,8 +62,8 @@ test('the late end lines of a setup and of a removal clear each name their subje
   )
 })
 
-// Value: protects=the learner whose Antigravity setup found its skill gone: a removal this window confirmed is named as this window's own, with no word of another window and no invitation to run the setup again, while another window's removal still asks for the setup to run again; fails_when=the learner's own removal is blamed on another window or invites a setup the learner just removed, or another window's removal loses its way back; no_claim=which removal the window decides it was (the window tests)
-test("a skill that is gone names this window's own removal or another window's, and only another window's asks to set up again", () => {
+// Value: protects=the learner whose Antigravity setup ended for a removal: a removal the learner confirmed in this window is named only as that confirmation, never as having removed the setup already (it may not have run yet: it waits for a setup command that has not answered), with no word of another window and no invitation to run the setup again, while a skill gone with no removal confirmed here is another window's removal and still asks for the setup to run again; fails_when=the sentence of the learner's own removal claims that removal already removed the setup, blames another window or invites a setup the learner just removed, or another window's removal loses its way back (Cycle 0164 pass 1, adversarial review finding 2 and specialist finding 2); no_claim=which removal the window decides it was (the window tests)
+test("a removal confirmed here is named only as confirmed, and only another window's removal asks to set up again", () => {
   // Act
   const removedHere = antigravitySetupRemovedSentence(true)
   const removedElsewhere = antigravitySetupRemovedSentence(false)
@@ -71,7 +71,7 @@ test("a skill that is gone names this window's own removal or another window's, 
   // Assert
   assert.equal(
     removedHere,
-    "Codebook: Remove Antigravity Setup, which you ran in this window, removed Codebook's Antigravity setup while this window was setting it up, so the setup ended: nothing is ready and this window saved no setup.",
+    'You confirmed Codebook: Remove Antigravity Setup in this window, so this setup ended: nothing is ready and this window saved no setup.',
   )
   assert.equal(
     removedElsewhere,

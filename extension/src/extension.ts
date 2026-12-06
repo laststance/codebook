@@ -28,6 +28,7 @@ import {
   ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE,
   ANTIGRAVITY_SERVER_RESTARTED_SENTENCE,
   ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE,
+  ANTIGRAVITY_SETUP_REMOVED_AT_LOAD_LINE,
   ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE,
   ANTIGRAVITY_SETUP_STOPPED_SENTENCE,
   antigravityLateEndLine,
@@ -2975,35 +2976,34 @@ export function activate(
     )
   }
   /**
-   * Names why an Antigravity setup no longer stands: its window changed its workspace folders, or was asked to stop its agent server, since the command ran; a setup that went on would start and save a setup for the folder now open, or bring up a server the learner stopped (and a saved setup makes the next window load start it again). Called by {@link assertAntigravitySetupStands} and by {@link takeBackAntigravitySetup}, so the refusal comes before whatever failed step noticed the change first.
-   * @param invocation - The folder and the count of folder changes when the command ran.
-   * @param stopsAskedBefore - {@link stopsAskedFor} when the command ran.
-   * @returns {@link ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE} after a folder change, {@link ANTIGRAVITY_SETUP_STOPPED_SENTENCE} after a stop or while the window closes, else `undefined`.
-   * @example antigravitySetupRefusal(setupInvocationNow(), stopsAskedFor) // => undefined
+   * Names why an Antigravity setup no longer stands: its window changed its workspace folders, was asked to stop its agent server, or the learner confirmed {@link removeAntigravityChat} in it, since the command ran; a setup that went on would start and save a setup for the folder now open, bring up a server the learner stopped (and a saved setup makes the next window load start it again), or leave running the server of a setup the learner asked to remove. The removal counts from its confirmation, whether or not it already took the skill's receipt: a run whose save lands before the removal reaches the receipt still reads the skill as installed. Called by {@link assertAntigravitySetupStands} and by {@link takeBackAntigravitySetup}, so the refusal comes before whatever failed step noticed the change first.
+   * @param run - The folder, folder-change count, stop count and confirmed-removal count when the command ran.
+   * @returns {@link ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE} after a folder change, {@link ANTIGRAVITY_SETUP_STOPPED_SENTENCE} after a stop or while the window closes, the sentence of a removal confirmed here ({@link antigravitySetupRemovedSentence}) after one, else `undefined`.
+   * @example antigravitySetupRefusal({ invocation: setupInvocationNow(), stopsAskedBefore: stopsAskedFor, removalsBefore: antigravityRemovalsConfirmed }) // => undefined
    */
-  const antigravitySetupRefusal = (
-    invocation: SetupInvocation,
-    stopsAskedBefore: number,
-  ): string | undefined => {
+  const antigravitySetupRefusal = ({
+    invocation,
+    stopsAskedBefore,
+    removalsBefore,
+  }: AntigravitySetupRun): string | undefined => {
     if (hasFolderChangedSince(invocation))
       return ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE
     // A window already closing has counted its stop before this command read the count.
     if (isExtensionStopping || stopsAskedFor !== stopsAskedBefore)
       return ANTIGRAVITY_SETUP_STOPPED_SENTENCE
+    // The removal waits for a setup command that has not answered, and not for a run that goes on after its command answered at a lapse: either way the run ends here, before it can say ready.
+    if (antigravityRemovalsConfirmed !== removalsBefore)
+      return antigravitySetupRemovedSentence(true)
     return undefined
   }
   /**
    * Refuses an Antigravity setup that no longer stands ({@link antigravitySetupRefusal}); called by {@link performAntigravitySetup} after the look at the learner's config, after the server start and once the saved setup was written and the skill's receipt read.
-   * @param invocation - The folder and the count of folder changes when the command ran.
-   * @param stopsAskedBefore - {@link stopsAskedFor} when the command ran.
+   * @param run - The folder, folder-change count, stop count and confirmed-removal count when the command ran.
    * @throws With the sentence {@link antigravitySetupRefusal} names.
-   * @example assertAntigravitySetupStands(setupInvocationNow(), stopsAskedFor)
+   * @example assertAntigravitySetupStands(run)
    */
-  const assertAntigravitySetupStands = (
-    invocation: SetupInvocation,
-    stopsAskedBefore: number,
-  ): void => {
-    const refusal = antigravitySetupRefusal(invocation, stopsAskedBefore)
+  const assertAntigravitySetupStands = (run: AntigravitySetupRun): void => {
+    const refusal = antigravitySetupRefusal(run)
     if (refusal !== undefined) throw new Error(refusal)
   }
   /**
@@ -3020,11 +3020,14 @@ export function activate(
     clear.then(
       () => message,
       (error: unknown) => {
-        diagnostics.info(
-          `Codebook could not clear this window's saved Antigravity setup: ${thrownMessage(error)}`,
-        )
+        reportAntigravityClearFailure(error)
         return `${message} ${ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE}`
       },
+    )
+  /** Writes to the Output why a clear of this window's saved Antigravity setup failed; called by {@link afterAntigravityClear} and by the clear at window load ({@link antigravitySetupStandsAtLoad}). @param error - What the editor's storage failed with. @example reportAntigravityClearFailure(new Error('disk full')) // Output: "Codebook could not clear this window's saved Antigravity setup: disk full" */
+  const reportAntigravityClearFailure = (error: unknown): void =>
+    diagnostics.info(
+      `Codebook could not clear this window's saved Antigravity setup: ${thrownMessage(error)}`,
     )
   /**
    * Writes this window's saved setup for an Antigravity setup, its take-back or its removal ({@link writeSavedSetup}), and tells `onLapse` once the write, with its wait for the writes queued before it, outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS}, so the command can answer ({@link runUntilLapse}); the write is never cut and keeps its turn in the queue, so a later write never lands before it.
@@ -3113,10 +3116,7 @@ export function activate(
           `Codebook could not stop the agent server a failed Antigravity setup started: ${thrownMessage(stopFailure)}`,
         )
       })
-    const refusal = antigravitySetupRefusal(
-      run.invocation,
-      run.stopsAskedBefore,
-    )
+    const refusal = antigravitySetupRefusal(run)
     const isLearnerStop =
       !isExtensionStopping && stopsAskedFor !== run.stopsAskedBefore
     const clearedWorkspace =
@@ -3131,7 +3131,7 @@ export function activate(
       ),
     )
   }
-  /** Sets Antigravity's Agent panel up: the setup places the skill and the launcher and looks for the entry in the learner's MCP config (it never writes that file), this window's agent server starts and the setup is saved for this workspace, then the learner reads either the entry to paste or the ready sentence with Reload Window. A folder change or a stop ends it at the next check ({@link assertAntigravitySetupStands}): before the server starts, once it is up (a start that waits for an earlier handling of changed folders brings up the newest folder's server) and once the setup was saved and the skill's receipt read, where a removal of the skill ends it too (another window's, or this window's own, which does not wait for a setup run that goes on after its command answered; {@link antigravitySetupRemovedSentence} words which). Every failure after the command ran is taken back ({@link takeBackAntigravitySetup}): the server the setup alone brought up is stopped again, and the saved setup goes when this run wrote it or when the learner's stop ended the run, so nothing is started or saved for a folder the learner did not run it in, and a stop the learner asked for is never undone. Each write of the saved setup tells `onLapse` once it outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} ({@link writeAntigravitySavedSetup}), and the run goes on. @param onLapse - Hears a write of the saved setup that still waits. @returns What the setup found and what a paste notice of it keeps. @example const { result, notice } = await performAntigravitySetup(onLapse) */
+  /** Sets Antigravity's Agent panel up: the setup places the skill and the launcher and looks for the entry in the learner's MCP config (it never writes that file), this window's agent server starts and the setup is saved for this workspace, then the learner reads either the entry to paste or the ready sentence with Reload Window. A folder change, a stop or a removal the learner confirmed in this window ends it at the next check ({@link assertAntigravitySetupStands}): before the server starts, once it is up (a start that waits for an earlier handling of changed folders brings up the newest folder's server) and once the setup was saved and the skill's receipt read; the removal counts from its confirmation, also when it has not run yet (it waits for a setup command that has not answered) or has not reached the receipt (it does not wait for a run that goes on after its command answered). A skill gone at that last check with no removal confirmed here was another window's removal, which ends the setup too ({@link antigravitySetupRemovedSentence} words which). Every failure after the command ran is taken back ({@link takeBackAntigravitySetup}): the server the setup alone brought up is stopped again, and the saved setup goes when this run wrote it or when the learner's stop ended the run, so nothing is started or saved for a folder the learner did not run it in, and a stop the learner asked for is never undone. Each write of the saved setup tells `onLapse` once it outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} ({@link writeAntigravitySavedSetup}), and the run goes on. @param onLapse - Hears a write of the saved setup that still waits. @returns What the setup found and what a paste notice of it keeps. @example const { result, notice } = await performAntigravitySetup(onLapse) */
   const performAntigravitySetup = async (
     onLapse: (step: 'saved setup') => void,
   ): Promise<{
@@ -3147,9 +3147,9 @@ export function activate(
     let result: AntigravitySetupResult
     try {
       result = await setUpAntigravity(antigravitySetupInput())
-      assertAntigravitySetupStands(run.invocation, run.stopsAskedBefore)
+      assertAntigravitySetupStands(run)
       run.setupServer = await startAntigravityServer()
-      assertAntigravitySetupStands(run.invocation, run.stopsAskedBefore)
+      assertAntigravitySetupStands(run)
       if (!running)
         throw new Error(
           `Codebook server is not running. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
@@ -3164,15 +3164,10 @@ export function activate(
       const hasSkill = await hasInstalledAntigravitySkill(
         context.globalStorageUri.fsPath,
       )
-      // The write's and the read's waits may have outlasted a folder change (that change's clear is queued behind this write) or a stop, which come before another window's removal.
-      assertAntigravitySetupStands(run.invocation, run.stopsAskedBefore)
-      // A removal this window confirmed since the command ran took the skill (it waits for a setup command that has not answered, not for the run of one that answered at a lapse); else another window's did.
-      if (!hasSkill)
-        throw new Error(
-          antigravitySetupRemovedSentence(
-            antigravityRemovalsConfirmed !== run.removalsBefore,
-          ),
-        )
+      // The write's and the read's waits may have outlasted a folder change (that change's clear is queued behind this write), a stop or a removal confirmed in this window (which may not have reached the receipt yet), which come before another window's removal.
+      assertAntigravitySetupStands(run)
+      // No removal was confirmed here since the command ran, so another window's removal took the skill.
+      if (!hasSkill) throw new Error(antigravitySetupRemovedSentence(false))
     } catch (failure) {
       throw await takeBackAntigravitySetup(run, failure, onLapse)
     }
@@ -3185,7 +3180,7 @@ export function activate(
     }
   }
   /**
-   * Keeps the run of an Antigravity setup whose command answered at a lapse ({@link answerAntigravitySetup}) as {@link antigravityBackgroundSetup} until it settles, then takes setup again and writes the run's end to the Output ({@link antigravityLateEndLine}), the line {@link ANTIGRAVITY_EARLIER_SETUP_PENDING_SENTENCE} asks the learner to wait for. Only one such run exists at a time, because Set Up AI Chat refuses while it is set.
+   * Keeps the run of an Antigravity setup whose command answered at a lapse ({@link answerAntigravitySetup}) as {@link antigravityBackgroundSetup} until it settles, then takes setup again and writes the run's end to the Output ({@link antigravityLateEndLine}), the line {@link ANTIGRAVITY_EARLIER_SETUP_PENDING_SENTENCE} asks the learner to wait for. Setup is taken again however the line's wording ends, and a failure that cannot be put into words (a thrown value with no string form) still writes the line, without its failure, so nothing keeps Set Up AI Chat refused and no rejection goes unhandled. Only one such run exists at a time, because Set Up AI Chat refuses while it is set.
    * @param run - The setup run that goes on in the saved setup's queue.
    * @example keepAntigravitySetupInBackground(answer.run)
    */
@@ -3196,11 +3191,13 @@ export function activate(
         (error: unknown) =>
           antigravityLateEndLine('setup', thrownMessage(error)),
       )
-      .then((lateEndLine) => {
-        // Setup is taken again before the line the refusal asks the learner to wait for is written.
+      .finally(() => {
+        // Setup is taken again before the line the refusal asks the learner to wait for is written, also when the wording above threw.
         antigravityBackgroundSetup = undefined
-        diagnostics.info(lateEndLine)
       })
+      .then((lateEndLine) => diagnostics.info(lateEndLine))
+      // The failure had no words: the line the learner waits for still comes, and says where to look next.
+      .catch(() => diagnostics.info(antigravityLateEndLine('setup')))
   }
   /**
    * Runs one Antigravity setup ({@link performAntigravitySetup}) and answers its command: the learner reads the entry to paste or the ready sentence with Reload Window, or, once a write of the saved setup outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS}, the command fails with {@link ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE}, as a Devin Desktop setup answers ({@link runUntilLapse}). The run then goes on as {@link antigravityBackgroundSetup}, its write keeping its turn in the saved setup's queue, and its end is only written to the Output, since that sentence asks the learner to run the setup again. Called by {@link setupAntigravityChat}.
@@ -3256,7 +3253,7 @@ export function activate(
     )
     return `${message} ${ANTIGRAVITY_REMOVAL_CLEAR_PENDING_SENTENCE}`
   }
-  /** Removes the skill Codebook placed for Antigravity and forgets its record of the MCP entry once the entry is gone, after the learner confirmed; Codebook never edits Antigravity's MCP config and never runs the editor's program, so the result names the command that removes the entry. The saved setup of this workspace is cleared whatever the removal answers (it may refuse a piece), so the next activation starts no agent server; a clear the editor's storage refuses never hides the removal's result or refusal, which come first, followed by the sentence that the saved setup stands ({@link afterAntigravityClear}), and a clear it does not answer within the budget is named the same way ({@link clearForAntigravityRemoval}). A setup command of this window that has not answered ends first, while a setup run that goes on after its command answered ({@link antigravityBackgroundSetup}) is not waited for: the removal's clear queues behind its write. A paste notice shown before checks nothing afterwards ({@link isAntigravityNoticeCurrent}). @example await removeAntigravityChat() */
+  /** Removes the skill Codebook placed for Antigravity and forgets its record of the MCP entry once the entry is gone, after the learner confirmed; Codebook never edits Antigravity's MCP config and never runs the editor's program, so the result names the command that removes the entry. The saved setup of this workspace is cleared whatever the removal answers (it may refuse a piece), so the next activation starts no agent server; a clear the editor's storage refuses never hides the removal's result or refusal, which come first, followed by the sentence that the saved setup stands ({@link afterAntigravityClear}), and a clear it does not answer within the budget is named the same way ({@link clearForAntigravityRemoval}). A setup command of this window that has not answered ends first, while a setup run that goes on after its command answered ({@link antigravityBackgroundSetup}) is not waited for: the removal's clear queues behind its write. Either run sees the confirmation at its next check and takes itself back, stopping the agent server it alone started ({@link antigravitySetupRefusal}). A paste notice shown before checks nothing afterwards ({@link isAntigravityNoticeCurrent}). @example await removeAntigravityChat() */
   const removeAntigravityChat = async (): Promise<void> => {
     if (!isAntigravityHost)
       throw new Error('This command is available in Antigravity only.')
@@ -3297,6 +3294,34 @@ export function activate(
         ),
       )
     }
+  }
+  /**
+   * Decides at window load whether the saved Antigravity setup still stands before the reconnect starts its agent server: it stands while Codebook's receipt names its skill as installed ({@link hasInstalledAntigravitySkill}, the check the setup makes of itself). A removal that took the skill while its clear of the saved setup waited behind a save the editor's storage did not answer leaves that setup saved once the window reloads, because the reload drops the queue that clear waited in; the window then starts no agent server, says so in one Output line ({@link ANTIGRAVITY_SETUP_REMOVED_AT_LOAD_LINE}) and clears the saved setup in its turn of {@link inSavedSetupQueue}, unless a setup of this window placed the skill again by then. Called by the reconnect at activation through {@link savedChatSetupCheckAtLoad}.
+   * @returns `true` while the skill is installed; `false` once the window decided to start nothing (a failed clear goes to the Output).
+   * @throws The receipt's refusal when it cannot be read, which the reconnect shows as its warning, starting nothing.
+   * @example await antigravitySetupStandsAtLoad() // => false after Codebook: Remove Antigravity Setup took the skill
+   */
+  const antigravitySetupStandsAtLoad = async (): Promise<boolean> => {
+    const storageRoot = context.globalStorageUri.fsPath
+    if (await hasInstalledAntigravitySkill(storageRoot)) return true
+    diagnostics.info(ANTIGRAVITY_SETUP_REMOVED_AT_LOAD_LINE)
+    await inSavedSetupQueue(async () => {
+      // A setup run in this window since the look placed the skill again before it saved, so the setup it saved stays.
+      if (await hasInstalledAntigravitySkill(storageRoot)) return
+      await context.workspaceState.update('codebook.aiChatSetup', undefined)
+    }).catch(reportAntigravityClearFailure)
+    return false
+  }
+  /**
+   * Starts the check at window load of whether this window's saved AI chat setup still stands, before the reconnect starts its agent server: Devin Desktop's refresh decides it ({@link refreshDevinSetup}) and Antigravity's skill receipt does ({@link antigravitySetupStandsAtLoad}); the saved setup of every other editor stands with no check. Called by the reconnect at activation.
+   * @returns The check, which resolves to whether the reconnect may start the agent server; `undefined` when there is none to wait for.
+   * @example await savedChatSetupCheckAtLoad() // => true in an Antigravity window whose skill is installed
+   */
+  const savedChatSetupCheckAtLoad = (): Promise<boolean> | undefined => {
+    if (isDevinHost) return refreshDevinSetup()
+    if (isAntigravityHost) return antigravitySetupStandsAtLoad()
+    // No check: the reconnect of a VS Code or Cursor window starts its server without waiting a turn.
+    return undefined
   }
   /** Coalesces overlapping Cursor setup commands so removal can await the whole deployment and saved state; a VS Code window adds each run to {@link allAiChatSetupRunsSettled} for the Claude Code removal and returns the run itself to the caller. @example await setupAiChat() */
   const setupAiChat = (): Promise<void> => {
@@ -5721,8 +5746,9 @@ export function activate(
         )
       // A Stop Agent Server asked for while the refresh runs stops nothing (no server runs yet); it is counted, as {@link awaitReplacedReaders} does.
       const stopsAskedBefore = stopsAskedFor
-      // Devin Local starts the bridge its config names when the window loads; a removed setup reconnects nothing.
-      if (isDevinHost && !(await refreshDevinSetup())) return
+      // A removed setup reconnects nothing: Devin Local starts the bridge its config names when the window loads, and an Antigravity removal's clear may not have landed before a reload.
+      const savedSetupCheck = savedChatSetupCheckAtLoad()
+      if (savedSetupCheck && !(await savedSetupCheck)) return
       // A removal confirmed while the refresh ran clears the saved setup (or is clearing it): nothing is started for it. A stop asked for meanwhile ends the reconnect too, so the learner's stop is not undone by the automatic start.
       if (
         isDevinHost &&
