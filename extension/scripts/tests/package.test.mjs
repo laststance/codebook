@@ -287,7 +287,7 @@ test(
   },
 )
 
-// Value: protects=the Antigravity MCP entry, which starts the same dist/claudeMcpBridge.js of the installed VSIX with `antigravity` as its second argument: the bundled bridge words its refusal for Antigravity, takes the window's folder from its working folder (not from a Claude Code project variable of another window), and exits 1 without a Codebook window of that folder; fails_when=the bundled bridge ignores the argument, names VS Code or Claude Code, or decides by the Claude project variable; no_claim=a connection to a live window (the bridge tests cover it), only the packaged file and its refusal
+// Value: protects=the Antigravity MCP entry, which starts the same dist/claudeMcpBridge.js of the installed VSIX with `antigravity` as its second argument: the bundled bridge words its refusal for Antigravity, takes the window's folder from its working folder (not from a Claude Code project variable of another window), names it by its last segment only, and exits 1 without a Codebook window of that folder; fails_when=the bundled bridge ignores the argument, names VS Code or Claude Code, decides by the Claude project variable, or writes the folder's full path; no_claim=a connection to a live window (the bridge tests cover it), only the packaged file and its refusal
 test(
   "the packaged bridge started as Antigravity's entry exits 1 with Antigravity's recovery line when no Codebook window matches",
   // The bridge lists processes with a POSIX command to name its window, so on Windows it refuses with another sentence.
@@ -324,7 +324,8 @@ test(
     assert.equal(result.error?.code, 1)
     assert.equal(
       result.stderr.trim(),
-      `Codebook is not running for ${workspace} in this Antigravity window; nothing ran. Open this folder in Antigravity with Codebook enabled, run Codebook: Set Up AI Chat, then reload the window and ask again.`,
+      // The line names the folder by its last segment only, so no home folder's path lands in a log; `workspace` (the working folder), not the project variable's folder.
+      'Codebook is not running for workspace in this Antigravity window; nothing ran. Open this folder in Antigravity with Codebook enabled, run Codebook: Set Up AI Chat, then reload the window and ask again.',
     )
   },
 )
