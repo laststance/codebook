@@ -24,6 +24,20 @@ export interface BridgeWords {
   connectFailed: string
   /** The sentences the agent reads once the window behind an established connection is gone; takes the window's folder and words only its last segment. Left out, the agent gets the transport's own failure, as the Claude Code extension's does. */
   lostWindow?: (workspaceDir: string) => LostWindowWords
+  /** How the line the serving bridge writes to stderr names the window's folder; takes the folder's path. Left out, the full path, as every release of the Claude Code extension's line has it; Antigravity's words only the last segment, as its other sentences do. */
+  workspaceLabel?: (workspaceDir: string) => string
+}
+
+/**
+ * Names a folder by its last segment, so the path of a learner's home folder never reaches a sentence an agent, a log or a terminal keeps; called by the Antigravity words ({@link ANTIGRAVITY_BRIDGE_WORDS}) for every line that names the window's folder.
+ * @param directory - The folder's path.
+ * @returns The last segment of `directory`; the path itself when it has none (a file system root).
+ * @example
+ * folderNameOf('/Users/me/nextjs-dashboard') // => 'nextjs-dashboard'
+ * folderNameOf('/')                           // => '/'
+ */
+function folderNameOf(directory: string): string {
+  return basename(directory) || directory
 }
 
 /** What the learner reads when the bridge could not name its window: Windows has no process listing for it, and a wrapper around `claude` hides the parent. */
@@ -42,25 +56,29 @@ export const CLAUDE_BRIDGE_WORDS: BridgeWords = {
   connectFailed: CLAUDE_CONNECT_FAILED_SENTENCE,
 }
 
-/** Antigravity's lines: each says what failed, that nothing ran, and the next step; the Agent panel shows none of them (Issue 412 experiment E1), so they reach the Antigravity logs and a terminal run of the entry only. */
+/** Antigravity's lines: each says what failed, that nothing ran, and the next step. The Agent panel shows none of the three refusals (Issue 412 experiment E1 found no line in the panel or in the logs for a server that exits at once), and where a serving bridge's stderr goes is not verified, so they are written for a terminal run of the entry; every line that names the window's folder uses its last segment alone, so no home folder's path lands in a log that keeps one. */
 export const ANTIGRAVITY_BRIDGE_WORDS: BridgeWords = {
   windowUnknown:
     'Codebook cannot tell which Antigravity window started this server: the editor process that owns it was not found; nothing ran. Codebook supports Antigravity on macOS and Linux.',
   notRunning: (projectDir) =>
-    `Codebook is not running for ${projectDir} in this Antigravity window; nothing ran. Open this folder in Antigravity with Codebook enabled, run Codebook: Set Up AI Chat, then reload the window and ask again.`,
+    `Codebook is not running for ${folderNameOf(projectDir)} in this Antigravity window; nothing ran. Open this folder in Antigravity with Codebook enabled, run Codebook: Set Up AI Chat, then reload the window and ask again.`,
   connectFailed:
     'Codebook Antigravity bridge could not connect; nothing ran. Run Codebook: Set Up AI Chat in this Antigravity window, reload the window, then ask again.',
   // Unlike the three lines above, these reach the agent: a tool call answers with them as an error result once the window behind a standing connection is gone (Issue 412).
   lostWindow: (workspaceDir) => {
-    // Only the last segment of the folder, so a home folder's path never reaches the agent's context.
-    const folder = basename(workspaceDir) || workspaceDir
+    const folder = folderNameOf(workspaceDir)
     const fix = `open ${folder} in Antigravity, run Codebook: Set Up AI Chat if Codebook asks for it, reload the window`
+    // A restart of the Codebook server is a cause of its own: Stop Agent Server and a later start leave this bridge on the old endpoint, and reloading the window starts a bridge that reads the new one.
+    const causes =
+      'the window was closed or reloaded, its extension host ended, or its Codebook server was restarted'
     return {
       closed: `Codebook Antigravity bridge for ${folder} has closed; the request did not run. Reload the Antigravity window, then ask again.`,
-      notRun: `Codebook cannot reach the Antigravity window for ${folder}: the window was closed or reloaded, or its extension host ended. This call did not run. To fix it, ${fix}, then ask again.`,
-      outcomeUnknown: `Codebook lost the Antigravity window for ${folder} while this call was running: the window was closed or reloaded, or its extension host ended. Whether the call ran is unknown. To fix it, ${fix}, then check the result with codebook_status before you repeat the call.`,
+      notRun: `Codebook cannot reach the Antigravity window for ${folder}: ${causes}. This call did not run. To fix it, ${fix}, then ask again.`,
+      outcomeUnknown: `Codebook lost the Antigravity window for ${folder} while this call was running: ${causes}. Whether the call ran is unknown. To fix it, ${fix}, then check the result with codebook_status before you repeat the call.`,
     }
   },
+  // The line a serving bridge writes names the folder by its last segment too.
+  workspaceLabel: folderNameOf,
 }
 
 /**
@@ -110,8 +128,11 @@ export async function runClaudeMcpBridge(
     )
     // Claude Code ended the bridge during the first handshake; `onClosed` already ran.
     if (served === 'stopped') return undefined
+    // The Claude Code line names the full path as it always did; the Antigravity words shorten it.
+    const workspaceLabel =
+      words.workspaceLabel?.(selection.workspace) ?? selection.workspace
     process.stderr.write(
-      `Codebook bridge: instance ${selection.instanceId}, workspace ${selection.workspace}\n`,
+      `Codebook bridge: instance ${selection.instanceId}, workspace ${workspaceLabel}\n`,
     )
     return undefined
   } catch {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -9,6 +10,7 @@ import {
   ANTIGRAVITY_BRIDGE_WORDS,
   runClaudeMcpBridge,
 } from '../claudeMcpBridge'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { startServer } from '../server'
 
 import { createHarness } from './helpers'
@@ -77,8 +79,8 @@ test(
   },
 )
 
-// Value: protects=the learner and the log reader of a window that has no live Codebook instance reading what failed, that nothing ran, and the next step, in Antigravity's words and never VS Code's or Claude Code's; fails_when=the line names VS Code, Claude Code or a new Claude Code session, leaves out the folder, or drops the reload step (a server added to an open window loads only at the next window load); no_claim=that Antigravity shows the line anywhere (it showed none in experiment E1: it reaches a terminal run of the entry and the editor's logs at best)
-test('the Antigravity bridge refuses a window with no live Codebook instance with its fixed three-part line', async (context) => {
+// Value: protects=the learner and the log reader of a window that has no live Codebook instance reading what failed, that nothing ran, and the next step, in Antigravity's words and never VS Code's or Claude Code's, naming the folder by its last segment so a home folder's path never reaches a line a terminal or a log keeps; fails_when=the line names VS Code, Claude Code or a new Claude Code session, names the folder by its full path or not at all, or drops the reload step (a server added to an open window loads only at the next window load); no_claim=that Antigravity shows the line anywhere (it showed none in experiment E1, and where a server's stderr goes is not verified)
+test('the Antigravity bridge refuses a window with no live Codebook instance with its fixed three-part line that names the folder by its last segment', async (context) => {
   // Arrange
   const { agentDir, workspace } = await createFolders(context)
   // Act
@@ -92,9 +94,67 @@ test('the Antigravity bridge refuses a window with no live Codebook instance wit
   // Assert
   assert.equal(
     refusal,
-    `Codebook is not running for ${workspace} in this Antigravity window; nothing ran. Open this folder in Antigravity with Codebook enabled, run Codebook: Set Up AI Chat, then reload the window and ask again.`,
+    'Codebook is not running for workspace in this Antigravity window; nothing ran. Open this folder in Antigravity with Codebook enabled, run Codebook: Set Up AI Chat, then reload the window and ask again.',
   )
 })
+
+// Value: protects=the line a serving Antigravity bridge writes to its stderr naming the folder by its last segment, like the sentences its agent reads, so no home folder's path reaches a log or a terminal; fails_when=the line carries the folder's full path; no_claim=where Antigravity sends a serving server's stderr (not verified), the Claude Code line (its own test keeps the full path)
+test(
+  'the serving Antigravity bridge names its folder by its last segment on stderr',
+  { ...POSIX_ONLY, timeout: 40_000 },
+  async (context) => {
+    // Arrange
+    const harness = await createHarness(),
+      endpoint = await startServer(harness.service),
+      { agentDir, workspace } = await createFolders(context)
+    context.after(async () => {
+      await endpoint.close()
+      await harness.close()
+    })
+    await writeDescriptor(agentDir, 1, workspace, process.pid, {
+      ...endpoint.descriptor,
+      instanceId: IDS[1],
+      workspace,
+      ...NO_DEVIN_MARK,
+    })
+    const child = spawn(
+      process.execPath,
+      [
+        '-e',
+        STAND_IN_FOR_AGY,
+        join(__dirname, '../claudeMcpBridgeEntry.js'),
+        agentDir,
+        'antigravity',
+      ],
+      {
+        cwd: workspace,
+        env: { PATH: process.env.PATH },
+        timeout: 30_000,
+        killSignal: 'SIGKILL',
+      },
+    )
+    context.after(() => {
+      child.kill('SIGKILL')
+    })
+    let stderr = ''
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8')
+    })
+    // Act
+    await waitUntil(
+      () => stderr.endsWith('\n'),
+      "the bridge's line on stderr",
+      10_000,
+      undefined,
+      10,
+    )
+    // Assert
+    assert.equal(
+      stderr,
+      `Codebook bridge: instance ${IDS[1]}, workspace workspace\n`,
+    )
+  },
+)
 
 // Value: protects=the learner reading one fixed Antigravity sentence, never a descriptor's contents, when the window's instance is found but does not answer; fails_when=the bridge connects, throws, names another editor, or puts the endpoint or token in the sentence; no_claim=a real connection failure of an installed Codebook
 test('the Antigravity bridge answers a window whose instance does not answer with the fixed connection sentence', async (context) => {

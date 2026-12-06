@@ -17,22 +17,32 @@ export interface LostWindowWords {
   outcomeUnknown: string
 }
 
+/** The code of a refused connection, the one failure that proves no byte of the request was sent. */
+const CONNECTION_REFUSED_CODE = 'ECONNREFUSED'
+
 /**
- * Says whether a network failure of the SDK's HTTP client is a refused connection, the one failure that proves no byte of the request was sent.
- * Node's `fetch` reports every network failure as `TypeError: fetch failed` and puts the system error (with its `code`) in `cause`.
- * @param error - What the request threw.
- * @returns `true` when `error`'s cause carries the code `ECONNREFUSED`.
- * @example
- * isConnectionRefused(new TypeError('fetch failed', { cause: Object.assign(new Error('connect'), { code: 'ECONNREFUSED' }) })) // => true
+ * The codes of a connection cut after the request may have been written, the failures of the window's server going away under a call: a connection reset or a broken pipe (system errors), and the closed socket of undici (the HTTP client behind `fetch`).
+ * Any other code names a failure that says nothing about the window, so it is not listed: a descriptor shortage while connecting ({@link isFileDescriptorExhaustion}: `EMFILE` and `ENFILE`, which the Devin Desktop bridge also treats as a local failure), an invalid url.
  */
-function isConnectionRefused(error: Error): boolean {
+const CONNECTION_CUT_CODES: ReadonlySet<string> = new Set([
+  'ECONNRESET',
+  'EPIPE',
+  'UND_ERR_SOCKET',
+  'UND_ERR_CLOSED',
+])
+
+/**
+ * Reads the system code that Node's `fetch` names as the cause of a network failure, which it reports as `TypeError: fetch failed` with the system error (and its `code`) in `cause`.
+ * @param error - What the request threw.
+ * @returns The `code` string of `error`'s cause; `undefined` when there is no cause, it is no object, or its code is no string.
+ * @example
+ * networkFailureCode(new TypeError('fetch failed', { cause: Object.assign(new Error('connect'), { code: 'ECONNREFUSED' }) })) // => 'ECONNREFUSED'
+ */
+function networkFailureCode(error: Error): string | undefined {
   const { cause } = error
-  return (
-    typeof cause === 'object' &&
-    cause !== null &&
-    'code' in cause &&
-    cause.code === 'ECONNREFUSED'
-  )
+  if (typeof cause !== 'object' || cause === null || !('code' in cause))
+    return undefined
+  return typeof cause.code === 'string' ? cause.code : undefined
 }
 
 /**
@@ -41,8 +51,8 @@ function isConnectionRefused(error: Error): boolean {
  * @param words - The sentences of the editor the bridge serves.
  * @returns
  * - `words.notRun` for the bridge's own stop (nothing was sent) and for a refused connection
- * - `words.outcomeUnknown` for a connection cut while the request was in flight (a network failure with another cause, or the stop closing the client under it)
- * - `undefined` for everything else: an HTTP refusal (401, 403), a server answer, a timeout, a cancelled call
+ * - `words.outcomeUnknown` for a connection cut while the request was in flight (a network failure whose cause is a code of {@link CONNECTION_CUT_CODES}, or the stop closing the client under it)
+ * - `undefined` for everything else: an HTTP refusal (401, 403), a server answer, a timeout, a cancelled call, a network failure with any other cause (a descriptor shortage, an invalid url), a `TypeError` without a cause
  */
 function lostWindowSentence(
   error: unknown,
@@ -54,9 +64,12 @@ function lostWindowSentence(
       : undefined
   if (!(error instanceof Error)) return undefined
   if (error.message === words.closed) return words.notRun
-  // The SDK passes the network failure of `fetch` on as it is: a `TypeError` that names its system error as the cause. A `TypeError` without one is a defect of the code, not of the window.
-  if (error instanceof TypeError && error.cause !== undefined)
-    return isConnectionRefused(error) ? words.notRun : words.outcomeUnknown
+  // The SDK passes the network failure of `fetch` on as it is: a `TypeError` that names its system error as the cause. A `TypeError` without a cause is a defect of the code, and one whose cause is no cut connection is a failure of this machine, not of the window.
+  if (!(error instanceof TypeError)) return undefined
+  const code = networkFailureCode(error)
+  if (code === CONNECTION_REFUSED_CODE) return words.notRun
+  if (code !== undefined && CONNECTION_CUT_CODES.has(code))
+    return words.outcomeUnknown
   return undefined
 }
 

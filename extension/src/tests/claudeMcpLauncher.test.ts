@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
+import { ANTIGRAVITY_LAUNCHER_HOST } from '../antigravityMcpEntry'
 import {
   CLAUDE_LAUNCHER_GONE_SENTENCE,
   claudeLauncherPath,
@@ -437,5 +438,62 @@ test(
       /Cannot find module '\.\/a-module-the-bundle-lost'/,
     )
     assert.ok(!result.stderr.includes(GONE_LINE))
+  },
+)
+
+// Value: protects=the Claude Code launcher's text, which every release wrote and which a window load rewrites only when its bytes differ: the two comments that name Claude Code stay word for word, so the Antigravity wording changes no learner's launcher file; fails_when=a comment of the Claude Code launcher is reworded (every Claude Code window then rewrites its launcher at the next load); no_claim=the rest of the launcher's bytes (the tests above run it)
+test(
+  "the Claude Code launcher keeps the comments it has always had about the setup's health check and about a Claude Code start",
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    const text = await readFile(claudeLauncherPath(paths.storageRoot), 'utf8')
+    // Assert
+    assert.ok(
+      text.includes(
+        "// A claude mcp command of Codebook's setup may start this server as a health check, which is no chat session.\n",
+      ),
+    )
+    assert.ok(
+      text.includes(
+        "// One open of a regular file, read with a bound: a pipe or a huge file in the pointer's place must not hold a Claude Code start.\n",
+      ),
+    )
+  },
+)
+
+// Value: protects=an Antigravity learner who opens the launcher file Codebook placed (the entry names its path) reading comments about Antigravity's own start, not about a `claude mcp` command or a Claude Code start that never touches it; fails_when=the Antigravity launcher's comments name Claude Code or its program; no_claim=what the launcher does (the tests above run it)
+test(
+  'the Antigravity launcher comments name no Claude Code program or session',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    // Act
+    await placeClaudeLauncher(
+      paths.storageRoot,
+      paths.bridgePath,
+      ANTIGRAVITY_LAUNCHER_HOST,
+    )
+    const text = await readFile(
+      claudeLauncherPath(paths.storageRoot, ANTIGRAVITY_LAUNCHER_HOST),
+      'utf8',
+    )
+    // Assert
+    assert.ok(!text.includes('claude mcp'))
+    assert.ok(!text.includes('Claude Code'))
+    assert.ok(
+      text.includes(
+        "// A command of Codebook's setup may start this server as a health check, which is no chat session.\n",
+      ),
+    )
+    assert.ok(
+      text.includes(
+        "// One open of a regular file, read with a bound: a pipe or a huge file in the pointer's place must not hold a start of this server.\n",
+      ),
+    )
   },
 )

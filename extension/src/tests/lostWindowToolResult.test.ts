@@ -143,3 +143,77 @@ test('a TypeError that names no system error is thrown unchanged', () => {
     (error) => error === defect,
   )
 })
+
+// Value: protects=the agent never reading "the window is gone" for a call that never ran because this process ran out of file descriptors while the bridge connected (the window is alive and only a later call can succeed): the failure stays a thrown error; fails_when=EMFILE is answered as an unknown outcome or as "did not run"; no_claim=that Node reports EMFILE the same way on every platform
+test('a connection this process could not open for lack of file descriptors is thrown unchanged', () => {
+  // Arrange
+  const outOfDescriptors = networkFailure('EMFILE')
+  // Act / Assert
+  assert.throws(
+    () => lostWindowToolResult(outOfDescriptors, WORDS),
+    (error) => error === outOfDescriptors,
+  )
+})
+
+// Value: protects=the same for the system-wide limit: ENFILE at connect time says nothing about the window; fails_when=ENFILE is answered as an unknown outcome or as "did not run"; no_claim=that Node reports ENFILE the same way on every platform
+test('a connection the system could not open for lack of file descriptors is thrown unchanged', () => {
+  // Arrange
+  const systemOutOfDescriptors = networkFailure('ENFILE')
+  // Act / Assert
+  assert.throws(
+    () => lostWindowToolResult(systemOutOfDescriptors, WORDS),
+    (error) => error === systemOutOfDescriptors,
+  )
+})
+
+// Value: protects=a `TypeError` of an invalid endpoint url (`fetch` names it with the cause code ERR_INVALID_URL) staying visible as a defect of the setup, never worded as a lost window; fails_when=any code the allowlist does not name is answered as an unknown outcome; no_claim=every code Node's URL parser can report
+test('an invalid url failure of the HTTP client is thrown unchanged', () => {
+  // Arrange
+  const invalidUrl = new TypeError('Failed to parse URL from not a url', {
+    cause: Object.assign(new TypeError('Invalid URL'), {
+      code: 'ERR_INVALID_URL',
+    }),
+  })
+  // Act / Assert
+  assert.throws(
+    () => lostWindowToolResult(invalidUrl, WORDS),
+    (error) => error === invalidUrl,
+  )
+})
+
+// Value: protects=a `TypeError` whose cause is no error object (a bare string here) staying a thrown error: only a cause that names a system code of a cut connection says the window is gone; fails_when=any TypeError that has a cause becomes "the outcome is unknown"; no_claim=every shape a cause can take
+test('a TypeError whose cause is not an error object is thrown unchanged', () => {
+  // Arrange
+  const unexplained = new TypeError('fetch failed', { cause: 'socket hang up' })
+  // Act / Assert
+  assert.throws(
+    () => lostWindowToolResult(unexplained, WORDS),
+    (error) => error === unexplained,
+  )
+})
+
+// Value: protects=the agent reading "the outcome is unknown" for a call whose connection broke on write (the request may have been read first); fails_when=EPIPE is thrown or answered as "did not run"; no_claim=which platform reports EPIPE rather than ECONNRESET
+test('a broken pipe while the call runs answers an error result that says the outcome is unknown', () => {
+  // Arrange
+  const brokenPipe = networkFailure('EPIPE')
+  // Act
+  const result = lostWindowToolResult(brokenPipe, WORDS)
+  // Assert
+  assert.deepEqual(result, {
+    isError: true,
+    content: [{ type: 'text', text: 'the outcome of the call is unknown' }],
+  })
+})
+
+// Value: protects=the agent reading "the outcome is unknown" for a call whose connection undici had already closed under it; fails_when=UND_ERR_CLOSED is thrown or answered as "did not run"; no_claim=the wording of undici's message
+test('a connection undici closed under the call answers an error result that says the outcome is unknown', () => {
+  // Arrange
+  const closedByClient = networkFailure('UND_ERR_CLOSED')
+  // Act
+  const result = lostWindowToolResult(closedByClient, WORDS)
+  // Assert
+  assert.deepEqual(result, {
+    isError: true,
+    content: [{ type: 'text', text: 'the outcome of the call is unknown' }],
+  })
+})

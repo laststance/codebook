@@ -25,24 +25,36 @@ export interface LauncherHost {
   label: string
   /** What the launcher writes to stderr when Codebook is gone from the place the server points at. */
   goneSentence: string
+  /** Who starts the server as a health check, as the launcher's comment on the setup-check variable words it (it begins the sentence). The Claude Code launcher names its `claude mcp` command; left out, the comment says {@link DEFAULT_SETUP_CHECK_STARTER}, so another editor's launcher names no program of Claude Code. */
+  setupCheckStarter?: string
+  /** One start of the server, as the launcher's comment on its bounded read of the pointer words it (with its article). The Claude Code launcher says `a Claude Code start`; left out, the comment says {@link DEFAULT_START_PHRASE}. */
+  startPhrase?: string
 }
 
-/** The Claude Code extension's launcher, the one every release had. */
+/** What the launcher's comment on the setup-check variable names as the starter of a health check when the editor's {@link LauncherHost} gives none. */
+const DEFAULT_SETUP_CHECK_STARTER = "A command of Codebook's setup"
+
+/** What the launcher's comment on the pointer read names as one start of the server when the editor's {@link LauncherHost} gives none. */
+const DEFAULT_START_PHRASE = 'a start of this server'
+
+/** The Claude Code extension's launcher, the one every release had; its two comment phrases keep the launcher's bytes as they were, so no window load rewrites the file of a Claude Code learner. */
 const CLAUDE_LAUNCHER_HOST: LauncherHost = {
   folderName: 'claude-mcp',
   label: 'Claude Code',
   goneSentence: CLAUDE_LAUNCHER_GONE_SENTENCE,
+  setupCheckStarter: "A claude mcp command of Codebook's setup",
+  startPhrase: 'a Claude Code start',
 }
 
 /**
  * The text of the launcher: plain CommonJS with no dependency, so any Node can run it and no Codebook update changes it.
- * It ends at once for a start that carries the setup-check variable, a health check of a `claude mcp` command that Codebook's setup ran (any value of the variable, the empty one too), says {@link CLAUDE_LAUNCHER_GONE_SENTENCE} and exits 1 when `current.json` is unreadable (also no regular file, or larger than {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}) or names a file that is gone or that cannot be loaded (also one that vanished or lost its read right after the pointer was read), and otherwise loads that bridge file, which reads the agent folder from the same `process.argv`. An error of the bridge's own code is not caught: a broken bundle never reads as "not installed".
+ * It ends at once for a start that carries the setup-check variable, a health check that Codebook's setup ran (a `claude mcp` command for Claude Code; any value of the variable, the empty one too), says the host's gone sentence ({@link CLAUDE_LAUNCHER_GONE_SENTENCE} for Claude Code) and exits 1 when `current.json` is unreadable (also no regular file, or larger than {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}) or names a file that is gone or that cannot be loaded (also one that vanished or lost its read right after the pointer was read), and otherwise loads that bridge file, which reads the agent folder from the same `process.argv`. An error of the bridge's own code is not caught: a broken bundle never reads as "not installed".
  */
 const launcherText = (host: LauncherHost): string => `'use strict'
 // Starts the ${host.label} bridge of the Codebook installation that loaded last. Codebook writes this file; do not edit it.
 const fs = require('node:fs')
 const path = require('node:path')
-// A claude mcp command of Codebook's setup may start this server as a health check, which is no chat session.
+// ${host.setupCheckStarter ?? DEFAULT_SETUP_CHECK_STARTER} may start this server as a health check, which is no chat session.
 if (process.env.${CLAUDE_SETUP_CHECK_ENV} !== undefined) process.exit(0)
 const isReadableFile = (file) => {
   try {
@@ -56,7 +68,7 @@ const sayGone = () => {
   process.stderr.write(${JSON.stringify(`${host.goneSentence}\n`)})
   process.exitCode = 1
 }
-// One open of a regular file, read with a bound: a pipe or a huge file in the pointer's place must not hold a Claude Code start.
+// One open of a regular file, read with a bound: a pipe or a huge file in the pointer's place must not hold ${host.startPhrase ?? DEFAULT_START_PHRASE}.
 const readPointer = (file) => {
   const descriptor = fs.openSync(
     file,
@@ -142,7 +154,7 @@ const GROUP_OR_OTHERS_ANY_BITS = 0o077
 
 /**
  * Tells whether a path holds a file Codebook can trust for its bytes: a regular file with one name, owned by this user and writable by no other account, that holds exactly the given text, read without following a link; called by {@link placeClaudeLauncher} for the launcher and its pointer.
- * A link, or a second name (hard link) of a file another account can write, passes a comparison of bytes alone, so the file stands in the place of the program every Claude Code session starts. So does a file of another user, or one whose own mode lets a group or others write it: a write handle another account opened while the folder was shared still reaches the file.
+ * A link, or a second name (hard link) of a file another account can write, passes a comparison of bytes alone, so the file stands in the place of the program every session of the editor starts (Claude Code or Antigravity). So does a file of another user, or one whose own mode lets a group or others write it: a write handle another account opened while the folder was shared still reaches the file.
  * @param path - The launcher or its pointer.
  * @param text - What Codebook writes there.
  * @returns `true` only for a regular file with one name that holds `text` and, where the system has user ids (not Windows), belongs to this user and no group or others may write; `false` for a missing path, a link, any other kind of file, a second name, another owner, a mode with a group or others write bit, other bytes or a file that cannot be read.
@@ -158,7 +170,7 @@ async function holdsPlainFileWithText(
     const status = await file.stat()
     // The open lets a pipe or a folder through on some systems, and a second name shares its file with a path outside this folder.
     if (!status.isFile() || status.nlink !== 1) return false
-    // Another user's file, or one a group or others may write, can change under a Claude Code start although its bytes match now; Windows has no user ids and its mode bits say nothing of who writes.
+    // Another user's file, or one a group or others may write, can change under an editor's start of the server although its bytes match now; Windows has no user ids and its mode bits say nothing of who writes.
     if (
       process.getuid !== undefined &&
       (status.uid !== process.getuid() ||
@@ -177,7 +189,7 @@ async function holdsPlainFileWithText(
 
 /**
  * Tells whether a folder exists with any right for a group or others, which is looked at before {@link placeClaudeLauncher} makes it private; where the system has no user ids (Windows) its mode bits say nothing, so the answer is `false`.
- * @param folder - The folder of the Claude Code entry.
+ * @param folder - The folder of the editor's entry.
  * @returns `true` for an existing folder whose mode gives a group or others any right; `false` for a missing folder, a private one, or a system without user ids.
  * @example await folderWasOpenToOtherAccounts('/storage/claude-mcp') // => false before the first setup
  */
@@ -192,7 +204,7 @@ async function folderWasOpenToOtherAccounts(folder: string): Promise<boolean> {
 
 /**
  * Makes the launcher and its pointer say what this installation writes, each file only when it is not already a plain file with those bytes.
- * Called by the Claude Code setup (also when no `claude` program was found, so the command the learner runs by hand works) and by the refresh at window load, where it is the only change an update of Codebook makes for Claude Code. Each file is replaced in one step, so a Claude Code session that starts meanwhile reads a whole file; the pointer comes first, so the launcher never stands without it. A link or a second name at either path is replaced itself, never its target ({@link holdsPlainFileWithText}), and the folder is made private when it existed with wider rights. A folder that existed with any right for a group or others had its files open to that group or those others: another account may still hold a write handle on either file, so both are written again whatever their bytes, and the new file no old handle reaches.
+ * Called by the Claude Code setup (also when no `claude` program was found, so the command the learner runs by hand works), by the Antigravity setup, and by the refresh at window load, where it is the only change an update of Codebook makes for either editor. Each file is replaced in one step, so a session of the editor that starts meanwhile reads a whole file; the pointer comes first, so the launcher never stands without it. A link or a second name at either path is replaced itself, never its target ({@link holdsPlainFileWithText}), and the folder is made private when it existed with wider rights. A folder that existed with any right for a group or others had its files open to that group or those others: another account may still hold a write handle on either file, so both are written again whatever their bytes, and the new file no old handle reaches.
  * @param storageRoot - Codebook's private storage.
  * @param bridgePath - The absolute path of this installation's `dist/claudeMcpBridge.js`.
  * @param host - The editor the launcher is for; the Claude Code extension when left out. Antigravity's setup passes its own, so its launcher, pointer and folder are separate files.
@@ -222,7 +234,7 @@ export async function placeClaudeLauncher(
 }
 
 /**
- * Tells whether the Claude Code setup placed a launcher in this storage, which is what the refresh at window load keeps current.
+ * Tells whether a setup (Claude Code's or Antigravity's) placed a launcher in this storage, which is what the refresh at window load keeps current.
  * @param storageRoot - Codebook's private storage.
  * @param host - The editor whose launcher is looked for; the Claude Code extension when left out.
  * @returns `true` when the launcher file exists.

@@ -105,6 +105,8 @@ test('the entry started without an argument keeps the Claude project folder and 
     words?.connectFailed,
     'Codebook Claude Code bridge could not connect. Run Codebook: Set Up AI Chat in this VS Code window, then start a new Claude Code session.',
   )
+  // The lost-window sentences are Antigravity's alone: the Claude Code extension's agent keeps the transport's own failure.
+  assert.equal(words?.lostWindow, undefined)
 })
 
 // Value: protects=the one line an Antigravity server prints when the editor process above `agy` is not found (no process listing, as on Windows): what failed, that nothing ran, and where the bridge is supported, in Antigravity's words; fails_when=the line names VS Code or Claude Code, or the bridge starts without a window to name; no_claim=that Antigravity shows the line (it showed none in experiment E1)

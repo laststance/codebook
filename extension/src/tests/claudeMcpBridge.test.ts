@@ -120,6 +120,62 @@ test(
   },
 )
 
+// Value: protects=the line a serving Claude Code bridge writes to its stderr, which every release had and which names the window's folder by its full path, unchanged by the Antigravity words that shorten it for Antigravity; fails_when=a bridge started without the Antigravity argument names the folder by its last segment or words the line otherwise; no_claim=where Claude Code shows a serving server's stderr
+test(
+  'the serving Claude Code bridge names its folder by its full path on stderr',
+  { ...POSIX_ONLY, timeout: 40_000 },
+  async (context) => {
+    // Arrange
+    const harness = await createHarness(),
+      endpoint = await startServer(harness.service),
+      { agentDir } = await createFolders(context)
+    context.after(async () => {
+      await endpoint.close()
+      await harness.close()
+    })
+    await writeDescriptor(agentDir, 1, harness.directory, process.pid, {
+      ...endpoint.descriptor,
+      instanceId: IDS[1],
+      ...NO_DEVIN_MARK,
+    })
+    const child = spawn(
+      process.execPath,
+      [
+        '-e',
+        STAND_IN_FOR_CLAUDE,
+        join(__dirname, '../claudeMcpBridgeEntry.js'),
+        agentDir,
+      ],
+      {
+        cwd: join(harness.directory, '..'),
+        env: { PATH: process.env.PATH, CLAUDE_PROJECT_DIR: harness.directory },
+        timeout: 30_000,
+        killSignal: 'SIGKILL',
+      },
+    )
+    context.after(() => {
+      child.kill('SIGKILL')
+    })
+    let stderr = ''
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8')
+    })
+    // Act
+    await waitUntil(
+      () => stderr.endsWith('\n'),
+      "the bridge's line on stderr",
+      10_000,
+      undefined,
+      10,
+    )
+    // Assert
+    assert.equal(
+      stderr,
+      `Codebook bridge: instance ${IDS[1]}, workspace ${harness.directory}\n`,
+    )
+  },
+)
+
 // Value: protects=`claude mcp get`, which starts the entry's server as a health check: the bridge ends at once with a fixed line instead of waiting 15 seconds for a window, so Codebook's setup never waits 30 seconds on its own question, for ANY value of the check variable, the empty string included (the launcher ends the same way); fails_when=the bridge waits, connects, exits with another code, or takes an empty value for an unset variable
 test(
   'the Claude Code bridge ends at once when Codebook only checks its own setup, with any value of the variable',
