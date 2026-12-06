@@ -226,7 +226,8 @@ async function askToolsListAfterStopBegan(
     cwd: repositoryFolder,
     env: {
       PATH: process.env.PATH ?? '',
-      NODE_OPTIONS: `--require ${preloadPath}`,
+      // Quoted, so a temporary folder whose path holds a space stays one argument.
+      NODE_OPTIONS: `--require ${JSON.stringify(preloadPath)}`,
       ...environment,
     },
   })

@@ -219,7 +219,9 @@ test(
           swapped = true
           // not cleanup: the race swaps the checked agent folder for something else at this step.
           await rm(agentFolder, { recursive: true })
-          await writeFile(agentFolder, 'taken', { mode: 0o644 })
+          await writeFile(agentFolder, 'taken')
+          // Set after the write: a umask such as 077 narrows the mode the write asks for.
+          await chmod(agentFolder, 0o644)
         }
         return answer
       },

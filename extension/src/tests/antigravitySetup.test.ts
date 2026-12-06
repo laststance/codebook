@@ -1245,7 +1245,7 @@ test(
  * @param context - The test, which removes the folders afterwards.
  * @param change - What happens to the folders; it receives the install's paths, and runs when the removal reads the config.
  * @returns The install's paths and the sentence the removal was refused with, or `removed` when it ended well.
- * @example const { refusal } = await removeWhileConfigFolderChanges(context, async ({ configFolder }) => rm(configFolder, { recursive: true }))
+ * @example const { refusal } = await removeWhileConfigFolderChanges(context, async ({ configPath }) => rm(dirname(configPath), { recursive: true }))
  */
 async function removeWhileConfigFolderChanges(
   context: { after: (callback: () => Promise<void>) => void },

@@ -607,7 +607,8 @@ test(
     const running = runLauncher(
       paths.storageRoot,
       {
-        NODE_OPTIONS: `--require ${preloadPath}`,
+        // Quoted, so a temporary folder whose path holds a space stays one argument.
+        NODE_OPTIONS: `--require ${JSON.stringify(preloadPath)}`,
         CODEBOOK_TEST_BRIDGE_TO_REMOVE: removedBridge,
         CODEBOOK_TEST_REMOVED_MARK: removedMark,
       },
