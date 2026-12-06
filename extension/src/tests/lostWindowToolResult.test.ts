@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 
-import { StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
 
 import {
@@ -233,4 +238,79 @@ test('a call held back before it was sent answers an error result that says the 
     isError: true,
     content: [{ type: 'text', text: 'the call did not run' }],
   })
+})
+
+/**
+ * Sends one `tools/call` through the SDK's HTTP client to a loopback server that answers every request with the given status and body, and returns what the send threw, so a test reads the exact error the bridge's forwarding receives.
+ * @param context - The test context; its cleanup closes the server.
+ * @param status - The HTTP status the server answers.
+ * @param body - The body the server answers with, as JSON.
+ * @returns What the client transport's send rejected with.
+ */
+async function failureOfAnswer(
+  context: { after: (callback: () => Promise<void>) => void },
+  status: number,
+  body: unknown,
+): Promise<unknown> {
+  const listener = createServer((incoming, outgoing) => {
+    incoming.resume()
+    incoming.on('end', () => {
+      outgoing.writeHead(status, {
+        'content-type': 'application/json',
+        'cache-control': 'no-store',
+        connection: 'close',
+      })
+      outgoing.end(JSON.stringify(body))
+    })
+  })
+  await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve))
+  context.after(
+    () => new Promise<void>((resolve) => listener.close(() => resolve())),
+  )
+  const { port } = listener.address() as AddressInfo
+  const transport = new StreamableHTTPClientTransport(
+    new URL(`http://127.0.0.1:${port}/mcp`),
+  )
+  await transport.start()
+  try {
+    await transport.send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'codebook_status', arguments: {} },
+    })
+    return undefined
+  } catch (error) {
+    return error
+  } finally {
+    await transport.close()
+  }
+}
+
+// Value: protects=an Antigravity agent whose call reached a window whose Codebook server was stopping: the server refuses every request with HTTP 503 `Server stopping` before it dispatches anything, so the call did not run and the agent reads the did-not-run result with its fix; fails_when=Codebook's own 503 is thrown as a bare HTTP error, or answered as an unknown outcome; no_claim=the moment the server begins to stop (its own tests cover when it answers 503)
+test("Codebook's own HTTP 503 of a stopping server answers an error result that says the call did not run", async (context) => {
+  // Arrange
+  const stopping = await failureOfAnswer(context, 503, {
+    error: 'Server stopping',
+  })
+  // Act
+  const result = lostWindowToolResult(stopping, WORDS)
+  // Assert
+  assert.deepEqual(result, {
+    isError: true,
+    content: [{ type: 'text', text: 'the call did not run' }],
+  })
+})
+
+// Value: protects=the did-not-run answer staying exact to Codebook's own refusal: a 503 with any other body (a proxy or another program that answers on the port) says nothing about whether the call ran, so it stays a thrown error; fails_when=every 503 becomes "did not run"; no_claim=what other programs answer
+test('an HTTP 503 with another body is thrown unchanged', async (context) => {
+  // Arrange
+  const unavailable = await failureOfAnswer(context, 503, {
+    error: 'Service Unavailable',
+  })
+  // Act / Assert
+  assert.throws(
+    () => lostWindowToolResult(unavailable, WORDS),
+    (error) => error === unavailable,
+  )
 })
