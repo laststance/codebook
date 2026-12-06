@@ -1,4 +1,4 @@
-import { access, chmod, mkdir, stat } from 'node:fs/promises'
+import { access, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
@@ -7,9 +7,12 @@ import {
   CLAUDE_SETUP_CHECK_ENV,
   LAUNCHER_POINTER_POLL_MS,
   LAUNCHER_POINTER_WAIT_MS,
-  PRIVATE_DIRECTORY_MODE,
 } from './constants'
 import { atomicPrivateBytes } from './utils/atomicPrivateBytes'
+import {
+  assertAgentFolderStands,
+  makePrivateAgentFolder,
+} from './utils/makePrivateAgentFolder'
 import { openWithoutFollowing } from './utils/openWithoutFollowing'
 import { StorageLockHeldError } from './utils/storageLockHeldError'
 import { withStorageLock } from './utils/withStorageLock'
@@ -283,10 +286,12 @@ async function folderWasOpenToOtherAccounts(folder: string): Promise<boolean> {
 /**
  * Makes the launcher and its pointer say what this installation writes, each file only when it is not already a plain file with those bytes.
  * Called by the Claude Code setup (also when no `claude` program was found, so the command the learner runs by hand works), by the Antigravity setup, and by the refresh at window load, where it is the only change an update of Codebook makes for either editor. Each file is replaced in one step, so a session of the editor that starts meanwhile reads a whole file; the pointer comes first, so the launcher never stands without it. A link or a second name at either path is replaced itself, never its target ({@link holdsPlainFileWithText}), and the folder is made private when it existed with wider rights. A folder that existed with any right for a group or others had its files open to that group or those others: another account may still hold a write handle on either file, so both are written again whatever their bytes, and the new file no old handle reaches.
+ * The folder is made and limited to its owner through {@link makePrivateAgentFolder}, which opens it without following a link and changes its mode through that handle, and the path must still name that folder right before each file is written ({@link assertAgentFolderStands}). A link swapped in at the folder before the folder step, or between the two writes, is refused with the sentence of {@link makePrivateAgentFolder} before the next write: the folder the link leads to keeps its mode and receives no file, and a file written before the swap stays in the original private folder that the swap moved away from the path.
+ * Residual, as for the agent folder: a swap that lands after one of those checks and before its write is not caught, because the temporary file's creation and the rename both go by path and Node has no write or rename relative to an opened folder. What is guaranteed is that a swap before each check is refused; nothing is claimed for the window between a check and its write.
  * @param storageRoot - Codebook's private storage.
  * @param bridgePath - The absolute path of this installation's `dist/claudeMcpBridge.js`.
  * @param host - The editor the launcher is for; the Claude Code extension when left out. Antigravity's setup passes its own, so its launcher, pointer and folder are separate files.
- * @throws When the folder's mode cannot be set (Codebook does not own it) or a file cannot be written.
+ * @throws The sentence of {@link makePrivateAgentFolder} when a link or a file stands at the folder, or when another folder than the limited one stands there before a write; when the folder's mode cannot be set (Codebook does not own it) or a file cannot be written.
  * @example await placeClaudeLauncher('/storage', '/ext/codebook-0.2.156/dist/claudeMcpBridge.js')
  */
 export async function placeClaudeLauncher(
@@ -295,11 +300,10 @@ export async function placeClaudeLauncher(
   host: LauncherHost = CLAUDE_LAUNCHER_HOST,
 ): Promise<void> {
   const folder = claudeMcpFolder(storageRoot, host)
-  // Looked at before the chmod below, which hides that another account could reach the files here.
+  // Looked at before the folder step, which limits the mode and so hides that another account could reach the files here.
   const wasOpenToOtherAccounts = await folderWasOpenToOtherAccounts(folder)
-  await mkdir(folder, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-  // mkdir leaves a folder that already existed as it was.
-  await chmod(folder, PRIVATE_DIRECTORY_MODE)
+  // The folder is opened without following a link, so a link swapped in since the look is refused and the mode change never reaches the folder it leads to.
+  const limitedFolder = await makePrivateAgentFolder(folder)
   for (const [path, text] of [
     [
       claudeBridgePointerPath(storageRoot, host),
@@ -307,8 +311,15 @@ export async function placeClaudeLauncher(
     ],
     [claudeLauncherPath(storageRoot, host), launcherText(host)],
   ] as const)
-    if (wasOpenToOtherAccounts || !(await holdsPlainFileWithText(path, text)))
+    if (wasOpenToOtherAccounts || !(await holdsPlainFileWithText(path, text))) {
+      // A folder swapped in since the folder step, or since the write before, would receive this file: refused before it is written.
+      await assertAgentFolderStands(
+        folder,
+        await realpath(folder),
+        limitedFolder,
+      )
       await atomicPrivateBytes(path, text)
+    }
 }
 
 /**

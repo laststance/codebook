@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import * as fileSystem from 'node:fs/promises'
 import {
   chmod,
   copyFile,
@@ -8,19 +9,22 @@ import {
   lstat,
   mkdtemp,
   mkdir,
+  readdir,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
 import { ANTIGRAVITY_LAUNCHER_HOST } from '../antigravityMcpEntry'
+import type * as LauncherModule from '../claudeMcpLauncher'
 import {
   CLAUDE_LAUNCHER_GONE_SENTENCE,
   claudeLauncherPath,
@@ -30,7 +34,9 @@ import {
 } from '../claudeMcpLauncher'
 import { CLAUDE_SETUP_CHECK_ENV } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { atomicPrivateBytes } from '../utils/atomicPrivateBytes'
 
+import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 const POSIX_ONLY = { skip: process.platform === 'win32' }
@@ -296,6 +302,172 @@ test(
     await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
     // Assert
     assert.equal((await stat(folderPath)).mode & 0o777, 0o700)
+  },
+)
+
+/** The sentence of a path where a link stands in place of the folder of Codebook's private storage. @example linkSentence('/storage/claude-mcp') // => 'Agent folder is not a regular directory: /storage/claude-mcp. That path is a link, …' */
+const linkSentence = (path: string): string =>
+  `Agent folder is not a regular directory: ${path}. That path is a link, and Codebook writes through no link. Put the folder it points to in the link's place, or remove the link (Codebook then makes an empty folder there), then try again.`
+
+/** The message of the error a promise ends with; `undefined` when it ends well. @example await messageOf(Promise.reject(new Error('x'))) // => 'x' */
+const messageOf = (promise: Promise<unknown>): Promise<string | undefined> =>
+  promise.then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+
+/**
+ * Makes the folder a link leads to in the race tests, with the mode 0o755 so that a change of its mode shows.
+ * @param directory - The test's temporary folder.
+ * @returns The path of the folder the link will lead to.
+ * @example const elsewhere = await folderBehindLink(paths.directory)
+ */
+async function folderBehindLink(directory: string): Promise<string> {
+  const elsewhere = join(directory, 'elsewhere')
+  await mkdir(elsewhere)
+  await chmod(elsewhere, 0o755)
+  return elsewhere
+}
+
+/**
+ * Does what a second process does between two steps of {@link placeClaudeLauncher}: moves the entry's folder away to a name beside it, with what was written there, and puts a link to another folder at its path.
+ * @param folder - The entry's folder.
+ * @param elsewhere - The folder the link leads to.
+ * @example await swapFolderForLink('/storage/claude-mcp', '/storage/elsewhere') // => the folder stands at '/storage/claude-mcp.moved' and the link at its old path
+ */
+async function swapFolderForLink(
+  folder: string,
+  elsewhere: string,
+): Promise<void> {
+  await rename(folder, `${folder}.moved`)
+  await symlink(elsewhere, folder)
+}
+
+/**
+ * Loads the launcher module with stand-ins that run a step once at one chosen point of {@link placeClaudeLauncher}, as a second process would between its calls: right after the look at the folder's mode, right before the first look at where the folder leads, and right after the first file was published.
+ * @param steps - The steps; one that is left out leaves its point as it is.
+ * @returns The loaded module, whose own `placeClaudeLauncher` runs the steps.
+ * @example const { placeClaudeLauncher: place } = await loadLauncherWithSteps({ afterFirstWrite: () => swapFolderForLink(folder, elsewhere) })
+ */
+async function loadLauncherWithSteps(steps: {
+  afterLook?: () => Promise<void>
+  beforeFirstCheck?: () => Promise<void>
+  afterFirstWrite?: () => Promise<void>
+}) {
+  // Each step runs on the first arrival at its point only.
+  const once = (
+    step: (() => Promise<void>) | undefined,
+  ): (() => Promise<void>) => {
+    let didRun = false
+    return async (): Promise<void> => {
+      if (didRun || step === undefined) return
+      didRun = true
+      await step()
+    }
+  }
+  const afterLook = once(steps.afterLook)
+  const beforeFirstCheck = once(steps.beforeFirstCheck)
+  const afterFirstWrite = once(steps.afterFirstWrite)
+  return loadModule<typeof LauncherModule>(
+    resolve(__dirname, '../claudeMcpLauncher.js'),
+    {
+      'node:fs/promises': {
+        ...fileSystem,
+        stat: async (...args: Parameters<typeof fileSystem.stat>) => {
+          const answer = await fileSystem.stat(...args)
+          await afterLook()
+          return answer
+        },
+        realpath: async (...args: Parameters<typeof fileSystem.realpath>) => {
+          await beforeFirstCheck()
+          return fileSystem.realpath(...args)
+        },
+      },
+      './utils/atomicPrivateBytes': {
+        atomicPrivateBytes: async (
+          ...args: Parameters<typeof atomicPrivateBytes>
+        ) => {
+          await atomicPrivateBytes(...args)
+          await afterFirstWrite()
+        },
+      },
+    },
+  )
+}
+
+// Value: protects=the learner's private storage against a link swapped in at the launcher folder between the look at its mode and the folder step: the call ends with the folder sentence, the folder the link leads to keeps its mode and receives neither `current.json` nor `launcher.cjs`; fails_when=the mode change or either write follows the link into another folder (the launcher that every chat session starts then stands outside Codebook's private storage); no_claim=a swap after the folder step's own checks and before a write (the two tests below take the swaps before each check, and the residual after a check is named in the function's docstring); Windows, which has no `O_NOFOLLOW`; the swap is made by a stand-in for the mode look
+test(
+  'a link swapped in at the launcher folder after the look is refused and the folder it leads to keeps its mode and stays empty',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp')
+    await mkdir(folderPath, { mode: 0o700 })
+    const elsewhere = await folderBehindLink(paths.directory)
+    const { placeClaudeLauncher: placeWithSwap } = await loadLauncherWithSteps({
+      afterLook: () => swapFolderForLink(folderPath, elsewhere),
+    })
+    // Act
+    const failure = await messageOf(
+      placeWithSwap(paths.storageRoot, paths.bridgePath),
+    )
+    // Assert
+    assert.equal(failure, linkSentence(folderPath))
+    assert.equal((await stat(elsewhere)).mode & 0o777, 0o755)
+    assert.deepEqual(await readdir(elsewhere), [])
+  },
+)
+
+// Value: protects=the launcher folder between the folder step and the first write: a link that takes the path right before the check of the first file ends the call with the folder sentence, nothing is written into the folder the link leads to, and the original folder stays empty; fails_when=the first file (the pointer) is written through the link, or the first write has no check of its own; why_new=the test above and the test below swap before the folder step and between the two writes, so a missing check before the first write passes both; no_claim=a swap after that check and before the write; Windows; the swap is made by a stand-in for the resolution of the folder's path
+test(
+  'a link swapped in at the launcher folder right before its first file is written is refused and nothing is written through it',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp')
+    const elsewhere = await folderBehindLink(paths.directory)
+    const { placeClaudeLauncher: placeWithSwap } = await loadLauncherWithSteps({
+      beforeFirstCheck: () => swapFolderForLink(folderPath, elsewhere),
+    })
+    // Act
+    const failure = await messageOf(
+      placeWithSwap(paths.storageRoot, paths.bridgePath),
+    )
+    // Assert
+    assert.equal(failure, linkSentence(folderPath))
+    assert.equal((await stat(elsewhere)).mode & 0o777, 0o755)
+    assert.deepEqual(await readdir(elsewhere), [])
+    assert.deepEqual(await readdir(`${folderPath}.moved`), [])
+  },
+)
+
+// Value: protects=the launcher folder between the two writes: a link that takes the path after `current.json` was written ends the call before `launcher.cjs` is written, the folder the link leads to keeps its mode and holds neither file, and the pointer written before the swap stays in the original private folder; fails_when=the launcher (the program every chat session starts) is written through the link into another folder, or the pointer written before the swap is lost; no_claim=a swap after the check before the second write and before that write; Windows; the swap is made by a stand-in for the first write
+test(
+  'a link swapped in at the launcher folder between the pointer write and the launcher write is refused before the launcher is written',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp')
+    const elsewhere = await folderBehindLink(paths.directory)
+    const { placeClaudeLauncher: placeWithSwap } = await loadLauncherWithSteps({
+      afterFirstWrite: () => swapFolderForLink(folderPath, elsewhere),
+    })
+    // Act
+    const failure = await messageOf(
+      placeWithSwap(paths.storageRoot, paths.bridgePath),
+    )
+    // Assert
+    assert.equal(failure, linkSentence(folderPath))
+    assert.equal((await stat(elsewhere)).mode & 0o777, 0o755)
+    assert.deepEqual(await readdir(elsewhere), [])
+    assert.deepEqual(await readdir(`${folderPath}.moved`), ['current.json'])
+    assert.equal(
+      await readFile(join(`${folderPath}.moved`, 'current.json'), 'utf8'),
+      '{"bridge":"' + paths.bridgePath + '"}',
+    )
   },
 )
 
