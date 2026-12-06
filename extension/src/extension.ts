@@ -22,6 +22,7 @@ import {
   type AntigravitySetupResult,
 } from './antigravitySetup'
 import {
+  ANTIGRAVITY_EARLIER_SETUP_PENDING_SENTENCE,
   ANTIGRAVITY_NOTICE_OUTDATED_SENTENCE,
   ANTIGRAVITY_REMOVAL_CLEAR_PENDING_SENTENCE,
   ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE,
@@ -457,8 +458,10 @@ export function activate(
   let devinSetup: Promise<void> | undefined,
     devinRemoval: Promise<void> | undefined,
     devinRemoving = false
-  /** The Set Up AI Chat command of this Antigravity window that has not answered yet, which a second command joins and the removal waits for; a command whose write of the saved setup outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} has answered, while its run goes on in the saved setup's queue ({@link answerAntigravitySetup}). */
+  /** The Set Up AI Chat command of this Antigravity window that has not answered yet, which a second command joins and the removal waits for; a command whose write of the saved setup outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} has answered, while its run goes on in the saved setup's queue as {@link antigravityBackgroundSetup} ({@link answerAntigravitySetup}). */
   let antigravitySetup: Promise<void> | undefined
+  /** The run of this window's Antigravity setup whose command answered with {@link ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE} while its write of the saved setup still waited, until that run settled and wrote its end to the Output ({@link keepAntigravitySetupInBackground}); while it is set, Set Up AI Chat refuses at once ({@link setupAntigravityChat}), as {@link devinBackgroundWork} makes Devin Desktop's setup refuse. */
+  let antigravityBackgroundSetup: Promise<void> | undefined
   /** How many removals of the Antigravity setup the learner confirmed in this window; a paste notice keeps the count from when it was shown, so its Check Again after a removal checks nothing ({@link isAntigravityNoticeCurrent}). */
   let antigravityRemovalsConfirmed = 0
   /** What this window still runs after its Devin Desktop command answered because a step waited {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} on storage, with the step it waits on now; while it is set, setup and removal refuse at once ({@link assertNoDevinBackgroundWork}). */
@@ -3046,7 +3049,7 @@ export function activate(
       onLapse,
     )
   /**
-   * Clears the saved setup of one workspace in its turn of {@link inSavedSetupQueue}, unless another write replaced it by then: the value of the turn decides, so a setup that another run saved after this one is never cleared; called by {@link takeBackAntigravitySetup}.
+   * Clears the saved setup of one workspace in its turn of {@link inSavedSetupQueue}, unless another write replaced it by then: the value of the turn decides, so a setup that another run saved for another folder after this one is never cleared; a later setup of the same folder would be, which is why Set Up AI Chat refuses while a run whose command answered at a lapse goes on ({@link antigravityBackgroundSetup}). Called by {@link takeBackAntigravitySetup}.
    * @param setupWorkspace - The folder whose saved setup goes.
    * @param onLapse - Hears that the clear still waits once {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} passed ({@link writeAntigravitySavedSetup}).
    * @returns The write, which rejects when the editor's storage refused it.
@@ -3177,7 +3180,25 @@ export function activate(
     }
   }
   /**
-   * Runs one Antigravity setup ({@link performAntigravitySetup}) and answers its command: the learner reads the entry to paste or the ready sentence with Reload Window, or, once a write of the saved setup outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS}, the command fails with {@link ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE}, as a Devin Desktop setup answers ({@link runUntilLapse}). The run then goes on, its write keeping its turn in the saved setup's queue, and its end is only written to the Output, since that sentence asks the learner to run the setup again. Called by {@link setupAntigravityChat}.
+   * Keeps the run of an Antigravity setup whose command answered at a lapse ({@link answerAntigravitySetup}) as {@link antigravityBackgroundSetup} until it settles, then takes setup again and writes the run's end to the Output ({@link antigravityLateEndLine}), the line {@link ANTIGRAVITY_EARLIER_SETUP_PENDING_SENTENCE} asks the learner to wait for. Only one such run exists at a time, because Set Up AI Chat refuses while it is set.
+   * @param run - The setup run that goes on in the saved setup's queue.
+   * @example keepAntigravitySetupInBackground(answer.run)
+   */
+  const keepAntigravitySetupInBackground = (run: Promise<unknown>): void => {
+    antigravityBackgroundSetup = run
+      .then(
+        () => antigravityLateEndLine('setup'),
+        (error: unknown) =>
+          antigravityLateEndLine('setup', thrownMessage(error)),
+      )
+      .then((lateEndLine) => {
+        // Setup is taken again before the line the refusal asks the learner to wait for is written.
+        antigravityBackgroundSetup = undefined
+        diagnostics.info(lateEndLine)
+      })
+  }
+  /**
+   * Runs one Antigravity setup ({@link performAntigravitySetup}) and answers its command: the learner reads the entry to paste or the ready sentence with Reload Window, or, once a write of the saved setup outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS}, the command fails with {@link ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE}, as a Devin Desktop setup answers ({@link runUntilLapse}). The run then goes on as {@link antigravityBackgroundSetup}, its write keeping its turn in the saved setup's queue, and its end is only written to the Output, since that sentence asks the learner to run the setup again. Called by {@link setupAntigravityChat}.
    * @returns Once the setup's notice is offered.
    * @throws What the setup failed with, or {@link ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE}.
    * @example await answerAntigravitySetup()
@@ -3186,21 +3207,20 @@ export function activate(
     const answer = await runUntilLapse(performAntigravitySetup)
     // The learner is asked to run the setup again, so the late end of the run that goes on is no notice of its own.
     if ('lapse' in answer) {
-      void answer.run.then(
-        () => diagnostics.info(antigravityLateEndLine('setup')),
-        (error: unknown) =>
-          diagnostics.info(
-            antigravityLateEndLine('setup', thrownMessage(error)),
-          ),
-      )
+      keepAntigravitySetupInBackground(answer.run)
       throw new Error(ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE)
     }
     const { result, notice } = answer.value
     if (result.state === 'waiting') return offerAntigravityPaste(result, notice)
     offerWindowReload('information', aiChatReadyMessage('antigravity'))
   }
-  /** Coalesces overlapping Antigravity setup commands, so the removal can await the command going on and a second command joins it. @example await setupAntigravityChat() */
+  /** Coalesces overlapping Antigravity setup commands, so the removal can await the command going on and a second command joins it; refuses at once with {@link ANTIGRAVITY_EARLIER_SETUP_PENDING_SENTENCE} while an earlier setup whose command answered at a lapse still runs ({@link antigravityBackgroundSetup}). Called by Set Up AI Chat and by a paste notice's Check Again. @example await setupAntigravityChat() */
   const setupAntigravityChat = (): Promise<void> => {
+    // That earlier run's late take-back clears the saved setup of its folder, which would be the save of a new setup queued behind its write.
+    if (antigravityBackgroundSetup)
+      return Promise.reject(
+        new Error(ANTIGRAVITY_EARLIER_SETUP_PENDING_SENTENCE),
+      )
     if (antigravitySetup) return antigravitySetup
     const tracked = answerAntigravitySetup().finally(() => {
       if (antigravitySetup === tracked) antigravitySetup = undefined
@@ -3231,7 +3251,7 @@ export function activate(
     )
     return `${message} ${ANTIGRAVITY_REMOVAL_CLEAR_PENDING_SENTENCE}`
   }
-  /** Removes the skill Codebook placed for Antigravity and forgets its record of the MCP entry once the entry is gone, after the learner confirmed; Codebook never edits Antigravity's MCP config and never runs the editor's program, so the result names the command that removes the entry. The saved setup of this workspace is cleared whatever the removal answers (it may refuse a piece), so the next activation starts no agent server; a clear the editor's storage refuses never hides the removal's result or refusal, which come first, followed by the sentence that the saved setup stands ({@link afterAntigravityClear}), and a clear it does not answer within the budget is named the same way ({@link clearForAntigravityRemoval}). A setup command of this window that has not answered ends first, and a paste notice shown before checks nothing afterwards ({@link isAntigravityNoticeCurrent}). @example await removeAntigravityChat() */
+  /** Removes the skill Codebook placed for Antigravity and forgets its record of the MCP entry once the entry is gone, after the learner confirmed; Codebook never edits Antigravity's MCP config and never runs the editor's program, so the result names the command that removes the entry. The saved setup of this workspace is cleared whatever the removal answers (it may refuse a piece), so the next activation starts no agent server; a clear the editor's storage refuses never hides the removal's result or refusal, which come first, followed by the sentence that the saved setup stands ({@link afterAntigravityClear}), and a clear it does not answer within the budget is named the same way ({@link clearForAntigravityRemoval}). A setup command of this window that has not answered ends first, while a setup run that goes on after its command answered ({@link antigravityBackgroundSetup}) is not waited for: the removal's clear queues behind its write. A paste notice shown before checks nothing afterwards ({@link isAntigravityNoticeCurrent}). @example await removeAntigravityChat() */
   const removeAntigravityChat = async (): Promise<void> => {
     if (!isAntigravityHost)
       throw new Error('This command is available in Antigravity only.')

@@ -13,6 +13,12 @@ export const ANTIGRAVITY_NOTICE_OUTDATED_SENTENCE = `This notice belongs to the 
 /** What Set Up AI Chat answers in an Antigravity window once a write of the window's saved setup (the setup's save, or the clear of a setup that failed) has waited {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} on the editor's storage: the write goes on in the saved setup's queue, so a later write never lands before it. */
 export const ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE = `The editor's storage has not answered Codebook's write of this window's saved Antigravity setup for ${SAVED_SETUP_WAIT_SECONDS} seconds and the write goes on, so wait, then run ${SET_UP_AI_CHAT_COMMAND} again or reload the window.`
 
+/** How the Output line of a setup's late end begins ({@link antigravityLateEndLine}), which {@link ANTIGRAVITY_EARLIER_SETUP_PENDING_SENTENCE} asks the learner to wait for. */
+const ANTIGRAVITY_SETUP_SUBJECT = "Codebook's Antigravity setup"
+
+/** What Set Up AI Chat (also a paste notice's Check Again) answers at once in an Antigravity window while the run of an earlier setup, whose command answered with {@link ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE}, still waits on the editor's storage: a new setup's save would queue behind that write, and the earlier run's late take-back clears the saved setup of its folder, which would be the new setup's save; the learner waits for the line of that run's end in the Output ({@link antigravityLateEndLine}). */
+export const ANTIGRAVITY_EARLIER_SETUP_PENDING_SENTENCE = `An earlier Antigravity setup of this window is still waiting on the editor's storage, so Codebook started no new setup. Wait until Codebook's Output shows the line "${ANTIGRAVITY_SETUP_SUBJECT} ended", then run ${SET_UP_AI_CHAT_COMMAND} again.`
+
 /** What Remove Antigravity Setup adds after its result once its clear of the window's saved setup has waited {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} on the editor's storage: the clear goes on in the saved setup's queue, and until it lands the next window load may still start the agent server, so the learner runs the removal again rather than reloading. */
 export const ANTIGRAVITY_REMOVAL_CLEAR_PENDING_SENTENCE = `The editor's storage has not answered Codebook's clear of this window's saved Antigravity setup for ${SAVED_SETUP_WAIT_SECONDS} seconds and the clear goes on, so wait, then run ${REMOVE_ANTIGRAVITY_SETUP_COMMAND} again.`
 
@@ -29,7 +35,7 @@ export const antigravityLateEndLine = (
 ): string => {
   const subject =
     work === 'setup'
-      ? "Codebook's Antigravity setup"
+      ? ANTIGRAVITY_SETUP_SUBJECT
       : "Codebook's clear of the saved Antigravity setup"
   // A failure is named as it was thrown; an end without one only says where to look next.
   return failure === undefined
