@@ -12,16 +12,18 @@ const PASTE_BUTTONS = ['Copy Entry', 'Open MCP Config', 'Check Again']
 
 /**
  * Runs the paste offer with the learner's presses and records what the window was asked to do.
- * @param options - `presses` the button the learner presses on each notice (none is a dismissed notice); `entryToCopy` what Copy Entry decides; `openFailure` what the editor's open throws.
+ * @param options - `presses` the button the learner presses on each notice (none is a dismissed notice); `entryToCopy` what Copy Entry decides; `entriesToCopy` what Copy Entry decides on each press, one per press, before `entryToCopy` answers; `openFailure` what the editor's open throws.
  * @returns What was shown, warned, copied, opened and checked again, in order.
  * @example const offered = await runOffer({ presses: ['Check Again'], entryToCopy: { text: 'T', notice: undefined } })
  */
 async function runOffer(options: {
   presses: Press[]
   entryToCopy?: EntryToCopy
+  entriesToCopy?: EntryToCopy[]
   openFailure?: Error
 }) {
   const presses = [...options.presses]
+  const entriesToCopy = [...(options.entriesToCopy ?? [])]
   const shown: Array<{ text: string; actions: string[] }> = []
   const warnings: string[] = []
   const copied: string[] = []
@@ -30,6 +32,7 @@ async function runOffer(options: {
   await offerAntigravityEntry({
     message: 'THE ENTRY TO PASTE',
     entryToCopy: async () =>
+      entriesToCopy.shift() ??
       options.entryToCopy ?? { text: 'THE TEXT', notice: undefined },
     configPath: '/work/learner/.gemini/config/mcp_config.json',
     show: async (text, ...actions) => {
@@ -109,6 +112,33 @@ test('the words for a changed layout stay on the notice after a later press', as
       'THE FILE CHANGED',
       'Entry copied. THE ENTRY TO PASTE NOW',
       'Entry copied. THE ENTRY TO PASTE NOW',
+    ],
+  )
+})
+
+// Value: protects=the learner who presses Copy Entry twice while the file changes in between and then changes back: the second press copies the text the notice prepared, so the notice comes back with the notice's own words for it, not the words of the first press's layout (following those would replace the whole file with one member); fails_when=the words of an earlier press stay on the notice after a press that copied another text; no_claim=what the words say (the entry-to-copy tests)
+test('each Copy Entry brings the notice back with the words for the text that press copied', async () => {
+  // Arrange / Act
+  const offered = await runOffer({
+    presses: ['Copy Entry', 'Copy Entry', undefined],
+    entriesToCopy: [
+      {
+        text: 'THE MEMBER',
+        notice: 'THE FILE CHANGED',
+        message: 'THE ENTRY TO PASTE NOW',
+      },
+      { text: 'THE TEXT', notice: undefined },
+    ],
+  })
+  // Assert
+  assert.deepEqual(offered.copied, ['THE MEMBER', 'THE TEXT'])
+  assert.deepEqual(
+    offered.shown.map(({ text }) => text),
+    [
+      'THE ENTRY TO PASTE',
+      'THE FILE CHANGED',
+      'Entry copied. THE ENTRY TO PASTE NOW',
+      'Entry copied. THE ENTRY TO PASTE',
     ],
   )
 })

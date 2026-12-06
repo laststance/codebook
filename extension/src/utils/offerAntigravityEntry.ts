@@ -49,7 +49,7 @@ interface EntryOffer {
  */
 export async function offerAntigravityEntry(offer: EntryOffer): Promise<void> {
   let lead = ''
-  // The setup's words, until a Copy Entry copied a layout they did not describe.
+  // The words for the text the last Copy Entry copied, so the notice never describes another paste than the clipboard holds.
   let message = offer.message
   for (;;) {
     const choice = await offer.show(
@@ -72,9 +72,9 @@ export async function offerAntigravityEntry(offer: EntryOffer): Promise<void> {
 /**
  * Carries out one press of **Copy Entry**: copies what {@link EntryOffer.entryToCopy} decides for the file as it is now, and tells the learner when nothing was copied or when the file changed since the notice; called by {@link offerAntigravityEntry}.
  * @param offer - See {@link EntryOffer}.
- * @returns `lead` is what the notification leads with when it comes back: that the entry was copied, or nothing when it was not; `message` is the words for the layout that was copied when it is not the one the notification described, else `undefined`.
+ * @returns `lead` is what the notification leads with when it comes back: that the entry was copied, or nothing when it was not; `message` is the words for the text this press copied (the setup's own {@link EntryOffer.message} for the text it prepared), or `undefined` when nothing was copied, so the words of the last copy stay.
  * @throws What `copy` throws.
- * @example const { lead } = await pressCopyEntry(offer) // => { lead: 'Entry copied. ', message: undefined }
+ * @example const { lead } = await pressCopyEntry(offer) // => { lead: 'Entry copied. ', message: 'To connect the Agent panel, …' }
  */
 async function pressCopyEntry(
   offer: EntryOffer,
@@ -87,7 +87,8 @@ async function pressCopyEntry(
   await offer.copy(entry.text)
   // Not waited for: a message without a button closes only when the learner closes it.
   if (entry.notice !== undefined) void offer.show(entry.notice)
-  return { lead: 'Entry copied. ', message: entry.message }
+  // A copy of the prepared text brings the setup's words back, which an earlier copy of another layout replaced.
+  return { lead: 'Entry copied. ', message: entry.message ?? offer.message }
 }
 
 /**
