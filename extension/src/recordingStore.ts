@@ -10,7 +10,7 @@ import {
   unlink,
 } from 'node:fs/promises'
 import { hostname } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import type { CROSS_RUNTIME_RECORDING_VERSION } from './constants'
@@ -22,6 +22,7 @@ import {
   MAX_RECORDING_CONTEXT_BYTES,
   MAX_RECORDING_FRAMES,
   MAX_RECORDING_HEADER_BYTES,
+  MAX_RECORDING_INVENTORY_RESCANS,
   MAX_RECORDING_JOURNAL_BYTES,
   MAX_RECORDING_METADATA_FILES,
   MAX_RECORDING_PENDING_BYTES,
@@ -86,8 +87,13 @@ import { recordingOfDirectory } from './utils/readRecordingWriterRecord'
 import { recordingOwnerRecordPath } from './utils/recordingOwnerRecordPath'
 import { recordingPhases } from './utils/recordingPhases'
 import { savedStudyLimit } from './utils/savedStudyLimit'
+import { systemErrorCode } from './utils/systemErrorCode'
 import { validateRecordingContext } from './utils/validateRecordingContext'
 import { withStorageLock } from './utils/withStorageLock'
+
+/** The name of a temporary file an atomic write of a recording's header, context or seal makes beside its file before it renames it into place ({@link atomicPrivateWrite}): the file's name, a lowercase `randomUUID()` (version 4 with the RFC variant: its third group starts with `4`, its fourth with `8`, `9`, `a` or `b`), and `.tmp`. */
+const ATOMIC_TEMPORARY_NAME_PATTERN =
+  /^(?:header|context|sealed)\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/
 
 const defaultLimits = {
   slots: MAX_SAVED_STUDIES,
@@ -890,10 +896,12 @@ export class RecordingStore {
 
   /**
    * Counts blobs, orphan files and atomic temporaries before validating the full recording budget; called by {@link read} and before a context is saved.
+   * {@link saveContext} replaces a context also while the run's stop reads its sealed recording back (Cycle 0165: that read-back answered `HISTORY_SEAL_FAILED` with ENOENT on `context.json.<uuid>.tmp`), so one of this store's temporary files can vanish during a scan of the folder: at the inventory's look at a listed entry, or at the listing's own look on a filesystem whose listing reports no entry type (Node's directory iterator then looks at each entry before it yields it). Such a scan may have missed the file the temporary became, so it never answers: the inventory lists the folder again ({@link scanFolder}), at most {@link MAX_RECORDING_INVENTORY_RESCANS} times, and then fails with the last scan's ENOENT as it came. An answer thus comes from a scan during which no temporary file was seen to vanish (a listing that a rename overtakes can still miss a file without any error). A failure needs a different temporary file to vanish in each of four scans in a row; the read-back then fails as an unreadable recording rather than answer a count it cannot trust.
+   * Before each rescan the folder is validated again as before the first scan ({@link location}) and must still be the same folder, by its device and inode. A volume that gives the folder no identity (inode `0`, as some network shares and FAT volumes give every folder) cannot tell a replaced folder from it, so there the inventory does not list again and fails with the first scan's ENOENT as it came. Within one scan the folder is still checked and then opened by its pathname, as before Cycle 0165, since Node gives no listing relative to an open folder.
    * @param studyId - The recording to inspect.
    * @param expectedVersion - The recording format its header named.
    * @returns The bytes of all frame files, the bytes of all files, and the size of each frame file by its hash, so {@link read} can tell that a frame its writer measured is still on disk.
-   * @throws When the directory holds a non-regular or unknown file, too many files, or more bytes than a recording may use.
+   * @throws When the directory holds a non-regular or unknown file, too many files, or more bytes than a recording may use; when any entry but a temporary file of this folder is gone between the listing and the look at it; when the folder is no longer the one the first scan read (`Recording location changed during reading.`, or a failure of {@link location}); and with the last scan's ENOENT when a temporary file vanished during every scan, or during the first on a folder without an inode.
    * @example await store.inventory(studyId) // => { pngBytes: 35812, totalBytes: 36400, frameBytes: Map { '<hash>' => 35812 } }
    */
   async inventory(
@@ -904,7 +912,47 @@ export class RecordingStore {
     totalBytes: number
     frameBytes: ReadonlyMap<string, number>
   }> {
-    const { directory } = await this.location(studyId, expectedVersion)
+    const first = await this.location(studyId, expectedVersion)
+    for (let rescanCount = 0; ; rescanCount++) {
+      const scan = await this.scanFolder(first.directory).catch(
+        (error: unknown) => {
+          // The listing itself failed on a temporary file of this folder that vanished: no entry names it, so the failure's path tells.
+          if (this.isVanishedTemporaryOf(first.directory, error))
+            return { vanished: error }
+          throw error
+        },
+      )
+      if (!('vanished' in scan)) return scan
+      // A temporary file vanished during every scan the bound allows, or the folder has no inode to tell a replaced folder by: the last scan's ENOENT is the inventory's failure.
+      if (
+        rescanCount >= MAX_RECORDING_INVENTORY_RESCANS ||
+        first.identity.ino === 0n
+      )
+        throw scan.vanished
+      // A rescan reads only the folder the first scan was allowed to read: validated again, and still the same device and inode.
+      const current = await this.location(studyId, first.version)
+      if (
+        current.identity.dev !== first.identity.dev ||
+        current.identity.ino !== first.identity.ino
+      )
+        throw new Error('Recording location changed during reading.')
+    }
+  }
+
+  /**
+   * Counts one listing of a recording's folder for {@link inventory}. A listed temporary file of this store that is gone at the look at it, told by the entry's own name, ends the scan: its write renamed it into place or removed it, so the scan may have missed the file it became, and {@link inventory} lists the folder again.
+   * @param directory - The recording's folder, as {@link location} validated it.
+   * @returns
+   * - What {@link inventory} answers, when no listed temporary file was gone at its look
+   * - `{ vanished }` with that look's ENOENT, when one was
+   * @throws As {@link inventory}, and every failure of the listing itself, which {@link inventory} reads with {@link isVanishedTemporaryOf}.
+   * @example await this.scanFolder(directory) // => { pngBytes: 35812, totalBytes: 36400, frameBytes: Map { '<hash>' => 35812 } }
+   */
+  private async scanFolder(
+    directory: string,
+  ): Promise<
+    Awaited<ReturnType<RecordingStore['inventory']>> | { vanished: unknown }
+  > {
     const frameBytes = new Map<string, number>()
     let fileCount = 0,
       pngBytes = 0,
@@ -912,7 +960,19 @@ export class RecordingStore {
     for await (const entry of await opendir(directory)) {
       if (++fileCount > MAX_RECORDING_FRAMES + MAX_RECORDING_METADATA_FILES)
         throw new Error('Recording directory has excess files.')
-      const stat = await lstat(join(directory, entry.name))
+      const stat = await lstat(join(directory, entry.name)).catch(
+        (error: unknown) => {
+          // Only this store's own temporary file may leave the folder between the listing and this look: its write renamed it into place (a context saved while the run's stop reads its sealed recording back) or removed it. The entry's own name tells; any other missing entry is a lost file of the recording.
+          if (
+            systemErrorCode(error) === 'ENOENT' &&
+            ATOMIC_TEMPORARY_NAME_PATTERN.test(entry.name)
+          )
+            return { vanished: error }
+          throw error
+        },
+      )
+      // The scan may have missed the file the vanished temporary file became, so it ends for a fresh listing.
+      if ('vanished' in stat) return stat
       if (!stat.isFile())
         throw new Error('Recording contains a non-regular file.')
       totalBytes += stat.size
@@ -926,9 +986,7 @@ export class RecordingStore {
           RECORDING_SEAL_FILE,
           RECORDING_CONTEXT_FILE,
         ].includes(entry.name) &&
-        !/^(?:header|context|sealed)\.json\.[a-f0-9-]{36}\.tmp$/.test(
-          entry.name,
-        )
+        !ATOMIC_TEMPORARY_NAME_PATTERN.test(entry.name)
       )
         throw new Error('Recording contains unknown files.')
       if (
@@ -940,6 +998,32 @@ export class RecordingStore {
         )
     }
     return { pngBytes, totalBytes, frameBytes }
+  }
+
+  /**
+   * Tells whether the listing of a recording's folder itself ({@link scanFolder}'s directory iterator) failed because one of this store's temporary files of that folder vanished during it, so that {@link inventory} lists the folder again.
+   * Only for a failure of the listing, where no entry names the file: on a filesystem whose listing reports no entry type, the listing's own look fails with an ENOENT that names it by its `path` alone, which must be a temporary file's name ({@link ATOMIC_TEMPORARY_NAME_PATTERN}) directly inside the folder. An ENOENT of any other name, or of a path in another folder, is a lost file of the recording. The scan's own look at a listed entry is told by the entry's name instead ({@link scanFolder}).
+   * @param directory - The recording's folder the scan listed.
+   * @param error - What the scan threw.
+   * @returns `true` for an ENOENT of a temporary file of this folder; `false` for every other failure.
+   * @example
+   * this.isVanishedTemporaryOf(directory, enoent(join(directory, 'context.json.<uuid>.tmp'))) // => true
+   * this.isVanishedTemporaryOf(directory, enoent(join(directory, '<hash>.png')))            // => false
+   */
+  private isVanishedTemporaryOf(directory: string, error: unknown): boolean {
+    // Only a missing entry that names its path can be a temporary file its write renamed or removed.
+    if (
+      systemErrorCode(error) !== 'ENOENT' ||
+      !(error instanceof Error) ||
+      !('path' in error) ||
+      typeof error.path !== 'string'
+    )
+      return false
+    const name = basename(error.path)
+    return (
+      join(directory, name) === error.path &&
+      ATOMIC_TEMPORARY_NAME_PATTERN.test(name)
+    )
   }
 
   /** Gives writers an explicit format destination; readers use {@link location} to honor newer-file presence. @example store.path(studyId, 2) */
@@ -1060,7 +1144,7 @@ export class RecordingStore {
       : 'interrupted'
   }
 
-  /** Selects the highest existing recording directory and pins multi-file reads to that format. @example await this.location(studyId, 2) */
+  /** Selects the highest existing recording directory and pins multi-file reads to that format; its device and inode, read exactly from the same look, let {@link inventory} tell that a rescan reads the same folder. @example await this.location(studyId, 2) */
   private async location(
     studyId: string,
     expectedVersion?: RecordingHeader['version'],
@@ -1078,7 +1162,7 @@ export class RecordingStore {
           describeNoStorageFolder('Recording root', root, rootStat),
         )
       const directory = this.path(studyId, storage.version),
-        stat = await lstat(directory).catch((error) => {
+        stat = await lstat(directory, { bigint: true }).catch((error) => {
           if (error.code === 'ENOENT') return undefined
           throw error
         })
@@ -1087,7 +1171,11 @@ export class RecordingStore {
         throw new Error('Recording location is not a regular directory.')
       if (expectedVersion !== undefined && storage.version !== expectedVersion)
         throw new Error('Recording format changed during reading.')
-      return { directory, version: storage.version }
+      return {
+        directory,
+        version: storage.version,
+        identity: { dev: stat.dev, ino: stat.ino },
+      }
     }
     throw new Error(
       'No saved recording is available for this study. Open its available study history or select another recording.',

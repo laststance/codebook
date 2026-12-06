@@ -3466,6 +3466,8 @@ interface RecordedStudyReader {
   unsaved: unknown[]
   /** How many Study commands the extension passed to this reader. */
   commands: number
+  /** How many times the extension asked this reader to show its Learning summary: the learner's own Show Learning Summary command, which the button of the Antigravity notice runs. */
+  summariesShown: number
   isDisposed: boolean
 }
 
@@ -3547,6 +3549,7 @@ async function activateOverRecordedReaders(
           readonly handedOver: unknown[]
           unsaved: unknown[] = []
           commands = 0
+          summariesShown = 0
           isDisposed = false
           presentation = undefined
           constructor(
@@ -3561,6 +3564,9 @@ async function activateOverRecordedReaders(
           }
           async action(): Promise<void> {
             this.commands += 1
+          }
+          async showLearningSummary(): Promise<void> {
+            this.summariesShown += 1
           }
           releaseUnsavedStudies(): unknown[] {
             events.push(
@@ -3681,6 +3687,83 @@ test('a server started while a change of the workspace’s folders is handled wa
     assert.deepEqual(editor.errors, [])
   } finally {
     finishDispose()
+    await editor.close()
+  }
+})
+
+// Value: protects=the Antigravity learner's press of Show Learning Summary on the notice an agent's replay open told before the workspace's folders changed: the command the button runs is registered at activation as `codebook.showLearningSummary` and shows the Learning summary of the Study reader the extension holds when it runs, not of the reader that told the notice; fails_when=activation registers the command under another id, or binds its handler to the reader made at activation, so a press after a change of the workspace's folders asks the disposed reader and the summary stays behind the Agent panel with no word; why_new=Cycle 0165 Task 5.1: the Antigravity notice tests answer the command with the harness's own stand-in registration, so no test ran extension.ts's registration of it; seam=none; no_claim=that a real reader's showLearningSummary brings the view to the front (the notice tests do), what the editor does with a rejection of the command, or that the command is contributed to the Command Palette (activateOverRecordedReaders' fake Study readers, event of changed workspace folders and registered commands stand in for the editor)
+test('Show Learning Summary shows the summary of the Study reader the extension holds when it runs, also after a change of the workspace’s folders replaced the reader', async () => {
+  // Arrange: the extension made its first Study reader, and the command ran once on it.
+  const editor = await activateOverRecordedReaders()
+  try {
+    await editor.commands.get('codebook.showLearningSummary')!()
+
+    // Act: the workspace's folders change, the second Study reader is made, and the command runs again, as the press of a notice the first reader told does.
+    editor.changeWorkspaceFolders()
+    await waitUntil(
+      () => editor.readers.length === 2,
+      'the second Study reader to be made',
+      1_000,
+    )
+    await editor.commands.get('codebook.showLearningSummary')!()
+
+    // Assert: each reader showed its summary once, and the second press reached the reader that lives.
+    assert.deepEqual(
+      editor.readers.map((reader) => ({
+        number: reader.number,
+        summariesShown: reader.summariesShown,
+      })),
+      [
+        { number: 1, summariesShown: 1 },
+        { number: 2, summariesShown: 1 },
+      ],
+    )
+  } finally {
+    await editor.close()
+  }
+})
+
+// Value: protects=the Antigravity learner who presses Show Learning Summary while a change of the workspace's folders is replacing the readers: the press waits for the replacement and shows the summary of the reader that lives, not of the outgoing reader whose summary the cleanup then closes; fails_when=the command looks the reader up at once, so a press in that interval reaches the outgoing reader and the summary it brings forward is closed by the cleanup; why_new=Cycle 0165 ship review pass 3 (Codex outside voice 2: a read-only check with the Repository reader's disposal held reached reader 1, then cleanup installed reader 2); seam=the listener of changed workspace folders and the Show Learning Summary command over fake readers (activateOverRecordedReaders), with the first Repository reader's dispose held open; no_claim=that a real reader's showLearningSummary brings the view to the front, or a press while a server start waits for the same replacement
+test('Show Learning Summary pressed while a change of the workspace’s folders replaces the readers shows the summary of the new Study reader, not of the outgoing one', async () => {
+  // Arrange: the workspace's folders changed, and the dispose of the first Repository reader is still under way.
+  let finishRepositoryDispose!: () => void
+  const repositoryDisposeHeld = new Promise<void>((resolveHeld) => {
+    finishRepositoryDispose = resolveHeld
+  })
+  let repositoryDisposeStarted = false
+  const editor = await activateOverRecordedReaders({
+    disposeRepositoryReader: (number) => {
+      if (number !== 1) return Promise.resolve()
+      repositoryDisposeStarted = true
+      return repositoryDisposeHeld
+    },
+  })
+  try {
+    editor.changeWorkspaceFolders()
+    await waitUntil(
+      () => repositoryDisposeStarted,
+      'the dispose of the first Repository reader',
+      1_000,
+    )
+
+    // Act: the learner presses Show Learning Summary meanwhile; then the replacement ends.
+    const pressing = editor.commands.get('codebook.showLearningSummary')!()
+    finishRepositoryDispose()
+    await pressing
+
+    // Assert: the outgoing reader showed nothing, and the press reached the reader that lives.
+    assert.deepEqual(
+      editor.readers.map((reader) => ({
+        number: reader.number,
+        summariesShown: reader.summariesShown,
+      })),
+      [
+        { number: 1, summariesShown: 0 },
+        { number: 2, summariesShown: 1 },
+      ],
+    )
+  } finally {
+    finishRepositoryDispose()
     await editor.close()
   }
 })

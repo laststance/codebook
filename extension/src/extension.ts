@@ -87,6 +87,7 @@ import {
   OPEN_LEARNING_REPLAY_COMMAND,
   REVIEW_SAVED_SESSION_OPERATIONS_COMMAND,
   SAVE_LEARNING_REPLAY_COMMAND,
+  SHOW_LEARNING_SUMMARY_COMMAND,
   NODE_SERVER_SHUTDOWN_GRACE_MS,
   DEVIN_MARK_READ_RETRY_BUDGET_MS,
   DEVIN_MARK_READ_RETRY_DELAY_MS,
@@ -5609,9 +5610,11 @@ export function activate(
         throw error
       }
     }),
-    registerCommand('codebook.showLearningSummary', () =>
-      workspace().showLearningSummary(),
-    ),
+    registerCommand(SHOW_LEARNING_SUMMARY_COMMAND, async () => {
+      // A press while a change of the workspace's folders replaces the readers waits for the reader that lives: the outgoing reader's summary would be closed by that cleanup.
+      await replacingReaders
+      return workspace().showLearningSummary()
+    }),
     registerCommand('codebook.moveLearningSummary', () =>
       workspace().moveLearningSummary(),
     ),

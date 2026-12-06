@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.161.0] - 2026-12-07 (development candidate)
+
+Cycle 0165 ([Issue #417](https://github.com/laststance/codebook/issues/417)), a feature cycle. **In Antigravity, a `/codebook` question in the Agent panel gives a live explanation that pauses real code in the native debugger, saves as a learning replay and replays, checked in Antigravity IDE 2.10.0; and a complete run no longer saves as "partially saved" by a timing accident.**
+
+### Added
+
+- **In Antigravity, when an agent opens a replay, Codebook's notice (once per editor session) offers Show Learning Summary, which brings the Learning summary to the front;** for later agent opens, run Codebook: Show Learning Summary or open the codebook tab of the bottom panel.
+
+### Changed
+
+- **Live explanation, save and replay from Antigravity's Agent panel are checked in Antigravity IDE 2.10.0 on macOS:** a browser stop and a server stop show in the native debugger, the save reads Learning saved, and the replay opened from the Codebook view shows the recorded frame, source and values at each stop. An editor restart with a replay open, a recorded gap under seeking and the LLM Wiki hand-over from the Agent panel are not verified there yet.
+
+### Fixed
+
+- **A complete live run no longer reads "Learning partially saved" when Codebook saves the study's context while the run stops.** Before, `codebook_stop` could answer `HISTORY_SEAL_FAILED` for a recording that was sealed complete, in every editor. On a volume that gives folders no identity number (some network shares), it can still read "Learning partially saved" in that case.
+
 ## [0.2.160.0] - 2026-12-06 (development candidate)
 
 Cycle 0164 ([Issue #415](https://github.com/laststance/codebook/issues/415)), a bug-fix cycle. **Codebook's launcher stays in its own folder when a link takes that folder's place, and a stalled Antigravity setup no longer erases the setup you run after it.**
