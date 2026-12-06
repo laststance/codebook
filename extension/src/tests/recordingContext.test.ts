@@ -14,6 +14,7 @@ import {
 } from '../recordingStore'
 import { readResource } from '../resources'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { startServer } from '../server'
 import { buildRecordingContext } from '../utils/buildRecordingContext'
 import { captureStudy } from '../utils/captureStudy'
@@ -486,13 +487,9 @@ test('a browser run that stops while its saved study’s recording context is be
   // Arrange: the checkpoint's context write stops between its temporary file and its rename.
   let heldTemporary: string | undefined,
     publish: () => void = () => undefined,
-    announceTemporary: () => void = () => undefined,
     announcePublished: () => void = () => undefined
   const publication = new Promise<void>((resolve) => {
       publish = resolve
-    }),
-    temporaryWritten = new Promise<void>((resolve) => {
-      announceTemporary = resolve
     }),
     published = new Promise<void>((resolve) => {
       announcePublished = resolve
@@ -508,7 +505,6 @@ test('a browser run that stops while its saved study’s recording context is be
         mode: 0o600,
       })
       heldTemporary = temporary
-      announceTemporary()
       await publication
       await rename(temporary, path)
       announcePublished()
@@ -533,7 +529,12 @@ test('a browser run that stops while its saved study’s recording context is be
     await stopRuntime()
     // The reader checkpoints the released run, as the workspace does when the run's state changes, and that checkpoint's context write reaches its temporary file before the stop seals the recording.
     releasedCheckpoint = harness.checkpoint()
-    await temporaryWritten
+    // Bounded: a checkpoint that never writes the temporary file fails here, naming what was awaited, instead of hanging the run.
+    await waitUntil(
+      () => heldTemporary !== undefined,
+      'the released checkpoint’s context temporary file',
+      5_000,
+    )
   }
   try {
     harness.record.recording!.frame({
@@ -551,6 +552,8 @@ test('a browser run that stops while its saved study’s recording context is be
 
     // Act
     const answer = await harness.service.stopForTool(harness.receipt)
+    // The read-back's look at the temporary file publishes the held write; a read-back that never looks at it (it skips the store's temporary names) would leave the write held for good, so the release is made here too.
+    publish()
     await releasedCheckpoint
     await harness.checkpoint()
     const index = await harness.store.read(

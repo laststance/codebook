@@ -41,6 +41,7 @@ import type { StudyFilesCopied, StudyViewMessage } from '../ui/studyHtml'
 import { bookObservationHash } from '../utils/bookObservationHash'
 import type { NodeTestOutputUpdate } from '../utils/installNodeTestOutput'
 import type { OpenRequestSettled } from '../utils/readOpenRequest'
+import { registerPlainCommand } from '../utils/registerPlainCommand'
 
 import { ControlledRuntime, createHarness } from './helpers'
 import { ControlledConfiguredRuntime } from './utils/configuredServiceHarness'
@@ -4586,6 +4587,23 @@ export async function workspaceHarness(
   const summaryListeners = new Set<(message: unknown) => void>()
   const summaryVisibilityListeners = new Set<() => void>()
   const viewFocusCommands: { command: string; preserveFocus: boolean }[] = []
+  /** The reader the extension holds now; its Show Learning Summary command is answered by it, as `workspace().showLearningSummary()` in `extension.ts` looks the reader up when the command runs. {@link createReader} makes each new reader the current one, as the extension keeps the reader it made after a change of the workspace's folders. */
+  let currentReader: { showLearningSummary(): Promise<void> } | undefined
+  /** The commands the extension registers that the fake editor answers by their handlers, by command id. */
+  const registeredCommands = new Map<string, (...args: unknown[]) => unknown>()
+  /** The ids of those commands, in the order their runs ended, answered or rejected; a test waits on it to see that a press ended. */
+  const settledExtensionCommands: string[] = []
+  // Registered through the extension's own wrapper, so a refusal rejects as it does in the editor: with the plain message and the thrown value as `cause`.
+  registerPlainCommand(
+    {
+      registerCommand: (command, handler) => {
+        registeredCommands.set(command, handler)
+        return { dispose: () => registeredCommands.delete(command) }
+      },
+    },
+    'codebook.showLearningSummary',
+    () => currentReader?.showLearningSummary(),
+  )
   const summary = {
     visible: false,
     webview: {
@@ -4809,6 +4827,15 @@ export async function workspaceHarness(
           // Both native hosts reject a command they do not register, in these words.
           if (absentHostCommands.has(name))
             throw new Error(`command '${name}' not found`)
+          // A command of the extension runs its own handler, which reaches the reader the extension holds when the command runs.
+          const registered = registeredCommands.get(name)
+          if (registered) {
+            try {
+              return await registered(layout, contextValue)
+            } finally {
+              settledExtensionCommands.push(name)
+            }
+          }
           if (name === 'vscode.moveViews') {
             moveViewsCalls.push(structuredClone(layout))
             // A test may hold the move, as an editor whose move gives no answer does (`holdNextCommand`).
@@ -6293,8 +6320,8 @@ export async function workspaceHarness(
     handedOverArchives: ReturnType<
       WorkspaceReader['releaseUnsavedStudies']
     > = [],
-  ) =>
-    new boundary.StudyWorkspace(
+  ) => {
+    const made = new boundary.StudyWorkspace(
       {
         extensionPath,
         globalStorageUri: { fsPath: join(harness.directory, 'storage') },
@@ -6306,6 +6333,9 @@ export async function workspaceHarness(
       handedOverArchives,
       slotTimers,
     )
+    currentReader = made
+    return made
+  }
   const reader = createReader()
   if (attach) {
     await reader.attach(harness.service)
@@ -6511,6 +6541,8 @@ export async function workspaceHarness(
     outline,
     commands,
     viewFocusCommands,
+    /** The ids of the extension's own commands the fake editor ran to their end, answered or rejected, in order; see `registeredCommands`. @example await waitUntil(() => harness.settledExtensionCommands.includes('codebook.showLearningSummary'), 'the press to end', 5_000) */
+    settledExtensionCommands,
     articleOpens,
     articleReturns,
     /** Delivers a message as the pane that shows the study's content posts it: the Study pane, or the Learning summary view while a replay holds the summary composition and the Study pane is closed (Cycle 0051, DS-A). @example harness.receiveContext({ type: 'node-history-step', studyId, direction: 'next', unit: 'stop' }) */

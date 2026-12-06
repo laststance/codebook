@@ -4,7 +4,11 @@ import type {
   AGENT_SELECTION_FAILED_PANE_KEYBOARD_MESSAGES,
   CHAT_KEYBOARD_RETURNED_MESSAGES,
 } from '../constants'
-import { MILLISECONDS_PER_SECOND } from '../constants'
+import {
+  MILLISECONDS_PER_SECOND,
+  SHOW_LEARNING_SUMMARY_COMMAND,
+} from '../constants'
+import { StudyError } from '../errors'
 import {
   type NodeTestHistoryIndex,
   type NodeTestHistoryLearningDecision,
@@ -13,6 +17,7 @@ import { type ExtensionReplayPresentation } from '../utils/adaptExtensionReplay'
 import type { ServerReplayPresentation } from '../utils/adaptServerReplay'
 import { type NodeLearningMaterialOfHistory } from '../utils/projectNodeLearningSummary'
 import { showPlainNotice } from '../utils/showPlainNotice'
+import { thrownMessage } from '../utils/thrownMessage'
 
 /** What opening a replay reads: its history (a server replay's in its test-shaped view), the sidecars and the server presentation when it is one; see `StudyWorkspace.readNodeHistoryOpening`. */
 export type NodeHistoryOpening = {
@@ -107,7 +112,7 @@ const keyboardNoticesTold = new Set<KeyboardNotice>()
 interface KeyboardNoticeAction {
   /** The button's label, shown as written. */
   label: string
-  /** Runs only when the learner presses the button, never for a dismissed notice. It reports its own failure, because the notice's body has no place to report one. */
+  /** Runs only when the learner presses the button, never for a dismissed notice. A rejection is told as an error notice by {@link tellKeyboardNoticeOnce}; a step that ends a press quietly (nothing to show) resolves instead. */
   run: () => Promise<void>
 }
 
@@ -135,14 +140,41 @@ export function tellKeyboardNoticeOnce(
     void showPlainNotice(vscode.window, 'information', sentence)
     return true
   }
-  // A pressed button runs the notice's step; a dismissed or timed-out notice runs nothing.
-  void showPlainNotice(
-    vscode.window,
-    'information',
-    sentence,
-    action.label,
-  ).then((choice) => (choice === action.label ? action.run() : undefined))
+  // A pressed button runs the notice's step; a dismissed or timed-out notice runs nothing. A step that rejects is told as an error notice, as the editor tells a command that failed, so no step leaves an unhandled rejection.
+  void (async (): Promise<void> => {
+    const choice = await showPlainNotice(
+      vscode.window,
+      'information',
+      sentence,
+      action.label,
+    )
+    if (choice === action.label) await action.run()
+  })().catch((error: unknown) => {
+    void showPlainNotice(vscode.window, 'error', thrownMessage(error))
+  })
   return true
+}
+
+/**
+ * Brings the Learning summary of the replay shown now to the front for the button of a keyboard notice, by running the learner's own Show Learning Summary command ({@link SHOW_LEARNING_SUMMARY_COMMAND}); `StudyWorkspace.tellSummaryKeptBehindChat` passes it as its button's step.
+ *
+ * The command's handler looks the reader up when it runs, so a press reaches the reader the extension holds now: a notice told by a reader that the extension replaced since (a change of the workspace's folders) shows the current reader's summary, not nothing. A window with no replay shown refuses with `EVIDENCE_UNAVAILABLE`, which the command's registration keeps as the rejection's `cause` ({@link registerPlainCommand}); a notice that outlived its replay ends the press quietly on that refusal alone, and every other failure rejects.
+ * @throws What the command rejects with, except the refusal of a window with no replay shown; {@link tellKeyboardNoticeOnce} tells it as an error notice.
+ * @example await showLearningSummaryFromNotice() // the learner pressed Show Learning Summary on the notice
+ */
+export async function showLearningSummaryFromNotice(): Promise<void> {
+  try {
+    await vscode.commands.executeCommand(SHOW_LEARNING_SUMMARY_COMMAND)
+  } catch (error) {
+    // Only the refusal of a reader with no replay shown is quiet; the check reads the `cause` by shape, because an error of another realm is no `Error` of this one.
+    const refusal =
+      typeof error === 'object' && error !== null && 'cause' in error
+        ? error.cause
+        : undefined
+    const isNothingToShow =
+      refusal instanceof StudyError && refusal.code === 'EVIDENCE_UNAVAILABLE'
+    if (!isNothingToShow) throw error
+  }
 }
 
 /** The view types of the Application and the Study explanation: the own panes whose focus report an entry takes for no change of the learner's (the Repository Wiki is not among them). */

@@ -536,8 +536,64 @@ test('a sealed recording whose frame image disappears between the folder listing
   // Act
   const inventory = store.inventory(binding.studyId)
 
+  // Assert: the error is the look at that frame file, not at another entry.
+  await assert.rejects(inventory, {
+    code: 'ENOENT',
+    syscall: 'lstat',
+    path: new RegExp(`${frameName}$`),
+  })
+})
+
+// Value: protects=a recording folder whose store temporary file cannot be looked at (the look answers EACCES) failing its inventory with that error, so only a temporary file that is gone, never one that is unreadable, is skipped; fails_when=the inventory skips every failure of the look at a temporary name, so an entry it cannot inspect stays out of the recording's byte bounds; pins unchanged behavior: shown red with a mutant inventory that skips every error for temporary names; seam=node:fs/promises lstat answers EACCES for a context temporary file the folder holds; no_claim=a real permission denial of the operating system
+test('a recording inventory whose store temporary file cannot be looked at fails with that error and does not skip the file', async (context) => {
+  // Arrange: a sealed recording whose folder holds a context temporary file the look at it refuses.
+  const { store, binding } = await recordingHarness(context),
+    writer = await store.start(binding, 0)
+  writer.frame({ bytes: png, elapsedMs: 10, kind: 'stream' })
+  await writer.finish(100)
+  const temporaryName = `context.json.${randomUUID()}.tmp`
+  await writeFile(join(store.path(binding.studyId), temporaryName), '{}')
+  const lstat = fsPromises.lstat.bind(fsPromises)
+  context.mock.method(
+    fsPromises,
+    'lstat',
+    async (...parameters: Parameters<typeof fsPromises.lstat>) => {
+      // Only the look at the temporary file fails, and it is no missing-file failure.
+      if (String(parameters[0]).endsWith(temporaryName))
+        throw Object.assign(new Error('EACCES: permission denied, lstat'), {
+          code: 'EACCES',
+          syscall: 'lstat',
+        })
+      return lstat(...parameters)
+    },
+  )
+
+  // Act
+  const inventory = store.inventory(binding.studyId)
+
   // Assert
-  await assert.rejects(inventory, { code: 'ENOENT', syscall: 'lstat' })
+  await assert.rejects(inventory, { code: 'EACCES', syscall: 'lstat' })
+})
+
+// Value: protects=a recording folder that holds a link under a store temporary name still failing its inventory as a non-regular file, so a name that looks like the store's own temporary file admits nothing but a regular file; fails_when=the inventory takes a temporary name for a regular file without looking at what it is, so a link under it is counted and read through; pins unchanged behavior: shown red with a mutant inventory that skips the regular-file check for temporary names; seam=a symbolic link named header.json.<uuid>.tmp in the recording's folder; no_claim=a link swapped in between the listing and the look (the look does not follow links, so the same check refuses it)
+test('a recording inventory refuses a link under a store temporary name as a non-regular file', async (context) => {
+  // Arrange: a sealed recording whose folder holds a link named like the store's header temporary file.
+  const { directory, store, binding } = await recordingHarness(context),
+    writer = await store.start(binding, 0)
+  writer.frame({ bytes: png, elapsedMs: 10, kind: 'stream' })
+  await writer.finish(100)
+  const target = join(directory, 'outside.png')
+  await writeFile(target, png)
+  await symlink(
+    target,
+    join(store.path(binding.studyId), `header.json.${randomUUID()}.tmp`),
+  )
+
+  // Act
+  const inventory = store.inventory(binding.studyId)
+
+  // Assert
+  await assert.rejects(inventory, /non-regular file/)
 })
 
 test('simultaneous editor reservations cannot overfill a one-slot recording library', async (context) => {

@@ -271,6 +271,7 @@ import {
   type KeyboardPauseOfRecord,
   type ChatKeyboardReturnCause,
   type LeftoverProofKeyboard,
+  showLearningSummaryFromNotice,
   tellKeyboardNoticeOnce,
   STUDY_PANE_KINDS,
 } from './studyWorkspace/support'
@@ -19956,7 +19957,7 @@ export class StudyWorkspace {
   /**
    * Tells the learner, once in an editor session, that the Learning summary of the replay an agent asked for waits behind the view in front of the secondary side bar, and its controls in the bottom panel's codebook tab ({@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}); called by {@link showLearningSummary} in place of bringing it to the front.
    *
-   * In Antigravity the sentence is {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} with one button, {@link SHOW_LEARNING_SUMMARY_ACTION}: the Agent panel's side bar head shows only the conversation's controls, so the learner has no click on the summary to be told, and the button ({@link showSummaryFromKeptBehindNotice}) is the route that exists. Every other editor keeps the first sentence and gets no button.
+   * In Antigravity the sentence is {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} with one button, {@link SHOW_LEARNING_SUMMARY_ACTION}: the Agent panel's side bar head shows only the conversation's controls, so the learner has no click on the summary to be told, and the button is the route that exists. Its step ({@link showLearningSummaryFromNotice}) runs the learner's own Show Learning Summary command, not a method of this reader: the mark of this notice outlives the reader (the extension replaces it when the workspace's folders change), so a press must reach the reader the extension holds when it is pressed, which shows the summary where it stands ({@link showLearningSummary} with no entry flags: nothing moves). Every other editor keeps the first sentence and gets no button.
    * @example this.tellSummaryKeptBehindChat() // after an agent's codebook_playback open in VS Code
    */
   private tellSummaryKeptBehindChat(): void {
@@ -19972,28 +19973,9 @@ export class StudyWorkspace {
       LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE,
       {
         label: SHOW_LEARNING_SUMMARY_ACTION,
-        run: () => this.showSummaryFromKeptBehindNotice(),
+        run: showLearningSummaryFromNotice,
       },
     )
-  }
-
-  /**
-   * Brings the Learning summary to the front when the learner presses the button of the Antigravity notice ({@link tellSummaryKeptBehindChat}), as the learner's own Show Learning Summary does ({@link showLearningSummary} with no entry flags: its focus command takes the front of the secondary side bar, and nothing moves).
-   *
-   * The notice can stay on screen after the replay it names ended, so the press is checked against the reader as it is now: a reader that was closed has no summary to show ({@link showLearningSummary} would refuse with `EVIDENCE_UNAVAILABLE`), so nothing is shown, nothing is thrown and nothing of the closed replay opens; a replay that replaced it is the one {@link showLearningSummary} shows, and one that replaces it while the summary comes forward ends that reveal quietly ({@link showLearningSummary}'s `STALE_PRESENTATION` rule). Any other failure (the window lost the focus, the editor refused the focus command) is reported on the reader's layout line, as the summary placement notices report theirs ({@link tellSummaryOwnTab}).
-   * @example await this.showSummaryFromKeptBehindNotice() // the learner pressed Show Learning Summary on the notice
-   */
-  private async showSummaryFromKeptBehindNotice(): Promise<void> {
-    // A reader closed since the notice was told shows no summary.
-    if (!this.summaryComposition || this.closing || this.disposed) return
-    const lifetime = this.lifetime
-    try {
-      await this.showLearningSummary()
-    } catch (error) {
-      // A reader closed while the summary came forward ended the press quietly; any other failure is reported.
-      if (this.lifetime === lifetime && !this.closing && !this.disposed)
-        this.report('layout', error)
-    }
   }
 
   /**
