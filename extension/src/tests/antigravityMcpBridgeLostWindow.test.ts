@@ -1,0 +1,265 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { McpError } from '@modelcontextprotocol/sdk/types.js'
+
+import { startServer } from '../server'
+
+import { createHarness } from './helpers'
+import {
+  createFolders,
+  IDS,
+  writeDescriptor,
+} from './utils/devinMcpBridgeHarness'
+import { removeTestFolder } from './utils/removeTestFolder'
+
+const POSIX_ONLY = { skip: process.platform === 'win32' }
+
+/** The middle process of the chain: it starts the bridge with the pipes it was given, as Antigravity's `agy` starts an MCP server, and ends when the bridge ends. */
+const STAND_IN_FOR_AGY = `require('node:child_process')
+  .spawn(process.execPath, process.argv.slice(1), { stdio: 'inherit' })
+  .on('exit', (code) => process.exit(code ?? 1))`
+
+/** The fields a VS Code window's descriptor lacks next to a Devin Desktop one: it carries no Devin chat mark. */
+const NO_DEVIN_MARK = { devinChat: false, devinSetupInstallation: undefined }
+
+/** What the agent reads when the window was already gone before the call was sent; the repository folder is named `nextjs-dashboard` in these tests. */
+const NOT_RUN_TEXT =
+  'Codebook cannot reach the Antigravity window for nextjs-dashboard: the window was closed or reloaded, or its extension host ended. This call did not run. To fix it, open nextjs-dashboard in Antigravity, run Codebook: Set Up AI Chat if Codebook asks for it, reload the window, then ask again.'
+
+/** What the agent reads when the connection was cut while the call was running. */
+const OUTCOME_UNKNOWN_TEXT =
+  'Codebook lost the Antigravity window for nextjs-dashboard while this call was running: the window was closed or reloaded, or its extension host ended. Whether the call ran is unknown. To fix it, open nextjs-dashboard in Antigravity, run Codebook: Set Up AI Chat if Codebook asks for it, reload the window, then check the result with codebook_status before you repeat the call.'
+
+/**
+ * Makes the folder of a test repository named `nextjs-dashboard` beside the agent folder, so the sentences the agent reads can be asserted with a fixed folder name.
+ * @param agentDir - The agent folder of {@link createFolders}.
+ * @returns The real path of the new folder.
+ */
+async function makeRepositoryFolder(agentDir: string): Promise<string> {
+  const folder = join(dirname(agentDir), 'nextjs-dashboard')
+  await mkdir(folder)
+  return folder
+}
+
+/**
+ * Starts a loopback HTTP server that completes the MCP handshake and then cuts the connection of the first `tools/call` it receives, the way a window whose extension host ends while a call runs does.
+ * @returns The server's endpoint url, the methods of the JSON-RPC messages it received, and its close.
+ */
+async function startCuttingServer(): Promise<{
+  url: string
+  receivedMethods: string[]
+  close: () => Promise<void>
+}> {
+  const receivedMethods: string[] = []
+  const listener: Server = createServer((incoming, outgoing) => {
+    const chunks: Buffer[] = []
+    incoming.on('data', (chunk: Buffer) => chunks.push(chunk))
+    incoming.on('end', () => {
+      // The standing event stream is not offered, and a session release is accepted.
+      if (incoming.method === 'GET') {
+        outgoing.writeHead(405)
+        outgoing.end()
+        return
+      }
+      if (incoming.method === 'DELETE') {
+        outgoing.writeHead(200)
+        outgoing.end()
+        return
+      }
+      const message = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      receivedMethods.push(message.method)
+      if (message.method === 'initialize') {
+        outgoing.writeHead(200, {
+          'content-type': 'application/json',
+          'mcp-session-id': 'test-session',
+        })
+        outgoing.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: message.id,
+            result: {
+              protocolVersion: message.params.protocolVersion,
+              capabilities: { tools: {} },
+              serverInfo: { name: 'cutting', version: '1' },
+            },
+          }),
+        )
+        return
+      }
+      // The call is in flight: the request arrived and its answer never will.
+      if (message.method === 'tools/call') {
+        incoming.socket.destroy()
+        return
+      }
+      outgoing.writeHead(202)
+      outgoing.end()
+    })
+  })
+  await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve))
+  return {
+    url: `http://127.0.0.1:${(listener.address() as AddressInfo).port}/mcp`,
+    receivedMethods,
+    close: async (): Promise<void> => {
+      listener.closeAllConnections()
+      await new Promise<void>((resolve) => listener.close(() => resolve()))
+    },
+  }
+}
+
+// Value: protects=an Antigravity agent whose Codebook window was closed or reloaded after its connection was established: its next tool call gets an MCP error result (isError true) that names Antigravity and the repository folder, says the call did not run, and gives the fix, instead of a bare `fetch failed`; fails_when=the call fails as a JSON-RPC error with the HTTP client's text, the result is not an error result, or it leaves out the folder, the did-not-run sentence or the fix; no_claim=what Antigravity's Agent panel shows for an error result (the native check measures that); a window that came back on another port
+test(
+  'a tool call after the window behind an established Antigravity connection went away answers an error result that says the call did not run and what to do',
+  { ...POSIX_ONLY, timeout: 40_000 },
+  async (context) => {
+    // Arrange
+    const harness = await createHarness(),
+      endpoint = await startServer(harness.service),
+      { agentDir } = await createFolders(context),
+      repositoryFolder = await makeRepositoryFolder(agentDir)
+    context.after(async () => {
+      await endpoint.close()
+      await harness.close()
+    })
+    await writeDescriptor(agentDir, 1, repositoryFolder, process.pid, {
+      ...endpoint.descriptor,
+      instanceId: IDS[1],
+      workspace: repositoryFolder,
+      ...NO_DEVIN_MARK,
+    })
+    const client = new Client({
+      name: 'antigravity-lost-window-test',
+      version: '1.0',
+    })
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [
+        '-e',
+        STAND_IN_FOR_AGY,
+        join(__dirname, '../claudeMcpBridgeEntry.js'),
+        agentDir,
+        'antigravity',
+      ],
+      cwd: repositoryFolder,
+      env: { PATH: process.env.PATH ?? '' },
+    })
+    context.after(() => client.close())
+    await client.connect(transport)
+    const beforeStop = await client.callTool({
+      name: 'codebook_status',
+      arguments: {},
+    })
+    assert.notEqual(beforeStop.isError, true)
+    // Act
+    await endpoint.close()
+    const afterStop = await client.callTool({
+      name: 'codebook_status',
+      arguments: {},
+    })
+    // Assert
+    assert.deepEqual(afterStop, {
+      isError: true,
+      content: [{ type: 'text', text: NOT_RUN_TEXT }],
+    })
+  },
+)
+
+// Value: protects=an Antigravity agent whose window went away while a tool call was running: the call gets an MCP error result that says its outcome is unknown and to check codebook_status before repeating it, never "did not run" (the request had reached the window); fails_when=the call fails as a JSON-RPC error, or the result says the call did not run, or leaves out the check with codebook_status; no_claim=whether the window ran the call (the stand-in server received it and never answered); what Antigravity's Agent panel shows for the result
+test(
+  'a tool call whose connection is cut while it runs answers an error result that says its outcome is unknown',
+  { ...POSIX_ONLY, timeout: 40_000 },
+  async (context) => {
+    // Arrange
+    const { agentDir } = await createFolders(context),
+      repositoryFolder = await makeRepositoryFolder(agentDir),
+      cutting = await startCuttingServer()
+    context.after(() => cutting.close())
+    await writeDescriptor(agentDir, 1, repositoryFolder, process.pid, {
+      url: cutting.url,
+      workspace: repositoryFolder,
+      ...NO_DEVIN_MARK,
+    })
+    const client = new Client({
+      name: 'antigravity-lost-window-test',
+      version: '1.0',
+    })
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [
+        '-e',
+        STAND_IN_FOR_AGY,
+        join(__dirname, '../claudeMcpBridgeEntry.js'),
+        agentDir,
+        'antigravity',
+      ],
+      cwd: repositoryFolder,
+      env: { PATH: process.env.PATH ?? '' },
+    })
+    context.after(() => client.close())
+    await client.connect(transport)
+    // Act
+    const result = await client.callTool({
+      name: 'codebook_status',
+      arguments: {},
+    })
+    // Assert
+    assert.deepEqual(result, {
+      isError: true,
+      content: [{ type: 'text', text: OUTCOME_UNKNOWN_TEXT }],
+    })
+    assert.deepEqual(cutting.receivedMethods, [
+      'initialize',
+      'notifications/initialized',
+      'tools/call',
+    ])
+  },
+)
+
+// Value: protects=Cursor's bridge keeping its failure when its window goes away after the connection was established: the tool call fails as a JSON-RPC error with the HTTP client's text, as it did before Antigravity's error result existed, so the shared bridge changes nothing for a Cursor learner; fails_when=the Cursor bridge answers an error result (the Antigravity option leaks into the shared bridge) or any other text; no_claim=that Cursor's own text is good (it is the unchanged one); the Devin Desktop and Claude Code bridges (their tests cover them)
+test(
+  'a tool call after the window behind an established Cursor connection went away still fails as a request error',
+  { ...POSIX_ONLY, timeout: 40_000 },
+  async (context) => {
+    // Arrange
+    const harness = await createHarness(),
+      endpoint = await startServer(harness.service),
+      directory = await mkdtemp(join(tmpdir(), 'codebook-cursor-lost-window-'))
+    context.after(async () => {
+      await endpoint.close()
+      await harness.close()
+      await removeTestFolder(directory)
+    })
+    const descriptorPath = join(directory, 'current.connection.json')
+    await writeFile(descriptorPath, JSON.stringify(endpoint.descriptor), {
+      mode: 0o600,
+    })
+    const client = new Client({
+      name: 'cursor-lost-window-test',
+      version: '1.0',
+    })
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [join(__dirname, '../cursorMcpBridgeEntry.js'), descriptorPath],
+    })
+    context.after(() => client.close())
+    await client.connect(transport)
+    await client.callTool({ name: 'codebook_status', arguments: {} })
+    // Act
+    await endpoint.close()
+    const outcome = client.callTool({ name: 'codebook_status', arguments: {} })
+    // Assert
+    await assert.rejects(outcome, (error: unknown) => {
+      assert.ok(error instanceof McpError)
+      assert.equal(error.code, -32603)
+      assert.equal(error.message, 'MCP error -32603: fetch failed')
+      return true
+    })
+  },
+)

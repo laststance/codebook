@@ -23,12 +23,16 @@ import { BRIDGE_INPUT_CLOCK } from './utils/bridgeInputClock'
 import { BRIDGE_RELEASE_BOUND } from './utils/bridgeReleaseBound'
 import { holdBridgeInput, type BridgeInputHold } from './utils/holdBridgeInput'
 import {
+  lostWindowToolResult,
+  type LostWindowWords,
+} from './utils/lostWindowToolResult'
+import {
   readBridgeDescriptor,
   type DescriptorExpectation,
 } from './utils/readBridgeDescriptor'
 import { runUnderAbortSignal } from './utils/runUnderAbortSignal'
 
-/** The error of a request refused because the bridge's stop began, and the reason its stop signal carries. */
+/** The error of a request refused because the bridge's stop began, and the reason its stop signal carries; a bridge started with `lostWindow` words uses `lostWindow.closed` instead. */
 const BRIDGE_CLOSED_SENTENCE = 'Codebook Cursor MCP bridge has closed.'
 
 /** The error of a handshake that did not finish within its time limit. */
@@ -219,6 +223,7 @@ function listenForServingStop(
  * @param onClosed - Called once the bridge's cleanup has completed after stdin closed or the stdio transport closed, also after a signal, which closes the stdio transport, and after a stop during the first handshake (see the return value); the Devin Desktop bridge entry ends its process there, so a lookup that never settles cannot keep it alive. Cursor's bridge passes none and ends with its event loop.
  * @param beforeUpstream - Check run before every upstream reinitialization after the first connection (an expired session); when it resolves `false` the bridge ends (cleanup, then `onClosed`) instead of reconnecting, and when it rejects only that request fails. A stop (end of input or a signal) cuts a replacement handshake short; after it no session opens and no request is sent, neither a new one nor a replay. The Devin Desktop bridge passes its receipts check; Cursor's bridge passes none.
  * @param onRefused - Check run when the server refuses a request with HTTP 401 or 403 (a removed setup unmarks the window, a take-back rotates the token). When it resolves `false` the bridge ends as for `beforeUpstream`; when it resolves `true` or rejects, only that request fails; the request is never sent again, because only the exact 404 `Unknown MCP session` is safe to retry. Also run when a stop cut a replacement handshake short, suppressed a request or interrupted one still in flight (the ones that come while such a check runs share it), so a setup removed or replaced meanwhile still ends the bridge with its line. The Devin Desktop bridge passes the same check as `beforeUpstream`; Cursor's bridge passes none and a refusal fails the request as before.
+ * @param lostWindow - The sentences of an editor whose agent must read a lost window as a tool error; the Antigravity entry passes them ({@link ANTIGRAVITY_BRIDGE_WORDS}). When set, a `tools/call` that fails because the window's server no longer answers (a refused connection, a connection cut in flight, the bridge's own stop) is answered with an `isError` result instead of a thrown error, every other request fails with `lostWindow.closed` in place of Cursor's closed sentence, and an HTTP refusal (401, 403), the retried 404 and a timeout keep failing as before. The Cursor, Devin Desktop and Claude Code bridges pass none and keep their errors.
  * @returns
  * - `'serving'` once the first connection is up and the bridge serves its client (its later stop calls `onClosed`)
  * - `'stopped'` when the client ended the bridge during its first handshake (the end of stdin, a read error on it, SIGTERM or SIGINT), or its startup input stayed at {@link BRIDGE_STARTUP_INPUT_LIMIT_BYTES} for {@link BRIDGE_STARTUP_INPUT_FULL_WAIT_MS} without the first connection coming up (counted from the first time a hold of stdin reached that limit, across the Devin Desktop bridge's attempts): the handshake was cut, a best-effort DELETE went out for the session the server had named (none when no answer named one), and `onClosed` was called once; nothing is written and the exit code is left as it was
@@ -233,8 +238,10 @@ export async function runCursorMcpBridge(
   onClosed?: () => void,
   beforeUpstream?: () => Promise<boolean>,
   onRefused?: () => Promise<boolean>,
+  lostWindow?: LostWindowWords,
 ): Promise<'serving' | 'stopped'> {
   const startedAt = Date.now()
+  const closedSentence = lostWindow?.closed ?? BRIDGE_CLOSED_SENTENCE
   // The read of the descriptor spends the same startup budget as the handshake.
   const descriptor = await readBridgeDescriptor(
     descriptorPath,
@@ -251,7 +258,7 @@ export async function runCursorMcpBridge(
   // Marks the stop as begun, synchronously: no session opens and no request is sent from here on, and a handshake in flight stops being waited for. Idempotent, so a repeated signal or end changes nothing.
   const markClosed = (): void => {
     closed = true
-    shutdownStarted.abort(new Error(BRIDGE_CLOSED_SENTENCE))
+    shutdownStarted.abort(new Error(closedSentence))
   }
   // Every transport to the instance carries the bearer token and the caller's header; a release names the session it ends.
   const openTransport = (sessionId?: string): StreamableHTTPClientTransport =>
@@ -340,7 +347,7 @@ export async function runCursorMcpBridge(
   // Fails a request that the stop suppressed, after the stop's setup check.
   const failAfterStop = async (): Promise<never> => {
     await checkSetupOnStop()
-    throw new Error(BRIDGE_CLOSED_SENTENCE)
+    throw new Error(closedSentence)
   }
   // A replacement handshake that the stop cut short gets the stop's setup check; any failed handshake gets the refusal handling of a refused request.
   const failAfterHandshake = async (error: unknown): Promise<never> => {
@@ -365,7 +372,7 @@ export async function runCursorMcpBridge(
   }
   // Fails a request that would open a session after shutdown began: no replacement session outlives the bridge.
   const refuseIfClosed = (): void => {
-    if (closed) throw new Error(BRIDGE_CLOSED_SENTENCE)
+    if (closed) throw new Error(closedSentence)
   }
   // Opens the replacement for an expired session and releases the old one; run by the first request that got the exact 404.
   const openReplacement = async (
@@ -384,7 +391,7 @@ export async function runCursorMcpBridge(
     // A refusal's end path can mark the stop between the handshake's end and this step.
     if (closed) {
       await closeUpstream(next)
-      throw new Error(BRIDGE_CLOSED_SENTENCE)
+      throw new Error(closedSentence)
     }
     active = next
     await closeUpstream(previous)
@@ -450,14 +457,20 @@ export async function runCursorMcpBridge(
     ),
   )
   // callTool takes its request options after the optional result schema, unlike discovery and resource reads.
-  server.setRequestHandler(CallToolRequestSchema, (request, extra) =>
-    forward((client) =>
+  server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
+    const forwarded = forward((client) =>
       client.callTool(request.params, undefined, {
         signal: extra.signal,
         timeout: CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS,
       }),
-    ),
-  )
+    )
+    // The agent reads a gone window as a tool error it can act on; a failure of any other kind is thrown as before.
+    return lostWindow
+      ? forwarded.catch((error: unknown) =>
+          lostWindowToolResult(error, lostWindow),
+        )
+      : forwarded
+  })
   server.setRequestHandler(ListResourcesRequestSchema, (request, extra) =>
     forward((client) =>
       client.listResources(request.params, {
