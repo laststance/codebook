@@ -61,7 +61,42 @@ test('the LLM Wiki view’s welcome content shows only in the none state, per ho
           'The Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)',
         ],
       },
+      {
+        when: 'codebook.llmWiki.state == none && codebook.host == antigravity',
+        lines: [
+          "Explore this project through source-linked chapters, diagrams and questions, written by your editor's AI.",
+          "In Antigravity the Agent panel's agent writes the LLM Wiki. Open the Agent panel and ask it: /codebook Generate the LLM Wiki for this project",
+          'Codebook does not hand the request to the Agent panel yet, so this view has no Generate button.',
+          'The Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)',
+        ],
+      },
     ],
+  )
+})
+
+// Value: protects=a learner in Antigravity is never told to use Copilot Chat or given a button that hands the request to a chat Antigravity does not have; fails_when=the Antigravity row names Copilot, links Generate or Update LLM Wiki, or stops naming the Agent panel and the request to ask it; no_claim=that the Agent panel then writes the Wiki (a later cycle builds the hand-over; the skill's own guidance does that today); seam=the packaged manifest
+test('the Antigravity welcome row of the LLM Wiki view names the Agent panel and the request to ask, with no Copilot and no command link that hands the request to a chat', async () => {
+  // Arrange
+  const manifest = await readManifest()
+
+  // Act
+  const row = manifest.contributes.viewsWelcome.find(
+    (entry) =>
+      entry.view === 'codebook.llmWiki' &&
+      entry.when.includes('codebook.host == antigravity'),
+  )
+
+  // Assert
+  assert.equal(row?.view, 'codebook.llmWiki')
+  assert.doesNotMatch(row?.contents ?? '', /copilot/i)
+  assert.doesNotMatch(
+    row?.contents ?? '',
+    /command:codebook\.(generateDeepWiki|updateDeepWiki)/,
+  )
+  assert.match(row?.contents ?? '', /Agent panel/)
+  assert.match(
+    row?.contents ?? '',
+    /\/codebook Generate the LLM Wiki for this project/,
   )
 })
 

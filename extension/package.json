@@ -401,6 +401,11 @@
         "contents": "Explore this project through source-linked chapters, diagrams and questions, written by your editor's AI.\n[Generate LLM Wiki](command:codebook.generateDeepWiki)\nIt runs through Cursor's agent CLI (cursor-agent), uses your Cursor plan and can take several minutes. You can keep working.\nThe Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)"
       },
       {
+        "view": "codebook.llmWiki",
+        "when": "codebook.llmWiki.state == none && codebook.host == antigravity",
+        "contents": "Explore this project through source-linked chapters, diagrams and questions, written by your editor's AI.\nIn Antigravity the Agent panel's agent writes the LLM Wiki. Open the Agent panel and ask it: /codebook Generate the LLM Wiki for this project\nCodebook does not hand the request to the Agent panel yet, so this view has no Generate button.\nThe Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)"
+      },
+      {
         "view": "codebook.learningOutline",
         "contents": "Connect the application screen with its actual code.\n[Open Study workspace](command:codebook.openStudyWorkspace)"
       }

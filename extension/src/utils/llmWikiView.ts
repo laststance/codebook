@@ -29,6 +29,7 @@ import {
   type LlmWikiViewFacts,
   type LlmWikiViewModel,
 } from './readLlmWikiViewState'
+import type { WikiWelcomeHost } from './wikiWelcomeHostOf'
 
 type ReadyFacts = Extract<LlmWikiViewFacts, { kind: 'ready' }>
 
@@ -46,8 +47,8 @@ export type LlmWikiViewOptions = {
     | 'window'
     | 'workspace'
   >
-  /** The editor host, set as the context key the welcome content is chosen by. */
-  host: 'vscode' | 'cursor'
+  /** The welcome host of the editor ({@link wikiWelcomeHostOf}), set as the context key the welcome content is chosen by. */
+  host: WikiWelcomeHost
   /** Reads the facts the rows are made of, without the freshness check ({@link readLlmWikiViewFacts}). */
   readFacts: () => Promise<LlmWikiViewFacts>
   /** Runs the freshness check of the Wiki in the project and folder the shown facts name, so a setting that changed meanwhile cannot make it inspect another Wiki. */

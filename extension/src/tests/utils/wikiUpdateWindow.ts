@@ -144,6 +144,7 @@ export type HeldUpdateStep =
  * @param options.projectRoot - Canonical folder the window has open.
  * @param options.outputSetting - Value of `codebook.wikiOutputDirectory`; `.codebook/wiki` when omitted.
  * @param options.cursor - Whether the host is Cursor (the agent runs through its CLI) instead of VS Code (chat plus watch).
+ * @param options.editorEnv - The application name and URI scheme the editor reports, for a window that is not VS Code or Cursor (`{ appName: 'Antigravity IDE', uriScheme: 'antigravity-ide' }`, `{ uriScheme: 'devin' }`); VS Code's own values when omitted.
  * @param options.chatFails - Makes VS Code's chat command throw: "Chat is unavailable" for `true`, the given message for a text.
  * @param options.chatReply - What VS Code's chat command resolves with once it took the request, as it does with `blockOnResponse` when the chat's response completed (`{}`), completed with an error (`{ errorDetails }`) or waits for a confirmation (`{ type: 'confirmation' }`); a reply that waits for a confirmation, at once, when omitted, so the chat counts as working. A promise that never settles is a chat that never answers.
  * @param options.chatAnswerClock - Sleep handed to the start of the update in the chat (the hand-over of the request, the looks at the Wiki's output and the wait for the first answer), so a test can pass the bound of the session's start and the 30 second bound without waiting.
@@ -180,6 +181,7 @@ export async function openWikiUpdateWindow(options: {
   projectRoot: string
   outputSetting?: string
   cursor?: boolean
+  editorEnv?: { appName?: string; uriScheme?: string }
   remoteName?: string
   chatFails?: boolean | string
   chatReply?: () => Promise<unknown>
@@ -687,6 +689,7 @@ export async function openWikiUpdateWindow(options: {
         TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
         env: {
           ...(options.cursor ? { appName: 'Cursor' } : {}),
+          ...options.editorEnv,
           ...(options.remoteName ? { remoteName: options.remoteName } : {}),
           asExternalUri: keepLocalAddress,
           openExternal: async () => true,

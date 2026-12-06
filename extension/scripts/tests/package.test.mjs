@@ -567,16 +567,55 @@ const NODE_23_TO_25_ADDITIONS = [
   },
 ]
 
-// Value: protects=Codebook activating in an editor whose extension host runs Node 22 (Antigravity IDE 2.10.0): the bundle that host loads names none of the Node 23 to 25 additions in the list, so no call to a function that host lacks hides in code the install floor lets through; fails_when=the shipped `dist/extension.js` names one of the listed APIs (a dependency's feature check included, which is then to be judged by hand); no_claim=every Node 23+ API (the list is the additions the bundle could reach, not all of them) and the bridges, which run on the learner's own Node 24 or newer, not on the host's
-test('the extension bundle names no API that Node 22 lacks and Node 23 to 25 added', () => {
+/** The bundles the editor's own extension host loads, so Antigravity's Node 22 runs them: the extension itself and the Wiki reader's page worker, a worker thread that module starts in the host's process. The bridges, the Vite launcher and the bootstraps run on the learner's own Node or Bun, not on the host's. */
+const EDITOR_HOST_BUNDLES = [
+  'extension/dist/extension.js',
+  'extension/dist/wikiPageWorker.js',
+]
+
+// Value: protects=Codebook activating in an editor whose extension host runs Node 22 (Antigravity IDE 2.10.0): the bundles that host loads (the extension and the Wiki page worker) name none of the Node 23 to 25 additions in the list, so no call to a function that host lacks hides in code the install floor lets through; fails_when=the shipped `dist/extension.js` or `dist/wikiPageWorker.js` names one of the listed APIs (a dependency's feature check included, which is then to be judged by hand); no_claim=every Node 23+ API (the list is the additions the bundle could reach, not all of them) and the bridges, which run on the learner's own Node 24 or newer, not on the host's
+test('the bundles the editor host loads name no API that Node 22 lacks and Node 23 to 25 added', () => {
   // Arrange
-  const bundle = original.get('extension/dist/extension.js').toString('utf8')
+  const bundles = EDITOR_HOST_BUNDLES.map((path) => ({
+    path,
+    text: original.get(path).toString('utf8'),
+  }))
   // Act
-  const named = NODE_23_TO_25_ADDITIONS.filter(({ pattern }) =>
-    pattern.test(bundle),
-  ).map(({ name }) => name)
+  const named = bundles.flatMap(({ path, text }) =>
+    NODE_23_TO_25_ADDITIONS.filter(({ pattern }) => pattern.test(text)).map(
+      ({ name }) => `${path}: ${name}`,
+    ),
+  )
   // Assert
   assert.deepEqual(named, [])
+})
+
+// Value: protects=the Node 23 to 25 scan above can fail: every pattern of the list matches a call to the API it names; fails_when=a pattern is mistyped, loses its word boundary or its dot, or a pattern is added without a sample here, so the scan passes while naming nothing it was written to find; no_claim=that a bundle holds no such call (the scan above reads the bundles)
+test('every pattern of the Node 22 API scan matches a sample call of the API it names', () => {
+  // Arrange
+  const samples = {
+    'RegExp.escape': 'RegExp.escape(text)',
+    'Error.isError': 'if (Error.isError(value)) {}',
+    Float16Array: 'new Float16Array(2)',
+    'Math.f16round': 'Math.f16round(1.337)',
+    'Math.sumPrecise': 'Math.sumPrecise([0.1, 0.2])',
+    'Atomics.pause': 'Atomics.pause()',
+    'Promise.try': 'Promise.try(() => work())',
+    'Intl.DurationFormat': 'new Intl.DurationFormat("en")',
+    URLPattern: 'new URLPattern({ pathname: "/a" })',
+    'Uint8Array.fromBase64 or fromHex': 'Uint8Array.fromHex("ff")',
+    'toBase64, toHex, setFromBase64 or setFromHex': 'bytes.toBase64()',
+  }
+  // Act
+  const missed = NODE_23_TO_25_ADDITIONS.filter(
+    ({ name, pattern }) => !pattern.test(samples[name] ?? ''),
+  ).map(({ name }) => name)
+  // Assert
+  assert.deepEqual(missed, [])
+  assert.deepEqual(
+    NODE_23_TO_25_ADDITIONS.map(({ name }) => name),
+    Object.keys(samples),
+  )
 })
 
 for (const [label, revision] of [

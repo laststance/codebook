@@ -17,10 +17,14 @@ test('an editor whose URI scheme is antigravity-ide is Antigravity', () => {
 test('an editor whose application name contains cursor is Cursor, in any letter case', () => {
   // Arrange
   const env = { appName: 'Cursor', uriScheme: 'cursor' }
+  const upperCaseEnv = { appName: 'CURSOR', uriScheme: 'cursor' }
+  const lowerCaseEnv = { appName: 'cursor', uriScheme: 'cursor' }
   // Act
-  const host = editorHost(env)
+  const hosts = [env, upperCaseEnv, lowerCaseEnv].map((editor) =>
+    editorHost(editor),
+  )
   // Assert
-  assert.equal(host, 'cursor')
+  assert.deepEqual(hosts, ['cursor', 'cursor', 'cursor'])
 })
 
 // Value: protects=Devin Desktop is still recognized by its `devin` URI scheme, so its own setup, removal and bridge apply; fails_when=Devin Desktop resolves to VS Code or Antigravity; no_claim=a real Devin Desktop window

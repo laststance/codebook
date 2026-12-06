@@ -170,6 +170,7 @@ import {
   answerDeepWikiQuestion,
   answerDeepWikiQuestionWithPrompt,
 } from './utils/answerDeepWikiQuestion'
+import { antigravityWikiRefusal } from './utils/antigravityWikiRefusal'
 import { assertNoLinkOnWikiPath } from './utils/assertNoLinkOnWikiPath'
 import { buildWikiGeneratePrompt } from './utils/buildWikiGeneratePrompt'
 import { buildWikiUpdatePrompt } from './utils/buildWikiUpdatePrompt'
@@ -333,6 +334,7 @@ import {
   type WikiUpdateOutput,
 } from './utils/wikiUpdateRun'
 import { WikiUpdateTimeoutError } from './utils/wikiUpdateTimeoutError'
+import { wikiWelcomeHostOf } from './utils/wikiWelcomeHostOf'
 import { withDevinSetupLock } from './utils/withDevinSetupLock'
 
 let stopExtension: (() => Promise<void>) | undefined
@@ -4346,6 +4348,12 @@ export function activate(
       'update',
       async () => {
         const { projectRoot, wikiOutput, host } = await wikiRunPlace()
+        // Antigravity has no Copilot Chat to hand the request to and no hand-over to its Agent panel yet (Issue 412, I7): say how to ask the panel, before any check, marker or chat.
+        const agentPanelRefusal = antigravityWikiRefusal(editorKind, 'update')
+        if (agentPanelRefusal !== undefined) {
+          refuseWikiStart(host, wikiOutput, agentPanelRefusal)
+          return
+        }
         let start: WikiUpdateStart | undefined
         try {
           start = await checkWikiUpdateStart(
@@ -4639,6 +4647,12 @@ export function activate(
       'generate',
       async () => {
         const { projectRoot, wikiOutput, host } = await wikiRunPlace()
+        // Antigravity has no Copilot Chat to hand the request to and no hand-over to its Agent panel yet (Issue 412, I7): say how to ask the panel, before the confirmation, the marker or any chat.
+        const agentPanelRefusal = antigravityWikiRefusal(editorKind, 'generate')
+        if (agentPanelRefusal !== undefined) {
+          refuseWikiGenerate(host, wikiOutput, agentPanelRefusal)
+          return
+        }
         const { outputDirectory } = wikiOutput
         const start = await startWikiGenerate({
           wikiOutput,
@@ -5274,7 +5288,7 @@ export function activate(
     }
     const llmWikiView = createLlmWikiView({
       editor: vscode,
-      host: wikiHost,
+      host: wikiWelcomeHostOf(editorKind),
       debounceMs: LLM_WIKI_REFRESH_DEBOUNCE_MS,
       pollMs: LLM_WIKI_POLL_MS,
       readFacts: () =>
