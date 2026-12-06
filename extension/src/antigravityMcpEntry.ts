@@ -36,7 +36,7 @@ export interface AntigravityEntrySpec {
  * - `waiting`: Codebook showed this entry and waits for the learner to put it there; it proves nothing about what the file holds.
  * - `handed-out`: a look at the file found exactly this entry, so it is the entry Codebook handed out; a later setup that finds it there leaves it alone, and the removal names the command that takes it away.
  */
-type AntigravityEntryRecord = AntigravityEntrySpec & {
+export type AntigravityEntryRecord = AntigravityEntrySpec & {
   state: 'waiting' | 'handed-out'
 }
 
@@ -265,6 +265,16 @@ function differencesFrom(
 }
 
 /**
+ * Says whether a value `JSON.parse` gave is a JSON object, the one shape `mcp_config.json` and its `mcpServers` may have; called by {@link readAntigravityConfig}, which reads the file by the object's own keys.
+ * @param value - A value `JSON.parse` gave.
+ * @returns `true` for an object; `false` for an array, `null` and every other value.
+ * @example isJsonObject({ mcpServers: {} }) // => true
+ * @example isJsonObject([]) // => false
+ */
+const isJsonObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
  * Tells which paste a readable config needs, from what it holds.
  * @param mcpServers - The file's `mcpServers` object; `undefined` when it has none.
  * @param otherSettingCount - How many top-level members besides `mcpServers` the file holds.
@@ -319,20 +329,22 @@ export async function readAntigravityConfig(
   } catch {
     throw configRefusal(purpose, 'it is not valid JSON', 'Fix the file')
   }
-  const fileShape = z
-    .looseObject({ mcpServers: z.record(z.string(), z.unknown()).optional() })
-    .safeParse(parsed)
-  if (!fileShape.success)
+  if (
+    !isJsonObject(parsed) ||
+    (parsed.mcpServers !== undefined && !isJsonObject(parsed.mcpServers))
+  )
     throw configRefusal(
       purpose,
       'it does not hold a JSON object whose mcpServers, when present, is an object',
       'Fix the file',
     )
-  const { mcpServers, ...otherSettings } = fileShape.data
-  const layout = layoutOf(mcpServers, Object.keys(otherSettings).length)
-  if (mcpServers === undefined || !(CLAUDE_MCP_SERVER_NAME in mcpServers))
+  // Read by the own keys JSON.parse gave, never through a schema's copy: that copy drops a member named "__proto__", so a file whose only server or setting has that name would read as empty and be offered the whole file to paste over it.
+  const { mcpServers, ...otherSettings } = parsed
+  const servers = isJsonObject(mcpServers) ? mcpServers : undefined
+  const layout = layoutOf(servers, Object.keys(otherSettings).length)
+  if (servers === undefined || !Object.hasOwn(servers, CLAUDE_MCP_SERVER_NAME))
     return { layout, entry: 'missing' }
-  const differs = differencesFrom(mcpServers[CLAUDE_MCP_SERVER_NAME], spec)
+  const differs = differencesFrom(servers[CLAUDE_MCP_SERVER_NAME], spec)
   return { layout, entry: differs.length === 0 ? 'expected' : { differs } }
 }
 

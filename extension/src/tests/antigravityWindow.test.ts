@@ -86,7 +86,7 @@ async function newRepository(context: {
  * Loads the real activation boundary as one editor window whose server, studies and readers are stand-ins, so a test reads what the window registered and what the learner was told, without touching a user profile.
  * @param context - The test, which deactivates the window and removes its temporary folder afterwards.
  * @param editor - Which editor the window is ({@link EDITORS}).
- * @param options - `isClaudeCodeInstalled` whether the Claude Code extension is installed; `setUpAnswers` what the stand-in Antigravity setup answers, one per call (a thrown value is rejected); `pressButtons` the button the learner presses on each notification with buttons, one per notification (none is a dismissed notification; a function runs first, as another tool of the learner's changing a file while the notice stays open, and answers the button); `removalAnswer` the button of the removal's modal question; `removalFailure` what the stand-in removal throws; `learnerHome` the home folder whose `mcp_config.json` the Copy Entry button reads (the window's own home folder when none); `nodeSetting` the value of `codebook.nodeExecutable`; `refreshFailure` what the stand-in refresh at load throws; `folder` the repository folder an earlier window opened, which this window opens again (a new folder holding only `README.md` when none); `initialState` what the workspace storage holds when the window loads, as a window that was set up before holds its saved setup; `textDocuments` the documents the editor has open, which a test changes while a notice stays open (none when left out).
+ * @param options - `isClaudeCodeInstalled` whether the Claude Code extension is installed; `setUpAnswers` what the stand-in Antigravity setup answers, one per call (a thrown value is rejected); `pressButtons` the button the learner presses on each notification with buttons, one per notification (none is a dismissed notification; a function runs first, as another tool of the learner's changing a file while the notice stays open, and answers the button); `removalAnswer` the button of the removal's modal question; `removalFailure` what the stand-in removal throws; `learnerHome` the home folder whose `mcp_config.json` the Copy Entry button reads (the window's own home folder when none); `nodeSetting` the value of `codebook.nodeExecutable`; `refreshFailure` what the stand-in refresh at load throws; `folder` the repository folder an earlier window opened, which this window opens again (a new folder holding only `README.md` when none); `initialState` what the workspace storage holds when the window loads, as a window that was set up before holds its saved setup; `textDocuments` the documents the editor has open, which a test changes while a notice stays open (none when left out); `workspaceFolders` the folders the editor reports open (none when left out); `remoteName` the editor's `env.remoteName`, as an SSH, WSL or container window reports it (a local window when left out).
  * @returns The window's commands, the context keys it set, the provider registrations it made, what its Claude Code and Antigravity steps were asked, what the learner was shown and the clipboard; `directory` is the repository folder the window opened, and its extension and storage folders lie elsewhere, as an editor keeps them outside the repository.
  * @example const window = await editorWindow(context, 'antigravity', { setUpAnswers: [READY] })
  */
@@ -107,6 +107,8 @@ async function editorWindow(
     folder?: string
     initialState?: Record<string, unknown>
     textDocuments?: OpenDocument[]
+    workspaceFolders?: string[]
+    remoteName?: string
   } = {},
 ) {
   const directory = options.folder ?? (await newRepository(context))
@@ -146,6 +148,7 @@ async function editorWindow(
     antigravityCalls: string[] = [],
     antigravitySetUpInputs: Array<AntigravitySetupInput & { node: string }> =
       [],
+    antigravityRefreshInputs: AntigravitySetupInput[] = [],
     notices: Array<{ text: string; actions: string[] }> = [],
     questions: Array<{ message: string; actions: string[] }> = [],
     clipboard: string[] = []
@@ -189,6 +192,7 @@ async function editorWindow(
     env: {
       ...EDITORS[editor],
       machineId: 'machine-of-this-editor',
+      remoteName: options.remoteName,
       clipboard: {
         writeText: async (text: string): Promise<void> => {
           clipboard.push(text)
@@ -238,7 +242,9 @@ async function editorWindow(
       onDidChange: () => ({ dispose(): void {} }),
     },
     workspace: {
-      workspaceFolders: undefined,
+      workspaceFolders: options.workspaceFolders?.map((fsPath) => ({
+        uri: { fsPath },
+      })),
       textDocuments: options.textDocuments ?? [],
       onDidChangeWorkspaceFolders: (listener: () => void) => {
         folderListeners.push(listener)
@@ -392,8 +398,9 @@ async function editorWindow(
           if (answer instanceof Error) throw answer
           return answer
         },
-        refreshAntigravity: async () => {
+        refreshAntigravity: async (input: AntigravitySetupInput) => {
           antigravityCalls.push('refresh')
+          antigravityRefreshInputs.push(input)
           if (options.refreshFailure) throw options.refreshFailure
           return 'none'
         },
@@ -439,6 +446,7 @@ async function editorWindow(
     serverStarts,
     antigravityCalls,
     antigravitySetUpInputs,
+    antigravityRefreshInputs,
     openedDocuments,
     notices,
     questions,
@@ -718,6 +726,36 @@ test('an Antigravity window refreshes its setup at load and a VS Code window doe
   // Assert
   assert.deepEqual(antigravity.antigravityCalls, ['refresh'])
   assert.deepEqual(vscode.antigravityCalls, [])
+})
+
+// Value: protects=the two refusals that need to know the window: the Antigravity setup and the window-load refresh get the window's remote name (a remote window places nothing and refreshes nothing) and the folders it opened (a Node.js inside one is refused); fails_when=either step gets no remote name or no opened folders, so a remote window places its setup on the remote machine or a Node inside the project goes into the user-wide entry; no_claim=the refusals themselves (the setup tests)
+test('an Antigravity window hands its setup and its load refresh its remote name and its opened folders', async (context) => {
+  // Arrange
+  const folder = await newRepository(context)
+  const window = await editorWindow(context, 'antigravity', {
+    folder,
+    workspaceFolders: [folder],
+    remoteName: 'ssh-remote',
+  })
+  // Act
+  await window.commands.get('codebook.setupAiChat')!()
+  // Assert
+  const setUp = window.antigravitySetUpInputs[0]
+  const refresh = window.antigravityRefreshInputs[0]
+  assert.deepEqual(
+    {
+      setUpRemote: setUp?.remoteName,
+      setUpFolders: [...(setUp?.workspaceFolders ?? [])],
+      refreshRemote: refresh?.remoteName,
+      refreshFolders: [...(refresh?.workspaceFolders ?? [])],
+    },
+    {
+      setUpRemote: 'ssh-remote',
+      setUpFolders: [folder],
+      refreshRemote: 'ssh-remote',
+      refreshFolders: [folder],
+    },
+  )
 })
 
 // Value: protects=the learner of a window whose earlier setup cannot be brought to this installation (an edited skill, a Node that is gone) reading one warning with the way out, while the window still activates; fails_when=the failure is swallowed, shown as an error that stops activation, or shown without the step to run; no_claim=the failures' own sentences (the setup tests)

@@ -2874,11 +2874,15 @@ export function activate(
       claudeRemovalMessage(await removeClaudeCodeSetup(claudeSetupInput())),
     )
   }
-  /** What the Antigravity setup reads from this window each time it runs: the install folder, Codebook's private storage and the lookup of the external Node. @example await setUpAntigravity(antigravitySetupInput()) */
+  /** What the Antigravity setup reads from this window each time it runs: the install folder, Codebook's private storage, the lookup of the external Node, the opened folders (a Node inside one is refused) and the remote name (a remote window is refused). @example await setUpAntigravity(antigravitySetupInput()) */
   const antigravitySetupInput = (): AntigravitySetupInput => ({
     extensionPath: context.extensionPath,
     storageRoot: context.globalStorageUri.fsPath,
     resolveNode: resolveConfiguredNode,
+    workspaceFolders: (vscode.workspace.workspaceFolders ?? []).map(
+      (folder) => folder.uri.fsPath,
+    ),
+    remoteName: vscode.env.remoteName,
   })
   /** Hands the learner the entry the setup found missing from Antigravity's MCP config, with its three buttons; Check Again runs the setup once more. Not awaited by the command, so Set Up AI Chat ends without waiting for the learner; a failed button is one warning. @param waiting - What the setup answered. @example offerAntigravityPaste(result) */
   const offerAntigravityPaste = (

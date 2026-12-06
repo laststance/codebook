@@ -1472,3 +1472,200 @@ test(
     )
   },
 )
+
+// Value: protects=a learner whose Node.js 24 or later lies inside the project they opened (a node package in node_modules), also when the window opened the project through a link: setup refuses before it places anything and names the program, because the entry goes into a user-wide file and a reinstall of the project's dependencies can replace or remove that program for every Antigravity window; a Node outside the opened folders still sets up; fails_when=the entry names a Node inside the project, a skill, launcher or record is placed, a folder opened through a link lets that Node pass, or a Node outside the project is refused; no_claim=a real Node lookup (the stand-in answers its path)
+test(
+  'setup refuses a Node.js inside the opened project, also through a linked folder, and places nothing',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context, EMPTY_CONFIG)
+    const project = join(paths.directory, 'project')
+    const projectNode = join(project, 'node_modules', '.bin', 'node')
+    await mkdir(dirname(projectNode), { recursive: true })
+    await writeFile(projectNode, '#!/bin/sh\n')
+    await chmod(projectNode, 0o755)
+    const projectLink = join(paths.directory, 'project-link')
+    await symlink(project, projectLink)
+    const refusals: string[] = []
+    // Act
+    for (const folder of [project, projectLink]) {
+      refusals.push(
+        await setUpAntigravity(
+          paths.input({
+            workspaceFolders: [folder],
+            resolveNode: async () => projectNode,
+          }),
+        ).then(
+          () => 'set up',
+          (error: Error) => error.message,
+        ),
+      )
+    }
+    const storageAfterRefusals = await readdir(paths.storageRoot)
+    const skillsAfterRefusals = await exists(
+      join(paths.homeRoot, '.gemini', 'config', 'skills'),
+    )
+    const outside = await setUpAntigravity(
+      paths.input({ workspaceFolders: [project] }),
+    )
+    // Assert
+    const refusal = `The Node.js program ${projectNode} that Codebook's Antigravity server would run on lies inside the project you opened, where a reinstall of its dependencies can replace or remove it for every Antigravity window. Set Codebook: Node Executable to a Node.js 24 or later outside the project, then run Codebook: Set Up AI Chat again. Nothing was placed for Antigravity.`
+    assert.deepEqual(refusals, [refusal, refusal])
+    assert.deepEqual(storageAfterRefusals, [])
+    assert.equal(skillsAfterRefusals, false)
+    assert.equal(outside.state, 'waiting')
+  },
+)
+
+// Value: protects=a learner whose mcp_config.json holds a server or a top-level setting named __proto__ (JSON allows the name, and a schema's copy of the file drops it): the notice asks for the codebook member inside mcpServers, or for an mcpServers member beside the setting, never for the whole file, which pasted over the file would erase that server or setting; the file is left byte for byte; fails_when=such a file reads as empty and Copy Entry copies the whole file, or the file changes; no_claim=that the editor starts a server of that name
+test('a config whose only server or setting is named __proto__ is never offered the whole file to paste over it', async (context) => {
+  // Arrange
+  const serverFile =
+    '{"mcpServers":{"__proto__":{"command":"their-server","args":[]}}}'
+  const settingFile = '{"__proto__":{"theme":"dark"}}'
+  const withServer = await fixture(context, serverFile)
+  const withSetting = await fixture(context, settingFile)
+  // Act
+  const serverWaiting = await setUpAntigravity(withServer.input())
+  const settingWaiting = await setUpAntigravity(withSetting.input())
+  // Assert
+  assert.equal(copyTextOf(serverWaiting), withServer.memberText)
+  assert.equal(
+    copyTextOf(settingWaiting),
+    `"mcpServers": {\n  "codebook": {\n    "command": ${withSetting.quoted.node},\n    "args": [\n      ${withSetting.quoted.launcher},\n      ${withSetting.quoted.agent},\n      "antigravity"\n    ]\n  }\n}`,
+  )
+  assert.equal(await readFile(withServer.configPath, 'utf8'), serverFile)
+  assert.equal(await readFile(withSetting.configPath, 'utf8'), settingFile)
+})
+
+// Value: protects=a learner in a remote window (SSH, WSL or a container), where Codebook runs on the remote machine and the Agent panel on this machine can never start what a setup would place there: setup refuses with one sentence before it places anything, and the window-load refresh leaves an earlier setup of that storage as it is; fails_when=a skill, launcher or record is placed on the remote machine, the refusal is another sentence, or the refresh points the launcher at the remote installation; no_claim=the editor's own remote extension host (the window test checks that the window passes its remote name)
+test('setup in a remote window refuses with its sentence and places nothing, and the window-load refresh changes nothing there', async (context) => {
+  // Arrange
+  const remote = await fixture(context, EMPTY_CONFIG)
+  const setUpEarlier = await fixture(context, EMPTY_CONFIG)
+  await setUpAntigravity(setUpEarlier.input())
+  const pointerPath = join(
+    setUpEarlier.storageRoot,
+    'antigravity-mcp',
+    'current.json',
+  )
+  const pointerBefore = await readFile(pointerPath, 'utf8')
+  const newInstall = join(setUpEarlier.directory, 'extension-next')
+  await mkdir(join(newInstall, 'skills', 'codebook'), { recursive: true })
+  await writeFile(join(newInstall, 'skills', 'codebook', 'SKILL.md'), SKILL)
+  await writeFile(
+    join(newInstall, 'skills', 'codebook', 'publish-wiki.mjs'),
+    'console.log("publisher");\n',
+  )
+  // Act
+  const refusal = await setUpAntigravity(
+    remote.input({ remoteName: 'ssh-remote' }),
+  ).then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  const refreshed = await refreshAntigravity(
+    setUpEarlier.input({ remoteName: 'ssh-remote', extensionPath: newInstall }),
+  )
+  // Assert
+  assert.equal(
+    refusal,
+    "Codebook's Antigravity setup supports local windows only: in a remote window (SSH, WSL or a container) Codebook runs on the remote machine, where Antigravity's Agent panel cannot start its server. Nothing was placed for Antigravity.",
+  )
+  assert.deepEqual(await readdir(remote.storageRoot), [])
+  assert.equal(
+    await exists(join(remote.homeRoot, '.gemini', 'config', 'skills')),
+    false,
+  )
+  assert.equal(refreshed, 'none')
+  assert.equal(await readFile(pointerPath, 'utf8'), pointerBefore)
+})
+
+// Value: protects=a learner who pasted the entry Codebook showed and never pressed Check Again (the record still only waits), then runs the removal: Codebook's entry stands in the file, so the removal names the command that removes it, keeps the file byte for byte and keeps its record; fails_when=the record is forgotten while the entry stands (a later removal would no longer name the command), or the file changes; no_claim=the wording for a record of an entry a setup found in the file (the first removal test)
+test('a removal while Codebook only waits keeps its record and names the command when the shown entry was pasted', async (context) => {
+  // Arrange
+  const paths = await fixture(context, EMPTY_CONFIG)
+  await setUpAntigravity(paths.input())
+  await writeFile(paths.configPath, paths.fileText)
+  // Act
+  const removal = await removeAntigravitySetup(paths.input())
+  // Assert
+  assert.equal(
+    antigravityRemovalMessage(removal),
+    "Codebook removed its skill from Antigravity. Codebook's codebook entry still stands in ~/.gemini/config/mcp_config.json, and Codebook never removes it. Run ~/.gemini/bin/agy mcp remove codebook in a terminal, or delete that server from the file yourself; the Agent panel then loses Codebook's tools at the agent's next turn. Run Codebook: Remove Antigravity Setup again afterwards so Codebook forgets its record.",
+  )
+  assert.equal(await readFile(paths.configPath, 'utf8'), paths.fileText)
+  assert.equal(
+    (await readAntigravityEntryRecord(paths.storageRoot))?.state,
+    'waiting',
+  )
+})
+
+// Value: protects=a learner who was shown the entry (the record only waits) and put a codebook server of their own there instead: the removal forgets the record, keeps their server byte for byte, and says Codebook stopped waiting for the entry it had shown, never that it handed an entry out; fails_when=the sentence claims Codebook handed out an entry it only showed, the record stays, or the file changes; no_claim=the wording after a setup found the entry in the file (the removal test of a changed server)
+test('a removal while Codebook only waits keeps a codebook server of the learner and says the entry was only shown', async (context) => {
+  // Arrange
+  const paths = await fixture(context, EMPTY_CONFIG)
+  await setUpAntigravity(paths.input())
+  const learnersFile =
+    '{"mcpServers":{"codebook":{"command":"/usr/local/bin/their-server","args":[]}}}'
+  await writeFile(paths.configPath, learnersFile)
+  // Act
+  const removal = await removeAntigravitySetup(paths.input())
+  // Assert
+  assert.equal(
+    antigravityRemovalMessage(removal),
+    'Codebook removed its skill from Antigravity. Codebook stopped waiting for the codebook entry it had shown you: the codebook server in ~/.gemini/config/mcp_config.json is not that one, so it is yours, Codebook keeps it, and nothing was removed.',
+  )
+  assert.equal(await readFile(paths.configPath, 'utf8'), learnersFile)
+  assert.equal(await readAntigravityEntryRecord(paths.storageRoot), undefined)
+})
+
+// Value: protects=Check Again (a new setup) after a setup already found the entry in the file: it ends ready again, leaves the file byte for byte and keeps the record as the entry Codebook handed out, so the removal still names the command that removes it; fails_when=the second setup asks for a paste, writes the file, or turns the record back to waiting; no_claim=that the editor reloads the server
+test('Check Again with the entry in the file ends ready again and keeps the record of the handed-out entry', async (context) => {
+  // Arrange
+  const paths = await fixture(context)
+  await writeFile(paths.configPath, paths.fileText)
+  await setUpAntigravity(paths.input())
+  // Act
+  const again = await setUpAntigravity(paths.input())
+  // Assert
+  assert.deepEqual(again, { state: 'ready' })
+  assert.equal(await readFile(paths.configPath, 'utf8'), paths.fileText)
+  assert.equal(
+    (await readAntigravityEntryRecord(paths.storageRoot))?.state,
+    'handed-out',
+  )
+})
+
+// Value: protects=a codebook member that is no server at all (a string, null, an object without a string command): setup refuses it by its shape before anything is placed and shows the entry that would replace it; fails_when=such a member reads as missing (the learner would be handed a second codebook key to paste beside it), the parser's own error reaches the learner, or anything is placed; no_claim=other members of the file
+test('a codebook member that is a string, null or has no string command is refused for its shape and nothing is placed', async (context) => {
+  // Arrange
+  const members = [
+    '"a string"',
+    'null',
+    '{"args":[]}',
+    '{"command":7,"args":[]}',
+  ]
+  const outcomes: Array<{ refusal: string; expected: string }> = []
+  const leftovers: string[][] = []
+  // Act
+  for (const member of members) {
+    const paths = await fixture(
+      context,
+      `{"mcpServers":{"codebook":${member}}}`,
+    )
+    const refusal = await setUpAntigravity(paths.input()).then(
+      () => 'set up',
+      (error: Error) => error.message,
+    )
+    outcomes.push({
+      refusal,
+      expected: `The codebook entry in ~/.gemini/config/mcp_config.json is not the one Codebook needs (its shape), and Codebook did not add it. Codebook left the file as it is and placed nothing. Replace the codebook server there with "codebook": ${paths.entryOneLine}, or delete that server (its key is "codebook" inside mcpServers), then run Codebook: Set Up AI Chat again.`,
+    })
+    leftovers.push(await readdir(paths.storageRoot))
+  }
+  // Assert
+  for (const { refusal, expected } of outcomes) assert.equal(refusal, expected)
+  assert.deepEqual(leftovers, [[], [], [], []])
+})

@@ -15,6 +15,7 @@ import {
   readAntigravityEntryRecord,
   writeAntigravityEntryRecord,
   type AntigravityConfigReading,
+  type AntigravityEntryRecord,
   type AntigravityEntrySpec,
 } from './antigravityMcpEntry'
 import {
@@ -37,6 +38,8 @@ import {
 } from './cursorSkillDeployment'
 import { createStepOrder } from './utils/createStepOrder'
 import { isCommandStartable } from './utils/isCommandStartable'
+import { isInsideFolder } from './utils/isInsideFolder'
+import { realOrSame } from './utils/realOrSame'
 import { refreshSetupPieces } from './utils/refreshSetupPieces'
 import {
   PUT_FOLDER_IN_PLACE_OR_REMOVE_LINK,
@@ -52,6 +55,10 @@ export interface AntigravitySetupInput {
   storageRoot: string
   /** Resolves the external Node.js 24 or later the launcher and the bridge run on (the `codebook.nodeExecutable` setting), as the real path of the Node that passed the version check; the entry names exactly that path. */
   resolveNode: () => Promise<string>
+  /** The folders this window opened; the setup refuses a Node inside one of them. */
+  workspaceFolders?: readonly string[]
+  /** The editor's `env.remoteName`: set in an SSH, WSL or container window, where the setup refuses and the window-load refresh does nothing. */
+  remoteName?: string
   /** The home folder; tests pass a temporary one. */
   homeRoot?: string
   /** The operating system; tests pass their own. */
@@ -65,6 +72,30 @@ export const ANTIGRAVITY_WINDOWS_SENTENCE =
 /** What the learner reads when no external Node.js 24 or later could be resolved; the failure's own text can carry the program's stderr, so it never reaches the learner. Nothing was placed. */
 export const ANTIGRAVITY_NODE_FAILURE_SENTENCE =
   "Codebook could not find the program node, version 24 or later, which its Antigravity server runs on: Antigravity's own Node.js is older. Install Node.js 24 or later from nodejs.org (or set codebook.nodeExecutable to it), then run Codebook: Set Up AI Chat again. Nothing was placed for Antigravity."
+
+/** What the learner reads in a remote window, before anything is placed: Codebook runs on the remote machine there, so the skill, the launcher and the record would be placed there, and the Agent panel on this machine can never start them. */
+const ANTIGRAVITY_REMOTE_SENTENCE =
+  "Codebook's Antigravity setup supports local windows only: in a remote window (SSH, WSL or a container) Codebook runs on the remote machine, where Antigravity's Agent panel cannot start its server. Nothing was placed for Antigravity."
+
+/**
+ * Refuses a Node that lies inside a folder this window opened: the entry names it in a user-wide file, so a reinstall of the project's dependencies that replaces or removes it changes what every Antigravity window starts.
+ * Called by {@link setUpInOrder} once the Node passed its check, before anything is placed. Both sides are compared by their real paths, so a folder opened through a link counts too.
+ * @param node - The Node the entry would name.
+ * @param workspaceFolders - The folders this window opened.
+ * @throws One sentence naming the program, that it lies inside the project, and the setting to change; nothing for a Node outside every opened folder.
+ * @example await assertNodeOutsideProject('/usr/local/bin/node', ['/work/repo']) // resolves
+ */
+async function assertNodeOutsideProject(
+  node: string,
+  workspaceFolders: readonly string[],
+): Promise<void> {
+  const realNode = await realOrSame(node)
+  const realFolders = await Promise.all(workspaceFolders.map(realOrSame))
+  if (!realFolders.some((folder) => isInsideFolder(folder, realNode))) return
+  throw new Error(
+    `The Node.js program ${node} that Codebook's Antigravity server would run on lies inside the project you opened, where a reinstall of its dependencies can replace or remove it for every Antigravity window. Set Codebook: Node Executable to a Node.js 24 or later outside the project, then run Codebook: Set Up AI Chat again. Nothing was placed for Antigravity.`,
+  )
+}
 
 /** What the learner reads when another window is changing the Antigravity setup at this moment. */
 const ANTIGRAVITY_SETUP_BUSY_SENTENCE =
@@ -232,7 +263,7 @@ function describeWaiting(
  * Called by **Codebook: Set Up AI Chat** in an Antigravity window, by **Check Again** and by every later setup; setup is repeatable. Codebook never writes the MCP config (the editor's own program overwrites a server of the same name without asking, so no write by Codebook can tell the learner's server from its own): when the entry is not there yet, the result carries the exact entry for the learner to paste. Before anything is placed the Node.js 24 or later check and the look at the file run, so a refusal leaves nothing behind; the skill comes first among the placements, so a refused skill leaves no launcher.
  * @param input - See {@link AntigravitySetupInput}.
  * @returns `ready` once the file holds exactly the entry (and the record says Codebook handed it out); `waiting` with the sentence and the text to copy while it does not (the record then says Codebook waits for that entry).
- * @throws {@link ANTIGRAVITY_WINDOWS_SENTENCE} on Windows, {@link ANTIGRAVITY_NODE_FAILURE_SENTENCE}, the sentence for a file that cannot be used or a `codebook` entry that differs, the busy sentence, or the refusal sentence of the skill deployment.
+ * @throws {@link ANTIGRAVITY_REMOTE_SENTENCE} in a remote window, {@link ANTIGRAVITY_WINDOWS_SENTENCE} on Windows, {@link ANTIGRAVITY_NODE_FAILURE_SENTENCE}, the sentence of {@link assertNodeOutsideProject} for a Node inside an opened folder, the sentence for a file that cannot be used or a `codebook` entry that differs, the busy sentence, or the refusal sentence of the skill deployment.
  * @example await setUpAntigravity({ extensionPath, storageRoot, resolveNode }) // => { state: 'waiting', message: 'Codebook placed its skill for Antigravity. …', copyText: '{…}', configPath: '/work/me/.gemini/config/mcp_config.json' }
  */
 export function setUpAntigravity(
@@ -245,12 +276,15 @@ export function setUpAntigravity(
 async function setUpInOrder(
   input: AntigravitySetupInput,
 ): Promise<AntigravitySetupResult> {
+  // An empty name is no remote.
+  if (input.remoteName) throw new Error(ANTIGRAVITY_REMOTE_SENTENCE)
   if ((input.platform ?? process.platform) === 'win32')
     throw new Error(ANTIGRAVITY_WINDOWS_SENTENCE)
   // The entry names the Node that passed the version check by its real path, never a link of PATH: the entry goes into a user-wide file, and a link can lead somewhere else after a checkout or an install (Discussion 410).
   const node = await input.resolveNode().catch(() => {
     throw new Error(ANTIGRAVITY_NODE_FAILURE_SENTENCE)
   })
+  await assertNodeOutsideProject(node, input.workspaceFolders ?? [])
   const spec = antigravityEntrySpec(
     input.storageRoot,
     node,
@@ -292,7 +326,7 @@ async function setUpInOrder(
  * Brings an earlier Antigravity setup to this installation after an extension update, with no program run and no Node lookup.
  * Called once at activation. The entry the learner pasted names the launcher in Codebook's storage, which an update never moves, so only the launcher's pointer follows this installation, and only when a setup placed a launcher. The skill is checked only while its receipt says it is installed, so a skill the learner removed with the removal command is never reported. When the entry's record says a look found the entry in the learner's file (a record that only waits is skipped, because nothing was pasted), the Node it names is checked for being startable: an upgrade or removal of a versioned Node leaves the entry with a command that no longer exists, and Antigravity then starts nothing and says nothing (Issue 412 experiment E1). Every piece is tried, and the first failure is thrown once all were tried.
  * @param input - See {@link AntigravitySetupInput}.
- * @returns `'none'` when this storage holds neither a launcher nor an installed skill, no piece failed, or this is Windows; `'refreshed'` after the pieces were checked and brought current.
+ * @returns `'none'` when this storage holds neither a launcher nor an installed skill, no piece failed, or this is a remote window or Windows; `'refreshed'` after the pieces were checked and brought current.
  * @throws The first failure: the launcher's lock or pointer, the sentence for a recorded Node that is gone ({@link ANTIGRAVITY_NODE_GONE_SENTENCE}), or the skill's refusal (an edited or deleted skill is the learner's choice, shown as one warning).
  * @example await refreshAntigravity(input) // => 'none'
  */
@@ -320,7 +354,8 @@ async function verifyRecordedNode(storageRoot: string): Promise<void> {
 function refreshInOrder(
   input: AntigravitySetupInput,
 ): Promise<'none' | 'refreshed'> {
-  if ((input.platform ?? process.platform) === 'win32')
+  // A remote window's storage is the remote machine's, whose launcher and skill the Agent panel never starts.
+  if (input.remoteName || (input.platform ?? process.platform) === 'win32')
     return Promise.resolve('none')
   const homeRoot = input.homeRoot ?? homedir()
   return refreshSetupPieces({
@@ -349,7 +384,8 @@ function refreshInOrder(
  * - `removed`: the entry is gone from the file, so Codebook forgot its record.
  * - `waiting-cleared`: the record only said Codebook waited for the entry, and the file holds none: Codebook stopped waiting.
  * - `record-cleared-entry-kept`: the file holds a `codebook` server that is not the one the record names (it was changed or replaced), so Codebook forgot its record and kept the learner's server.
- * - `manual-removal-needed`: the entry Codebook handed out still stands; it and its record stay, and the learner removes the entry (Codebook never does) and runs the removal again.
+ * - `waiting-cleared-entry-kept`: the record only said Codebook waited for the entry, and the file holds a `codebook` server that is not the one shown: Codebook stopped waiting and kept the learner's server.
+ * - `manual-removal-needed`: the entry Codebook handed out or showed still stands; it and its record stay, and the learner removes the entry (Codebook never does) and runs the removal again.
  * - `not-installed`: no record existed.
  */
 type AntigravityEntryRemoval = {
@@ -357,8 +393,24 @@ type AntigravityEntryRemoval = {
     | 'removed'
     | 'waiting-cleared'
     | 'record-cleared-entry-kept'
+    | 'waiting-cleared-entry-kept'
     | 'manual-removal-needed'
     | 'not-installed'
+}
+
+/** How the removal settles a record whose entry no longer stands in the file, by what the record said (Codebook only showed the entry, or a look found it there) and what the file holds now (no `codebook` server, or another one). */
+const SETTLED_RECORD: Record<
+  AntigravityEntryRecord['state'],
+  Record<'missing' | 'other-server', AntigravityEntryRemoval['entry']>
+> = {
+  waiting: {
+    missing: 'waiting-cleared',
+    'other-server': 'waiting-cleared-entry-kept',
+  },
+  'handed-out': {
+    missing: 'removed',
+    'other-server': 'record-cleared-entry-kept',
+  },
 }
 
 /** What **Codebook: Remove Antigravity Setup** did: the state of the entry and of the skill. */
@@ -469,8 +521,12 @@ async function settleEntryRecord(
   // The entry of the record still stands: only the learner (or their command) takes it away.
   if (entry === 'expected') return { entry: 'manual-removal-needed' }
   await dropAntigravityEntryRecord(input.storageRoot)
-  if (entry !== 'missing') return { entry: 'record-cleared-entry-kept' }
-  return { entry: record.state === 'waiting' ? 'waiting-cleared' : 'removed' }
+  return {
+    entry:
+      SETTLED_RECORD[record.state][
+        entry === 'missing' ? 'missing' : 'other-server'
+      ],
+  }
 }
 
 /** The body of {@link removeAntigravitySetup}, run under the lock. */
@@ -515,7 +571,7 @@ async function removeUnderLock(
   return { ...removal, skill }
 }
 
-/** What the learner reads about the entry once the removal settled Codebook's record of it: the entry is gone, or Codebook stopped waiting, or the server is the learner's now (each with the record forgotten); or the entry still stands, with the command that removes it and the removal to run again. `not-installed` has no sentence. */
+/** What the learner reads about the entry once the removal settled Codebook's record of it: the entry is gone, or Codebook stopped waiting, or the server is the learner's now, worded by whether Codebook handed the entry out or only showed it (each with the record forgotten); or the entry still stands, with the command that removes it and the removal to run again. `not-installed` has no sentence. */
 const ENTRY_REMOVAL_SENTENCES: Record<
   AntigravityEntryRemoval['entry'],
   string | undefined
@@ -523,6 +579,7 @@ const ENTRY_REMOVAL_SENTENCES: Record<
   removed: `The codebook entry is gone from ${ANTIGRAVITY_MCP_CONFIG_LABEL}, so Codebook forgot its record of it.`,
   'waiting-cleared': `Codebook stopped waiting for the codebook entry it had shown you; ${ANTIGRAVITY_MCP_CONFIG_LABEL} holds none.`,
   'record-cleared-entry-kept': `Codebook forgot its record of the codebook entry it handed out: the codebook server in ${ANTIGRAVITY_MCP_CONFIG_LABEL} now is not that one (it was changed or replaced), so it is yours, Codebook keeps it, and nothing was removed.`,
+  'waiting-cleared-entry-kept': `Codebook stopped waiting for the codebook entry it had shown you: the codebook server in ${ANTIGRAVITY_MCP_CONFIG_LABEL} is not that one, so it is yours, Codebook keeps it, and nothing was removed.`,
   'manual-removal-needed': `Codebook's codebook entry still stands in ${ANTIGRAVITY_MCP_CONFIG_LABEL}, and Codebook never removes it. Run ${ANTIGRAVITY_MCP_REMOVE_COMMAND} in a terminal, or delete that server from the file yourself; the Agent panel then loses Codebook's tools at the agent's next turn. Run Codebook: Remove Antigravity Setup again afterwards so Codebook forgets its record.`,
   'not-installed': undefined,
 }
