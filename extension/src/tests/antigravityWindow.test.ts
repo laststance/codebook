@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  rename,
   stat,
   symlink,
   writeFile,
@@ -25,6 +26,7 @@ import type {
 import * as cursorSkillDeployment from '../cursorSkillDeployment'
 import type * as ExtensionModule from '../extension'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import * as privateAgentFolder from '../utils/makePrivateAgentFolder'
 import { readAntigravityEntryToCopy } from '../utils/readAntigravityEntryToCopy'
 
 import { loadModule } from './utils/loadModule'
@@ -86,7 +88,7 @@ async function newRepository(context: {
  * Loads the real activation boundary as one editor window whose server, studies and readers are stand-ins, so a test reads what the window registered and what the learner was told, without touching a user profile.
  * @param context - The test, which deactivates the window and removes its temporary folder afterwards.
  * @param editor - Which editor the window is ({@link EDITORS}).
- * @param options - `isClaudeCodeInstalled` whether the Claude Code extension is installed; `setUpAnswers` what the stand-in Antigravity setup answers, one per call (a thrown value is rejected); `pressButtons` the button the learner presses on each notification with buttons, one per notification (none is a dismissed notification; a function runs first, as another tool of the learner's changing a file while the notice stays open, and answers the button); `removalAnswer` the button of the removal's modal question; `removalFailure` what the stand-in removal throws; `learnerHome` the home folder whose `mcp_config.json` the Copy Entry button reads (the window's own home folder when none); `nodeSetting` the value of `codebook.nodeExecutable`; `refreshFailure` what the stand-in refresh at load throws; `folder` the repository folder an earlier window opened, which this window opens again (a new folder holding only `README.md` when none); `initialState` what the workspace storage holds when the window loads, as a window that was set up before holds its saved setup; `textDocuments` the documents the editor has open, which a test changes while a notice stays open (none when left out); `workspaceFolders` the folders the editor reports open (none when left out); `remoteName` the editor's `env.remoteName`, as an SSH, WSL or container window reports it (a local window when left out).
+ * @param options - `isClaudeCodeInstalled` whether the Claude Code extension is installed; `setUpAnswers` what the stand-in Antigravity setup answers, one per call (a thrown value is rejected); `pressButtons` the button the learner presses on each notification with buttons, one per notification (none is a dismissed notification; a function runs first, as another tool of the learner's changing a file while the notice stays open, and answers the button); `removalAnswer` the button of the removal's modal question; `removalFailure` what the stand-in removal throws; `learnerHome` the home folder whose `mcp_config.json` the Copy Entry button reads (the window's own home folder when none); `nodeSetting` the value of `codebook.nodeExecutable`; `refreshFailure` what the stand-in refresh at load throws; `folder` the repository folder an earlier window opened, which this window opens again (a new folder holding only `README.md` when none); `initialState` what the workspace storage holds when the window loads, as a window that was set up before holds its saved setup; `textDocuments` the documents the editor has open, which a test changes while a notice stays open (none when left out); `workspaceFolders` the folders the editor reports open (none when left out); `remoteName` the editor's `env.remoteName`, as an SSH, WSL or container window reports it (a local window when left out); `afterAgentFolderMade` what happens to the private agent folder once the real check made and limited it, before the start resolves its path; `duringServerStart` what happens while the stand-in server starts, after the start resolved that path and before it writes the descriptor.
  * @returns The window's commands, the context keys it set, the provider registrations it made, what its Claude Code and Antigravity steps were asked, what the learner was shown and the clipboard; `directory` is the repository folder the window opened, and its extension and storage folders lie elsewhere, as an editor keeps them outside the repository.
  * @example const window = await editorWindow(context, 'antigravity', { setUpAnswers: [READY] })
  */
@@ -109,6 +111,8 @@ async function editorWindow(
     textDocuments?: OpenDocument[]
     workspaceFolders?: string[]
     remoteName?: string
+    afterAgentFolderMade?: (agentFolder: string) => Promise<void>
+    duringServerStart?: () => Promise<void>
   } = {},
 ) {
   const directory = options.folder ?? (await newRepository(context))
@@ -307,6 +311,7 @@ async function editorWindow(
           const startedFolder = currentFolder
           serverStarts.push(startedFolder)
           openServers.push(startedFolder)
+          await options.duringServerStart?.()
           return {
             listening: true,
             resourcesReleased: true,
@@ -361,6 +366,16 @@ async function editorWindow(
             await held
           }
           return isSkillInstalled
+        },
+      },
+      // The real check of the agent folder runs; a test then acts on the folder as another process could before the start resolves its path.
+      './utils/makePrivateAgentFolder': {
+        ...privateAgentFolder,
+        makePrivateAgentFolder: async (agentFolder: string) => {
+          const limited =
+            await privateAgentFolder.makePrivateAgentFolder(agentFolder)
+          await options.afterAgentFolderMade?.(agentFolder)
+          return limited
         },
       },
       // Copy Entry reads the learner's config again; the stand-in window reads the home folder of the test, not the machine's.
@@ -1603,4 +1618,261 @@ test('Copy Entry still copies the whole file while the untitled MCP config holds
     { text: 'THE ENTRY TO PASTE', actions: PASTE_BUTTONS },
     { text: 'Entry copied. THE ENTRY TO PASTE', actions: PASTE_BUTTONS },
   ])
+})
+
+/**
+ * Runs Set Up AI Chat in a window and holds its save of the saved setup until `whileSaving` acted on the window, as a setup whose storage answers late meets another window's removal or a stop.
+ * @param window - An Antigravity window from {@link editorWindow}.
+ * @param whileSaving - What happens while the save waits for the storage.
+ * @returns The message the command failed with, or `undefined` when it ended without failing.
+ * @example const failure = await runSetUpWhileSaving(window, () => window.removeSkillElsewhere())
+ */
+async function runSetUpWhileSaving(
+  window: Awaited<ReturnType<typeof editorWindow>>,
+  whileSaving: () => void | Promise<void>,
+): Promise<string | undefined> {
+  const releaseSave = window.holdNextStateWrite()
+  const outcome = window.commands.get('codebook.setupAiChat')!().then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  await waitUntil(
+    () => window.waitingStateWrites() === 1,
+    "the setup's save to wait for the storage",
+  )
+  await whileSaving()
+  releaseSave()
+  return outcome
+}
+
+// Value: protects=the learner told that nothing is ready after another window removed Codebook's Antigravity setup during this window's save: the agent server this setup alone started is stopped again, so no endpoint stays up for a bridge that is still configured; fails_when=the take-back clears only the saved setup and the setup's own server keeps listening; why_new=the removal test above asserts the sentence and the saved setup only; no_claim=the bridge's own discovery (its tests); the server is a stand-in
+test('a server that Antigravity setup alone started is stopped again when another window removes the setup during its save', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY],
+  })
+  // Act
+  const failure = await runSetUpWhileSaving(window, () =>
+    window.removeSkillElsewhere(),
+  )
+  // Assert
+  assert.equal(failure, REMOVED_ELSEWHERE_SENTENCE)
+  assert.deepEqual(window.openServerFolders(), [])
+  assert.equal(window.savedSetup(), undefined)
+})
+
+// Value: protects=the learner whose editor storage refuses the setup's save: the command ends with the storage's failure and the agent server this setup alone started is stopped again, since nothing was saved for it; fails_when=the failed save leaves the setup's own server running; no_claim=the storage's real failures (a stand-in rejects the write)
+test('a server that Antigravity setup alone started is stopped again when its save fails', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY],
+  })
+  window.failNextStateWrite(new Error('THE STORAGE DID NOT ANSWER'))
+  // Act
+  const failure = await window.commands.get('codebook.setupAiChat')!().then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  // Assert
+  assert.equal(failure, 'THE STORAGE DID NOT ANSWER')
+  assert.deepEqual(window.openServerFolders(), [])
+  assert.equal(window.savedSetup(), undefined)
+})
+
+// Value: protects=the learner's own agent server, started before Set Up AI Chat: a setup that then ends because another window removed the setup leaves that server running, as the setup did not start it; fails_when=the take-back stops every server that runs when the setup fails; why_new=pairs the two tests above, so a take-back that always stops is caught; no_claim=the stand-in server's own behavior
+test('a server that ran before Antigravity setup stays running when another window removes the setup during its save', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY],
+  })
+  await window.commands.get('codebook.startAgentServer')!()
+  // Act
+  const failure = await runSetUpWhileSaving(window, () =>
+    window.removeSkillElsewhere(),
+  )
+  // Assert
+  assert.equal(failure, REMOVED_ELSEWHERE_SENTENCE)
+  assert.deepEqual(window.openServerFolders(), [window.directory])
+  assert.equal(window.savedSetup(), undefined)
+})
+
+// Value: protects=the learner's Start Agent Server that already waits for the handling of a folder change when Set Up AI Chat begins its own start: the start the setup joins is the learner's, so the server stays running when the setup ends with the folder sentence; fails_when=the setup takes the shared server for its own because the learner's start was counted before the setup looked; why_new=the Start Agent Server test above runs the learner's start after the setup's, which the count of starts already catches; no_claim=the real timing of the readers' handling (a held close of the Study reader stands in for it)
+test('a server that Start Agent Server asked for before the Antigravity setup started stays running when the setup ends with the folder sentence', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY],
+  })
+  const releaseHandling = window.holdNextReaderDisposal()
+  window.beginFolderChange('/work/first-other-repository')
+  const learnerStart = window.commands.get('codebook.startAgentServer')!()
+  // Act
+  const outcome = window.commands.get('codebook.setupAiChat')!().then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  await waitUntil(
+    () => window.antigravityCalls.includes('set up'),
+    'the setup to look at the learner config',
+  )
+  // The setup's microtasks end first: it is now inside its start, which waits beside the learner's.
+  await window.settle()
+  window.beginFolderChange('/work/second-other-repository')
+  releaseHandling()
+  const failure = await outcome
+  await learnerStart
+  // Assert
+  assert.equal(failure, FOLDER_CHANGED_SENTENCE)
+  assert.deepEqual(window.openServerFolders(), [
+    '/work/second-other-repository',
+  ])
+  assert.equal(window.savedSetup(), undefined)
+  assert.deepEqual(window.notices, [])
+})
+
+// Value: protects=the learner who presses Check Again on the paste notice and then runs Stop Agent Server while that check runs: the first look already saved the setup, so the stop clears it (else the next window load starts the stopped server again), and the check ends with the stop sentence; fails_when=the stop ends the check before any take-back and the earlier saved setup stays; no_claim=the real setup (a stand-in answers waiting, then ready)
+test('Stop Agent Server during Check Again clears the setup the first look saved and ends with the stop sentence', async (context) => {
+  // Arrange
+  let releaseCheck = (): void => {}
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [WAITING, READY],
+    pressButtons: [
+      async () => {
+        releaseCheck = window.holdNextSetUp()
+        return 'Check Again'
+      },
+    ],
+  })
+  await window.commands.get('codebook.setupAiChat')!()
+  const savedAfterFirstLook = window.savedSetup()
+  await waitUntil(
+    () => window.antigravityCalls.length === 3,
+    'Check Again to run the setup a second time',
+  )
+  // Act
+  await window.commands.get('codebook.stopAgentServer')!()
+  releaseCheck()
+  await waitUntil(
+    () => window.notices.length === 2,
+    'the warning of the stopped check',
+  )
+  // Assert
+  assert.deepEqual(savedAfterFirstLook, { workspace: window.directory })
+  assert.equal(window.savedSetup(), undefined)
+  assert.deepEqual(window.openServerFolders(), [])
+  assert.deepEqual(window.notices[1], {
+    text: `warning: Codebook could not finish the Antigravity entry step: ${STOP_HONORED_SENTENCE}`,
+    actions: [],
+  })
+})
+
+// Value: protects=the learner whose removal of the Antigravity setup succeeded while the editor's storage refused the clear of the saved setup: the result still names what became of the skill and the entry, followed by the sentence that the saved setup stands and how to clear it; fails_when=the storage's failure replaces the removal's result, so the learner never reads the command that removes the entry; no_claim=the result's own words (the setup tests; a stand-in answers here)
+test('a removal whose clear of the saved setup fails still shows its result, then says the saved setup stands', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY],
+    removalAnswer: REMOVAL_ACTION,
+  })
+  await window.commands.get('codebook.setupAiChat')!()
+  window.failNextStateWrite(new Error('THE STORAGE DID NOT ANSWER'))
+  // Act
+  const failure = await window.commands.get(
+    'codebook.removeManagedAntigravitySetup',
+  )!().then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  // Assert
+  assert.equal(failure, undefined)
+  assert.deepEqual(window.notices.at(-1), {
+    text: `THE REMOVAL MESSAGE ${SAVED_SETUP_NOT_CLEARED_SENTENCE}`,
+    actions: [],
+  })
+  assert.deepEqual(window.savedSetup(), { workspace: window.directory })
+})
+
+// Value: protects=the learner whose removal refused a piece (an edited skill) while the editor's storage refused the clear of the saved setup: the refusal still ends the command, followed by the sentence that the saved setup stands; fails_when=the storage's failure replaces the refusal; no_claim=the refusal's own words (the setup tests; a stand-in rejects here)
+test('a refused removal whose clear of the saved setup fails ends with the refusal, then says the saved setup stands', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY],
+    removalAnswer: REMOVAL_ACTION,
+    removalFailure: new Error('THE SKILL WAS EDITED'),
+  })
+  await window.commands.get('codebook.setupAiChat')!()
+  window.failNextStateWrite(new Error('THE STORAGE DID NOT ANSWER'))
+  // Act
+  const failure = await window.commands.get(
+    'codebook.removeManagedAntigravitySetup',
+  )!().then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  // Assert
+  assert.equal(
+    failure,
+    `THE SKILL WAS EDITED ${SAVED_SETUP_NOT_CLEARED_SENTENCE}`,
+  )
+  assert.deepEqual(window.savedSetup(), { workspace: window.directory })
+})
+
+/**
+ * Puts another folder in the place of a folder, as another process of the learner's could between two looks of Codebook: the folder moves aside and an empty one takes its path.
+ * @param folder - The folder to replace.
+ * @returns Once the empty folder stands at the path.
+ * @example await replaceFolder('/storage/agent')
+ */
+async function replaceFolder(folder: string): Promise<void> {
+  await rename(folder, `${folder}-moved-aside`)
+  await mkdir(folder)
+}
+
+/**
+ * Words the refusal of a start whose private agent folder was replaced by another folder after its check.
+ * @param agentFolder - The agent folder's path.
+ * @returns The sentence the start fails with.
+ * @example replacedAgentFolderSentence('/storage/agent') // => 'Agent folder is not a regular directory: /storage/agent. What stands at that path is not a folder. Rename it or move it elsewhere, then try again.'
+ */
+function replacedAgentFolderSentence(agentFolder: string): string {
+  return `Agent folder is not a regular directory: ${agentFolder}. What stands at that path is not a folder. Rename it or move it elsewhere, then try again.`
+}
+
+// Value: protects=the bearer descriptor of every editor's agent server: a folder put in the place of the private agent folder after its check and before the start resolves the path is refused, so no server starts with a descriptor in a folder nobody limited; fails_when=the start resolves the path again and goes on without comparing the folder with the one it limited; no_claim=a replacement between the last comparison and the write itself (the file system offers no write through a checked folder); the server is a stand-in
+test('Start Agent Server refuses a private agent folder replaced after its check and starts no server', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    afterAgentFolderMade: replaceFolder,
+  })
+  const agentFolder = join(window.storageRoot, 'agent')
+  // Act
+  const failure = await window.commands.get(
+    'codebook.startAgentServer',
+  )!().then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  // Assert
+  assert.equal(failure, replacedAgentFolderSentence(agentFolder))
+  assert.deepEqual(window.serverStarts, [])
+  assert.deepEqual(await readdir(agentFolder), [])
+})
+
+// Value: protects=the same descriptor when the folder is replaced while the server starts, after the start resolved its path: the start compares the folder once more right before it writes the descriptor, refuses, and closes the server it brought up; fails_when=the descriptor is written into the folder that took the path; no_claim=a replacement between that comparison and the write itself; the server is a stand-in
+test('Start Agent Server refuses a private agent folder replaced while the server starts and writes no descriptor', async (context) => {
+  // Arrange
+  let agentFolder = ''
+  const window = await editorWindow(context, 'antigravity', {
+    duringServerStart: () => replaceFolder(agentFolder),
+  })
+  agentFolder = join(window.storageRoot, 'agent')
+  // Act
+  const failure = await window.commands.get(
+    'codebook.startAgentServer',
+  )!().then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  // Assert
+  assert.equal(failure, replacedAgentFolderSentence(agentFolder))
+  assert.deepEqual(window.openServerFolders(), [])
+  assert.deepEqual(await readdir(agentFolder), [])
 })

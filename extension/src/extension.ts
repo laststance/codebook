@@ -253,7 +253,10 @@ import { isWikiManifestOf } from './utils/isWikiManifestOf'
 import { joinInFlight } from './utils/joinInFlight'
 import { listWikiCandidates } from './utils/listWikiCandidates'
 import { createLlmWikiView } from './utils/llmWikiView'
-import { makePrivateAgentFolder } from './utils/makePrivateAgentFolder'
+import {
+  assertAgentFolderStands,
+  makePrivateAgentFolder,
+} from './utils/makePrivateAgentFolder'
 import { mayWikiChatStillPublish } from './utils/mayWikiChatStillPublish'
 import { noticeWithSetupStep } from './utils/noticeWithSetupStep'
 import { offerAntigravityEntry } from './utils/offerAntigravityEntry'
@@ -684,8 +687,10 @@ export function activate(
   let replacingReaders: Promise<void> | undefined
   /** How often the server was asked to stop from outside the handling of changed folders: by Stop Agent Server and by the closing window ({@link stopOnRequest}). A start that waited for that handling reads it before and after its wait. */
   let stopsAskedFor = 0
-  /** How often Start Agent Server was run in this window ({@link startOnRequest}); an Antigravity setup's own start reads it before and after, so it stops no server that the learner's start asked for as well. */
+  /** How often Start Agent Server was run in this window ({@link startOnRequest}); an Antigravity setup reads it when it starts its server and again when it takes that server back, so it stops no server that the learner's start asked for as well. */
   let startsAskedFor = 0
+  /** How many starts wait in {@link awaitReplacedReaders} for the handling of changed folders; an Antigravity setup reads it with `starting` and `running` when it asks for its own start ({@link startAntigravityServer}), so a start that is already going on is never taken for the setup's own. */
+  let startsWaitingForReaders = 0
   let deepWikiReader: DeepWikiReader | undefined
   /** The start of a Wiki run that is under way in this window, with its kind so that a press that joins it names it, and which of the two joined sentences ({@link describeJoinedWikiStart}) it has shown already: each once per running attempt. */
   let wikiStart:
@@ -943,7 +948,10 @@ export function activate(
    */
   const awaitReplacedReaders = async (): Promise<void> => {
     const stopsAskedBefore = stopsAskedFor
+    startsWaitingForReaders += 1
+    // The chain of handlings never rejects, so the count always comes down.
     while (replacingReaders) await replacingReaders
+    startsWaitingForReaders -= 1
     if (stopsAskedFor !== stopsAskedBefore)
       throw new Error(
         "Codebook server was not started: a stop was asked for while the start waited for the workspace's folders to change. Run Codebook: Start Agent Server to start it.",
@@ -984,9 +992,11 @@ export function activate(
       let endpoint: Awaited<ReturnType<typeof startServer>> | undefined
       let service: StudyService | undefined
       try {
-        await makePrivateAgentFolder(directory)
+        const limitedFolder = await makePrivateAgentFolder(directory)
         // js-debug canonicalizes executed paths; source-map allowlists and seals must use the same identity.
         const storageRoot = await realpath(directory)
+        // The descriptor is written through this resolution, so it must name the folder that was checked and limited.
+        await assertAgentFolderStands(directory, storageRoot, limitedFolder)
         service = new StudyService(environment, storageRoot)
         service.diagnostics = diagnostics.log
         service.outputLog = diagnostics.line
@@ -1015,13 +1025,16 @@ export function activate(
         // The mark decision, the write and the publication of the running target share the queue of the removal's unmark: a removal that comes first leaves the decision unmarked, and one that comes later finds the target and unmarks it.
         return await inDescriptorQueue(async (): Promise<Running> => {
           const { fields: devinFields, lateRead } = await readFieldsAtStart()
+          const storageOwner = await currentStorageOwner()
+          // The server's start waited since the first comparison: the folder may have been replaced meanwhile.
+          await assertAgentFolderStands(directory, storageRoot, limitedFolder)
           // The process id, with its machine and boot, lets another window tell a descriptor left by a crashed window from a running one.
           await writeFile(
             descriptorPath,
             JSON.stringify({
               ...startedEndpoint.descriptor,
               pid: process.pid,
-              ...(await currentStorageOwner()),
+              ...storageOwner,
               ...devinFields,
             }),
             {
@@ -1232,7 +1245,7 @@ export function activate(
     stopsAskedFor += 1
     return stop()
   }
-  /** Starts the server because the learner ran Start Agent Server, and counts that for an Antigravity setup whose own start may be the same start ({@link startAntigravityServer}); every other start (the reconnect, a setup, the connection copy) is not counted. Called by Start Agent Server. @example registerCommand('codebook.startAgentServer', startOnRequest) */
+  /** Starts the server because the learner ran Start Agent Server, and counts that for an Antigravity setup whose own start may be the same start, so its take-back leaves that server running ({@link takeBackAntigravitySetup}); every other start (the reconnect, a setup, the connection copy) is not counted. Called by Start Agent Server. @example registerCommand('codebook.startAgentServer', startOnRequest) */
   const startOnRequest = (): ReturnType<typeof start> => {
     startsAskedFor += 1
     return start()
@@ -2928,126 +2941,166 @@ export function activate(
     )
   }
   /**
-   * Refuses an Antigravity setup whose window changed its workspace folders, or was asked to stop its agent server, since the command ran: a setup that went on would start and save a setup for the folder now open, or bring up a server the learner stopped (and a saved setup makes the next window load start it again); called by {@link performAntigravitySetup} before the server start, by {@link startAntigravityServer} after it and by {@link assertAntigravitySetupSaved} after the write of the saved setup.
+   * Names why an Antigravity setup no longer stands: its window changed its workspace folders, or was asked to stop its agent server, since the command ran; a setup that went on would start and save a setup for the folder now open, or bring up a server the learner stopped (and a saved setup makes the next window load start it again). Called by {@link assertAntigravitySetupStands} and by {@link takeBackAntigravitySetup}, so the refusal comes before whatever failed step noticed the change first.
    * @param invocation - The folder and the count of folder changes when the command ran.
    * @param stopsAskedBefore - {@link stopsAskedFor} when the command ran.
-   * @throws With {@link ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE} after a folder change, with {@link ANTIGRAVITY_SETUP_STOPPED_SENTENCE} after a stop or while the window closes.
+   * @returns {@link ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE} after a folder change, {@link ANTIGRAVITY_SETUP_STOPPED_SENTENCE} after a stop or while the window closes, else `undefined`.
+   * @example antigravitySetupRefusal(setupInvocationNow(), stopsAskedFor) // => undefined
+   */
+  const antigravitySetupRefusal = (
+    invocation: SetupInvocation,
+    stopsAskedBefore: number,
+  ): string | undefined => {
+    if (hasFolderChangedSince(invocation))
+      return ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE
+    // A window already closing has counted its stop before this command read the count.
+    if (isExtensionStopping || stopsAskedFor !== stopsAskedBefore)
+      return ANTIGRAVITY_SETUP_STOPPED_SENTENCE
+    return undefined
+  }
+  /**
+   * Refuses an Antigravity setup that no longer stands ({@link antigravitySetupRefusal}); called by {@link performAntigravitySetup} after the look at the learner's config, after the server start and once the saved setup was written and the skill's receipt read.
+   * @param invocation - The folder and the count of folder changes when the command ran.
+   * @param stopsAskedBefore - {@link stopsAskedFor} when the command ran.
+   * @throws With the sentence {@link antigravitySetupRefusal} names.
    * @example assertAntigravitySetupStands(setupInvocationNow(), stopsAskedFor)
    */
   const assertAntigravitySetupStands = (
     invocation: SetupInvocation,
     stopsAskedBefore: number,
   ): void => {
-    if (hasFolderChangedSince(invocation))
-      throw new Error(ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE)
-    // A window already closing has counted its stop before this command read the count.
-    if (isExtensionStopping || stopsAskedFor !== stopsAskedBefore)
-      throw new Error(ANTIGRAVITY_SETUP_STOPPED_SENTENCE)
+    const refusal = antigravitySetupRefusal(invocation, stopsAskedBefore)
+    if (refusal !== undefined) throw new Error(refusal)
   }
   /**
-   * Clears the saved setup an Antigravity setup of this window wrote, in its turn of {@link inSavedSetupQueue}, unless another write replaced it by then: the value of the turn decides, so a setup that another run saved after this one is never cleared; called by {@link assertAntigravitySetupSaved}. A failed clear goes to the Output, and its sentence is handed back for the refusal the setup ends with, because the saved setup then stands and the next window load may start the agent server.
-   * @param setupWorkspace - The folder this setup saved.
-   * @returns `undefined` once the clear was written; {@link ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE} when the editor's storage refused it.
-   * @example await clearAntigravitySavedSetup('/repo') // => undefined
+   * Waits for a clear of this window's saved Antigravity setup and words what the learner reads: `message` alone once the clear was written, else `message` followed by {@link ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE}, since the saved setup then stands and the next window load may start the agent server; the failure itself goes to the Output. Called by {@link takeBackAntigravitySetup} and by {@link removeAntigravityChat}, so the command's own answer always comes first.
+   * @param clear - The write that clears the saved setup ({@link writeSavedSetup}).
+   * @param message - What the command answers.
+   * @returns The words the command shows or fails with.
+   * @example await afterAntigravityClear(writeSavedSetup(() => undefined), 'THE REMOVAL MESSAGE') // => 'THE REMOVAL MESSAGE'
    */
-  const clearAntigravitySavedSetup = (
-    setupWorkspace: string,
-  ): Promise<string | undefined> =>
+  const afterAntigravityClear = (
+    clear: Promise<void>,
+    message: string,
+  ): Promise<string> =>
+    clear.then(
+      () => message,
+      (error: unknown) => {
+        diagnostics.info(
+          `Codebook could not clear this window's saved Antigravity setup: ${thrownMessage(error)}`,
+        )
+        return `${message} ${ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE}`
+      },
+    )
+  /**
+   * Clears the saved setup of one workspace in its turn of {@link inSavedSetupQueue}, unless another write replaced it by then: the value of the turn decides, so a setup that another run saved after this one is never cleared; called by {@link takeBackAntigravitySetup}.
+   * @param setupWorkspace - The folder whose saved setup goes.
+   * @returns The write, which rejects when the editor's storage refused it.
+   * @example await clearAntigravitySavedSetup('/repo')
+   */
+  const clearAntigravitySavedSetup = (setupWorkspace: string): Promise<void> =>
     writeSavedSetup(() => {
       const saved = context.workspaceState.get('codebook.aiChatSetup')
       return effectiveDevinSetupOf(saved)?.workspace === setupWorkspace
         ? undefined
         : saved
-    }).then(
-      () => undefined,
-      (error: unknown) => {
-        diagnostics.info(
-          `Codebook could not clear this window's saved Antigravity setup: ${thrownMessage(error)}`,
-        )
-        return ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE
-      },
-    )
-  /**
-   * Starts this window's agent server for an Antigravity setup and takes back a server that this start brought up when the setup no longer stands once it is up: a start that waits for an earlier handling of changed folders brings up the server of the newest folder, and a server the setup started for a folder it did not run in, or after a stop, has no saved setup and nobody asked for it. A server that ran before the start is never this setup's to stop, nor is one that Start Agent Server asked for while this start ran ({@link startOnRequest}: the learner's start joined it, and a server somebody else asked for stays up); the stop counts no learner stop ({@link stopsAskedFor}); called by {@link performAntigravitySetup}.
-   * @param invocation - The folder and the count of folder changes when the command ran.
-   * @param stopsAskedBefore - {@link stopsAskedFor} when the command ran.
-   * @throws What {@link start} throws; what {@link assertAntigravitySetupStands} throws, after the server this start alone brought up was stopped.
-   * @example await startAntigravityServer(setupInvocationNow(), stopsAskedFor)
-   */
-  const startAntigravityServer = async (
-    invocation: SetupInvocation,
-    stopsAskedBefore: number,
-  ): Promise<void> => {
-    const runningBefore = running
-    const startsAskedBefore = startsAskedFor
-    await start()
-    try {
-      assertAntigravitySetupStands(invocation, stopsAskedBefore)
-    } catch (error) {
-      // Only a server this setup alone asked for is stopped (Discussion 410: the conservative outcome).
-      if (
-        running !== runningBefore &&
-        !hasStartBeenAskedSince(startsAskedBefore)
-      )
-        await stop().catch((stopFailure: unknown) => {
-          diagnostics.info(
-            `Codebook could not stop the agent server an Antigravity setup started for a folder it did not run in: ${thrownMessage(stopFailure)}`,
-          )
-        })
-      throw error
-    }
+    })
+  /** The agent server an Antigravity setup alone brought up, with {@link startsAskedFor} when the setup asked for it; the take-back of the failed setup stops it ({@link takeBackAntigravitySetup}). */
+  type AntigravitySetupServer = { server: Running; startsAskedBefore: number }
+  /** What one Antigravity setup run has done so far, which its take-back undoes ({@link takeBackAntigravitySetup}): the folder, folder-change count and stop count when its command ran, the server it alone brought up, and the folder whose setup it saved. */
+  type AntigravitySetupRun = {
+    invocation: SetupInvocation
+    stopsAskedBefore: number
+    setupServer?: AntigravitySetupServer
+    savedWorkspace?: string
   }
   /**
-   * Re-checks an Antigravity setup once its saved setup was written, and takes the saved setup back when the setup no longer stands: the window changed its folders, the server was asked to stop (a saved setup would start it again at the next window load), or another window removed the skill meanwhile (its lock ended before this window started its server and saved); the learner then reads the refusal and no ready or paste notice. Called by {@link performAntigravitySetup}.
-   * @param invocation - The folder and the count of folder changes when the command ran.
-   * @param stopsAskedBefore - {@link stopsAskedFor} when the command ran.
-   * @param setupWorkspace - The folder this setup saved, which its take-back clears.
-   * @throws With {@link ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE}, {@link ANTIGRAVITY_SETUP_STOPPED_SENTENCE} or {@link ANTIGRAVITY_SETUP_REMOVED_ELSEWHERE_SENTENCE}; the sentence of an invalid skill receipt; each followed by {@link ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE} when the take-back of the saved setup failed. A stop or a folder change during the read of the receipt comes before the removal by another window.
-   * @example await assertAntigravitySetupSaved(setupInvocationNow(), stopsAskedFor, '/repo')
+   * Starts this window's agent server for an Antigravity setup and says whether the setup alone brought it up, which makes it the setup's to stop again when the setup fails. A server that ran before, or a start that was going on (its attempt in `starting`, or its wait for the handling of changed folders, {@link startsWaitingForReaders}), is someone else's: the setup's start joins it. Called by {@link performAntigravitySetup}.
+   * @returns The server the setup alone brought up; `undefined` when the setup joined a server or a start of someone else's, or the start ended with no server.
+   * @throws What {@link start} throws.
+   * @example await startAntigravityServer() // => { server, startsAskedBefore: 0 } in a window that ran no server
    */
-  const assertAntigravitySetupSaved = async (
-    invocation: SetupInvocation,
-    stopsAskedBefore: number,
-    setupWorkspace: string,
-  ): Promise<void> => {
+  const startAntigravityServer = async (): Promise<
+    AntigravitySetupServer | undefined
+  > => {
+    const isStartAlone = !running && !starting && startsWaitingForReaders === 0
+    const startsAskedBefore = startsAskedFor
+    await start()
+    return isStartAlone && running
+      ? { server: running, startsAskedBefore }
+      : undefined
+  }
+  /**
+   * Takes back what a failed Antigravity setup left, and words what its command fails with. The agent server the setup alone brought up is stopped (through {@link stop}, which counts no learner stop), unless Start Agent Server asked for it since ({@link startOnRequest}): a server that ran before, or that somebody else asked for, stays up. The saved setup of the setup's workspace is cleared when this run wrote it, or when the learner's Stop Agent Server ended the run: an earlier look saved it (the paste route saves before its Check Again), and it would start the stopped server at the next window load; the stop of a closing window leaves it for that load. Called by {@link performAntigravitySetup} for every failure after its command ran.
+   * @param run - What the run has done so far.
+   * @param failure - What the failed step threw.
+   * @returns The error the command fails with: the refusal of a setup that no longer stands ({@link antigravitySetupRefusal}) or else `failure`, followed by {@link ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE} when the clear failed.
+   * @example throw await takeBackAntigravitySetup(run, error)
+   */
+  const takeBackAntigravitySetup = async (
+    run: AntigravitySetupRun,
+    failure: unknown,
+  ): Promise<unknown> => {
+    const { setupServer } = run
+    if (
+      setupServer &&
+      running === setupServer.server &&
+      !hasStartBeenAskedSince(setupServer.startsAskedBefore)
+    )
+      await stop().catch((stopFailure: unknown) => {
+        diagnostics.info(
+          `Codebook could not stop the agent server a failed Antigravity setup started: ${thrownMessage(stopFailure)}`,
+        )
+      })
+    const refusal = antigravitySetupRefusal(
+      run.invocation,
+      run.stopsAskedBefore,
+    )
+    const isLearnerStop =
+      !isExtensionStopping && stopsAskedFor !== run.stopsAskedBefore
+    const clearedWorkspace =
+      run.savedWorkspace ??
+      (isLearnerStop ? run.invocation.workspace : undefined)
+    if (clearedWorkspace === undefined)
+      return refusal === undefined ? failure : new Error(refusal)
+    return new Error(
+      await afterAntigravityClear(
+        clearAntigravitySavedSetup(clearedWorkspace),
+        refusal ?? thrownMessage(failure),
+      ),
+    )
+  }
+  /** Sets Antigravity's Agent panel up: the setup places the skill and the launcher and looks for the entry in the learner's MCP config (it never writes that file), this window's agent server starts and the setup is saved for this workspace, then the learner reads either the entry to paste or the ready sentence with Reload Window. A folder change or a stop ends it at the next check ({@link assertAntigravitySetupStands}): before the server starts, once it is up (a start that waits for an earlier handling of changed folders brings up the newest folder's server) and once the setup was saved and the skill's receipt read, where another window's removal of the skill ends it too. Every failure after the command ran is taken back ({@link takeBackAntigravitySetup}): the server the setup alone brought up is stopped again, and the saved setup goes when this run wrote it or when the learner's stop ended the run, so nothing is started or saved for a folder the learner did not run it in, and a stop the learner asked for is never undone. @example await performAntigravitySetup() */
+  const performAntigravitySetup = async (): Promise<void> => {
+    // Read when the command runs, before the setup's first wait.
+    const run: AntigravitySetupRun = {
+      invocation: setupInvocationNow(),
+      stopsAskedBefore: stopsAskedFor,
+    }
+    let result: Awaited<ReturnType<typeof setUpAntigravity>>
     try {
-      assertAntigravitySetupStands(invocation, stopsAskedBefore)
+      result = await setUpAntigravity(antigravitySetupInput())
+      assertAntigravitySetupStands(run.invocation, run.stopsAskedBefore)
+      run.setupServer = await startAntigravityServer()
+      assertAntigravitySetupStands(run.invocation, run.stopsAskedBefore)
+      if (!running)
+        throw new Error(
+          `Codebook server is not running. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
+        )
+      const setupWorkspace = running.endpoint.descriptor.workspace
+      // In the queue of the saved setup's writes, so a folder change's clear asked for before it never lands after it.
+      await writeSavedSetup(() => ({ workspace: setupWorkspace }))
+      run.savedWorkspace = setupWorkspace
       const hasSkill = await hasInstalledAntigravitySkill(
         context.globalStorageUri.fsPath,
       )
-      // The read waited: a stop or a folder change that came meanwhile comes first, as the learner asked for it.
-      assertAntigravitySetupStands(invocation, stopsAskedBefore)
+      // The write's and the read's waits may have outlasted a folder change (that change's clear is queued behind this write) or a stop, which come before another window's removal.
+      assertAntigravitySetupStands(run.invocation, run.stopsAskedBefore)
       if (!hasSkill)
         throw new Error(ANTIGRAVITY_SETUP_REMOVED_ELSEWHERE_SENTENCE)
-    } catch (error) {
-      const notCleared = await clearAntigravitySavedSetup(setupWorkspace)
-      // The reason of the refusal first, then that its saved setup stands.
-      throw notCleared === undefined
-        ? error
-        : new Error(`${thrownMessage(error)} ${notCleared}`)
+    } catch (failure) {
+      throw await takeBackAntigravitySetup(run, failure)
     }
-  }
-  /** Sets Antigravity's Agent panel up: the setup places the skill and the launcher and looks for the entry in the learner's MCP config (it never writes that file), this window's agent server starts and the setup is saved for this workspace, then the learner reads either the entry to paste or the ready sentence with Reload Window. A folder change or a stop that comes while the setup waits ends it before the server starts and before the setup is saved ({@link assertAntigravitySetupStands}), and a server this setup started for a folder it did not run in is stopped again ({@link startAntigravityServer}). A folder change, a stop or a removal by another window that comes while the setup is being saved ends it with no ready sentence and takes the saved setup back ({@link assertAntigravitySetupSaved}), so nothing is started or saved for a folder the learner did not run it in, and a stop the learner asked for is never undone. @example await performAntigravitySetup() */
-  const performAntigravitySetup = async (): Promise<void> => {
-    // Read when the command runs, before the setup's first wait.
-    const invocation = setupInvocationNow()
-    const stopsAskedBefore = stopsAskedFor
-    const result = await setUpAntigravity(antigravitySetupInput())
-    assertAntigravitySetupStands(invocation, stopsAskedBefore)
-    await startAntigravityServer(invocation, stopsAskedBefore)
-    if (!running)
-      throw new Error(
-        `Codebook server is not running. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
-      )
-    const setupWorkspace = running.endpoint.descriptor.workspace
-    // In the queue of the saved setup's writes, so a folder change's clear asked for before it never lands after it.
-    await writeSavedSetup(() => ({ workspace: setupWorkspace }))
-    // The write's own wait may have outlasted a folder change (that change's clear is queued behind this write), a stop or another window's removal; each takes the saved setup back.
-    await assertAntigravitySetupSaved(
-      invocation,
-      stopsAskedBefore,
-      setupWorkspace,
-    )
     if (result.state === 'waiting') return offerAntigravityPaste(result)
     offerWindowReload('information', aiChatReadyMessage('antigravity'))
   }
@@ -3060,7 +3113,7 @@ export function activate(
     antigravitySetup = tracked
     return tracked
   }
-  /** Removes the skill Codebook placed for Antigravity and forgets its record of the MCP entry once the entry is gone, after the learner confirmed; Codebook never edits Antigravity's MCP config and never runs the editor's program, so the result names the command that removes the entry. The saved setup of this workspace is cleared whatever the removal answers (it may refuse a piece), so the next activation starts no agent server. A setup of this window that is still going ends first. @example await removeAntigravityChat() */
+  /** Removes the skill Codebook placed for Antigravity and forgets its record of the MCP entry once the entry is gone, after the learner confirmed; Codebook never edits Antigravity's MCP config and never runs the editor's program, so the result names the command that removes the entry. The saved setup of this workspace is cleared whatever the removal answers (it may refuse a piece), so the next activation starts no agent server; a clear the editor's storage refuses never hides the removal's result or refusal, which come first, followed by the sentence that the saved setup stands ({@link afterAntigravityClear}). A setup of this window that is still going ends first. @example await removeAntigravityChat() */
   const removeAntigravityChat = async (): Promise<void> => {
     if (!isAntigravityHost)
       throw new Error('This command is available in Antigravity only.')
@@ -3073,11 +3126,18 @@ export function activate(
     if (choice !== confirmAction) return
     // A setup that is still going would place again what this removal takes away.
     await antigravitySetup?.catch(() => undefined)
+    const [removal] = await Promise.allSettled([
+      removeAntigravitySetup(antigravitySetupInput()),
+    ])
     // The learner confirmed, so the saved setup goes whatever the removal answers: one it refuses in part (an edited skill, a config it cannot use) would otherwise leave it, and the next window load would start the agent server again.
-    const removal = await removeAntigravitySetup(
-      antigravitySetupInput(),
-    ).finally(() => writeSavedSetup(() => undefined))
-    void showNotice('information', antigravityRemovalMessage(removal))
+    const answer = await afterAntigravityClear(
+      writeSavedSetup(() => undefined),
+      removal.status === 'fulfilled'
+        ? antigravityRemovalMessage(removal.value)
+        : thrownMessage(removal.reason),
+    )
+    if (removal.status === 'rejected') throw new Error(answer)
+    void showNotice('information', answer)
   }
   /** Brings an earlier Antigravity setup to this installation at window load: the launcher's pointer follows this installation, the skill is checked and the recorded Node is looked for, with no program run; a window that never ran the setup changes nothing. @example void refreshAntigravitySetupAtLoad() */
   const refreshAntigravitySetupAtLoad = async (): Promise<void> => {

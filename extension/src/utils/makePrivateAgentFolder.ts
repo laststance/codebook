@@ -106,24 +106,27 @@ async function restrictFolderByPath(
 }
 
 /**
- * Refuses an agent path that no longer names the folder that was limited: the caller resolves the path again and writes the bearer descriptor through that resolution, so a swap after the checks would send the descriptor to another folder.
- * @param directory - The agent folder's path.
- * @param limited - The identity of the folder that was limited.
- * @throws The sentence of {@link describeNoStorageFolder} when the path now leads to another folder; what the resolution throws for a path that vanished.
- * @example await assertPathNamesFolder('/storage/agent', { dev: 12n, ino: 3456n })
+ * Refuses a resolved agent path that no longer names the folder that was limited: the bearer descriptor is written through that resolution, so a folder put in the limited one's place after the checks would receive it.
+ * Called by {@link makePrivateAgentFolder} at its end, and by the server start of every editor after it resolved the path and again right before it writes the descriptor.
+ * @param directory - The agent folder's path, which the refusal names.
+ * @param resolved - The path the descriptor is written through: the real path of `directory`.
+ * @param limited - The identity of the folder that was limited ({@link makePrivateAgentFolder}'s answer).
+ * @throws The sentence of {@link describeNoStorageFolder} when the path now leads to another folder; what the look throws for a path that vanished.
+ * @example await assertAgentFolderStands('/storage/agent', '/private/storage/agent', { dev: 12n, ino: 3456n })
  */
-async function assertPathNamesFolder(
+export async function assertAgentFolderStands(
   directory: string,
+  resolved: string,
   limited: FolderIdentity,
 ): Promise<void> {
-  const named = await stat(await realpath(directory), { bigint: true })
+  const named = await stat(resolved, { bigint: true })
   if (named.dev === limited.dev && named.ino === limited.ino) return
   throw noAgentFolder(directory, await lstat(directory).catch(() => NOT_A_LINK))
 }
 
 /**
  * Makes the folder of Codebook's private connection descriptors and limits it to its owner, after a look that finds a real folder there.
- * The server start of every editor calls it before the bearer descriptor is written: a link at that path would send both the mode change and the descriptor to wherever the link leads. The path is looked at first and made only when nothing stands there, so a file there gets the sentence and not the system's `EEXIST`. The mode change goes through the folder opened without following a link ({@link restrictOpenedFolder}), so a link that takes the path after the look is refused; where the system cannot open that way the path is looked at instead ({@link restrictFolderByPath}). Last, the path must still name the folder that was limited ({@link assertPathNamesFolder}), because the caller resolves it again.
+ * The server start of every editor calls it before the bearer descriptor is written: a link at that path would send both the mode change and the descriptor to wherever the link leads. The path is looked at first and made only when nothing stands there, so a file there gets the sentence and not the system's `EEXIST`. The mode change goes through the folder opened without following a link ({@link restrictOpenedFolder}), so a link that takes the path after the look is refused; where the system cannot open that way the path is looked at instead ({@link restrictFolderByPath}). Last, the path must still name the folder that was limited ({@link assertAgentFolderStands}), because the caller resolves it again; the caller compares its own resolution with the answer the same way.
  * @param directory - The agent folder inside Codebook's private storage.
  * @param openConstants - The open flags of this system; `fs.constants` unless a test takes one away.
  * @returns The device and the inode number of the folder that was limited, which the path named at the end; a caller that resolves the path later can compare them.
@@ -148,6 +151,6 @@ export async function makePrivateAgentFolder(
           directory,
           O_RDONLY | O_DIRECTORY | O_NOFOLLOW,
         )
-  await assertPathNamesFolder(directory, limited)
+  await assertAgentFolderStands(directory, await realpath(directory), limited)
   return limited
 }
