@@ -443,6 +443,10 @@ export const DYNAMIC_PORT = 0
 export const TOKEN_BYTES = 32
 export const PRIVATE_DIRECTORY_MODE = 0o700
 export const PRIVATE_FILE_MODE = 0o600
+/** How long one macOS read or removal of the access control entries of a private folder of Codebook or its files (`/bin/ls -lde`, `/bin/chmod -h -N`) may run before it is ended and the folder is refused: a local folder answers in milliseconds, so the bound only ends a program that hangs, and stays far above the start of a program on a loaded machine. */
+export const ACCESS_CONTROL_QUERY_TIMEOUT_MS = 10_000
+/** The most bytes one such read or removal may print; a folder and two files print a few hundred, so a longer answer is no answer. */
+export const ACCESS_CONTROL_QUERY_MAX_BYTES = 65_536
 /** Where a Linux kernel publishes the random identity of its current boot; other systems have no such file. */
 export const KERNEL_BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'
 /** How far the boot time a storage owner recorded may lie before this boot's and still be the same boot. Each is the wall clock minus the uptime, so a clock correction moves it by seconds, while a restart moves it by at least the earlier session's length. */

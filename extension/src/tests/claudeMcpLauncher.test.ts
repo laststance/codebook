@@ -35,8 +35,10 @@ import {
 import { CLAUDE_SETUP_CHECK_ENV } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { atomicPrivateBytes } from '../utils/atomicPrivateBytes'
+import { carriesAccessControlEntries } from '../utils/carriesAccessControlEntries'
 import type * as FolderStepModule from '../utils/makePrivateAgentFolder'
 import { openWithoutFollowing } from '../utils/openWithoutFollowing'
+import type { BoundedQueryRunner } from '../utils/runBoundedQuery'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -914,6 +916,224 @@ test(
     assert.equal(pointerAfter.mode & 0o777, 0o600)
     assert.notEqual(launcherAfter.ino, launcherBefore.ino)
     assert.notEqual(pointerAfter.ino, pointerBefore.ino)
+  },
+)
+
+const MAC_ONLY = {
+  skip:
+    process.platform !== 'darwin' &&
+    'macOS access control entries exist only on macOS',
+}
+
+/**
+ * Reads the access control entry lines that `/bin/ls -lde` prints for paths on this Mac.
+ * @param paths - The folder and the files.
+ * @returns Each entry line as printed; none when no path carries an entry.
+ * @example await accessControlEntryLines(['/storage/claude-mcp']) // => [' 0: group:everyone allow add_file,delete_child,file_inherit,directory_inherit']
+ */
+async function accessControlEntryLines(paths: string[]): Promise<string[]> {
+  const { stdout } = await promisify(execFile)('/bin/ls', ['-lde', ...paths])
+  return stdout.split('\n').filter((line) => /^ \d+: /.test(line))
+}
+
+// Value: protects=the program every chat session starts on macOS when the launcher folder carries an access control entry for everyone, which a mode of 0o700 leaves in force, so another account could replace launcher.cjs after every identity check passed: the folder's entry is removed and both files are written again as new files that inherit none; fails_when=the entry stays on the folder, or the files with the right bytes keep their old inodes (a write handle opened through the entry still reaches them); no_claim=other systems (skipped there); a swap between a check and the program (the named residual)
+test(
+  'a launcher folder with a macOS access control entry for everyone loses it and gets both files written again',
+  MAC_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp'),
+      launcherPath = claudeLauncherPath(paths.storageRoot),
+      pointerPath = join(folderPath, 'current.json')
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    await promisify(execFile)('/bin/chmod', [
+      '+a',
+      'everyone allow add_file,delete_child,file_inherit,directory_inherit',
+      folderPath,
+    ])
+    const launcherBefore = await stat(launcherPath)
+    const pointerBefore = await stat(pointerPath)
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Assert
+    assert.deepEqual(
+      await accessControlEntryLines([folderPath, pointerPath, launcherPath]),
+      [],
+    )
+    assert.notEqual((await stat(launcherPath)).ino, launcherBefore.ino)
+    assert.notEqual((await stat(pointerPath)).ino, pointerBefore.ino)
+  },
+)
+
+// Value: protects=the program every chat session starts on macOS when launcher.cjs itself carries an access control entry that lets everyone write it, which its mode of 0o600 does not show: the launcher and its pointer are both written again as new files without an entry; fails_when=the launcher with the right bytes is kept, so another account can still change what every chat session runs; no_claim=other systems (skipped there)
+test(
+  'a launcher file with a macOS access control entry for everyone is replaced with its pointer by files without one',
+  MAC_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp'),
+      launcherPath = claudeLauncherPath(paths.storageRoot),
+      pointerPath = join(folderPath, 'current.json')
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    await promisify(execFile)('/bin/chmod', [
+      '+a',
+      'everyone allow write',
+      launcherPath,
+    ])
+    const launcherBefore = await stat(launcherPath)
+    const pointerBefore = await stat(pointerPath)
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    // Assert
+    assert.deepEqual(
+      await accessControlEntryLines([folderPath, pointerPath, launcherPath]),
+      [],
+    )
+    assert.notEqual((await stat(launcherPath)).ino, launcherBefore.ino)
+    assert.notEqual((await stat(pointerPath)).ino, pointerBefore.ino)
+  },
+)
+
+// Value: protects=the fail-closed rule of the launcher placement on macOS: when the access control entries of the launcher and its pointer cannot be read, the placement is refused with one sentence that names the launcher folder and that read, and neither file is kept as trusted or rewritten; fails_when=the placement passes as if the files carried no entry; seam=the read of the files runs as on macOS with a stand-in runner that fails like `execFile`; no_claim=a real failure of `/bin/ls`; Windows
+test(
+  'launcher files whose macOS access control entries cannot be read refuse the placement with one sentence that names the folder and the read',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp'),
+      launcherPath = claudeLauncherPath(paths.storageRoot),
+      pointerPath = join(folderPath, 'current.json')
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    const launcherBefore = await stat(launcherPath)
+    const failingRead: BoundedQueryRunner = () =>
+      Promise.reject(new Error('ls: stand-in failure'))
+    const { placeClaudeLauncher: placeOnMac } = await loadModule<
+      typeof LauncherModule
+    >(resolve(__dirname, '../claudeMcpLauncher.js'), {
+      './utils/carriesAccessControlEntries': {
+        carriesAccessControlEntries: (
+          ...[entryPaths, folder]: Parameters<
+            typeof carriesAccessControlEntries
+          >
+        ) =>
+          carriesAccessControlEntries(entryPaths, folder, {
+            platform: 'darwin',
+            run: failingRead,
+          }),
+      },
+    })
+    // Act
+    const failure = await messageOf(
+      placeOnMac(paths.storageRoot, paths.bridgePath),
+    )
+    // Assert
+    assert.equal(
+      failure,
+      `Codebook's launcher folder could not be limited to your account: ${folderPath}. Reading the macOS access control entries of ${pointerPath} and ${launcherPath} with /bin/ls -lde failed: ls: stand-in failure. Try again.`,
+    )
+    assert.equal((await stat(launcherPath)).ino, launcherBefore.ino)
+  },
+)
+
+/**
+ * Loads the launcher module with a folder step that records when it closes the folder it opened, and a check of the folder that records each call, so a test can see whether the folder stays open through the placement; a step can run at the first check, as a second process would.
+ * @param events - Receives `folder checked` at each check of the launcher's folder and `folder closed` when the folder step closes the folder it opened.
+ * @param atFirstCheck - Runs once, right before the first check.
+ * @returns The loaded module, whose own `placeClaudeLauncher` records the events.
+ * @example const { placeClaudeLauncher: place } = await loadLauncherWatchingFolder(events)
+ */
+async function loadLauncherWatchingFolder(
+  events: string[],
+  atFirstCheck: () => Promise<void> = async () => undefined,
+) {
+  const folderStep = await loadModule<typeof FolderStepModule>(
+    resolve(__dirname, '../utils/makePrivateAgentFolder.js'),
+    {
+      'node:fs/promises': {
+        ...fileSystem,
+        // The folder step opens nothing but the folder, so every close recorded here is the folder's.
+        open: async (...args: Parameters<typeof fileSystem.open>) => {
+          const folder = await fileSystem.open(...args)
+          const closeFolder = folder.close.bind(folder)
+          folder.close = async (): Promise<void> => {
+            events.push('folder closed')
+            await closeFolder()
+          }
+          return folder
+        },
+      },
+    },
+    { Error },
+  )
+  let didCheck = false
+  return loadModule<typeof LauncherModule>(
+    resolve(__dirname, '../claudeMcpLauncher.js'),
+    {
+      './utils/makePrivateAgentFolder': {
+        ...folderStep,
+        assertFolderEntryStands: async (
+          ...args: Parameters<typeof folderStep.assertFolderEntryStands>
+        ) => {
+          // The step runs on the first check only; the mark is set before it runs.
+          const isFirstCheck = !didCheck
+          didCheck = true
+          if (isFirstCheck) await atFirstCheck()
+          events.push('folder checked')
+          return folderStep.assertFolderEntryStands(...args)
+        },
+      },
+    },
+  )
+}
+
+// Value: protects=the identity checks of the launcher placement against a folder that took the path with the limited folder's device and inode number, which a removed folder's number can pass on to once nothing holds it: the folder step keeps the limited folder open through every check of the placement and closes it only after the last one; fails_when=the folder is closed before the placement's checks, so a check compares with a number the system may already have given to another folder; seam=the folder step's open (stand-in) records the close of the folder, and the check (stand-in) records each call; no_claim=a real reuse of an inode number (APFS does not reuse them, ext4 may); Windows, which opens no folder
+test(
+  'the launcher folder stays open from the folder step until the last check of the placement',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const events: string[] = []
+    const { placeClaudeLauncher: placeWatched } =
+      await loadLauncherWatchingFolder(events)
+    // Act
+    await placeWatched(paths.storageRoot, paths.bridgePath)
+    // Assert
+    assert.deepEqual(events, [
+      'folder checked',
+      'folder checked',
+      'folder checked',
+      'folder checked',
+      'folder checked',
+      'folder closed',
+    ])
+  },
+)
+
+// Value: protects=the launcher folder's handle when a placement is refused: the folder step still closes the folder it held open, after the check that refused it, so no refused setup or window load leaks an open folder; fails_when=the refusal leaves the folder open, or the folder is closed before the check; seam=a link is swapped in at the folder right before the first check, and the open and the check are recorded as in the test above; no_claim=Windows
+test(
+  'a refused launcher placement closes the folder it held open after the check that refused it',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp')
+    const elsewhere = await folderBehindLink(paths.directory)
+    const events: string[] = []
+    const { placeClaudeLauncher: placeWatched } =
+      await loadLauncherWatchingFolder(events, () =>
+        swapFolderForLink(folderPath, elsewhere),
+      )
+    // Act
+    const failure = await messageOf(
+      placeWatched(paths.storageRoot, paths.bridgePath),
+    )
+    // Assert
+    assert.equal(failure, linkSentence(folderPath))
+    assert.deepEqual(events, ['folder checked', 'folder closed'])
   },
 )
 

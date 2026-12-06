@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
 import * as fileSystem from 'node:fs/promises'
 import {
@@ -16,8 +17,11 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { promisify } from 'node:util'
 
+import { clearFolderAccessControl } from '../utils/clearFolderAccessControl'
 import type * as MakePrivateAgentFolderModule from '../utils/makePrivateAgentFolder'
+import type { BoundedQueryRunner } from '../utils/runBoundedQuery'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -586,5 +590,82 @@ test(
       message: `ELOOP: too many symbolic links encountered, lstat '${agentFolder}'`,
       code: 'ELOOP',
     })
+  },
+)
+
+const MAC_ONLY = {
+  skip:
+    process.platform !== 'darwin' &&
+    'macOS access control entries exist only on macOS',
+}
+
+// Value: protects=the folder of Codebook's private connection descriptors on macOS: an entry for everyone that lets another account add and remove files there, which an owner-only mode leaves in force, is gone once the server start's folder step limited the folder; fails_when=the entry stays, so another account can replace or read the bearer descriptor written there although the folder's mode is 0o700; no_claim=other systems (skipped there); a swap between a check and the program (the named residual)
+test(
+  'an agent folder with a macOS access control entry for everyone keeps no entry after the folder step',
+  MAC_ONLY,
+  async (context) => {
+    // Arrange
+    const { agentFolder } = await agentPaths(context)
+    await mkdir(agentFolder, { recursive: true })
+    await promisify(execFile)('/bin/chmod', [
+      '+a',
+      'everyone allow add_file,delete_child,file_inherit,directory_inherit',
+      agentFolder,
+    ])
+    const { makePrivateAgentFolder } = await loadWith({})
+    // Act
+    await makePrivateAgentFolder(agentFolder)
+    // Assert
+    const { stdout } = await promisify(execFile)('/bin/ls', [
+      '-lde',
+      agentFolder,
+    ])
+    assert.deepEqual(
+      stdout.split('\n').filter((line) => /^ \d+: /.test(line)),
+      [],
+    )
+    assert.equal((await stat(agentFolder)).mode & 0o777, 0o700)
+  },
+)
+
+// Value: protects=the fail-closed rule of the server start on macOS: an agent folder whose access control entries cannot be removed is refused with one sentence that names the folder and the removal, so the bearer descriptor is never written into it; fails_when=the folder step answers although the entries are still in force; seam=the folder step's access control step runs as on macOS with a stand-in runner that lists an entry and fails `chmod`; no_claim=a real failure of `/bin/chmod`; Windows
+test(
+  'an agent folder whose macOS access control entries cannot be removed is refused with one sentence that names the folder and the removal',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { agentFolder } = await agentPaths(context)
+    await mkdir(agentFolder, { recursive: true })
+    const run: BoundedQueryRunner = async (file) => {
+      if (file === '/bin/ls')
+        return { stdout: ' 0: group:everyone allow add_file,delete_child\n' }
+      throw new Error('chmod: stand-in failure')
+    }
+    const { makePrivateAgentFolder: makeOnMac } = await loadModule<
+      typeof MakePrivateAgentFolderModule
+    >(
+      resolve(__dirname, '../utils/makePrivateAgentFolder.js'),
+      {
+        './clearFolderAccessControl': {
+          clearFolderAccessControl: (
+            ...[folder, assertFolderStands]: Parameters<
+              typeof clearFolderAccessControl
+            >
+          ) =>
+            clearFolderAccessControl(folder, assertFolderStands, {
+              platform: 'darwin',
+              run,
+            }),
+        },
+      },
+      { Error },
+    )
+    // Act
+    const failure = await messageOf(makeOnMac(agentFolder))
+    // Assert
+    assert.equal(
+      failure,
+      `Agent folder keeps macOS access control entries that Codebook could not remove: ${agentFolder}. /bin/chmod -h -N failed: chmod: stand-in failure. Remove them with chmod -N on that folder in a terminal, then try again.`,
+    )
   },
 )

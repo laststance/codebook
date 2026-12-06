@@ -1,8 +1,17 @@
 import { constants, type BigIntStats } from 'node:fs'
-import { chmod, lstat, mkdir, open, realpath, stat } from 'node:fs/promises'
+import {
+  chmod,
+  lstat,
+  mkdir,
+  open,
+  realpath,
+  stat,
+  type FileHandle,
+} from 'node:fs/promises'
 
 import { PRIVATE_DIRECTORY_MODE } from '../constants'
 
+import { clearFolderAccessControl } from './clearFolderAccessControl'
 import { describeNoStorageFolder } from './describeNoStorageFolder'
 import { systemErrorCode } from './systemErrorCode'
 
@@ -19,6 +28,14 @@ export type FolderIdentity = Pick<BigIntStats, 'dev' | 'ino'>
 /** The folder that {@link makePrivateAgentFolder} limited: its identity, and the mode that folder had before the limit, read from the folder that was limited and not from an earlier look at its path, so that a caller can tell whether other accounts could reach that very folder until then. */
 export type LimitedFolder = FolderIdentity & {
   modeBeforeLimit: BigIntStats['mode']
+  /** Whether the folder carried macOS access control entries, which the folder step removed ({@link clearFolderAccessControl}): until then other accounts could reach it through them whatever its mode said. Always `false` off macOS. */
+  carriedAccessControlEntries: boolean
+}
+
+/** What a mode change of the folder found and holds: the folder's identity and its mode before the limit, and the opened folder, which stays open until {@link makePrivateAgentFolder} ends so that no other folder can take that identity meanwhile; no opened folder where the system cannot open one without following a link (Windows). */
+type FolderLimit = {
+  limit: Omit<LimitedFolder, 'carriedAccessControlEntries'>
+  heldFolder?: Pick<FileHandle, 'close'>
 }
 
 /** What a look at a path tells: whether a link stands there, and whether a real folder does. */
@@ -217,16 +234,16 @@ async function lookAtFolderToLimit(
  * @param openFlags - The flags of the open: read only, a folder where the system can ask for one, and no link followed.
  * @param looked - What the look at the path found ({@link lookAtFolderToLimit}).
  * @param wording - How the folder is named in a refusal.
- * @returns The identity of the folder that was opened and limited, and its mode before the limit, read through the same handle.
- * @throws The sentence of {@link describeNoStorageFolder} for a path that is a link or a file when it is opened; the sentence that another folder took the path (for a wording that asks for it) when the opened folder is not the one looked at; an error that names the folder and keeps the system's `code` when the system says the account may not open the folder (`EACCES`) or change its mode (`EPERM`); what the open, the look or the mode change throws otherwise.
- * @example await restrictOpenedFolder('/storage/agent', constants.O_RDONLY | constants.O_NOFOLLOW, looked, { subject: 'Agent folder' }) // => { dev: 12n, ino: 3456n, modeBeforeLimit: 16877n }
+ * @returns The identity of the folder that was opened and limited, and its mode before the limit, read through the same handle; and that handle, still open, which the caller closes: while it is open, the folder's device and inode number cannot pass to another folder, also when the folder is removed.
+ * @throws The sentence of {@link describeNoStorageFolder} for a path that is a link or a file when it is opened; the sentence that another folder took the path (for a wording that asks for it) when the opened folder is not the one looked at; an error that names the folder and keeps the system's `code` when the system says the account may not open the folder (`EACCES`) or change its mode (`EPERM`); what the open, the look or the mode change throws otherwise. The handle is closed before any of these.
+ * @example await restrictOpenedFolder('/storage/agent', constants.O_RDONLY | constants.O_NOFOLLOW, looked, { subject: 'Agent folder' }) // => { limit: { dev: 12n, ino: 3456n, modeBeforeLimit: 16877n }, heldFolder: <the opened folder> }
  */
 async function restrictOpenedFolder(
   directory: string,
   openFlags: number,
   looked: FolderIdentity,
   wording: PrivateFolderWording,
-): Promise<LimitedFolder> {
+): Promise<FolderLimit> {
   const folder = await open(directory, openFlags).catch(
     async (error: unknown) => {
       // A path that became a link or a file since the look is no folder to limit.
@@ -245,12 +262,14 @@ async function restrictOpenedFolder(
     if (!opened.isDirectory() || !isSameFolder(opened, looked))
       throw noAgentFolder(directory, opened, wording)
     await folder.chmod(PRIVATE_DIRECTORY_MODE)
-    return { dev: opened.dev, ino: opened.ino, modeBeforeLimit: opened.mode }
+    return {
+      limit: { dev: opened.dev, ino: opened.ino, modeBeforeLimit: opened.mode },
+      heldFolder: folder,
+    }
   } catch (error) {
+    await folder.close()
     // The mode change of an opened folder fails without the path.
     throw namedAccessRefusal(directory, error, wording)
-  } finally {
-    await folder.close()
   }
 }
 
@@ -259,15 +278,15 @@ async function restrictOpenedFolder(
  * @param directory - The agent folder's path.
  * @param looked - What the first look at the path found ({@link lookAtFolderToLimit}).
  * @param wording - How the folder is named in a refusal.
- * @returns The identity of the folder that was looked at, and its mode before the limit.
+ * @returns The identity of the folder that was looked at, and its mode before the limit; no opened folder, since none was opened.
  * @throws The sentence of {@link describeNoStorageFolder} for a link or a file; the sentence that another folder took the path (for a wording that asks for it) when the path names another folder than the first look found; what the look or the mode change throws otherwise.
- * @example await restrictFolderByPath('C:\\storage\\agent', looked, { subject: 'Agent folder' }) // => { dev: 12n, ino: 3456n, modeBeforeLimit: 16895n }
+ * @example await restrictFolderByPath('C:\\storage\\agent', looked, { subject: 'Agent folder' }) // => { limit: { dev: 12n, ino: 3456n, modeBeforeLimit: 16895n } }
  */
 async function restrictFolderByPath(
   directory: string,
   looked: FolderIdentity,
   wording: PrivateFolderWording,
-): Promise<LimitedFolder> {
+): Promise<FolderLimit> {
   const current = await lstat(directory, { bigint: true })
   // A link, a file, or a folder that took the path since the first look is refused before the mode changes.
   if (
@@ -277,7 +296,13 @@ async function restrictFolderByPath(
   )
     throw noAgentFolder(directory, current, wording)
   await chmod(directory, PRIVATE_DIRECTORY_MODE)
-  return { dev: current.dev, ino: current.ino, modeBeforeLimit: current.mode }
+  return {
+    limit: {
+      dev: current.dev,
+      ino: current.ino,
+      modeBeforeLimit: current.mode,
+    },
+  }
 }
 
 /**
@@ -307,7 +332,7 @@ export async function assertAgentFolderStands(
 
 /**
  * Refuses a folder whose own entry at its path is no longer the folder that was limited: a link there (also a link that leads to the limited folder moved elsewhere, which a resolution of the path would pass), a file, or another folder. A link in a parent of the path is followed, as {@link makePrivateAgentFolder} allows it.
- * Called by {@link placeClaudeLauncher} before each file it compares or writes in the launcher's folder and once more before it ends, because those files go by the folder's path and not by a resolved one ({@link assertAgentFolderStands} is the check for a caller that writes through the resolution).
+ * Called by {@link placeClaudeLauncher} before each file it compares or writes in the launcher's folder and once more before it ends, because those files go by the folder's path and not by a resolved one ({@link assertAgentFolderStands} is the check for a caller that writes through the resolution); and by {@link makePrivateAgentFolder} around the macOS programs that read and remove the folder's access control entries by its path ({@link clearFolderAccessControl}).
  * @param directory - The folder's path, which the refusal names.
  * @param limited - The identity of the folder that was limited ({@link makePrivateAgentFolder}'s answer).
  * @param wording - How the folder is named in a refusal.
@@ -328,22 +353,26 @@ export async function assertFolderEntryStands(
 /**
  * Makes the folder of Codebook's private connection descriptors and limits it to its owner, after a look that finds a real folder there.
  * The server start of every editor calls it before the bearer descriptor is written: a link at that path would send both the mode change and the descriptor to wherever the link leads. The path is looked at first and made only when nothing stands there, so a file there gets the sentence and not the system's `EEXIST` ({@link lookAtFolderToLimit}). The mode change goes through the folder opened without following a link ({@link restrictOpenedFolder}), so a link that takes the path after the look is refused, and the opened folder must be the one the look found, so a real folder that takes the path between the look and the open is refused before its mode changes; where the system cannot open that way the path is looked at again instead ({@link restrictFolderByPath}). Last, the path must still name the folder that was limited ({@link assertAgentFolderStands}), because the caller resolves it again; the caller compares its own resolution with the answer the same way.
+ * On macOS a mode of 0o700 does not take away the rights of an access control entry (an inherited `everyone allow add_file,delete_child`, for one), so the folder's entries are removed right after the mode change, between checks that its path still names the limited folder ({@link clearFolderAccessControl}); a folder whose entries cannot be read or removed is refused, never passed.
+ * The opened folder stays open until the function ends, after `whileHeld` when a caller gives one: while it is open, no folder that takes the path can get the limited folder's device and inode number, which a removed folder's number could otherwise pass on to, so every identity check of the caller that runs inside `whileHeld` compares with that very folder. A caller that checks later than that ({@link assertAgentFolderStands} of the server start) compares after the handle closed.
  * Another folder of Codebook's private storage that is made and limited the same way ({@link placeClaudeLauncher}'s) names itself in the refusals through `wording`, so the learner does not read "Agent folder" for it. A system call on the opened folder that fails without a path (`EACCES` of the open, `EPERM` of the mode change) is worded with the folder's path and the system's own words, and keeps its `code`; a link that leads nowhere at the end is the folder's sentence and not a raw `ENOENT` of the resolution ({@link refuseUnresolvedFolder}).
  * @param directory - The agent folder inside Codebook's private storage.
  * @param openConstants - The open flags of this system; `fs.constants` unless a test takes one away.
  * @param wording - How the folder is named in a refusal; the agent folder when left out.
- * @returns The device and the inode number of the folder that was limited, which the path named at the end, so that a caller that resolves the path later can compare them; and that folder's mode before the limit, read from the same folder, so that a caller can tell whether other accounts could reach it until then.
- * @throws The sentence of {@link describeNoStorageFolder} naming the folder when a link, a file or another folder than the one looked at or limited stands at the path; an error that names the folder and keeps `code` for `EACCES` and `EPERM`; what `mkdir`, the open or the mode change throws otherwise.
- * @example await makePrivateAgentFolder('/storage/agent') // => { dev: 12n, ino: 3456n, modeBeforeLimit: 16832n }
+ * @param whileHeld - The caller's work in the folder, which runs after every check passed and while the folder is still open; the folder is closed after it, also when it throws. Left out, the folder is closed before the function answers.
+ * @returns The device and the inode number of the folder that was limited, which the path named at the end, so that a caller that resolves the path later can compare them; that folder's mode before the limit, read from the same folder; and whether it carried macOS access control entries; so that a caller can tell whether other accounts could reach it until then.
+ * @throws The sentence of {@link describeNoStorageFolder} naming the folder when a link, a file or another folder than the one looked at or limited stands at the path; an error that names the folder and keeps `code` for `EACCES` and `EPERM`; the sentence of {@link clearFolderAccessControl} when its macOS access control entries cannot be read or removed; what `mkdir`, the open, the mode change or `whileHeld` throws otherwise.
+ * @example await makePrivateAgentFolder('/storage/agent') // => { dev: 12n, ino: 3456n, modeBeforeLimit: 16832n, carriedAccessControlEntries: false }
  */
 export async function makePrivateAgentFolder(
   directory: string,
   openConstants: FolderOpenConstants = constants,
   wording: PrivateFolderWording = AGENT_FOLDER_WORDING,
+  whileHeld?: (limited: LimitedFolder) => Promise<void>,
 ): Promise<LimitedFolder> {
   const looked = await lookAtFolderToLimit(directory, wording)
   const { O_RDONLY, O_DIRECTORY = 0, O_NOFOLLOW } = openConstants
-  const limited =
+  const { limit, heldFolder } =
     O_NOFOLLOW === undefined
       ? await restrictFolderByPath(directory, looked, wording)
       : await restrictOpenedFolder(
@@ -352,10 +381,20 @@ export async function makePrivateAgentFolder(
           looked,
           wording,
         )
-  // A link that leads nowhere since the checks is the folder's refusal, not the resolution's raw error.
-  const resolved = await realpath(directory).catch((error: unknown) =>
-    refuseUnresolvedFolder(directory, error, wording),
-  )
-  await assertAgentFolderStands(directory, resolved, limited, wording)
-  return limited
+  try {
+    const carriedAccessControlEntries = await clearFolderAccessControl(
+      { subject: wording.subject, directory },
+      () => assertFolderEntryStands(directory, limit, wording),
+    )
+    const limited = { ...limit, carriedAccessControlEntries }
+    // A link that leads nowhere since the checks is the folder's refusal, not the resolution's raw error.
+    const resolved = await realpath(directory).catch((error: unknown) =>
+      refuseUnresolvedFolder(directory, error, wording),
+    )
+    await assertAgentFolderStands(directory, resolved, limited, wording)
+    await whileHeld?.(limited)
+    return limited
+  } finally {
+    await heldFolder?.close()
+  }
 }
