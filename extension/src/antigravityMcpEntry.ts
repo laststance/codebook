@@ -42,11 +42,11 @@ type AntigravityEntryRecord = AntigravityEntrySpec & {
 
 /**
  * What the look at `mcp_config.json` found. A file that cannot be used at all never reaches this type: the look throws one refusal sentence for it.
- * - `layout`: `empty` when the file is absent, blank, or holds no server and no other setting (the common start: the editor creates a 0-byte file at its first launch), so the whole file can be pasted; `servers` when it holds other servers or settings, so only the member is added.
+ * - `layout`: which paste the learner needs. `absent` when no file stands at the path (or a link leads to nothing): the learner creates it with the whole file. `empty` when the file is blank or holds no server and no other setting (the common start: the editor creates a 0-byte file at its first launch): the whole file is pasted. `servers` when it holds an `mcpServers` object next to other servers or settings: only the `codebook` member is added inside `mcpServers`. `other-settings` when it holds other settings and no `mcpServers` at all: an `mcpServers` member is added at the top level.
  * - `entry`: `missing` when no `codebook` server stands there, `expected` when the one that stands is exactly what Codebook asks for, otherwise the parts of it that differ.
  */
 export interface AntigravityConfigReading {
-  layout: 'empty' | 'servers'
+  layout: 'absent' | 'empty' | 'servers' | 'other-settings'
   entry: 'missing' | 'expected' | { differs: string[] }
 }
 
@@ -100,19 +100,37 @@ export function antigravityEntrySpec(
 }
 
 /**
+ * Writes the one member of an object as the learner pastes it into another object: two-space JSON without the braces of the wrapper.
+ * @param wrapper - An object with exactly one member.
+ * @returns The member's text, indented as in a file where it stands at the top of its object.
+ * @example memberTextOf({ a: 1 }) // => '"a": 1'
+ */
+const memberTextOf = (wrapper: object): string =>
+  JSON.stringify(wrapper, null, 2)
+    .split('\n')
+    // Without the opening and closing brace of the wrapper, and one level of indentation less.
+    .slice(1, -1)
+    .map((line) => line.slice(2))
+    .join('\n')
+
+/**
  * Writes the `codebook` member as the learner pastes it into the `mcpServers` of a file that holds other servers: two-space JSON, one member.
  * @param spec - The entry Codebook asks for.
  * @returns The text Copy Entry copies in that layout.
  * @example antigravityMemberText({ command: 'node', args: ['a'] }) // => '"codebook": {\n  "command": "node",\n  "args": [\n    "a"\n  ]\n}'
  */
-export function antigravityMemberText(spec: AntigravityEntrySpec): string {
-  const lines = JSON.stringify({ [CLAUDE_MCP_SERVER_NAME]: spec }, null, 2)
-    .split('\n')
-    // Without the opening and closing brace of the wrapper, and one level of indentation less.
-    .slice(1, -1)
-    .map((line) => line.slice(2))
-  return lines.join('\n')
-}
+export const antigravityMemberText = (spec: AntigravityEntrySpec): string =>
+  memberTextOf({ [CLAUDE_MCP_SERVER_NAME]: spec })
+
+/**
+ * Writes the `mcpServers` member as the learner pastes it at the top level of a file that holds other settings and no `mcpServers`: two-space JSON, one member.
+ * @param spec - The entry Codebook asks for.
+ * @returns The text Copy Entry copies in that layout.
+ * @example antigravityServersMemberText({ command: 'node', args: [] }) // => '"mcpServers": {\n  "codebook": {\n    "command": "node",\n    "args": []\n  }\n}'
+ */
+export const antigravityServersMemberText = (
+  spec: AntigravityEntrySpec,
+): string => memberTextOf({ mcpServers: { [CLAUDE_MCP_SERVER_NAME]: spec } })
 
 /**
  * Writes the whole file as the learner pastes it into an empty `mcp_config.json`: two-space JSON, the one server.
@@ -126,17 +144,21 @@ export const antigravityFileText = (spec: AntigravityEntrySpec): string =>
 /**
  * Words the entry on one line, for a sentence that shows the learner what to paste; the exact multi-line text is what Copy Entry copies.
  * @param spec - The entry Codebook asks for.
- * @param layout - Which paste the learner needs: the whole file or the member.
- * @returns The one-line JSON of the whole file (`empty`) or of the member (`servers`).
+ * @param layout - Which paste the learner needs: the whole file (`absent`, `empty`), the `codebook` member (`servers`) or the `mcpServers` member (`other-settings`).
+ * @returns The one-line JSON of the whole file, of the `codebook` member or of the `mcpServers` member.
  * @example antigravityEntryOneLine({ command: 'node', args: [] }, 'servers') // => '"codebook": {"command":"node","args":[]}'
+ * @example antigravityEntryOneLine({ command: 'node', args: [] }, 'other-settings') // => '"mcpServers": {"codebook":{"command":"node","args":[]}}'
+ * @example antigravityEntryOneLine({ command: 'node', args: [] }, 'empty') // => '{"mcpServers":{"codebook":{"command":"node","args":[]}}}'
  */
 export function antigravityEntryOneLine(
   spec: AntigravityEntrySpec,
   layout: AntigravityConfigReading['layout'],
 ): string {
-  return layout === 'empty'
-    ? JSON.stringify({ mcpServers: { [CLAUDE_MCP_SERVER_NAME]: spec } })
-    : `"${CLAUDE_MCP_SERVER_NAME}": ${JSON.stringify(spec)}`
+  if (layout === 'servers')
+    return `"${CLAUDE_MCP_SERVER_NAME}": ${JSON.stringify(spec)}`
+  if (layout === 'other-settings')
+    return `"mcpServers": ${JSON.stringify({ [CLAUDE_MCP_SERVER_NAME]: spec })}`
+  return JSON.stringify({ mcpServers: { [CLAUDE_MCP_SERVER_NAME]: spec } })
 }
 
 /** The refusal of a file that exists and gave no bytes, by why: the reason as the sentence names it, and how the learner goes on. */
@@ -166,8 +188,8 @@ const UNREADABLE_CONFIG_WORDS: Record<
   },
 }
 
-/** What the config look is for: the setup places nothing when it refuses; the removal keeps its record. Each names the command to run again. */
-type ConfigPurpose = 'setup' | 'removal'
+/** What the config look is for: the first look of the setup, whose refusal places nothing; the second look of the setup (`setup-placed`), which comes after the skill and the launcher were placed and whose refusal leaves them there; the removal, whose refusal keeps its record. Each names the command to run again. */
+type ConfigPurpose = 'setup' | 'setup-placed' | 'removal'
 
 /** What each purpose's refusal says Codebook did, and which command the learner runs again. */
 const PURPOSE_WORDS: Record<
@@ -178,6 +200,10 @@ const PURPOSE_WORDS: Record<
     outcome: 'left it as it is and placed nothing',
     retryCommand: 'Codebook: Set Up AI Chat',
   },
+  'setup-placed': {
+    outcome: 'left it as it is; its skill and launcher are already placed',
+    retryCommand: 'Codebook: Set Up AI Chat',
+  },
   removal: {
     outcome: 'left it as it is and kept its record of the entry',
     retryCommand: 'Codebook: Remove Antigravity Setup',
@@ -186,7 +212,7 @@ const PURPOSE_WORDS: Record<
 
 /**
  * Words a refusal of the config file as one sentence: what happened, that nothing was changed, and the way out.
- * @param purpose - Whether the setup or the removal looked at the file.
+ * @param purpose - Whether the first look of the setup, its second look (after the skill and the launcher were placed) or the removal looked at the file.
  * @param reason - What is wrong with the file, as a clause.
  * @param wayOut - What the learner does, without a final full stop.
  * @returns The sentence.
@@ -239,11 +265,29 @@ function differencesFrom(
 }
 
 /**
+ * Tells which paste a readable config needs, from what it holds.
+ * @param mcpServers - The file's `mcpServers` object; `undefined` when it has none.
+ * @param otherSettingCount - How many top-level members besides `mcpServers` the file holds.
+ * @returns `empty` for a file with no server and no other setting (`{}` and `{"mcpServers":{}}` included); `other-settings` for a file with other settings and no `mcpServers`; otherwise `servers`.
+ * @example layoutOf(undefined, 1) // => 'other-settings'
+ */
+function layoutOf(
+  mcpServers: Record<string, unknown> | undefined,
+  otherSettingCount: number,
+): Exclude<AntigravityConfigReading['layout'], 'absent'> {
+  if (mcpServers === undefined)
+    return otherSettingCount === 0 ? 'empty' : 'other-settings'
+  return Object.keys(mcpServers).length === 0 && otherSettingCount === 0
+    ? 'empty'
+    : 'servers'
+}
+
+/**
  * Reads the learner's `mcp_config.json` without changing it and tells what it holds for Codebook's `codebook` server; the one look the setup, its recheck and the removal take.
- * Called by {@link setUpAntigravity} before it places anything and again after the launcher stands, by the **Check Again** button through a new setup, and by {@link removeAntigravitySetup}. A link at the path is followed for the read (dotfiles tools keep the file as one) and the file is never written. An absent, empty or whitespace-only file is the normal start, as is `{"mcpServers":{}}` after the learner removed a server.
+ * Called by {@link setUpAntigravity} before it places anything and again after the launcher stands, by the **Check Again** button through a new setup, and by {@link removeAntigravitySetup}. A link at the path is followed for the read (dotfiles tools keep the file as one) and the file is never written. An absent, empty or whitespace-only file is the normal start, as is `{"mcpServers":{}}` after the learner removed a server; an absent file (or a link to nothing) is told apart from an empty one, because the learner then creates it.
  * @param homeRoot - The home folder whose `.gemini/config/mcp_config.json` is read.
  * @param spec - The entry Codebook asks for; the removal passes the entry of its record.
- * @param purpose - Whether the setup or the removal looks, which words a refusal.
+ * @param purpose - Whether the first look of the setup, its second look (after the skill and the launcher were placed) or the removal looks, which words a refusal.
  * @returns See {@link AntigravityConfigReading}.
  * @throws One sentence for a file that cannot be used: it cannot be read, is no regular file, is larger than 1 MiB, is not valid UTF-8 text or JSON, holds no JSON object, or holds an `mcpServers` that is no object. Each says that nothing was changed or placed and how to go on.
  * @example await readAntigravityConfig('/work/me', spec) // => { layout: 'empty', entry: 'missing' } for the 0-byte file of a fresh install
@@ -257,7 +301,7 @@ export async function readAntigravityConfig(
     antigravityMcpConfigPath(homeRoot),
     ANTIGRAVITY_MCP_CONFIG_LIMIT_BYTES,
   )
-  if (read.status === 'absent') return { layout: 'empty', entry: 'missing' }
+  if (read.status === 'absent') return { layout: 'absent', entry: 'missing' }
   if (read.status === 'refused') {
     const { why, wayOut } = UNREADABLE_CONFIG_WORDS[read.refusal]
     throw configRefusal(purpose, why, wayOut)
@@ -284,13 +328,9 @@ export async function readAntigravityConfig(
       'it does not hold a JSON object whose mcpServers, when present, is an object',
       'Fix the file',
     )
-  const { mcpServers = {}, ...otherSettings } = fileShape.data
-  const layout =
-    Object.keys(mcpServers).length === 0 &&
-    Object.keys(otherSettings).length === 0
-      ? 'empty'
-      : 'servers'
-  if (!(CLAUDE_MCP_SERVER_NAME in mcpServers))
+  const { mcpServers, ...otherSettings } = fileShape.data
+  const layout = layoutOf(mcpServers, Object.keys(otherSettings).length)
+  if (mcpServers === undefined || !(CLAUDE_MCP_SERVER_NAME in mcpServers))
     return { layout, entry: 'missing' }
   const differs = differencesFrom(mcpServers[CLAUDE_MCP_SERVER_NAME], spec)
   return { layout, entry: differs.length === 0 ? 'expected' : { differs } }

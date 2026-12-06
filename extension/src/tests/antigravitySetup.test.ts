@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   chmod,
   lstat,
@@ -7,11 +8,13 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  readlink,
   rm,
+  symlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
@@ -23,8 +26,12 @@ import {
   removeAntigravitySetup,
   setUpAntigravity,
   type AntigravitySetupInput,
+  type AntigravitySetupResult,
 } from '../antigravitySetup'
+import type * as AntigravitySetupModule from '../antigravitySetup'
+import * as skillDeployment from '../cursorSkillDeployment'
 
+import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 const executeFile = promisify(execFile)
@@ -82,6 +89,7 @@ async function fixture(
   const launcherPath = join(storageRoot, 'antigravity-mcp', 'launcher.cjs'),
     agentFolder = join(storageRoot, 'agent')
   return {
+    directory,
     extensionPath,
     storageRoot,
     homeRoot,
@@ -115,6 +123,21 @@ const exists = (path: string): Promise<boolean> =>
     () => true,
     () => false,
   )
+
+/** Answers the text a waiting setup asks the learner to copy; an empty text for any other answer. @example copyTextOf({ state: 'ready' }) // => '' */
+const copyTextOf = (result: AntigravitySetupResult): string =>
+  result.state === 'waiting' ? result.copyText : ''
+
+/** Answers the sentence of a waiting setup; an empty text for any other answer. @example messageOf({ state: 'ready' }) // => '' */
+const messageOf = (result: AntigravitySetupResult): string =>
+  result.state === 'waiting' ? result.message : ''
+
+/** Answers the one-line spelling of the whole file the setup shows for an entry that names the given Node, as the sentence quotes it. @example wholeFileOneLine(paths) // => '{"mcpServers":{"codebook":{…}}}' */
+const wholeFileOneLine = (
+  paths: Awaited<ReturnType<typeof fixture>>,
+  command = paths.nodePath,
+): string =>
+  `{"mcpServers":{"codebook":{"command":"${command}","args":["${paths.launcherPath}","${paths.agentFolder}","antigravity"]}}}`
 
 // Value: protects=a learner whose MCP config already holds exactly the entry Codebook asks for (pasted earlier): setup ends ready, places the skill and the launcher, remembers the entry as the one it handed out, and writes nothing in the file; fails_when=setup asks for a paste again, rewrites the file (its bytes change), or reports ready without placing the skill and the launcher; no_claim=that Antigravity starts the server (the native check does); the external Node is an executable stand-in
 test('setup ends ready when the config already holds the entry, and never writes the config', async (context) => {
@@ -162,7 +185,7 @@ test('an empty config ends setup waiting with the whole file to paste, and ready
     state: 'waiting',
     configPath: paths.configPath,
     copyText: paths.fileText,
-    message: `Codebook placed its skill for Antigravity. To connect the Agent panel, put this in ~/.gemini/config/mcp_config.json, which is empty and which Codebook never writes: {"mcpServers":{"codebook":{"command":"${paths.nodePath}","args":["${paths.launcherPath}","${paths.agentFolder}","antigravity"]}}}. Copy Entry copies the whole file. Then choose Check Again.`,
+    message: `Codebook placed its skill for Antigravity. To connect the Agent panel, put this in ~/.gemini/config/mcp_config.json, which is empty and which Codebook never writes: {"mcpServers":{"codebook":{"command":"${paths.nodePath}","args":["${paths.launcherPath}","${paths.agentFolder}","antigravity"]}}}. Copy Entry copies the whole file. Save the file, then choose Check Again.`,
   })
   assert.equal(fileAfterWaiting, '')
   assert.equal(recordWhileWaiting.state, 'waiting')
@@ -188,7 +211,7 @@ test('a config holding another server ends setup waiting with the member to add,
     state: 'waiting',
     configPath: paths.configPath,
     copyText: paths.memberText,
-    message: `Codebook placed its skill for Antigravity. Codebook left ~/.gemini/config/mcp_config.json as it is, and never writes it. To connect the Agent panel, add this member inside mcpServers there: "codebook": {"command":"${paths.nodePath}","args":["${paths.launcherPath}","${paths.agentFolder}","antigravity"]}. Copy Entry copies the member. Then choose Check Again.`,
+    message: `Codebook placed its skill for Antigravity. Codebook left ~/.gemini/config/mcp_config.json as it is, and never writes it. To connect the Agent panel, add this member inside mcpServers there: "codebook": {"command":"${paths.nodePath}","args":["${paths.launcherPath}","${paths.agentFolder}","antigravity"]}. Copy Entry copies the member. Save the file, then choose Check Again.`,
   })
   assert.deepEqual(after, before)
   assert.deepEqual(ready, { state: 'ready' })
@@ -560,10 +583,12 @@ test('the window-load refresh points the launcher at this installation and leave
   assert.deepEqual(await readdir(neverSetUp.storageRoot), [])
 })
 
-// Value: protects=a learner whose versioned Node was upgraded or removed after they pasted the entry: the window-load refresh shows one sentence with the way out, because Antigravity starts nothing and shows no message for a command that no longer exists (experiment E1); fails_when=no warning, a warning with a path in it, or a warning for a Node that still starts; no_claim=that the entry fails to start (native check)
+// Value: protects=a learner whose versioned Node was upgraded or removed after they pasted the entry and a setup found it in the file: the window-load refresh shows one sentence with the way out, because Antigravity starts nothing and shows no message for a command that no longer exists (experiment E1); fails_when=no warning, a warning with a path in it, or a warning for a Node that still starts; no_claim=that the entry fails to start (native check)
 test('the window-load refresh warns once when the Node of the recorded entry is gone', async (context) => {
   // Arrange
   const paths = await fixture(context, EMPTY_CONFIG)
+  await setUpAntigravity(paths.input())
+  await writeFile(paths.configPath, paths.fileText)
   await setUpAntigravity(paths.input())
   const whileNodeStands = await refreshAntigravity(paths.input())
   await rm(paths.nodePath)
@@ -627,3 +652,402 @@ test(
     )
   },
 )
+
+// Value: protects=a learner whose Node comes from Homebrew or a version manager: the entry names the stable link their node was found at (it follows every upgrade) when that link leads to the Node that passed the version check, so an upgrade that removes the old versioned file leaves the pasted entry working, the window-load check silent and a new setup ready, with no second paste; fails_when=the entry names the versioned real path, so the upgrade breaks the server with no message in the Agent panel and the learner is asked to paste again; no_claim=that Antigravity starts the server through the link (native check); the versions are executable stand-ins
+test(
+  'the entry names the stable link of the learner node, so an upgrade that removes the old version keeps the pasted entry working',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context, EMPTY_CONFIG)
+    const binFolder = dirname(paths.nodePath)
+    const firstVersion = join(binFolder, 'node-24.1.0')
+    const secondVersion = join(binFolder, 'node-24.2.0')
+    const stableLink = join(binFolder, 'stable-node')
+    for (const versionedNode of [firstVersion, secondVersion]) {
+      await writeFile(versionedNode, '#!/bin/sh\n')
+      await chmod(versionedNode, 0o755)
+    }
+    await symlink(firstVersion, stableLink)
+    const beforeUpgrade = paths.input({
+      resolveNode: async () => firstVersion,
+      configuredNode: stableLink,
+    })
+    const afterUpgrade = paths.input({
+      resolveNode: async () => secondVersion,
+      configuredNode: stableLink,
+    })
+    // Act
+    const waiting = await setUpAntigravity(beforeUpgrade)
+    await writeFile(paths.configPath, copyTextOf(waiting))
+    const readyBeforeUpgrade = await setUpAntigravity(beforeUpgrade)
+    await rm(stableLink)
+    await symlink(secondVersion, stableLink)
+    await rm(firstVersion)
+    const refreshedAfterUpgrade = await refreshAntigravity(afterUpgrade)
+    const readyAfterUpgrade = await setUpAntigravity(afterUpgrade)
+    // Assert
+    assert.equal(
+      copyTextOf(waiting),
+      paths.fileText.replace(paths.nodePath, stableLink),
+    )
+    assert.deepEqual(readyBeforeUpgrade, { state: 'ready' })
+    assert.equal(refreshedAfterUpgrade, 'refreshed')
+    assert.deepEqual(readyAfterUpgrade, { state: 'ready' })
+  },
+)
+
+// Value: protects=a learner whose configured node is not the Node that passed the check (a version manager's shim that starts another program): the entry keeps the real path of the verified Node, never the shim, which would start a different Node than the one checked; fails_when=the shim path is handed out; no_claim=how the shim chooses its Node
+test(
+  'the entry names the real path of the verified Node when the configured node is another file',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context, EMPTY_CONFIG)
+    const shim = join(dirname(paths.nodePath), 'shim-node')
+    await writeFile(shim, '#!/bin/sh\n')
+    await chmod(shim, 0o755)
+    // Act
+    const waiting = await setUpAntigravity(
+      paths.input({ configuredNode: shim }),
+    )
+    // Assert
+    assert.equal(copyTextOf(waiting), paths.fileText)
+  },
+)
+
+// Value: protects=a learner who pressed Check Again with the entry pasted but not saved: the second answer says the saved file still lacks the entry (it is not the same notice again), and every waiting sentence says to save the file first; a later removal of the entry from a file that held it is a fresh waiting with no such lead; fails_when=the second notice is word for word the first, or a sentence leaves out the save step; no_claim=the buttons (the window tests cover them)
+test('a second setup that finds the saved file still without the entry says Check Again did not find it', async (context) => {
+  // Arrange
+  const paths = await fixture(context, EMPTY_CONFIG)
+  const waitingSentence = `Codebook placed its skill for Antigravity. To connect the Agent panel, put this in ~/.gemini/config/mcp_config.json, which is empty and which Codebook never writes: ${wholeFileOneLine(paths)}. Copy Entry copies the whole file. Save the file, then choose Check Again.`
+  // Act
+  const first = await setUpAntigravity(paths.input())
+  const second = await setUpAntigravity(paths.input())
+  await writeFile(paths.configPath, paths.fileText)
+  const ready = await setUpAntigravity(paths.input())
+  await writeFile(paths.configPath, '{\n  "mcpServers": {}\n}\n')
+  const afterTheLearnerRemovedIt = await setUpAntigravity(paths.input())
+  // Assert
+  assert.equal(messageOf(first), waitingSentence)
+  assert.equal(
+    messageOf(second),
+    `Check Again did not find Codebook's entry in the saved file. ${waitingSentence}`,
+  )
+  assert.deepEqual(ready, { state: 'ready' })
+  assert.equal(messageOf(afterTheLearnerRemovedIt), waitingSentence)
+})
+
+// Value: protects=a config that changes between the first look and the second look inside the lock (the learner saved a broken file, or a codebook server of their own, while the skill and the launcher were placed): the refusal says they are placed and the file was left as it is, never "placed nothing", and the first look's sentences stay; fails_when=the second refusal says nothing was placed while the skill and the launcher stand, or the file changes; seam=the deployment of the skill (loaded module) rewrites the config, as a save of the learner between the two looks would; no_claim=a real concurrent save
+test('a config that becomes unusable while the skill and the launcher are placed is refused saying they are already placed', async (context) => {
+  // Arrange
+  const learnerServer = `{"mcpServers":{"codebook":{"command":"/usr/local/bin/their-server","args":["--serve"]}}}`
+  const cases: Array<
+    [string, string, (paths: Awaited<ReturnType<typeof fixture>>) => string]
+  > = [
+    [
+      'not valid JSON',
+      '{"mcpServers": ',
+      () =>
+        'Codebook could not use ~/.gemini/config/mcp_config.json: it is not valid JSON. Codebook left it as it is; its skill and launcher are already placed. Fix the file, then run Codebook: Set Up AI Chat again.',
+    ],
+    [
+      'a codebook server of the learner',
+      learnerServer,
+      (paths) =>
+        `The codebook entry in ~/.gemini/config/mcp_config.json is not the one Codebook needs (its command, its arguments), and Codebook did not add it. Codebook left the file as it is; its skill and launcher are already placed. Replace the codebook server there with "codebook": {"command":"${paths.nodePath}","args":["${paths.launcherPath}","${paths.agentFolder}","antigravity"]}, or delete that server (its key is "codebook" inside mcpServers), then run Codebook: Set Up AI Chat again.`,
+    ],
+  ]
+  for (const [name, changedConfig, expectedSentence] of cases) {
+    const paths = await fixture(context, EMPTY_CONFIG)
+    const setupModule = await loadModule<typeof AntigravitySetupModule>(
+      resolve(__dirname, '../antigravitySetup.js'),
+      {
+        './cursorSkillDeployment': {
+          ...skillDeployment,
+          deployAntigravitySkill: async (
+            ...deployment: Parameters<
+              typeof skillDeployment.deployAntigravitySkill
+            >
+          ) => {
+            const placed = await skillDeployment.deployAntigravitySkill(
+              ...deployment,
+            )
+            await writeFile(paths.configPath, changedConfig)
+            return placed
+          },
+        },
+      },
+      { Error },
+    )
+    // Act
+    const message = await setupModule.setUpAntigravity(paths.input()).then(
+      () => 'ready or waiting',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(message, expectedSentence(paths), name)
+    assert.equal(await readFile(paths.configPath, 'utf8'), changedConfig, name)
+    assert.equal(await exists(join(paths.skillPath, 'SKILL.md')), true, name)
+    assert.equal(await exists(paths.launcherPath), true, name)
+    assert.equal(
+      await exists(join(paths.storageRoot, 'antigravity-mcp', 'entry.json')),
+      false,
+      name,
+    )
+  }
+})
+
+// Value: protects=a learner whose mcp_config.json holds other settings and no mcpServers (for example {"settings":{}}): the notice asks for an mcpServers member at the top level, with exactly that member to copy, not for a member "inside mcpServers" that does not exist; the file is left byte for byte and the pasted member is accepted; fails_when=the sentence or the copied text tells the learner to add the codebook member inside an mcpServers object that is not there, or the file changes; no_claim=that the learner's other settings keep their meaning in the editor
+test('a config with other settings and no mcpServers is asked for a top-level mcpServers member', async (context) => {
+  // Arrange
+  const paths = await fixture(context, '{"settings":{}}')
+  const before = await readFile(paths.configPath)
+  // Act
+  const waiting = await setUpAntigravity(paths.input())
+  const after = await readFile(paths.configPath)
+  await writeFile(
+    paths.configPath,
+    `{"settings":{},\n${copyTextOf(waiting)}\n}\n`,
+  )
+  const ready = await setUpAntigravity(paths.input())
+  // Assert
+  assert.equal(
+    messageOf(waiting),
+    `Codebook placed its skill for Antigravity. Codebook left ~/.gemini/config/mcp_config.json as it is, and never writes it. It holds no mcpServers yet, so to connect the Agent panel add this member at the top level of the file, beside your other settings: "mcpServers": {"codebook":{"command":"${paths.nodePath}","args":["${paths.launcherPath}","${paths.agentFolder}","antigravity"]}}. Copy Entry copies the member. Save the file, then choose Check Again.`,
+  )
+  assert.equal(
+    copyTextOf(waiting),
+    `"mcpServers": {\n  "codebook": {\n    "command": "${paths.nodePath}",\n    "args": [\n      "${paths.launcherPath}",\n      "${paths.agentFolder}",\n      "antigravity"\n    ]\n  }\n}`,
+  )
+  assert.deepEqual(after, before)
+  assert.deepEqual(ready, { state: 'ready' })
+})
+
+// Value: protects=a learner whose mcp_config.json does not exist yet, or is a link to nothing (a dotfiles link before its target was made): the notice says the file does not exist and to create it with the copied whole file, never that it "is empty", and Codebook creates nothing there; fails_when=the sentence calls an absent file empty, Copy Entry copies a member, or Codebook creates the file or the link's target; no_claim=that the editor creates the folder on the learner's save
+test(
+  'an absent config or a link to nothing is worded as a file to create with the whole file, and nothing is created',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const absent = await fixture(context)
+    const dangling = await fixture(context)
+    const missingTarget = join(
+      dangling.directory,
+      'dotfiles',
+      'mcp_config.json',
+    )
+    await symlink(missingTarget, dangling.configPath)
+    const createSentence = (paths: Awaited<ReturnType<typeof fixture>>) =>
+      `Codebook placed its skill for Antigravity. To connect the Agent panel, create ~/.gemini/config/mcp_config.json, which does not exist yet and which Codebook never writes, with this content: ${wholeFileOneLine(paths)}. Copy Entry copies the whole file. Save the file, then choose Check Again.`
+    // Act
+    const absentWaiting = await setUpAntigravity(absent.input())
+    const danglingWaiting = await setUpAntigravity(dangling.input())
+    // Assert
+    assert.equal(messageOf(absentWaiting), createSentence(absent))
+    assert.equal(copyTextOf(absentWaiting), absent.fileText)
+    assert.equal(await exists(absent.configPath), false)
+    assert.equal(messageOf(danglingWaiting), createSentence(dangling))
+    assert.equal(copyTextOf(danglingWaiting), dangling.fileText)
+    assert.equal(await readlink(dangling.configPath), missingTarget)
+    assert.equal(await exists(missingTarget), false)
+  },
+)
+
+// Value: protects=a dotfiles setup where mcp_config.json is a link to a regular file: setup and removal read through the link, the real file's bytes are the same before and after (Codebook writes nothing through a link), and the link stays a link; fails_when=the real file's hash changes, the link is replaced by a file, or a link is refused; no_claim=other link layouts (a link to a folder is its own test)
+test(
+  'a config that is a link to a regular file is read through the link and never written through it',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const dotfile = join(paths.directory, 'dotfiles', 'mcp_config.json')
+    await mkdir(dirname(dotfile))
+    await writeFile(dotfile, `${paths.fileText}\n`)
+    await symlink(dotfile, paths.configPath)
+    const hashBefore = createHash('sha256')
+      .update(await readFile(dotfile))
+      .digest('hex')
+    // Act
+    const setup = await setUpAntigravity(paths.input())
+    const removal = await removeAntigravitySetup(paths.input())
+    // Assert
+    assert.deepEqual(setup, { state: 'ready' })
+    assert.deepEqual(removal, {
+      entry: 'manual-removal-needed',
+      skill: 'removed',
+    })
+    assert.equal(
+      createHash('sha256')
+        .update(await readFile(dotfile))
+        .digest('hex'),
+      hashBefore,
+    )
+    assert.equal((await lstat(paths.configPath)).isSymbolicLink(), true)
+    assert.equal(await readlink(paths.configPath), dotfile)
+  },
+)
+
+// Value: protects=a config path that is a link to a folder: refused as no regular file before anything is placed, the way out named; fails_when=the folder is read as an empty config, a skill is placed, or the link changes; no_claim=a real folder at the path (the shapes test covers it)
+test(
+  'a config that is a link to a folder is refused as no regular file and nothing is placed',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folder = join(paths.directory, 'a-folder')
+    await mkdir(folder)
+    await symlink(folder, paths.configPath)
+    // Act
+    const message = await setUpAntigravity(paths.input()).then(
+      () => 'ready or waiting',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(
+      message,
+      'Codebook could not use ~/.gemini/config/mcp_config.json: it is not a regular file. Codebook left it as it is and placed nothing. Replace it with a regular file (a link to one is fine), then run Codebook: Set Up AI Chat again.',
+    )
+    assert.equal(await readlink(paths.configPath), folder)
+    assert.deepEqual(await readdir(paths.storageRoot), [])
+  },
+)
+
+// Value: protects=the 1 MiB limit on the learner's config at its edge: a file of exactly 1,048,576 bytes is read (waiting for the entry), one byte more is refused naming the limit; fails_when=the limit is off by one in either direction; no_claim=files far over the limit (the shapes test)
+test('a config of exactly 1 MiB is read and one byte more is refused', async (context) => {
+  // Arrange
+  const atLimit = await fixture(context, '{"mcpServers":{}}'.padEnd(1_048_576))
+  const overLimit = await fixture(
+    context,
+    '{"mcpServers":{}}'.padEnd(1_048_577),
+  )
+  // Act
+  const accepted = await setUpAntigravity(atLimit.input())
+  const refused = await setUpAntigravity(overLimit.input()).then(
+    () => 'ready or waiting',
+    (error: Error) => error.message,
+  )
+  // Assert
+  assert.equal(accepted.state, 'waiting')
+  assert.equal(
+    refused,
+    'Codebook could not use ~/.gemini/config/mcp_config.json: it is larger than 1 MiB. Codebook left it as it is and placed nothing. Trim it to the servers you use, then run Codebook: Set Up AI Chat again.',
+  )
+  assert.deepEqual(await readdir(overLimit.storageRoot), [])
+})
+
+// Value: protects=a config this account may not read (EACCES): refused naming the reason and the way out before anything is placed; fails_when=the file is read as an empty config, or a skill is placed; no_claim=other read failures (the shared reader's tests); skipped for a root user, who can read every file
+test(
+  'a config this account may not read is refused and nothing is placed',
+  { skip: process.platform === 'win32' || process.getuid?.() === 0 },
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context, '{"mcpServers":{}}')
+    await chmod(paths.configPath, 0o000)
+    // Act
+    const message = await setUpAntigravity(paths.input()).then(
+      () => 'ready or waiting',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(
+      message,
+      'Codebook could not use ~/.gemini/config/mcp_config.json: this account may not read it. Codebook left it as it is and placed nothing. Make the file readable by your account, then run Codebook: Set Up AI Chat again.',
+    )
+    assert.deepEqual(await readdir(paths.storageRoot), [])
+  },
+)
+
+// Value: protects=a learner whose own codebook server carries credential-looking values in its arguments and its environment: the refusal names the parts that differ and prints none of the values; fails_when=any value of an argument or of the environment appears in the sentence; no_claim=values the learner keeps under other server names (never read)
+test('a codebook server with credential-looking arguments and environment is refused without printing any value', async (context) => {
+  // Arrange
+  const paths = await fixture(context)
+  await writeFile(
+    paths.configPath,
+    `{"mcpServers":{"codebook":{"command":"${paths.nodePath}","args":["--flag=dummy-credential-value-0001"],"env":{"SERVICE_CREDENTIAL":"dummy-credential-value-0002"}}}}`,
+  )
+  // Act
+  const message = await setUpAntigravity(paths.input()).then(
+    () => 'ready or waiting',
+    (error: Error) => error.message,
+  )
+  // Assert
+  assert.equal(
+    message,
+    `The codebook entry in ~/.gemini/config/mcp_config.json is not the one Codebook needs (its arguments, fields Codebook does not write), and Codebook did not add it. Codebook left the file as it is and placed nothing. Replace the codebook server there with "codebook": {"command":"${paths.nodePath}","args":["${paths.launcherPath}","${paths.agentFolder}","antigravity"]}, or delete that server (its key is "codebook" inside mcpServers), then run Codebook: Set Up AI Chat again.`,
+  )
+  assert.doesNotMatch(message, /dummy-credential-value/)
+})
+
+// Value: protects=Windows learners at window load: the refresh does nothing there (the setup never places anything on Windows), answers none and leaves Codebook's storage empty; fails_when=the refresh creates a launcher folder or a record on Windows; no_claim=Windows support
+test('the window-load refresh on Windows answers none and leaves storage empty', async (context) => {
+  // Arrange
+  const paths = await fixture(context, EMPTY_CONFIG)
+  // Act
+  const answer = await refreshAntigravity(paths.input({ platform: 'win32' }))
+  // Assert
+  assert.equal(answer, 'none')
+  assert.deepEqual(await readdir(paths.storageRoot), [])
+})
+
+// Value: protects=a learner who was shown the entry but never pasted it: a Node that was upgraded meanwhile earns no window-load warning, because no server of Codebook's could fail to start; fails_when=the refresh warns that the Node is gone while the record only waits; no_claim=the warning for an entry a setup found in the file (the test above)
+test('the window-load refresh does not warn about a gone Node while the entry was only shown and never found in the file', async (context) => {
+  // Arrange
+  const paths = await fixture(context, EMPTY_CONFIG)
+  await setUpAntigravity(paths.input())
+  await rm(paths.nodePath)
+  // Act
+  const answer = await refreshAntigravity(paths.input()).then(
+    (result) => result,
+    (error: Error) => error.message,
+  )
+  // Assert
+  assert.equal(answer, 'refreshed')
+})
+
+// Value: protects=a removal whose skill step is refused because the learner edited the skill: the sentence still says what became of the entry (it stands, with the command that removes it and the removal to run again, and the record stays); fails_when=the sentence names only the skill while the entry's record was settled; no_claim=the skill refusal's own wording (the skill tests cover it)
+test('a removal refused for an edited skill still names the entry that stands and the command that removes it', async (context) => {
+  // Arrange
+  const paths = await fixture(context)
+  await writeFile(paths.configPath, paths.fileText)
+  await setUpAntigravity(paths.input())
+  await writeFile(join(paths.skillPath, 'SKILL.md'), 'The learner edited it.')
+  // Act
+  const message = await removeAntigravitySetup(paths.input()).then(
+    () => 'removed',
+    (error: Error) => error.message,
+  )
+  // Assert
+  assert.equal(
+    message,
+    `The Antigravity skill was edited after setup: ${join(paths.skillPath, 'SKILL.md')}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To finish the removal, delete or rename that file, then run Codebook: Remove Antigravity Setup again. Codebook's codebook entry still stands in ~/.gemini/config/mcp_config.json, and Codebook never removes it. Run ~/.gemini/bin/agy mcp remove codebook in a terminal, or delete that server from the file yourself; the Agent panel then loses Codebook's tools at the agent's next turn. Run Codebook: Remove Antigravity Setup again afterwards so Codebook forgets its record.`,
+  )
+  assert.equal(
+    await exists(join(paths.storageRoot, 'antigravity-mcp', 'entry.json')),
+    true,
+  )
+})
+
+// Value: protects=a removal whose skill step is refused because the learner edited the skill, after the learner took the entry out of the file: the sentence says the entry is gone and that Codebook forgot its record, which really happened; fails_when=the sentence names only the skill while the record was forgotten; no_claim=the skill refusal's own wording
+test('a removal refused for an edited skill says the entry record was forgotten when the entry is gone', async (context) => {
+  // Arrange
+  const paths = await fixture(context)
+  await writeFile(paths.configPath, paths.fileText)
+  await setUpAntigravity(paths.input())
+  await writeFile(join(paths.skillPath, 'SKILL.md'), 'The learner edited it.')
+  await writeFile(paths.configPath, '{\n  "mcpServers": {}\n}\n')
+  // Act
+  const message = await removeAntigravitySetup(paths.input()).then(
+    () => 'removed',
+    (error: Error) => error.message,
+  )
+  // Assert
+  assert.equal(
+    message,
+    `The Antigravity skill was edited after setup: ${join(paths.skillPath, 'SKILL.md')}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To finish the removal, delete or rename that file, then run Codebook: Remove Antigravity Setup again. The codebook entry is gone from ~/.gemini/config/mcp_config.json, so Codebook forgot its record of it.`,
+  )
+  assert.equal(
+    await exists(join(paths.storageRoot, 'antigravity-mcp', 'entry.json')),
+    false,
+  )
+})

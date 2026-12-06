@@ -125,23 +125,60 @@ test('Antigravity setup refuses an unreceipted codebook skill folder and leaves 
 // Value: protects=an extension update reaches the Antigravity skill: a receipted, unedited skill is replaced by the new packaged bytes at window load and by a new setup; fails_when=the outdated skill stays, or the update is refused as another skill; no_claim=the update of a skill the learner edited (shared code, Cursor tests)
 test('Antigravity setup and the window-load check update an outdated receipted skill to the new packaged bytes', async (context) => {
   // Arrange
-  const paths = await fixture(context)
-  await deployAntigravitySkill(
-    paths.extensionPath,
-    paths.storageRoot,
-    paths.homeRoot,
-  )
-  await writeFile(paths.sourcePath, NEXT_SKILL)
+  const checkedAtWindowLoad = await fixture(context)
+  const setUpAgain = await fixture(context)
+  for (const paths of [checkedAtWindowLoad, setUpAgain]) {
+    await deployAntigravitySkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    await writeFile(paths.sourcePath, NEXT_SKILL)
+  }
   // Act
   const checked = await verifyManagedAntigravitySkill(
-    paths.extensionPath,
-    paths.storageRoot,
-    paths.homeRoot,
+    checkedAtWindowLoad.extensionPath,
+    checkedAtWindowLoad.storageRoot,
+    checkedAtWindowLoad.homeRoot,
+  )
+  const setUp = await deployAntigravitySkill(
+    setUpAgain.extensionPath,
+    setUpAgain.storageRoot,
+    setUpAgain.homeRoot,
   )
   // Assert
   assert.equal(checked.status, 'updated')
   assert.equal(checked.version, '1.0.1')
-  assert.equal(await readFile(paths.targetPath, 'utf8'), NEXT_SKILL)
+  assert.equal(
+    await readFile(checkedAtWindowLoad.targetPath, 'utf8'),
+    NEXT_SKILL,
+  )
+  assert.equal(setUp.status, 'updated')
+  assert.equal(setUp.version, '1.0.1')
+  assert.equal(await readFile(setUpAgain.targetPath, 'utf8'), NEXT_SKILL)
+})
+
+// Value: protects=a skill folder the learner keeps under the name codebook in Antigravity's skills (another installation's, or their own) and that Codebook never receipted: the removal reports not-installed and leaves every file of the folder byte for byte, so Remove Antigravity Setup never deletes what it did not place; fails_when=the removal deletes or changes any file of the foreign folder; no_claim=a folder Codebook did receipt (the removal test above)
+test('Antigravity removal leaves an unreceipted foreign codebook skill folder byte for byte', async (context) => {
+  // Arrange
+  const paths = await fixture(context)
+  const foreignFiles: Array<[string, string]> = [
+    ['SKILL.md', 'My own codebook skill'],
+    ['notes.txt', 'Notes of my own'],
+  ]
+  await mkdir(paths.skillFolder, { recursive: true })
+  for (const [name, text] of foreignFiles)
+    await writeFile(join(paths.skillFolder, name), text)
+  // Act
+  const removed = await removeManagedAntigravitySkill(
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  // Assert
+  assert.equal(removed.status, 'not-installed')
+  assert.deepEqual(await readdir(paths.skillFolder), ['SKILL.md', 'notes.txt'])
+  for (const [name, text] of foreignFiles)
+    assert.equal(await readFile(join(paths.skillFolder, name), 'utf8'), text)
 })
 
 // Value: protects=Remove Antigravity Setup deletes only Codebook's receipted skill and keeps the learner's other skills beside it, and the window-load check stops looking for a skill the learner removed; fails_when=a neighbouring skill is deleted, the codebook skill remains, the skills folder is removed, or the receipt still reads as installed afterwards; no_claim=the MCP entry, which Codebook never removes (a separate module)
