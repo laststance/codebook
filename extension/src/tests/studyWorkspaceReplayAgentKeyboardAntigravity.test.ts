@@ -321,6 +321,45 @@ test('pressing Show Learning Summary while the window has no focus tells the fai
   }
 })
 
+// Value: protects=the Antigravity learner whose press reaches an editor that does not know the Show Learning Summary command (the extension lost it, or did not activate): the editor's refusal is told as an error notification and the summary stays behind the Agent panel, so the press never ends in silence; fails_when=the step reads a rejection that carries no StudyError `cause` as "nothing to show" (the check's polarity flips for an error without a cause, or any failure but a StudyError is swallowed), so the learner presses the button and nothing tells why nothing happened; why_new=the two tests above reject with a StudyError cause (EVIDENCE_UNAVAILABLE and PRESENTATION_UNAVAILABLE), so no test reached the check with an error that has no cause at all; seam=none; no_claim=the editor's real wording of an unknown command or an extension that really failed to activate (set up as the third test; harness.removeHostCommands('codebook.showLearningSummary') makes the fake editor refuse the command in the fake's own words)
+test('pressing Show Learning Summary when the editor does not know the command tells the failure in an error notification', async () => {
+  // Arrange: as the third test, with the editor not registering the learner's Show Learning Summary command.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    harness.useHostAppName('Antigravity IDE')
+    harness.useHostUriScheme('antigravity-ide')
+    harness.removeHostCommands(SHOW_LEARNING_SUMMARY_COMMAND_ID)
+    await harness.reader.close()
+    harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
+    harness.leaveEmptyGroup(1)
+    harness.focusMutableDraft('actions.ts', 1)
+    harness.focusChatInSecondarySideBar()
+    harness.answerInformationMessages(async (buttons) =>
+      buttons.includes(SHOW_LEARNING_SUMMARY_BUTTON)
+        ? SHOW_LEARNING_SUMMARY_BUTTON
+        : undefined,
+    )
+    const viewFocusBefore = harness.viewFocusCommands.length
+
+    // Act: the agent opens the replay, and the learner presses the button at once.
+    await agentOpensRecording(harness)
+    await waitUntil(
+      () => harness.errorMessages.length > 0,
+      'the refused press to be told',
+      5_000,
+    )
+
+    // Assert
+    assert.deepEqual(harness.errorMessages, [
+      "command 'codebook.showLearningSummary' not found",
+    ])
+    assert.deepEqual(harness.viewFocusCommands.slice(viewFocusBefore), [])
+    assert.equal(harness.summary.visible, false)
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=the quiet of an Antigravity learner who already read the notice: it is told once in an editor session, so a second agent open of a replay tells neither the sentence nor the button again; fails_when=the button's notice keeps no mark of its own (the told-once registry is skipped for a notice with a button), so every agent open of a replay shows it again; why_new=Cycle 0165 Task 5.1; seam=as the first test, the reader closed and the Agent panel brought back between two agent opens (hideSummary, focusChatInSecondarySideBar); no_claim=the mark's life across a window reload (the registry lives as long as the extension host)
 test('a second agent replay open in the same Antigravity session does not show the notice again', async () => {
   // Arrange: an agent opened the replay once and the notice was shown; the learner closed it and brought the Agent panel back.

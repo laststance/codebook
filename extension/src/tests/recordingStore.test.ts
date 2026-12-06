@@ -596,6 +596,66 @@ test('a recording inventory refuses a link under a store temporary name as a non
   await assert.rejects(inventory, /non-regular file/)
 })
 
+// Value: protects=a recording whose header, context and seal writes each leave a temporary file beside it that is renamed into place or removed after the folder's listing named it (another window reading while the run saves and seals): the inventory skips each of the three and answers the recording's own bytes, so the read and the save of a context go on; fails_when=the skip knows fewer store temporary names than the three writes make (its pattern narrows to the context's), so a header's or a seal's temporary file that is gone since the listing fails the read with ENOENT, or is counted into the recording's bytes; why_new=recordingContext.test.ts holds only the context's temporary file through the race, and the tests above pin what the skip must not pass; none pins that the header's and the seal's temporary names are skipped; seam=none; no_claim=a real second window or a temporary file that stays in the folder (a mock of node:fs/promises lstat removes each temporary file just before the inventory looks at it)
+test('a recording inventory skips the header, context and seal temporary files that are gone since the folder listing and counts only the recording’s own bytes', async (context) => {
+  // Arrange: a sealed recording with one frame, and a folder that also holds one temporary file of each atomic write.
+  const { store, binding } = await recordingHarness(context),
+    writer = await store.start(binding, 0)
+  writer.frame({ bytes: png, elapsedMs: 10, kind: 'stream' })
+  await writer.finish(100)
+  const inventoryWithoutTemporaries = await store.inventory(binding.studyId)
+  const temporaryNames = [
+    `header.json.${randomUUID()}.tmp`,
+    `context.json.${randomUUID()}.tmp`,
+    `sealed.json.${randomUUID()}.tmp`,
+  ]
+  for (const temporaryName of temporaryNames)
+    await writeFile(join(store.path(binding.studyId), temporaryName), '{}')
+  const lstat = fsPromises.lstat.bind(fsPromises)
+  context.mock.method(
+    fsPromises,
+    'lstat',
+    async (...parameters: Parameters<typeof fsPromises.lstat>) => {
+      // Each temporary file leaves the folder after the listing named it, right before the inventory looks at it.
+      if (temporaryNames.some((name) => String(parameters[0]).endsWith(name)))
+        await rm(parameters[0], { force: true })
+      return lstat(...parameters)
+    },
+  )
+
+  // Act
+  const inventory = await store.inventory(binding.studyId)
+
+  // Assert: the frame is the recording's only image, and the temporary files add no bytes to it.
+  assert.equal(inventory.pngBytes, 68)
+  assert.deepEqual([...inventory.frameBytes], [[sha256(png), 68]])
+  assert.equal(inventory.totalBytes, inventoryWithoutTemporaries.totalBytes)
+})
+
+// Value: protects=a recording read while another write of it still holds its temporary file (the run's context checkpoint, or its header or seal write, between creating the file and renaming it into place): the inventory accepts the store's three temporary names and counts their bytes, so the read and the save of a context go on instead of refusing the recording as holding unknown files; fails_when=the unknown-file check stops allowing the store's temporary names (the allowance is dropped, or its pattern narrows), so a recording read in that moment fails with "Recording contains unknown files." and the run's stop answers HISTORY_SEAL_FAILED; why_new=the skip test above removes its temporary files before the inventory looks at them and the three tests before it fail before that check, so no test leaves a regular temporary file in the folder through an inventory; seam=none; no_claim=a write that really holds the file (real temporary files with the store's names are written beside the recording by hand) or a temporary name another writer makes
+test('a recording inventory accepts the header, context and seal temporary files an atomic write still holds and counts their bytes', async (context) => {
+  // Arrange: a sealed recording with one frame, and a folder that also holds one two-byte temporary file of each atomic write.
+  const { store, binding } = await recordingHarness(context),
+    writer = await store.start(binding, 0)
+  writer.frame({ bytes: png, elapsedMs: 10, kind: 'stream' })
+  await writer.finish(100)
+  const inventoryWithoutTemporaries = await store.inventory(binding.studyId)
+  for (const temporaryName of [
+    `header.json.${randomUUID()}.tmp`,
+    `context.json.${randomUUID()}.tmp`,
+    `sealed.json.${randomUUID()}.tmp`,
+  ])
+    await writeFile(join(store.path(binding.studyId), temporaryName), '{}')
+
+  // Act
+  const inventory = await store.inventory(binding.studyId)
+
+  // Assert: the frame is unchanged, and the three temporary files add their six bytes to the folder's total.
+  assert.equal(inventory.pngBytes, 68)
+  assert.deepEqual([...inventory.frameBytes], [[sha256(png), 68]])
+  assert.equal(inventory.totalBytes, inventoryWithoutTemporaries.totalBytes + 6)
+})
+
 test('simultaneous editor reservations cannot overfill a one-slot recording library', async (context) => {
   // Arrange
   const { directory, store, binding } = await recordingHarness(context, {
