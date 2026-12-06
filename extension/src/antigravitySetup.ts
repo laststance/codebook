@@ -177,7 +177,7 @@ function describeWaiting(
  * @param input - See {@link AntigravitySetupInput}.
  * @returns `ready` once the file holds exactly the entry (and the record says Codebook handed it out); `waiting` with the sentence and the text to copy while it does not (the record then says Codebook waits for that entry).
  * @throws {@link ANTIGRAVITY_WINDOWS_SENTENCE} on Windows, {@link ANTIGRAVITY_NODE_FAILURE_SENTENCE}, the sentence for a file that cannot be used or a `codebook` entry that differs, the busy sentence, or the refusal sentence of the skill deployment.
- * @example await setUpAntigravity({ extensionPath, storageRoot, resolveNode }) // => { state: 'waiting', message: 'Codebook placed its skill for Antigravity. …', copyText: '{…}', configPath: '/home/me/.gemini/config/mcp_config.json' }
+ * @example await setUpAntigravity({ extensionPath, storageRoot, resolveNode }) // => { state: 'waiting', message: 'Codebook placed its skill for Antigravity. …', copyText: '{…}', configPath: '/work/me/.gemini/config/mcp_config.json' }
  */
 export function setUpAntigravity(
   input: AntigravitySetupInput,

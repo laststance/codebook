@@ -70,7 +70,7 @@ const antigravityEntryRecordPath = (storageRoot: string): string =>
  * The learner's MCP configuration file of Antigravity's App, CLI and IDE, which Codebook only reads.
  * @param homeRoot - The home folder; tests pass a temporary one.
  * @returns The file's path.
- * @example antigravityMcpConfigPath('/home/me') // => '/home/me/.gemini/config/mcp_config.json'
+ * @example antigravityMcpConfigPath('/work/me') // => '/work/me/.gemini/config/mcp_config.json'
  */
 export const antigravityMcpConfigPath = (homeRoot: string): string =>
   join(homeRoot, '.gemini', 'config', 'mcp_config.json')
@@ -246,7 +246,7 @@ function differencesFrom(
  * @param purpose - Whether the setup or the removal looks, which words a refusal.
  * @returns See {@link AntigravityConfigReading}.
  * @throws One sentence for a file that cannot be used: it cannot be read, is no regular file, is larger than 1 MiB, is not valid UTF-8 text or JSON, holds no JSON object, or holds an `mcpServers` that is no object. Each says that nothing was changed or placed and how to go on.
- * @example await readAntigravityConfig('/home/me', spec) // => { layout: 'empty', entry: 'missing' } for the 0-byte file of a fresh install
+ * @example await readAntigravityConfig('/work/me', spec) // => { layout: 'empty', entry: 'missing' } for the 0-byte file of a fresh install
  */
 export async function readAntigravityConfig(
   homeRoot: string,

@@ -33,7 +33,7 @@ const WAITING: AntigravitySetupResult = {
   state: 'waiting',
   message: 'THE ENTRY TO PASTE',
   copyText: 'THE TEXT TO COPY',
-  configPath: '/home/learner/.gemini/config/mcp_config.json',
+  configPath: '/work/learner/.gemini/config/mcp_config.json',
 }
 
 /**
@@ -381,7 +381,7 @@ test('while the entry is missing the notice offers Copy Entry, Open MCP Config a
   // Assert
   assert.deepEqual(window.clipboard, ['THE TEXT TO COPY'])
   assert.deepEqual(window.executed, [
-    'vscode.open /home/learner/.gemini/config/mcp_config.json',
+    'vscode.open /work/learner/.gemini/config/mcp_config.json',
   ])
   assert.deepEqual(window.antigravityCalls, ['refresh', 'set up', 'set up'])
   const buttons = ['Copy Entry', 'Open MCP Config', 'Check Again']
