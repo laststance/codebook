@@ -313,8 +313,9 @@ async function editorWindow(
     workspaceState: {
       get: (key: string) => state.get(key),
       update: async (key: string, value: unknown) => {
-        // A test that holds this write keeps the editor's storage waiting, where a folder change can reach the window.
-        const held = heldStateWrites.shift()
+        // A test that holds this write keeps the editor's storage waiting, where a folder change can reach the window. Only the saved setup's writes are held: the server's start writes other keys (its orphan record) at times that depend on the start.
+        const held =
+          key === 'codebook.aiChatSetup' ? heldStateWrites.shift() : undefined
         if (held) {
           stateWritesWaiting += 1
           await held
@@ -359,7 +360,7 @@ async function editorWindow(
       )
       return release
     },
-    /** Keeps the next write of the workspace storage waiting until the returned function is called. */
+    /** Keeps the next write of the saved setup (`codebook.aiChatSetup`) in the workspace storage waiting until the returned function is called; writes of other keys pass. */
     holdNextStateWrite: (): (() => void) => {
       let release = (): void => {}
       heldStateWrites.push(
@@ -445,11 +446,13 @@ test('Set Up AI Chat in Antigravity ends with its own sentence and a Reload Wind
       extensionPath: window.antigravitySetUpInputs[0]!.extensionPath,
       storageRoot: window.antigravitySetUpInputs[0]!.storageRoot,
       node: window.antigravitySetUpInputs[0]!.node,
+      configuredNode: window.antigravitySetUpInputs[0]!.configuredNode,
     },
     {
       extensionPath: window.extensionPath,
       storageRoot: window.storageRoot,
       node: 'resolved:/custom/node',
+      configuredNode: '/custom/node',
     },
   )
   assert.deepEqual(window.savedSetup(), { workspace: window.directory })
