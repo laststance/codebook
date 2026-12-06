@@ -36,7 +36,6 @@ reviews:
     - '!**/*.tsbuildinfo'
     - '!**/*.vsix'
     - '!.gstack/**'
-    - '!.codex/**'
     - '!.serena/**'
     - '!**/.DS_Store'
     # Private runtime captures and browser-generated reports.

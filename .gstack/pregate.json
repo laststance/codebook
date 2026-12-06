@@ -7,8 +7,8 @@
       "extension/scripts/tests/package.test.mjs"
     ],
     "VERSION": [],
-    ".codex/restore-product-context.mjs": [
-      ".codex/restore-product-context.test.mjs"
+    ".claude/restore-product-context.mjs": [
+      ".claude/restore-product-context.test.mjs"
     ],
     "extension/test-timings.json": [
       "extension/scripts/tests/testShards.test.mjs"
@@ -30,10 +30,11 @@
       "extension/scripts/tests/workflowPins.test.mjs"
     ],
     "AGENTS.md": [
-      ".codex/restore-product-context.test.mjs"
+      ".claude/restore-product-context.test.mjs"
     ],
-    ".codex/hooks.json": [
-      ".codex/restore-product-context.test.mjs"
+    ".claude/settings.json": [
+      ".claude/restore-product-context.test.mjs",
+      "extension/scripts/tests/sessionWatch.test.mjs"
     ],
     "extension/scripts/watch-background.mjs": [
       "extension/scripts/tests/watchBackground.test.mjs"

@@ -17,8 +17,8 @@ const COMPILED_TESTS = 'extension/dist/tests/'
  *
  * @example
  * ```js
- * mapPregateTests('/repo', ['extension/src/tests/citation.test.ts', '.codex/restore-product-context.test.mjs'])
- * // => ['/repo/extension/dist/tests/citation.test.js', '/repo/.codex/restore-product-context.test.mjs']
+ * mapPregateTests('/repo', ['extension/src/tests/citation.test.ts', '.claude/restore-product-context.test.mjs'])
+ * // => ['/repo/extension/dist/tests/citation.test.js', '/repo/.claude/restore-product-context.test.mjs']
  * ```
  */
 export function mapPregateTests(repositoryRoot, selected) {
@@ -37,12 +37,12 @@ export function mapPregateTests(repositoryRoot, selected) {
     // The script tests and the compaction hook's test are JavaScript already.
     if (
       (path.startsWith('extension/scripts/tests/') ||
-        path.startsWith('.codex/')) &&
+        path.startsWith('.claude/')) &&
       path.endsWith('.test.mjs')
     )
       return join(repositoryRoot, path)
     throw new Error(
-      `The pre-gate selected ${file}, which is no test this runner runs (TypeScript tests under ${SOURCE_TESTS}, script tests under extension/scripts/tests/, or .codex/*.test.mjs).`,
+      `The pre-gate selected ${file}, which is no test this runner runs (TypeScript tests under ${SOURCE_TESTS}, script tests under extension/scripts/tests/, or .claude/*.test.mjs).`,
     )
   })
 }

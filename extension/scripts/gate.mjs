@@ -67,7 +67,7 @@ export const GATE_CHECKS = [
   { name: '15-health', script: 'health', carriesSuite: true },
   {
     name: '16-restore-context',
-    nodeTest: '.codex/restore-product-context.test.mjs',
+    nodeTest: '.claude/restore-product-context.test.mjs',
   },
 ]
 

@@ -571,14 +571,14 @@ Single-context: one root `GLOSSARY.md`, created lazily. Product outcomes live in
 - No ADRs, no `docs/adr/`: no decision log ([Standing directions](#standing-directions)).
 - Output contradicting recorded owner decision (cycle Issue's Owner decisions) names conflict explicitly instead of silently overriding.
 
-## Codex compaction hook
+## Compaction hook
 
-[`.codex/hooks.json`](.codex/hooks.json) registers only `SessionStart` with `^compact$` (startup, resume ignored); Claude Code runs same command from `.claude/settings.json`, only shared Claude file.
+[`.claude/settings.json`](.claude/settings.json) registers `SessionStart` with matcher `compact` (startup, resume ignored) running [`.claude/restore-product-context.mjs`](.claude/restore-product-context.mjs); `.claude/` shares only these two files and the hook's test.
 
-- Command (`.codex/restore-product-context.mjs`; Node, Git, POSIX shell) prints ≤ 10,000 characters: re-entry rule first ([Mandatory entry](#mandatory-entry) 2), scope and pause sentence, then this file's `## Mandatory entry` and `## Standing directions` verbatim. Why: Claude Code injects longer hook context only as 2,000-character preview + file path.
+- Command (Node) prints ≤ 10,000 characters: re-entry rule first ([Mandatory entry](#mandatory-entry) 2), scope and pause sentence, then this file's `## Mandatory entry` and `## Standing directions` verbatim. Why: Claude Code injects longer hook context only as 2,000-character preview + file path.
   - Sections outgrowing limit → prints rule, points to AGENTS.md.
   - Missing or renamed section (CRLF line ends, trailing spaces after heading tolerated) → rule still printed; names what's missing on stderr; exit 0.
   - Restores no editing gate or Stop continuation.
-- Collaborators: each enables hooks, trusts project, reviews hook in Codex [`/hooks`](https://learn.chatgpt.com/docs/hooks) after every definition change (may disable it alone there), checks fresh `/compact` shows `CODEBOOK: RESTORE PRODUCT CONTEXT AFTER COMPACTION` (proves delivery, not reading or understanding).
-- Files alone establish no activation; repo changes no global Codex setting; Codex observation verifies no Claude Code delivery.
-- Test: `node --test .codex/restore-product-context.test.mjs` (CI too): rule within first 2,000 characters, whole output ≤ 10,000 (~1,500 tokens, under Codex's `additionalContextLimit` of 4,000), both sections verbatim; missing/renamed section = no error (exit 0, above); any other failure (e.g. unreadable AGENTS.md, malformed hook input) exits nonzero with stderr, no fail-closed guarantee.
+- Collaborators: each enables hooks, trusts project, checks fresh `/compact` shows `CODEBOOK: RESTORE PRODUCT CONTEXT AFTER COMPACTION` (proves delivery, not reading or understanding).
+- Files alone establish no activation.
+- Test: `node --test .claude/restore-product-context.test.mjs` (CI too): rule within first 2,000 characters, whole output ≤ 10,000, both sections verbatim; missing/renamed section = no error (exit 0, above); any other failure (e.g. unreadable AGENTS.md, malformed hook input) exits nonzero with stderr, no fail-closed guarantee.

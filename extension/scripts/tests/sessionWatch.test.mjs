@@ -127,7 +127,7 @@ test('the repository hooks run the session watch and keep the compaction restore
 
   // Assert
   assert.deepEqual(sessionStart, [
-    'node "$CLAUDE_PROJECT_DIR/.codex/restore-product-context.mjs"',
+    'node "$CLAUDE_PROJECT_DIR/.claude/restore-product-context.mjs"',
     'node "$CLAUDE_PROJECT_DIR/tools/session-watch/session-watch.mjs" --hook',
   ])
   assert.deepEqual(prompt, [
