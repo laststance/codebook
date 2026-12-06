@@ -49,9 +49,11 @@ interface EntryOffer {
  */
 export async function offerAntigravityEntry(offer: EntryOffer): Promise<void> {
   let lead = ''
+  // The setup's words, until a Copy Entry copied a layout they did not describe.
+  let message = offer.message
   for (;;) {
     const choice = await offer.show(
-      `${lead}${offer.message}`,
+      `${lead}${message}`,
       COPY_ENTRY_ACTION,
       OPEN_MCP_CONFIG_ACTION,
       CHECK_AGAIN_ACTION,
@@ -59,28 +61,33 @@ export async function offerAntigravityEntry(offer: EntryOffer): Promise<void> {
     // A dismissed notification ends the offer; the learner runs Set Up AI Chat again when ready.
     if (choice === undefined) return
     if (choice === CHECK_AGAIN_ACTION) return offer.checkAgain()
-    if (choice === COPY_ENTRY_ACTION) lead = await pressCopyEntry(offer)
-    else await pressOpenMcpConfig(offer)
+    if (choice === COPY_ENTRY_ACTION) {
+      const copied = await pressCopyEntry(offer)
+      lead = copied.lead
+      message = copied.message ?? message
+    } else await pressOpenMcpConfig(offer)
   }
 }
 
 /**
  * Carries out one press of **Copy Entry**: copies what {@link EntryOffer.entryToCopy} decides for the file as it is now, and tells the learner when nothing was copied or when the file changed since the notice; called by {@link offerAntigravityEntry}.
  * @param offer - See {@link EntryOffer}.
- * @returns What the notification leads with when it comes back: that the entry was copied, or nothing when it was not.
+ * @returns `lead` is what the notification leads with when it comes back: that the entry was copied, or nothing when it was not; `message` is the words for the layout that was copied when it is not the one the notification described, else `undefined`.
  * @throws What `copy` throws.
- * @example const lead = await pressCopyEntry(offer) // => 'Entry copied. '
+ * @example const { lead } = await pressCopyEntry(offer) // => { lead: 'Entry copied. ', message: undefined }
  */
-async function pressCopyEntry(offer: EntryOffer): Promise<string> {
+async function pressCopyEntry(
+  offer: EntryOffer,
+): Promise<{ lead: string; message: string | undefined }> {
   const entry = await offer.entryToCopy()
   if (entry.text === undefined) {
     void offer.warn(entry.notice)
-    return ''
+    return { lead: '', message: undefined }
   }
   await offer.copy(entry.text)
   // Not waited for: a message without a button closes only when the learner closes it.
   if (entry.notice !== undefined) void offer.show(entry.notice)
-  return 'Entry copied. '
+  return { lead: 'Entry copied. ', message: entry.message }
 }
 
 /**

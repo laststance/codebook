@@ -70,6 +70,49 @@ test('a refused Copy Entry warns once and shows the paste notice again without c
   ])
 })
 
+// Value: protects=the learner whose Copy Entry copied another layout than the notice described: the information message comes, and the notice then comes back with its three buttons and the words for the layout that was copied, not its old words ("Copy Entry copies the whole file"); fails_when=the notice keeps the sentence of the first look after a changed copy; no_claim=what the words say (the entry-to-copy tests)
+test('Copy Entry that copied a changed layout brings the notice back with the words for that layout', async () => {
+  // Arrange / Act
+  const offered = await runOffer({
+    presses: ['Copy Entry', undefined],
+    entryToCopy: {
+      text: 'THE MEMBER',
+      notice: 'THE FILE CHANGED',
+      message: 'THE ENTRY TO PASTE NOW',
+    },
+  })
+  // Assert
+  assert.deepEqual(offered.copied, ['THE MEMBER'])
+  assert.deepEqual(offered.shown, [
+    { text: 'THE ENTRY TO PASTE', actions: PASTE_BUTTONS },
+    { text: 'THE FILE CHANGED', actions: [] },
+    { text: 'Entry copied. THE ENTRY TO PASTE NOW', actions: PASTE_BUTTONS },
+  ])
+})
+
+// Value: protects=the words the notice keeps after a Copy Entry of a changed layout: the Open MCP Config pressed next brings the notice back with the new words and not the first look's; fails_when=the notice goes back to the first look's sentence after the next button; no_claim=the information message (the test above)
+test('the words for a changed layout stay on the notice after a later press', async () => {
+  // Arrange / Act
+  const offered = await runOffer({
+    presses: ['Copy Entry', 'Open MCP Config', undefined],
+    entryToCopy: {
+      text: 'THE MEMBER',
+      notice: 'THE FILE CHANGED',
+      message: 'THE ENTRY TO PASTE NOW',
+    },
+  })
+  // Assert
+  assert.deepEqual(
+    offered.shown.map(({ text }) => text),
+    [
+      'THE ENTRY TO PASTE',
+      'THE FILE CHANGED',
+      'Entry copied. THE ENTRY TO PASTE NOW',
+      'Entry copied. THE ENTRY TO PASTE NOW',
+    ],
+  )
+})
+
 // Value: protects=an Open MCP Config the editor cannot carry out: the failure is one warning that names the file, the paste notice comes back with its three buttons, and Check Again still runs the setup again; fails_when=the failure ends the offer without its Check Again button; no_claim=the editor's own reasons for failing
 test('a failed Open MCP Config warns once and keeps the three buttons, so Check Again still runs', async () => {
   // Arrange / Act
