@@ -897,11 +897,11 @@ export class RecordingStore {
   /**
    * Counts blobs, orphan files and atomic temporaries before validating the full recording budget; called by {@link read} and before a context is saved.
    * {@link saveContext} replaces a context also while the run's stop reads its sealed recording back (Cycle 0165: that read-back answered `HISTORY_SEAL_FAILED` with ENOENT on `context.json.<uuid>.tmp`), so one of this store's temporary files can vanish during a scan of the folder: at the inventory's look at a listed entry, or at the listing's own look on a filesystem whose listing reports no entry type (Node's directory iterator then looks at each entry before it yields it). Such a scan may have missed the file the temporary became, so it never answers: the inventory lists the folder again ({@link scanFolder}), at most {@link MAX_RECORDING_INVENTORY_RESCANS} times, and then fails with the last scan's ENOENT as it came. An answer thus comes from a scan during which no temporary file was seen to vanish (a listing that a rename overtakes can still miss a file without any error). A failure needs a different temporary file to vanish in each of four scans in a row; the read-back then fails as an unreadable recording rather than answer a count it cannot trust.
-   * Before each rescan the folder is validated again as before the first scan ({@link location}) and must still be the same folder, by its device and inode. Within one scan the folder is still checked and then opened by its pathname, as before Cycle 0165, since Node gives no listing relative to an open folder.
+   * Before each rescan the folder is validated again as before the first scan ({@link location}) and must still be the same folder, by its device and inode. A volume that gives the folder no identity (inode `0`, as some network shares and FAT volumes give every folder) cannot tell a replaced folder from it, so there the inventory does not list again and fails with the first scan's ENOENT as it came. Within one scan the folder is still checked and then opened by its pathname, as before Cycle 0165, since Node gives no listing relative to an open folder.
    * @param studyId - The recording to inspect.
    * @param expectedVersion - The recording format its header named.
    * @returns The bytes of all frame files, the bytes of all files, and the size of each frame file by its hash, so {@link read} can tell that a frame its writer measured is still on disk.
-   * @throws When the directory holds a non-regular or unknown file, too many files, or more bytes than a recording may use; when any entry but a temporary file of this folder is gone between the listing and the look at it; when the folder is no longer the one the first scan read (`Recording location changed during reading.`, or a failure of {@link location}); and with the last scan's ENOENT when a temporary file vanished during every scan.
+   * @throws When the directory holds a non-regular or unknown file, too many files, or more bytes than a recording may use; when any entry but a temporary file of this folder is gone between the listing and the look at it; when the folder is no longer the one the first scan read (`Recording location changed during reading.`, or a failure of {@link location}); and with the last scan's ENOENT when a temporary file vanished during every scan, or during the first on a folder without an inode.
    * @example await store.inventory(studyId) // => { pngBytes: 35812, totalBytes: 36400, frameBytes: Map { '<hash>' => 35812 } }
    */
   async inventory(
@@ -923,8 +923,12 @@ export class RecordingStore {
         },
       )
       if (!('vanished' in scan)) return scan
-      // A temporary file vanished during every scan the bound allows: the last scan's ENOENT is the inventory's failure.
-      if (rescanCount >= MAX_RECORDING_INVENTORY_RESCANS) throw scan.vanished
+      // A temporary file vanished during every scan the bound allows, or the folder has no inode to tell a replaced folder by: the last scan's ENOENT is the inventory's failure.
+      if (
+        rescanCount >= MAX_RECORDING_INVENTORY_RESCANS ||
+        first.identity.ino === 0n
+      )
+        throw scan.vanished
       // A rescan reads only the folder the first scan was allowed to read: validated again, and still the same device and inode.
       const current = await this.location(studyId, first.version)
       if (

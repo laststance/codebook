@@ -5610,9 +5610,11 @@ export function activate(
         throw error
       }
     }),
-    registerCommand(SHOW_LEARNING_SUMMARY_COMMAND, () =>
-      workspace().showLearningSummary(),
-    ),
+    registerCommand(SHOW_LEARNING_SUMMARY_COMMAND, async () => {
+      // A press while a change of the workspace's folders replaces the readers waits for the reader that lives: the outgoing reader's summary would be closed by that cleanup.
+      await replacingReaders
+      return workspace().showLearningSummary()
+    }),
     registerCommand('codebook.moveLearningSummary', () =>
       workspace().moveLearningSummary(),
     ),

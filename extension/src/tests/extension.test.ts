@@ -3723,6 +3723,51 @@ test('Show Learning Summary shows the summary of the Study reader the extension 
   }
 })
 
+// Value: protects=the Antigravity learner who presses Show Learning Summary while a change of the workspace's folders is replacing the readers: the press waits for the replacement and shows the summary of the reader that lives, not of the outgoing reader whose summary the cleanup then closes; fails_when=the command looks the reader up at once, so a press in that interval reaches the outgoing reader and the summary it brings forward is closed by the cleanup; why_new=Cycle 0165 ship review pass 3 (Codex outside voice 2: a read-only check with the Repository reader's disposal held reached reader 1, then cleanup installed reader 2); seam=the listener of changed workspace folders and the Show Learning Summary command over fake readers (activateOverRecordedReaders), with the first Repository reader's dispose held open; no_claim=that a real reader's showLearningSummary brings the view to the front, or a press while a server start waits for the same replacement
+test('Show Learning Summary pressed while a change of the workspace’s folders replaces the readers shows the summary of the new Study reader, not of the outgoing one', async () => {
+  // Arrange: the workspace's folders changed, and the dispose of the first Repository reader is still under way.
+  let finishRepositoryDispose!: () => void
+  const repositoryDisposeHeld = new Promise<void>((resolveHeld) => {
+    finishRepositoryDispose = resolveHeld
+  })
+  let repositoryDisposeStarted = false
+  const editor = await activateOverRecordedReaders({
+    disposeRepositoryReader: (number) => {
+      if (number !== 1) return Promise.resolve()
+      repositoryDisposeStarted = true
+      return repositoryDisposeHeld
+    },
+  })
+  try {
+    editor.changeWorkspaceFolders()
+    await waitUntil(
+      () => repositoryDisposeStarted,
+      'the dispose of the first Repository reader',
+      1_000,
+    )
+
+    // Act: the learner presses Show Learning Summary meanwhile; then the replacement ends.
+    const pressing = editor.commands.get('codebook.showLearningSummary')!()
+    finishRepositoryDispose()
+    await pressing
+
+    // Assert: the outgoing reader showed nothing, and the press reached the reader that lives.
+    assert.deepEqual(
+      editor.readers.map((reader) => ({
+        number: reader.number,
+        summariesShown: reader.summariesShown,
+      })),
+      [
+        { number: 1, summariesShown: 0 },
+        { number: 2, summariesShown: 1 },
+      ],
+    )
+  } finally {
+    finishRepositoryDispose()
+    await editor.close()
+  }
+})
+
 // Value: protects=the learner after a change of the workspace's folders on which the Repository Wiki reader could not be closed: the failure is told with what Codebook did, both readers are made anew, the new Study reader has the archives the old one could not save, and the agent server starts; fails_when=the failure ends the handling before the reader's variable is cleared and before the Study reader is replaced, so every later start fails with "Repository reader is disposed." and the Study reader of the folders that were left stays in use, until the folders change again; why_new=Cycle 0046 row 312 (read in the code while working on row 298); seam=the listener of changed workspace folders and Start Agent Server over fake readers (activateOverRecordedReaders), whose first Repository reader's dispose throws
 test('when the Repository Wiki reader cannot be closed during a change of the workspace’s folders, the learner is told, both readers are made anew, the new Study reader is given the archives the old one could not save, and the next start works', async () => {
   // Arrange: the Study reader holds one archive it could not save, and the Repository Wiki reader cannot be closed at the first attempt.

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { EvidenceIntegrityError } from '../errors'
+import { LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE } from '../constants'
+import { EvidenceIntegrityError, StudyError } from '../errors'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { recordedReaderHarness } from './studyWorkspaceHarness'
@@ -452,6 +453,105 @@ test('pressing Show Learning Summary when the summary fails its evidence integri
     assert.deepEqual(harness.errorMessages, [
       'Captured image no longer matches its sealed hash.',
     ])
+    assert.equal(harness.summary.visible, false)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the Antigravity learner whose press meets a failure that carries the no-replay refusal's sentence under another code: it is told as an error notification, because only that sentence under the code EVIDENCE_UNAVAILABLE ends the press quietly; fails_when=the press reads the sentence alone as "nothing to show" (the code is not checked), so a failure of another kind with that sentence is swallowed and the learner presses the button and nothing tells why; why_new=Cycle 0165 ship review pass 3 (Codex structured note: the quiet press was pinned from one side only); seam=as the test above, with the reader's showLearningSummary replaced (context.mock.method) by one that rejects with a StudyError of code PRESENTATION_UNAVAILABLE and the no-replay sentence; pins unchanged behavior: shown red with a mutant whose check reads the sentence alone; no_claim=which real step of showLearningSummary fails that way (the stand-in throws it), what Antigravity shows for the error notification
+test('pressing Show Learning Summary when the summary fails with the no-replay sentence under another code tells the failure in an error notification', async (context) => {
+  // Arrange: as the test above, with the press held until the reader's summary fails with the no-replay sentence under another code.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    harness.useHostAppName('Antigravity IDE')
+    harness.useHostUriScheme('antigravity-ide')
+    await harness.reader.close()
+    harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
+    harness.leaveEmptyGroup(1)
+    harness.focusMutableDraft('actions.ts', 1)
+    harness.focusChatInSecondarySideBar()
+    let releasePress = (): void => {}
+    const pressHeld = new Promise<void>((resolve) => {
+      releasePress = resolve
+    })
+    harness.answerInformationMessages(async (buttons) => {
+      if (!buttons.includes(SHOW_LEARNING_SUMMARY_BUTTON)) return undefined
+      await pressHeld
+      return SHOW_LEARNING_SUMMARY_BUTTON
+    })
+    await agentOpensRecording(harness)
+    context.mock.method(harness.reader, 'showLearningSummary', async () => {
+      throw new StudyError(
+        'PRESENTATION_UNAVAILABLE',
+        LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE,
+      )
+    })
+
+    // Act: the learner presses the button.
+    releasePress()
+    await waitUntil(
+      () => harness.errorMessages.length > 0,
+      'the failed press to be told',
+      5_000,
+    )
+
+    // Assert
+    assert.deepEqual(harness.errorMessages, [
+      'Open saved learning before showing its summary.',
+    ])
+    assert.equal(harness.summary.visible, false)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner whose press meets the no-replay refusal as a plain object (as an error of another realm is no Error of this one): its code EVIDENCE_UNAVAILABLE and its sentence together end the press quietly, read by shape; fails_when=the check reads the class of the cause (StudyError or Error) instead of its shape, so the refusal of a window with no replay shown is told as an error notification; why_new=Cycle 0165 ship review pass 3 (Codex structured note: pin the shape-based match); seam=as the test above, with the reader's showLearningSummary replaced by one that throws a plain object holding the code and the sentence, the end of the press awaited with waitUntil on settledExtensionCommands and the error notifications watched for 200 ms (staysFalse); pins unchanged behavior: shown red with a mutant whose check needs the cause to be an Error; no_claim=how a real error of another realm reaches the command
+test('pressing Show Learning Summary when the refusal arrives as a plain object with the no-replay code and sentence ends quietly', async (context) => {
+  // Arrange: as the test above, with the press held until the reader's summary throws a plain object with the no-replay code and sentence.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    harness.useHostAppName('Antigravity IDE')
+    harness.useHostUriScheme('antigravity-ide')
+    await harness.reader.close()
+    harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
+    harness.leaveEmptyGroup(1)
+    harness.focusMutableDraft('actions.ts', 1)
+    harness.focusChatInSecondarySideBar()
+    let releasePress = (): void => {}
+    const pressHeld = new Promise<void>((resolve) => {
+      releasePress = resolve
+    })
+    harness.answerInformationMessages(async (buttons) => {
+      if (!buttons.includes(SHOW_LEARNING_SUMMARY_BUTTON)) return undefined
+      await pressHeld
+      return SHOW_LEARNING_SUMMARY_BUTTON
+    })
+    await agentOpensRecording(harness)
+    context.mock.method(harness.reader, 'showLearningSummary', async () => {
+      throw {
+        code: 'EVIDENCE_UNAVAILABLE',
+        message: LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE,
+      }
+    })
+
+    // Act: the learner presses the button, and the press runs to its end.
+    releasePress()
+    await waitUntil(
+      () =>
+        harness.settledExtensionCommands.includes(
+          SHOW_LEARNING_SUMMARY_COMMAND_ID,
+        ),
+      'the press to end',
+      5_000,
+    )
+    await staysFalse(
+      () => harness.errorMessages.length > 0,
+      'an error notification of the quiet press',
+    )
+
+    // Assert
+    assert.deepEqual(harness.errorMessages, [])
     assert.equal(harness.summary.visible, false)
   } finally {
     await harness.close()

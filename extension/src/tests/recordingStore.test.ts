@@ -802,35 +802,47 @@ test('a recording inventory whose folder listing fails on a temporary name of an
   assert.equal(listingCount, 1)
 })
 
-// Value: protects=the bound of the inventory's rescans: a listing that fails on a vanished temporary file of the recording every time is listed once and three times more, and its failure is then the inventory's, so a folder that never settles cannot hold the read back for good; fails_when=the inventory lists the folder again without a bound, or a different number of times than MAX_RECORDING_INVENTORY_RESCANS names, or swallows the last listing's failure; why_new=Cycle 0165 ship review pass 1 (Codex outside voice 1: a bounded rescan); seam=node:fs/promises opendir: every listing's look at a context temporary name of the recording's folder fails with the real ENOENT, the listings counted; no_claim=a real folder whose temporary files keep vanishing
+// Value: protects=the bound of the inventory's rescans: a listing that fails on a vanished temporary file of the recording every time is listed once and three times more, and its failure is then the inventory's, so a folder that never settles cannot hold the read back for good; fails_when=the inventory lists the folder again without a bound, or a different number of times than MAX_RECORDING_INVENTORY_RESCANS names, or swallows the last listing's failure; why_new=Cycle 0165 ship review pass 1 (Codex outside voice 1: a bounded rescan); seam=node:fs/promises opendir: each of the first four listings' look at a context temporary name of its own in the recording's folder fails with the real ENOENT, and a fifth listing fails with a plain error that sends no rescan, so a missing bound fails the test at once instead of holding it; the listings counted; no_claim=a real folder whose temporary files keep vanishing
 test('a recording inventory whose folder listing fails on a vanished context temporary file every time fails after one listing and three more', async (context) => {
-  // Arrange: a sealed recording with one frame, whose every listing fails on a context temporary file that is gone.
+  // Arrange: a sealed recording with one frame, whose every listing fails on a context temporary file of its own that is gone.
   const { store, binding } = await recordingHarness(context),
     writer = await store.start(binding, 0)
   writer.frame({ bytes: png, elapsedMs: 10, kind: 'stream' })
   await writer.finish(100)
-  const temporaryName = `context.json.${randomUUID()}.tmp`
+  const temporaryNames: string[] = []
   let listingCount = 0
   context.mock.method(fsPromises, 'opendir', async (directory: string) => {
     listingCount += 1
+    // A fifth listing is one more than the bound allows: it fails with a failure that sends no rescan.
+    if (listingCount === 5)
+      throw new Error('The inventory listed the recording folder a fifth time.')
+    const temporaryName = `context.json.${randomUUID()}.tmp`
+    temporaryNames.push(temporaryName)
     return listingOf([temporaryName], async (name) => {
       await fsPromises.lstat(join(directory, name))
     })
   })
 
   // Act
-  const inventory = store.inventory(binding.studyId)
+  const outcome = await store.inventory(binding.studyId).then(
+    (counts) => ({ counts }),
+    (error: NodeJS.ErrnoException) => ({
+      code: error.code,
+      syscall: error.syscall,
+      path: error.path,
+    }),
+  )
 
-  // Assert: four listings, and the last one's failure is the inventory's.
-  await assert.rejects(inventory, {
+  // Assert: four listings, and the inventory's failure is the fourth listing's.
+  assert.equal(listingCount, 4)
+  assert.deepEqual(outcome, {
     code: 'ENOENT',
     syscall: 'lstat',
-    path: join(store.path(binding.studyId), temporaryName),
+    path: join(store.path(binding.studyId), temporaryNames[3]!),
   })
-  assert.equal(listingCount, 4)
 })
 
-// Value: protects=the recording's byte total when a fresh store temporary file vanishes during every scan: no scan during which a temporary file vanished answers, so after one listing and three more the inventory fails with the last look's ENOENT instead of answering a total that may leave out the file a temporary became; fails_when=the last scan skips a listed temporary file that is gone at the inventory's look and answers its counts (measured in review: 400 bytes answered with 500 published); why_new=Cycle 0165 ship review pass 2 (Codex outside voice 2, Codex structured P2, the specialist's testing note: no test reached the last scan's skip); seam=node:fs/promises opendir: every listing names the folder's real entries and then a fresh context temporary name that no file holds, so the inventory's own look finds it gone; the listings counted; no_claim=a real folder whose temporary files keep vanishing, a listing that a rename overtakes without any error
+// Value: protects=the recording's byte total when a fresh store temporary file vanishes during every scan: no scan during which a temporary file vanished answers, so after one listing and three more the inventory fails with the last look's ENOENT instead of answering a total that may leave out the file a temporary became; fails_when=the last scan skips a listed temporary file that is gone at the inventory's look and answers its counts (measured in review: 400 bytes answered with 500 published); why_new=Cycle 0165 ship review pass 2 (Codex outside voice 2, Codex structured P2, the specialist's testing note: no test reached the last scan's skip); seam=node:fs/promises opendir: each of the first four listings names the folder's real entries and then a fresh context temporary name that no file holds, so the inventory's own look finds it gone, and a fifth listing fails with a plain error that sends no rescan, so a missing bound fails the test at once instead of holding it; the listings counted; no_claim=a real folder whose temporary files keep vanishing, a listing that a rename overtakes without any error
 test('a recording inventory whose every listing names a fresh context temporary file that is gone at its look fails with that missing file after one listing and three more', async (context) => {
   // Arrange: a sealed recording with one frame, whose every listing ends with a context temporary file of its own that is gone when the inventory looks at it.
   const { store, binding } = await recordingHarness(context),
@@ -838,7 +850,12 @@ test('a recording inventory whose every listing names a fresh context temporary 
   writer.frame({ bytes: png, elapsedMs: 10, kind: 'stream' })
   await writer.finish(100)
   const temporaryNames: string[] = []
+  let listingCount = 0
   context.mock.method(fsPromises, 'opendir', async (directory: string) => {
+    listingCount += 1
+    // A fifth listing is one more than the bound allows: it fails with a failure that sends no rescan.
+    if (listingCount === 5)
+      throw new Error('The inventory listed the recording folder a fifth time.')
     const temporaryName = `context.json.${randomUUID()}.tmp`
     temporaryNames.push(temporaryName)
     return listingOf(
@@ -858,7 +875,7 @@ test('a recording inventory whose every listing names a fresh context temporary 
   )
 
   // Assert: four listings, and the inventory's failure is the look at the fourth listing's temporary file.
-  assert.equal(temporaryNames.length, 4)
+  assert.equal(listingCount, 4)
   assert.deepEqual(outcome, {
     code: 'ENOENT',
     syscall: 'lstat',
@@ -934,6 +951,57 @@ test('a recording inventory whose folder is replaced by a link to another folder
   // Assert: the inventory refuses what stands at the folder's pathname, and no second listing counted the linked folder.
   assert.deepEqual(outcome, {
     failure: 'Recording location is not a regular directory.',
+  })
+  assert.equal(listingCount, 1)
+})
+
+// Value: protects=the folder a rescan of the inventory reads on a volume that gives folders no identity (inode 0 for every folder, as some network shares and FAT volumes do): there a folder put in the recording's place cannot be told from it, so the inventory does not list the folder again and fails with the first scan's ENOENT, and a context save is never bounded by another folder's files; fails_when=the inventory lists the folder again although its look answered inode 0, so its same-folder check passes for any folder and the next listing's counts are answered; why_new=Cycle 0165 ship review pass 3 (Codex outside voice 1); seam=node:fs/promises lstat answers the recording folder's own look, and only it, with its real status but inode 0n; node:fs/promises opendir: the first listing names the folder's real entries and then a context temporary name that no file holds, so the inventory's own look finds it gone; later listings are real; no_claim=a real volume without folder identities (APFS and ext4 give them), a deleted folder whose inode number its replacement gets between two scans
+test('a recording inventory on a volume that gives its folder inode 0 fails with the vanished temporary file after one listing instead of listing the folder again', async (context) => {
+  // Arrange: a sealed recording with one frame, whose folder's look answers inode 0 and whose first listing ends with a context temporary file that is gone at its look.
+  const { store, binding } = await recordingHarness(context),
+    writer = await store.start(binding, 0)
+  writer.frame({ bytes: png, elapsedMs: 10, kind: 'stream' })
+  await writer.finish(100)
+  const recordingFolder = store.path(binding.studyId),
+    temporaryName = `context.json.${randomUUID()}.tmp`
+  const lstat = fsPromises.lstat.bind(fsPromises)
+  context.mock.method(
+    fsPromises,
+    'lstat',
+    async (...parameters: Parameters<typeof fsPromises.lstat>) => {
+      const status = await lstat(...parameters)
+      // Only the recording folder's own look answers no identity, as a volume that reports inode 0 for every folder does.
+      return String(parameters[0]) === recordingFolder
+        ? Object.assign(status, { ino: 0n })
+        : status
+    },
+  )
+  const opendir = fsPromises.opendir.bind(fsPromises)
+  let listingCount = 0
+  context.mock.method(fsPromises, 'opendir', async (directory: string) => {
+    listingCount += 1
+    if (listingCount > 1) return opendir(directory)
+    return listingOf(
+      [...(await readdir(directory)), temporaryName],
+      async () => undefined,
+    )
+  })
+
+  // Act
+  const outcome = await store.inventory(binding.studyId).then(
+    (counts) => ({ counts }),
+    (error: NodeJS.ErrnoException) => ({
+      code: error.code,
+      syscall: error.syscall,
+      path: error.path,
+    }),
+  )
+
+  // Assert: one listing, and the inventory's failure is the look at its temporary file.
+  assert.deepEqual(outcome, {
+    code: 'ENOENT',
+    syscall: 'lstat',
+    path: join(recordingFolder, temporaryName),
   })
   assert.equal(listingCount, 1)
 })
