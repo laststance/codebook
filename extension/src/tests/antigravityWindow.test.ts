@@ -1,15 +1,31 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 
+import {
+  antigravityFileText,
+  antigravityMcpConfigPath,
+  writeAntigravityEntryRecord,
+} from '../antigravityMcpEntry'
 import type {
   AntigravitySetupInput,
   AntigravitySetupResult,
 } from '../antigravitySetup'
+import * as cursorSkillDeployment from '../cursorSkillDeployment'
 import type * as ExtensionModule from '../extension'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { readAntigravityEntryToCopy } from '../utils/readAntigravityEntryToCopy'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -57,7 +73,7 @@ async function newRepository(context: {
  * Loads the real activation boundary as one editor window whose server, studies and readers are stand-ins, so a test reads what the window registered and what the learner was told, without touching a user profile.
  * @param context - The test, which deactivates the window and removes its temporary folder afterwards.
  * @param editor - Which editor the window is ({@link EDITORS}).
- * @param options - `isClaudeCodeInstalled` whether the Claude Code extension is installed; `setUpAnswers` what the stand-in Antigravity setup answers, one per call (a thrown value is rejected); `pressButtons` the button the learner presses on each notification with buttons, one per notification (none is a dismissed notification); `removalAnswer` the button of the removal's modal question; `nodeSetting` the value of `codebook.nodeExecutable`; `refreshFailure` what the stand-in refresh at load throws; `folder` the repository folder an earlier window opened, which this window opens again (a new folder holding only `README.md` when none); `initialState` what the workspace storage holds when the window loads, as a window that was set up before holds its saved setup.
+ * @param options - `isClaudeCodeInstalled` whether the Claude Code extension is installed; `setUpAnswers` what the stand-in Antigravity setup answers, one per call (a thrown value is rejected); `pressButtons` the button the learner presses on each notification with buttons, one per notification (none is a dismissed notification; a function runs first, as another tool of the learner's changing a file while the notice stays open, and answers the button); `removalAnswer` the button of the removal's modal question; `removalFailure` what the stand-in removal throws; `learnerHome` the home folder whose `mcp_config.json` the Copy Entry button reads (the window's own home folder when none); `nodeSetting` the value of `codebook.nodeExecutable`; `refreshFailure` what the stand-in refresh at load throws; `folder` the repository folder an earlier window opened, which this window opens again (a new folder holding only `README.md` when none); `initialState` what the workspace storage holds when the window loads, as a window that was set up before holds its saved setup.
  * @returns The window's commands, the context keys it set, the provider registrations it made, what its Claude Code and Antigravity steps were asked, what the learner was shown and the clipboard; `directory` is the repository folder the window opened, and its extension and storage folders lie elsewhere, as an editor keeps them outside the repository.
  * @example const window = await editorWindow(context, 'antigravity', { setUpAnswers: [READY] })
  */
@@ -67,8 +83,12 @@ async function editorWindow(
   options: {
     isClaudeCodeInstalled?: boolean
     setUpAnswers?: Array<AntigravitySetupResult | Error>
-    pressButtons?: Array<string | undefined>
+    pressButtons?: Array<
+      string | undefined | (() => Promise<string | undefined>)
+    >
     removalAnswer?: string
+    removalFailure?: Error
+    learnerHome?: string
     nodeSetting?: string
     refreshFailure?: Error
     folder?: string
@@ -88,18 +108,23 @@ async function editorWindow(
   let studyReadersMade = 0
   /** How many held writes of the workspace storage have reached their wait. */
   let stateWritesWaiting = 0
+  /** Whether the skill the setup placed still stands for Antigravity: another window's removal turns it off. */
+  let isSkillInstalled = true
   const commands = new Map<string, Command>(),
     state = new Map<string, unknown>(
       Object.entries(options.initialState ?? {}),
     ),
     folderListeners: Array<() => void> = [],
     heldSetUps: Array<Promise<void>> = [],
-    heldStateWrites: Array<Promise<void>> = []
+    heldStateWrites: Array<Promise<void>> = [],
+    heldReaderDisposals: Array<Promise<void>> = []
   const contextKeys: Array<[string, unknown]> = [],
     executed: string[] = [],
     providerIds: string[] = [],
     claudeSetUps: string[] = [],
     serverStarts: string[] = [],
+    openServers: string[] = [],
+    openedDocuments: Array<{ scheme: string; fsPath: string }> = [],
     antigravityCalls: string[] = [],
     antigravitySetUpInputs: Array<AntigravitySetupInput & { node: string }> =
       [],
@@ -136,7 +161,10 @@ async function editorWindow(
     if (actions.length === 0) return Promise.resolve(undefined)
     const pressed = pressButtons.shift()
     return new Promise<string | undefined>((answer) =>
-      setImmediate(() => answer(pressed)),
+      setImmediate(() => {
+        if (typeof pressed === 'function') void pressed().then(answer)
+        else answer(pressed)
+      }),
     )
   }
   const vscode = {
@@ -160,12 +188,28 @@ async function editorWindow(
         value?: unknown,
       ): Promise<void> => {
         if (name === 'setContext') contextKeys.push([String(key), value])
-        else
+        else {
           executed.push(
             key && typeof key === 'object' && 'fsPath' in key
               ? `${name} ${String(key.fsPath)}`
               : name,
           )
+          // The editor cannot open a `file:` document whose file is missing; an untitled document bound to the path opens.
+          if (
+            name === 'vscode.open' &&
+            key &&
+            typeof key === 'object' &&
+            'fsPath' in key &&
+            'scheme' in key
+          ) {
+            if (key.scheme === 'file' && !existsSync(String(key.fsPath)))
+              throw new Error(`Unable to open '${String(key.fsPath)}'`)
+            openedDocuments.push({
+              scheme: String(key.scheme),
+              fsPath: String(key.fsPath),
+            })
+          }
+        }
       },
     },
     extensions: {
@@ -205,7 +249,14 @@ async function editorWindow(
     McpHttpServerDefinition: HttpDefinition,
     Uri: {
       parse: (value: string) => value,
-      file: (fsPath: string) => ({ fsPath }),
+      file: (fsPath: string) => ({
+        fsPath,
+        scheme: 'file',
+        with: (change: { scheme: string }) => ({
+          fsPath,
+          scheme: change.scheme,
+        }),
+      }),
     },
     lm: {
       registerMcpServerDefinitionProvider: (id: string) => {
@@ -228,7 +279,9 @@ async function editorWindow(
       },
       './server': {
         startServer: async (service: Service) => {
-          serverStarts.push(currentFolder)
+          const startedFolder = currentFolder
+          serverStarts.push(startedFolder)
+          openServers.push(startedFolder)
           return {
             listening: true,
             resourcesReleased: true,
@@ -239,7 +292,9 @@ async function editorWindow(
               workspace: currentFolder,
               apiVersion: '1.6',
             },
-            close: async (): Promise<void> => {},
+            close: async (): Promise<void> => {
+              openServers.splice(openServers.indexOf(startedFolder), 1)
+            },
           }
         },
       },
@@ -251,7 +306,10 @@ async function editorWindow(
           }
           async attach(): Promise<void> {}
           async retire(): Promise<void> {}
-          async dispose(): Promise<void> {}
+          // A test that holds this call keeps the handling of a folder change waiting, where the next setup's start joins it.
+          async dispose(): Promise<void> {
+            await heldReaderDisposals.shift()
+          }
           releaseUnsavedStudies(): [] {
             return []
           }
@@ -267,6 +325,21 @@ async function editorWindow(
       './utils/resolveExternalNodeExecutable': {
         resolveExternalNodeExecutable: async (setting: string) =>
           `resolved:${setting}`,
+      },
+      // The receipt of the skill belongs to the real setup, which a stand-in replaces; a test turns it off as another window's removal does.
+      './cursorSkillDeployment': {
+        ...cursorSkillDeployment,
+        hasInstalledAntigravitySkill: async () => isSkillInstalled,
+      },
+      // Copy Entry reads the learner's config again; the stand-in window reads the home folder of the test, not the machine's.
+      './utils/readAntigravityEntryToCopy': {
+        readAntigravityEntryToCopy: (
+          input: Parameters<typeof readAntigravityEntryToCopy>[0],
+        ) =>
+          readAntigravityEntryToCopy({
+            ...input,
+            homeRoot: options.learnerHome ?? home,
+          }),
       },
       './claudeCodeSetup': {
         setUpClaudeCode: async () => {
@@ -300,6 +373,7 @@ async function editorWindow(
         },
         removeAntigravitySetup: async () => {
           antigravityCalls.push('remove')
+          if (options.removalFailure) throw options.removalFailure
           return { entry: 'removed', skill: 'removed' }
         },
         antigravityRemovalMessage: () => 'THE REMOVAL MESSAGE',
@@ -334,6 +408,7 @@ async function editorWindow(
     serverStarts,
     antigravityCalls,
     antigravitySetUpInputs,
+    openedDocuments,
     notices,
     questions,
     clipboard,
@@ -372,6 +447,27 @@ async function editorWindow(
     },
     /** How many held writes of the workspace storage are waiting now or were released. */
     waitingStateWrites: (): number => stateWritesWaiting,
+    /** The folders the window's agent servers were started for and not closed yet. */
+    openServerFolders: (): string[] => [...openServers],
+    /** Keeps the handling of the next folder change inside its close of the Study reader until the returned function is called; a start that comes meanwhile waits for it. */
+    holdNextReaderDisposal: (): (() => void) => {
+      let release = (): void => {}
+      heldReaderDisposals.push(
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+      )
+      return release
+    },
+    /** Turns off the skill's receipt as another window's removal does, so the setup of this window finds the skill gone. */
+    removeSkillElsewhere: (): void => {
+      isSkillInstalled = false
+    },
+    /** Opens `folder` in this window as the editor does and returns at once, with the window's handling of the change still going: the window's folder is the new one before the listeners hear of the change. */
+    beginFolderChange: (folder: string): void => {
+      currentFolder = folder
+      for (const listener of folderListeners) listener()
+    },
     /** Opens `folder` in this window as the editor does when the learner changes its workspace folders: the window's folder is the new one before the listeners hear of the change; resolves once the window made the readers of the new folder, which ends its handling of the change. */
     changeFolder: async (folder: string): Promise<void> => {
       const readersBefore = studyReadersMade
@@ -927,4 +1023,281 @@ test('a second Set Up AI Chat in an Antigravity window joins the run that is goi
   assert.deepEqual(window.serverStarts, [window.directory])
   assert.equal(window.notices.length, 1)
   assert.deepEqual(window.notices[0]!.actions, ['Reload Window'])
+})
+
+/** What the command of a setup answers when another window removed Codebook's Antigravity setup while it ran. */
+const REMOVED_ELSEWHERE_SENTENCE =
+  "Another window removed Codebook's Antigravity setup while this window was setting it up, so nothing is ready and this window saved no setup. Run Codebook: Set Up AI Chat again to set up Antigravity again."
+
+/** The three buttons of the paste notice. */
+const PASTE_BUTTONS = ['Copy Entry', 'Open MCP Config', 'Check Again']
+
+/** The entry the stand-in setup hands out: where the launcher stands and which folder holds the descriptors. */
+const ENTRY_SPEC = {
+  command: '/usr/local/bin/node',
+  args: ['/storage/launcher.cjs', '/storage/agent', 'antigravity'],
+}
+
+/**
+ * Makes a temporary home folder for the learner's own files, removed when the test ends.
+ * @param context - The test, which removes the folder afterwards.
+ * @returns The folder's path.
+ * @example const learnerHome = await newLearnerHome(context)
+ */
+async function newLearnerHome(context: {
+  after: (callback: () => Promise<void>) => void
+}): Promise<string> {
+  const learnerHome = await mkdtemp(join(tmpdir(), 'codebook-learner-home-'))
+  context.after(() => removeTestFolder(learnerHome))
+  return learnerHome
+}
+
+// Value: protects=the learner's Stop Agent Server that comes while the editor's storage is still saving the Antigravity setup: the stop stays honored, so the command ends with the stop sentence, no ready sentence comes and the saved setup is cleared (a saved setup would start the stopped server again at the next window load); fails_when=the setup saves and offers Reload Window after the stop, or leaves its saved setup behind; no_claim=the storage's real timing (the write is held by a stand-in); the server, readers and setup are stand-ins
+test('Stop Agent Server while Antigravity setup is being saved ends it with the stop sentence and no saved setup', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY],
+  })
+  const releaseSetUp = window.holdNextSetUp()
+  const releaseSave = window.holdNextStateWrite()
+  const outcome = window.commands.get('codebook.setupAiChat')!().then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  await waitUntil(
+    () => window.antigravityCalls.includes('set up'),
+    'the setup to reach its await',
+  )
+  releaseSetUp()
+  await waitUntil(
+    () => window.waitingStateWrites() === 1,
+    "the setup's save to wait for the storage",
+  )
+  // Act
+  await window.commands.get('codebook.stopAgentServer')!()
+  releaseSave()
+  const failure = await outcome
+  // Assert
+  assert.equal(failure, STOP_HONORED_SENTENCE)
+  assert.equal(window.savedSetup(), undefined)
+  assert.deepEqual(window.notices, [])
+})
+
+// Value: protects=the learner who runs Set Up AI Chat while an earlier folder change is still being handled and changes the folder again: the start joins the handling and then brings a server up for the newest folder, which no one asked for, so the setup stops that server again and ends with the folder sentence, and no saved setup stands; fails_when=the server of the folder the command did not run in stays up; why_new=the folder-change tests above change the folder while the setup waits inside its own await, which its check after the setup already refuses before any server starts; no_claim=the real timing of the readers' handling (a held close of the Study reader stands in for it)
+test('a server that Antigravity setup started for a folder it did not run in is stopped again', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY],
+  })
+  const releaseHandling = window.holdNextReaderDisposal()
+  window.beginFolderChange('/work/first-other-repository')
+  // Act
+  const outcome = window.commands.get('codebook.setupAiChat')!().then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  await waitUntil(
+    () => window.antigravityCalls.includes('set up'),
+    'the setup to look at the learner config',
+  )
+  // The setup's microtasks end first: it is now inside its start, which joins the handling of the first change.
+  await window.settle()
+  window.beginFolderChange('/work/second-other-repository')
+  releaseHandling()
+  const failure = await outcome
+  // Assert
+  assert.equal(failure, FOLDER_CHANGED_SENTENCE)
+  assert.deepEqual(window.serverStarts, ['/work/second-other-repository'])
+  assert.deepEqual(window.openServerFolders(), [])
+  assert.equal(window.savedSetup(), undefined)
+  assert.deepEqual(window.notices, [])
+})
+
+// Value: protects=the learner whose skill was removed by another Codebook window of Antigravity between this setup's placing and its saving (the cross-window lock ends before the window starts its server and saves): the setup says so, saved nothing, offers no reload and no paste, and says to run it again; fails_when=the window says ready for a skill that is gone, or its saved setup stays; no_claim=the receipt's own reading (the skill deployment tests); the receipt answer is a stand-in
+test('a removal by another window while Antigravity setup is being saved ends it with its own sentence and no saved setup', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY],
+  })
+  const releaseSetUp = window.holdNextSetUp()
+  const releaseSave = window.holdNextStateWrite()
+  const outcome = window.commands.get('codebook.setupAiChat')!().then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  await waitUntil(
+    () => window.antigravityCalls.includes('set up'),
+    'the setup to reach its await',
+  )
+  releaseSetUp()
+  await waitUntil(
+    () => window.waitingStateWrites() === 1,
+    "the setup's save to wait for the storage",
+  )
+  // Act
+  window.removeSkillElsewhere()
+  releaseSave()
+  const failure = await outcome
+  // Assert
+  assert.equal(failure, REMOVED_ELSEWHERE_SENTENCE)
+  assert.equal(window.savedSetup(), undefined)
+  assert.deepEqual(window.notices, [])
+})
+
+// Value: protects=the learner who confirmed the removal of the Antigravity setup and meets a refusal (an edited skill, a config that cannot be used): the window's saved setup is cleared all the same, so the next window load starts no agent server, and the refusal reaches the learner as the command's failure; fails_when=the saved setup stays after a refused removal; no_claim=the refusal's own sentence (the setup tests); the removal is a stand-in that rejects
+test('Remove Antigravity Setup clears the saved setup and shows the refusal when the removal refuses', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY],
+    removalAnswer: REMOVAL_ACTION,
+    removalFailure: new Error('THE SKILL WAS EDITED'),
+  })
+  await window.commands.get('codebook.setupAiChat')!()
+  // Act
+  const failure = await window.commands.get(
+    'codebook.removeManagedAntigravitySetup',
+  )!().then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  // Assert
+  assert.equal(failure, 'THE SKILL WAS EDITED')
+  assert.equal(window.savedSetup(), undefined)
+})
+
+// Value: protects=the learner whose MCP config gained another server (another window or tool) while the paste notice stayed open: Copy Entry reads the file when it is pressed and copies the `codebook` member for it, never the whole file prepared for an empty config (pasting that would erase the other server), and an information message names what was copied and where it goes; fails_when=Copy Entry copies the text prepared at the first look, or says nothing about the change; no_claim=the config's other layouts and its refusals (their own tests); the notice's first look is a stand-in, the file and the record are real
+test('Copy Entry copies the member for a file that gained a server after the notice, and says what it copied', async (context) => {
+  // Arrange
+  const learnerHome = await newLearnerHome(context)
+  const configPath = antigravityMcpConfigPath(learnerHome)
+  await mkdir(dirname(configPath), { recursive: true })
+  await writeFile(configPath, '')
+  const window = await editorWindow(context, 'antigravity', {
+    learnerHome,
+    setUpAnswers: [
+      {
+        state: 'waiting',
+        message: 'THE ENTRY TO PASTE',
+        copyText: antigravityFileText(ENTRY_SPEC),
+        configPath,
+      },
+    ],
+    pressButtons: [
+      async () => {
+        // Another tool of the learner's adds a server while the notice stays open.
+        await writeFile(
+          configPath,
+          JSON.stringify({
+            mcpServers: { other: { command: 'other-server' } },
+          }),
+        )
+        return 'Copy Entry'
+      },
+      undefined,
+    ],
+  })
+  await writeAntigravityEntryRecord(window.storageRoot, ENTRY_SPEC, 'waiting')
+  // Act
+  await window.commands.get('codebook.setupAiChat')!()
+  await waitUntil(
+    () => window.clipboard.length === 1 && window.notices.length >= 2,
+    'Copy Entry to reach the clipboard and the notice to come again',
+  )
+  // Assert
+  assert.deepEqual(window.clipboard, [
+    [
+      '"codebook": {',
+      '  "command": "/usr/local/bin/node",',
+      '  "args": [',
+      '    "/storage/launcher.cjs",',
+      '    "/storage/agent",',
+      '    "antigravity"',
+      '  ]',
+      '}',
+    ].join('\n'),
+  ])
+  assert.deepEqual(window.notices, [
+    { text: 'THE ENTRY TO PASTE', actions: PASTE_BUTTONS },
+    {
+      text: '~/.gemini/config/mcp_config.json changed since this notice, so Copy Entry copied the "codebook" member: add it inside mcpServers there, beside the servers the file holds now.',
+      actions: [],
+    },
+    { text: 'Entry copied. THE ENTRY TO PASTE', actions: PASTE_BUTTONS },
+  ])
+})
+
+// Value: protects=the learner on a machine whose MCP config does not exist yet: Open MCP Config opens an untitled document bound to that path (the editor cannot open a missing file), so Save creates the file, and the notice stays with its three buttons including Check Again; fails_when=the open of a missing file fails and the notice loses its buttons; no_claim=that Save creates the file and its folders (native check); the editor's open is a stand-in that fails for a missing `file:` document as the editor does
+test('Open MCP Config for a config that does not exist opens an untitled document and keeps the three buttons', async (context) => {
+  // Arrange
+  const learnerHome = await newLearnerHome(context)
+  const configPath = antigravityMcpConfigPath(learnerHome)
+  const window = await editorWindow(context, 'antigravity', {
+    learnerHome,
+    setUpAnswers: [{ ...WAITING, configPath }],
+    pressButtons: ['Open MCP Config', undefined],
+  })
+  // Act
+  await window.commands.get('codebook.setupAiChat')!()
+  await waitUntil(
+    () => window.notices.length === 2,
+    'the notice and the notice again after the open',
+  )
+  // Assert
+  assert.deepEqual(window.openedDocuments, [
+    { scheme: 'untitled', fsPath: configPath },
+  ])
+  assert.deepEqual(
+    window.notices.map(({ actions }) => actions),
+    [PASTE_BUTTONS, PASTE_BUTTONS],
+  )
+})
+
+// Value: protects=the normal case of Open MCP Config: a config that exists opens as the file itself, not as an untitled copy that Save would ask a name for; fails_when=an existing file is opened as an untitled document; no_claim=what the editor shows
+test('Open MCP Config for a config that exists opens the file itself', async (context) => {
+  // Arrange
+  const learnerHome = await newLearnerHome(context)
+  const configPath = antigravityMcpConfigPath(learnerHome)
+  await mkdir(dirname(configPath), { recursive: true })
+  await writeFile(configPath, '')
+  const window = await editorWindow(context, 'antigravity', {
+    learnerHome,
+    setUpAnswers: [{ ...WAITING, configPath }],
+    pressButtons: ['Open MCP Config', undefined],
+  })
+  // Act
+  await window.commands.get('codebook.setupAiChat')!()
+  await waitUntil(
+    () => window.notices.length === 2,
+    'the notice and the notice again after the open',
+  )
+  // Assert
+  assert.deepEqual(window.openedDocuments, [
+    { scheme: 'file', fsPath: configPath },
+  ])
+})
+
+// Value: protects=the private agent folder of every editor: a link at that folder would send the mode change and the bearer descriptor to wherever it leads, so the start refuses it with one sentence that names the folder and leaves the linked folder as it was; fails_when=the start follows the link, changes the target's mode or writes into it; no_claim=Windows junctions; the server is a stand-in
+test('Start Agent Server refuses a link at the private agent folder and leaves the linked folder untouched', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity')
+  const elsewhere = await mkdtemp(join(tmpdir(), 'codebook-linked-folder-'))
+  context.after(() => removeTestFolder(elsewhere))
+  await chmod(elsewhere, 0o755)
+  const agentFolder = join(window.storageRoot, 'agent')
+  await symlink(elsewhere, agentFolder)
+  // Act
+  const failure = await window.commands.get(
+    'codebook.startAgentServer',
+  )!().then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  // Assert
+  assert.equal(
+    failure,
+    `Agent folder is not a regular directory: ${agentFolder}. That path is a link, and Codebook writes through no link. Put the folder it points to in the link's place, or remove the link (Codebook then makes an empty folder there), then try again.`,
+  )
+  assert.equal((await stat(elsewhere)).mode & 0o777, 0o755)
+  assert.deepEqual(await readdir(elsewhere), [])
+  assert.deepEqual(window.serverStarts, [])
 })
