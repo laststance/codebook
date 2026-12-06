@@ -188,6 +188,7 @@ test(
         const answer = await real(...args)
         if (!swapped) {
           swapped = true
+          // not cleanup: the race swaps the checked agent folder for something else at this step.
           await rm(agentFolder, { recursive: true })
           await symlink(elsewhere, agentFolder)
         }
@@ -216,6 +217,7 @@ test(
         const answer = await real(...args)
         if (!swapped) {
           swapped = true
+          // not cleanup: the race swaps the checked agent folder for something else at this step.
           await rm(agentFolder, { recursive: true })
           await writeFile(agentFolder, 'taken', { mode: 0o644 })
         }
@@ -244,6 +246,7 @@ test(
       realpath: async (real, ...args) => {
         if (!swapped) {
           swapped = true
+          // not cleanup: the race swaps the checked agent folder for something else at this step.
           await rm(agentFolder, { recursive: true })
           await symlink(elsewhere, agentFolder)
         }
