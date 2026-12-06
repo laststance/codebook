@@ -446,13 +446,11 @@ test('Set Up AI Chat in Antigravity ends with its own sentence and a Reload Wind
       extensionPath: window.antigravitySetUpInputs[0]!.extensionPath,
       storageRoot: window.antigravitySetUpInputs[0]!.storageRoot,
       node: window.antigravitySetUpInputs[0]!.node,
-      configuredNode: window.antigravitySetUpInputs[0]!.configuredNode,
     },
     {
       extensionPath: window.extensionPath,
       storageRoot: window.storageRoot,
       node: 'resolved:/custom/node',
-      configuredNode: '/custom/node',
     },
   )
   assert.deepEqual(window.savedSetup(), { workspace: window.directory })

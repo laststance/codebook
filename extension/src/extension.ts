@@ -2791,14 +2791,13 @@ export function activate(
     devinSetup = tracked
     return tracked
   }
-  /** The learner's `codebook.nodeExecutable` setting as written (`node`, looked up on PATH, by default); read by {@link resolveConfiguredNode} and by the Antigravity setup, whose entry names that path when it leads to the verified Node. @example nodeExecutableSetting() // => 'node' */
-  const nodeExecutableSetting = (): string =>
-    vscode.workspace
-      .getConfiguration('codebook')
-      .get<string>('nodeExecutable', 'node')
   /** Finds the external Node.js 24 or later the learner's `codebook.nodeExecutable` setting names (`node` on PATH by default), which the Claude Code and Antigravity launchers run on. @example await resolveConfiguredNode() // => '/usr/local/bin/node' */
   const resolveConfiguredNode = (): Promise<string> =>
-    resolveExternalNodeExecutable(nodeExecutableSetting())
+    resolveExternalNodeExecutable(
+      vscode.workspace
+        .getConfiguration('codebook')
+        .get<string>('nodeExecutable', 'node'),
+    )
   /** What the Claude Code setup reads from this window each time it runs: the install folders, Codebook's private storage, the opened folders (for a project's own `codebook` server) and the lookup of the external Node. @example await setUpClaudeCode(claudeSetupInput()) */
   const claudeSetupInput = (): ClaudeCodeSetupInput => ({
     extensionPath: context.extensionPath,
@@ -2864,12 +2863,11 @@ export function activate(
       claudeRemovalMessage(await removeClaudeCodeSetup(claudeSetupInput())),
     )
   }
-  /** What the Antigravity setup reads from this window each time it runs: the install folder, Codebook's private storage, the lookup of the external Node and the setting it was looked up by (the entry names that path when it leads to the verified Node). @example await setUpAntigravity(antigravitySetupInput()) */
+  /** What the Antigravity setup reads from this window each time it runs: the install folder, Codebook's private storage and the lookup of the external Node. @example await setUpAntigravity(antigravitySetupInput()) */
   const antigravitySetupInput = (): AntigravitySetupInput => ({
     extensionPath: context.extensionPath,
     storageRoot: context.globalStorageUri.fsPath,
     resolveNode: resolveConfiguredNode,
-    configuredNode: nodeExecutableSetting(),
   })
   /** Hands the learner the entry the setup found missing from Antigravity's MCP config, with its three buttons; Check Again runs the setup once more. Not awaited by the command, so Set Up AI Chat ends without waiting for the learner; a failed button is one warning. @param waiting - What the setup answered. @example offerAntigravityPaste(result) */
   const offerAntigravityPaste = (

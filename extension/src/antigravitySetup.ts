@@ -1,3 +1,4 @@
+import { lstat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -35,9 +36,12 @@ import {
   verifyManagedAntigravitySkill,
 } from './cursorSkillDeployment'
 import { createStepOrder } from './utils/createStepOrder'
-import { findStableNodePath } from './utils/findStableNodePath'
 import { isCommandStartable } from './utils/isCommandStartable'
 import { refreshSetupPieces } from './utils/refreshSetupPieces'
+import {
+  PUT_FOLDER_IN_PLACE_OR_REMOVE_LINK,
+  stepPastNoRealFolder,
+} from './utils/stepPastNoRealFolder'
 import { underSetupLock } from './utils/underSetupLock'
 
 /** What the setup of Antigravity needs from the running window; tests pass their own. */
@@ -46,10 +50,8 @@ export interface AntigravitySetupInput {
   extensionPath: string
   /** Codebook's private storage, which holds the agent folder and the records of what Codebook placed. */
   storageRoot: string
-  /** Resolves the external Node.js 24 or later the launcher and the bridge run on (the `codebook.nodeExecutable` setting), as the real path of the Node that passed the version check. */
+  /** Resolves the external Node.js 24 or later the launcher and the bridge run on (the `codebook.nodeExecutable` setting), as the real path of the Node that passed the version check; the entry names exactly that path. */
   resolveNode: () => Promise<string>
-  /** The `codebook.nodeExecutable` setting, which names the path the entry hands out when it leads to the Node that `resolveNode` verified; `node`, looked up on PATH, when left out. */
-  configuredNode?: string
   /** The home folder; tests pass a temporary one. */
   homeRoot?: string
   /** The operating system; tests pass their own. */
@@ -148,20 +150,38 @@ async function standingEntry(
   spec: AntigravityEntrySpec,
   placed: boolean,
 ): Promise<AntigravityConfigReading & { entry: 'missing' | 'expected' }> {
-  const reading = await readAntigravityConfig(
-    input.homeRoot ?? homedir(),
-    spec,
-    placed ? 'setup-placed' : 'setup',
-  )
+  const homeRoot = input.homeRoot ?? homedir()
+  const purpose = placed ? 'setup-placed' : 'setup'
+  const reading = await readAntigravityConfig(homeRoot, spec, purpose)
   if (reading.entry === 'missing' || reading.entry === 'expected')
     return { ...reading, entry: reading.entry }
-  const record = await readAntigravityEntryRecord(input.storageRoot)
   throw differentEntryRefusal(
     reading.entry.differs,
     spec,
-    record?.state === 'handed-out',
+    await isRecordedEntryStanding(input.storageRoot, homeRoot, purpose),
     placed,
   )
+}
+
+/**
+ * Tells whether the `codebook` server in the learner's file is the entry Codebook handed out earlier, so a refusal words it as Codebook's own entry gone out of date and not as a server of the learner's.
+ * Called by {@link standingEntry} for a server that differs from the entry this installation asks for. The record alone proves nothing: it says an entry was handed out, and the learner may have put a server of their own there since, so the file's server must equal the recorded entry too.
+ * @param storageRoot - Codebook's private storage, which holds the record.
+ * @param homeRoot - The home folder whose MCP config is read.
+ * @param purpose - Which look of the setup this is, which words a refusal of the file.
+ * @returns `true` when the record says `handed-out` and the file's `codebook` server equals the recorded command and arguments; `false` without a record, for a record that only waits and for a server that is not the recorded one.
+ * @throws The sentence of {@link readAntigravityEntryRecord} for a record that cannot be read, or of {@link readAntigravityConfig} for a file that cannot be used.
+ * @example await isRecordedEntryStanding('/storage', '/work/me', 'setup') // => false for a server of the learner's own
+ */
+async function isRecordedEntryStanding(
+  storageRoot: string,
+  homeRoot: string,
+  purpose: Parameters<typeof readAntigravityConfig>[2],
+): Promise<boolean> {
+  const record = await readAntigravityEntryRecord(storageRoot)
+  if (record?.state !== 'handed-out') return false
+  const reading = await readAntigravityConfig(homeRoot, record, purpose)
+  return reading.entry === 'expected'
 }
 
 /** What the learner reads at the end of every waiting sentence: the file must be saved, because Check Again reads the saved file and not the editor's unsaved text. */
@@ -227,14 +247,10 @@ async function setUpInOrder(
 ): Promise<AntigravitySetupResult> {
   if ((input.platform ?? process.platform) === 'win32')
     throw new Error(ANTIGRAVITY_WINDOWS_SENTENCE)
-  const verifiedNode = await input.resolveNode().catch(() => {
+  // The entry names the Node that passed the version check by its real path, never a link of PATH: the entry goes into a user-wide file, and a link can lead somewhere else after a checkout or an install (Discussion 410).
+  const node = await input.resolveNode().catch(() => {
     throw new Error(ANTIGRAVITY_NODE_FAILURE_SENTENCE)
   })
-  // The entry names the place the learner's `node` stands at, which follows a Node upgrade, when it leads to the file that passed the version check; else that file's real path.
-  const node = await findStableNodePath(
-    input.configuredNode ?? 'node',
-    verifiedNode,
-  )
   const spec = antigravityEntrySpec(
     input.storageRoot,
     node,
@@ -244,13 +260,9 @@ async function setUpInOrder(
   await standingEntry(input, spec, false)
   return antigravitySetupLock(input.storageRoot, async () => {
     const homeRoot = input.homeRoot ?? homedir()
-    // What the answer before this setup was: a record that only waits means the learner was shown the entry and the saved file lacked it.
+    // What the answer before this setup was: a record that only waits means the learner was shown the entry and the saved file lacked it. A record that cannot be read stops the setup before anything is placed, so the new record never replaces it unseen.
     const isStillWaiting =
-      (
-        await readAntigravityEntryRecord(input.storageRoot).catch(
-          () => undefined,
-        )
-      )?.state === 'waiting'
+      (await readAntigravityEntryRecord(input.storageRoot))?.state === 'waiting'
     await deployAntigravitySkill(
       input.extensionPath,
       input.storageRoot,
@@ -370,11 +382,44 @@ export function removeAntigravitySetup(
   )
 }
 
+/** The folders on the way to the MCP config below the home folder, the upper one first; a link at one of them redirects the whole config. */
+const ANTIGRAVITY_CONFIG_FOLDERS: readonly (readonly string[])[] = [
+  ['.gemini'],
+  ['.gemini', 'config'],
+]
+
+/**
+ * Refuses a removal whose way to the MCP config goes through a link, as the skill's removal refuses the same folders: the file the link leads to may not be the one Antigravity reads, so an entry found missing there proves nothing about the entry that stands in the real file. A link at `mcp_config.json` itself is no refusal (dotfiles tools keep the file as one, and {@link readAntigravityConfig} follows it).
+ * Called by {@link settleEntryRecord} before the config is read. The sentence names the link as `~/…`, never a full path.
+ * @param homeRoot - The home folder whose `.gemini/config` holds the MCP config.
+ * @throws One sentence naming the folder that is a link, saying that nothing was changed and the record was kept, with the step that frees the path; nothing for a folder that is a real folder, is missing or cannot be looked at (the read of the file words that).
+ * @example await assertConfigFoldersNotRedirected('/work/me') // resolves unless /work/me/.gemini or /work/me/.gemini/config is a link
+ */
+async function assertConfigFoldersNotRedirected(
+  homeRoot: string,
+): Promise<void> {
+  for (const segments of ANTIGRAVITY_CONFIG_FOLDERS) {
+    const status = await lstat(join(homeRoot, ...segments)).catch(
+      () => undefined,
+    )
+    // Only a link is refused here: a missing or unreadable folder is for the read of the file to word.
+    if (!status?.isSymbolicLink()) continue
+    const step = stepPastNoRealFolder(
+      status,
+      PUT_FOLDER_IN_PLACE_OR_REMOVE_LINK,
+      'Codebook: Remove Antigravity Setup',
+    )
+    throw new Error(
+      `Codebook will not follow a redirected folder on the way to ${ANTIGRAVITY_MCP_CONFIG_LABEL}: ~/${segments.join('/')}. Codebook changed nothing and kept its record of the entry. ${step}`,
+    )
+  }
+}
+
 /**
  * Settles Codebook's record against what the file holds now, without changing the file.
  * @param input - See {@link AntigravitySetupInput}.
  * @returns How the record ended ({@link AntigravityEntryRemoval}).
- * @throws The sentence of {@link readAntigravityConfig} for a file that cannot be used; the record stays.
+ * @throws The sentence of {@link readAntigravityConfig} for a file that cannot be used, or of {@link assertConfigFoldersNotRedirected} for a config folder that is a link; the record stays.
  * @example await settleEntryRecord(input) // => { entry: 'removed' } once the learner took the entry out
  */
 async function settleEntryRecord(
@@ -382,11 +427,9 @@ async function settleEntryRecord(
 ): Promise<AntigravityEntryRemoval> {
   const record = await readAntigravityEntryRecord(input.storageRoot)
   if (record === undefined) return { entry: 'not-installed' }
-  const { entry } = await readAntigravityConfig(
-    input.homeRoot ?? homedir(),
-    record,
-    'removal',
-  )
+  const homeRoot = input.homeRoot ?? homedir()
+  await assertConfigFoldersNotRedirected(homeRoot)
+  const { entry } = await readAntigravityConfig(homeRoot, record, 'removal')
   // The entry of the record still stands: only the learner (or their command) takes it away.
   if (entry === 'expected') return { entry: 'manual-removal-needed' }
   await dropAntigravityEntryRecord(input.storageRoot)
@@ -415,6 +458,9 @@ async function removeUnderLock(
       return { entry: 'not-installed' }
     },
   )
+  // Both pieces were refused: the learner reads both refusals, the skill's first, so the second is not met only at the next run.
+  if (skillFailure && entryFailure)
+    throw new Error(`${skillFailure.message} ${entryFailure.message}`)
   const failure = skillFailure ?? entryFailure
   if (failure) {
     // The refusal says what happened to the other piece: the entry's record is settled (and may be forgotten) even while the skill is refused.
