@@ -54,11 +54,13 @@ const CLAUDE_LAUNCHER_HOST: LauncherHost = {
 /**
  * The part of the launcher's text that finds the bridge file its pointer names and starts it, leaving `bridge` as the launcher's variable and ending with the line that says the host's gone sentence when there is none; called by {@link launcherText} for every host.
  * With `waitMs` of `0` it reads the pointer once and loads the bridge it names, as every release of the Claude Code launcher has, and those bytes never change. With a wait it reads the pointer again every {@link LAUNCHER_POINTER_POLL_MS} for up to `waitMs` while the pointer names a bridge file that is gone, because Antigravity starts the configured server at window load, which can come before the window's Codebook has pointed the launcher at the installation an update put in place of the removed one. The same wait covers a bridge file that the update removes after the launcher found it and before it loaded it: a load that fails because that file is gone (a missing module naming it is no such failure while the file stands) reads the pointer again for what is left of the wait. An unreadable pointer, one that names no path, or one that names something that is no regular file is not waited for: no refresh of the pointer is on its way for those, so the launcher says the host's gone sentence at once.
+ * The launcher with a wait also ends a bridge that fails to load for a reason of its own (a broken bundle, a module it lost) with exit 1 and one line that names the editor and no path, because Node's own report of that error prints a require stack with this machine's folders; the Claude Code launcher lets that error surface as it always has.
  * @param waitMs - The longest wait for a pointer that names a bridge file that is gone; `0` for none.
+ * @param label - The editor as the load-failure line of a launcher with a wait names it ({@link LauncherHost.label}).
  * @returns The launcher's source lines, each ending with a line break.
- * @example bridgeStartText(0).startsWith('let bridge\n') // => true, the Claude Code launcher's lookup
+ * @example bridgeStartText(0, 'Claude Code').startsWith('let bridge\n') // => true, the Claude Code launcher's lookup
  */
-const bridgeStartText = (waitMs: number): string =>
+const bridgeStartText = (waitMs: number, label: string): string =>
   waitMs <= 0
     ? `let bridge
 try {
@@ -113,6 +115,11 @@ const lookUpBridgeWithinWait = () => {
     isBridgeGone = lookUpBridge()
   }
 }
+// One line without a path, written before the exit: Node's own report of a load error prints a require stack that names this machine's folders.
+const sayLoadFailed = () => {
+  fs.writeSync(2, ${JSON.stringify(`Codebook's ${label} bridge could not load; nothing ran. Reinstall or update Codebook in ${label}, then reload the window.\n`)})
+  process.exit(1)
+}
 const startBridge = () => {
   if (bridge === undefined) return sayGone()
   try {
@@ -126,10 +133,10 @@ const startBridge = () => {
       lookUpBridgeWithinWait()
       return startBridge()
     }
-    // Only a bridge file that cannot be loaded reads as gone; any other error is the bridge's own and surfaces as it is.
+    // Only a bridge file that cannot be loaded reads as gone; any other error is the bridge's own and reads as a bridge that could not load.
     const loadFailureCodes = ['MODULE_NOT_FOUND', 'ENOENT', 'EACCES', 'EISDIR']
     if (!loadFailureCodes.includes(error?.code) || isReadableFile(bridge))
-      throw error
+      return sayLoadFailed()
     sayGone()
   }
 }
@@ -139,7 +146,7 @@ startBridge()
 
 /**
  * The text of the launcher: plain CommonJS with no dependency, so any Node can run it and no Codebook update changes it.
- * It ends at once for a start that carries the setup-check variable, a health check that Codebook's setup ran (a `claude mcp` command for Claude Code; any value of the variable, the empty one too), says the host's gone sentence ({@link CLAUDE_LAUNCHER_GONE_SENTENCE} for Claude Code) and exits 1 when `current.json` is unreadable (also no regular file, or larger than {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}) or names a file that is gone or that cannot be loaded (also one that vanished or lost its read right after the pointer was read), and otherwise loads that bridge file, which reads the agent folder from the same `process.argv`. A launcher whose host waits ({@link LauncherHost.pointerWaitMs}) reads a pointer that names a gone file again first, and again when the file it found is gone before it loaded it ({@link bridgeStartText}). An error of the bridge's own code is not caught: a broken bundle never reads as "not installed".
+ * It ends at once for a start that carries the setup-check variable, a health check that Codebook's setup ran (a `claude mcp` command for Claude Code; any value of the variable, the empty one too), says the host's gone sentence ({@link CLAUDE_LAUNCHER_GONE_SENTENCE} for Claude Code) and exits 1 when `current.json` is unreadable (also no regular file, or larger than {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}) or names a file that is gone or that cannot be loaded (also one that vanished or lost its read right after the pointer was read), and otherwise loads that bridge file, which reads the agent folder from the same `process.argv`. A launcher whose host waits ({@link LauncherHost.pointerWaitMs}) reads a pointer that names a gone file again first, and again when the file it found is gone before it loaded it ({@link bridgeStartText}). An error of the bridge's own code never reads as "not installed": the Claude Code launcher lets it surface as Node prints it, and a launcher with a wait ends with exit 1 and one line without a path that says the bridge could not load ({@link bridgeStartText}).
  */
 const launcherText = (host: LauncherHost): string => `'use strict'
 // Starts the ${host.label} bridge of the Codebook installation that loaded last. Codebook writes this file; do not edit it.
@@ -176,7 +183,7 @@ const readPointer = (file) => {
     fs.closeSync(descriptor)
   }
 }
-${bridgeStartText(host.pointerWaitMs ?? LAUNCHER_POINTER_WAIT_MS)}`
+${bridgeStartText(host.pointerWaitMs ?? LAUNCHER_POINTER_WAIT_MS, host.label)}`
 
 /**
  * The bridge file one installation of Codebook lets the launcher start; the Claude Code extension's and Antigravity's launchers both start it.

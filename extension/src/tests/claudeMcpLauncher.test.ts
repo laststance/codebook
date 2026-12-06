@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   chmod,
   copyFile,
@@ -41,6 +42,8 @@ const GONE_LINE =
   'Codebook is no longer installed where this MCP server points. Run Codebook: Set Up AI Chat in VS Code, or remove this server with claude mcp remove codebook --scope user.\n'
 const ANTIGRAVITY_GONE_LINE =
   'Codebook is no longer installed where this MCP server points. Run Codebook: Set Up AI Chat in Antigravity, or remove this server with ~/.gemini/bin/agy mcp remove codebook.\n'
+const ANTIGRAVITY_LOAD_FAILED_LINE =
+  "Codebook's Antigravity bridge could not load; nothing ran. Reinstall or update Codebook in Antigravity, then reload the window.\n"
 
 /** Makes a storage folder and a stand-in bridge file that prints the agent folder it was started with. */
 async function fixture(context: {
@@ -472,6 +475,24 @@ test(
   },
 )
 
+// Value: protects=every Claude Code learner's launcher file, which a window load rewrites only when its bytes differ: the Antigravity launcher's own load-failure line and waits leave the Claude Code text byte for byte as it was before them; fails_when=any byte of the Claude Code launcher changes (every Claude Code window then rewrites its launcher at its next load, and its error output changes); no_claim=the bytes of releases before commit 2c434c7c4, whose text this digest was taken from
+test(
+  'the Claude Code launcher text keeps its bytes exactly',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    const bytes = await readFile(claudeLauncherPath(paths.storageRoot))
+    // Assert
+    assert.equal(
+      createHash('sha256').update(bytes).digest('hex'),
+      'eca6cfce48ffa5ccf80e22c55245399be753e5ce972bab57fd5e1c37b7e246a6',
+    )
+  },
+)
+
 // Value: protects=an Antigravity learner who opens the launcher file Codebook placed (the entry names its path) reading comments about Antigravity's own start, not about a `claude mcp` command or a Claude Code start that never touches it; fails_when=the Antigravity launcher's comments name Claude Code or its program; no_claim=what the launcher does (the tests above run it)
 test(
   'the Antigravity launcher comments name no Claude Code program or session',
@@ -617,9 +638,9 @@ test(
   },
 )
 
-// Value: protects=a broken bundle staying visible for an Antigravity learner too: a module the bridge itself requires that is missing surfaces as the error it is, and the launcher's new read of the pointer for a bridge that vanished does not turn it into "not installed" or into a wait; fails_when=the Antigravity launcher reads every missing-module failure as a vanished bridge (it then waits out the whole limit and says Codebook is gone); no_claim=a bridge file that is gone
+// Value: protects=a broken bundle staying visible for an Antigravity learner too, without a path of this machine: a module the bridge itself requires that is missing ends the launcher with exit 1 and the one line that says the bridge could not load and to reinstall or update Codebook, never "not installed", never a wait, and never Node's require stack with the home folder in it; fails_when=the Antigravity launcher reads every missing-module failure as a vanished bridge (it then waits out the whole limit and says Codebook is gone), or lets Node print the error with its paths; no_claim=a bridge file that is gone
 test(
-  'the Antigravity launcher lets a missing module of the bridge itself surface as the error it is',
+  'the Antigravity launcher says without a path that the bridge could not load when a module of the bridge itself is missing',
   POSIX_ONLY,
   async (context) => {
     // Arrange
@@ -637,15 +658,102 @@ test(
       ANTIGRAVITY_LAUNCHER_HOST,
     )
     // Assert
-    assert.equal(result.code, 1)
-    assert.equal(result.stdout, '')
-    assert.match(
-      result.stderr,
-      /Cannot find module '\.\/a-module-the-bundle-lost'/,
-    )
-    assert.ok(!result.stderr.includes(ANTIGRAVITY_GONE_LINE))
+    assert.deepEqual(result, {
+      code: 1,
+      stdout: '',
+      stderr: ANTIGRAVITY_LOAD_FAILED_LINE,
+    })
   },
 )
+
+// Value: protects=an Antigravity learner whose installed bridge throws while it loads (a damaged bundle): the launcher ends with exit 1 and the one line without a path, so no log or terminal keeps the home folder Node's stack trace names; fails_when=the error of the bridge's own code reaches Node's default handler (its message and stack name the installation's path); no_claim=what the Agent panel shows for a server that exits (Issue 412 found no line there)
+test(
+  'the Antigravity launcher says without a path that the bridge could not load when the bridge throws while it loads',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await writeFile(
+      paths.bridgePath,
+      "throw new Error('the bridge broke at ' + __filename)\n",
+    )
+    await placeClaudeLauncher(
+      paths.storageRoot,
+      paths.bridgePath,
+      ANTIGRAVITY_LAUNCHER_HOST,
+    )
+    // Act
+    const result = await runLauncher(
+      paths.storageRoot,
+      {},
+      ANTIGRAVITY_LAUNCHER_HOST,
+    )
+    // Assert
+    assert.deepEqual(result, {
+      code: 1,
+      stdout: '',
+      stderr: ANTIGRAVITY_LOAD_FAILED_LINE,
+    })
+  },
+)
+
+/** The pointers that name no bridge file a window's refresh could still bring, each written by its own step, with the case's name. */
+const POINTERS_NAMING_NO_COMING_BRIDGE: [
+  string,
+  (
+    paths: Awaited<ReturnType<typeof fixture>>,
+    host: LauncherHost,
+  ) => Promise<void>,
+][] = [
+  [
+    'names a bridge that is not a string',
+    async (paths, host): Promise<void> => {
+      await placeClaudeLauncher(paths.storageRoot, paths.bridgePath, host)
+      await writeFile(
+        join(paths.storageRoot, 'antigravity-mcp', 'current.json'),
+        '{"bridge":42}',
+      )
+    },
+  ],
+  [
+    'names a folder',
+    (paths, host): Promise<void> =>
+      placeClaudeLauncher(paths.storageRoot, paths.directory, host),
+  ],
+  [
+    'names a path whose look fails with an error other than a missing file',
+    (paths, host): Promise<void> =>
+      placeClaudeLauncher(
+        paths.storageRoot,
+        join(paths.bridgePath, 'claudeMcpBridge.js'),
+        host,
+      ),
+  ],
+]
+
+for (const [pointerCase, writePointer] of POINTERS_NAMING_NO_COMING_BRIDGE)
+  // Value: protects=an Antigravity learner whose pointer names no bridge file a window's refresh is on its way to bring (a bridge that is not a string, a folder, a path whose look fails with ENOTDIR): the launcher says the fixed sentence and ends at once instead of waiting; fails_when=the launcher waits for such a pointer (here a wait longer than the helper's 15 second limit, so a waiting launcher is killed and its exit is no 1 with the sentence); no_claim=that such a pointer is repaired later (the window's next load rewrites it)
+  test(
+    `the Antigravity launcher says Codebook is no longer installed without waiting when its pointer ${pointerCase}`,
+    POSIX_ONLY,
+    async (context) => {
+      // Arrange
+      const paths = await fixture(context)
+      const host: LauncherHost = {
+        ...ANTIGRAVITY_LAUNCHER_HOST,
+        pointerWaitMs: 60_000,
+      }
+      await writePointer(paths, host)
+      // Act
+      const result = await runLauncher(paths.storageRoot, {}, host)
+      // Assert
+      assert.deepEqual(result, {
+        code: 1,
+        stdout: '',
+        stderr: ANTIGRAVITY_GONE_LINE,
+      })
+    },
+  )
 
 // Value: protects=an Antigravity learner whose Codebook is really gone (uninstalled, moved): after the launcher's wait for a window to point it elsewhere ran out it still says the fixed sentence and exits 1, so the wait never turns "gone" into a hang; fails_when=the launcher says it at its first read (the wait is missing) or never says it; no_claim=the length of the real wait (the text test below pins 10 seconds and 250 milliseconds); the elapsed time is a lower bound only
 test(
