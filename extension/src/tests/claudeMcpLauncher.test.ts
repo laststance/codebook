@@ -16,6 +16,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
 import { ANTIGRAVITY_LAUNCHER_HOST } from '../antigravityMcpEntry'
@@ -24,6 +25,7 @@ import {
   claudeLauncherPath,
   hasClaudeLauncher,
   placeClaudeLauncher,
+  type LauncherHost,
 } from '../claudeMcpLauncher'
 import { CLAUDE_SETUP_CHECK_ENV } from '../constants'
 
@@ -36,6 +38,8 @@ const POSIX_NON_ROOT_ONLY = {
 }
 const GONE_LINE =
   'Codebook is no longer installed where this MCP server points. Run Codebook: Set Up AI Chat in VS Code, or remove this server with claude mcp remove codebook --scope user.\n'
+const ANTIGRAVITY_GONE_LINE =
+  'Codebook is no longer installed where this MCP server points. Run Codebook: Set Up AI Chat in Antigravity, or remove this server with ~/.gemini/bin/agy mcp remove codebook.\n'
 
 /** Makes a storage folder and a stand-in bridge file that prints the agent folder it was started with. */
 async function fixture(context: {
@@ -58,17 +62,19 @@ async function fixture(context: {
  * Starts the launcher the way Claude Code starts the entry: the external Node on the launcher file and the agent folder.
  * @param storageRoot - The storage whose launcher runs.
  * @param environment - The environment of the process, besides PATH.
+ * @param host - The editor whose launcher runs; the Claude Code extension's when left out.
  * @returns What the process ended with.
  * @example await runLauncher('/storage', {}) // => { code: 1, stdout: '', stderr: '…' }
  */
 function runLauncher(
   storageRoot: string,
   environment: Record<string, string>,
+  host?: LauncherHost,
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((done) => {
     execFile(
       process.execPath,
-      [claudeLauncherPath(storageRoot), join(storageRoot, 'agent')],
+      [claudeLauncherPath(storageRoot, host), join(storageRoot, 'agent')],
       {
         env: { PATH: process.env.PATH, ...environment },
         timeout: 15_000,
@@ -495,5 +501,133 @@ test(
         "// One open of a regular file, read with a bound: a pipe or a huge file in the pointer's place must not hold a start of this server.\n",
       ),
     )
+  },
+)
+
+// Value: protects=an Antigravity learner whose window loads right after an update of Codebook: Antigravity starts the configured server at that load, while the pointer still names the installation the update removed and the window's refresh has not rewritten it yet, so the launcher keeps reading the pointer and starts the installation the refresh names instead of saying Codebook is gone and ending the server for the whole window; fails_when=the launcher says Codebook is gone at its first read of a pointer that names a missing bridge; no_claim=the length of the wait (the text test below pins it)
+test(
+  'the Antigravity launcher starts the bridge that the window points it at after the first read named a removed installation',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const removedBridge = join(
+      paths.directory,
+      'removed-installation',
+      'claudeMcpBridge.js',
+    )
+    await placeClaudeLauncher(
+      paths.storageRoot,
+      removedBridge,
+      ANTIGRAVITY_LAUNCHER_HOST,
+    )
+    // Act
+    const running = runLauncher(
+      paths.storageRoot,
+      {},
+      ANTIGRAVITY_LAUNCHER_HOST,
+    )
+    // The window's load refresh comes a second after the server started.
+    await sleep(1_000)
+    await placeClaudeLauncher(
+      paths.storageRoot,
+      paths.bridgePath,
+      ANTIGRAVITY_LAUNCHER_HOST,
+    )
+    const result = await running
+    // Assert
+    assert.deepEqual(result, {
+      code: 0,
+      stdout: `bridge started with ${join(paths.storageRoot, 'agent')}`,
+      stderr: '',
+    })
+  },
+)
+
+// Value: protects=an Antigravity learner whose Codebook is really gone (uninstalled, moved): after the launcher's wait for a window to point it elsewhere ran out it still says the fixed sentence and exits 1, so the wait never turns "gone" into a hang; fails_when=the launcher says it at its first read (the wait is missing) or never says it; no_claim=the length of the real wait (the text test below pins 10 seconds and 250 milliseconds); the elapsed time is a lower bound only
+test(
+  'the Antigravity launcher says Codebook is no longer installed after it waited the whole limit for a pointer that still names a removed installation',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const host: LauncherHost = {
+      ...ANTIGRAVITY_LAUNCHER_HOST,
+      pointerWaitMs: 1_500,
+    }
+    await placeClaudeLauncher(
+      paths.storageRoot,
+      join(paths.directory, 'removed-installation', 'claudeMcpBridge.js'),
+      host,
+    )
+    const startedAtMs = Date.now()
+    // Act
+    const result = await runLauncher(paths.storageRoot, {}, host)
+    const elapsedMs = Date.now() - startedAtMs
+    // Assert
+    assert.deepEqual(result, {
+      code: 1,
+      stdout: '',
+      stderr: ANTIGRAVITY_GONE_LINE,
+    })
+    // gstack-timing-ok: the wait is this launcher's contract, and the bound is a lower one only
+    assert.ok(elapsedMs >= 1_500, `ended after ${elapsedMs} ms`)
+  },
+)
+
+// Value: protects=an Antigravity learner whose pointer is unreadable (not JSON): no window's refresh is on its way to repair that state the way an update's is, so the launcher says the fixed sentence and ends instead of waiting; fails_when=the launcher waits for a pointer that names no bridge file at all (here a wait longer than the helper's 15 second limit, so a waiting launcher is killed and its exit is no 1 with the sentence); no_claim=that an unreadable pointer is repaired later (the window's next load rewrites it)
+test(
+  'the Antigravity launcher says Codebook is no longer installed without waiting when its pointer is unreadable',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const host: LauncherHost = {
+      ...ANTIGRAVITY_LAUNCHER_HOST,
+      pointerWaitMs: 60_000,
+    }
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath, host)
+    await writeFile(
+      join(paths.storageRoot, 'antigravity-mcp', 'current.json'),
+      'not json',
+    )
+    // Act
+    const result = await runLauncher(paths.storageRoot, {}, host)
+    // Assert
+    assert.deepEqual(result, {
+      code: 1,
+      stdout: '',
+      stderr: ANTIGRAVITY_GONE_LINE,
+    })
+  },
+)
+
+// Value: protects=the README's promise that the Antigravity launcher waits up to 10 seconds, reading its pointer again every 250 milliseconds, and the Claude Code launcher's bytes, which every release wrote and a window load rewrites only when they differ: the Antigravity text embeds those two numbers, the Claude Code text holds no wait at all; fails_when=either number changes in the launcher text, or the Claude Code launcher gains the wait (every Claude Code window then rewrites its launcher at the next load); no_claim=what the wait does (the tests above run it)
+test(
+  'the Antigravity launcher text waits up to 10 seconds in steps of 250 milliseconds and the Claude Code launcher text has no wait',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    // Act
+    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
+    await placeClaudeLauncher(
+      paths.storageRoot,
+      paths.bridgePath,
+      ANTIGRAVITY_LAUNCHER_HOST,
+    )
+    const claudeText = await readFile(
+      claudeLauncherPath(paths.storageRoot),
+      'utf8',
+    )
+    const antigravityText = await readFile(
+      claudeLauncherPath(paths.storageRoot, ANTIGRAVITY_LAUNCHER_HOST),
+      'utf8',
+    )
+    // Assert
+    assert.ok(antigravityText.includes('const POINTER_WAIT_MS = 10000\n'))
+    assert.ok(antigravityText.includes('const POINTER_POLL_MS = 250\n'))
+    assert.ok(!claudeText.includes('POINTER_WAIT_MS'))
+    assert.ok(!claudeText.includes('Atomics'))
   },
 )

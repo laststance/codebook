@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -443,6 +443,114 @@ test(
       'initialize',
       'notifications/initialized',
       'tools/call',
+    ])
+  },
+)
+
+/**
+ * Starts the Antigravity bridge entry on the descriptor of a fake window and connects an MCP client to it, so a test can change the descriptor after the connection stands and watch what the fake window receives.
+ * @param context - The test context; its cleanup closes the fake window and the client.
+ * @returns The connected client, the descriptor's path and the folder it sits in, the methods the fake window received, and a rewrite of the descriptor.
+ */
+async function connectAntigravityBridgeToFakeWindow(context: {
+  after: (callback: () => Promise<void>) => void
+}): Promise<{
+  client: Client
+  descriptorPath: string
+  receivedMethods: string[]
+  rewriteDescriptor: (overrides: Record<string, unknown>) => Promise<void>
+}> {
+  const { agentDir } = await createFolders(context),
+    repositoryFolder = await makeRepositoryFolder(agentDir),
+    fakeWindow = await startCuttingServer()
+  context.after(() => fakeWindow.close())
+  const writeFakeWindowDescriptor = (overrides: Record<string, unknown>) =>
+    writeDescriptor(agentDir, 1, repositoryFolder, process.pid, {
+      url: fakeWindow.url,
+      workspace: repositoryFolder,
+      ...NO_DEVIN_MARK,
+      ...overrides,
+    })
+  const descriptorPath = await writeFakeWindowDescriptor({})
+  const client = new Client({
+    name: 'antigravity-instance-check-test',
+    version: '1.0',
+  })
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [
+      '-e',
+      STAND_IN_FOR_AGY,
+      join(__dirname, '../claudeMcpBridgeEntry.js'),
+      agentDir,
+      'antigravity',
+    ],
+    cwd: repositoryFolder,
+    env: { PATH: process.env.PATH ?? '' },
+  })
+  context.after(() => client.close())
+  await client.connect(transport)
+  return {
+    client,
+    descriptorPath,
+    receivedMethods: fakeWindow.receivedMethods,
+    rewriteDescriptor: async (overrides): Promise<void> => {
+      await writeFakeWindowDescriptor(overrides)
+    },
+  }
+}
+
+// Value: protects=an Antigravity learner whose Codebook server stopped (Stop Agent Server removes the window's descriptor) while another program of the machine took the port: the next tool call answers the did-not-run result and sends nothing to that port, so neither the tool's arguments nor the old bearer token reach a program that is not Codebook; fails_when=the bridge forwards the call to the endpoint it connected to before it looked at the window's descriptor again (the fake window then receives a tools/call); no_claim=a window that came back on another port (the next window load starts a bridge that reads its descriptor); the Devin Desktop and Claude Code bridges (they keep their exact behavior)
+test(
+  'a tool call after the descriptor of the connected Antigravity window was removed answers the did-not-run result and sends nothing to its old endpoint',
+  { ...POSIX_ONLY, timeout: 40_000 },
+  async (context) => {
+    // Arrange
+    const { client, descriptorPath, receivedMethods } =
+      await connectAntigravityBridgeToFakeWindow(context)
+    await rm(descriptorPath)
+    // Act
+    const result = await client.callTool({
+      name: 'codebook_status',
+      arguments: {},
+    })
+    // Assert
+    assert.deepEqual(result, {
+      isError: true,
+      content: [{ type: 'text', text: NOT_RUN_TEXT }],
+    })
+    assert.deepEqual(receivedMethods, [
+      'initialize',
+      'notifications/initialized',
+    ])
+  },
+)
+
+// Value: protects=an Antigravity learner whose window's descriptor now names another instance at another endpoint (the window's server was restarted): the next tool call answers the did-not-run result and sends nothing to the endpoint the bridge connected to; fails_when=the bridge compares nothing and forwards, or compares the instance id only (the old endpoint then receives the call after a restart on the same instance id), the fake window then receives a tools/call; no_claim=that the new instance is reached (the window's reload starts a bridge for it)
+test(
+  'a tool call after the descriptor of the connected Antigravity window names another instance answers the did-not-run result and sends nothing to its old endpoint',
+  { ...POSIX_ONLY, timeout: 40_000 },
+  async (context) => {
+    // Arrange
+    const { client, receivedMethods, rewriteDescriptor } =
+      await connectAntigravityBridgeToFakeWindow(context)
+    await rewriteDescriptor({
+      instanceId: IDS[2],
+      url: 'http://127.0.0.1:1/mcp',
+    })
+    // Act
+    const result = await client.callTool({
+      name: 'codebook_status',
+      arguments: {},
+    })
+    // Assert
+    assert.deepEqual(result, {
+      isError: true,
+      content: [{ type: 'text', text: NOT_RUN_TEXT }],
+    })
+    assert.deepEqual(receivedMethods, [
+      'initialize',
+      'notifications/initialized',
     ])
   },
 )

@@ -5,6 +5,8 @@ import {
   CLAUDE_MCP_RECORD_LIMIT_BYTES,
   CLAUDE_MCP_SERVER_NAME,
   CLAUDE_SETUP_CHECK_ENV,
+  LAUNCHER_POINTER_POLL_MS,
+  LAUNCHER_POINTER_WAIT_MS,
   PRIVATE_DIRECTORY_MODE,
 } from './constants'
 import { atomicPrivateBytes } from './utils/atomicPrivateBytes'
@@ -29,6 +31,8 @@ export interface LauncherHost {
   setupCheckStarter?: string
   /** One start of the server, as the launcher's comment on its bounded read of the pointer words it (with its article). The Claude Code launcher says `a Claude Code start`; left out, the comment says {@link DEFAULT_START_PHRASE}. */
   startPhrase?: string
+  /** How long, in milliseconds, the launcher reads its pointer again while the pointer names a bridge file that is gone, before it says Codebook is gone; `0` says it at the first read. Left out, {@link LAUNCHER_POINTER_WAIT_MS}, which Antigravity's launcher uses; the Claude Code launcher gives `0`, so its bytes stay as every release wrote them. */
+  pointerWaitMs?: number
 }
 
 /** What the launcher's comment on the setup-check variable names as the starter of a health check when the editor's {@link LauncherHost} gives none. */
@@ -44,11 +48,61 @@ const CLAUDE_LAUNCHER_HOST: LauncherHost = {
   goneSentence: CLAUDE_LAUNCHER_GONE_SENTENCE,
   setupCheckStarter: "A claude mcp command of Codebook's setup",
   startPhrase: 'a Claude Code start',
+  pointerWaitMs: 0,
 }
 
 /**
+ * The part of the launcher's text that finds the bridge file its pointer names and leaves it in the launcher's `bridge` variable (undefined when there is none); called by {@link launcherText} for every host.
+ * With `waitMs` of `0` it reads the pointer once, as every release of the Claude Code launcher has, and those bytes never change. With a wait it reads the pointer again every {@link LAUNCHER_POINTER_POLL_MS} for up to `waitMs` while the pointer names a bridge file that is gone, because Antigravity starts the configured server at window load, which can come before the window's Codebook has pointed the launcher at the installation an update put in place of the removed one. An unreadable pointer, one that names no path, or one that names something that is no regular file is not waited for: no refresh of the pointer is on its way for those, so the launcher says the host's gone sentence at once.
+ * @param waitMs - The longest wait for a pointer that names a bridge file that is gone; `0` for none.
+ * @returns The launcher's source lines, each ending with a line break.
+ * @example bridgeLookupText(0).startsWith('let bridge\n') // => true, the Claude Code launcher's lookup
+ */
+const bridgeLookupText = (waitMs: number): string =>
+  waitMs <= 0
+    ? `let bridge
+try {
+  const pointer = readPointer(path.join(__dirname, 'current.json'))
+  const named = pointer === undefined ? undefined : JSON.parse(pointer).bridge
+  if (typeof named === 'string' && fs.statSync(named).isFile()) bridge = named
+} catch {
+  // An unreadable pointer or a bridge that is gone reads as one sentence below.
+}
+`
+    : `// Antigravity starts this server at window load, which can come before that window's Codebook has pointed this launcher at the installation an update put in place of the removed one: a pointer that names a bridge file that is gone is read again for a while before it reads as gone.
+const POINTER_WAIT_MS = ${waitMs}
+const POINTER_POLL_MS = ${LAUNCHER_POINTER_POLL_MS}
+let bridge
+// Reads the pointer once: sets bridge when it names a bridge file, and answers true only when that file is gone, the one state a later read can change.
+const lookUpBridge = () => {
+  let named
+  try {
+    const pointer = readPointer(path.join(__dirname, 'current.json'))
+    named = pointer === undefined ? undefined : JSON.parse(pointer).bridge
+  } catch {
+    // An unreadable pointer reads as one sentence below, at once.
+    return false
+  }
+  if (typeof named !== 'string') return false
+  try {
+    if (fs.statSync(named).isFile()) bridge = named
+    return false
+  } catch (error) {
+    return error?.code === 'ENOENT'
+  }
+}
+const waitEndsAt = Date.now() + POINTER_WAIT_MS
+let isBridgeGone = lookUpBridge()
+while (isBridgeGone && Date.now() < waitEndsAt) {
+  // A pause that blocks this process, which has nothing else to do until it knows its bridge.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, POINTER_POLL_MS)
+  isBridgeGone = lookUpBridge()
+}
+`
+
+/**
  * The text of the launcher: plain CommonJS with no dependency, so any Node can run it and no Codebook update changes it.
- * It ends at once for a start that carries the setup-check variable, a health check that Codebook's setup ran (a `claude mcp` command for Claude Code; any value of the variable, the empty one too), says the host's gone sentence ({@link CLAUDE_LAUNCHER_GONE_SENTENCE} for Claude Code) and exits 1 when `current.json` is unreadable (also no regular file, or larger than {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}) or names a file that is gone or that cannot be loaded (also one that vanished or lost its read right after the pointer was read), and otherwise loads that bridge file, which reads the agent folder from the same `process.argv`. An error of the bridge's own code is not caught: a broken bundle never reads as "not installed".
+ * It ends at once for a start that carries the setup-check variable, a health check that Codebook's setup ran (a `claude mcp` command for Claude Code; any value of the variable, the empty one too), says the host's gone sentence ({@link CLAUDE_LAUNCHER_GONE_SENTENCE} for Claude Code) and exits 1 when `current.json` is unreadable (also no regular file, or larger than {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}) or names a file that is gone or that cannot be loaded (also one that vanished or lost its read right after the pointer was read), and otherwise loads that bridge file, which reads the agent folder from the same `process.argv`. A launcher whose host waits ({@link LauncherHost.pointerWaitMs}) reads a pointer that names a gone file again first ({@link bridgeLookupText}). An error of the bridge's own code is not caught: a broken bundle never reads as "not installed".
  */
 const launcherText = (host: LauncherHost): string => `'use strict'
 // Starts the ${host.label} bridge of the Codebook installation that loaded last. Codebook writes this file; do not edit it.
@@ -85,15 +139,7 @@ const readPointer = (file) => {
     fs.closeSync(descriptor)
   }
 }
-let bridge
-try {
-  const pointer = readPointer(path.join(__dirname, 'current.json'))
-  const named = pointer === undefined ? undefined : JSON.parse(pointer).bridge
-  if (typeof named === 'string' && fs.statSync(named).isFile()) bridge = named
-} catch {
-  // An unreadable pointer or a bridge that is gone reads as one sentence below.
-}
-if (bridge === undefined) sayGone()
+${bridgeLookupText(host.pointerWaitMs ?? LAUNCHER_POINTER_WAIT_MS)}if (bridge === undefined) sayGone()
 else {
   try {
     require(bridge)

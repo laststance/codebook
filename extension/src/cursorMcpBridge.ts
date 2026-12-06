@@ -24,6 +24,7 @@ import { BRIDGE_RELEASE_BOUND } from './utils/bridgeReleaseBound'
 import { holdBridgeInput, type BridgeInputHold } from './utils/holdBridgeInput'
 import {
   lostWindowToolResult,
+  notRunToolResult,
   type LostWindowWords,
 } from './utils/lostWindowToolResult'
 import {
@@ -215,6 +216,35 @@ function listenForServingStop(
 }
 
 /**
+ * Says whether the window's descriptor still names the instance a bridge connected to, at the same endpoint; called by {@link runCursorMcpBridge} before it forwards a tool call of an editor that passes `lostWindow` words.
+ * After the window's agent server stops, the bridge keeps the url and the bearer token it connected with, and another local program may have taken that port: the tool's arguments and the token would go there. The descriptor of a stopped instance is gone, and a restarted one is written again with its own instance id and port, so the bridge reads the descriptor again, through {@link readBridgeDescriptor} (the same checks of file, owner, size and loopback endpoint as the connection's own read), before it sends anything.
+ * @param descriptorPath - The private connection descriptor of the instance the bridge selected at its start.
+ * @param connected - The instance id and endpoint url of the descriptor the bridge connected with.
+ * @returns `true` when the descriptor names that instance at that endpoint; `false` when it is gone, cannot be read or checked in time ({@link CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS}), or names another instance or endpoint: nothing was sent, so the call did not run.
+ * @example
+ * await instanceStillStands('/private/x.connection.json', { instanceId, url }) // => false once the file was removed
+ */
+async function instanceStillStands(
+  descriptorPath: string,
+  connected: { instanceId: string; url: string },
+): Promise<boolean> {
+  try {
+    const current = await readBridgeDescriptor(
+      descriptorPath,
+      undefined,
+      CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS,
+    )
+    return (
+      current.instanceId === connected.instanceId &&
+      current.url === connected.url
+    )
+  } catch {
+    // A descriptor that cannot be read or is no valid descriptor no longer vouches for the endpoint.
+    return false
+  }
+}
+
+/**
  * Bridges Cursor's stdio MCP transport to the authenticated instance selected by its extension window.
  * @param descriptorPath - The private connection descriptor of the instance.
  * @param connectTimeoutMs - Longest wait for reading the descriptor and the whole connection handshake together (initialize and the initialized notification); the Devin Desktop bridge passes its remaining startup budget. The SDK's own request timeout applies when left out.
@@ -223,7 +253,7 @@ function listenForServingStop(
  * @param onClosed - Called once the bridge's cleanup has completed after stdin closed or the stdio transport closed, also after a signal, which closes the stdio transport, and after a stop during the first handshake (see the return value); the Devin Desktop bridge entry ends its process there, so a lookup that never settles cannot keep it alive. Cursor's bridge passes none and ends with its event loop.
  * @param beforeUpstream - Check run before every upstream reinitialization after the first connection (an expired session); when it resolves `false` the bridge ends (cleanup, then `onClosed`) instead of reconnecting, and when it rejects only that request fails. A stop (end of input or a signal) cuts a replacement handshake short; after it no session opens and no request is sent, neither a new one nor a replay. The Devin Desktop bridge passes its receipts check; Cursor's bridge passes none.
  * @param onRefused - Check run when the server refuses a request with HTTP 401 or 403 (a removed setup unmarks the window, a take-back rotates the token). When it resolves `false` the bridge ends as for `beforeUpstream`; when it resolves `true` or rejects, only that request fails; the request is never sent again, because only the exact 404 `Unknown MCP session` is safe to retry. Also run when a stop cut a replacement handshake short, suppressed a request or interrupted one still in flight (the ones that come while such a check runs share it), so a setup removed or replaced meanwhile still ends the bridge with its line. The Devin Desktop bridge passes the same check as `beforeUpstream`; Cursor's bridge passes none and a refusal fails the request as before.
- * @param lostWindow - The sentences of an editor whose agent must read a lost window as a tool error; the Antigravity entry passes them ({@link ANTIGRAVITY_BRIDGE_WORDS}). When set, a `tools/call` that fails because the window's server no longer answers (a refused connection, a connection cut in flight, the bridge's own stop) is answered with an `isError` result instead of a thrown error, every other request fails with `lostWindow.closed` in place of Cursor's closed sentence, and an HTTP refusal (401, 403), the retried 404 and a timeout keep failing as before. The Cursor, Devin Desktop and Claude Code bridges pass none and keep their errors.
+ * @param lostWindow - The sentences of an editor whose agent must read a lost window as a tool error; the Antigravity entry passes them ({@link ANTIGRAVITY_BRIDGE_WORDS}). When set, a `tools/call` that fails because the window's server no longer answers (a refused connection, a connection cut in flight, the bridge's own stop) is answered with an `isError` result instead of a thrown error, every other request fails with `lostWindow.closed` in place of Cursor's closed sentence, and an HTTP refusal (401, 403), the retried 404 and a timeout keep failing as before. Before each `tools/call` is sent, the descriptor is read again ({@link instanceStillStands}); when it no longer names the instance and endpoint the bridge connected to, the call is answered with `lostWindow.notRun` as an `isError` result and nothing is sent, so a program that took the old port receives neither the arguments nor the token. The Cursor, Devin Desktop and Claude Code bridges pass none, read nothing again and keep their errors.
  * @returns
  * - `'serving'` once the first connection is up and the bridge serves its client (its later stop calls `onClosed`)
  * - `'stopped'` when the client ended the bridge during its first handshake (the end of stdin, a read error on it, SIGTERM or SIGINT), or its startup input stayed at {@link BRIDGE_STARTUP_INPUT_LIMIT_BYTES} for {@link BRIDGE_STARTUP_INPUT_FULL_WAIT_MS} without the first connection coming up (counted from the first time a hold of stdin reached that limit, across the Devin Desktop bridge's attempts): the handshake was cut, a best-effort DELETE went out for the session the server had named (none when no answer named one), and `onClosed` was called once; nothing is written and the exit code is left as it was
@@ -458,18 +488,18 @@ export async function runCursorMcpBridge(
   )
   // callTool takes its request options after the optional result schema, unlike discovery and resource reads.
   server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
-    const forwarded = forward((client) =>
-      client.callTool(request.params, undefined, {
-        signal: extra.signal,
-        timeout: CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS,
-      }),
-    )
-    // The agent reads a gone window as a tool error it can act on; a failure of any other kind is thrown as before.
-    return lostWindow
-      ? forwarded.catch((error: unknown) =>
-          lostWindowToolResult(error, lostWindow),
-        )
-      : forwarded
+    const forwardCall = () =>
+      forward((client) =>
+        client.callTool(request.params, undefined, {
+          signal: extra.signal,
+          timeout: CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS,
+        }),
+      )
+    if (!lostWindow) return forwardCall()
+    // Nothing is sent before the window's descriptor is seen to name the instance this bridge connected to; the agent reads a gone window as a tool error it can act on, and a failure of any other kind is thrown as before.
+    return instanceStillStands(descriptorPath, descriptor)
+      .then((stands) => (stands ? forwardCall() : notRunToolResult(lostWindow)))
+      .catch((error: unknown) => lostWindowToolResult(error, lostWindow))
   })
   server.setRequestHandler(ListResourcesRequestSchema, (request, extra) =>
     forward((client) =>

@@ -74,6 +74,17 @@ function lostWindowSentence(
 }
 
 /**
+ * Builds the error result an agent reads for a `tools/call` that was not run because its Codebook window is gone; called by {@link runCursorMcpBridge} for a call it holds back because the window's descriptor no longer names the instance the bridge connected to.
+ * @param words - The sentences of the editor the bridge serves.
+ * @returns The error result (`isError: true`, one text content with `words.notRun`).
+ * @example
+ * notRunToolResult(words) // => { isError: true, content: [{ type: 'text', text: words.notRun }] }
+ */
+export function notRunToolResult(words: LostWindowWords): CallToolResult {
+  return { isError: true, content: [{ type: 'text', text: words.notRun }] }
+}
+
+/**
  * Turns the failure of a forwarded `tools/call` into an MCP error result when the Codebook window behind the connection is gone, so the agent reads what failed, whether the call ran and the fix instead of a transport message; called by {@link runCursorMcpBridge} for the editors that pass {@link LostWindowWords}.
  * @param error - What the forwarded call threw.
  * @param words - The sentences of the editor the bridge serves.

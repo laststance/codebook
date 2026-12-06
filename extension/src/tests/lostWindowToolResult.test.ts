@@ -6,6 +6,7 @@ import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
 
 import {
   lostWindowToolResult,
+  notRunToolResult,
   type LostWindowWords,
 } from '../utils/lostWindowToolResult'
 
@@ -215,5 +216,22 @@ test('a connection undici closed under the call answers an error result that say
   assert.deepEqual(result, {
     isError: true,
     content: [{ type: 'text', text: 'the outcome of the call is unknown' }],
+  })
+})
+
+// Value: protects=the agent reading "did not run" for a call the bridge held back because the window's descriptor no longer names the instance it connected to (no network failure is involved, so no error reaches the sentence chooser); fails_when=the held-back call is answered as a success, as an unknown outcome, or without the isError flag; no_claim=when the bridge holds a call back (the bridge chain tests cover that)
+test('a call held back before it was sent answers an error result that says the call did not run', () => {
+  // Arrange
+  const words: LostWindowWords = {
+    closed: 'the bridge has closed',
+    notRun: 'the call did not run',
+    outcomeUnknown: 'the outcome of the call is unknown',
+  }
+  // Act
+  const result = notRunToolResult(words)
+  // Assert
+  assert.deepEqual(result, {
+    isError: true,
+    content: [{ type: 'text', text: 'the call did not run' }],
   })
 })
