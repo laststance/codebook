@@ -319,6 +319,7 @@ import { describePaneIdentity } from './utils/describePaneIdentity'
 import { describeStudy } from './utils/describeStudy'
 import { describeStudyLibraryLine } from './utils/describeStudyLibraryLine'
 import { editorAreaWidthPx } from './utils/editorAreaWidthPx'
+import { editorHost } from './utils/editorHost'
 import { editorInputState } from './utils/editorInputState'
 import { editorLayoutGroupCount } from './utils/editorLayoutGroupCount'
 import { editorSelectionState } from './utils/editorSelectionState'
@@ -19963,11 +19964,13 @@ export class StudyWorkspace {
 
   /**
    * Tells whether the editor is Cursor, where the Learning summary shares the primary side bar with Run and Debug; {@link installReaders} turns the Move Learning Summary… control on and {@link offerSummaryPlacement} acts only there.
-   * @returns `true` in Cursor, `false` in VS Code and in a host that does not name itself.
+   *
+   * The answer comes from {@link editorHost}, the one editor identity the rest of the extension reads, so Devin Desktop and Antigravity are explicit cases that take the VS Code layout path here.
+   * @returns `true` in Cursor, `false` in VS Code, Devin Desktop, Antigravity and in a host that does not name itself.
    * @example this.isCursorHost() // => true in Cursor 3.23
    */
   private isCursorHost(): boolean {
-    return vscode.env?.appName?.toLowerCase().includes('cursor') ?? false
+    return editorHost(vscode.env) === 'cursor'
   }
 
   /**

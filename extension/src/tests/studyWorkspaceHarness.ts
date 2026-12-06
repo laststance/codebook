@@ -167,6 +167,8 @@ export async function workspaceHarness(
   /** The text of every native error notification the reader showed. */
   const errorMessages: string[] = []
   let hostAppName = 'Visual Studio Code'
+  /** The URI scheme the fake editor reports, which tells Devin Desktop and Antigravity IDE apart from VS Code; none until a test names one, as before. */
+  let hostUriScheme: string | undefined
   /** Native commands the fake editor answers `getCommands` with: the ones the reader asks the host about before it runs them. */
   const nativeHostCommands = [
     'workbench.debug.action.focusVariablesView',
@@ -4752,6 +4754,9 @@ export async function workspaceHarness(
         get appName(): string {
           return hostAppName
         },
+        get uriScheme(): string | undefined {
+          return hostUriScheme
+        },
         remoteName,
         clipboard: {
           writeText: async (text: string): Promise<void> => {
@@ -6403,6 +6408,10 @@ export async function workspaceHarness(
     /** Names the editor the reader runs in, as `vscode.env.appName` reports it. @example harness.useHostAppName('Cursor') */
     useHostAppName(name: string): void {
       hostAppName = name
+    },
+    /** Names the URI scheme the editor reports as `vscode.env.uriScheme`, with which Codebook tells Antigravity IDE (`antigravity-ide`) and Devin Desktop (`devin`) apart from VS Code. @example harness.useHostUriScheme('antigravity-ide') */
+    useHostUriScheme(scheme: string): void {
+      hostUriScheme = scheme
     },
     /** Models a host that does not register the named native commands: `getCommands` omits them and running one fails as the editor does. @example harness.removeHostCommands('workbench.debug.action.focusVariablesView') */
     removeHostCommands(...names: string[]): void {

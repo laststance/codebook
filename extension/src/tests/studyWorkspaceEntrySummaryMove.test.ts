@@ -409,6 +409,33 @@ test('an Open whose vscode.moveViews never answers shows the summary and tells t
   }
 })
 
+// Value: protects=an Antigravity IDE window (application name `Antigravity IDE`, URI scheme `antigravity-ide`) taking the VS Code layout path, not Cursor's: the learner's first Open replay gives the Learning summary a tab of its own in the secondary side bar, a move Cursor alone skips; fails_when=the layout code reads an Antigravity window as Cursor (its editor identity answers `cursor`, or any editor but VS Code counts as Cursor), so the first Open replay moves no view and records no placement status; why_new=Cycle 0165 Task 4 item 2 (Issue 417: the layout code reads utils/editorHost.ts's identity, so `antigravity` is an explicit case; no behavior change, so this pins unchanged behavior and was shown red with a mutant that answers true for `antigravity`); seam=workspaceHarness with useHostAppName('Antigravity IDE') and useHostUriScheme('antigravity-ide'), openLearningReplay, the fake vscode.moveViews and the profile state; no_claim=where Antigravity really shows the summary beside its Agent panel (experiment E2-2 decides that), any other Cursor-only branch of the layout code, or the real placement (the harness fakes `vscode.moveViews`, so green proves only the command and its argument)
+test('the first Open replay in Antigravity IDE gives the Learning summary a tab of its own as VS Code does, and does not skip the move as Cursor does', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  harness.useHostAppName('Antigravity IDE')
+  harness.useHostUriScheme('antigravity-ide')
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+
+    // Act
+    await harness.reader.openLearningReplay(history.studyId)
+
+    // Assert
+    assert.deepEqual(harness.moveViewsCalls(), [SUMMARY_OWN_TAB_MOVE])
+    assert.equal(
+      harness.profileState.get('codebook.summaryOwnSideBarEntry.v1'),
+      'moved',
+    )
+    assert.deepEqual(summaryPlacementNotices(harness), [])
+  } finally {
+    await harness.close()
+  }
+})
+
 /** The harness of a saved recording, which the learner's show-only actions below run against. */
 type RecordedReaderHarness = Awaited<ReturnType<typeof recordedReaderHarness>>
 
