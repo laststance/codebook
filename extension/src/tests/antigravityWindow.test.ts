@@ -678,7 +678,7 @@ const FOLDER_CHANGED_SENTENCE =
 
 /** What the command of a setup answers when a stop of the agent server was asked for while it ran. */
 const STOP_HONORED_SENTENCE =
-  'Codebook honored a stop of the agent server that was asked for while Antigravity setup was running (Codebook: Stop Agent Server, or the window closing): it started no agent server and saved no setup. Run Codebook: Set Up AI Chat again to set up Antigravity again.'
+  'Codebook honored a stop of the agent server that was asked for while Antigravity setup was running (Codebook: Stop Agent Server, or the window closing): the agent server stays stopped and no setup is saved. Run Codebook: Set Up AI Chat again to set up Antigravity again.'
 
 /** What the learner reads when the agent server started again after a stop in a window that has the Antigravity setup. */
 const SERVER_RESTARTED_SENTENCE =
