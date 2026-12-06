@@ -28,10 +28,10 @@ import {
   ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE,
   ANTIGRAVITY_SERVER_RESTARTED_SENTENCE,
   ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE,
-  ANTIGRAVITY_SETUP_REMOVED_ELSEWHERE_SENTENCE,
   ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE,
   ANTIGRAVITY_SETUP_STOPPED_SENTENCE,
   antigravityLateEndLine,
+  antigravitySetupRemovedSentence,
 } from './antigravityWindowSentences'
 import {
   refreshClaudeCode,
@@ -3131,7 +3131,7 @@ export function activate(
       ),
     )
   }
-  /** Sets Antigravity's Agent panel up: the setup places the skill and the launcher and looks for the entry in the learner's MCP config (it never writes that file), this window's agent server starts and the setup is saved for this workspace, then the learner reads either the entry to paste or the ready sentence with Reload Window. A folder change or a stop ends it at the next check ({@link assertAntigravitySetupStands}): before the server starts, once it is up (a start that waits for an earlier handling of changed folders brings up the newest folder's server) and once the setup was saved and the skill's receipt read, where another window's removal of the skill ends it too. Every failure after the command ran is taken back ({@link takeBackAntigravitySetup}): the server the setup alone brought up is stopped again, and the saved setup goes when this run wrote it or when the learner's stop ended the run, so nothing is started or saved for a folder the learner did not run it in, and a stop the learner asked for is never undone. Each write of the saved setup tells `onLapse` once it outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} ({@link writeAntigravitySavedSetup}), and the run goes on. @param onLapse - Hears a write of the saved setup that still waits. @returns What the setup found and what a paste notice of it keeps. @example const { result, notice } = await performAntigravitySetup(onLapse) */
+  /** Sets Antigravity's Agent panel up: the setup places the skill and the launcher and looks for the entry in the learner's MCP config (it never writes that file), this window's agent server starts and the setup is saved for this workspace, then the learner reads either the entry to paste or the ready sentence with Reload Window. A folder change or a stop ends it at the next check ({@link assertAntigravitySetupStands}): before the server starts, once it is up (a start that waits for an earlier handling of changed folders brings up the newest folder's server) and once the setup was saved and the skill's receipt read, where a removal of the skill ends it too (another window's, or this window's own, which does not wait for a setup run that goes on after its command answered; {@link antigravitySetupRemovedSentence} words which). Every failure after the command ran is taken back ({@link takeBackAntigravitySetup}): the server the setup alone brought up is stopped again, and the saved setup goes when this run wrote it or when the learner's stop ended the run, so nothing is started or saved for a folder the learner did not run it in, and a stop the learner asked for is never undone. Each write of the saved setup tells `onLapse` once it outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} ({@link writeAntigravitySavedSetup}), and the run goes on. @param onLapse - Hears a write of the saved setup that still waits. @returns What the setup found and what a paste notice of it keeps. @example const { result, notice } = await performAntigravitySetup(onLapse) */
   const performAntigravitySetup = async (
     onLapse: (step: 'saved setup') => void,
   ): Promise<{
@@ -3166,8 +3166,13 @@ export function activate(
       )
       // The write's and the read's waits may have outlasted a folder change (that change's clear is queued behind this write) or a stop, which come before another window's removal.
       assertAntigravitySetupStands(run.invocation, run.stopsAskedBefore)
+      // A removal this window confirmed since the command ran took the skill (it waits for a setup command that has not answered, not for the run of one that answered at a lapse); else another window's did.
       if (!hasSkill)
-        throw new Error(ANTIGRAVITY_SETUP_REMOVED_ELSEWHERE_SENTENCE)
+        throw new Error(
+          antigravitySetupRemovedSentence(
+            antigravityRemovalsConfirmed !== run.removalsBefore,
+          ),
+        )
     } catch (failure) {
       throw await takeBackAntigravitySetup(run, failure, onLapse)
     }
