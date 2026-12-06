@@ -101,7 +101,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedNodeRequestContextPreload, true)
   assert.equal(receipt.bunInspectorBootstrapParses, true)
   assert.equal(receipt.bunTestBootstrapParses, true)
-  assert.equal(checked.extension.version, '0.2.158')
+  assert.equal(checked.extension.version, '0.2.159')
   assert.equal(checked.extension.apiVersion, '1.47')
   assert.equal(checked.entries, 39)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
@@ -287,6 +287,49 @@ test(
   },
 )
 
+// Value: protects=the Antigravity MCP entry, which starts the same dist/claudeMcpBridge.js of the installed VSIX with `antigravity` as its second argument: the bundled bridge words its refusal for Antigravity, takes the window's folder from its working folder (not from a Claude Code project variable of another window), names it by its last segment only, and exits 1 without a Codebook window of that folder; fails_when=the bundled bridge ignores the argument, names VS Code or Claude Code, decides by the Claude project variable, or writes the folder's full path; no_claim=a connection to a live window (the bridge tests cover it), only the packaged file and its refusal
+test(
+  "the packaged bridge started as Antigravity's entry exits 1 with Antigravity's recovery line when no Codebook window matches",
+  // The bridge lists processes with a POSIX command to name its window, so on Windows it refuses with another sentence.
+  { skip: process.platform === 'win32' },
+  async () => {
+    // Arrange
+    const bridge = original.get('extension/dist/claudeMcpBridge.js')
+    assert.ok(bridge, 'The VSIX holds extension/dist/claudeMcpBridge.js.')
+    const unpacked = await mkdtemp(
+        join(tmpdir(), 'codebook-antigravity-bridge-'),
+      ),
+      agentDirectory = join(unpacked, 'agent'),
+      workspace = join(await realpath(unpacked), 'workspace'),
+      bridgePath = join(unpacked, 'claudeMcpBridge.js')
+    await mkdir(agentDirectory)
+    await mkdir(workspace)
+    await writeFile(bridgePath, bridge)
+    // Act
+    const result = await new Promise((resolve) =>
+      execFile(
+        process.execPath,
+        [bridgePath, agentDirectory, 'antigravity'],
+        {
+          cwd: workspace,
+          // A Claude Code project folder of another window must not decide the window.
+          env: { PATH: process.env.PATH, CLAUDE_PROJECT_DIR: unpacked },
+          timeout: 60_000,
+        },
+        (error, stdout, stderr) => resolve({ error, stdout, stderr }),
+      ),
+    )
+    await rm(unpacked, { recursive: true, force: true })
+    // Assert
+    assert.equal(result.error?.code, 1)
+    assert.equal(
+      result.stderr.trim(),
+      // The line names the folder by its last segment only, so no home folder's path lands in a log; `workspace` (the working folder), not the project variable's folder.
+      'Codebook is not running for workspace in this Antigravity window; nothing ran. Open this folder in Antigravity with Codebook enabled, run Codebook: Set Up AI Chat, then reload the window and ask again.',
+    )
+  },
+)
+
 // Value: protects=every node or tsx server run of the installed VSIX, which imports dist/nodeRequestContext.js into the learner's Node before the server's entry (`node --import`): a preload bundle that throws at load fails the package build, naming the preload and its error, instead of shipping and breaking each such run where only native QA would see it; fails_when=the isolated load no longer imports the shipped preload in a Node process of its own, or accepts a preload whose process exits non-zero or writes to stderr; why_new=Cycle 0155 review round (the VSIX ships an esbuild bundle of the preload, not the compiler's output the tests import, and nothing loaded it); seam=loadBuiltExtension on the real VSIX's entries with the preload's bytes replaced; no_claim=a learner's server run, or the preload on a Node other than the build's
 test('a VSIX whose node request-context preload throws at load fails the isolated load, naming the preload and its error', async () => {
   // Arrange
@@ -448,6 +491,132 @@ test('the packaged tool inventory records actual pnpm and resolved compiler vers
     vsce: '4.0.0',
     typescript: '6.0.3',
   })
+})
+
+/** Reads a dotted `major.minor.patch` version as numbers, so two floors compare as versions and not as text. @example versionParts('1.107.0') // => [1, 107, 0] */
+const versionParts = (version) => version.split('.').map(Number)
+
+/** The VS Code version Antigravity IDE 2.10.0 is built on, which is the oldest editor the install floor may sit above (Issue 412, decision D2). */
+const OLDEST_SUPPORTED_EDITOR_BASE = '1.107.0'
+
+// Value: protects=the one install floor of Codebook: the extension's `engines.vscode`, its `@types/vscode` pin and the private host-event recorder's `engines.vscode` name the same version, so the types the code compiles against never describe an API above what the manifest lets an editor install; fails_when=the three versions differ (the code compiles against newer types than the manifest admits, or the recorder installs where Codebook does not); no_claim=that an editor of that version runs Codebook (the native check installs the VSIX there); reads the manifests on disk, not an installed editor
+test('the extension manifest, its @types/vscode pin and the host-event recorder name one install floor', async () => {
+  // Arrange
+  const extension = JSON.parse(
+    await readFile(join(repository, 'extension/package.json'), 'utf8'),
+  )
+  const recorder = JSON.parse(
+    await readFile(
+      join(repository, 'tools/host-event-recorder/package.json'),
+      'utf8',
+    ),
+  )
+  // Act
+  const floors = {
+    engine: extension.engines.vscode,
+    types: `^${extension.devDependencies['@types/vscode']}`,
+    recorder: recorder.engines.vscode,
+  }
+  // Assert
+  assert.equal(floors.types, floors.engine)
+  assert.equal(floors.recorder, floors.engine)
+})
+
+// Value: protects=Antigravity IDE's installability: its VS Code base is 1.107.0 and its install path refuses an extension whose `engines.vscode` is above that, so a floor above it makes the VSIX uninstallable there (measured in Issue 412's experiment E1); fails_when=the extension's `engines.vscode` names a version above 1.107.0, or a range that is no caret range of a full version; no_claim=support of any editor between 1.107 and 1.119, which are not tested, or that Codebook runs in Antigravity (the native check does)
+test('the install floor is not above the VS Code version Antigravity IDE is built on', async () => {
+  // Arrange
+  const extension = JSON.parse(
+    await readFile(join(repository, 'extension/package.json'), 'utf8'),
+  )
+  // Act
+  const floor = /^\^(\d+\.\d+\.\d+)$/.exec(extension.engines.vscode)?.[1]
+  // Assert
+  assert.ok(
+    floor,
+    `engines.vscode is a caret range: ${extension.engines.vscode}`,
+  )
+  const [major, minor, patch] = versionParts(floor)
+  const [baseMajor, baseMinor, basePatch] = versionParts(
+    OLDEST_SUPPORTED_EDITOR_BASE,
+  )
+  assert.ok(
+    major < baseMajor ||
+      (major === baseMajor &&
+        (minor < baseMinor || (minor === baseMinor && patch <= basePatch))),
+    `engines.vscode ${extension.engines.vscode} is above ${OLDEST_SUPPORTED_EDITOR_BASE}`,
+  )
+})
+
+/** What the extension host of Antigravity IDE 2.10.0 (Node 22.21.1) lacks and Node 23 to 25 added: language and runtime APIs the extension's own bundle must never call, because the host has no such function or class and the call throws at run time. A name here appears in the bundle only as code that runs. */
+const NODE_23_TO_25_ADDITIONS = [
+  { name: 'RegExp.escape', pattern: /\bRegExp\.escape\b/ },
+  { name: 'Error.isError', pattern: /\bError\.isError\b/ },
+  { name: 'Float16Array', pattern: /\bFloat16Array\b/ },
+  { name: 'Math.f16round', pattern: /\bMath\.f16round\b/ },
+  { name: 'Math.sumPrecise', pattern: /\bMath\.sumPrecise\b/ },
+  { name: 'Atomics.pause', pattern: /\bAtomics\.pause\b/ },
+  { name: 'Promise.try', pattern: /\bPromise\.try\b/ },
+  { name: 'Intl.DurationFormat', pattern: /\bIntl\.DurationFormat\b/ },
+  { name: 'URLPattern', pattern: /\bURLPattern\b/ },
+  {
+    name: 'Uint8Array.fromBase64 or fromHex',
+    pattern: /\bUint8Array\.from(?:Base64|Hex)\b/,
+  },
+  {
+    name: 'toBase64, toHex, setFromBase64 or setFromHex',
+    pattern: /\.(?:toBase64|toHex|setFromBase64|setFromHex)\(/,
+  },
+]
+
+/** The bundles the editor's own extension host loads, so Antigravity's Node 22 runs them: the extension itself and the Wiki reader's page worker, a worker thread that module starts in the host's process. The bridges, the Vite launcher and the bootstraps run on the learner's own Node or Bun, not on the host's. */
+const EDITOR_HOST_BUNDLES = [
+  'extension/dist/extension.js',
+  'extension/dist/wikiPageWorker.js',
+]
+
+// Value: protects=Codebook activating in an editor whose extension host runs Node 22 (Antigravity IDE 2.10.0): the bundles that host loads (the extension and the Wiki page worker) name none of the Node 23 to 25 additions in the list, so no call to a function that host lacks hides in code the install floor lets through; fails_when=the shipped `dist/extension.js` or `dist/wikiPageWorker.js` names one of the listed APIs (a dependency's feature check included, which is then to be judged by hand); no_claim=every Node 23+ API (the list is the additions the bundle could reach, not all of them) and the bridges, which run on the learner's own Node 24 or newer, not on the host's
+test('the bundles the editor host loads name no API that Node 22 lacks and Node 23 to 25 added', () => {
+  // Arrange
+  const bundles = EDITOR_HOST_BUNDLES.map((path) => ({
+    path,
+    text: original.get(path).toString('utf8'),
+  }))
+  // Act
+  const named = bundles.flatMap(({ path, text }) =>
+    NODE_23_TO_25_ADDITIONS.filter(({ pattern }) => pattern.test(text)).map(
+      ({ name }) => `${path}: ${name}`,
+    ),
+  )
+  // Assert
+  assert.deepEqual(named, [])
+})
+
+// Value: protects=the Node 23 to 25 scan above can fail: every pattern of the list matches a call to the API it names; fails_when=a pattern is mistyped, loses its word boundary or its dot, or a pattern is added without a sample here, so the scan passes while naming nothing it was written to find; no_claim=that a bundle holds no such call (the scan above reads the bundles)
+test('every pattern of the Node 22 API scan matches a sample call of the API it names', () => {
+  // Arrange
+  const samples = {
+    'RegExp.escape': 'RegExp.escape(text)',
+    'Error.isError': 'if (Error.isError(value)) {}',
+    Float16Array: 'new Float16Array(2)',
+    'Math.f16round': 'Math.f16round(1.337)',
+    'Math.sumPrecise': 'Math.sumPrecise([0.1, 0.2])',
+    'Atomics.pause': 'Atomics.pause()',
+    'Promise.try': 'Promise.try(() => work())',
+    'Intl.DurationFormat': 'new Intl.DurationFormat("en")',
+    URLPattern: 'new URLPattern({ pathname: "/a" })',
+    'Uint8Array.fromBase64 or fromHex': 'Uint8Array.fromHex("ff")',
+    'toBase64, toHex, setFromBase64 or setFromHex': 'bytes.toBase64()',
+  }
+  // Act
+  const missed = NODE_23_TO_25_ADDITIONS.filter(
+    ({ name, pattern }) => !pattern.test(samples[name] ?? ''),
+  ).map(({ name }) => name)
+  // Assert
+  assert.deepEqual(missed, [])
+  assert.deepEqual(
+    NODE_23_TO_25_ADDITIONS.map(({ name }) => name),
+    Object.keys(samples),
+  )
 })
 
 for (const [label, revision] of [

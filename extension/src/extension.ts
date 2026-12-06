@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import {
-  chmod,
   lstat,
   mkdir,
   readFile,
@@ -14,6 +13,25 @@ import { URLSearchParams } from 'node:url'
 
 import * as vscode from 'vscode'
 
+import {
+  antigravityRemovalMessage,
+  refreshAntigravity,
+  removeAntigravitySetup,
+  setUpAntigravity,
+  type AntigravitySetupInput,
+  type AntigravitySetupResult,
+} from './antigravitySetup'
+import {
+  ANTIGRAVITY_NOTICE_OUTDATED_SENTENCE,
+  ANTIGRAVITY_REMOVAL_CLEAR_PENDING_SENTENCE,
+  ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE,
+  ANTIGRAVITY_SERVER_RESTARTED_SENTENCE,
+  ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE,
+  ANTIGRAVITY_SETUP_REMOVED_ELSEWHERE_SENTENCE,
+  ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE,
+  ANTIGRAVITY_SETUP_STOPPED_SENTENCE,
+  antigravityLateEndLine,
+} from './antigravityWindowSentences'
 import {
   refreshClaudeCode,
   removeClaudeCodeSetup,
@@ -37,7 +55,6 @@ import {
   LLM_WIKI_VIEW_WINDOW_ID,
   OPEN_DEEP_WIKI_COMMAND,
   OPEN_WIKI_IN_BROWSER_ACTION,
-  PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
   SHOW_WIKI_OUTPUT_COMMAND,
   UPDATE_DEEP_WIKI_COMMAND,
@@ -84,11 +101,11 @@ import {
   DEVIN_SETUP_REMOVED_LINE,
   RELOAD_WINDOW_ACTION,
   RELOAD_WINDOW_COMMAND,
-  SET_CONTEXT_COMMAND,
 } from './constants'
 import {
   deployCursorSkill,
   deployDevinSkill,
+  hasInstalledAntigravitySkill,
   removeManagedCursorSkill,
   removeManagedDevinSkill,
   verifyManagedCursorSkill,
@@ -159,6 +176,7 @@ import {
   answerDeepWikiQuestion,
   answerDeepWikiQuestionWithPrompt,
 } from './utils/answerDeepWikiQuestion'
+import { antigravityWikiRefusal } from './utils/antigravityWikiRefusal'
 import { assertNoLinkOnWikiPath } from './utils/assertNoLinkOnWikiPath'
 import { buildWikiGeneratePrompt } from './utils/buildWikiGeneratePrompt'
 import { buildWikiUpdatePrompt } from './utils/buildWikiUpdatePrompt'
@@ -212,6 +230,7 @@ import {
 import { devinRollbackLeftoverLine } from './utils/devinRollbackLeftoverLine'
 import { devinSetupRefusalSentence } from './utils/devinSetupRefusalSentence'
 import { devinWindowRefusal } from './utils/devinWindowRefusal'
+import { editorHost } from './utils/editorHost'
 import { effectiveDevinSetupOf } from './utils/effectiveDevinSetup'
 import { endOfWikiChatStart } from './utils/endOfWikiChatStart'
 import { failureOfWikiChatReplyEnd } from './utils/failureOfWikiChatReplyEnd'
@@ -231,22 +250,29 @@ import {
 } from './utils/formatCodebookDiagnostic'
 import { hasDevinEntryReceipt } from './utils/hasDevinEntryReceipt'
 import { hasDevinSetupReceipts } from './utils/hasDevinSetupReceipts'
+import { hasUnsavedEditsAt } from './utils/hasUnsavedEditsAt'
 import { hasWikiPublishEndedWait } from './utils/hasWikiPublishEndedWait'
 import { inspectDeepWikiFreshness } from './utils/inspectDeepWikiFreshness'
 import type { WikiLeftover } from './utils/isAcknowledgedWikiLeftover'
-import { isDevinDesktop } from './utils/isDevinDesktop'
 import { isWikiManifestOf } from './utils/isWikiManifestOf'
 import { joinInFlight } from './utils/joinInFlight'
 import { listWikiCandidates } from './utils/listWikiCandidates'
 import { createLlmWikiView } from './utils/llmWikiView'
+import {
+  assertAgentFolderStands,
+  makePrivateAgentFolder,
+} from './utils/makePrivateAgentFolder'
 import { mayWikiChatStillPublish } from './utils/mayWikiChatStillPublish'
 import { noticeWithSetupStep } from './utils/noticeWithSetupStep'
+import { offerAntigravityEntry } from './utils/offerAntigravityEntry'
+import { openMcpConfigDocument } from './utils/openMcpConfigDocument'
 import {
   clearOwedDevinTakeBack,
   readOwedDevinTakeBack,
   recordOwedDevinTakeBack,
   type OwedDevinTakeBack,
 } from './utils/owedDevinTakeBack'
+import { readAntigravityEntryToCopy } from './utils/readAntigravityEntryToCopy'
 import { readDevinInstallationId } from './utils/readDevinInstallationId'
 import { readDevinInstallationIdWithin } from './utils/readDevinInstallationIdWithin'
 import { readLiveWikiUpdateMarker } from './utils/readLiveWikiUpdateMarker'
@@ -278,13 +304,16 @@ import {
   type BudgetedStep,
 } from './utils/runStepsWithinBudget'
 import { runUnderAbortSignal } from './utils/runUnderAbortSignal'
+import { runUntilLapse } from './utils/runUntilLapse'
 import { sanitizeCause } from './utils/sanitizeCause'
 import {
   wikiLastRunSchema,
   type WikiLastRun,
 } from './utils/selectActiveWikiCandidate'
 import { setDescriptorDevinChat } from './utils/setDescriptorDevinChat'
+import { setEditorHostContext } from './utils/setEditorHostContext'
 import { settledWithin } from './utils/settledWithin'
+import { shouldRegisterMcpProvider } from './utils/shouldRegisterMcpProvider'
 import { showPlainNotice, type NoticeSeverity } from './utils/showPlainNotice'
 import { showWikiChatWatchStatus } from './utils/showWikiChatWatchStatus'
 import { SET_UP_AI_CHAT_COMMAND } from './utils/startOverBy'
@@ -304,6 +333,7 @@ import { waitForWikiPublish } from './utils/waitForWikiPublish'
 import { watchWikiUpdateSigns } from './utils/watchWikiUpdateSigns'
 import { wikiEditorSchemeOf } from './utils/wikiEditorSchemeOf'
 import { wikiGenerateNotice } from './utils/wikiGenerateNotice'
+import { wikiHostOf } from './utils/wikiHostOf'
 import { wikiManifestIdentity } from './utils/wikiManifestIdentity'
 import { wikiOutputLabel } from './utils/wikiOutputLabel'
 import { wikiRunBoundMs } from './utils/wikiRunBoundMs'
@@ -318,6 +348,7 @@ import {
   type WikiUpdateOutput,
 } from './utils/wikiUpdateRun'
 import { WikiUpdateTimeoutError } from './utils/wikiUpdateTimeoutError'
+import { wikiWelcomeHostOf } from './utils/wikiWelcomeHostOf'
 import { withDevinSetupLock } from './utils/withDevinSetupLock'
 
 let stopExtension: (() => Promise<void>) | undefined
@@ -398,12 +429,17 @@ export function activate(
   /** A run of a Devin Desktop window that takes the window's mark off: its removal, the take-back of its failed setup, or the take-back of a failed setup's entry that a reload left owed ({@link devinMarkTakeOffs}). */
   type DevinMarkTakeOffRun =
     Exclude<DevinBackgroundWorkKind, 'setup'> | 'owed take-back'
-  /** What a Devin Desktop setup was run for: the workspace folder the command ran in and the count of folder changes ({@link devinFolderGeneration}) at that moment, so every later step can tell that the window changed its folders since ({@link assertDevinSetupFolderUnchanged}). */
-  type DevinSetupInvocation = {
+  /** What a Devin Desktop or Antigravity setup was run for: the workspace folder the command ran in and the count of folder changes ({@link workspaceFolderGeneration}) at that moment, so every later step can tell that the window changed its folders since ({@link hasFolderChangedSince}). */
+  type SetupInvocation = {
     workspace: string
     folderGeneration: number
   }
-  /** What a Devin Desktop setup's take-back puts back: what its entry write answered, the saved setup from before the run, and the folder generation ({@link devinFolderGeneration}) when the command ran. */
+  /** What an Antigravity setup was run for, kept with the paste notice it shows so that notice's Check Again checks only that setup again ({@link isAntigravityNoticeCurrent}): the folder and folder-change count when its command ran, and {@link antigravityRemovalsConfirmed} then, so a removal confirmed while the setup ran outdates the notice too. */
+  type AntigravityPasteNotice = {
+    invocation: SetupInvocation
+    removalsBefore: number
+  }
+  /** What a Devin Desktop setup's take-back puts back: what its entry write answered, the saved setup from before the run, and the folder generation ({@link workspaceFolderGeneration}) when the command ran. */
   type DevinTakeBack = {
     entryWrite: DevinEntryWrite
     previousSetup: unknown
@@ -421,6 +457,10 @@ export function activate(
   let devinSetup: Promise<void> | undefined,
     devinRemoval: Promise<void> | undefined,
     devinRemoving = false
+  /** The Set Up AI Chat command of this Antigravity window that has not answered yet, which a second command joins and the removal waits for; a command whose write of the saved setup outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} has answered, while its run goes on in the saved setup's queue ({@link answerAntigravitySetup}). */
+  let antigravitySetup: Promise<void> | undefined
+  /** How many removals of the Antigravity setup the learner confirmed in this window; a paste notice keeps the count from when it was shown, so its Check Again after a removal checks nothing ({@link isAntigravityNoticeCurrent}). */
+  let antigravityRemovalsConfirmed = 0
   /** What this window still runs after its Devin Desktop command answered because a step waited {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} on storage, with the step it waits on now; while it is set, setup and removal refuse at once ({@link assertNoDevinBackgroundWork}). */
   let devinBackgroundWork: DevinLapse | undefined
   /** Whether the take-back of a failed Devin Desktop setup that runs in this window now owes nothing a reload of the window would lose: `true` when its setup installed no entry, or once its record of that entry was written ({@link recordTakeBackOwed}); `false` while that write waits on storage or after it failed. Set by {@link rollBackDevinSetup}; read by {@link assertNoDevinBackgroundWork} for the reload its refusal offers. */
@@ -429,8 +469,8 @@ export function activate(
   let savedSetupQueue: Promise<unknown> = Promise.resolve()
   /** How many clears of the saved setup for a change of the workspace's folders ({@link clearSavedSetupForFolderChange}) wait for their turn or their write: while one does, the saved setup reads as cleared ({@link savedSetupNow}), because the editor still holds the old folder's value until that clear lands. */
   let pendingFolderClears = 0
-  /** How many changes of the workspace's folders this window has seen; a Devin setup reads it when it begins, so its take-back never puts back a saved setup of a folder that closed meanwhile ({@link restoreSavedDevinSetup}). */
-  let devinFolderGeneration = 0
+  /** How many changes of the workspace's folders this window has seen; a Devin Desktop or Antigravity setup reads it when it begins ({@link setupInvocationNow}), so it can tell a folder that changed and came back, and a Devin take-back never puts back a saved setup of a folder that closed meanwhile ({@link restoreSavedDevinSetup}). */
+  let workspaceFolderGeneration = 0
   let hasStoppedServer = false
   /** The last descriptor change or removal queued by {@link inDescriptorQueue}; it never rejects. */
   let descriptorQueue: Promise<unknown> = Promise.resolve()
@@ -508,32 +548,19 @@ export function activate(
       graceMs: NODE_SERVER_SHUTDOWN_GRACE_MS,
       log: (text) => diagnostics.line({ level: 'info', text }),
     }).catch(() => undefined)
-  const isCursorHost =
-    vscode.env?.appName?.toLowerCase().includes('cursor') ?? false
-  // Only Devin Desktop's AI chat setup tells it apart; every other path treats it as VS Code (Cycle 0143, decision D3).
-  const isDevinHost = isDevinDesktop(vscode.env)
-  // The Command Palette shows the Devin removal only while this key is true; every other editor leaves the key unset, which reads as false.
-  const setDevinDesktopContext = (): void => {
-    if (!isDevinHost) return
-    void Promise.resolve()
-      .then(() =>
-        vscode.commands.executeCommand(
-          SET_CONTEXT_COMMAND,
-          'codebook.isDevinDesktop',
-          isDevinHost,
-        ),
-      )
-      .catch(() => undefined)
-  }
-  setDevinDesktopContext()
+  /** The one answer to which editor this window runs in; every host flag below reads it. */
+  const editorKind = editorHost(vscode.env)
+  const isCursorHost = editorKind === 'cursor'
+  // Only the AI chat setup of Devin Desktop and of Antigravity tells them apart; every other path treats them as VS Code (Cycle 0143 decision D3; Issue 412).
+  const isDevinHost = editorKind === 'devin'
+  const isAntigravityHost = editorKind === 'antigravity'
+  // The Command Palette shows the Devin and the Antigravity removal only while their key is true; every other editor leaves the keys unset, which reads as false.
+  setEditorHostContext(vscode, editorKind)
   // The one lookup of the Claude Code extension; it keeps the key the palette reads for its removal command.
-  const claudeCode = trackClaudeCodeExtension(vscode, {
-    isCursorHost,
-    isDevinHost,
-  })
+  const claudeCode = trackClaudeCodeExtension(vscode, editorKind)
   context.subscriptions.push(claudeCode)
   /** The editor host as the LLM Wiki code names it ({@link WikiUpdateHost}). */
-  const wikiHost: WikiUpdateHost = isCursorHost ? 'cursor' : 'vscode'
+  const wikiHost: WikiUpdateHost = wikiHostOf(editorKind)
   /** The URI scheme of the editor serving this window's Wiki reader. */
   const wikiEditorScheme = wikiEditorSchemeOf(isDevinHost, wikiHost)
   /** Whether a Devin setup run of this window is between its provisional save and its commit or rollback: only then does the provisional workspace count as the setup ({@link effectiveDevinSetupOf}), so a sync during the run does not unmark the run's own mark. */
@@ -547,7 +574,7 @@ export function activate(
     pendingFolderClears > 0
       ? undefined
       : context.workspaceState.get('codebook.aiChatSetup')
-  /** The workspace folder this window serves now, or `undefined` when it has none; read by {@link assertDevinSetupFolderUnchanged}. @example currentWorkspaceOrNone() // => '/repo' */
+  /** The workspace folder this window serves now, or `undefined` when it has none; read by {@link hasFolderChangedSince}. @example currentWorkspaceOrNone() // => '/repo' */
   const currentWorkspaceOrNone = (): string | undefined => {
     try {
       return requireWorkspace()
@@ -673,6 +700,10 @@ export function activate(
   let replacingReaders: Promise<void> | undefined
   /** How often the server was asked to stop from outside the handling of changed folders: by Stop Agent Server and by the closing window ({@link stopOnRequest}). A start that waited for that handling reads it before and after its wait. */
   let stopsAskedFor = 0
+  /** How often Start Agent Server was run in this window ({@link startOnRequest}); an Antigravity setup reads it when it starts its server and again when it takes that server back, so it stops no server that the learner's start asked for as well. */
+  let startsAskedFor = 0
+  /** How many starts wait in {@link awaitReplacedReaders} for the handling of changed folders; an Antigravity setup reads it with `starting` and `running` when it asks for its own start ({@link startAntigravityServer}), so a start that is already going on is never taken for the setup's own. */
+  let startsWaitingForReaders = 0
   let deepWikiReader: DeepWikiReader | undefined
   /** The start of a Wiki run that is under way in this window, with its kind so that a press that joins it names it, and which of the two joined sentences ({@link describeJoinedWikiStart}) it has shown already: each once per running attempt. */
   let wikiStart:
@@ -930,7 +961,10 @@ export function activate(
    */
   const awaitReplacedReaders = async (): Promise<void> => {
     const stopsAskedBefore = stopsAskedFor
+    startsWaitingForReaders += 1
+    // The chain of handlings never rejects, so the count always comes down.
     while (replacingReaders) await replacingReaders
+    startsWaitingForReaders -= 1
     if (stopsAskedFor !== stopsAskedBefore)
       throw new Error(
         "Codebook server was not started: a stop was asked for while the start waited for the workspace's folders to change. Run Codebook: Start Agent Server to start it.",
@@ -971,13 +1005,11 @@ export function activate(
       let endpoint: Awaited<ReturnType<typeof startServer>> | undefined
       let service: StudyService | undefined
       try {
-        await mkdir(directory, {
-          recursive: true,
-          mode: PRIVATE_DIRECTORY_MODE,
-        })
-        await chmod(directory, PRIVATE_DIRECTORY_MODE)
+        const limitedFolder = await makePrivateAgentFolder(directory)
         // js-debug canonicalizes executed paths; source-map allowlists and seals must use the same identity.
         const storageRoot = await realpath(directory)
+        // The descriptor is written through this resolution, so it must name the folder that was checked and limited.
+        await assertAgentFolderStands(directory, storageRoot, limitedFolder)
         service = new StudyService(environment, storageRoot)
         service.diagnostics = diagnostics.log
         service.outputLog = diagnostics.line
@@ -1006,13 +1038,16 @@ export function activate(
         // The mark decision, the write and the publication of the running target share the queue of the removal's unmark: a removal that comes first leaves the decision unmarked, and one that comes later finds the target and unmarks it.
         return await inDescriptorQueue(async (): Promise<Running> => {
           const { fields: devinFields, lateRead } = await readFieldsAtStart()
+          const storageOwner = await currentStorageOwner()
+          // The server's start waited since the first comparison: the folder may have been replaced meanwhile.
+          await assertAgentFolderStands(directory, storageRoot, limitedFolder)
           // The process id, with its machine and boot, lets another window tell a descriptor left by a crashed window from a running one.
           await writeFile(
             descriptorPath,
             JSON.stringify({
               ...startedEndpoint.descriptor,
               pid: process.pid,
-              ...(await currentStorageOwner()),
+              ...storageOwner,
               ...devinFields,
             }),
             {
@@ -1223,6 +1258,14 @@ export function activate(
     stopsAskedFor += 1
     return stop()
   }
+  /** Starts the server because the learner ran Start Agent Server, and counts that for an Antigravity setup whose own start may be the same start, so its take-back leaves that server running ({@link takeBackAntigravitySetup}); every other start (the reconnect, a setup, the connection copy) is not counted. Called by Start Agent Server. @example registerCommand('codebook.startAgentServer', startOnRequest) */
+  const startOnRequest = (): ReturnType<typeof start> => {
+    startsAskedFor += 1
+    return start()
+  }
+  /** Says whether Start Agent Server was run since a count of `startsAskedFor` was read; read through a function so a comparison after an awaited start sees the later value. @param startsAskedBefore - {@link startsAskedFor} when the start began. @example if (hasStartBeenAskedSince(startsAskedBefore)) return */
+  const hasStartBeenAskedSince = (startsAskedBefore: number): boolean =>
+    startsAskedFor !== startsAskedBefore
   const connect = async (): Promise<void> => {
     const descriptorPath = await start()
     const descriptor = JSON.parse(await readFile(descriptorPath, 'utf8'))
@@ -1501,19 +1544,37 @@ export function activate(
     throw new Error(DEVIN_SETUP_FOLDER_CHANGED_SENTENCE)
   }
   /**
+   * Reads what a Devin Desktop or Antigravity setup is run for, when its command begins and before any wait: the folder the window serves and the count of folder changes it has seen.
+   * @returns The invocation every later step of the setup compares with ({@link hasFolderChangedSince}).
+   * @throws When the window has no workspace folder.
+   * @example setupInvocationNow() // => { workspace: '/repo', folderGeneration: 0 }
+   */
+  const setupInvocationNow = (): SetupInvocation => ({
+    workspace: requireWorkspace(),
+    folderGeneration: workspaceFolderGeneration,
+  })
+  /**
+   * Says whether this window changed its workspace folders since a setup's command ran: by the count of changes, so a folder that closed and opened again is a change too, and by the folder itself; called by {@link assertDevinSetupFolderUnchanged} and by {@link assertAntigravitySetupStands}.
+   * @param invocation - The folder and the count of folder changes when the command ran.
+   * @returns `true` once the window's folders changed since.
+   * @example hasFolderChangedSince({ workspace: '/repo', folderGeneration: 0 }) // => false until a folder change
+   */
+  const hasFolderChangedSince = ({
+    workspace,
+    folderGeneration,
+  }: SetupInvocation): boolean =>
+    workspaceFolderGeneration !== folderGeneration ||
+    currentWorkspaceOrNone() !== workspace
+  /**
    * Refuses a Devin Desktop setup whose window changed its workspace folders since the command ran: a setup that went on would start, mark and save a setup for the folder now open, which the learner did not ask for; called by {@link setUpDevinChatLocked} before the server start, before the entry write, before the descriptor's mark and before the commit.
    * @param invocation - The folder and the count of folder changes when the command ran.
    * @throws With {@link DEVIN_SETUP_FOLDER_CHANGED_SENTENCE}; after the entry write the setup then takes back what it saved.
    * @example assertDevinSetupFolderUnchanged({ workspace: '/repo', folderGeneration: 0 })
    */
-  const assertDevinSetupFolderUnchanged = ({
-    workspace,
-    folderGeneration,
-  }: DevinSetupInvocation): void => {
-    if (
-      devinFolderGeneration !== folderGeneration ||
-      currentWorkspaceOrNone() !== workspace
-    )
+  const assertDevinSetupFolderUnchanged = (
+    invocation: SetupInvocation,
+  ): void => {
+    if (hasFolderChangedSince(invocation))
       throw new Error(DEVIN_SETUP_FOLDER_CHANGED_SENTENCE)
   }
   /** Re-checks, after an awaited step of a Devin Desktop setup, that its removal has not begun and its checked server still stands; called by {@link setUpDevinChatLocked} after the receipts check and after the commit write. @param server - The instance the setup checked. @throws With a retry sentence, so the setup goes through its rollback. @example assertDevinSetupStillStands(checkedServer) */
@@ -1530,8 +1591,8 @@ export function activate(
     ],
     env: {},
   })
-  /** Shows a Devin Desktop notice whose Reload Window button reloads this window, because Devin Local loads its MCP servers only when a window loads; not awaited, so a setup or removal ends without waiting for the learner. @example offerDevinReload('information', devinEntryRefreshedMessage(false)) */
-  const offerDevinReload = (
+  /** Shows a notice whose Reload Window button reloads this window, because Devin Local and Antigravity's Agent panel load their MCP servers only when a window loads; not awaited, so a setup or removal ends without waiting for the learner. @example offerWindowReload('information', devinEntryRefreshedMessage(false)) */
+  const offerWindowReload = (
     severity: NoticeSeverity,
     message: string,
   ): void => {
@@ -1540,17 +1601,23 @@ export function activate(
         void vscode.commands.executeCommand(RELOAD_WINDOW_COMMAND)
     })
   }
-  /** Offers the Reload Window button when this Devin Desktop window's agent server started again after a Stop Agent Server: the bridge Devin Local started at the window load kept the stopped server's endpoint; not offered at the first start of the window, when the new instance's descriptor carries no `devinChat` mark (a window without chat setup, or a setup whose records are gone), or when the window's mark is off now (a removal or take-back takes it off, {@link isDevinMarkBeingTakenOff}, or took it off since the start). @param server - The instance that just started. @example offerReloadAfterServerRestart(server) */
+  /** Offers the Reload Window button when this Devin Desktop or Antigravity window's agent server started again after a Stop Agent Server: the bridge Devin Local or the Agent panel started at the window load kept the stopped server's endpoint; not offered at the first start of the window. In Devin Desktop also not when the new instance's descriptor carries no `devinChat` mark (a window without chat setup, or a setup whose records are gone), or when the window's mark is off now (a removal or take-back takes it off, {@link isDevinMarkBeingTakenOff}, or took it off since the start). In Antigravity not without this window's saved setup, and not while a setup of this window runs, because its own end offers the reload. @param server - The instance that just started. @example offerReloadAfterServerRestart(server) */
   const offerReloadAfterServerRestart = (server: Running): void => {
-    if (
-      !hasStoppedServer ||
-      !isDevinHost ||
-      !server.devinChat ||
-      !isDevinChatMarked
-    )
-      return
+    if (!hasStoppedServer) return
+    const isDevinWindowSetUp =
+      isDevinHost && server.devinChat && isDevinChatMarked
+    const isAntigravityWindowSetUp =
+      isAntigravityHost &&
+      antigravitySetup === undefined &&
+      setupMatchesCurrentWorkspace()
+    if (!isDevinWindowSetUp && !isAntigravityWindowSetUp) return
     hasStoppedServer = false
-    offerDevinReload('information', DEVIN_SERVER_RESTARTED_SENTENCE)
+    offerWindowReload(
+      'information',
+      isDevinWindowSetUp
+        ? DEVIN_SERVER_RESTARTED_SENTENCE
+        : ANTIGRAVITY_SERVER_RESTARTED_SENTENCE,
+    )
   }
   /** Offers the Reload Window button once a late mark marked this Devin Desktop window: the bridge Devin Local started at the window load found the unmarked descriptor; also at the window's first start, unlike {@link offerReloadAfterServerRestart}, and not while a removal runs. When the setup was removed or changed meanwhile ({@link isSetupGoneAfterLateMark}), a reload starts a bridge that refuses it, so the notice names Set Up AI Chat instead and offers no reload. @param isSetupGone - Whether the bridge's own check after the mark found the setup removed or changed. @example offerDevinReloadAfterLateMark(false) */
   const offerDevinReloadAfterLateMark = (isSetupGone: boolean): void => {
@@ -1560,7 +1627,7 @@ export function activate(
       void showNotice('information', DEVIN_LATE_MARK_SETUP_GONE_SENTENCE)
       return
     }
-    offerDevinReload('information', DEVIN_LATE_MARK_SENTENCE)
+    offerWindowReload('information', DEVIN_LATE_MARK_SENTENCE)
   }
   /**
    * Whether the setup a late mark just marked this Devin Desktop window for is gone, as the bridge's own check of the marked descriptor and both records sees it ({@link checkDevinBridgeReceipts}): the late mark's read may have come before another window's removal, which never unmarks this window, and a reload then starts a bridge that refuses the removed setup. Called by {@link markDevinChatLate} once its late mark marked the window, before the decision settles, so the one notice says what a reload does.
@@ -1934,13 +2001,13 @@ export function activate(
       // Another run that takes the mark off keeps it off; that run's own descriptor step decides.
       isDevinChatMarked ||= isMarked && !isDevinMarkBeingTakenOff()
     })
-  /** The take-back's first step: puts this window's saved setup back to what it was before the run (a shared entry that stays `current` then still reconnects at the next window load), decided when the write's turn in {@link inSavedSetupQueue} comes: after a change of the workspace's folders since the run began it clears the value instead, because that setup belongs to a folder that closed, and says so in the Output; with the folder change's own clear in the same queue, either order ends with no saved setup. @param previousSetup - The saved setup from before the run. @param folderGeneration - {@link devinFolderGeneration} when the run began. @returns Whether the write succeeded; a failure went to the Output. @example await restoreSavedDevinSetup(undefined, 0) */
+  /** The take-back's first step: puts this window's saved setup back to what it was before the run (a shared entry that stays `current` then still reconnects at the next window load), decided when the write's turn in {@link inSavedSetupQueue} comes: after a change of the workspace's folders since the run began it clears the value instead, because that setup belongs to a folder that closed, and says so in the Output; with the folder change's own clear in the same queue, either order ends with no saved setup. @param previousSetup - The saved setup from before the run. @param folderGeneration - {@link workspaceFolderGeneration} when the run began. @returns Whether the write succeeded; a failure went to the Output. @example await restoreSavedDevinSetup(undefined, 0) */
   const restoreSavedDevinSetup = (
     previousSetup: unknown,
     folderGeneration: number,
   ): Promise<boolean> =>
     saveDevinSetupAs(() => {
-      if (devinFolderGeneration === folderGeneration) return previousSetup
+      if (workspaceFolderGeneration === folderGeneration) return previousSetup
       diagnostics.info(DEVIN_SETUP_NOT_RESTORED_LINE)
       return undefined
     }, 'restore')
@@ -2193,7 +2260,7 @@ export function activate(
   }
   /** The steps of one Devin Desktop setup, run under {@link underDevinLock}: skill, server, entry, saved setup, a final skill check and the descriptor mark, with a take-back when a step after the entry write fails, awaited under the lock. @param onLapse - Hears a forward or take-back step that outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS}, so the command answers while the setup or its take-back goes on. @returns The sentence of a kept copy of Devin's config that could not be deleted, when the entry write names one, and `disabled` when the entry stays turned off in Devin's Customize. @example const { cleanupFailure } = await setUpDevinChatLocked(onLapse) */
   const setUpDevinChatLocked = async (
-    invocation: DevinSetupInvocation,
+    invocation: SetupInvocation,
     onLapse: (lapse: DevinLapse) => void,
   ): Promise<{
     cleanupFailure?: string
@@ -2353,35 +2420,29 @@ export function activate(
     devinBackgroundWork = undefined
   }
   /**
-   * Starts one Devin Desktop setup or removal run and waits for it only until it settles or one of its budgeted steps lapses ({@link DEVIN_SETUP_ROLLBACK_BUDGET_MS}), whichever comes first, so a storage that stops answering never holds the command; called by {@link performDevinSetup} and {@link removeDevinSetup}.
+   * Starts one Devin Desktop setup or removal run and waits for it only until it settles or one of its budgeted steps lapses ({@link DEVIN_SETUP_ROLLBACK_BUDGET_MS}), whichever comes first ({@link runUntilLapse}), so a storage that stops answering never holds the command; called by {@link performDevinSetup} and {@link removeDevinSetup}.
    * Each lapse names the step the window waits on now in {@link devinBackgroundWork} and in the Output, and only the first ends the command's wait; the run goes on under the setup lock, and once it settled the window takes setup and removal again, unless another run's lapse is the current one by then.
    * @param start - Starts the run with the callback its budgeted steps call on a lapse.
    * @returns `{ value }` when the run ended first; `{ lapse, run }` when a step lapsed first, with the run still going on.
    * @throws What the run threw when it ended first.
    * @example const answer = await runUntilDevinLapse((onLapse) => underDevinLock(() => setUpDevinChatLocked(onLapse)))
    */
-  const runUntilDevinLapse = async <Value>(
+  const runUntilDevinLapse = <Value>(
     start: (onLapse: (lapse: DevinLapse) => void) => Promise<Value>,
-  ): Promise<{ value: Value } | { lapse: DevinLapse; run: Promise<Value> }> => {
-    let announceLapse!: (lapse: DevinLapse) => void
-    const lapsed = new Promise<DevinLapse>((resolve) => {
-      announceLapse = resolve
+  ): Promise<{ value: Value } | { lapse: DevinLapse; run: Promise<Value> }> =>
+    runUntilLapse<DevinLapse, Value>((announceLapse) => {
+      // The lapse this run set last, a copy of its own, so the run's end clears that one and never one another run set.
+      let ownLapse: DevinLapse | undefined
+      const run = start((lapse) => {
+        ownLapse = { ...lapse }
+        devinBackgroundWork = ownLapse
+        diagnostics.info(devinStorageWaitSentence(lapse.kind, lapse.step))
+        announceLapse(lapse)
+      })
+      const endOwnBackgroundWork = (): void => endDevinBackgroundWork(ownLapse)
+      void run.then(endOwnBackgroundWork, endOwnBackgroundWork)
+      return run
     })
-    // The lapse this run set last, a copy of its own, so the run's end clears that one and never one another run set.
-    let ownLapse: DevinLapse | undefined
-    const run = start((lapse) => {
-      ownLapse = { ...lapse }
-      devinBackgroundWork = ownLapse
-      diagnostics.info(devinStorageWaitSentence(lapse.kind, lapse.step))
-      announceLapse(lapse)
-    })
-    const endOwnBackgroundWork = (): void => endDevinBackgroundWork(ownLapse)
-    void run.then(endOwnBackgroundWork, endOwnBackgroundWork)
-    return await Promise.race([
-      run.then((value) => ({ value })),
-      lapsed.then((lapse) => ({ lapse, run })),
-    ])
-  }
   /** Refuses a Devin Desktop setup or removal at once while this window still runs one whose command answered because storage did not; called first by {@link setupDevinChat}, and by {@link removeDevinSetup} before its question, after it, and once a setup it waited for answered. A take-back whose record of the owed entry is not written ({@link isOwedTakeBackRecorded}) gets the plain reload clause and the Output line of what a reload leaves. @param command - The title of the command that refuses, which the sentence asks to run again. @throws With {@link devinBackgroundWorkSentence}. @example assertNoDevinBackgroundWork(SET_UP_AI_CHAT_COMMAND) */
   const assertNoDevinBackgroundWork = (command: string): void => {
     if (!devinBackgroundWork) return
@@ -2407,7 +2468,7 @@ export function activate(
     disabled?: true
   }): void => {
     devinSetupsReady += 1
-    offerDevinReload(
+    offerWindowReload(
       'information',
       [
         aiChatReadyMessage('devin', { devinEntryDisabled: Boolean(disabled) }),
@@ -2434,10 +2495,7 @@ export function activate(
     const refusal = devinWindowRefusal(process.platform, vscode.env.remoteName)
     if (refusal) throw new Error(refusal)
     // Read when the command runs, before the lock's wait: a folder change from here on sets up nothing for the folder now open.
-    const invocation: DevinSetupInvocation = {
-      workspace: requireWorkspace(),
-      folderGeneration: devinFolderGeneration,
-    }
+    const invocation = setupInvocationNow()
     const answer = await runUntilDevinLapse(async (onLapse) => {
       const outcome = await underDevinLock(() =>
         setUpDevinChatLocked(invocation, onLapse),
@@ -2627,7 +2685,10 @@ export function activate(
     }
     // Devin Local runs the entry it read when the window loaded, so the updated one needs a reload; an entry turned off in Customize needs turning on first.
     if (entryStatus === 'refreshed')
-      offerDevinReload('information', devinEntryRefreshedMessage(entryDisabled))
+      offerWindowReload(
+        'information',
+        devinEntryRefreshedMessage(entryDisabled),
+      )
     return true
   }
   /**
@@ -2688,7 +2749,7 @@ export function activate(
   const showDevinRemovalNotice = (
     notice: ReturnType<typeof devinRemovalNotice>,
   ): void => {
-    if (notice.reload) offerDevinReload(notice.severity, notice.text)
+    if (notice.reload) offerWindowReload(notice.severity, notice.text)
     else void showNotice(notice.severity, notice.text)
   }
   /** Removes Codebook's Devin Desktop skill and entry after the learner confirms; called by Codebook: Remove Devin Desktop Setup. A removal whose step outlasts its budget shows what it did so far and the step that waits, then its own notice once storage answers. @example await removeDevinSetup() */
@@ -2761,6 +2822,13 @@ export function activate(
     devinSetup = tracked
     return tracked
   }
+  /** Finds the external Node.js 24 or later the learner's `codebook.nodeExecutable` setting names (`node` on PATH by default), which the Claude Code and Antigravity launchers run on. @example await resolveConfiguredNode() // => '/usr/local/bin/node' */
+  const resolveConfiguredNode = (): Promise<string> =>
+    resolveExternalNodeExecutable(
+      vscode.workspace
+        .getConfiguration('codebook')
+        .get<string>('nodeExecutable', 'node'),
+    )
   /** What the Claude Code setup reads from this window each time it runs: the install folders, Codebook's private storage, the opened folders (for a project's own `codebook` server) and the lookup of the external Node. @example await setUpClaudeCode(claudeSetupInput()) */
   const claudeSetupInput = (): ClaudeCodeSetupInput => ({
     extensionPath: context.extensionPath,
@@ -2769,12 +2837,7 @@ export function activate(
     workspaceFolders: (vscode.workspace.workspaceFolders ?? []).map(
       (folder) => folder.uri.fsPath,
     ),
-    resolveNode: () =>
-      resolveExternalNodeExecutable(
-        vscode.workspace
-          .getConfiguration('codebook')
-          .get<string>('nodeExecutable', 'node'),
-      ),
+    resolveNode: resolveConfiguredNode,
   })
   /** Sets the Claude Code extension up beside Copilot Chat when this VS Code window has it installed; a refusal is one warning, never a failure of the Copilot setup that ran before. A project that declares its own `codebook` server gets one more warning after the ready message. @example await setUpClaudeIfInstalled() */
   const setUpClaudeIfInstalled = async (): Promise<void> => {
@@ -2796,7 +2859,8 @@ export function activate(
   }
   /** Brings an earlier Claude Code setup to this installation at window load: the launcher's pointer follows this installation and the skill is checked, with no `claude` command; a window that never ran the setup changes nothing. @example void refreshClaudeSetupAtLoad() */
   const refreshClaudeSetupAtLoad = async (): Promise<void> => {
-    if (isCursorHost || isDevinHost) return
+    // Only a VS Code window can have the Claude Code setup: Cursor, Devin Desktop and Antigravity have their own chats.
+    if (editorKind !== 'vscode') return
     try {
       await refreshClaudeCode(claudeSetupInput())
     } catch (error) {
@@ -2814,7 +2878,7 @@ export function activate(
   let allAiChatSetupRunsSettled: Promise<void> = Promise.resolve()
   /** Removes the skill Codebook placed for the Claude Code extension and forgets its MCP entry once the learner removed it, after the learner confirmed; Codebook never runs `claude mcp remove`, and Claude Code's files are shared by every session of the user, so the confirmation names both. Every Set Up AI Chat run of this window that is still going ends first (whatever its outcome), so the removal is the last step. @example await removeClaudeSetup() */
   const removeClaudeSetup = async (): Promise<void> => {
-    if (isCursorHost || isDevinHost)
+    if (editorKind !== 'vscode')
       throw new Error('This command is available in VS Code only.')
     const confirmAction = 'Remove Claude Code setup'
     const choice = await vscode.window.showWarningMessage(
@@ -2830,9 +2894,390 @@ export function activate(
       claudeRemovalMessage(await removeClaudeCodeSetup(claudeSetupInput())),
     )
   }
+  /** What the Antigravity setup reads from this window each time it runs: the install folder, Codebook's private storage, the lookup of the external Node, the opened folders (a Node inside one is refused) and the remote name (a remote window is refused). @example await setUpAntigravity(antigravitySetupInput()) */
+  const antigravitySetupInput = (): AntigravitySetupInput => ({
+    extensionPath: context.extensionPath,
+    storageRoot: context.globalStorageUri.fsPath,
+    resolveNode: resolveConfiguredNode,
+    workspaceFolders: (vscode.workspace.workspaceFolders ?? []).map(
+      (folder) => folder.uri.fsPath,
+    ),
+    remoteName: vscode.env.remoteName,
+  })
+  /**
+   * Says whether a paste notice still belongs to this window's Antigravity setup: the window changed no folder and the learner confirmed no removal since it was shown; read by the notice's Check Again ({@link offerAntigravityPaste}), whose check would otherwise save the setup of the folder open now, or bring a removed setup back.
+   * @param notice - The folder and folder-change count of the setup that showed the notice, and {@link antigravityRemovalsConfirmed} then.
+   * @returns `true` until a folder change or a confirmed removal.
+   * @example isAntigravityNoticeCurrent({ invocation: { workspace: '/repo', folderGeneration: 0 }, removalsBefore: 0 }) // => true
+   */
+  const isAntigravityNoticeCurrent = ({
+    invocation,
+    removalsBefore,
+  }: AntigravityPasteNotice): boolean =>
+    !hasFolderChangedSince(invocation) &&
+    antigravityRemovalsConfirmed === removalsBefore
+  /**
+   * Checks the learner's MCP config again for a paste notice's Check Again: as a new Set Up AI Chat while the notice still belongs to this window's setup ({@link isAntigravityNoticeCurrent}), else checks nothing and says so in one warning; called by {@link offerAntigravityPaste}.
+   * @param notice - What the notice belongs to.
+   * @returns Once the new setup ended, or at once for a notice that no longer belongs to the setup.
+   * @throws What {@link setupAntigravityChat} throws.
+   * @example await checkAntigravityEntryAgain(notice)
+   */
+  const checkAntigravityEntryAgain = (
+    notice: AntigravityPasteNotice,
+  ): Promise<void> => {
+    if (isAntigravityNoticeCurrent(notice)) return setupAntigravityChat()
+    void showNotice('warning', ANTIGRAVITY_NOTICE_OUTDATED_SENTENCE)
+    return Promise.resolve()
+  }
+  /** Hands the learner the entry the setup found missing from Antigravity's MCP config, with its three buttons; Check Again runs the setup once more while the notice still belongs to this window's setup ({@link checkAntigravityEntryAgain}). Not awaited by the command, so Set Up AI Chat ends without waiting for the learner; a failed button is one warning. @param waiting - What the setup answered. @param notice - What the setup that found the entry missing was run for, which the notice keeps. @example offerAntigravityPaste(result, notice) */
+  const offerAntigravityPaste = (
+    waiting: Extract<AntigravitySetupResult, { state: 'waiting' }>,
+    notice: AntigravityPasteNotice,
+  ): void => {
+    void offerAntigravityEntry({
+      message: waiting.message,
+      // Decided when Copy Entry is pressed, from the file as it is then.
+      entryToCopy: () =>
+        readAntigravityEntryToCopy({
+          storageRoot: context.globalStorageUri.fsPath,
+          preparedText: waiting.copyText,
+          // Copy Entry reads the saved file only, so edits the editor has not saved are told to the learner instead.
+          hasUnsavedEdits: () =>
+            hasUnsavedEditsAt(
+              vscode.workspace.textDocuments,
+              vscode.Uri.file(waiting.configPath).fsPath,
+            ),
+        }),
+      configPath: waiting.configPath,
+      show: (message, ...actions) =>
+        showNotice('information', message, ...actions),
+      warn: (message) => showNotice('warning', message),
+      copy: (text) => vscode.env.clipboard.writeText(text),
+      open: (path) =>
+        openMcpConfigDocument(path, {
+          fileUri: (file) => vscode.Uri.file(file),
+          open: (uri) => vscode.commands.executeCommand('vscode.open', uri),
+        }),
+      checkAgain: () => checkAntigravityEntryAgain(notice),
+    }).catch((error: unknown) =>
+      showNotice(
+        'warning',
+        noticeWithSetupStep(
+          'Codebook could not finish the Antigravity entry step',
+          error,
+          `Run ${SET_UP_AI_CHAT_COMMAND} again.`,
+        ),
+      ),
+    )
+  }
+  /**
+   * Names why an Antigravity setup no longer stands: its window changed its workspace folders, or was asked to stop its agent server, since the command ran; a setup that went on would start and save a setup for the folder now open, or bring up a server the learner stopped (and a saved setup makes the next window load start it again). Called by {@link assertAntigravitySetupStands} and by {@link takeBackAntigravitySetup}, so the refusal comes before whatever failed step noticed the change first.
+   * @param invocation - The folder and the count of folder changes when the command ran.
+   * @param stopsAskedBefore - {@link stopsAskedFor} when the command ran.
+   * @returns {@link ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE} after a folder change, {@link ANTIGRAVITY_SETUP_STOPPED_SENTENCE} after a stop or while the window closes, else `undefined`.
+   * @example antigravitySetupRefusal(setupInvocationNow(), stopsAskedFor) // => undefined
+   */
+  const antigravitySetupRefusal = (
+    invocation: SetupInvocation,
+    stopsAskedBefore: number,
+  ): string | undefined => {
+    if (hasFolderChangedSince(invocation))
+      return ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE
+    // A window already closing has counted its stop before this command read the count.
+    if (isExtensionStopping || stopsAskedFor !== stopsAskedBefore)
+      return ANTIGRAVITY_SETUP_STOPPED_SENTENCE
+    return undefined
+  }
+  /**
+   * Refuses an Antigravity setup that no longer stands ({@link antigravitySetupRefusal}); called by {@link performAntigravitySetup} after the look at the learner's config, after the server start and once the saved setup was written and the skill's receipt read.
+   * @param invocation - The folder and the count of folder changes when the command ran.
+   * @param stopsAskedBefore - {@link stopsAskedFor} when the command ran.
+   * @throws With the sentence {@link antigravitySetupRefusal} names.
+   * @example assertAntigravitySetupStands(setupInvocationNow(), stopsAskedFor)
+   */
+  const assertAntigravitySetupStands = (
+    invocation: SetupInvocation,
+    stopsAskedBefore: number,
+  ): void => {
+    const refusal = antigravitySetupRefusal(invocation, stopsAskedBefore)
+    if (refusal !== undefined) throw new Error(refusal)
+  }
+  /**
+   * Waits for a clear of this window's saved Antigravity setup and words what the learner reads: `message` alone once the clear was written, else `message` followed by {@link ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE}, since the saved setup then stands and the next window load may start the agent server; the failure itself goes to the Output. Called by {@link takeBackAntigravitySetup} and by {@link clearForAntigravityRemoval}, so the command's own answer always comes first.
+   * @param clear - The write that clears the saved setup ({@link writeAntigravitySavedSetup}).
+   * @param message - What the command answers.
+   * @returns The words the command shows or fails with.
+   * @example await afterAntigravityClear(writeAntigravitySavedSetup(() => undefined, onLapse), 'THE REMOVAL MESSAGE') // => 'THE REMOVAL MESSAGE'
+   */
+  const afterAntigravityClear = (
+    clear: Promise<void>,
+    message: string,
+  ): Promise<string> =>
+    clear.then(
+      () => message,
+      (error: unknown) => {
+        diagnostics.info(
+          `Codebook could not clear this window's saved Antigravity setup: ${thrownMessage(error)}`,
+        )
+        return `${message} ${ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE}`
+      },
+    )
+  /**
+   * Writes this window's saved setup for an Antigravity setup, its take-back or its removal ({@link writeSavedSetup}), and tells `onLapse` once the write, with its wait for the writes queued before it, outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS}, so the command can answer ({@link runUntilLapse}); the write is never cut and keeps its turn in the queue, so a later write never lands before it.
+   * @param compute - Gives the value to save (`undefined` clears it), read when the write starts.
+   * @param onLapse - Hears that the write still waits once the budget passed.
+   * @returns Resolves once the editor saved the value.
+   * @throws The editor's write failure.
+   * @example await writeAntigravitySavedSetup(() => ({ workspace: '/repo' }), onLapse)
+   */
+  const writeAntigravitySavedSetup = (
+    compute: () => unknown,
+    onLapse: (step: 'saved setup') => void,
+  ): Promise<void> =>
+    runStepsWithinBudget(
+      [
+        {
+          name: 'saved setup',
+          run: (): Promise<void> => writeSavedSetup(compute),
+        },
+      ],
+      DEVIN_SETUP_ROLLBACK_BUDGET_MS,
+      onLapse,
+    )
+  /**
+   * Clears the saved setup of one workspace in its turn of {@link inSavedSetupQueue}, unless another write replaced it by then: the value of the turn decides, so a setup that another run saved after this one is never cleared; called by {@link takeBackAntigravitySetup}.
+   * @param setupWorkspace - The folder whose saved setup goes.
+   * @param onLapse - Hears that the clear still waits once {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} passed ({@link writeAntigravitySavedSetup}).
+   * @returns The write, which rejects when the editor's storage refused it.
+   * @example await clearAntigravitySavedSetup('/repo', onLapse)
+   */
+  const clearAntigravitySavedSetup = (
+    setupWorkspace: string,
+    onLapse: (step: 'saved setup') => void,
+  ): Promise<void> =>
+    writeAntigravitySavedSetup(() => {
+      const saved = context.workspaceState.get('codebook.aiChatSetup')
+      return effectiveDevinSetupOf(saved)?.workspace === setupWorkspace
+        ? undefined
+        : saved
+    }, onLapse)
+  /** The agent server an Antigravity setup alone brought up, with {@link startsAskedFor} when the setup asked for it; the take-back of the failed setup stops it ({@link takeBackAntigravitySetup}). */
+  type AntigravitySetupServer = { server: Running; startsAskedBefore: number }
+  /** What one Antigravity setup run has done so far, which its take-back undoes ({@link takeBackAntigravitySetup}): the folder, folder-change count, stop count and confirmed-removal count when its command ran, the server it alone brought up, and the folder whose setup it saved. */
+  type AntigravitySetupRun = AntigravityPasteNotice & {
+    stopsAskedBefore: number
+    setupServer?: AntigravitySetupServer
+    savedWorkspace?: string
+  }
+  /**
+   * Starts this window's agent server for an Antigravity setup and says whether the setup alone brought it up, which makes it the setup's to stop again when the setup fails. A server that ran before, or a start that was going on (its attempt in `starting`, or its wait for the handling of changed folders, {@link startsWaitingForReaders}), is someone else's: the setup's start joins it. Called by {@link performAntigravitySetup}.
+   * @returns The server the setup alone brought up; `undefined` when the setup joined a server or a start of someone else's, or the start ended with no server.
+   * @throws What {@link start} throws.
+   * @example await startAntigravityServer() // => { server, startsAskedBefore: 0 } in a window that ran no server
+   */
+  const startAntigravityServer = async (): Promise<
+    AntigravitySetupServer | undefined
+  > => {
+    const isStartAlone = !running && !starting && startsWaitingForReaders === 0
+    const startsAskedBefore = startsAskedFor
+    await start()
+    return isStartAlone && running
+      ? { server: running, startsAskedBefore }
+      : undefined
+  }
+  /**
+   * Takes back what a failed Antigravity setup left, and words what its command fails with. The agent server the setup alone brought up is stopped (through {@link stop}, which counts no learner stop), unless Start Agent Server asked for it since ({@link startOnRequest}): a server that ran before, or that somebody else asked for, stays up. The saved setup of the setup's workspace is cleared when this run wrote it, or when the learner's Stop Agent Server ended the run: an earlier look saved it (the paste route saves before its Check Again), and it would start the stopped server at the next window load; the stop of a closing window leaves it for that load. Called by {@link performAntigravitySetup} for every failure after its command ran.
+   * @param run - What the run has done so far.
+   * @param failure - What the failed step threw.
+   * @param onLapse - Hears that the clear of the saved setup still waits once {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} passed.
+   * @returns The error the command fails with: the refusal of a setup that no longer stands ({@link antigravitySetupRefusal}) or else `failure`, followed by {@link ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE} when the clear failed.
+   * @example throw await takeBackAntigravitySetup(run, error, onLapse)
+   */
+  const takeBackAntigravitySetup = async (
+    run: AntigravitySetupRun,
+    failure: unknown,
+    onLapse: (step: 'saved setup') => void,
+  ): Promise<unknown> => {
+    const { setupServer } = run
+    if (
+      setupServer &&
+      running === setupServer.server &&
+      !hasStartBeenAskedSince(setupServer.startsAskedBefore)
+    )
+      await stop().catch((stopFailure: unknown) => {
+        diagnostics.info(
+          `Codebook could not stop the agent server a failed Antigravity setup started: ${thrownMessage(stopFailure)}`,
+        )
+      })
+    const refusal = antigravitySetupRefusal(
+      run.invocation,
+      run.stopsAskedBefore,
+    )
+    const isLearnerStop =
+      !isExtensionStopping && stopsAskedFor !== run.stopsAskedBefore
+    const clearedWorkspace =
+      run.savedWorkspace ??
+      (isLearnerStop ? run.invocation.workspace : undefined)
+    if (clearedWorkspace === undefined)
+      return refusal === undefined ? failure : new Error(refusal)
+    return new Error(
+      await afterAntigravityClear(
+        clearAntigravitySavedSetup(clearedWorkspace, onLapse),
+        refusal ?? thrownMessage(failure),
+      ),
+    )
+  }
+  /** Sets Antigravity's Agent panel up: the setup places the skill and the launcher and looks for the entry in the learner's MCP config (it never writes that file), this window's agent server starts and the setup is saved for this workspace, then the learner reads either the entry to paste or the ready sentence with Reload Window. A folder change or a stop ends it at the next check ({@link assertAntigravitySetupStands}): before the server starts, once it is up (a start that waits for an earlier handling of changed folders brings up the newest folder's server) and once the setup was saved and the skill's receipt read, where another window's removal of the skill ends it too. Every failure after the command ran is taken back ({@link takeBackAntigravitySetup}): the server the setup alone brought up is stopped again, and the saved setup goes when this run wrote it or when the learner's stop ended the run, so nothing is started or saved for a folder the learner did not run it in, and a stop the learner asked for is never undone. Each write of the saved setup tells `onLapse` once it outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} ({@link writeAntigravitySavedSetup}), and the run goes on. @param onLapse - Hears a write of the saved setup that still waits. @returns What the setup found and what a paste notice of it keeps. @example const { result, notice } = await performAntigravitySetup(onLapse) */
+  const performAntigravitySetup = async (
+    onLapse: (step: 'saved setup') => void,
+  ): Promise<{
+    result: AntigravitySetupResult
+    notice: AntigravityPasteNotice
+  }> => {
+    // Read when the command runs, before the setup's first wait.
+    const run: AntigravitySetupRun = {
+      invocation: setupInvocationNow(),
+      removalsBefore: antigravityRemovalsConfirmed,
+      stopsAskedBefore: stopsAskedFor,
+    }
+    let result: AntigravitySetupResult
+    try {
+      result = await setUpAntigravity(antigravitySetupInput())
+      assertAntigravitySetupStands(run.invocation, run.stopsAskedBefore)
+      run.setupServer = await startAntigravityServer()
+      assertAntigravitySetupStands(run.invocation, run.stopsAskedBefore)
+      if (!running)
+        throw new Error(
+          `Codebook server is not running. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
+        )
+      const setupWorkspace = running.endpoint.descriptor.workspace
+      // In the queue of the saved setup's writes, so a folder change's clear asked for before it never lands after it.
+      await writeAntigravitySavedSetup(
+        () => ({ workspace: setupWorkspace }),
+        onLapse,
+      )
+      run.savedWorkspace = setupWorkspace
+      const hasSkill = await hasInstalledAntigravitySkill(
+        context.globalStorageUri.fsPath,
+      )
+      // The write's and the read's waits may have outlasted a folder change (that change's clear is queued behind this write) or a stop, which come before another window's removal.
+      assertAntigravitySetupStands(run.invocation, run.stopsAskedBefore)
+      if (!hasSkill)
+        throw new Error(ANTIGRAVITY_SETUP_REMOVED_ELSEWHERE_SENTENCE)
+    } catch (failure) {
+      throw await takeBackAntigravitySetup(run, failure, onLapse)
+    }
+    return {
+      result,
+      notice: {
+        invocation: run.invocation,
+        removalsBefore: run.removalsBefore,
+      },
+    }
+  }
+  /**
+   * Runs one Antigravity setup ({@link performAntigravitySetup}) and answers its command: the learner reads the entry to paste or the ready sentence with Reload Window, or, once a write of the saved setup outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS}, the command fails with {@link ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE}, as a Devin Desktop setup answers ({@link runUntilLapse}). The run then goes on, its write keeping its turn in the saved setup's queue, and its end is only written to the Output, since that sentence asks the learner to run the setup again. Called by {@link setupAntigravityChat}.
+   * @returns Once the setup's notice is offered.
+   * @throws What the setup failed with, or {@link ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE}.
+   * @example await answerAntigravitySetup()
+   */
+  const answerAntigravitySetup = async (): Promise<void> => {
+    const answer = await runUntilLapse(performAntigravitySetup)
+    // The learner is asked to run the setup again, so the late end of the run that goes on is no notice of its own.
+    if ('lapse' in answer) {
+      void answer.run.then(
+        () => diagnostics.info(antigravityLateEndLine('setup')),
+        (error: unknown) =>
+          diagnostics.info(
+            antigravityLateEndLine('setup', thrownMessage(error)),
+          ),
+      )
+      throw new Error(ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE)
+    }
+    const { result, notice } = answer.value
+    if (result.state === 'waiting') return offerAntigravityPaste(result, notice)
+    offerWindowReload('information', aiChatReadyMessage('antigravity'))
+  }
+  /** Coalesces overlapping Antigravity setup commands, so the removal can await the command going on and a second command joins it. @example await setupAntigravityChat() */
+  const setupAntigravityChat = (): Promise<void> => {
+    if (antigravitySetup) return antigravitySetup
+    const tracked = answerAntigravitySetup().finally(() => {
+      if (antigravitySetup === tracked) antigravitySetup = undefined
+    })
+    antigravitySetup = tracked
+    return tracked
+  }
+  /**
+   * Clears this window's saved Antigravity setup for its removal and words what the removal answers: as {@link afterAntigravityClear} once the clear settled within {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS}, else `message` followed by {@link ANTIGRAVITY_REMOVAL_CLEAR_PENDING_SENTENCE}, while the clear goes on in its turn of the saved setup's queue ({@link runUntilLapse}), so a storage that does not answer never holds the removal; called by {@link removeAntigravityChat}.
+   * @param message - The removal's result or refusal.
+   * @returns The words the removal shows or fails with.
+   * @example await clearForAntigravityRemoval('THE REMOVAL MESSAGE') // => 'THE REMOVAL MESSAGE'
+   */
+  const clearForAntigravityRemoval = async (
+    message: string,
+  ): Promise<string> => {
+    const cleared = await runUntilLapse(
+      (onLapse: (step: 'saved setup') => void) =>
+        afterAntigravityClear(
+          writeAntigravitySavedSetup(() => undefined, onLapse),
+          message,
+        ),
+    )
+    if ('value' in cleared) return cleared.value
+    // The clear that goes on says in the Output when it ended; a failure of it is written there by its own words.
+    void cleared.run.then(() =>
+      diagnostics.info(antigravityLateEndLine('removal')),
+    )
+    return `${message} ${ANTIGRAVITY_REMOVAL_CLEAR_PENDING_SENTENCE}`
+  }
+  /** Removes the skill Codebook placed for Antigravity and forgets its record of the MCP entry once the entry is gone, after the learner confirmed; Codebook never edits Antigravity's MCP config and never runs the editor's program, so the result names the command that removes the entry. The saved setup of this workspace is cleared whatever the removal answers (it may refuse a piece), so the next activation starts no agent server; a clear the editor's storage refuses never hides the removal's result or refusal, which come first, followed by the sentence that the saved setup stands ({@link afterAntigravityClear}), and a clear it does not answer within the budget is named the same way ({@link clearForAntigravityRemoval}). A setup command of this window that has not answered ends first, and a paste notice shown before checks nothing afterwards ({@link isAntigravityNoticeCurrent}). @example await removeAntigravityChat() */
+  const removeAntigravityChat = async (): Promise<void> => {
+    if (!isAntigravityHost)
+      throw new Error('This command is available in Antigravity only.')
+    const confirmAction = 'Remove Antigravity setup'
+    const choice = await vscode.window.showWarningMessage(
+      "Remove the Codebook skill from Antigravity? Antigravity's App, CLI and IDE share it. Codebook never removes its MCP server or edits ~/.gemini/config/mcp_config.json; the result names the command that does.",
+      { modal: true },
+      confirmAction,
+    )
+    if (choice !== confirmAction) return
+    antigravityRemovalsConfirmed += 1
+    // A setup that is still going would place again what this removal takes away.
+    await antigravitySetup?.catch(() => undefined)
+    const [removal] = await Promise.allSettled([
+      removeAntigravitySetup(antigravitySetupInput()),
+    ])
+    // The learner confirmed, so the saved setup goes whatever the removal answers: one it refuses in part (an edited skill, a config it cannot use) would otherwise leave it, and the next window load would start the agent server again.
+    const answer = await clearForAntigravityRemoval(
+      removal.status === 'fulfilled'
+        ? antigravityRemovalMessage(removal.value)
+        : thrownMessage(removal.reason),
+    )
+    if (removal.status === 'rejected') throw new Error(answer)
+    void showNotice('information', answer)
+  }
+  /** Brings an earlier Antigravity setup to this installation at window load: the launcher's pointer follows this installation, the skill is checked and the recorded Node is looked for, with no program run; a window that never ran the setup changes nothing. @example void refreshAntigravitySetupAtLoad() */
+  const refreshAntigravitySetupAtLoad = async (): Promise<void> => {
+    if (!isAntigravityHost) return
+    try {
+      await refreshAntigravity(antigravitySetupInput())
+    } catch (error) {
+      void showNotice(
+        'warning',
+        noticeWithSetupStep(
+          'Codebook could not refresh its Antigravity setup',
+          error,
+          `Run ${SET_UP_AI_CHAT_COMMAND} again.`,
+        ),
+      )
+    }
+  }
   /** Coalesces overlapping Cursor setup commands so removal can await the whole deployment and saved state; a VS Code window adds each run to {@link allAiChatSetupRunsSettled} for the Claude Code removal and returns the run itself to the caller. @example await setupAiChat() */
   const setupAiChat = (): Promise<void> => {
     if (isDevinHost) return setupDevinChat()
+    // The Copilot setup below never runs in Antigravity: its Agent panel reaches Codebook through an entry in its own MCP config, not through a provider.
+    if (isAntigravityHost) return setupAntigravityChat()
     if (!isCursorHost) {
       const run = performSetupAiChat().then(() => setUpClaudeIfInstalled())
       allAiChatSetupRunsSettled = Promise.allSettled([
@@ -2850,13 +3295,7 @@ export function activate(
     cursorSetup = tracked
     return tracked
   }
-  if (
-    !isCursorHost &&
-    vscode.lm?.registerMcpServerDefinitionProvider &&
-    vscode.EventEmitter &&
-    vscode.McpHttpServerDefinition &&
-    vscode.Uri
-  ) {
+  if (shouldRegisterMcpProvider(editorKind, vscode)) {
     const changes = new vscode.EventEmitter<void>()
     /** The definition's version: it changes with the token generation, so the editor resolves the definition again, with the new bearer, after the token was switched. */
     const mcpDefinitionVersion = (
@@ -4204,6 +4643,12 @@ export function activate(
       'update',
       async () => {
         const { projectRoot, wikiOutput, host } = await wikiRunPlace()
+        // Antigravity has no Copilot Chat to hand the request to and no hand-over to its Agent panel yet (Issue 412, I7): say how to ask the panel, before any check, marker or chat.
+        const agentPanelRefusal = antigravityWikiRefusal(editorKind, 'update')
+        if (agentPanelRefusal !== undefined) {
+          refuseWikiStart(host, wikiOutput, agentPanelRefusal)
+          return
+        }
         let start: WikiUpdateStart | undefined
         try {
           start = await checkWikiUpdateStart(
@@ -4497,6 +4942,12 @@ export function activate(
       'generate',
       async () => {
         const { projectRoot, wikiOutput, host } = await wikiRunPlace()
+        // Antigravity has no Copilot Chat to hand the request to and no hand-over to its Agent panel yet (Issue 412, I7): say how to ask the panel, before the confirmation, the marker or any chat.
+        const agentPanelRefusal = antigravityWikiRefusal(editorKind, 'generate')
+        if (agentPanelRefusal !== undefined) {
+          refuseWikiGenerate(host, wikiOutput, agentPanelRefusal)
+          return
+        }
         const { outputDirectory } = wikiOutput
         const start = await startWikiGenerate({
           wikiOutput,
@@ -4733,7 +5184,7 @@ export function activate(
   })
   context.subscriptions.push(...savedSessionInstall.disposables)
   context.subscriptions.push(
-    registerCommand('codebook.startAgentServer', start),
+    registerCommand('codebook.startAgentServer', startOnRequest),
     registerCommand('codebook.stopAgentServer', stopOnRequest),
     registerCommand('codebook.copyAgentConnection', connect),
     registerCommand('codebook.setupAiChat', setupAiChat),
@@ -4820,6 +5271,10 @@ export function activate(
       await setupAiChat()
     }),
     registerCommand('codebook.removeManagedDevinSetup', removeDevinSetup),
+    registerCommand(
+      'codebook.removeManagedAntigravitySetup',
+      removeAntigravityChat,
+    ),
     registerCommand(SHOW_KEYBOARD_SHORTCUTS_COMMAND, () =>
       showKeyboardShortcuts(vscode, process.platform),
     ),
@@ -5088,8 +5543,8 @@ export function activate(
       ),
     ),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
-      // Counted at once, before any handling: a Devin take-back that decides its restore after this sees the change.
-      devinFolderGeneration += 1
+      // Counted at once, before any handling: a Devin take-back or an Antigravity setup that decides after this sees the change.
+      workspaceFolderGeneration += 1
       // One change is handled after the one before it: handled at once, the second would clear the readers the first had just made, without disposing them.
       const replacement = (replacingReaders ?? Promise.resolve()).then(
         replaceReadersAfterFolderChange,
@@ -5128,7 +5583,7 @@ export function activate(
     }
     const llmWikiView = createLlmWikiView({
       editor: vscode,
-      host: wikiHost,
+      host: wikiWelcomeHostOf(editorKind),
       debounceMs: LLM_WIKI_REFRESH_DEBOUNCE_MS,
       pollMs: LLM_WIKI_POLL_MS,
       readFacts: () =>
@@ -5224,6 +5679,8 @@ export function activate(
   void finishOwedDevinTakeBackAtLoad()
   // An update moves the install folder the Claude Code launcher's pointer names; a window that never ran the Claude Code setup changes nothing.
   void refreshClaudeSetupAtLoad()
+  // The same for Antigravity's launcher, skill and recorded Node.
+  void refreshAntigravitySetupAtLoad()
   // Settles when the reconnect at activation ended (started the server or decided not to); tests wait on it.
   let reconnectSettled: Promise<void> = Promise.resolve()
   if (

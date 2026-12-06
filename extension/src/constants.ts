@@ -435,7 +435,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.158'
+export const EXTENSION_VERSION = '0.2.159'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -519,6 +519,17 @@ export const DEVIN_BRIDGE_CWD_LOOKUP_MS = 1_000
 export const DEVIN_BRIDGE_SCAN_WAIT_MS = 1_000
 /** How long the Devin Desktop bridge entry waits for its refusal line to be written before it ends the process anyway, so a full stderr pipe cannot keep a refused bridge alive. */
 export const DEVIN_BRIDGE_REFUSAL_EXIT_MS = 1_000
+/** The URI scheme Antigravity IDE registers (`vscode.env.uriScheme`, read in a live window of version 2.10.0, Issue 412 experiment E1); its application name, "Antigravity IDE", is not what tells it apart. */
+export const ANTIGRAVITY_URI_SCHEME = 'antigravity-ide'
+/** The second argument of the stdio entry Antigravity's setup hands out; the bridge of the Claude Code extension reads it to word its refusals for Antigravity and to take the window's folder from its own working folder (Issue 412). */
+export const ANTIGRAVITY_BRIDGE_ARGUMENT = 'antigravity'
+/** The MCP configuration file of Antigravity's App, CLI and IDE as every sentence names it; the home folder's `~` is the learner's own. Codebook only reads it. */
+export const ANTIGRAVITY_MCP_CONFIG_LABEL = '~/.gemini/config/mcp_config.json'
+/** The command that removes the `codebook` entry from that file, by the editor's own program (it is not on PATH); Codebook never runs it, the removal's sentence names it for the learner. */
+export const ANTIGRAVITY_MCP_REMOVE_COMMAND =
+  '~/.gemini/bin/agy mcp remove codebook'
+/** The largest `mcp_config.json` the Antigravity setup reads to look for its `codebook` entry; a larger file is no answer and the setup refuses it. 1 MiB: the file holds a few server entries. */
+export const ANTIGRAVITY_MCP_CONFIG_LIMIT_BYTES = 1_048_576
 /** The Marketplace id of the Claude Code extension; its presence in a window is what offers the Claude Code setup. */
 export const CLAUDE_CODE_EXTENSION_ID = 'anthropic.claude-code'
 /** The name of the MCP entry Codebook adds to Claude Code's user scope, and so the prefix of its tools (`mcp__codebook__…`). */
@@ -556,6 +567,10 @@ export const claudeManagedExclusiveSentence = (
   `Your organization's managed-mcp.json at ${managedFilePath} controls which MCP servers Claude Code loads, so a ${CLAUDE_MCP_SERVER_NAME} entry that Codebook adds would not load. Ask your administrator to add Codebook's server to that file.`
 /** The largest record of the entry Codebook added to Claude Code (`claude-mcp/entry.json`: one command and its arguments) that is read; a larger file is no record, because the one Codebook writes is a few hundred bytes. The launcher reads its pointer (`claude-mcp/current.json`: one path) within the same bound. */
 export const CLAUDE_MCP_RECORD_LIMIT_BYTES = 16_384
+/** How long a launcher that waits (Antigravity's) keeps reading its pointer while the pointer names a bridge file that is gone, or the bridge file it found is gone before it loaded it, before it says Codebook is gone: Antigravity starts the configured server at window load, which can come before the window's Codebook has pointed the launcher at the installation an update put in place of the removed one. */
+export const LAUNCHER_POINTER_WAIT_MS = 10_000
+/** How often that launcher reads its pointer again during {@link LAUNCHER_POINTER_WAIT_MS}. */
+export const LAUNCHER_POINTER_POLL_MS = 250
 /** Longest wait for the receipts check the Devin Desktop bridge runs before it opens a new upstream session after the first one expired. */
 export const DEVIN_BRIDGE_RECONNECT_CHECK_MS = 3_000
 /** How many receipts checks of one bridge may hang past their deadline at once; each check starts three file reads (the descriptor and the two receipts), so one hanging check holds three of libuv's four pool threads. While one hangs, a reconnect request fails at once without starting any read. */

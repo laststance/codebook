@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.codex/restore-product-context.mjs\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/restore-product-context.mjs\"",
             "timeout": 5,
             "statusMessage": "Restoring Codebook product context"
           }

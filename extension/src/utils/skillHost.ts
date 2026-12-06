@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 /** The editors whose user skill folder Codebook deploys the bundled skill into ({@link runForSkillHost}). */
-export type SkillHost = 'cursor' | 'devin' | 'claude'
+export type SkillHost = 'cursor' | 'devin' | 'claude' | 'antigravity'
 
 /** What differs between the hosts for the skill deployment: where the skill lives, what is created above it, where its receipts live, and how the sentences name the host. */
 type SkillHostDefinition = {
@@ -44,6 +44,18 @@ const SKILL_HOSTS: Record<SkillHost, SkillHostDefinition> = {
     receiptFolderName: 'claude-skill',
     label: 'Claude Code',
     removalCommand: 'Codebook: Remove Managed Claude Code Setup',
+  },
+  // Antigravity's Agent panel reads `~/.gemini/config/skills`, shared by its App, CLI and IDE; the older `~/.gemini/antigravity/skills` gave no `/codebook` entry in IDE 2.10.0 (Issue 412, experiment E1).
+  antigravity: {
+    foldersAbove: [
+      ['.gemini'],
+      ['.gemini', 'config'],
+      ['.gemini', 'config', 'skills'],
+    ],
+    skillFolder: ['.gemini', 'config', 'skills', 'codebook'],
+    receiptFolderName: 'antigravity-skill',
+    label: 'Antigravity',
+    removalCommand: 'Codebook: Remove Antigravity Setup',
   },
 }
 

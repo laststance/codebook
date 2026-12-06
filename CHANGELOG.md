@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.159.0] - 2026-12-06 (development candidate)
+
+Cycle 0163 ([Issue #412](https://github.com/laststance/codebook/issues/412)), a feature cycle. **Codebook installs in Antigravity IDE, and Codebook: Set Up AI Chat connects its Agent panel, so `/codebook` there answers with `codebook_status` for the repository you opened.**
+
+### Added
+
+- **The VSIX installs in Antigravity IDE 2.10.0 (built on VS Code 1.107.0) with `antigravity-ide --install-extension <vsix> --force`: the install floor is now VS Code 1.107.0.** VS Code 1.107 to 1.119 can install it and are not tested.
+- **In Antigravity, Codebook: Set Up AI Chat places the `/codebook` skill in `~/.gemini/config/skills/codebook/` and a launcher in Codebook's storage, and shows the `codebook` entry for `~/.gemini/config/mcp_config.json` with Copy Entry, Open MCP Config and Check Again.** Codebook never writes that file and never runs `agy`; once the saved file holds exactly that entry, setup ends with a Reload Window button, and after the reload `/codebook` in the Agent panel answers with `codebook_status`, whose result names the editor in `host.editor`.
+- **Copy Entry reads the file when you press it and copies what fits it then: the whole file when it is empty or does not exist yet, an `mcpServers` member when it holds other settings, else the `codebook` member; the notice's words follow what was copied.** It copies nothing, and says why, when the file has unsaved edits, already holds a `codebook` server, cannot be read, or when the setup was removed meanwhile.
+- **The entry names the real path of the Node.js 24 or later that passed the version check; setup refuses a Node.js inside the project you opened and refuses remote (SSH, WSL, container) windows,** and the window load warns when the Node.js the entry names is gone.
+- **A folder change, a Codebook: Stop Agent Server or another window's removal while the setup runs ends it with one sentence, and nothing is left started or saved for it;** after a server restart in a set-up window Codebook offers Reload Window.
+- **The Antigravity bridge sends nothing, not even its first connection or a release, to a window it cannot confirm is the one it connected to, and the agent's next tool call then gets an error result that names Antigravity and the folder and says whether the call ran.**
+- **Codebook: Remove Antigravity Setup removes the skill its receipt names, clears the window's saved setup, and names `~/.gemini/bin/agy mcp remove codebook` for the entry.**
+- **In Antigravity, Codebook: Generate LLM Wiki and Update LLM Wiki start nothing and name the request to type in the Agent panel;** the LLM Wiki view shows that request in place of a Generate button.
+
 ## [0.2.158.0] - 2026-12-06 (development candidate)
 
 Cycle 0162 ([Issue #409](https://github.com/laststance/codebook/issues/409)), a bug-fix cycle. **A replay plays again after you close its Application tab beside a VS Code floating window of two or more groups, and a live run an agent starts while the Study is closed no longer shows the replay you watched last over the run's Application.**

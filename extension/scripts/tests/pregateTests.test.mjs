@@ -50,7 +50,7 @@ test('the pre-gate runs the selected product tests first, then the script tests 
   const files = [
     '/repo/extension/scripts/tests/package.test.mjs',
     '/repo/extension/dist/tests/wikiUpdateFlow.test.js',
-    '/repo/.codex/restore-product-context.test.mjs',
+    '/repo/.claude/restore-product-context.test.mjs',
     '/repo/extension/dist/tests/utils/within.test.js',
   ]
 
@@ -69,7 +69,7 @@ test('the pre-gate runs the selected product tests first, then the script tests 
     {
       files: [
         '/repo/extension/scripts/tests/package.test.mjs',
-        '/repo/.codex/restore-product-context.test.mjs',
+        '/repo/.claude/restore-product-context.test.mjs',
       ],
       args: ['--test-concurrency=4'],
     },
@@ -156,7 +156,7 @@ test('the pre-gate runs a selected script test and the compaction hook test as t
   // Arrange
   const selected = [
     'extension/scripts/tests/testShards.test.mjs',
-    '.codex/restore-product-context.test.mjs',
+    '.claude/restore-product-context.test.mjs',
   ]
 
   // Act
@@ -165,7 +165,7 @@ test('the pre-gate runs a selected script test and the compaction hook test as t
   // Assert
   assert.deepEqual(files, [
     '/repo/extension/scripts/tests/testShards.test.mjs',
-    '/repo/.codex/restore-product-context.test.mjs',
+    '/repo/.claude/restore-product-context.test.mjs',
   ])
 })
 
@@ -180,7 +180,7 @@ test('the pre-gate runner refuses a selected file that is no test it can run, an
   // Assert
   assert.throws(map, {
     message:
-      'The pre-gate selected extension/src/extension.ts, which is no test this runner runs (TypeScript tests under extension/src/tests/, script tests under extension/scripts/tests/, or .codex/*.test.mjs).',
+      'The pre-gate selected extension/src/extension.ts, which is no test this runner runs (TypeScript tests under extension/src/tests/, script tests under extension/scripts/tests/, or .claude/*.test.mjs).',
   })
 })
 
@@ -264,7 +264,7 @@ test('the pre-gate policy allows the operation key entry-load, through one glob,
   assert.equal(isAllowedValue('q8Zr3kV9mW2xT7pLc4Nb'), false)
 })
 
-// Value: protects=the pre-gate runs the script test that reads a repository file no import reaches (a file it opens by a path built in code, a place beside it, a file it copies into a fixture, or the policy itself): a change to that file selects the test; fails_when=one of these entries is dropped or points to another test, so a change to `.gitignore`, `AGENTS.md`, `.codex/hooks.json`, the shipped skill's `SKILL.md` or `reader-shell.html`, a browser check, the health checker, the shard script or the policy runs no test that reads it; why_new=Cycle 0048 task 122 (Red Team: workflowPins.test.mjs read five files that the policy named nowhere; the same search over every script test found the rest); Cycle 0048 task 154 added renderWikiPageLimit.test.mjs and wikiReaderDomQa.test.mjs to the reader shell (the renderer reads it) and package.test.mjs to `.gitignore` (the Git status guarding the build reads it); Cycle 0048 task 191 (Red Team) gave the committed `extension/test-timings.json` its lane, testShards.test.mjs, which reads it through readTestTimings; seam=none; no_claim=files that a test only writes into a fixture (the fixtures of packageIO.test.mjs), and the files the import graph reaches, which the pre-gate decides
+// Value: protects=the pre-gate runs the script test that reads a repository file no import reaches (a file it opens by a path built in code, a place beside it, a file it copies into a fixture, or the policy itself): a change to that file selects the test; fails_when=one of these entries is dropped or points to another test, so a change to `.gitignore`, `AGENTS.md`, `.claude/settings.json`, the shipped skill's `SKILL.md` or `reader-shell.html`, a browser check, the health checker, the shard script or the policy runs no test that reads it; why_new=Cycle 0048 task 122 (Red Team: workflowPins.test.mjs read five files that the policy named nowhere; the same search over every script test found the rest); Cycle 0048 task 154 added renderWikiPageLimit.test.mjs and wikiReaderDomQa.test.mjs to the reader shell (the renderer reads it) and package.test.mjs to `.gitignore` (the Git status guarding the build reads it); Cycle 0048 task 191 (Red Team) gave the committed `extension/test-timings.json` its lane, testShards.test.mjs, which reads it through readTestTimings; seam=none; no_claim=files that a test only writes into a fixture (the fixtures of packageIO.test.mjs), and the files the import graph reaches, which the pre-gate decides
 test('the pre-gate policy declares the script test that reads each repository file the import graph does not reach, and every test it names exists', () => {
   // Arrange
   const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url))
@@ -279,7 +279,7 @@ test('the pre-gate policy declares the script test that reads each repository fi
     gitignore: declared('.gitignore'),
     policy: declared('.gstack/pregate.json'),
     agents: declared('AGENTS.md'),
-    codexHooks: declared('.codex/hooks.json'),
+    claudeSettings: declared('.claude/settings.json'),
     healthChecker: declared('extension/scripts/checkHealth.mjs'),
     shardScript: declared('extension/scripts/test-shard.mjs'),
     timings: declared('extension/test-timings.json'),
@@ -316,8 +316,11 @@ test('the pre-gate policy declares the script test that reads each repository fi
       `${scriptTests}package.test.mjs`,
     ],
     policy: [`${scriptTests}pregateTests.test.mjs`],
-    agents: ['.codex/restore-product-context.test.mjs'],
-    codexHooks: ['.codex/restore-product-context.test.mjs'],
+    agents: ['.claude/restore-product-context.test.mjs'],
+    claudeSettings: [
+      '.claude/restore-product-context.test.mjs',
+      `${scriptTests}sessionWatch.test.mjs`,
+    ],
     healthChecker: [`${scriptTests}health.test.mjs`],
     shardScript: [`${scriptTests}testShards.test.mjs`],
     timings: [`${scriptTests}testShards.test.mjs`],

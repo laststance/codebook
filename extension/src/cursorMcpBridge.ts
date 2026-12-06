@@ -7,6 +7,7 @@ import {
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js'
 import {
   CallToolRequestSchema,
   ListResourcesRequestSchema,
@@ -20,15 +21,20 @@ import {
   EXTENSION_VERSION,
 } from './constants'
 import { BRIDGE_INPUT_CLOCK } from './utils/bridgeInputClock'
+import { createBridgeInstanceCheck } from './utils/bridgeInstanceCheck'
 import { BRIDGE_RELEASE_BOUND } from './utils/bridgeReleaseBound'
 import { holdBridgeInput, type BridgeInputHold } from './utils/holdBridgeInput'
+import {
+  lostWindowToolResult,
+  type LostWindowWords,
+} from './utils/lostWindowToolResult'
 import {
   readBridgeDescriptor,
   type DescriptorExpectation,
 } from './utils/readBridgeDescriptor'
 import { runUnderAbortSignal } from './utils/runUnderAbortSignal'
 
-/** The error of a request refused because the bridge's stop began, and the reason its stop signal carries. */
+/** The error of a request refused because the bridge's stop began, and the reason its stop signal carries; a bridge started with `lostWindow` words uses `lostWindow.closed` instead. */
 const BRIDGE_CLOSED_SENTENCE = 'Codebook Cursor MCP bridge has closed.'
 
 /** The error of a handshake that did not finish within its time limit. */
@@ -219,6 +225,7 @@ function listenForServingStop(
  * @param onClosed - Called once the bridge's cleanup has completed after stdin closed or the stdio transport closed, also after a signal, which closes the stdio transport, and after a stop during the first handshake (see the return value); the Devin Desktop bridge entry ends its process there, so a lookup that never settles cannot keep it alive. Cursor's bridge passes none and ends with its event loop.
  * @param beforeUpstream - Check run before every upstream reinitialization after the first connection (an expired session); when it resolves `false` the bridge ends (cleanup, then `onClosed`) instead of reconnecting, and when it rejects only that request fails. A stop (end of input or a signal) cuts a replacement handshake short; after it no session opens and no request is sent, neither a new one nor a replay. The Devin Desktop bridge passes its receipts check; Cursor's bridge passes none.
  * @param onRefused - Check run when the server refuses a request with HTTP 401 or 403 (a removed setup unmarks the window, a take-back rotates the token). When it resolves `false` the bridge ends as for `beforeUpstream`; when it resolves `true` or rejects, only that request fails; the request is never sent again, because only the exact 404 `Unknown MCP session` is safe to retry. Also run when a stop cut a replacement handshake short, suppressed a request or interrupted one still in flight (the ones that come while such a check runs share it), so a setup removed or replaced meanwhile still ends the bridge with its line. The Devin Desktop bridge passes the same check as `beforeUpstream`; Cursor's bridge passes none and a refusal fails the request as before.
+ * @param lostWindow - The sentences of an editor whose agent must read a lost window as a tool error; the Antigravity entry passes them ({@link ANTIGRAVITY_BRIDGE_WORDS}). When set, a `tools/call` that fails because the window's server no longer answers (a refused connection, a connection cut in flight, the bridge's own stop) is answered with an `isError` result instead of a thrown error, every other request fails with `lostWindow.closed` in place of Cursor's closed sentence, and an HTTP refusal (401, 403), the retried 404 and a timeout keep failing as before. Before every forwarded request (a `tools/call`, `tools/list`, `resources/list`, `resources/templates/list` or `resources/read`, and the replay of one after a 404) and inside every HTTP request the bridge's transports send (the first handshake and every new session, the SDK's own notifications such as a cancellation, the event stream, and every release of a session, a failed handshake's included) the descriptor is read again ({@link createBridgeInstanceCheck}); when one read of it no longer names the instance and endpoint the bridge connected to, or its writer is not confirmed to run, nothing is sent, so a program that took the old port receives neither the request nor the token: a `tools/call` is answered with `lostWindow.notRun` as an `isError` result, every other request fails with `lostWindow.notRun`, a new session is not opened and a release is skipped. A release's look waits no longer than the release does ({@link BRIDGE_RELEASE_BOUND}), and a new session's look ends with its handshake, so the stop cuts it short at once. The Cursor, Devin Desktop and Claude Code bridges pass none, read nothing again and keep their errors.
  * @returns
  * - `'serving'` once the first connection is up and the bridge serves its client (its later stop calls `onClosed`)
  * - `'stopped'` when the client ended the bridge during its first handshake (the end of stdin, a read error on it, SIGTERM or SIGINT), or its startup input stayed at {@link BRIDGE_STARTUP_INPUT_LIMIT_BYTES} for {@link BRIDGE_STARTUP_INPUT_FULL_WAIT_MS} without the first connection coming up (counted from the first time a hold of stdin reached that limit, across the Devin Desktop bridge's attempts): the handshake was cut, a best-effort DELETE went out for the session the server had named (none when no answer named one), and `onClosed` was called once; nothing is written and the exit code is left as it was
@@ -233,8 +240,10 @@ export async function runCursorMcpBridge(
   onClosed?: () => void,
   beforeUpstream?: () => Promise<boolean>,
   onRefused?: () => Promise<boolean>,
+  lostWindow?: LostWindowWords,
 ): Promise<'serving' | 'stopped'> {
   const startedAt = Date.now()
+  const closedSentence = lostWindow?.closed ?? BRIDGE_CLOSED_SENTENCE
   // The read of the descriptor spends the same startup budget as the handshake.
   const descriptor = await readBridgeDescriptor(
     descriptorPath,
@@ -245,14 +254,26 @@ export async function runCursorMcpBridge(
     connectTimeoutMs === undefined
       ? undefined
       : Math.max(1, connectTimeoutMs - (Date.now() - startedAt))
+  // Only an editor that passes lostWindow words looks at the window's descriptor again before it sends anything; the other bridges read nothing again.
+  const windowCheck = lostWindow && {
+    stands: createBridgeInstanceCheck(descriptorPath, descriptor),
+    notRun: lostWindow.notRun,
+  }
   // Fires once the bridge's stop began (end of input or a read error on it, a closed stdio transport, a signal, or a refusal that ended the bridge); every upstream handshake runs under it, the first one included.
   const shutdownStarted = new AbortController()
   let closed = false
   // Marks the stop as begun, synchronously: no session opens and no request is sent from here on, and a handshake in flight stops being waited for. Idempotent, so a repeated signal or end changes nothing.
   const markClosed = (): void => {
     closed = true
-    shutdownStarted.abort(new Error(BRIDGE_CLOSED_SENTENCE))
+    shutdownStarted.abort(new Error(closedSentence))
   }
+  // Every HTTP request a transport of a lostWindow editor sends (a request, a notification of the SDK's own, the event stream, a session's release) carries the bearer token, so it first looks at the window's descriptor and sends nothing to a window that is not confirmed.
+  const fetchIfWindowStands: FetchLike | undefined =
+    windowCheck &&
+    (async (url, init) => {
+      if (!(await windowCheck.stands())) throw new Error(windowCheck.notRun)
+      return fetch(url, init)
+    })
   // Every transport to the instance carries the bearer token and the caller's header; a release names the session it ends.
   const openTransport = (sessionId?: string): StreamableHTTPClientTransport =>
     new StreamableHTTPClientTransport(new URL(descriptor.url), {
@@ -263,6 +284,7 @@ export async function runCursorMcpBridge(
         },
       },
       sessionId,
+      ...(fetchIfWindowStands && { fetch: fetchIfWindowStands }),
     })
   // Reconnects settle no input hold: their handshake is never judged against the wait at the startup input limit.
   const connectUpstream = async (
@@ -292,7 +314,7 @@ export async function runCursorMcpBridge(
     connection: Awaited<ReturnType<typeof connectUpstream>>,
     beforeClose?: () => void,
   ): Promise<void> => {
-    // Releasing the HTTP session immediately keeps short Cursor restarts below the server's session limit; a server that accepted the DELETE and never answers must not keep the bridge alive, so the wait is bounded and failures (an expired session) are ignored.
+    // Releasing the HTTP session immediately keeps short Cursor restarts below the server's session limit; a server that accepted the DELETE and never answers must not keep the bridge alive, so the wait is bounded (the look at a lostWindow editor's descriptor too) and failures (an expired session, a window that is gone) are ignored.
     await releaseHalfOpenSession(connection.http, openTransport)
     // Runs after the release and before the close, while the requests still in flight on this session are not interrupted yet.
     beforeClose?.()
@@ -340,7 +362,7 @@ export async function runCursorMcpBridge(
   // Fails a request that the stop suppressed, after the stop's setup check.
   const failAfterStop = async (): Promise<never> => {
     await checkSetupOnStop()
-    throw new Error(BRIDGE_CLOSED_SENTENCE)
+    throw new Error(closedSentence)
   }
   // A replacement handshake that the stop cut short gets the stop's setup check; any failed handshake gets the refusal handling of a refused request.
   const failAfterHandshake = async (error: unknown): Promise<never> => {
@@ -365,7 +387,7 @@ export async function runCursorMcpBridge(
   }
   // Fails a request that would open a session after shutdown began: no replacement session outlives the bridge.
   const refuseIfClosed = (): void => {
-    if (closed) throw new Error(BRIDGE_CLOSED_SENTENCE)
+    if (closed) throw new Error(closedSentence)
   }
   // Opens the replacement for an expired session and releases the old one; run by the first request that got the exact 404.
   const openReplacement = async (
@@ -379,12 +401,12 @@ export async function runCursorMcpBridge(
     }
     // Shutdown may have begun during the check (or while the old session was released).
     refuseIfClosed()
-    // A refused handshake runs the same refusal handling as a refused request; one the stop cut short runs the stop's setup check.
+    // A refused handshake runs the same refusal handling as a refused request; one the stop cut short runs the stop's setup check. A lostWindow editor's window that is gone gets no new session: the handshake's first request looks at the descriptor, under the stop like the whole handshake, and fails with `notRun`.
     const next = await connectUpstream().catch(failAfterHandshake)
     // A refusal's end path can mark the stop between the handshake's end and this step.
     if (closed) {
       await closeUpstream(next)
-      throw new Error(BRIDGE_CLOSED_SENTENCE)
+      throw new Error(closedSentence)
     }
     active = next
     await closeUpstream(previous)
@@ -395,6 +417,12 @@ export async function runCursorMcpBridge(
     client: Client,
   ): Promise<Value> => {
     if (closed) return failAfterStop()
+    if (windowCheck) {
+      // Nothing is sent to a window that is gone; its endpoint may belong to another program by now.
+      if (!(await windowCheck.stands())) throw new Error(windowCheck.notRun)
+      // The stop may have begun while the descriptor was read.
+      if (closed) return failAfterStop()
+    }
     requestsInFlight += 1
     try {
       return await request(client)
@@ -450,14 +478,20 @@ export async function runCursorMcpBridge(
     ),
   )
   // callTool takes its request options after the optional result schema, unlike discovery and resource reads.
-  server.setRequestHandler(CallToolRequestSchema, (request, extra) =>
-    forward((client) =>
-      client.callTool(request.params, undefined, {
-        signal: extra.signal,
-        timeout: CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS,
-      }),
-    ),
-  )
+  server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
+    const forwardCall = () =>
+      forward((client) =>
+        client.callTool(request.params, undefined, {
+          signal: extra.signal,
+          timeout: CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS,
+        }),
+      )
+    if (!lostWindow) return forwardCall()
+    // The agent reads a gone window (also a call held back before it was sent) as a tool error it can act on, and a failure of any other kind is thrown as before.
+    return forwardCall().catch((error: unknown) =>
+      lostWindowToolResult(error, lostWindow),
+    )
+  })
   server.setRequestHandler(ListResourcesRequestSchema, (request, extra) =>
     forward((client) =>
       client.listResources(request.params, {
@@ -489,7 +523,7 @@ export async function runCursorMcpBridge(
   const shutdown = (): Promise<void> =>
     (stopping ??= (async () => {
       markClosed()
-      // A replacement handshake in flight ends at once; a reconnect check still reading runs to its bound.
+      // A replacement handshake in flight ends at once, its look at the window's descriptor included.
       await reconnecting?.catch(() => undefined)
       try {
         await closeUpstream(active, checkInterruptedRequests)

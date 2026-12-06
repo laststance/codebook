@@ -11,10 +11,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
+// Claude Code sets CLAUDE_PROJECT_DIR to the project root without a trailing slash.
+const projectDirectory = resolve(root)
 const script = fileURLToPath(
   new URL('./restore-product-context.mjs', import.meta.url),
 )
@@ -37,15 +39,15 @@ function agentsSection(text, heading) {
 function runHookBeside(agentsText) {
   const directory = mkdtempSync(join(tmpdir(), 'codebook-restore-'))
   try {
-    mkdirSync(join(directory, '.codex'))
+    mkdirSync(join(directory, '.claude'))
     copyFileSync(
       script,
-      join(directory, '.codex', 'restore-product-context.mjs'),
+      join(directory, '.claude', 'restore-product-context.mjs'),
     )
     writeFileSync(join(directory, 'AGENTS.md'), agentsText)
     return spawnSync(
       process.execPath,
-      [join(directory, '.codex', 'restore-product-context.mjs')],
+      [join(directory, '.claude', 'restore-product-context.mjs')],
       { input: compactEvent, encoding: 'utf8' },
     )
   } finally {
@@ -56,20 +58,20 @@ function runHookBeside(agentsText) {
 // Value: protects=the owner's 2026-10-21 rule reaching the agent whole after every compaction (PRODUCT_GOAL.md in full and the PNG, then the Issue; AGENTS.md from disk only when it is not in context or changed, owner 2026-10-26); fails_when=the hook prints all of AGENTS.md (Claude Code then injects only a 2,000-character preview), the rule leaves the first 2,000 characters, or a restored section differs from AGENTS.md; no_claim=that the agent actually performs the reads
 test('compaction restores the re-entry rule and the Mandatory entry and Standing directions sections within the inline limit', () => {
   // Arrange
-  const config = JSON.parse(
-    readFileSync(new URL('./hooks.json', import.meta.url), 'utf8'),
+  const settings = JSON.parse(
+    readFileSync(new URL('./settings.json', import.meta.url), 'utf8'),
+  )
+  const compaction = settings.hooks.SessionStart.find(
+    (entry) => entry.matcher === 'compact',
   )
   const agents = readFileSync(new URL('../AGENTS.md', import.meta.url), 'utf8')
   // Act
-  const result = spawnSync(
-    '/bin/sh',
-    ['-c', config.hooks.SessionStart[0].hooks[0].command],
-    {
-      cwd: new URL('../extension', import.meta.url),
-      input: compactEvent,
-      encoding: 'utf8',
-    },
-  )
+  const result = spawnSync('/bin/sh', ['-c', compaction.hooks[0].command], {
+    cwd: new URL('../extension', import.meta.url),
+    env: { ...process.env, CLAUDE_PROJECT_DIR: projectDirectory },
+    input: compactEvent,
+    encoding: 'utf8',
+  })
   const output = JSON.parse(result.stdout)
   const context = output.hookSpecificOutput.additionalContext
   // Assert
@@ -245,20 +247,21 @@ test('malformed hook input reports failure without inventing restored context', 
   assert.match(result.stderr, /Codebook context restoration failed/)
 })
 
-test('the repository registers only compaction restoration through a root-resolved command', () => {
+test('Claude Code registers compaction restoration once, through a project-resolved command', () => {
   // Arrange / Act
-  const config = JSON.parse(
-    readFileSync(new URL('./hooks.json', import.meta.url), 'utf8'),
+  const settings = JSON.parse(
+    readFileSync(new URL('./settings.json', import.meta.url), 'utf8'),
+  )
+  const compaction = settings.hooks.SessionStart.filter(
+    (entry) => entry.matcher === 'compact',
   )
   // Assert
-  assert.deepEqual(Object.keys(config.hooks), ['SessionStart'])
-  assert.equal(config.hooks.SessionStart.length, 1)
-  assert.equal(config.hooks.SessionStart[0].matcher, '^compact$')
+  assert.equal(compaction.length, 1)
   assert.equal(
-    config.hooks.SessionStart[0].hooks[0].command,
-    'node "$(git rev-parse --show-toplevel)/.codex/restore-product-context.mjs"',
+    compaction[0].hooks[0].command,
+    'node "$CLAUDE_PROJECT_DIR/.claude/restore-product-context.mjs"',
   )
-  assert.equal(config.hooks.SessionStart[0].hooks[0].timeout, 5)
+  assert.equal(compaction[0].hooks[0].timeout, 5)
 })
 
 // Value: protects=the restored sections staying verbatim: a section line that ends in two spaces (a Markdown hard break) keeps them, while its heading still matches with trailing spaces (F268); fails_when=every line loses its trailing spaces, so the restored text differs from AGENTS.md; why_new=PR-1's /ship Claude adversarial review, cycle 3: the hook trimmed every line to match its headings; seam=none; no_claim=the wording of the sections

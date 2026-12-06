@@ -26,6 +26,7 @@ import {
 } from '../constants'
 import { currentStorageOwner } from '../utils/currentStorageOwner'
 import { currentUserName } from '../utils/currentUserName'
+import type { EditorHost } from '../utils/editorHost'
 import type { StorageOwnerIdentity } from '../utils/readRecordedOwner'
 import { removeWithoutFollowing } from '../utils/removeWithoutFollowing'
 import { retryWhileBusy } from '../utils/retryWhileBusy'
@@ -60,6 +61,8 @@ import { waitUntil } from './utils/waitUntil'
 
 export interface HostConfiguration {
   id: ReturnType<typeof selectHost>
+  /** The editor the window runs in, which `codebook_status` shows the agent. `id` stays VS Code's for Devin Desktop and Antigravity, whose browser and layout paths are VS Code's; absent in a test's stand-in host. */
+  editor?: EditorHost
   productVersion: string
   apiVersion: string
   commit: string

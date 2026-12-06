@@ -9,7 +9,7 @@ const RESTORED_SECTIONS = ['## Mandatory entry', '## Standing directions']
 /**
  * Returns one `## ` section of AGENTS.md, from its heading to the next `## ` heading.
  *
- * Why: the restored context carries only the sections that order the re-entry and keep the owner's scope, so it stays within the hosts' context limits.
+ * Why: the restored context carries only the sections that order the re-entry and keep the owner's scope, so it stays within Claude Code's inline hook context limit.
  * Lines are split on LF or CRLF (a Git for Windows checkout) and a heading matches despite trailing spaces or tabs; the section's own lines keep their trailing spaces, so a Markdown hard break is restored verbatim (F268).
  * Caller: {@link restoreProductContext}.
  *
@@ -32,7 +32,7 @@ function sectionOf(instructions, heading) {
     .trimEnd()
 }
 
-/** Supplies the owner's re-entry rule and current repository instructions after compaction. Called by the SessionStart command hook. @example echo '{"hook_event_name":"SessionStart","source":"compact"}' | node .codex/restore-product-context.mjs */
+/** Supplies the owner's re-entry rule and current repository instructions after compaction. Called by the SessionStart command hook. @example echo '{"hook_event_name":"SessionStart","source":"compact"}' | node .claude/restore-product-context.mjs */
 async function restoreProductContext() {
   let input = ''
   // Hook events are small; reject oversized input before retaining an unbounded payload.

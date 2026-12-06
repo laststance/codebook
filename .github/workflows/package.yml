@@ -33,7 +33,7 @@ jobs:
             extension/pnpm-lock.yaml
             extension/pnpm-workspace.yaml
       - name: Test project compaction hook
-        run: node --test .codex/restore-product-context.test.mjs
+        run: node --test .claude/restore-product-context.test.mjs
       - name: Install pinned dependencies
         run: |
           pnpm --dir extension install --frozen-lockfile

@@ -21,14 +21,9 @@ extension/.eslintcache
 # Share this project's agent entry point despite user-global ignore rules
 !/AGENTS.md
 
-# Share only the project compaction hook; keep other local Codex state private.
-!/.codex/
-/.codex/*
-!/.codex/hooks.json
-!/.codex/restore-product-context.mjs
-!/.codex/restore-product-context.test.mjs
-
-# Share only the Claude Code compaction hook registration; keep other local Claude state private.
+# Share only the Claude Code hook registrations and the compaction hook with its test; keep other local Claude state private.
 !/.claude/
 /.claude/*
 !/.claude/settings.json
+!/.claude/restore-product-context.mjs
+!/.claude/restore-product-context.test.mjs
