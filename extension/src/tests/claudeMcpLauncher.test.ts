@@ -305,9 +305,13 @@ test(
   },
 )
 
-/** The sentence of a path where a link stands in place of the folder of Codebook's private storage. @example linkSentence('/storage/claude-mcp') // => 'Agent folder is not a regular directory: /storage/claude-mcp. That path is a link, …' */
+/** The sentence of a path where a link stands in place of the launcher's folder in Codebook's private storage. @example linkSentence('/storage/claude-mcp') // => "Codebook's launcher folder is not a regular directory: /storage/claude-mcp. That path is a link, …" */
 const linkSentence = (path: string): string =>
-  `Agent folder is not a regular directory: ${path}. That path is a link, and Codebook writes through no link. Put the folder it points to in the link's place, or remove the link (Codebook then makes an empty folder there), then try again.`
+  `Codebook's launcher folder is not a regular directory: ${path}. That path is a link, and Codebook writes through no link. Put the folder it points to in the link's place, or remove the link (Codebook then makes an empty folder there), then try again.`
+
+/** The sentence of a launcher folder that another real folder took while the launcher was placed. @example takenSentence('/storage/claude-mcp') // => "Codebook's launcher folder changed while Codebook was working in it: /storage/claude-mcp. Another folder took that path. …" */
+const takenSentence = (path: string): string =>
+  `Codebook's launcher folder changed while Codebook was working in it: ${path}. Another folder took that path. Try again, and if it happens again, stop whatever replaces that folder.`
 
 /** The message of the error a promise ends with; `undefined` when it ends well. @example await messageOf(Promise.reject(new Error('x'))) // => 'x' */
 const messageOf = (promise: Promise<unknown>): Promise<string | undefined> =>
@@ -468,6 +472,83 @@ test(
       await readFile(join(`${folderPath}.moved`, 'current.json'), 'utf8'),
       '{"bridge":"' + paths.bridgePath + '"}',
     )
+  },
+)
+
+// Value: protects=the learner whose launcher folder was swapped for a link to nothing before the first write: the call ends with the launcher folder's sentence for a link, not the raw `ENOENT: no such file or directory, realpath '<folder>'`, and nothing is written; fails_when=the raw system error is shown, which names no folder to fix; why_new=the swap tests above lead the link to a folder that exists, where the resolution succeeds; no_claim=a swap after the check and before the write; Windows; the swap is made by a stand-in for the resolution of the folder's path
+test(
+  'a link to nothing swapped in at the launcher folder before its first file is written is refused with the folder sentence, not a raw realpath error',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp')
+    const { placeClaudeLauncher: placeWithSwap } = await loadLauncherWithSteps({
+      beforeFirstCheck: async () => {
+        await rename(folderPath, `${folderPath}.moved`)
+        await symlink(join(paths.directory, 'does-not-exist'), folderPath)
+      },
+    })
+    // Act
+    const failure = await messageOf(
+      placeWithSwap(paths.storageRoot, paths.bridgePath),
+    )
+    // Assert
+    assert.equal(failure, linkSentence(folderPath))
+    assert.deepEqual(await readdir(`${folderPath}.moved`), [])
+  },
+)
+
+// Value: protects=the learner whose launcher folder was replaced by another real folder before the first write: the call ends with the sentence that another folder took the path, not "What stands at that path is not a folder", and nothing is written into the new folder; fails_when=a real folder is called no folder, or the first file is written into the folder that took the path; why_new=the swap tests above put a link at the path, which the old sentence tells right; no_claim=a swap after the check and before the write; Windows; the swap is made by a stand-in for the resolution of the folder's path
+test(
+  'a real folder that takes the launcher folder path before its first file is written is refused as another folder that took it',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp')
+    const { placeClaudeLauncher: placeWithSwap } = await loadLauncherWithSteps({
+      beforeFirstCheck: async () => {
+        await rename(folderPath, `${folderPath}.moved`)
+        await mkdir(folderPath)
+      },
+    })
+    // Act
+    const failure = await messageOf(
+      placeWithSwap(paths.storageRoot, paths.bridgePath),
+    )
+    // Assert
+    assert.equal(failure, takenSentence(folderPath))
+    assert.deepEqual(await readdir(folderPath), [])
+  },
+)
+
+// Value: protects=the learner whose launcher folder their account cannot open: the setup ends with a sentence that names the folder (Codebook's launcher folder, with its path) and what to change, and keeps the system's `EACCES` as `code`, not a bare `EACCES` without a path; fails_when=the message names no folder or `code` is lost; no_claim=a folder another account owns (the mode change's `EPERM`, which the folder step's own tests take with a stand-in); Windows; an account that is root, which opens any folder
+test(
+  'a launcher folder the account cannot open is refused with a sentence that names the folder and keeps the EACCES code',
+  POSIX_NON_ROOT_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp')
+    await mkdir(folderPath, { mode: 0o300 })
+    await chmod(folderPath, 0o300)
+    // Act
+    const failure = await placeClaudeLauncher(
+      paths.storageRoot,
+      paths.bridgePath,
+    ).then(
+      () => undefined,
+      (error: Error & { code?: string }) => ({
+        message: error.message,
+        code: error.code,
+      }),
+    )
+    // Assert
+    assert.deepEqual(failure, {
+      message: `Codebook's launcher folder could not be opened and limited to your account: ${folderPath}. The system said: EACCES: permission denied, open '${folderPath}'. Your account needs to own that folder and be allowed to open it. Change that, or move the folder elsewhere, then try again.`,
+      code: 'EACCES',
+    })
   },
 )
 

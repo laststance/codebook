@@ -7,6 +7,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
@@ -62,6 +63,10 @@ async function loadWith(stand: {
     real: typeof fileSystem.realpath,
     ...args: Parameters<typeof fileSystem.realpath>
   ) => Promise<unknown>
+  open?: (
+    real: typeof fileSystem.open,
+    ...args: Parameters<typeof fileSystem.open>
+  ) => Promise<unknown>
 }) {
   return loadModule<typeof MakePrivateAgentFolderModule>(
     resolve(__dirname, '../utils/makePrivateAgentFolder.js'),
@@ -75,6 +80,10 @@ async function loadWith(stand: {
         ...(stand.realpath && {
           realpath: (...args: Parameters<typeof fileSystem.realpath>) =>
             stand.realpath!(fileSystem.realpath, ...args),
+        }),
+        ...(stand.open && {
+          open: (...args: Parameters<typeof fileSystem.open>) =>
+            stand.open!(fileSystem.open, ...args),
         }),
       },
     },
@@ -260,5 +269,197 @@ test(
     // Assert
     assert.equal(failure, linkSentence(agentFolder))
     assert.deepEqual(await readdir(elsewhere), [])
+  },
+)
+
+/** How the launcher's folder is named: the wording `placeClaudeLauncher` gives. */
+const LAUNCHER_WORDING = {
+  subject: "Codebook's launcher folder",
+  saysAnotherFolderTookThePath: true,
+}
+
+/** The sentence of a path where a link stands, for the launcher's folder. */
+const launcherLinkSentence = (path: string): string =>
+  `Codebook's launcher folder is not a regular directory: ${path}. That path is a link, and Codebook writes through no link. Put the folder it points to in the link's place, or remove the link (Codebook then makes an empty folder there), then try again.`
+
+/** The sentence of a path that another real folder took after the folder was limited, for the launcher's folder. */
+const launcherTakenSentence = (path: string): string =>
+  `Codebook's launcher folder changed while Codebook was working in it: ${path}. Another folder took that path. Try again, and if it happens again, stop whatever replaces that folder.`
+
+/** The message and the system `code` of the error a promise ends with; `undefined` when it ends well. @example await failureOf(Promise.reject(Object.assign(new Error('x'), { code: 'EPERM' }))) // => { message: 'x', code: 'EPERM' } */
+const failureOf = (
+  promise: Promise<unknown>,
+): Promise<{ message: string; code?: string } | undefined> =>
+  promise.then(
+    () => undefined,
+    (error: Error & { code?: string }) => ({
+      message: error.message,
+      code: error.code,
+    }),
+  )
+
+// Value: protects=the learner who has a link where the folder of another entry (the launcher's folder) should stand: the refusal names that folder in the wording its caller gives and not "Agent folder"; fails_when=the sentence says "Agent folder" for a folder that holds a launcher; no_claim=the agent folder's own wording (the tests above), and how the editor shows the sentence
+test(
+  'a link at a folder named by its caller is refused with the caller\'s name for the folder, not "Agent folder"',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { agentFolder, elsewhere } = await agentPaths(context)
+    await mkdir(join(agentFolder, '..'))
+    await symlink(elsewhere, agentFolder)
+    const { makePrivateAgentFolder } = await loadWith({})
+    // Act
+    const failure = await messageOf(
+      makePrivateAgentFolder(agentFolder, constants, LAUNCHER_WORDING),
+    )
+    // Assert
+    assert.equal(failure, launcherLinkSentence(agentFolder))
+    assert.equal((await stat(elsewhere)).mode & 0o777, 0o755)
+  },
+)
+
+// Value: protects=the learner whose launcher folder was replaced by another real folder while Codebook worked in it: the sentence says that another folder took the path, not that "What stands at that path is not a folder"; fails_when=the sentence calls a real folder no folder; why_new=every refusal test above swaps in a link or a file, which the old sentence tells right; seam=the resolution of the path (stand-in) moves the folder aside and puts an empty folder in its place right before it answers; no_claim=the agent folder, whose sentence for a replaced folder stays as its start tests pin it
+test(
+  'a real folder that takes the path after the check is refused as another folder that took it, not as no folder',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { agentFolder } = await agentPaths(context)
+    let swapped = false
+    const { makePrivateAgentFolder } = await loadWith({
+      realpath: async (real, ...args) => {
+        if (!swapped) {
+          swapped = true
+          // not cleanup: the race moves the checked folder away and puts another folder in its place at this step.
+          await rename(agentFolder, `${agentFolder}-moved-aside`)
+          await mkdir(agentFolder)
+        }
+        return real(...args)
+      },
+    })
+    // Act
+    const failure = await messageOf(
+      makePrivateAgentFolder(agentFolder, constants, LAUNCHER_WORDING),
+    )
+    // Assert
+    assert.equal(failure, launcherTakenSentence(agentFolder))
+    assert.deepEqual(await readdir(agentFolder), [])
+  },
+)
+
+// Value: protects=the learner whose folder was swapped for a link to nothing after its checks: the refusal is the folder's sentence for a link, not the raw `ENOENT: no such file or directory, realpath`; fails_when=the raw system error is shown, which names no folder and no step; seam=the resolution of the path (stand-in) swaps the folder for a link to a path that does not exist right before it answers; no_claim=Windows junctions
+test(
+  'a folder swapped for a link to nothing after its checks is refused with the folder sentence, not a raw realpath error',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { agentFolder, storage } = await agentPaths(context)
+    let swapped = false
+    const { makePrivateAgentFolder } = await loadWith({
+      realpath: async (real, ...args) => {
+        if (!swapped) {
+          swapped = true
+          // not cleanup: the race swaps the checked folder for a link to nothing at this step.
+          await rm(agentFolder, { recursive: true })
+          await symlink(join(storage, 'does-not-exist'), agentFolder)
+        }
+        return real(...args)
+      },
+    })
+    // Act
+    const failure = await messageOf(
+      makePrivateAgentFolder(agentFolder, constants, LAUNCHER_WORDING),
+    )
+    // Assert
+    assert.equal(failure, launcherLinkSentence(agentFolder))
+  },
+)
+
+// Value: protects=the learner whose folder was removed after its checks: the refusal names the folder and says nothing stands there, not the raw `ENOENT`; fails_when=the raw system error is shown; seam=the resolution of the path (stand-in) removes the folder right before it answers; no_claim=what a retry makes (the folder step makes the missing folder, as the sentence says)
+test(
+  'a folder removed after its checks is refused with a sentence that says nothing stands at the path, not a raw realpath error',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { agentFolder } = await agentPaths(context)
+    let swapped = false
+    const { makePrivateAgentFolder } = await loadWith({
+      realpath: async (real, ...args) => {
+        if (!swapped) {
+          swapped = true
+          // not cleanup: the race removes the checked folder at this step.
+          await rm(agentFolder, { recursive: true })
+        }
+        return real(...args)
+      },
+    })
+    // Act
+    const failure = await messageOf(
+      makePrivateAgentFolder(agentFolder, constants, LAUNCHER_WORDING),
+    )
+    // Assert
+    assert.equal(
+      failure,
+      `Codebook's launcher folder is gone: ${agentFolder}. Nothing stands at that path. Try again, and Codebook makes the folder again.`,
+    )
+  },
+)
+
+// Value: protects=the learner whose folder their account cannot open (no right to read it): the error names the folder and says what to change, keeps the system's `EACCES` as its `code`, and does not show the bare system error; fails_when=the message carries no path, or `code` is lost for a caller that branches on it; no_claim=a system that has no owner-only mode (Windows); an account that is root, which opens any folder
+test(
+  'a folder the account cannot open is refused with a sentence that names the folder and keeps the EACCES code',
+  { skip: process.platform === 'win32' || process.getuid?.() === 0 },
+  async (context) => {
+    // Arrange
+    const { agentFolder } = await agentPaths(context)
+    await mkdir(agentFolder, { recursive: true })
+    await chmod(agentFolder, 0o300)
+    const { makePrivateAgentFolder } = await loadWith({})
+    // Act
+    const failure = await failureOf(
+      makePrivateAgentFolder(agentFolder, constants, LAUNCHER_WORDING),
+    )
+    // Assert
+    assert.deepEqual(failure, {
+      message: `Codebook's launcher folder could not be opened and limited to your account: ${agentFolder}. The system said: EACCES: permission denied, open '${agentFolder}'. Your account needs to own that folder and be allowed to open it. Change that, or move the folder elsewhere, then try again.`,
+      code: 'EACCES',
+    })
+  },
+)
+
+// Value: protects=the learner whose folder another account owns, where the mode change through the opened folder fails with `EPERM: operation not permitted, fchmod` and no path: the error names the folder, keeps `EPERM` as its `code`, and does not show the bare system error; fails_when=the message carries no path, or `code` is lost; seam=the open (stand-in) hands back the real opened folder whose mode change throws `EPERM`, since a test cannot make another account own a folder; no_claim=the system's own text for a real foreign folder
+test(
+  'a folder whose mode the account may not change is refused with a sentence that names the folder and keeps the EPERM code',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { agentFolder } = await agentPaths(context)
+    await mkdir(agentFolder, { recursive: true })
+    const { makePrivateAgentFolder } = await loadWith({
+      open: async (real, ...args) => {
+        const handle = await real(...args)
+        return {
+          stat: (...statArgs: Parameters<typeof handle.stat>) =>
+            handle.stat(...statArgs),
+          chmod: () =>
+            Promise.reject(
+              Object.assign(
+                new Error('EPERM: operation not permitted, fchmod'),
+                { code: 'EPERM' },
+              ),
+            ),
+          close: (): Promise<void> => handle.close(),
+        }
+      },
+    })
+    // Act
+    const failure = await failureOf(
+      makePrivateAgentFolder(agentFolder, constants, LAUNCHER_WORDING),
+    )
+    // Assert
+    assert.deepEqual(failure, {
+      message: `Codebook's launcher folder could not be opened and limited to your account: ${agentFolder}. The system said: EPERM: operation not permitted, fchmod. Your account needs to own that folder and be allowed to open it. Change that, or move the folder elsewhere, then try again.`,
+      code: 'EPERM',
+    })
   },
 )
