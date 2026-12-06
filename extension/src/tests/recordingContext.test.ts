@@ -497,6 +497,8 @@ test('a browser run that stops while its saved study’s recording context is be
     })
   // A rename that fails before any look waits for it rejects the checkpoint too; this keeps the same rejection from also being unhandled here.
   void published.catch(() => undefined)
+  // What the read-back's look at the held temporary file answered, so the test knows that the race ran.
+  let heldTemporaryLook: string | undefined
   const harness = await contextHarness({
     ...recordingDiskIo,
     async json(path, value, limit) {
@@ -523,6 +525,10 @@ test('a browser run that stops while its saved study’s recording context is be
       if (String(parameters[0]) === heldTemporary) {
         publish()
         await published
+        return lstat(...parameters).catch((error: NodeJS.ErrnoException) => {
+          heldTemporaryLook = error.code
+          throw error
+        })
       }
       return lstat(...parameters)
     },
@@ -556,8 +562,8 @@ test('a browser run that stops while its saved study’s recording context is be
 
     // Act
     const answer = await harness.service.stopForTool(harness.receipt)
-    // The read-back's look at the temporary file publishes the held write; a read-back that never looks at it (it skips the store's temporary names) would leave the write held for good, so the release is made here too.
-    publish()
+    // The race ran: the stop's read-back looked at the held temporary file and found it gone before the stop answered. A read-back that never looks at it leaves the write held, and this failure's release in `finally` ends the test.
+    assert.equal(heldTemporaryLook, 'ENOENT')
     await releasedCheckpoint
     await harness.checkpoint()
     const index = await harness.store.read(
@@ -588,7 +594,7 @@ test('a browser run that stops while its saved study’s recording context is be
   }
 })
 
-// Value: protects=a complete explained browser run saving a complete replay when the reader's checkpoint replaces the recording's context while the run stops, on a filesystem whose listing reports no entry type: Node's directory iterator looks at each entry itself before it yields it, its look at the context's temporary file fails with ENOENT once the write renamed it, and the stop still answers no HISTORY_SEAL_FAILED, the recording reads finalized and sealed complete, and the recorded study is demonstrated; fails_when=the read-back's inventory takes the listing's own ENOENT on `context.json.<uuid>.tmp` for a lost file (only its own look skips a vanished temporary file), so codebook_stop answers HISTORY_SEAL_FAILED and the learner reads "Learning partially saved"; why_new=Cycle 0165 ship review pass 1 (Codex outside voice 1: the test above covers only the inventory's own look); seam=the store's io.json stand-in holds the context write between its temporary file and its rename, and node:fs/promises opendir wraps the real listing so that, at the held temporary file, it lets the rename finish and looks at the file as Node's iterator does; no_claim=a real filesystem without entry types, the native timing of the reader's checkpoint, Windows rename semantics
+// Value: protects=a complete explained browser run saving a complete replay when the reader's checkpoint replaces the recording's context while the run stops, on a filesystem whose listing reports no entry type: Node's directory iterator looks at each entry itself before it yields it, its look at the context's temporary file fails with ENOENT once the write renamed it, and the stop still answers no HISTORY_SEAL_FAILED, the recording reads finalized and sealed complete, and the recorded study is demonstrated; fails_when=the read-back's inventory takes the listing's own ENOENT on `context.json.<uuid>.tmp` for a lost file (as before pass 1, when only its own look at an entry let a vanished temporary file pass), so codebook_stop answers HISTORY_SEAL_FAILED and the learner reads "Learning partially saved"; why_new=Cycle 0165 ship review pass 1 (Codex outside voice 1: the test above covers only the inventory's own look); seam=the store's io.json stand-in holds the context write between its temporary file and its rename, and node:fs/promises opendir wraps the real listing so that, at the held temporary file, it lets the rename finish and looks at the file as Node's iterator does; no_claim=a real filesystem without entry types, the native timing of the reader's checkpoint, Windows rename semantics
 test('a browser run that stops while its context is being replaced on a filesystem whose listing looks at each entry seals its recording complete instead of answering HISTORY_SEAL_FAILED', async (context) => {
   // Arrange: the checkpoint's context write stops between its temporary file and its rename.
   let heldTemporary: string | undefined,
@@ -603,6 +609,8 @@ test('a browser run that stops while its context is being replaced on a filesyst
     })
   // A rename that fails before any listing waits for it rejects the checkpoint too; this keeps the same rejection from also being unhandled here.
   void published.catch(() => undefined)
+  // What the listing's own look at the held temporary file answered, so the test knows that the race ran.
+  let heldTemporaryLook: string | undefined
   const harness = await contextHarness({
     ...recordingDiskIo,
     async json(path, value, limit) {
@@ -629,7 +637,12 @@ test('a browser run that stops while its context is being replaced on a filesyst
         if (join(directory, entry.name) === heldTemporary) {
           publish()
           await published
-          await fsPromises.lstat(join(directory, entry.name))
+          await fsPromises
+            .lstat(join(directory, entry.name))
+            .catch((error: NodeJS.ErrnoException) => {
+              heldTemporaryLook = error.code
+              throw error
+            })
         }
         yield entry
       }
@@ -664,8 +677,8 @@ test('a browser run that stops while its context is being replaced on a filesyst
 
     // Act
     const answer = await harness.service.stopForTool(harness.receipt)
-    // A read-back that never lists the held temporary file would leave the write held for good, so the release is made here too.
-    publish()
+    // The race ran: the stop's read-back listed the held temporary file and the listing's look found it gone before the stop answered. A read-back that never lists it leaves the write held, and this failure's release in `finally` ends the test.
+    assert.equal(heldTemporaryLook, 'ENOENT')
     await releasedCheckpoint
     await harness.checkpoint()
     const index = await harness.store.read(

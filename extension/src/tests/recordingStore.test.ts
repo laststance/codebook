@@ -544,7 +544,7 @@ test('a sealed recording whose frame image disappears between the folder listing
   })
 })
 
-// Value: protects=a recording folder whose store temporary file cannot be looked at (the look answers EACCES) failing its inventory with that error, so only a temporary file that is gone, never one that is unreadable, is skipped; fails_when=the inventory skips every failure of the look at a temporary name, so an entry it cannot inspect stays out of the recording's byte bounds; pins unchanged behavior: shown red with a mutant inventory that skips every error for temporary names; seam=node:fs/promises lstat answers EACCES for a context temporary file the folder holds; no_claim=a real permission denial of the operating system
+// Value: protects=a recording folder whose store temporary file cannot be looked at (the look answers EACCES) failing its inventory with that error, so only a temporary file that is gone, never one that is unreadable, sends the inventory to list the folder again; fails_when=the inventory skips every failure of the look at a temporary name, so an entry it cannot inspect stays out of the recording's byte bounds; pins unchanged behavior: shown red with a mutant inventory that skips every error for temporary names; seam=node:fs/promises lstat answers EACCES for a context temporary file the folder holds; no_claim=a real permission denial of the operating system
 test('a recording inventory whose store temporary file cannot be looked at fails with that error and does not skip the file', async (context) => {
   // Arrange: a sealed recording whose folder holds a context temporary file the look at it refuses.
   const { store, binding } = await recordingHarness(context),
@@ -596,8 +596,8 @@ test('a recording inventory refuses a link under a store temporary name as a non
   await assert.rejects(inventory, /non-regular file/)
 })
 
-// Value: protects=a recording whose header, context and seal writes each leave a temporary file beside it that is renamed into place or removed after the folder's listing named it (another window reading while the run saves and seals): the inventory skips each of the three and answers the recording's own bytes, so the read and the save of a context go on; fails_when=the skip knows fewer store temporary names than the three writes make (its pattern narrows to the context's), so a header's or a seal's temporary file that is gone since the listing fails the read with ENOENT, or is counted into the recording's bytes; why_new=recordingContext.test.ts holds only the context's temporary file through the race, and the tests above pin what the skip must not pass; none pins that the header's and the seal's temporary names are skipped; seam=none; no_claim=a real second window or a temporary file that stays in the folder (a mock of node:fs/promises lstat removes each temporary file just before the inventory looks at it)
-test('a recording inventory skips the header, context and seal temporary files that are gone since the folder listing and counts only the recording’s own bytes', async (context) => {
+// Value: protects=a recording whose header, context and seal writes each leave a temporary file beside it that is renamed into place or removed after the folder's listing named it (another window reading while the run saves and seals): the inventory lists the folder again after each of the three (one listing and three more) and answers the recording's own bytes, so the read and the save of a context go on; fails_when=the rescan knows fewer store temporary names than the three writes make (its pattern narrows to the context's), so a header's or a seal's temporary file that is gone since the listing fails the read with ENOENT, or is counted into the recording's bytes; why_new=recordingContext.test.ts holds only the context's temporary file through the race, and the tests above pin what the rescan must not pass; none pins that the header's and the seal's temporary names send the inventory to list the folder again; seam=none; no_claim=a real second window or a temporary file that stays in the folder (a mock of node:fs/promises lstat removes each temporary file just before the inventory looks at it)
+test('a recording inventory whose header, context and seal temporary files are gone since the folder listing lists the folder again and counts only the recording’s own bytes', async (context) => {
   // Arrange: a sealed recording with one frame, and a folder that also holds one temporary file of each atomic write.
   const { store, binding } = await recordingHarness(context),
     writer = await store.start(binding, 0)
@@ -632,7 +632,7 @@ test('a recording inventory skips the header, context and seal temporary files t
   assert.equal(inventory.totalBytes, inventoryWithoutTemporaries.totalBytes)
 })
 
-// Value: protects=a recording read while another write of it still holds its temporary file (the run's context checkpoint, or its header or seal write, between creating the file and renaming it into place): the inventory accepts the store's three temporary names and counts their bytes, so the read and the save of a context go on instead of refusing the recording as holding unknown files; fails_when=the unknown-file check stops allowing the store's temporary names (the allowance is dropped, or its pattern narrows), so a recording read in that moment fails with "Recording contains unknown files." and the run's stop answers HISTORY_SEAL_FAILED; why_new=the skip test above removes its temporary files before the inventory looks at them and the three tests before it fail before that check, so no test leaves a regular temporary file in the folder through an inventory; seam=none; no_claim=a write that really holds the file (real temporary files with the store's names are written beside the recording by hand) or a temporary name another writer makes
+// Value: protects=a recording read while another write of it still holds its temporary file (the run's context checkpoint, or its header or seal write, between creating the file and renaming it into place): the inventory accepts the store's three temporary names and counts their bytes, so the read and the save of a context go on instead of refusing the recording as holding unknown files; fails_when=the unknown-file check stops allowing the store's temporary names (the allowance is dropped, or its pattern narrows), so a recording read in that moment fails with "Recording contains unknown files." and the run's stop answers HISTORY_SEAL_FAILED; why_new=the test above removes its temporary files before the inventory looks at them and the three tests before it fail before that check, so no test leaves a regular temporary file in the folder through an inventory; seam=none; no_claim=a write that really holds the file (real temporary files with the store's names are written beside the recording by hand) or a temporary name another writer makes
 test('a recording inventory accepts the header, context and seal temporary files an atomic write still holds and counts their bytes', async (context) => {
   // Arrange: a sealed recording with one frame, and a folder that also holds one two-byte temporary file of each atomic write.
   const { store, binding } = await recordingHarness(context),
@@ -672,7 +672,7 @@ async function* listingOf(
   }
 }
 
-// Value: protects=a complete recording read back while its context is saved, on a filesystem whose listing reports no entry type: Node's directory iterator looks at each entry itself before it yields it, its look at the context's temporary file (renamed into place meanwhile) fails with ENOENT before the inventory's own look, and the inventory lists the folder again and counts the context file; fails_when=the inventory takes the listing's own ENOENT for a lost file of the recording (only its own look at an entry skips a vanished temporary file), so the run's stop reads its sealed recording back as HISTORY_SEAL_FAILED and the learner reads "Learning partially saved"; why_new=Cycle 0165 ship review pass 1 (Codex outside voice 1, reproduced with Node 24's real iterator on DT_UNKNOWN); seam=node:fs/promises opendir: the first listing names the folder's entries as read when it began and, at the context's temporary file, renames it to context.json and looks at it as Node's iterator does; later listings are real; no_claim=a real filesystem without entry types (APFS and ext4 report them), Windows rename semantics
+// Value: protects=a complete recording read back while its context is saved, on a filesystem whose listing reports no entry type: Node's directory iterator looks at each entry itself before it yields it, its look at the context's temporary file (renamed into place meanwhile) fails with ENOENT before the inventory's own look, and the inventory lists the folder again and counts the context file; fails_when=the inventory takes the listing's own ENOENT for a lost file of the recording (as before pass 1, when only its own look at an entry let a vanished temporary file pass), so the run's stop reads its sealed recording back as HISTORY_SEAL_FAILED and the learner reads "Learning partially saved"; why_new=Cycle 0165 ship review pass 1 (Codex outside voice 1, reproduced with Node 24's real iterator on DT_UNKNOWN); seam=node:fs/promises opendir: the first listing names the folder's entries as read when it began and, at the context's temporary file, renames it to context.json and looks at it as Node's iterator does; later listings are real; no_claim=a real filesystem without entry types (APFS and ext4 report them), Windows rename semantics
 test('a recording inventory whose folder listing fails on a context temporary file renamed into place during the listing lists the folder again and counts the context file', async (context) => {
   // Arrange: a sealed recording with one frame, and a context save's 14-byte temporary file in its folder.
   const { store, binding } = await recordingHarness(context),
@@ -830,6 +830,136 @@ test('a recording inventory whose folder listing fails on a vanished context tem
   assert.equal(listingCount, 4)
 })
 
+// Value: protects=the recording's byte total when a fresh store temporary file vanishes during every scan: no scan during which a temporary file vanished answers, so after one listing and three more the inventory fails with the last look's ENOENT instead of answering a total that may leave out the file a temporary became; fails_when=the last scan skips a listed temporary file that is gone at the inventory's look and answers its counts (measured in review: 400 bytes answered with 500 published); why_new=Cycle 0165 ship review pass 2 (Codex outside voice 2, Codex structured P2, the specialist's testing note: no test reached the last scan's skip); seam=node:fs/promises opendir: every listing names the folder's real entries and then a fresh context temporary name that no file holds, so the inventory's own look finds it gone; the listings counted; no_claim=a real folder whose temporary files keep vanishing, a listing that a rename overtakes without any error
+test('a recording inventory whose every listing names a fresh context temporary file that is gone at its look fails with that missing file after one listing and three more', async (context) => {
+  // Arrange: a sealed recording with one frame, whose every listing ends with a context temporary file of its own that is gone when the inventory looks at it.
+  const { store, binding } = await recordingHarness(context),
+    writer = await store.start(binding, 0)
+  writer.frame({ bytes: png, elapsedMs: 10, kind: 'stream' })
+  await writer.finish(100)
+  const temporaryNames: string[] = []
+  context.mock.method(fsPromises, 'opendir', async (directory: string) => {
+    const temporaryName = `context.json.${randomUUID()}.tmp`
+    temporaryNames.push(temporaryName)
+    return listingOf(
+      [...(await readdir(directory)), temporaryName],
+      async () => undefined,
+    )
+  })
+
+  // Act
+  const outcome = await store.inventory(binding.studyId).then(
+    (counts) => ({ counts }),
+    (error: NodeJS.ErrnoException) => ({
+      code: error.code,
+      syscall: error.syscall,
+      path: error.path,
+    }),
+  )
+
+  // Assert: four listings, and the inventory's failure is the look at the fourth listing's temporary file.
+  assert.equal(temporaryNames.length, 4)
+  assert.deepEqual(outcome, {
+    code: 'ENOENT',
+    syscall: 'lstat',
+    path: join(store.path(binding.studyId), temporaryNames[3]!),
+  })
+})
+
+// Value: protects=the folder a rescan of the inventory reads: before it lists the folder again, the folder at the recording's pathname must still be the one the first scan was allowed to read (the same device and inode), so a folder put in its place is never counted and a context save is never bounded by its files; fails_when=the rescan opens the saved pathname again without looking at what stands there, so it counts the other folder and the inventory answers its counts; why_new=Cycle 0165 ship review pass 2 (Codex outside voice 1, Codex structured P1); seam=node:fs/promises opendir: the first listing names a context temporary file of the folder and, at its look, moves the real folder aside, makes an empty folder at its pathname and looks at the temporary file there with the real ENOENT; later listings are real; no_claim=a folder replaced during one scan (checked and then opened by its pathname, as before Cycle 0165)
+test('a recording inventory whose folder is replaced by another folder before it lists the folder again fails as a changed location and never counts the other folder', async (context) => {
+  // Arrange: a sealed recording with one frame; while its first listing looks at a context temporary file, an empty folder takes the recording folder's place.
+  const { store, binding } = await recordingHarness(context),
+    writer = await store.start(binding, 0)
+  writer.frame({ bytes: png, elapsedMs: 10, kind: 'stream' })
+  await writer.finish(100)
+  const temporaryName = `context.json.${randomUUID()}.tmp`
+  const opendir = fsPromises.opendir.bind(fsPromises)
+  let listingCount = 0
+  context.mock.method(fsPromises, 'opendir', async (directory: string) => {
+    listingCount += 1
+    if (listingCount > 1) return opendir(directory)
+    return listingOf([temporaryName], async (name) => {
+      await rename(directory, `${directory}-aside`)
+      await mkdir(directory)
+      await fsPromises.lstat(join(directory, name))
+    })
+  })
+
+  // Act
+  const outcome = await store.inventory(binding.studyId).then(
+    (counts) => ({ counts }),
+    (error: Error) => ({ failure: error.message }),
+  )
+
+  // Assert: the inventory names the changed folder, and no second listing counted the empty one.
+  assert.deepEqual(outcome, {
+    failure: 'Recording location changed during reading.',
+  })
+  assert.equal(listingCount, 1)
+})
+
+// Value: protects=the folder a rescan of the inventory reads when a link takes the recording folder's place: the rescan validates the location again as the first scan did, so it refuses the link instead of following it to another folder and counting that folder's files; fails_when=the rescan opens the saved pathname again, follows the link and answers the linked folder's counts; why_new=Cycle 0165 ship review pass 2 (Codex outside voice 1, Codex structured P1: a link in the folder's place); seam=node:fs/promises opendir: the first listing names a context temporary file of the folder and, at its look, moves the real folder aside, puts a link to an empty folder at its pathname and looks at the temporary file through it with the real ENOENT; later listings are real; no_claim=a link put in place during one scan (checked and then opened by its pathname, as before Cycle 0165), Windows links
+test('a recording inventory whose folder is replaced by a link to another folder before it lists the folder again fails and never counts the linked folder', async (context) => {
+  // Arrange: a sealed recording with one frame; while its first listing looks at a context temporary file, a link to an empty folder takes the recording folder's place.
+  const {
+      directory: learningDirectory,
+      store,
+      binding,
+    } = await recordingHarness(context),
+    writer = await store.start(binding, 0)
+  writer.frame({ bytes: png, elapsedMs: 10, kind: 'stream' })
+  await writer.finish(100)
+  const temporaryName = `context.json.${randomUUID()}.tmp`,
+    elsewhere = join(learningDirectory, 'elsewhere')
+  const opendir = fsPromises.opendir.bind(fsPromises)
+  let listingCount = 0
+  context.mock.method(fsPromises, 'opendir', async (directory: string) => {
+    listingCount += 1
+    if (listingCount > 1) return opendir(directory)
+    return listingOf([temporaryName], async (name) => {
+      await rename(directory, `${directory}-aside`)
+      await mkdir(elsewhere)
+      await symlink(elsewhere, directory)
+      await fsPromises.lstat(join(directory, name))
+    })
+  })
+
+  // Act
+  const outcome = await store.inventory(binding.studyId).then(
+    (counts) => ({ counts }),
+    (error: Error) => ({ failure: error.message }),
+  )
+
+  // Assert: the inventory refuses what stands at the folder's pathname, and no second listing counted the linked folder.
+  assert.deepEqual(outcome, {
+    failure: 'Recording location is not a regular directory.',
+  })
+  assert.equal(listingCount, 1)
+})
+
+// Value: protects=the store's temporary name as its writer makes it (a version 4 randomUUID with the RFC variant: its third group starts with 4, its fourth with 8, 9, a or b): a file of the recording's folder named with the all-zero UUID is an unknown file, so the inventory refuses it; fails_when=the temporary-name pattern accepts any lowercase UUID shape, so a file no write of the store made is counted as its temporary file, and its loss sends the inventory to list the folder again; why_new=Cycle 0165 ship review pass 2 (Codex outside voice 4, Codex structured P2); seam=none (a real file named context.json.00000000-0000-0000-0000-000000000000.tmp beside the recording); no_claim=other UUID versions or variants
+test('a recording inventory refuses a file named like a context temporary file with the all-zero UUID as an unknown file', async (context) => {
+  // Arrange: a sealed recording with one frame, and a file whose name holds the all-zero UUID where a temporary file holds its randomUUID.
+  const { store, binding } = await recordingHarness(context),
+    writer = await store.start(binding, 0)
+  writer.frame({ bytes: png, elapsedMs: 10, kind: 'stream' })
+  await writer.finish(100)
+  await writeFile(
+    join(
+      store.path(binding.studyId),
+      'context.json.00000000-0000-0000-0000-000000000000.tmp',
+    ),
+    '{}',
+  )
+
+  // Act
+  const inventory = store.inventory(binding.studyId)
+
+  // Assert
+  await assert.rejects(inventory, /Recording contains unknown files\./)
+})
+
 // Value: protects=the store's temporary name as its writer makes it (a lowercase randomUUID in its 8-4-4-4-12 shape): a file of the recording's folder whose name holds 36 hyphens in that place is an unknown file, so the inventory refuses it; fails_when=the temporary-name pattern accepts any 36 hex digits and hyphens, so a file no write of the store made is counted as its temporary file; why_new=Cycle 0165 ship review pass 1 (Codex structured note 2); seam=none (a real file named context.json.<36 hyphens>.tmp beside the recording); no_claim=other malformed names (an uppercase UUID, a UUID of another shape)
 test('a recording inventory refuses a file named like a context temporary file with 36 hyphens in place of its UUID as an unknown file', async (context) => {
   // Arrange: a sealed recording with one frame, and a file whose name holds 36 hyphens where a temporary file holds its UUID.
@@ -849,7 +979,7 @@ test('a recording inventory refuses a file named like a context temporary file w
   await assert.rejects(inventory, /Recording contains unknown files\./)
 })
 
-// Value: protects=a recording that loses a file named like a store temporary file but with 36 hyphens in place of its UUID between the listing and the look: that file is no temporary file of the store, so its loss fails the inventory instead of being skipped or sending it to list the folder again; fails_when=the temporary-name pattern accepts any 36 hex digits and hyphens, so the loss of a file no write of the store made is skipped as a vanished temporary file; why_new=Cycle 0165 ship review pass 1 (Codex structured note 2); seam=node:fs/promises lstat removes the file just before the inventory looks at it; no_claim=other malformed names
+// Value: protects=a recording that loses a file named like a store temporary file but with 36 hyphens in place of its UUID between the listing and the look: that file is no temporary file of the store, so its loss fails the inventory instead of sending it to list the folder again; fails_when=the temporary-name pattern accepts any 36 hex digits and hyphens, so the loss of a file no write of the store made is taken for a vanished temporary file; why_new=Cycle 0165 ship review pass 1 (Codex structured note 2); seam=node:fs/promises lstat removes the file just before the inventory looks at it; no_claim=other malformed names
 test('a recording inventory fails with the missing file when a file named like a context temporary file with 36 hyphens in place of its UUID is gone at its look', async (context) => {
   // Arrange: a sealed recording with one frame, and a file whose name holds 36 hyphens where a temporary file holds its UUID; it leaves the folder after the listing named it.
   const { store, binding } = await recordingHarness(context),

@@ -1415,7 +1415,7 @@ export const MAX_RECORDING_CONTEXT_BYTES = 8_388_608
 export const MAX_RECORDING_HEADER_BYTES = 65_536
 export const MAX_RECORDING_TOTAL_BYTES = 570_425_344
 export const MAX_RECORDING_METADATA_FILES = 8
-/** How many times `RecordingStore.inventory` lists a recording's folder again after one of the store's temporary files of that folder vanished during a scan (its write renamed it into place or removed it, so the scan may miss the file it became; Cycle 0165). A save renames its temporary file once, so three fresh listings outlast a context save, a seal and a header write landing in the same moment; the last scan skips a temporary file that is gone and throws a failure of the listing itself as it came. */
+/** How many times `RecordingStore.inventory` lists a recording's folder again after one of the store's temporary files of that folder vanished during a scan (its write renamed it into place or removed it, so the scan may have missed the file it became; Cycle 0165). No such scan answers, the last one included: after the bound the inventory fails with the last scan's ENOENT as it came. A save renames its temporary file once, so three fresh listings outlast a context save, a seal and a header write landing in the same moment; a failure needs a different temporary file to vanish in each of four scans in a row, and the read-back then fails as an unreadable recording rather than answer a count it cannot trust. */
 export const MAX_RECORDING_INVENTORY_RESCANS = 3
 export const RECORDING_SAMPLE_INTERVAL_MS = 50
 export const RECORDING_FRAME_PAGE_SIZE = 100
