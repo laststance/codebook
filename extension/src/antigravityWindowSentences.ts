@@ -1,4 +1,41 @@
+import { DEVIN_SETUP_ROLLBACK_BUDGET_MS } from './constants'
 import { SET_UP_AI_CHAT_COMMAND } from './utils/startOverBy'
+
+/** The title of the command that removes Codebook's Antigravity setup, as the sentences that ask to run it again name it. */
+const REMOVE_ANTIGRAVITY_SETUP_COMMAND = 'Codebook: Remove Antigravity Setup'
+
+/** How long, in seconds, a setup or removal command of an Antigravity window waits for a write of its saved setup before it answers ({@link DEVIN_SETUP_ROLLBACK_BUDGET_MS}). */
+const SAVED_SETUP_WAIT_SECONDS = DEVIN_SETUP_ROLLBACK_BUDGET_MS / 1_000
+
+/** What Check Again answers when its paste notice no longer belongs to this window's setup (the window changed its folder or the learner removed the setup since the notice was shown): it checked nothing, because a check would save the setup of the folder open now, or bring a removed setup back. */
+export const ANTIGRAVITY_NOTICE_OUTDATED_SENTENCE = `This notice belongs to the folder it was shown for, and this window changed its folder or removed that setup since, so Check Again checked nothing; run ${SET_UP_AI_CHAT_COMMAND} in the window of the repository you want to set up.`
+
+/** What Set Up AI Chat answers in an Antigravity window once a write of the window's saved setup (the setup's save, or the clear of a setup that failed) has waited {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} on the editor's storage: the write goes on in the saved setup's queue, so a later write never lands before it. */
+export const ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE = `The editor's storage has not answered Codebook's write of this window's saved Antigravity setup for ${SAVED_SETUP_WAIT_SECONDS} seconds and the write goes on, so wait, then run ${SET_UP_AI_CHAT_COMMAND} again or reload the window.`
+
+/** What Remove Antigravity Setup adds after its result once its clear of the window's saved setup has waited {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} on the editor's storage: the clear goes on in the saved setup's queue, and until it lands the next window load may still start the agent server, so the learner runs the removal again rather than reloading. */
+export const ANTIGRAVITY_REMOVAL_CLEAR_PENDING_SENTENCE = `The editor's storage has not answered Codebook's clear of this window's saved Antigravity setup for ${SAVED_SETUP_WAIT_SECONDS} seconds and the clear goes on, so wait, then run ${REMOVE_ANTIGRAVITY_SETUP_COMMAND} again.`
+
+/**
+ * The Output line once an Antigravity setup or removal whose command answered while a write of the saved setup still waited has ended, since the command can no longer say how.
+ * @param work - The run that ended.
+ * @param failure - What the run failed with, or `undefined` when it ended without failing.
+ * @returns One line.
+ * @example antigravityLateEndLine('setup') // => "Codebook's Antigravity setup ended now that the editor's storage answered; run Codebook: Set Up AI Chat again to see where it stands."
+ */
+export const antigravityLateEndLine = (
+  work: 'setup' | 'removal',
+  failure?: string,
+): string => {
+  const subject =
+    work === 'setup'
+      ? "Codebook's Antigravity setup"
+      : "Codebook's clear of the saved Antigravity setup"
+  // A failure is named as it was thrown; an end without one only says where to look next.
+  return failure === undefined
+    ? `${subject} ended now that the editor's storage answered; run ${work === 'setup' ? SET_UP_AI_CHAT_COMMAND : REMOVE_ANTIGRAVITY_SETUP_COMMAND} again to see where it stands.`
+    : `${subject} ended after the editor's storage answered: ${failure}`
+}
 
 /** What Set Up AI Chat answers in an Antigravity window whose workspace folders changed while the setup ran: the setup started no agent server and saved no setup for the folder now open, and the learner runs it again in the window of the repository they want. */
 export const ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE = `The workspace folder of this window changed while Antigravity setup was running, so Codebook started no agent server and saved no setup for the folder now open. Run ${SET_UP_AI_CHAT_COMMAND} again in the window of the repository you want to set up.`

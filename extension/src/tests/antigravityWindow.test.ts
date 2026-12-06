@@ -23,6 +23,7 @@ import type {
   AntigravitySetupInput,
   AntigravitySetupResult,
 } from '../antigravitySetup'
+import * as constants from '../constants'
 import * as cursorSkillDeployment from '../cursorSkillDeployment'
 import type * as ExtensionModule from '../extension'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -31,6 +32,7 @@ import { readAntigravityEntryToCopy } from '../utils/readAntigravityEntryToCopy'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { within } from './utils/within'
 
 type Command = (...args: unknown[]) => Promise<unknown>
 
@@ -88,7 +90,7 @@ async function newRepository(context: {
  * Loads the real activation boundary as one editor window whose server, studies and readers are stand-ins, so a test reads what the window registered and what the learner was told, without touching a user profile.
  * @param context - The test, which deactivates the window and removes its temporary folder afterwards.
  * @param editor - Which editor the window is ({@link EDITORS}).
- * @param options - `isClaudeCodeInstalled` whether the Claude Code extension is installed; `setUpAnswers` what the stand-in Antigravity setup answers, one per call (a thrown value is rejected); `pressButtons` the button the learner presses on each notification with buttons, one per notification (none is a dismissed notification; a function runs first, as another tool of the learner's changing a file while the notice stays open, and answers the button); `removalAnswer` the button of the removal's modal question; `removalFailure` what the stand-in removal throws; `learnerHome` the home folder whose `mcp_config.json` the Copy Entry button reads (the window's own home folder when none); `nodeSetting` the value of `codebook.nodeExecutable`; `refreshFailure` what the stand-in refresh at load throws; `folder` the repository folder an earlier window opened, which this window opens again (a new folder holding only `README.md` when none); `initialState` what the workspace storage holds when the window loads, as a window that was set up before holds its saved setup; `textDocuments` the documents the editor has open, which a test changes while a notice stays open (none when left out); `workspaceFolders` the folders the editor reports open (none when left out); `remoteName` the editor's `env.remoteName`, as an SSH, WSL or container window reports it (a local window when left out); `afterAgentFolderMade` what happens to the private agent folder once the real check made and limited it, before the start resolves its path; `duringServerStart` what happens while the stand-in server starts, after the start resolved that path and before it writes the descriptor.
+ * @param options - `isClaudeCodeInstalled` whether the Claude Code extension is installed; `setUpAnswers` what the stand-in Antigravity setup answers, one per call (a thrown value is rejected); `pressButtons` the button the learner presses on each notification with buttons, one per notification (none is a dismissed notification; a function runs first, as another tool of the learner's changing a file while the notice stays open, and answers the button); `removalAnswer` the button of the removal's modal question; `removalFailure` what the stand-in removal throws; `learnerHome` the home folder whose `mcp_config.json` the Copy Entry button reads (the window's own home folder when none); `nodeSetting` the value of `codebook.nodeExecutable`; `refreshFailure` what the stand-in refresh at load throws; `folder` the repository folder an earlier window opened, which this window opens again (a new folder holding only `README.md` when none); `initialState` what the workspace storage holds when the window loads, as a window that was set up before holds its saved setup; `textDocuments` the documents the editor has open, which a test changes while a notice stays open (none when left out); `workspaceFolders` the folders the editor reports open (none when left out); `remoteName` the editor's `env.remoteName`, as an SSH, WSL or container window reports it (a local window when left out); `afterAgentFolderMade` what happens to the private agent folder once the real check made and limited it, before the start resolves its path; `duringServerStart` what happens while the stand-in server starts, after the start resolved that path and before it writes the descriptor; `savedSetupBudgetMs` how long a command of the window waits for a write of its saved setup before it answers (the product's own budget when left out), so a test of a write the storage never answers ends in a fraction of a second.
  * @returns The window's commands, the context keys it set, the provider registrations it made, what its Claude Code and Antigravity steps were asked, what the learner was shown and the clipboard; `directory` is the repository folder the window opened, and its extension and storage folders lie elsewhere, as an editor keeps them outside the repository.
  * @example const window = await editorWindow(context, 'antigravity', { setUpAnswers: [READY] })
  */
@@ -113,6 +115,7 @@ async function editorWindow(
     remoteName?: string
     afterAgentFolderMade?: (agentFolder: string) => Promise<void>
     duringServerStart?: () => Promise<void>
+    savedSetupBudgetMs?: number
   } = {},
 ) {
   const directory = options.folder ?? (await newRepository(context))
@@ -141,7 +144,8 @@ async function editorWindow(
     heldStateWrites: Array<Promise<void>> = [],
     heldSkillReceiptReads: Array<Promise<void>> = [],
     failingStateWrites: Error[] = [],
-    heldReaderDisposals: Array<Promise<void>> = []
+    heldReaderDisposals: Array<Promise<void>> = [],
+    savedSetupWrites: unknown[] = []
   const contextKeys: Array<[string, unknown]> = [],
     executed: string[] = [],
     providerIds: string[] = [],
@@ -298,6 +302,12 @@ async function editorWindow(
     resolve(__dirname, '../extension.js'),
     {
       vscode,
+      ...(options.savedSetupBudgetMs !== undefined && {
+        './constants': {
+          ...constants,
+          DEVIN_SETUP_ROLLBACK_BUDGET_MS: options.savedSetupBudgetMs,
+        },
+      }),
       './service': { StudyService: Service },
       './environment': {
         requireWorkspace: () => currentFolder,
@@ -447,6 +457,11 @@ async function editorWindow(
           await held
         }
         if (failure) throw failure
+        // Copied into this test's realm when it lands, so a later write never changes what the log holds.
+        if (key === 'codebook.aiChatSetup')
+          savedSetupWrites.push(
+            value === undefined ? undefined : JSON.parse(JSON.stringify(value)),
+          )
         state.set(key, value)
       },
     },
@@ -474,6 +489,8 @@ async function editorWindow(
       const saved = state.get('codebook.aiChatSetup')
       return saved === undefined ? undefined : JSON.parse(JSON.stringify(saved))
     },
+    /** Every value the storage saved for the saved setup (`undefined` for a clear), in the order the writes landed. */
+    savedSetupWrites: (): unknown[] => [...savedSetupWrites],
     /** What the workspace storage holds now, for the window that loads next on the same repository. */
     savedState: (): Record<string, unknown> =>
       JSON.parse(JSON.stringify(Object.fromEntries(state))),
@@ -1763,6 +1780,138 @@ test('Stop Agent Server during Check Again clears the setup the first look saved
     text: `warning: Codebook could not finish the Antigravity entry step: ${STOP_HONORED_SENTENCE}`,
     actions: [],
   })
+})
+
+/** What Check Again answers when its paste notice no longer belongs to this window's setup. */
+const OUTDATED_NOTICE_SENTENCE =
+  'This notice belongs to the folder it was shown for, and this window changed its folder or removed that setup since, so Check Again checked nothing; run Codebook: Set Up AI Chat in the window of the repository you want to set up.'
+
+// Value: protects=the learner who leaves a paste notice open, opens another folder in the same window and then presses that notice's Check Again: the notice belongs to the folder it was shown for, so the press runs no setup, saves no setup for the folder now open and says in one sentence where to run the setup instead; fails_when=the press runs the setup for the folder now open and saves that folder's setup from the first folder's notice; no_claim=the real setup (a stand-in answers waiting, then ready) and the editor's folder event (sent by the test)
+test('a Check Again pressed after a folder change runs no setup and saves none for the folder now open', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [WAITING, READY],
+    pressButtons: [
+      async () => {
+        await window.changeFolder('/work/other-repository')
+        return 'Check Again'
+      },
+    ],
+  })
+  // Act
+  await window.commands.get('codebook.setupAiChat')!()
+  await waitUntil(
+    () => window.notices.length === 2,
+    'the paste notice and the answer of its Check Again',
+  )
+  await window.settle()
+  // Assert
+  assert.deepEqual(window.antigravityCalls, ['refresh', 'set up'])
+  assert.equal(window.savedSetup(), undefined)
+  assert.deepEqual(window.notices, [
+    { text: 'THE ENTRY TO PASTE', actions: PASTE_BUTTONS },
+    { text: `warning: ${OUTDATED_NOTICE_SENTENCE}`, actions: [] },
+  ])
+})
+
+// Value: protects=the learner who removes the Antigravity setup while a paste notice stays open and then presses that notice's Check Again: the notice belongs to the setup that was removed, so the press runs no setup and saves none (which would bring the removed setup back for the next window load) and says in one sentence where to run Set Up AI Chat instead; fails_when=Check Again runs the setup again after the removal and saves it; no_claim=what the removal does to the files (the setup tests; a stand-in answers here)
+test('a Check Again pressed after Remove Antigravity Setup runs no setup and leaves the setup removed', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [WAITING, READY],
+    removalAnswer: REMOVAL_ACTION,
+    pressButtons: [
+      async () => {
+        await window.commands.get('codebook.removeManagedAntigravitySetup')!()
+        return 'Check Again'
+      },
+    ],
+  })
+  // Act
+  await window.commands.get('codebook.setupAiChat')!()
+  await waitUntil(
+    () => window.notices.length === 3,
+    'the paste notice, the removal result and the answer of the Check Again',
+  )
+  await window.settle()
+  // Assert
+  assert.deepEqual(window.antigravityCalls, ['refresh', 'set up', 'remove'])
+  assert.equal(window.savedSetup(), undefined)
+  assert.deepEqual(window.notices, [
+    { text: 'THE ENTRY TO PASTE', actions: PASTE_BUTTONS },
+    { text: 'THE REMOVAL MESSAGE', actions: [] },
+    { text: `warning: ${OUTDATED_NOTICE_SENTENCE}`, actions: [] },
+  ])
+})
+
+/** What Set Up AI Chat answers once a write of the window's saved setup outlasted its budget. */
+const SAVE_PENDING_SENTENCE =
+  "The editor's storage has not answered Codebook's write of this window's saved Antigravity setup for 10 seconds and the write goes on, so wait, then run Codebook: Set Up AI Chat again or reload the window."
+
+/** What Remove Antigravity Setup adds after its result once its clear of the window's saved setup outlasted its budget. */
+const CLEAR_PENDING_SENTENCE =
+  "The editor's storage has not answered Codebook's clear of this window's saved Antigravity setup for 10 seconds and the clear goes on, so wait, then run Codebook: Remove Antigravity Setup again."
+
+/**
+ * Words what a command of the window ended with, so a test can wait for it within a bound.
+ * @param command - The command's run.
+ * @returns `resolved`, or the message the command failed with.
+ * @example await within(outcomeOf(window.commands.get('codebook.setupAiChat')!()), 5_000) // => 'resolved'
+ */
+function outcomeOf(command: Promise<unknown>): Promise<string> {
+  return command.then(
+    () => 'resolved',
+    (error: Error) => error.message,
+  )
+}
+
+// Value: protects=the learner whose editor storage never answers the save of the Antigravity setup: Set Up AI Chat answers once the save outlasted its budget with one sentence that names the pending save and what to do, a second Set Up AI Chat joins that answer, and Remove Antigravity Setup is held by neither: it removes, and answers with its result and the sentence of its own pending clear; once the storage answers, the setup's late save lands before the removal's clear, so the removal is never overwritten, and the late setup shows nothing; fails_when=the command waits for the save for ever (and the second command and the removal with it), or the late save lands after the removal's clear; no_claim=the 10-second budget itself (a stand-in constant shortens it to 300 ms, while the sentences name the product's 10 seconds); the storage is a stand-in that holds the write
+test("a save the storage never answers ends Set Up AI Chat and the removal within the budget, and lands before the removal's clear", async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY],
+    removalAnswer: REMOVAL_ACTION,
+    savedSetupBudgetMs: 300,
+  })
+  const releaseSave = window.holdNextStateWrite()
+  // Act
+  const first = within(
+    outcomeOf(window.commands.get('codebook.setupAiChat')!()),
+    5_000,
+  )
+  await waitUntil(
+    () => window.waitingStateWrites() === 1,
+    "the setup's save to wait for the storage",
+  )
+  const second = within(
+    outcomeOf(window.commands.get('codebook.setupAiChat')!()),
+    5_000,
+  )
+  const setupAnswers = await Promise.all([first, second])
+  const removalAnswer = await within(
+    outcomeOf(window.commands.get('codebook.removeManagedAntigravitySetup')!()),
+    5_000,
+  )
+  const writesWhileHeld = window.savedSetupWrites()
+  releaseSave()
+  await waitUntil(
+    () => window.savedSetupWrites().length === 2,
+    "the late save and the removal's clear to land",
+  )
+  await window.settle()
+  // Assert
+  assert.deepEqual(setupAnswers, [SAVE_PENDING_SENTENCE, SAVE_PENDING_SENTENCE])
+  assert.equal(removalAnswer, 'resolved')
+  assert.deepEqual(writesWhileHeld, [])
+  assert.deepEqual(window.savedSetupWrites(), [
+    { workspace: window.directory },
+    undefined,
+  ])
+  assert.equal(window.savedSetup(), undefined)
+  assert.deepEqual(window.antigravityCalls, ['refresh', 'set up', 'remove'])
+  assert.deepEqual(window.notices, [
+    { text: `THE REMOVAL MESSAGE ${CLEAR_PENDING_SENTENCE}`, actions: [] },
+  ])
 })
 
 // Value: protects=the learner whose removal of the Antigravity setup succeeded while the editor's storage refused the clear of the saved setup: the result still names what became of the skill and the entry, followed by the sentence that the saved setup stands and how to clear it; fails_when=the storage's failure replaces the removal's result, so the learner never reads the command that removes the entry; no_claim=the result's own words (the setup tests; a stand-in answers here)
