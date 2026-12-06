@@ -1,0 +1,11 @@
+import { SET_UP_AI_CHAT_COMMAND } from './utils/startOverBy'
+
+/** What Set Up AI Chat answers in an Antigravity window whose workspace folders changed while the setup ran: the setup started no agent server and saved no setup for the folder now open, and the learner runs it again in the window of the repository they want. */
+export const ANTIGRAVITY_SETUP_FOLDER_CHANGED_SENTENCE = `The workspace folder of this window changed while Antigravity setup was running, so Codebook started no agent server and saved no setup for the folder now open. Run ${SET_UP_AI_CHAT_COMMAND} again in the window of the repository you want to set up.`
+
+/** What Set Up AI Chat answers in an Antigravity window whose agent server was asked to stop while the setup ran (Stop Agent Server, or the closing window): Codebook keeps the stop, so the setup started no agent server and saved no setup, which would start the server again at the next window load. */
+export const ANTIGRAVITY_SETUP_STOPPED_SENTENCE = `Codebook honored a stop of the agent server that was asked for while Antigravity setup was running (Codebook: Stop Agent Server, or the window closing): it started no agent server and saved no setup. Run ${SET_UP_AI_CHAT_COMMAND} again to set up Antigravity again.`
+
+/** What an Antigravity window with chat setup says after its agent server started again once it was stopped: the bridge the Agent panel started at the window load connected to the stopped server. */
+export const ANTIGRAVITY_SERVER_RESTARTED_SENTENCE =
+  'Codebook restarted its agent server. Reload this window so the Agent panel connects to the new server.'
