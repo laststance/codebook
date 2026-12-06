@@ -212,6 +212,7 @@ import {
 import { devinRollbackLeftoverLine } from './utils/devinRollbackLeftoverLine'
 import { devinSetupRefusalSentence } from './utils/devinSetupRefusalSentence'
 import { devinWindowRefusal } from './utils/devinWindowRefusal'
+import { editorHost } from './utils/editorHost'
 import { effectiveDevinSetupOf } from './utils/effectiveDevinSetup'
 import { endOfWikiChatStart } from './utils/endOfWikiChatStart'
 import { failureOfWikiChatReplyEnd } from './utils/failureOfWikiChatReplyEnd'
@@ -234,7 +235,6 @@ import { hasDevinSetupReceipts } from './utils/hasDevinSetupReceipts'
 import { hasWikiPublishEndedWait } from './utils/hasWikiPublishEndedWait'
 import { inspectDeepWikiFreshness } from './utils/inspectDeepWikiFreshness'
 import type { WikiLeftover } from './utils/isAcknowledgedWikiLeftover'
-import { isDevinDesktop } from './utils/isDevinDesktop'
 import { isWikiManifestOf } from './utils/isWikiManifestOf'
 import { joinInFlight } from './utils/joinInFlight'
 import { listWikiCandidates } from './utils/listWikiCandidates'
@@ -285,6 +285,7 @@ import {
 } from './utils/selectActiveWikiCandidate'
 import { setDescriptorDevinChat } from './utils/setDescriptorDevinChat'
 import { settledWithin } from './utils/settledWithin'
+import { shouldRegisterMcpProvider } from './utils/shouldRegisterMcpProvider'
 import { showPlainNotice, type NoticeSeverity } from './utils/showPlainNotice'
 import { showWikiChatWatchStatus } from './utils/showWikiChatWatchStatus'
 import { SET_UP_AI_CHAT_COMMAND } from './utils/startOverBy'
@@ -304,6 +305,7 @@ import { waitForWikiPublish } from './utils/waitForWikiPublish'
 import { watchWikiUpdateSigns } from './utils/watchWikiUpdateSigns'
 import { wikiEditorSchemeOf } from './utils/wikiEditorSchemeOf'
 import { wikiGenerateNotice } from './utils/wikiGenerateNotice'
+import { wikiHostOf } from './utils/wikiHostOf'
 import { wikiManifestIdentity } from './utils/wikiManifestIdentity'
 import { wikiOutputLabel } from './utils/wikiOutputLabel'
 import { wikiRunBoundMs } from './utils/wikiRunBoundMs'
@@ -508,10 +510,12 @@ export function activate(
       graceMs: NODE_SERVER_SHUTDOWN_GRACE_MS,
       log: (text) => diagnostics.line({ level: 'info', text }),
     }).catch(() => undefined)
-  const isCursorHost =
-    vscode.env?.appName?.toLowerCase().includes('cursor') ?? false
-  // Only Devin Desktop's AI chat setup tells it apart; every other path treats it as VS Code (Cycle 0143, decision D3).
-  const isDevinHost = isDevinDesktop(vscode.env)
+  /** The one answer to which editor this window runs in; every host flag below reads it. */
+  const editorKind = editorHost(vscode.env)
+  const isCursorHost = editorKind === 'cursor'
+  // Only the AI chat setup of Devin Desktop and of Antigravity tells them apart; every other path treats them as VS Code (Cycle 0143 decision D3; Issue 412).
+  const isDevinHost = editorKind === 'devin'
+  const isAntigravityHost = editorKind === 'antigravity'
   // The Command Palette shows the Devin removal only while this key is true; every other editor leaves the key unset, which reads as false.
   const setDevinDesktopContext = (): void => {
     if (!isDevinHost) return
@@ -527,13 +531,10 @@ export function activate(
   }
   setDevinDesktopContext()
   // The one lookup of the Claude Code extension; it keeps the key the palette reads for its removal command.
-  const claudeCode = trackClaudeCodeExtension(vscode, {
-    isCursorHost,
-    isDevinHost,
-  })
+  const claudeCode = trackClaudeCodeExtension(vscode, editorKind)
   context.subscriptions.push(claudeCode)
   /** The editor host as the LLM Wiki code names it ({@link WikiUpdateHost}). */
-  const wikiHost: WikiUpdateHost = isCursorHost ? 'cursor' : 'vscode'
+  const wikiHost: WikiUpdateHost = wikiHostOf(editorKind)
   /** The URI scheme of the editor serving this window's Wiki reader. */
   const wikiEditorScheme = wikiEditorSchemeOf(isDevinHost, wikiHost)
   /** Whether a Devin setup run of this window is between its provisional save and its commit or rollback: only then does the provisional workspace count as the setup ({@link effectiveDevinSetupOf}), so a sync during the run does not unmark the run's own mark. */
@@ -2796,7 +2797,8 @@ export function activate(
   }
   /** Brings an earlier Claude Code setup to this installation at window load: the launcher's pointer follows this installation and the skill is checked, with no `claude` command; a window that never ran the setup changes nothing. @example void refreshClaudeSetupAtLoad() */
   const refreshClaudeSetupAtLoad = async (): Promise<void> => {
-    if (isCursorHost || isDevinHost) return
+    // Only a VS Code window can have the Claude Code setup: Cursor, Devin Desktop and Antigravity have their own chats.
+    if (editorKind !== 'vscode') return
     try {
       await refreshClaudeCode(claudeSetupInput())
     } catch (error) {
@@ -2814,7 +2816,7 @@ export function activate(
   let allAiChatSetupRunsSettled: Promise<void> = Promise.resolve()
   /** Removes the skill Codebook placed for the Claude Code extension and forgets its MCP entry once the learner removed it, after the learner confirmed; Codebook never runs `claude mcp remove`, and Claude Code's files are shared by every session of the user, so the confirmation names both. Every Set Up AI Chat run of this window that is still going ends first (whatever its outcome), so the removal is the last step. @example await removeClaudeSetup() */
   const removeClaudeSetup = async (): Promise<void> => {
-    if (isCursorHost || isDevinHost)
+    if (editorKind !== 'vscode')
       throw new Error('This command is available in VS Code only.')
     const confirmAction = 'Remove Claude Code setup'
     const choice = await vscode.window.showWarningMessage(
@@ -2833,6 +2835,13 @@ export function activate(
   /** Coalesces overlapping Cursor setup commands so removal can await the whole deployment and saved state; a VS Code window adds each run to {@link allAiChatSetupRunsSettled} for the Claude Code removal and returns the run itself to the caller. @example await setupAiChat() */
   const setupAiChat = (): Promise<void> => {
     if (isDevinHost) return setupDevinChat()
+    // The Copilot setup below never runs in Antigravity: its Agent panel reaches Codebook through an entry in its own MCP config, not through a provider.
+    if (isAntigravityHost)
+      return Promise.reject(
+        new Error(
+          'Codebook cannot set up the Antigravity Agent panel yet: nothing was changed.',
+        ),
+      )
     if (!isCursorHost) {
       const run = performSetupAiChat().then(() => setUpClaudeIfInstalled())
       allAiChatSetupRunsSettled = Promise.allSettled([
@@ -2850,13 +2859,7 @@ export function activate(
     cursorSetup = tracked
     return tracked
   }
-  if (
-    !isCursorHost &&
-    vscode.lm?.registerMcpServerDefinitionProvider &&
-    vscode.EventEmitter &&
-    vscode.McpHttpServerDefinition &&
-    vscode.Uri
-  ) {
+  if (shouldRegisterMcpProvider(editorKind, vscode)) {
     const changes = new vscode.EventEmitter<void>()
     /** The definition's version: it changes with the token generation, so the editor resolves the definition again, with the new bearer, after the token was switched. */
     const mcpDefinitionVersion = (

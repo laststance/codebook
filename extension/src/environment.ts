@@ -68,6 +68,7 @@ import { createViteLibraryRunAsker } from './utils/createViteLibraryRunAsker'
 import { declaredStopOfSnapshot } from './utils/declaredStopOfSnapshot'
 import { describeOperationsConfirmationNotice } from './utils/describeOperationsConfirmationNotice'
 import { describeRepositoryPackageManager } from './utils/describeRepositoryPackageManager'
+import { editorHost } from './utils/editorHost'
 import { listVitestForRootClaim } from './utils/listVitestForRootClaim'
 import {
   MANAGED_RUN_PREPARING_MESSAGE,
@@ -214,10 +215,11 @@ export async function createEnvironment(
       await readFile(join(vscode.env.appRoot, 'product.json'), 'utf8'),
     ),
   )
+  const editor = editorHost(vscode.env)
   const host: HostConfiguration = {
-    id: vscode.env.appName.toLowerCase().includes('cursor')
-      ? 'cursor'
-      : 'vscode',
+    // Devin Desktop and Antigravity run on VS Code's browser and layout paths, so only Cursor has a row of its own here; `editor` names the editor to the agent.
+    id: editor === 'cursor' ? 'cursor' : 'vscode',
+    editor,
     productVersion: product.version,
     apiVersion: vscode.version,
     commit: product.commit,

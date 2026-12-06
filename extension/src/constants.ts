@@ -519,6 +519,8 @@ export const DEVIN_BRIDGE_CWD_LOOKUP_MS = 1_000
 export const DEVIN_BRIDGE_SCAN_WAIT_MS = 1_000
 /** How long the Devin Desktop bridge entry waits for its refusal line to be written before it ends the process anyway, so a full stderr pipe cannot keep a refused bridge alive. */
 export const DEVIN_BRIDGE_REFUSAL_EXIT_MS = 1_000
+/** The URI scheme Antigravity IDE registers (`vscode.env.uriScheme`, read in a live window of version 2.10.0, Issue 412 experiment E1); its application name, "Antigravity IDE", is not what tells it apart. */
+export const ANTIGRAVITY_URI_SCHEME = 'antigravity-ide'
 /** The Marketplace id of the Claude Code extension; its presence in a window is what offers the Claude Code setup. */
 export const CLAUDE_CODE_EXTENSION_ID = 'anthropic.claude-code'
 /** The name of the MCP entry Codebook adds to Claude Code's user scope, and so the prefix of its tools (`mcp__codebook__…`). */

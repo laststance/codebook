@@ -11,6 +11,7 @@ import { RepositorySourceService } from '../repositorySource'
 import type { ConfiguredRuntimeView, StudyEnvironment } from '../runtime'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { StudyService } from '../service'
+import type { EditorHost } from '../utils/editorHost'
 
 import { ControlledConfiguredRuntime } from './utils/configuredServiceHarness'
 import { createConfiguredStudy } from './utils/createConfiguredStudy'
@@ -85,6 +86,8 @@ export async function createHarness(
     ) => Promise<ControlledRuntime>
     /** `vscode.env.remoteName` of the window the service runs in; `wsl` models a WSL remote window, which has no Trash. */
     remoteName?: string
+    /** The editor the window runs in, which `codebook_status` reports in `host.editor`; left out, the host names none, as a stand-in editor does. */
+    editor?: EditorHost
   } = {},
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-mcp-test-')),
@@ -124,6 +127,7 @@ export async function createHarness(
     workspace: directory,
     host: {
       id: 'vscode',
+      ...(options.editor === undefined ? {} : { editor: options.editor }),
       productVersion: 'test',
       apiVersion: 'test',
       commit: 'test',
