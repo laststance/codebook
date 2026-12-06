@@ -18,7 +18,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
@@ -36,6 +36,7 @@ import { CLAUDE_SETUP_CHECK_ENV } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { atomicPrivateBytes } from '../utils/atomicPrivateBytes'
 import type * as FolderStepModule from '../utils/makePrivateAgentFolder'
+import { openWithoutFollowing } from '../utils/openWithoutFollowing'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -348,12 +349,9 @@ async function swapFolderForLink(
   await symlink(elsewhere, folder)
 }
 
-/** The two files of the entry's folder that the write steps of {@link loadLauncherWithSteps} count; the marker that both are to be written again is not one of them. */
-const ENTRY_FILE_NAMES: readonly string[] = ['current.json', 'launcher.cjs']
-
 /**
- * Loads the launcher module with stand-ins that run a step once at one chosen point of {@link placeClaudeLauncher}, as a second process would between its calls: right before the folder step, right after the folder step's look at the path, right before the first check that the folder still stands, and right after the first or the second file of the entry was published. A write of one named file can also be made to fail, as a full disk would.
- * @param steps - The steps; one that is left out leaves its point as it is. `refuseWriteOf` names the file (`launcher.cjs`) whose every write fails with `ENOSPC` before anything is written.
+ * Loads the launcher module with stand-ins that run a step once at one chosen point of {@link placeClaudeLauncher}, as a second process would between its calls: right before the folder step, right after the folder step's look at the path, right before the first check that the folder still stands, right after the first comparison of a file of the entry with its bytes, and right after the first or the second file of the entry was published.
+ * @param steps - The steps; one that is left out leaves its point as it is. `afterFirstComparison` runs once the comparison has closed the file it opened, so the file must stand for it to run.
  * @returns The loaded module, whose own `placeClaudeLauncher` runs the steps.
  * @example const { placeClaudeLauncher: place } = await loadLauncherWithSteps({ afterFirstWrite: () => swapFolderForLink(folder, elsewhere) })
  */
@@ -361,9 +359,9 @@ async function loadLauncherWithSteps(steps: {
   beforeFolderStep?: () => Promise<void>
   afterLook?: () => Promise<void>
   beforeFirstCheck?: () => Promise<void>
+  afterFirstComparison?: () => Promise<void>
   afterFirstWrite?: () => Promise<void>
   afterSecondWrite?: () => Promise<void>
-  refuseWriteOf?: string
 }) {
   // Each step runs on the first arrival at its point only.
   const once = (
@@ -379,6 +377,7 @@ async function loadLauncherWithSteps(steps: {
   const beforeFolderStep = once(steps.beforeFolderStep)
   const afterLook = once(steps.afterLook)
   const beforeFirstCheck = once(steps.beforeFirstCheck)
+  const afterFirstComparison = once(steps.afterFirstComparison)
   const afterFirstWrite = once(steps.afterFirstWrite)
   const afterSecondWrite = once(steps.afterSecondWrite)
   // The folder step runs as it is; its first look at the path that answers is followed by the step after the look.
@@ -415,19 +414,25 @@ async function loadLauncherWithSteps(steps: {
           return folderStep.assertFolderEntryStands(...args)
         },
       },
+      // The comparison of a file with its bytes opens it with this opener alone and closes it last, so the step after the comparison runs right after that close.
+      './utils/openWithoutFollowing': {
+        openWithoutFollowing: async (
+          ...args: Parameters<typeof openWithoutFollowing>
+        ) => {
+          const file = await openWithoutFollowing(...args)
+          const closeFile = file.close.bind(file)
+          file.close = async (): Promise<void> => {
+            await closeFile()
+            await afterFirstComparison()
+          }
+          return file
+        },
+      },
       './utils/atomicPrivateBytes': {
         atomicPrivateBytes: async (
           ...args: Parameters<typeof atomicPrivateBytes>
         ) => {
-          const fileName = basename(args[0])
-          if (fileName === steps.refuseWriteOf)
-            throw Object.assign(
-              new Error('ENOSPC: no space left on device, write'),
-              { code: 'ENOSPC' },
-            )
           await atomicPrivateBytes(...args)
-          // Only the pointer and the launcher count as the entry's files.
-          if (!ENTRY_FILE_NAMES.includes(fileName)) return
           entryFilesWritten += 1
           await (entryFilesWritten === 1
             ? afterFirstWrite()
@@ -510,6 +515,39 @@ test(
     assert.equal(
       await readFile(join(`${folderPath}.moved`, 'current.json'), 'utf8'),
       '{"bridge":"' + paths.bridgePath + '"}',
+    )
+  },
+)
+
+// Value: protects=the launcher folder between a file's comparison and its write: when an update of Codebook points the pointer at its new bridge and a link takes the folder's path after the old pointer was compared and before the new one is written, the call ends with the folder sentence before that write, the folder the link leads to keeps its mode and receives nothing, and the original folder keeps the old pointer; fails_when=the check right before each write is gone, so the new pointer is written through the link into another folder (the check before the launcher's comparison still ends the call with the same sentence, so only the folder the link leads to shows it); why_new=the swap tests above swap before a comparison or after a write, where the check before the comparison or the last check also refuses; seam=a stand-in for the opener the comparison reads the old pointer with swaps the folder for a link right after the comparison closed that file; no_claim=a swap after the check right before the write and before the write itself (the residual named in the function's docstring); Windows
+test(
+  'a link swapped in at the launcher folder after the old pointer was compared and before the new pointer is written is refused before that write',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const folderPath = join(paths.storageRoot, 'claude-mcp'),
+      olderBridgePath = join(
+        paths.directory,
+        'older-installation',
+        'claudeMcpBridge.js',
+      )
+    await placeClaudeLauncher(paths.storageRoot, olderBridgePath)
+    const elsewhere = await folderBehindLink(paths.directory)
+    const { placeClaudeLauncher: placeWithSwap } = await loadLauncherWithSteps({
+      afterFirstComparison: () => swapFolderForLink(folderPath, elsewhere),
+    })
+    // Act
+    const failure = await messageOf(
+      placeWithSwap(paths.storageRoot, paths.bridgePath),
+    )
+    // Assert
+    assert.equal(failure, linkSentence(folderPath))
+    assert.equal((await stat(elsewhere)).mode & 0o777, 0o755)
+    assert.deepEqual(await readdir(elsewhere), [])
+    assert.equal(
+      await readFile(join(`${folderPath}.moved`, 'current.json'), 'utf8'),
+      '{"bridge":"' + olderBridgePath + '"}',
     )
   },
 )
@@ -794,35 +832,6 @@ test(
       (await stat(join(folderPath, 'launcher.cjs'))).ino,
       launcherBefore.ino,
     )
-  },
-)
-
-// Value: protects=the program every chat session starts after a folder open to a group was made private: when that placement fails between the pointer write and the launcher write, the next placement still writes the launcher again, so a write handle a group member opened on the old launcher while the folder was shared reaches nothing, and nothing of the requirement is left in the folder afterwards; fails_when=the retry sees the folder's private mode and keeps the old launcher for its bytes, so the old handle can still change what chat sessions start; why_new=the shared-folder test below succeeds in one placement; seam=a stand-in for the write makes the launcher's write fail with ENOSPC in the first placement; no_claim=a failure before the folder step; Windows, which has no user ids
-test(
-  'a placement that fails before the launcher write in a folder open to a group still writes the launcher again on the next placement',
-  POSIX_ONLY,
-  async (context) => {
-    // Arrange
-    const paths = await fixture(context)
-    const folderPath = join(paths.storageRoot, 'claude-mcp'),
-      launcherPath = claudeLauncherPath(paths.storageRoot)
-    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
-    await chmod(folderPath, 0o770)
-    const launcherBefore = await stat(launcherPath)
-    const { placeClaudeLauncher: placeWithFullDisk } =
-      await loadLauncherWithSteps({ refuseWriteOf: 'launcher.cjs' })
-    const firstFailure = await messageOf(
-      placeWithFullDisk(paths.storageRoot, paths.bridgePath),
-    )
-    // Act
-    await placeClaudeLauncher(paths.storageRoot, paths.bridgePath)
-    // Assert
-    assert.equal(firstFailure, 'ENOSPC: no space left on device, write')
-    assert.notEqual((await stat(launcherPath)).ino, launcherBefore.ino)
-    assert.deepEqual((await readdir(folderPath)).sort(), [
-      'current.json',
-      'launcher.cjs',
-    ])
   },
 )
 

@@ -1,4 +1,4 @@
-import { access, lstat, rm } from 'node:fs/promises'
+import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
@@ -17,7 +17,6 @@ import {
 } from './utils/makePrivateAgentFolder'
 import { openWithoutFollowing } from './utils/openWithoutFollowing'
 import { StorageLockHeldError } from './utils/storageLockHeldError'
-import { systemErrorCode } from './utils/systemErrorCode'
 import { withStorageLock } from './utils/withStorageLock'
 
 /** What the launcher writes to stderr, and so what a Claude Code session shows for the `codebook` server, when Codebook is gone from the place the server points at: no path of this machine, and the two ways out. */
@@ -236,9 +235,6 @@ const GROUP_OR_OTHERS_WRITE_BITS = 0o022
 /** The mode bits that give a group or others any right on a folder, which is every right another account can have there; a `bigint`, as the folder step reads modes. */
 const GROUP_OR_OTHERS_ANY_BITS = 0o077n
 
-/** The file whose presence in the launcher's folder says that both files are to be written again whatever their bytes; {@link placeClaudeLauncher} writes it before either file and removes it only after both were written. */
-const REWRITE_BOTH_MARKER_NAME = 'rewrite-both'
-
 /**
  * Tells whether a path holds a file Codebook can trust for its bytes: a regular file with one name, owned by this user and writable by no other account, that holds exactly the given text, read without following a link; called by {@link placeClaudeLauncher} for the launcher and its pointer.
  * A link, or a second name (hard link) of a file another account can write, passes a comparison of bytes alone, so the file stands in the place of the program every session of the editor starts (Claude Code or Antigravity). So does a file of another user, or one whose own mode lets a group or others write it: a write handle another account opened while the folder was shared still reaches the file.
@@ -284,45 +280,6 @@ const wasOpenToOtherAccounts = ({ modeBeforeLimit }: LimitedFolder): boolean =>
   process.getuid !== undefined &&
   (modeBeforeLimit & GROUP_OR_OTHERS_ANY_BITS) !== 0n
 
-/**
- * Tells whether the marker that both files are to be written again stands in the launcher's folder, looked at without following a link; any entry under its name counts, since Codebook alone writes into that private folder.
- * @param markerPath - The marker's path in the launcher's folder.
- * @returns `true` when something stands at the marker's path; `false` when nothing does.
- * @throws What the look throws for another reason than a missing entry.
- * @example await holdsRewriteMarker('/storage/claude-mcp/rewrite-both') // => false after a placement that ended
- */
-const holdsRewriteMarker = (markerPath: string): Promise<boolean> =>
-  lstat(markerPath).then(
-    () => true,
-    (error: unknown) => {
-      if (systemErrorCode(error) === 'ENOENT') return false
-      throw error
-    },
-  )
-
-/**
- * Decides whether both files of the launcher's folder are written again whatever their bytes, and keeps that decision across a placement that fails between them; called by {@link placeClaudeLauncher} after the folder step and before the first file.
- * Why a marker: the folder step limits the folder before either file is replaced, so a placement that wrote the pointer and failed on the launcher would leave a private folder whose launcher an old write handle, opened while the folder was shared, still reaches; the next placement would see the private mode and keep that launcher for its bytes. The marker is written before either file and removed only after both were written, so a marker that stands means "write both again".
- * @param markerPath - The marker's path in the launcher's folder.
- * @param wasOpen - Whether the folder gave a group or others any right before the folder step limited it ({@link wasOpenToOtherAccounts}).
- * @param assertFolderStands - The check that the limited folder still stands at the path, run right before the marker is written.
- * @returns `true` when both files are to be written again: the folder was open to other accounts now, or a marker from an earlier placement stands.
- * @throws The refusal of `assertFolderStands`; what the look at the marker or its write throws.
- * @example await keepRewriteRequirement('/storage/claude-mcp/rewrite-both', true, assertFolderStands) // => true, with the marker written
- */
-async function keepRewriteRequirement(
-  markerPath: string,
-  wasOpen: boolean,
-  assertFolderStands: () => Promise<void>,
-): Promise<boolean> {
-  if (await holdsRewriteMarker(markerPath)) return true
-  if (!wasOpen) return false
-  // Written like every file here: by its path, right after the check that the limited folder stands there.
-  await assertFolderStands()
-  await atomicPrivateBytes(markerPath, '')
-  return true
-}
-
 /** How the refusals of the folder step name the launcher's folder: the learner reads "Codebook's launcher folder", not the name of the agent folder, whose refusals the folder step otherwise words; a real folder that took the path is told as such. */
 const LAUNCHER_FOLDER_WORDING: PrivateFolderWording = {
   subject: "Codebook's launcher folder",
@@ -331,9 +288,11 @@ const LAUNCHER_FOLDER_WORDING: PrivateFolderWording = {
 
 /**
  * Makes the launcher and its pointer say what this installation writes, each file only when it is not already a plain file with those bytes.
- * Called by the Claude Code setup (also when no `claude` program was found, so the command the learner runs by hand works), by the Antigravity setup, and by the refresh at window load, where it is the only change an update of Codebook makes for either editor. Each file is replaced in one step, so a session of the editor that starts meanwhile reads a whole file; the pointer comes first, so the launcher never stands without it. A link or a second name at either path is replaced itself, never its target ({@link holdsPlainFileWithText}), and the folder is made private when it existed with wider rights. A folder that existed with any right for a group or others had its files open to that group or those others: another account may still hold a write handle on either file, so both are written again whatever their bytes, and the new file no old handle reaches. That mode is read from the folder the folder step opened and limited, not from an earlier look at the path, so a folder that took the path before the step is judged by its own mode. A marker in the folder ({@link keepRewriteRequirement}) keeps that requirement until both files were written, also across a placement that fails between the two.
+ * Called by the Claude Code setup (also when no `claude` program was found, so the command the learner runs by hand works), by the Antigravity setup, and by the refresh at window load, where it is the only change an update of Codebook makes for either editor. Each file is replaced in one step, so a session of the editor that starts meanwhile reads a whole file; the pointer comes first, so the launcher never stands without it. A link or a second name at either path is replaced itself, never its target ({@link holdsPlainFileWithText}), and the folder is made private when it existed with wider rights. A folder that existed with any right for a group or others had its files open to that group or those others: another account may still hold a write handle on either file, so both are written again in this same call whatever their bytes, and the new file no old handle reaches. That mode is read from the folder the folder step opened and limited ({@link wasOpenToOtherAccounts}), not from an earlier look at the path, so a folder that took the path before the step is judged by its own mode.
  * The folder is made and limited to its owner through {@link makePrivateAgentFolder}, which opens it without following a link and changes its mode through that handle, and the path's own entry must still be that folder before each file is compared with its bytes, right before each file is written, and once more before the placement ends ({@link assertFolderEntryStands}). A link swapped in at the folder (also one that leads to the original folder moved elsewhere), or another folder, before one of those checks is refused with the sentence of {@link makePrivateAgentFolder}, which names "Codebook's launcher folder" and not the agent folder ({@link LAUNCHER_FOLDER_WORDING}): the folder that took the path keeps its mode and receives no further file, a file it already holds with the right bytes is not taken for Codebook's, and a file written before the swap stays in the original private folder that the swap moved away from the path.
- * Residual, as for the agent folder: a swap that lands after one of those checks and before the write right after it is not caught, because the temporary file's creation and the rename both go by path and Node has no write or rename relative to an opened folder. What is guaranteed is that a swap that stands at a check is refused; nothing is claimed for the window between a check and its write.
+ * Two residuals are named, not closed:
+ * - As for the agent folder, a swap that lands after one of those checks and before the write right after it is not caught, because the temporary file's creation and the rename both go by path and Node has no write or rename relative to an opened folder. What is guaranteed is that a swap that stands at a check is refused; nothing is claimed for the window between a check and its write.
+ * - A placement that fails after the folder step limited a folder that was open to other accounts (a full disk on the launcher's write, for one) forgets that the folder was shared: nothing in the folder records it, so the next placement reads a private folder and keeps a file whose bytes match. That is accepted because every file Codebook writes there is created with mode 0o600, and {@link holdsPlainFileWithText} refuses a file that a group or others may write, that another user owns or that has a second name: a write handle another account opened while the folder was shared still reaches a kept file only when that file's own mode let a group or others write it then and was tightened again since.
  * @param storageRoot - Codebook's private storage.
  * @param bridgePath - The absolute path of this installation's `dist/claudeMcpBridge.js`.
  * @param host - The editor the launcher is for; the Claude Code extension when left out. Antigravity's setup passes its own, so its launcher, pointer and folder are separate files.
@@ -355,12 +314,8 @@ export async function placeClaudeLauncher(
   // Every file here goes by the folder's path, so the path's own entry must still be the limited folder before each step that reads or writes there.
   const assertFolderStands = (): Promise<void> =>
     assertFolderEntryStands(folder, limitedFolder, LAUNCHER_FOLDER_WORDING)
-  const markerPath = join(folder, REWRITE_BOTH_MARKER_NAME)
-  const mustRewriteBoth = await keepRewriteRequirement(
-    markerPath,
-    wasOpenToOtherAccounts(limitedFolder),
-    assertFolderStands,
-  )
+  // Decided once, from the mode the opened folder had before the limit; a later placement no longer sees that mode.
+  const mustRewriteBoth = wasOpenToOtherAccounts(limitedFolder)
   for (const [path, text] of [
     [
       claudeBridgePointerPath(storageRoot, host),
@@ -378,8 +333,6 @@ export async function placeClaudeLauncher(
   }
   // A folder swapped in after the last write would leave the editor's entry without its pointer or launcher, so the placement ends only while the limited folder stands.
   await assertFolderStands()
-  // Both files are new now, so no old handle reaches either: the requirement ends.
-  if (mustRewriteBoth) await rm(markerPath, { recursive: true, force: true })
 }
 
 /**
