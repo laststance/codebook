@@ -96,31 +96,52 @@ type KeyboardNotice =
   | `agentSelectionFailed:${keyof typeof AGENT_SELECTION_FAILED_PANE_KEYBOARD_MESSAGES}`
 
 /**
- * The keyboard notices the reader told in this editor session, each of them told once: `'close'` is {@link STUDY_CLOSE_KEYBOARD_MESSAGE}, `'pause'` is {@link SOURCE_TOOK_PAUSED_FOCUS_MESSAGE}, `'chosen'` is {@link PANE_TOOK_CHOSEN_EDITOR_FOCUS_MESSAGE}, `'runEnd'` is {@link RUN_CLOSED_PANE_KEYBOARD_MESSAGE}, `'preparation'` is {@link APPLICATION_GROUP_TOOK_KEYBOARD_MESSAGE} or {@link APPLICATION_GROUP_MAY_HAVE_KEYBOARD_MESSAGE}, whichever came first, `'agentSelection'` is {@link AGENT_SELECTION_TOOK_KEYBOARD_MESSAGE}, `'summaryBehindChat'` is {@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}, `'learnerReturn'` is {@link LEARNER_RETURN_CLOSED_STUDY_PANE_MESSAGE}, `'readEnded'` is {@link READ_ENDED_FOR_AGENT_KEYBOARD_MESSAGE}, the `chatReturned:` keys are one key per entry of {@link CHAT_KEYBOARD_RETURNED_MESSAGES}, named by its cause (its `pause` entry is {@link CHAT_EDITOR_TAB_KEYBOARD_RETURNED_MESSAGE}), the `agentSelectionFailed:` keys are one key per entry of {@link AGENT_SELECTION_FAILED_PANE_KEYBOARD_MESSAGES}, named by its place, `'agentSelectionApplication'` is either sentence of {@link AGENT_SELECTION_APPLICATION_KEYBOARD_MESSAGES}, whichever came first.
+ * The keyboard notices the reader told in this editor session, each of them told once: `'close'` is {@link STUDY_CLOSE_KEYBOARD_MESSAGE}, `'pause'` is {@link SOURCE_TOOK_PAUSED_FOCUS_MESSAGE}, `'chosen'` is {@link PANE_TOOK_CHOSEN_EDITOR_FOCUS_MESSAGE}, `'runEnd'` is {@link RUN_CLOSED_PANE_KEYBOARD_MESSAGE}, `'preparation'` is {@link APPLICATION_GROUP_TOOK_KEYBOARD_MESSAGE} or {@link APPLICATION_GROUP_MAY_HAVE_KEYBOARD_MESSAGE}, whichever came first, `'agentSelection'` is {@link AGENT_SELECTION_TOOK_KEYBOARD_MESSAGE}, `'summaryBehindChat'` is {@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}, or {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} in Antigravity, `'learnerReturn'` is {@link LEARNER_RETURN_CLOSED_STUDY_PANE_MESSAGE}, `'readEnded'` is {@link READ_ENDED_FOR_AGENT_KEYBOARD_MESSAGE}, the `chatReturned:` keys are one key per entry of {@link CHAT_KEYBOARD_RETURNED_MESSAGES}, named by its cause (its `pause` entry is {@link CHAT_EDITOR_TAB_KEYBOARD_RETURNED_MESSAGE}), the `agentSelectionFailed:` keys are one key per entry of {@link AGENT_SELECTION_FAILED_PANE_KEYBOARD_MESSAGES}, named by its place, `'agentSelectionApplication'` is either sentence of {@link AGENT_SELECTION_APPLICATION_KEYBOARD_MESSAGES}, whichever came first.
  * Kept with the module and not with a `StudyWorkspace`: the extension disposes its reader and makes a new one when the workspace folders change, and the extension host loads this module once, so the marks live as long as the host does.
  * @example
  * tellKeyboardNoticeOnce('close', STUDY_CLOSE_KEYBOARD_MESSAGE) // told now; a second call tells nothing
  */
 const keyboardNoticesTold = new Set<KeyboardNotice>()
 
+/** The one button of a keyboard notice and what pressing it runs; carried by {@link tellKeyboardNoticeOnce}. */
+interface KeyboardNoticeAction {
+  /** The button's label, shown as written. */
+  label: string
+  /** Runs only when the learner presses the button, never for a dismissed notice. It reports its own failure, because the notice's body has no place to report one. */
+  run: () => Promise<void>
+}
+
 /**
  * Tells the learner one keyboard notice at most once in the editor session ({@link keyboardNoticesTold}); the one body of every tell-once keyboard notice of `StudyWorkspace`, called by its `tell…` methods and by `StudyWorkspace.endReadForAdmission` (Cycle 0046 S1).
  * @param notice - The notice's key.
  * @param sentence - The sentence shown when the notice was not told yet in this session.
+ * @param action - The notice's one button, for a notice that offers a step ({@link KeyboardNoticeAction}); without it the notice has no button.
  * @returns
  * - `true` when the notice was told now.
  * - `false` when it was told earlier in the session; nothing is shown then.
  * @example
  * tellKeyboardNoticeOnce('close', STUDY_CLOSE_KEYBOARD_MESSAGE) // => true, and the sentence is shown
  * tellKeyboardNoticeOnce('close', STUDY_CLOSE_KEYBOARD_MESSAGE) // => false, and nothing is shown
+ * tellKeyboardNoticeOnce('summaryBehindChat', sentence, { label: 'Show Learning Summary', run }) // => true; run() when the button is pressed
  */
 export function tellKeyboardNoticeOnce(
   notice: KeyboardNotice,
   sentence: string,
+  action?: KeyboardNoticeAction,
 ): boolean {
   if (keyboardNoticesTold.has(notice)) return false
   keyboardNoticesTold.add(notice)
-  void showPlainNotice(vscode.window, 'information', sentence)
+  if (!action) {
+    void showPlainNotice(vscode.window, 'information', sentence)
+    return true
+  }
+  // A pressed button runs the notice's step; a dismissed or timed-out notice runs nothing.
+  void showPlainNotice(
+    vscode.window,
+    'information',
+    sentence,
+    action.label,
+  ).then((choice) => (choice === action.label ? action.run() : undefined))
   return true
 }
 

@@ -34,7 +34,9 @@ import {
   LEARNER_RETURN_CLOSED_STUDY_PANE_MESSAGE,
   LEARNER_SELECTION_KINDS,
   LEARNER_SIGN_FRESH_MS,
+  LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE,
   LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE,
+  SHOW_LEARNING_SUMMARY_ACTION,
   CONTROL_RETIRING_MESSAGE_TYPES,
   CURSOR_FOCUS_AGENT_COMMAND,
   MAIN_THREAD_WEBVIEW_PREFIX,
@@ -19805,7 +19807,7 @@ export class StudyWorkspace {
    * @param signal - Cancels an obsolete Summary entry.
    * @param revealPlayback - Reveals the bottom controls for explicit recording entry only.
    * @param preserveFocus - Reveals both native views without taking the current keyboard; an explicit Summary command keeps its default focus behavior.
-   * @param keepsViewsInFront - `true` for an entry an agent asked for ({@link open} with `forAgent`): Observed moments comes to the front of the bottom panel only where it is shown already ({@link revealsObservedMoments}, row 621), and in VS Code a summary that is not shown yet stays behind the view in front of the secondary side bar, where VS Code puts its chat, because opening either container removes the element in front with the keyboard inside even when the focus is kept; the summary's document is made ready, and the learner is told once where the replay's controls wait ({@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}).
+   * @param keepsViewsInFront - `true` for an entry an agent asked for ({@link open} with `forAgent`): Observed moments comes to the front of the bottom panel only where it is shown already ({@link revealsObservedMoments}, row 621), and in VS Code a summary that is not shown yet stays behind the view in front of the secondary side bar, where VS Code puts its chat, because opening either container removes the element in front with the keyboard inside even when the focus is kept; the summary's document is made ready, and the learner is told once where the replay's controls wait ({@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}; in Antigravity {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} with a button that brings the summary to the front).
    * @param isLearnersOwnEntry - Whether the entry is the learner's own replay entry (a Learning Outline click, the library's or the status bar's Open replay, the Activity Bar entry, the Recording tab), the only one that may give the summary a tab of its own in the secondary side bar ({@link moveSummaryToOwnSideBarEntryOnce}) and ask about it. A caller that names no entry is an action that only shows the summary (Show Learning Summary, Focus Explanation, Read Explanation, the Study pane's button) and moves nothing: the editor's showing of the view then records `shown` in the profile ({@link noteSummaryShown}) and the learner's own first replay open offers the move instead of making it (Issue 405, O9). {@link open} names the answer for every load, so the Wiki's evidence open, which keeps the agent flag off, neither moves the summary nor spends the profile's first move ({@link isLearnersOwnReplayEntry}).
    * @example await workspace.showLearningSummary() // Show Learning Summary: the summary shows and nothing moves
    * @example await workspace.showLearningSummary(signal, true, true, false, true) // the learner's Open replay of a replay that stands already
@@ -19953,13 +19955,45 @@ export class StudyWorkspace {
 
   /**
    * Tells the learner, once in an editor session, that the Learning summary of the replay an agent asked for waits behind the view in front of the secondary side bar, and its controls in the bottom panel's codebook tab ({@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}); called by {@link showLearningSummary} in place of bringing it to the front.
+   *
+   * In Antigravity the sentence is {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} with one button, {@link SHOW_LEARNING_SUMMARY_ACTION}: the Agent panel's side bar head shows only the conversation's controls, so the learner has no click on the summary to be told, and the button ({@link showSummaryFromKeptBehindNotice}) is the route that exists. Every other editor keeps the first sentence and gets no button.
    * @example this.tellSummaryKeptBehindChat() // after an agent's codebook_playback open in VS Code
    */
   private tellSummaryKeptBehindChat(): void {
+    if (editorHost(vscode.env) !== 'antigravity') {
+      tellKeyboardNoticeOnce(
+        'summaryBehindChat',
+        LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE,
+      )
+      return
+    }
     tellKeyboardNoticeOnce(
       'summaryBehindChat',
-      LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE,
+      LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE,
+      {
+        label: SHOW_LEARNING_SUMMARY_ACTION,
+        run: () => this.showSummaryFromKeptBehindNotice(),
+      },
     )
+  }
+
+  /**
+   * Brings the Learning summary to the front when the learner presses the button of the Antigravity notice ({@link tellSummaryKeptBehindChat}), as the learner's own Show Learning Summary does ({@link showLearningSummary} with no entry flags: its focus command takes the front of the secondary side bar, and nothing moves).
+   *
+   * The notice can stay on screen after the replay it names ended, so the press is checked against the reader as it is now: a reader that was closed has no summary to show ({@link showLearningSummary} would refuse with `EVIDENCE_UNAVAILABLE`), so nothing is shown, nothing is thrown and nothing of the closed replay opens; a replay that replaced it is the one {@link showLearningSummary} shows, and one that replaces it while the summary comes forward ends that reveal quietly ({@link showLearningSummary}'s `STALE_PRESENTATION` rule). Any other failure (the window lost the focus, the editor refused the focus command) is reported on the reader's layout line, as the summary placement notices report theirs ({@link tellSummaryOwnTab}).
+   * @example await this.showSummaryFromKeptBehindNotice() // the learner pressed Show Learning Summary on the notice
+   */
+  private async showSummaryFromKeptBehindNotice(): Promise<void> {
+    // A reader closed since the notice was told shows no summary.
+    if (!this.summaryComposition || this.closing || this.disposed) return
+    const lifetime = this.lifetime
+    try {
+      await this.showLearningSummary()
+    } catch (error) {
+      // A reader closed while the summary came forward ended the press quietly; any other failure is reported.
+      if (this.lifetime === lifetime && !this.closing && !this.disposed)
+        this.report('layout', error)
+    }
   }
 
   /**
