@@ -15,6 +15,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { McpError } from '@modelcontextprotocol/sdk/types.js'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { isProcessGone } from '../utils/isProcessGone'
 
 import { createFolders, writeDescriptor } from './utils/devinMcpBridgeHarness'
 
@@ -51,11 +52,13 @@ interface FakeWindow {
 
 /**
  * Starts a loopback HTTP server that answers the requests of an MCP client the way a Codebook window does for the surface the bridge forwards, and records what it receives.
- * @param beforeAnswering - Called with each JSON-RPC method the window received, before it answers; resolves `'unknown-session'` to answer that request 404 with the sentence Codebook's server gives a session it no longer knows.
+ * @param beforeAnswering - Called with each JSON-RPC method the window received, before it answers; resolves `'unknown-session'` to answer that request 404 with the sentence Codebook's server gives a session it no longer knows, and `'server-error'` to answer it HTTP 500.
  * @returns The window's endpoint url, what it received, and its close.
  */
 async function startFakeWindow(
-  beforeAnswering?: (method: string) => Promise<'unknown-session' | undefined>,
+  beforeAnswering?: (
+    method: string,
+  ) => Promise<'unknown-session' | 'server-error' | undefined>,
 ): Promise<FakeWindow> {
   const received: string[] = []
   const answer = async (
@@ -77,7 +80,13 @@ async function startFakeWindow(
     }
     const message = JSON.parse(body)
     received.push(message.method)
-    if ((await beforeAnswering?.(message.method)) === 'unknown-session') {
+    const answerKind = await beforeAnswering?.(message.method)
+    if (answerKind === 'server-error') {
+      outgoing.writeHead(500)
+      outgoing.end()
+      return
+    }
+    if (answerKind === 'unknown-session') {
       outgoing.writeHead(404, { 'content-type': 'application/json' })
       outgoing.end(
         JSON.stringify({
@@ -377,11 +386,131 @@ test(
     )
     // The bridge handles its input in order, so once the ping is answered it has started all three calls.
     await client.ping()
+    // A read that began before the arming (the event stream's look) may still run; the calls' read starts once it settled.
+    await waitUntil(
+      async () =>
+        (await readFile(join(folder, HANG_COUNT_FILE_NAME), 'utf8').catch(
+          () => '',
+        )) !== '',
+      'the first held open of the descriptor',
+      10_000,
+      undefined,
+      10,
+    )
     // Assert
     const countText = await readFile(
       join(folder, HANG_COUNT_FILE_NAME),
       'utf8',
     ).catch(() => '')
     assert.equal(countText, 'open\n')
+  },
+)
+
+// Value: protects=an Antigravity learner whose Codebook server stopped while the bridge opened a replacement for an expired session: once the window's descriptor is gone, the replacement handshake sends no initialized notification and its failed handshake releases nothing, so the bearer token goes to no program that took the port; fails_when=a request the SDK sends by itself (the handshake's notification, the release of a failed handshake's session) goes out without a look at the descriptor (the fake window then receives a second initialized notification and a DELETE); no_claim=a cancellation notification (it leaves through the same guarded transport and has no answer this test could wait for)
+test(
+  'a replacement handshake whose window went away after its initialize sends no initialized notification and no release',
+  { ...POSIX_ONLY, timeout: 40_000 },
+  async (context) => {
+    // Arrange
+    let descriptorToRemove: string | undefined
+    let initializeCount = 0
+    const { client, window, descriptorPath } = await connectBridgeToFakeWindow(
+      context,
+      {
+        // The session expires once; the window's server stops while it answers the replacement's initialize, and refuses its initialized notification.
+        beforeAnswering: async (method) => {
+          if (method === 'initialize') initializeCount += 1
+          if (method === 'tools/list' && initializeCount === 1)
+            return 'unknown-session'
+          if (method === 'initialize' && descriptorToRemove !== undefined)
+            await rm(descriptorToRemove, { force: true })
+          if (method === 'notifications/initialized' && initializeCount === 2)
+            return 'server-error'
+          return undefined
+        },
+      },
+    )
+    descriptorToRemove = descriptorPath
+    // Act
+    const outcome = await client.listTools().then(
+      () => 'answered',
+      (error: unknown) => error,
+    )
+    // Assert
+    assert.deepEqual(window.received, [
+      'initialize',
+      'notifications/initialized',
+      'tools/list',
+      'initialize',
+    ])
+    assert.ok(outcome instanceof McpError)
+    assert.equal(outcome.message, `MCP error -32603: ${NOT_RUN_TEXT}`)
+  },
+)
+
+/** The file {@link RECORD_BRIDGE_PID_PRELOAD} writes the bridge's process id to, in the test's folder. */
+const BRIDGE_PID_FILE_NAME = 'bridge.pid'
+
+/** Source of a preload that writes the process id of the bridge (the process that runs the entry, not the stand-in that `-e` runs) to the file named by `CODEBOOK_TEST_PID_FILE`. */
+const RECORD_BRIDGE_PID_PRELOAD = `if (!process.execArgv.includes('-e'))
+  require('node:fs').writeFileSync(process.env.CODEBOOK_TEST_PID_FILE, String(process.pid))
+`
+
+// Value: protects=an Antigravity learner who closes the editor while the bridge reopens an expired session and its look at the window's descriptor hangs (a file system that stopped answering): the bridge's process ends within seconds of its input closing; fails_when=the reconnect's look at the descriptor ignores the stop and keeps the bridge's shutdown waiting for the whole 120-second request limit; no_claim=what the agent's pending request answers (its client has gone)
+test(
+  'an Antigravity bridge whose reconnect waits on a hanging descriptor read ends soon after its input closes',
+  { ...POSIX_ONLY, timeout: 60_000 },
+  async (context) => {
+    // Arrange
+    let armFile: string | undefined
+    const { client, folder } = await connectBridgeToFakeWindow(context, {
+      // The descriptor read hangs from the first expired session on: the reconnect that follows waits on it.
+      beforeAnswering: async (method) => {
+        const fileToArm = armFile
+        if (method !== 'tools/list' || fileToArm === undefined) return undefined
+        armFile = undefined
+        await writeFile(fileToArm, '')
+        return 'unknown-session'
+      },
+      preload: {
+        source: HANG_DESCRIPTOR_OPEN_PRELOAD + RECORD_BRIDGE_PID_PRELOAD,
+        environment: ({ descriptorPath, folder: testFolder }) => ({
+          CODEBOOK_TEST_HANG_PATH: descriptorPath,
+          CODEBOOK_TEST_ARM_FILE: join(testFolder, HANG_ARM_FILE_NAME),
+          CODEBOOK_TEST_COUNT_FILE: join(testFolder, HANG_COUNT_FILE_NAME),
+          CODEBOOK_TEST_PID_FILE: join(testFolder, BRIDGE_PID_FILE_NAME),
+        }),
+      },
+    })
+    armFile = join(folder, HANG_ARM_FILE_NAME)
+    const bridgePid = Number(
+      await readFile(join(folder, BRIDGE_PID_FILE_NAME), 'utf8'),
+    )
+    context.after(async () => {
+      // A bridge still waiting is ended, so no process outlives the test.
+      if (!isProcessGone(bridgePid)) process.kill(bridgePid, 'SIGKILL')
+    })
+    // The request never answers while the read hangs; the stop ends it.
+    void client.listTools().catch(() => undefined)
+    await waitUntil(
+      async () =>
+        (await readFile(join(folder, HANG_COUNT_FILE_NAME), 'utf8').catch(
+          () => '',
+        )) === 'open\n',
+      "the reconnect's look at the descriptor",
+      10_000,
+      undefined,
+      10,
+    )
+    // Act
+    void client.close()
+    // Assert
+    await waitUntil(
+      () => isProcessGone(bridgePid),
+      'the end of the bridge process after its input closed',
+      10_000,
+      undefined,
+      50,
+    )
   },
 )
