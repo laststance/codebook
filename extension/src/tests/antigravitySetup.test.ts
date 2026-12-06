@@ -1051,3 +1051,110 @@ test('a removal refused for an edited skill says the entry record was forgotten 
     false,
   )
 })
+
+// Value: protects=a second Codebook window that meets the first one at work on Antigravity's setup: its setup and its removal tell the learner to wait, in the words for Antigravity, and change nothing (not the skill, not the launcher, not the record of the entry); fails_when=a setup places the skill or the launcher, or a removal takes the skill, the launcher or the record, while another window holds the lock of the Antigravity setup, or the learner reads another editor's sentence or none; why_new=the Claude Code lock test holds the lock folder of the Claude Code setup only, so a lock taken on that folder or a sentence worded for Claude Code passes it; seam=a lock file of another writer, as the Claude Code lock test leaves one; no_claim=the takeover of a lock whose window died (the storage lock tests)
+test(
+  'an Antigravity setup or removal that meets another window at work says so and changes nothing',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context, EMPTY_CONFIG)
+    const folder = join(paths.storageRoot, 'antigravity-mcp')
+    const lockPath = join(folder, 'writer.lock')
+    const recordPath = join(folder, 'entry.json')
+    await mkdir(folder, { mode: 0o700 })
+    await writeFile(lockPath, 'another writer')
+    // Act
+    const setup = await setUpAntigravity(paths.input()).then(
+      () => 'finished',
+      (error: Error) => error.message,
+    )
+    const placedWhileBusy = {
+      skill: await exists(paths.skillPath),
+      launcher: await exists(paths.launcherPath),
+      record: await exists(recordPath),
+    }
+    // The removal's own case: a setup is done, then another window takes the lock.
+    await rm(lockPath)
+    await setUpAntigravity(paths.input())
+    await writeFile(lockPath, 'another writer')
+    const removal = await removeAntigravitySetup(paths.input()).then(
+      () => 'finished',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(
+      setup,
+      'Another Codebook window is changing the Antigravity setup right now. Wait a moment, then run the command again.',
+    )
+    assert.deepEqual(placedWhileBusy, {
+      skill: false,
+      launcher: false,
+      record: false,
+    })
+    assert.equal(
+      removal,
+      'Another Codebook window is changing the Antigravity setup right now. Wait a moment, then run the command again.',
+    )
+    assert.equal(await exists(join(paths.skillPath, 'SKILL.md')), true)
+    assert.equal(await exists(paths.launcherPath), true)
+    assert.equal(await exists(recordPath), true)
+  },
+)
+
+// Value: protects=steps of one Antigravity window started together (a Set Up AI Chat right after the window-load refresh, a removal right after a setup) running in call order, so a removal follows the setup before it and takes what that setup placed, and a setup that fails (no Node.js 24) never blocks the step behind it; fails_when=the Antigravity steps are no longer queued, so the removal runs before the setup placed the skill and the skill survives it, or a refused step stops the next; why_new=the Claude Code test of this queue runs the Claude Code module's own queue, which the Antigravity module does not share; seam=none; no_claim=two windows (the lock test above)
+test('Antigravity steps started together in one window run in call order and a failed step does not block the next', async (context) => {
+  // Arrange
+  const paths = await fixture(context, EMPTY_CONFIG)
+  // Act
+  // All three steps start before any of them ends: a setup that fails at its Node lookup, a setup, then a removal.
+  const [failedSetup, setup, removal] = await Promise.allSettled([
+    setUpAntigravity(
+      paths.input({
+        resolveNode: async () => {
+          throw new Error('spawn node ENOENT')
+        },
+      }),
+    ),
+    setUpAntigravity(paths.input()),
+    removeAntigravitySetup(paths.input()),
+  ])
+  // Assert
+  assert.equal(failedSetup.status, 'rejected')
+  assert.equal(
+    failedSetup.status === 'rejected' ? failedSetup.reason.message : '',
+    ANTIGRAVITY_NODE_FAILURE_SENTENCE,
+  )
+  assert.equal(
+    setup.status === 'fulfilled' ? setup.value.state : setup.status,
+    'waiting',
+  )
+  // The removal ran after the setup placed the skill and waited for an entry that never came: it took the skill and stopped waiting.
+  assert.deepEqual(removal, {
+    status: 'fulfilled',
+    value: { entry: 'waiting-cleared', skill: 'removed' },
+  })
+  assert.equal(await exists(join(paths.skillPath, 'SKILL.md')), false)
+  assert.equal(await exists(paths.launcherPath), true)
+  assert.equal(
+    await exists(join(paths.storageRoot, 'antigravity-mcp', 'entry.json')),
+    false,
+  )
+})
+
+// Value: protects=a learner whose pasted entry carries `"disabled": false`, the setting of a server that is on (the entry's own reading of what the editor writes for a server it keeps): Check Again still finds Codebook's entry and ends ready with the file untouched, so the learner is not sent round the paste loop for an entry that already stands; fails_when=`disabled: false` counts as a difference, so setup refuses a file that holds exactly Codebook's entry plus that setting; why_new=the table above refuses `disabled: true` and extra fields only, so a check that turned every `disabled` key into a refusal passes it; no_claim=that the editor writes this setting (a native check reads the file after a reload); seam=none
+test('an entry that carries disabled false is still the entry Codebook asks for: setup ends ready and leaves the file as it is', async (context) => {
+  // Arrange
+  const paths = await fixture(context)
+  const entryParts = `"command": "${paths.nodePath}", "args": ["${paths.launcherPath}", "${paths.agentFolder}", "antigravity"]`
+  await writeFile(
+    paths.configPath,
+    `{ "mcpServers": { "codebook": { ${entryParts}, "disabled": false } } }`,
+  )
+  const before = await readFile(paths.configPath)
+  // Act
+  const result = await setUpAntigravity(paths.input())
+  // Assert
+  assert.deepEqual(result, { state: 'ready' })
+  assert.deepEqual(await readFile(paths.configPath), before)
+})

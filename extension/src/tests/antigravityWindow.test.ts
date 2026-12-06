@@ -906,3 +906,27 @@ test('setup, Check Again and removal write no file into the repository the windo
   assert.deepEqual(before, ['README.md'])
   assert.deepEqual(after, ['README.md'])
 })
+
+// Value: protects=a learner who runs Set Up AI Chat again (or presses its key twice) while the first run of this Antigravity window is still going: both commands answer from the one run, so the setup runs once, the server starts once and one ready sentence is shown; fails_when=the second command starts a second setup (the setup, the server start or the ready sentence happens twice); why_new=the removal test starts one setup only, so a window that ran every command as its own setup passes it; no_claim=what the setup does (the setup tests); seam=none
+test('a second Set Up AI Chat in an Antigravity window joins the run that is going on', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY, READY],
+  })
+  const release = window.holdNextSetUp()
+  const first = window.commands.get('codebook.setupAiChat')!()
+  await waitUntil(
+    () => window.antigravityCalls.includes('set up'),
+    'the first setup to reach its await',
+  )
+  // Act
+  const second = window.commands.get('codebook.setupAiChat')!()
+  await window.settle()
+  release()
+  await Promise.all([first, second])
+  // Assert
+  assert.deepEqual(window.antigravityCalls, ['refresh', 'set up'])
+  assert.deepEqual(window.serverStarts, [window.directory])
+  assert.equal(window.notices.length, 1)
+  assert.deepEqual(window.notices[0]!.actions, ['Reload Window'])
+})

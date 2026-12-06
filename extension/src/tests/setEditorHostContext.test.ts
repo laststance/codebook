@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { test } from 'node:test'
 
 import type { EditorHost } from '../utils/editorHost'
@@ -36,4 +38,37 @@ test("only Devin Desktop and Antigravity turn on their own removal command's con
     vscode: [],
     cursor: [],
   })
+})
+
+// Value: protects=the Command Palette listing Codebook: Remove Antigravity Setup only while the Antigravity window's context key is on: the manifest declares the command with its title and gates its palette entry by the key that window turns on; fails_when=the manifest drops the command (the learner cannot remove the skill), drops the `when` (every editor then lists a command that refuses to run there) or names another key than the one the window sets; no_claim=that the editor hides the entry (the native check opens the palette); why_new=no existing test read the commandPalette gating of this new command; seam=none
+test('the manifest lists Remove Antigravity Setup in the Command Palette only while codebook.isAntigravity is on', async () => {
+  // Arrange
+  const manifest: {
+    contributes: {
+      commands: Array<{ command: string; title: string }>
+      menus: { commandPalette: Array<{ command: string; when?: string }> }
+    }
+  } = JSON.parse(
+    await readFile(resolve(__dirname, '../../package.json'), 'utf8'),
+  )
+  // Act
+  const declared = manifest.contributes.commands.filter(
+    (entry) => entry.command === 'codebook.removeManagedAntigravitySetup',
+  )
+  const listed = manifest.contributes.menus.commandPalette.filter(
+    (entry) => entry.command === 'codebook.removeManagedAntigravitySetup',
+  )
+  // Assert
+  assert.deepEqual(declared, [
+    {
+      command: 'codebook.removeManagedAntigravitySetup',
+      title: 'Codebook: Remove Antigravity Setup',
+    },
+  ])
+  assert.deepEqual(listed, [
+    {
+      command: 'codebook.removeManagedAntigravitySetup',
+      when: 'codebook.isAntigravity',
+    },
+  ])
 })
