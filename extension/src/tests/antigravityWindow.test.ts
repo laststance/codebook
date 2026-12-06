@@ -90,7 +90,7 @@ async function newRepository(context: {
  * Loads the real activation boundary as one editor window whose server, studies and readers are stand-ins, so a test reads what the window registered and what the learner was told, without touching a user profile.
  * @param context - The test, which deactivates the window and removes its temporary folder afterwards.
  * @param editor - Which editor the window is ({@link EDITORS}).
- * @param options - `isClaudeCodeInstalled` whether the Claude Code extension is installed; `setUpAnswers` what the stand-in Antigravity setup answers, one per call (a thrown value is rejected); `pressButtons` the button the learner presses on each notification with buttons, one per notification (none is a dismissed notification; a function runs first, as another tool of the learner's changing a file while the notice stays open, and answers the button); `removalAnswer` the button of the removal's modal question; `removalFailure` what the stand-in removal throws; `isSkillRemovedByRemoval` whether the stand-in removal also takes the skill's receipt away, as the real removal does (the receipt stands when left out); `isSkillRemovedBeforeLoad` whether the skill's receipt already says removed when the window loads, as a removal of an earlier load of the window left it (the receipt says installed when left out); `learnerHome` the home folder whose `mcp_config.json` the Copy Entry button reads (the window's own home folder when none); `nodeSetting` the value of `codebook.nodeExecutable`; `refreshFailure` what the stand-in refresh at load throws; `folder` the repository folder an earlier window opened, which this window opens again (a new folder holding only `README.md` when none); `initialState` what the workspace storage holds when the window loads, as a window that was set up before holds its saved setup; `textDocuments` the documents the editor has open, which a test changes while a notice stays open (none when left out); `workspaceFolders` the folders the editor reports open (none when left out); `remoteName` the editor's `env.remoteName`, as an SSH, WSL or container window reports it (a local window when left out); `afterAgentFolderMade` what happens to the private agent folder once the real check made and limited it, before the start resolves its path; `duringServerStart` what happens while the stand-in server starts, after the start resolved that path and before it writes the descriptor; `savedSetupBudgetMs` how long a command of the window waits for a write of its saved setup before it answers (the product's own budget when left out), so a test of a write the storage never answers ends in a fraction of a second.
+ * @param options - `isClaudeCodeInstalled` whether the Claude Code extension is installed; `setUpAnswers` what the stand-in Antigravity setup answers, one per call (a thrown value is rejected); `pressButtons` the button the learner presses on each notification with buttons, one per notification (none is a dismissed notification; a function runs first, as another tool of the learner's changing a file while the notice stays open, and answers the button); `removalAnswer` the button of the removal's modal question; `removalFailure` what the stand-in removal throws; `isSkillRemovedByRemoval` whether the stand-in removal also takes the skill's receipt away, as the real removal does (the receipt stands when left out); `isSkillRemovedBeforeLoad` whether the skill's receipt already says removed when the window loads, as a removal of an earlier load of the window left it (the receipt says installed when left out); `isSkillPlacedBySetUp` whether the stand-in setup writes the skill's receipt as installed when it begins, as the real setup does when it places the skill (the receipt stays as it is when left out); `isLoadReceiptReadHeld` whether the window's first read of the skill's receipt, the reconnect's at load, keeps its answer until `releaseLoadReceiptRead` is called: it answers what the receipt said when the read began, as a read the file system was slow to hand back; `skillReceiptFailure` what every read of the skill's receipt throws, as a receipt that cannot be read does (pair it with `refreshFailure` for the refresh at load, which reads the same receipt in the real setup); `learnerHome` the home folder whose `mcp_config.json` the Copy Entry button reads (the window's own home folder when none); `nodeSetting` the value of `codebook.nodeExecutable`; `refreshFailure` what the stand-in refresh at load throws; `folder` the repository folder an earlier window opened, which this window opens again (a new folder holding only `README.md` when none); `initialState` what the workspace storage holds when the window loads, as a window that was set up before holds its saved setup; `textDocuments` the documents the editor has open, which a test changes while a notice stays open (none when left out); `workspaceFolders` the folders the editor reports open (none when left out); `remoteName` the editor's `env.remoteName`, as an SSH, WSL or container window reports it (a local window when left out); `afterAgentFolderMade` what happens to the private agent folder once the real check made and limited it, before the start resolves its path; `duringServerStart` what happens while the stand-in server starts, after the start resolved that path and before it writes the descriptor; `savedSetupBudgetMs` how long a command of the window waits for a write of its saved setup before it answers (the product's own budget when left out), so a test of a write the storage never answers ends in a fraction of a second.
  * @returns The window's commands, the context keys it set, the provider registrations it made, what its Claude Code and Antigravity steps were asked, what the learner was shown and the clipboard; `directory` is the repository folder the window opened, and its extension and storage folders lie elsewhere, as an editor keeps them outside the repository.
  * @example const window = await editorWindow(context, 'antigravity', { setUpAnswers: [READY] })
  */
@@ -107,6 +107,9 @@ async function editorWindow(
     removalFailure?: Error
     isSkillRemovedByRemoval?: boolean
     isSkillRemovedBeforeLoad?: boolean
+    isSkillPlacedBySetUp?: boolean
+    isLoadReceiptReadHeld?: boolean
+    skillReceiptFailure?: Error
     learnerHome?: string
     nodeSetting?: string
     refreshFailure?: Error
@@ -137,6 +140,14 @@ async function editorWindow(
   let skillReceiptReadsWaiting = 0
   /** Whether the skill the setup placed still stands for Antigravity: another window's removal turns it off. */
   let isSkillInstalled = !options.isSkillRemovedBeforeLoad
+  /** Lets the reconnect's held read of the skill's receipt at load answer (option `isLoadReceiptReadHeld`). */
+  let releaseLoadReceiptRead = (): void => {}
+  /** The hold of the reconnect's read at load, taken by the window's first read of the receipt; `undefined` once taken or when the option is off. */
+  let loadReceiptReadHold = options.isLoadReceiptReadHeld
+    ? new Promise<void>((resolve) => {
+        releaseLoadReceiptRead = resolve
+      })
+    : undefined
   const commands = new Map<string, Command>(),
     state = new Map<string, unknown>(
       Object.entries(options.initialState ?? {}),
@@ -383,6 +394,16 @@ async function editorWindow(
       './cursorSkillDeployment': {
         ...cursorSkillDeployment,
         hasInstalledAntigravitySkill: async () => {
+          if (options.skillReceiptFailure) throw options.skillReceiptFailure
+          // The reconnect's read at load found the receipt as it was then; its answer comes back once the test releases it.
+          const loadHold = loadReceiptReadHold
+          if (loadHold) {
+            loadReceiptReadHold = undefined
+            const answerWhenRead = isSkillInstalled
+            skillReceiptReadsWaiting += 1
+            await loadHold
+            return answerWhenRead
+          }
           const held = heldSkillReceiptReads.shift()
           if (held) {
             skillReceiptReadsWaiting += 1
@@ -426,6 +447,7 @@ async function editorWindow(
       './antigravitySetup': {
         setUpAntigravity: async (input: AntigravitySetupInput) => {
           antigravityCalls.push('set up')
+          if (options.isSkillPlacedBySetUp) isSkillInstalled = true
           antigravitySetUpInputs.push({
             ...input,
             node: await input.resolveNode(),
@@ -560,8 +582,10 @@ async function editorWindow(
       )
       return release
     },
-    /** How many held reads of the skill's receipt are waiting now or were released. */
+    /** How many held reads of the skill's receipt are waiting now or were released, the reconnect's held read at load included. */
     waitingSkillReceiptReads: (): number => skillReceiptReadsWaiting,
+    /** Lets the reconnect's read of the skill's receipt at load answer, when the window loaded with `isLoadReceiptReadHeld`. */
+    releaseLoadReceiptRead: (): void => releaseLoadReceiptRead(),
     /** The folders the window's agent servers were started for and not closed yet. */
     openServerFolders: (): string[] => [...openServers],
     /** Keeps the handling of the next folder change inside its close of the Study reader until the returned function is called; a start that comes meanwhile waits for it. */
@@ -2268,6 +2292,170 @@ test('a window that loads with a saved Antigravity setup whose skill was removed
     "Codebook's Antigravity setup was removed (its skill is no longer installed), so this window started no agent server for the setup it had saved and clears that saved setup. Run Codebook: Set Up AI Chat to set up Antigravity again.",
   ])
   assert.deepEqual(window.notices, [])
+})
+
+/**
+ * Loads an Antigravity window whose earlier load saved its setup for the repository it opens, with the reconnect's read of the skill's receipt held; lets `duringRead` act on the window while that read waits, then lets the read answer what it found (installed) and waits for the reconnect to end.
+ * @param context - The test, which closes the window and removes its folders afterwards.
+ * @param duringRead - What the learner does while the reconnect waits on the receipt: a stop, a folder change, a removal.
+ * @param options - More options of {@link editorWindow}, such as the removal's answer.
+ * @returns The window, once its reconnect started the agent server or decided not to.
+ * @example const window = await reconnectAfterReceiptReadWhile(context, (loading) => loading.commands.get('codebook.stopAgentServer')!())
+ */
+async function reconnectAfterReceiptReadWhile(
+  context: { after: (callback: () => Promise<void>) => void },
+  duringRead: (
+    loading: Awaited<ReturnType<typeof editorWindow>>,
+  ) => Promise<unknown>,
+  options: Parameters<typeof editorWindow>[2] = {},
+): Promise<Awaited<ReturnType<typeof editorWindow>>> {
+  const repository = await newRepository(context)
+  const window = await editorWindow(context, 'antigravity', {
+    ...options,
+    folder: repository,
+    initialState: { 'codebook.aiChatSetup': { workspace: repository } },
+    isLoadReceiptReadHeld: true,
+  })
+  await waitUntil(
+    () => window.waitingSkillReceiptReads() === 1,
+    "the reconnect's read of the skill receipt at load to wait",
+  )
+  await duringRead(window)
+  window.releaseLoadReceiptRead()
+  await window.whenReconnected()
+  return window
+}
+
+// Value: protects=the learner who runs Codebook: Stop Agent Server while an Antigravity window that loads with its saved setup still reads the skill's receipt: once the read answers installed, the reconnect sees the stop asked for meanwhile, as Devin Desktop's reconnect does, and starts no agent server, so the learner's stop is not undone; the saved setup stays for the next window load; fails_when=the reconnect checks nothing after its wait and starts the agent server the learner just stopped (Cycle 0164 pass 2, Codex outside voice finding 3, structured review P1, specialist finding 1); no_claim=the receipt's own reading (a stand-in answers installed, held until the test releases it) and that the Agent panel's bridge then finds no server (native check); the storage and the server are stand-ins
+test('Stop Agent Server while a window loading its saved Antigravity setup reads the skill receipt keeps the agent server stopped', async (context) => {
+  // Arrange / Act
+  const window = await reconnectAfterReceiptReadWhile(context, (loading) =>
+    loading.commands.get('codebook.stopAgentServer')!(),
+  )
+  await window.settle()
+  // Assert
+  assert.deepEqual(window.serverStarts, [])
+  assert.deepEqual(window.savedSetup(), { workspace: window.directory })
+  assert.deepEqual(window.notices, [])
+})
+
+// Value: protects=the learner who opens another folder in an Antigravity window while it loads with the saved setup of its first folder and still reads the skill's receipt: once the read answers installed, the reconnect sees that the saved setup no longer names the folder now open and starts no agent server, for neither folder; fails_when=the reconnect checks nothing after its wait and starts an agent server for the folder now open, which never ran the setup (Cycle 0164 pass 2, Codex outside voice finding 3, structured review P1, specialist finding 1); no_claim=the receipt's own reading (a stand-in answers installed, held until the test releases it); the folder change is the editor's event fired by the test, and the readers, the storage and the server are stand-ins
+test('a folder change while a window loading its saved Antigravity setup reads the skill receipt starts no agent server', async (context) => {
+  // Arrange / Act
+  const window = await reconnectAfterReceiptReadWhile(context, (loading) =>
+    loading.changeFolder('/work/other-repository'),
+  )
+  await window.settle()
+  // Assert
+  assert.deepEqual(window.serverStarts, [])
+  assert.deepEqual(window.notices, [])
+})
+
+// Value: protects=the learner who confirms Codebook: Remove Antigravity Setup while an Antigravity window that loads with its saved setup still reads the skill's receipt, with the read finding the skill still installed and the removal's clear of the saved setup still waiting on the editor's storage when the read answers: the reconnect sees the removal confirmed meanwhile and starts no agent server, and once the storage answered no saved setup remains; fails_when=the reconnect decides by the receipt and the saved setup alone, both of which still read as set, and starts the agent server of the setup the learner just removed (Cycle 0164 pass 2, Codex outside voice finding 3, structured review P1, specialist finding 1); no_claim=the removal's own result (a stand-in answers and takes the skill's receipt, after the held read found it installed) and the 10-second budget (the clear is released well within it); the storage and the server are stand-ins
+test('a removal confirmed while a window loading its saved Antigravity setup reads the skill receipt starts no agent server', async (context) => {
+  // Arrange
+  let releaseRemovalClear = (): void => {}
+  let removal: Promise<string> = Promise.resolve('not run')
+  // Act
+  const window = await reconnectAfterReceiptReadWhile(
+    context,
+    async (loading) => {
+      releaseRemovalClear = loading.holdNextStateWrite()
+      removal = outcomeOf(
+        loading.commands.get('codebook.removeManagedAntigravitySetup')!(),
+      )
+      await waitUntil(
+        () => loading.waitingStateWrites() === 1,
+        "the removal's clear of the saved setup to wait on the storage",
+      )
+    },
+    { removalAnswer: REMOVAL_ACTION, isSkillRemovedByRemoval: true },
+  )
+  const startsWhileClearWaits = [...window.serverStarts]
+  const savedSetupWhileClearWaits = window.savedSetup()
+  releaseRemovalClear()
+  const removalAnswer = await within(removal, 5_000)
+  // Assert
+  assert.deepEqual(savedSetupWhileClearWaits, { workspace: window.directory })
+  assert.deepEqual(startsWhileClearWaits, [])
+  assert.equal(removalAnswer, 'resolved')
+  assert.deepEqual(window.serverStarts, [])
+  assert.equal(window.savedSetup(), undefined)
+})
+
+// Value: protects=the learner who runs Set Up AI Chat in an Antigravity window while that window, loading with a saved setup whose skill a removal took, has read the receipt (removed) and not yet cleared that setup: the new setup places the skill again and saves first, so the clear at load, which reads the receipt again in its turn, finds the skill installed and keeps that save, and the next window load starts the agent server; fails_when=the clear at load trusts its first look and erases the save of the setup that said ready after it (Cycle 0164 pass 2, specialist finding 2 and Codex structured review P2: this branch had no test); no_claim=the receipt's own reading (a stand-in: the held read at load answers removed as it found it, and the stand-in setup writes it installed again); the storage, the server and the setup are stand-ins
+test('a setup run while a window loading a removed Antigravity setup reads the skill receipt keeps its save', async (context) => {
+  // Arrange
+  const repository = await newRepository(context)
+  const window = await editorWindow(context, 'antigravity', {
+    folder: repository,
+    initialState: { 'codebook.aiChatSetup': { workspace: repository } },
+    setUpAnswers: [READY],
+    isSkillRemovedBeforeLoad: true,
+    isLoadReceiptReadHeld: true,
+    isSkillPlacedBySetUp: true,
+  })
+  await waitUntil(
+    () => window.waitingSkillReceiptReads() === 1,
+    "the reconnect's read of the skill receipt at load to wait",
+  )
+  await window.commands.get('codebook.setupAiChat')!()
+  const writesAfterSetup = window.savedSetupWrites()
+  // Act
+  window.releaseLoadReceiptRead()
+  await window.whenReconnected()
+  await window.settle()
+  // Assert
+  assert.deepEqual(writesAfterSetup, [{ workspace: repository }])
+  assert.deepEqual(window.savedSetupWrites(), [{ workspace: repository }])
+  assert.deepEqual(window.savedSetup(), { workspace: repository })
+  assert.deepEqual(window.antigravityCalls, ['refresh', 'set up'])
+})
+
+// Value: protects=the learner whose Antigravity window loads with a saved setup while Codebook's receipt of the skill cannot be read: one warning with the step to run, no agent server and the saved setup kept; the refresh at load reads the same receipt and warns, so the reconnect adds no second warning of the same failure, while a receipt that only the reconnect could not read still gets the reconnect's own warning; fails_when=the learner reads two warnings of one failure, the reconnect starts the agent server without the receipt, or a failure the refresh did not meet goes unsaid (Cycle 0164 pass 2, specialist finding 2 and Codex structured review P2: this branch had no test); no_claim=the receipt's own refusal sentence (a stand-in throws it) and that the real refresh fails on the same receipt (the stand-in refresh is told to throw the same failure, as the real refresh throws the receipt's failure when its other pieces passed); the storage and the server are stand-ins
+test('a skill receipt that cannot be read when an Antigravity window loads its saved setup is one warning and starts no agent server', async (context) => {
+  // Arrange
+  const receiptFailure = new Error('THE RECEIPT CANNOT BE READ')
+  const refreshedRepository = await newRepository(context)
+  const reconnectedRepository = await newRepository(context)
+  // Act
+  const refreshAlsoFails = await editorWindow(context, 'antigravity', {
+    folder: refreshedRepository,
+    initialState: {
+      'codebook.aiChatSetup': { workspace: refreshedRepository },
+    },
+    skillReceiptFailure: receiptFailure,
+    refreshFailure: receiptFailure,
+  })
+  const onlyReconnectFails = await editorWindow(context, 'antigravity', {
+    folder: reconnectedRepository,
+    initialState: {
+      'codebook.aiChatSetup': { workspace: reconnectedRepository },
+    },
+    skillReceiptFailure: receiptFailure,
+  })
+  await Promise.all([
+    refreshAlsoFails.whenReconnected(),
+    onlyReconnectFails.whenReconnected(),
+  ])
+  await Promise.all([refreshAlsoFails.settle(), onlyReconnectFails.settle()])
+  // Assert
+  assert.deepEqual(refreshAlsoFails.notices, [
+    {
+      text: 'warning: Codebook could not refresh its Antigravity setup: THE RECEIPT CANNOT BE READ. Run Codebook: Set Up AI Chat again.',
+      actions: [],
+    },
+  ])
+  assert.deepEqual(onlyReconnectFails.notices, [
+    {
+      text: 'warning: Codebook AI chat did not reconnect: THE RECEIPT CANNOT BE READ. Run Codebook: Set Up AI Chat.',
+      actions: [],
+    },
+  ])
+  assert.deepEqual(refreshAlsoFails.serverStarts, [])
+  assert.deepEqual(onlyReconnectFails.serverStarts, [])
+  assert.deepEqual(refreshAlsoFails.savedSetupWrites(), [])
+  assert.deepEqual(onlyReconnectFails.savedSetupWrites(), [])
 })
 
 // Value: protects=the learner whose Antigravity setup answered at a lapse of its save and whose late run then failed with a value Codebook cannot put into words (a thrown value with no string form): the refusal that guards the window still lifts, the Output still shows the line the learner was told to wait for, and the next Set Up AI Chat runs and says ready; fails_when=wording the failure throws inside the run's late end, so the guard stays set (Set Up AI Chat refuses until the window reloads), the line never comes and the rejection goes unhandled (Cycle 0164 pass 1, adversarial review finding 4); no_claim=how the editor's storage could fail that way (a stand-in throws a prototype-less object), the 10-second budget itself (a stand-in constant shortens it to 300 ms) and the real setup (a stand-in answers)

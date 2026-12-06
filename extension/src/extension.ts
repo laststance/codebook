@@ -3279,11 +3279,16 @@ export function activate(
     if (removal.status === 'rejected') throw new Error(answer)
     void showNotice('information', answer)
   }
-  /** Brings an earlier Antigravity setup to this installation at window load: the launcher's pointer follows this installation, the skill is checked and the recorded Node is looked for, with no program run; a window that never ran the setup changes nothing. @example void refreshAntigravitySetupAtLoad() */
-  const refreshAntigravitySetupAtLoad = async (): Promise<void> => {
-    if (!isAntigravityHost) return
+  /**
+   * Brings an earlier Antigravity setup to this installation at window load: the launcher's pointer follows this installation, the skill is checked and the recorded Node is looked for, with no program run; a window that never ran the setup changes nothing. A failure is one warning with the step to run. Called once at activation; the reconnect at load reads its answer ({@link antigravitySetupStandsAtLoad}).
+   * @returns Resolves to `true` once it showed its warning, `false` otherwise (also in every other editor); it never rejects.
+   * @example await refreshAntigravitySetupAtLoad() // => true when the skill's receipt cannot be read
+   */
+  const refreshAntigravitySetupAtLoad = async (): Promise<boolean> => {
+    if (!isAntigravityHost) return false
     try {
       await refreshAntigravity(antigravitySetupInput())
+      return false
     } catch (error) {
       void showNotice(
         'warning',
@@ -3293,17 +3298,29 @@ export function activate(
           `Run ${SET_UP_AI_CHAT_COMMAND} again.`,
         ),
       )
+      return true
     }
   }
   /**
-   * Decides at window load whether the saved Antigravity setup still stands before the reconnect starts its agent server: it stands while Codebook's receipt names its skill as installed ({@link hasInstalledAntigravitySkill}, the check the setup makes of itself). A removal that took the skill while its clear of the saved setup waited behind a save the editor's storage did not answer leaves that setup saved once the window reloads, because the reload drops the queue that clear waited in; the window then starts no agent server, says so in one Output line ({@link ANTIGRAVITY_SETUP_REMOVED_AT_LOAD_LINE}) and clears the saved setup in its turn of {@link inSavedSetupQueue}, unless a setup of this window placed the skill again by then. Called by the reconnect at activation through {@link savedChatSetupCheckAtLoad}.
-   * @returns `true` while the skill is installed; `false` once the window decided to start nothing (a failed clear goes to the Output).
-   * @throws The receipt's refusal when it cannot be read, which the reconnect shows as its warning, starting nothing.
-   * @example await antigravitySetupStandsAtLoad() // => false after Codebook: Remove Antigravity Setup took the skill
+   * Decides at window load whether the saved Antigravity setup still stands before the reconnect starts its agent server: it stands while Codebook's receipt names its skill as installed ({@link hasInstalledAntigravitySkill}, the check the setup makes of itself). A removal that took the skill while its clear of the saved setup waited behind a save the editor's storage did not answer leaves that setup saved once the window reloads, because the reload drops the queue that clear waited in; the window then starts no agent server, says so in one Output line ({@link ANTIGRAVITY_SETUP_REMOVED_AT_LOAD_LINE}) and clears the saved setup in its turn of {@link inSavedSetupQueue}, unless a setup of this window placed the skill again by then. A receipt that cannot be read starts nothing and keeps the saved setup; the refresh at load reads the same receipt, so when it already warned, its warning is the only one. Called by the reconnect at activation through {@link savedChatSetupCheckAtLoad}.
+   * @param loadRefreshWarned - Whether the refresh at window load showed its warning ({@link refreshAntigravitySetupAtLoad}); read only when the receipt cannot be read.
+   * @returns `true` while the skill is installed; `false` once the window decided to start nothing (a failed clear goes to the Output), also for a receipt that cannot be read once the refresh at load warned.
+   * @throws The receipt's refusal when it cannot be read and the refresh at load showed no warning, which the reconnect shows as its warning, starting nothing.
+   * @example await antigravitySetupStandsAtLoad(refreshAntigravitySetupAtLoad()) // => false after Codebook: Remove Antigravity Setup took the skill
    */
-  const antigravitySetupStandsAtLoad = async (): Promise<boolean> => {
+  const antigravitySetupStandsAtLoad = async (
+    loadRefreshWarned: Promise<boolean>,
+  ): Promise<boolean> => {
     const storageRoot = context.globalStorageUri.fsPath
-    if (await hasInstalledAntigravitySkill(storageRoot)) return true
+    let isInstalled: boolean
+    try {
+      isInstalled = await hasInstalledAntigravitySkill(storageRoot)
+    } catch (error) {
+      // The refresh at load reads this same receipt and already warned with the same step to run; a second warning would repeat it.
+      if (await loadRefreshWarned) return false
+      throw error
+    }
+    if (isInstalled) return true
     diagnostics.info(ANTIGRAVITY_SETUP_REMOVED_AT_LOAD_LINE)
     await inSavedSetupQueue(async () => {
       // A setup run in this window since the look placed the skill again before it saved, so the setup it saved stays.
@@ -3313,15 +3330,33 @@ export function activate(
     return false
   }
   /**
-   * Starts the check at window load of whether this window's saved AI chat setup still stands, before the reconnect starts its agent server: Devin Desktop's refresh decides it ({@link refreshDevinSetup}) and Antigravity's skill receipt does ({@link antigravitySetupStandsAtLoad}); the saved setup of every other editor stands with no check. Called by the reconnect at activation.
+   * Starts the check at window load of whether this window's saved AI chat setup still stands, before the reconnect starts its agent server: Devin Desktop's refresh decides it ({@link refreshDevinSetup}) and Antigravity's skill receipt does ({@link antigravitySetupStandsAtLoad}). Once that check ended, the reconnect of either editor still starts nothing when, during the check, the learner ran Stop Agent Server, the workspace's folders changed so the saved setup no longer names the folder open now, or a removal began in this window ({@link devinRemoving}, {@link antigravityRemovalsConfirmed}), so the automatic start never undoes what the learner asked for meanwhile. The saved setup of every other editor stands with no check. Called by the reconnect at activation.
+   * @param antigravityLoadRefreshWarned - Whether the refresh at window load warned ({@link refreshAntigravitySetupAtLoad}), handed to Antigravity's check.
    * @returns The check, which resolves to whether the reconnect may start the agent server; `undefined` when there is none to wait for.
-   * @example await savedChatSetupCheckAtLoad() // => true in an Antigravity window whose skill is installed
+   * @throws Through the returned check, the refusal of the check itself (an Antigravity receipt that cannot be read, a Devin Desktop refresh that failed), which the reconnect shows as its warning.
+   * @example await savedChatSetupCheckAtLoad(refreshAntigravitySetupAtLoad()) // => false in an Antigravity window where Stop Agent Server ran during the check
    */
-  const savedChatSetupCheckAtLoad = (): Promise<boolean> | undefined => {
-    if (isDevinHost) return refreshDevinSetup()
-    if (isAntigravityHost) return antigravitySetupStandsAtLoad()
+  const savedChatSetupCheckAtLoad = (
+    antigravityLoadRefreshWarned: Promise<boolean>,
+  ): Promise<boolean> | undefined => {
+    // A Stop Agent Server asked for during the check stops nothing (no server runs yet); it is counted, as {@link awaitReplacedReaders} does.
+    const stopsAskedBefore = stopsAskedFor
+    const removalsBefore = antigravityRemovalsConfirmed
+    const hostCheck = isDevinHost
+      ? refreshDevinSetup()
+      : isAntigravityHost
+        ? antigravitySetupStandsAtLoad(antigravityLoadRefreshWarned)
+        : undefined
     // No check: the reconnect of a VS Code or Cursor window starts its server without waiting a turn.
-    return undefined
+    if (!hostCheck) return undefined
+    return hostCheck.then(
+      (doesSetupStand) =>
+        doesSetupStand &&
+        !devinRemoving &&
+        antigravityRemovalsConfirmed === removalsBefore &&
+        setupMatchesCurrentWorkspace() &&
+        stopsAskedFor === stopsAskedBefore,
+    )
   }
   /** Coalesces overlapping Cursor setup commands so removal can await the whole deployment and saved state; a VS Code window adds each run to {@link allAiChatSetupRunsSettled} for the Claude Code removal and returns the run itself to the caller. @example await setupAiChat() */
   const setupAiChat = (): Promise<void> => {
@@ -5729,8 +5764,8 @@ export function activate(
   void finishOwedDevinTakeBackAtLoad()
   // An update moves the install folder the Claude Code launcher's pointer names; a window that never ran the Claude Code setup changes nothing.
   void refreshClaudeSetupAtLoad()
-  // The same for Antigravity's launcher, skill and recorded Node.
-  void refreshAntigravitySetupAtLoad()
+  // The same for Antigravity's launcher, skill and recorded Node; the reconnect reads whether it warned.
+  const antigravityLoadRefreshWarned = refreshAntigravitySetupAtLoad()
   // Settles when the reconnect at activation ended (started the server or decided not to); tests wait on it.
   let reconnectSettled: Promise<void> = Promise.resolve()
   if (
@@ -5744,19 +5779,11 @@ export function activate(
           context.extensionPath,
           context.globalStorageUri.fsPath,
         )
-      // A Stop Agent Server asked for while the refresh runs stops nothing (no server runs yet); it is counted, as {@link awaitReplacedReaders} does.
-      const stopsAskedBefore = stopsAskedFor
-      // A removed setup reconnects nothing: Devin Local starts the bridge its config names when the window loads, and an Antigravity removal's clear may not have landed before a reload.
-      const savedSetupCheck = savedChatSetupCheckAtLoad()
-      if (savedSetupCheck && !(await savedSetupCheck)) return
-      // A removal confirmed while the refresh ran clears the saved setup (or is clearing it): nothing is started for it. A stop asked for meanwhile ends the reconnect too, so the learner's stop is not undone by the automatic start.
-      if (
-        isDevinHost &&
-        (devinRemoving ||
-          !setupMatchesCurrentWorkspace() ||
-          stopsAskedFor !== stopsAskedBefore)
+      // A removed setup reconnects nothing: Devin Local starts the bridge its config names when the window loads, and an Antigravity removal's clear may not have landed before a reload. A stop, a folder change or a removal during the check ends the reconnect too.
+      const savedSetupCheck = savedChatSetupCheckAtLoad(
+        antigravityLoadRefreshWarned,
       )
-        return
+      if (savedSetupCheck && !(await savedSetupCheck)) return
       await start()
       notifyMcpDefinitions()
     })().catch((error) => {
