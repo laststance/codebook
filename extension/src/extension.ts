@@ -459,12 +459,16 @@ export function activate(
   let devinSetup: Promise<void> | undefined,
     devinRemoval: Promise<void> | undefined,
     devinRemoving = false
+  /** How many Devin Desktop removals this window has begun (each turned {@link devinRemoving} on); the reconnect at window load compares it across its check, so a removal that began during that check keeps the agent server stopped also once it ended, failed included ({@link savedChatSetupCheckAtLoad}). */
+  let devinRemovalsBegun = 0
   /** The Set Up AI Chat command of this Antigravity window that has not answered yet, which a second command joins and the removal waits for; a command whose write of the saved setup outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} has answered, while its run goes on in the saved setup's queue as {@link antigravityBackgroundSetup} ({@link answerAntigravitySetup}). */
   let antigravitySetup: Promise<void> | undefined
   /** The run of this window's Antigravity setup whose command answered with {@link ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE} while its write of the saved setup still waited, until that run settled and wrote its end to the Output ({@link keepAntigravitySetupInBackground}); while it is set, Set Up AI Chat refuses at once ({@link setupAntigravityChat}), as {@link devinBackgroundWork} makes Devin Desktop's setup refuse. */
   let antigravityBackgroundSetup: Promise<void> | undefined
   /** How many removals of the Antigravity setup the learner confirmed in this window; a paste notice keeps the count from when it was shown, so its Check Again after a removal checks nothing ({@link isAntigravityNoticeCurrent}). */
   let antigravityRemovalsConfirmed = 0
+  /** How many saves of an Antigravity setup of this window have landed in the editor's storage, counted in the save's own turn of {@link inSavedSetupQueue}; the clear at window load compares it across its look at the skill's receipt, so it keeps a saved setup only when a setup of this window saved it since ({@link clearRemovedAntigravitySetupAtLoad}). */
+  let antigravitySetupsSaved = 0
   /** What this window still runs after its Devin Desktop command answered because a step waited {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} on storage, with the step it waits on now; while it is set, setup and removal refuse at once ({@link assertNoDevinBackgroundWork}). */
   let devinBackgroundWork: DevinLapse | undefined
   /** Whether the take-back of a failed Devin Desktop setup that runs in this window now owes nothing a reload of the window would lose: `true` when its setup installed no entry, or once its record of that entry was written ({@link recordTakeBackOwed}); `false` while that write waits on storage or after it failed. Set by {@link rollBackDevinSetup}; read by {@link assertNoDevinBackgroundWork} for the reload its refusal offers. */
@@ -1915,13 +1919,18 @@ export function activate(
   /**
    * Writes this window's saved AI chat setup in its turn of {@link inSavedSetupQueue}, with the value `compute` gives when that turn comes, so the writes of a setup, its take-back, a removal and a folder change's clear land in the order they were asked for, whatever the editor's storage does; called by every setup and removal write of the saved setup, in Devin Desktop, VS Code and Cursor.
    * @param compute - Gives the value to save (`undefined` clears it), read when the write starts.
+   * @param onSaved - Runs once the editor saved the value, still inside the write's turn, so the write queued next already sees what it did (an Antigravity setup counts its save, {@link antigravitySetupsSaved}); not run when the write failed.
    * @returns Resolves once the editor saved the value.
    * @throws The editor's write failure, for this write only: the writes queued after it still run.
    * @example await writeSavedSetup(() => ({ workspace: '/repo' }))
    */
-  const writeSavedSetup = (compute: () => unknown): Promise<void> =>
+  const writeSavedSetup = (
+    compute: () => unknown,
+    onSaved?: () => void,
+  ): Promise<void> =>
     inSavedSetupQueue(async () => {
       await context.workspaceState.update('codebook.aiChatSetup', compute())
+      onSaved?.()
     })
   /** Puts this window's saved Devin Desktop setup back to what `compute` gives in the write's turn (cleared when it gives undefined); a failed write only goes to the Output, so the rollback or removal that called it goes on. @returns Whether the write succeeded. @example await saveDevinSetupAs(() => undefined, 'clear') */
   const saveDevinSetupAs = async (
@@ -2776,6 +2785,7 @@ export function activate(
     assertNoDevinBackgroundWork(REMOVE_DEVIN_SETUP_COMMAND)
     const attempt = (async () => {
       devinRemoving = true
+      devinRemovalsBegun += 1
       // The server stops serving the setup being removed now, before the removal waits for a setup, the lock or storage.
       beginDevinMarkTakeOff('removal')
       const progress: DevinRemovalProgress = {}
@@ -3024,7 +3034,7 @@ export function activate(
         return `${message} ${ANTIGRAVITY_SAVED_SETUP_NOT_CLEARED_SENTENCE}`
       },
     )
-  /** Writes to the Output why a clear of this window's saved Antigravity setup failed; called by {@link afterAntigravityClear} and by the clear at window load ({@link antigravitySetupStandsAtLoad}). @param error - What the editor's storage failed with. @example reportAntigravityClearFailure(new Error('disk full')) // Output: "Codebook could not clear this window's saved Antigravity setup: disk full" */
+  /** Writes to the Output why a clear of this window's saved Antigravity setup failed; called by {@link afterAntigravityClear} and by the clear at window load ({@link clearRemovedAntigravitySetupAtLoad}). @param error - What the editor's storage failed with. @example reportAntigravityClearFailure(new Error('disk full')) // Output: "Codebook could not clear this window's saved Antigravity setup: disk full" */
   const reportAntigravityClearFailure = (error: unknown): void =>
     diagnostics.info(
       `Codebook could not clear this window's saved Antigravity setup: ${thrownMessage(error)}`,
@@ -3033,6 +3043,7 @@ export function activate(
    * Writes this window's saved setup for an Antigravity setup, its take-back or its removal ({@link writeSavedSetup}), and tells `onLapse` once the write, with its wait for the writes queued before it, outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS}, so the command can answer ({@link runUntilLapse}); the write is never cut and keeps its turn in the queue, so a later write never lands before it.
    * @param compute - Gives the value to save (`undefined` clears it), read when the write starts.
    * @param onLapse - Hears that the write still waits once the budget passed.
+   * @param onSaved - Runs inside the write's turn once the editor saved the value ({@link writeSavedSetup}); the setup's save counts itself with it.
    * @returns Resolves once the editor saved the value.
    * @throws The editor's write failure.
    * @example await writeAntigravitySavedSetup(() => ({ workspace: '/repo' }), onLapse)
@@ -3040,12 +3051,13 @@ export function activate(
   const writeAntigravitySavedSetup = (
     compute: () => unknown,
     onLapse: (step: 'saved setup') => void,
+    onSaved?: () => void,
   ): Promise<void> =>
     runStepsWithinBudget(
       [
         {
           name: 'saved setup',
-          run: (): Promise<void> => writeSavedSetup(compute),
+          run: (): Promise<void> => writeSavedSetup(compute, onSaved),
         },
       ],
       DEVIN_SETUP_ROLLBACK_BUDGET_MS,
@@ -3155,10 +3167,13 @@ export function activate(
           `Codebook server is not running. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
         )
       const setupWorkspace = running.endpoint.descriptor.workspace
-      // In the queue of the saved setup's writes, so a folder change's clear asked for before it never lands after it.
+      // In the queue of the saved setup's writes, so a folder change's clear asked for before it never lands after it; counted in its turn, which the clear at window load reads.
       await writeAntigravitySavedSetup(
         () => ({ workspace: setupWorkspace }),
         onLapse,
+        () => {
+          antigravitySetupsSaved += 1
+        },
       )
       run.savedWorkspace = setupWorkspace
       const hasSkill = await hasInstalledAntigravitySkill(
@@ -3281,14 +3296,16 @@ export function activate(
   }
   /**
    * Brings an earlier Antigravity setup to this installation at window load: the launcher's pointer follows this installation, the skill is checked and the recorded Node is looked for, with no program run; a window that never ran the setup changes nothing. A failure is one warning with the step to run. Called once at activation; the reconnect at load reads its answer ({@link antigravitySetupStandsAtLoad}).
-   * @returns Resolves to `true` once it showed its warning, `false` otherwise (also in every other editor); it never rejects.
-   * @example await refreshAntigravitySetupAtLoad() // => true when the skill's receipt cannot be read
+   * @returns Resolves to the message of the failure its warning named once it showed that warning, `undefined` otherwise (also in every other editor); it never rejects.
+   * @example await refreshAntigravitySetupAtLoad() // => 'THE RECEIPT CANNOT BE READ' when the skill's receipt cannot be read
    */
-  const refreshAntigravitySetupAtLoad = async (): Promise<boolean> => {
-    if (!isAntigravityHost) return false
+  const refreshAntigravitySetupAtLoad = async (): Promise<
+    string | undefined
+  > => {
+    if (!isAntigravityHost) return undefined
     try {
       await refreshAntigravity(antigravitySetupInput())
-      return false
+      return undefined
     } catch (error) {
       void showNotice(
         'warning',
@@ -3298,54 +3315,69 @@ export function activate(
           `Run ${SET_UP_AI_CHAT_COMMAND} again.`,
         ),
       )
-      return true
+      return thrownMessage(error)
     }
   }
   /**
-   * Decides at window load whether the saved Antigravity setup still stands before the reconnect starts its agent server: it stands while Codebook's receipt names its skill as installed ({@link hasInstalledAntigravitySkill}, the check the setup makes of itself). A removal that took the skill while its clear of the saved setup waited behind a save the editor's storage did not answer leaves that setup saved once the window reloads, because the reload drops the queue that clear waited in; the window then starts no agent server, says so in one Output line ({@link ANTIGRAVITY_SETUP_REMOVED_AT_LOAD_LINE}) and clears the saved setup in its turn of {@link inSavedSetupQueue}, unless a setup of this window placed the skill again by then. A receipt that cannot be read starts nothing and keeps the saved setup; the refresh at load reads the same receipt, so when it already warned, its warning is the only one. Called by the reconnect at activation through {@link savedChatSetupCheckAtLoad}.
-   * @param loadRefreshWarned - Whether the refresh at window load showed its warning ({@link refreshAntigravitySetupAtLoad}); read only when the receipt cannot be read.
-   * @returns `true` while the skill is installed; `false` once the window decided to start nothing (a failed clear goes to the Output), also for a receipt that cannot be read once the refresh at load warned.
-   * @throws The receipt's refusal when it cannot be read and the refresh at load showed no warning, which the reconnect shows as its warning, starting nothing.
+   * Decides at window load whether the saved Antigravity setup still stands before the reconnect starts its agent server: it stands while Codebook's receipt names its skill as installed ({@link hasInstalledAntigravitySkill}, the check the setup makes of itself). A removal that took the skill while its clear of the saved setup waited behind a save the editor's storage did not answer leaves that setup saved once the window reloads, because the reload drops the queue that clear waited in; the window then starts no agent server and clears the saved setup ({@link clearRemovedAntigravitySetupAtLoad}). A receipt that cannot be read starts nothing and keeps the saved setup; the refresh at load reads the same receipt, so when it already warned of this same failure, its warning is the only one, while a refresh that warned of another failure leaves the receipt's its own warning. Called by the reconnect at activation through {@link savedChatSetupCheckAtLoad}.
+   * @param loadRefreshWarning - The message of the failure the refresh at window load warned of, `undefined` when it showed no warning ({@link refreshAntigravitySetupAtLoad}); read only when the receipt cannot be read.
+   * @returns `true` while the skill is installed; `false` once the window decided to start nothing, also for a receipt that cannot be read when the refresh at load warned of that same failure.
+   * @throws The receipt's refusal when it cannot be read and the refresh at load warned of no such failure, which the reconnect shows as its warning, starting nothing.
    * @example await antigravitySetupStandsAtLoad(refreshAntigravitySetupAtLoad()) // => false after Codebook: Remove Antigravity Setup took the skill
    */
   const antigravitySetupStandsAtLoad = async (
-    loadRefreshWarned: Promise<boolean>,
+    loadRefreshWarning: Promise<string | undefined>,
   ): Promise<boolean> => {
-    const storageRoot = context.globalStorageUri.fsPath
+    // Read before the look, so the clear keeps only a save that a setup of this window made since.
+    const setupsSavedBefore = antigravitySetupsSaved
     let isInstalled: boolean
     try {
-      isInstalled = await hasInstalledAntigravitySkill(storageRoot)
+      isInstalled = await hasInstalledAntigravitySkill(
+        context.globalStorageUri.fsPath,
+      )
     } catch (error) {
-      // The refresh at load reads this same receipt and already warned with the same step to run; a second warning would repeat it.
-      if (await loadRefreshWarned) return false
+      // The refresh at load reads this same receipt; when it already warned of this same failure, a second warning would repeat it.
+      if ((await loadRefreshWarning) === thrownMessage(error)) return false
       throw error
     }
     if (isInstalled) return true
-    diagnostics.info(ANTIGRAVITY_SETUP_REMOVED_AT_LOAD_LINE)
-    await inSavedSetupQueue(async () => {
-      // A setup run in this window since the look placed the skill again before it saved, so the setup it saved stays.
-      if (await hasInstalledAntigravitySkill(storageRoot)) return
-      await context.workspaceState.update('codebook.aiChatSetup', undefined)
-    }).catch(reportAntigravityClearFailure)
+    await clearRemovedAntigravitySetupAtLoad(setupsSavedBefore)
     return false
   }
   /**
-   * Starts the check at window load of whether this window's saved AI chat setup still stands, before the reconnect starts its agent server: Devin Desktop's refresh decides it ({@link refreshDevinSetup}) and Antigravity's skill receipt does ({@link antigravitySetupStandsAtLoad}). Once that check ended, the reconnect of either editor still starts nothing when, during the check, the learner ran Stop Agent Server, the workspace's folders changed so the saved setup no longer names the folder open now, or a removal began in this window ({@link devinRemoving}, {@link antigravityRemovalsConfirmed}), so the automatic start never undoes what the learner asked for meanwhile. The saved setup of every other editor stands with no check. Called by the reconnect at activation.
-   * @param antigravityLoadRefreshWarned - Whether the refresh at window load warned ({@link refreshAntigravitySetupAtLoad}), handed to Antigravity's check.
+   * Clears, at window load, the saved Antigravity setup whose skill Codebook's receipt no longer names as installed, in its turn of {@link inSavedSetupQueue}, and once it cleared says so in one Output line ({@link ANTIGRAVITY_SETUP_REMOVED_AT_LOAD_LINE}). A setup of this window that saved since the look ({@link antigravitySetupsSaved} moved) keeps its save, and nothing is written; another window that placed the skill again changes nothing here, since this window's saved setup is the removed one. A clear the editor's storage refuses writes its failure to the Output instead, and the saved setup stays. Called by {@link antigravitySetupStandsAtLoad}.
+   * @param setupsSavedBefore - {@link antigravitySetupsSaved} when the look at the receipt began.
+   * @returns Resolves once the clear's turn ended; it never rejects.
+   * @example await clearRemovedAntigravitySetupAtLoad(0) // Output: "Codebook's Antigravity setup was removed (…)"
+   */
+  const clearRemovedAntigravitySetupAtLoad = (
+    setupsSavedBefore: number,
+  ): Promise<void> =>
+    inSavedSetupQueue(async () => {
+      // A setup of this window saved since the look, so the setup it saved stays and nothing was cleared.
+      if (antigravitySetupsSaved !== setupsSavedBefore) return
+      await context.workspaceState.update('codebook.aiChatSetup', undefined)
+      diagnostics.info(ANTIGRAVITY_SETUP_REMOVED_AT_LOAD_LINE)
+    }).catch(reportAntigravityClearFailure)
+  /**
+   * Starts the check at window load of whether this window's saved AI chat setup still stands, before the reconnect starts its agent server: Devin Desktop's refresh decides it ({@link refreshDevinSetup}) and Antigravity's skill receipt does ({@link antigravitySetupStandsAtLoad}). Once that check ended, the reconnect of either editor still starts nothing when, during the check, the learner ran Stop Agent Server, the workspace's folders changed ({@link workspaceFolderGeneration}, also a change that left the first folder open) or no longer name the folder the saved setup names, or a removal began in this window, also one that already ended ({@link devinRemoving}, {@link devinRemovalsBegun}, {@link antigravityRemovalsConfirmed}), so the automatic start never undoes what the learner asked for meanwhile. The saved setup of every other editor stands with no check. Called by the reconnect at activation.
+   * @param antigravityLoadRefreshWarning - The failure the refresh at window load warned of ({@link refreshAntigravitySetupAtLoad}), handed to Antigravity's check.
    * @returns The check, which resolves to whether the reconnect may start the agent server; `undefined` when there is none to wait for.
    * @throws Through the returned check, the refusal of the check itself (an Antigravity receipt that cannot be read, a Devin Desktop refresh that failed), which the reconnect shows as its warning.
    * @example await savedChatSetupCheckAtLoad(refreshAntigravitySetupAtLoad()) // => false in an Antigravity window where Stop Agent Server ran during the check
    */
   const savedChatSetupCheckAtLoad = (
-    antigravityLoadRefreshWarned: Promise<boolean>,
+    antigravityLoadRefreshWarning: Promise<string | undefined>,
   ): Promise<boolean> | undefined => {
-    // A Stop Agent Server asked for during the check stops nothing (no server runs yet); it is counted, as {@link awaitReplacedReaders} does.
+    // Counted before the check: a Stop Agent Server asked for during it stops nothing (no server runs yet), as {@link awaitReplacedReaders} counts it, and a folder change or a removal that ended during it leaves only its count behind.
     const stopsAskedBefore = stopsAskedFor
-    const removalsBefore = antigravityRemovalsConfirmed
+    const antigravityRemovalsBefore = antigravityRemovalsConfirmed
+    const devinRemovalsBefore = devinRemovalsBegun
+    const folderGenerationBefore = workspaceFolderGeneration
     const hostCheck = isDevinHost
       ? refreshDevinSetup()
       : isAntigravityHost
-        ? antigravitySetupStandsAtLoad(antigravityLoadRefreshWarned)
+        ? antigravitySetupStandsAtLoad(antigravityLoadRefreshWarning)
         : undefined
     // No check: the reconnect of a VS Code or Cursor window starts its server without waiting a turn.
     if (!hostCheck) return undefined
@@ -3353,7 +3385,9 @@ export function activate(
       (doesSetupStand) =>
         doesSetupStand &&
         !devinRemoving &&
-        antigravityRemovalsConfirmed === removalsBefore &&
+        devinRemovalsBegun === devinRemovalsBefore &&
+        antigravityRemovalsConfirmed === antigravityRemovalsBefore &&
+        workspaceFolderGeneration === folderGenerationBefore &&
         setupMatchesCurrentWorkspace() &&
         stopsAskedFor === stopsAskedBefore,
     )
@@ -5764,8 +5798,8 @@ export function activate(
   void finishOwedDevinTakeBackAtLoad()
   // An update moves the install folder the Claude Code launcher's pointer names; a window that never ran the Claude Code setup changes nothing.
   void refreshClaudeSetupAtLoad()
-  // The same for Antigravity's launcher, skill and recorded Node; the reconnect reads whether it warned.
-  const antigravityLoadRefreshWarned = refreshAntigravitySetupAtLoad()
+  // The same for Antigravity's launcher, skill and recorded Node; the reconnect reads which failure it warned of.
+  const antigravityLoadRefreshWarning = refreshAntigravitySetupAtLoad()
   // Settles when the reconnect at activation ended (started the server or decided not to); tests wait on it.
   let reconnectSettled: Promise<void> = Promise.resolve()
   if (
@@ -5781,7 +5815,7 @@ export function activate(
         )
       // A removed setup reconnects nothing: Devin Local starts the bridge its config names when the window loads, and an Antigravity removal's clear may not have landed before a reload. A stop, a folder change or a removal during the check ends the reconnect too.
       const savedSetupCheck = savedChatSetupCheckAtLoad(
-        antigravityLoadRefreshWarned,
+        antigravityLoadRefreshWarning,
       )
       if (savedSetupCheck && !(await savedSetupCheck)) return
       await start()

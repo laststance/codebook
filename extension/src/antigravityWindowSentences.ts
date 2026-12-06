@@ -79,7 +79,7 @@ export const antigravitySetupRemovedSentence = (
     ? ANTIGRAVITY_SETUP_REMOVAL_CONFIRMED_HERE_SENTENCE
     : ANTIGRAVITY_SETUP_REMOVED_ELSEWHERE_SENTENCE
 
-/** The Output line of an Antigravity window that loads with a saved setup whose skill Codebook's receipt no longer names as installed: a removal took it (also one whose clear of the saved setup had not landed before the window reloaded), so the window starts no agent server for that setup and clears it, and the learner runs the setup again to use the Agent panel. */
+/** The Output line of an Antigravity window that loads with a saved setup whose skill Codebook's receipt no longer names as installed: a removal took it (also one whose clear of the saved setup had not landed before the window reloaded), so the window starts no agent server for that setup and clears it, and the learner runs the setup again to use the Agent panel; written only once that clear landed. */
 export const ANTIGRAVITY_SETUP_REMOVED_AT_LOAD_LINE = `Codebook's Antigravity setup was removed (its skill is no longer installed), so this window started no agent server for the setup it had saved and clears that saved setup. Run ${SET_UP_AI_CHAT_COMMAND} to set up Antigravity again.`
 
 /** What Set Up AI Chat adds after the sentence of its refusal when the window's storage could not clear the saved setup the setup had written: that setup stands, so the next window load may start the agent server, and the removal command clears it. */

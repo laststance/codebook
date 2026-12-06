@@ -602,6 +602,10 @@ async function editorWindow(
     removeSkillElsewhere: (): void => {
       isSkillInstalled = false
     },
+    /** Turns the skill's receipt on as another window's setup does when it places the skill again, with no save in this window. */
+    placeSkillElsewhere: (): void => {
+      isSkillInstalled = true
+    },
     /** Opens `folder` in this window as the editor does and returns at once, with the window's handling of the change still going: the window's folder is the new one before the listeners hear of the change. */
     beginFolderChange: (folder: string): void => {
       currentFolder = folder
@@ -2383,7 +2387,7 @@ test('a removal confirmed while a window loading its saved Antigravity setup rea
   assert.equal(window.savedSetup(), undefined)
 })
 
-// Value: protects=the learner who runs Set Up AI Chat in an Antigravity window while that window, loading with a saved setup whose skill a removal took, has read the receipt (removed) and not yet cleared that setup: the new setup places the skill again and saves first, so the clear at load, which reads the receipt again in its turn, finds the skill installed and keeps that save, and the next window load starts the agent server; fails_when=the clear at load trusts its first look and erases the save of the setup that said ready after it (Cycle 0164 pass 2, specialist finding 2 and Codex structured review P2: this branch had no test); no_claim=the receipt's own reading (a stand-in: the held read at load answers removed as it found it, and the stand-in setup writes it installed again); the storage, the server and the setup are stand-ins
+// Value: protects=the learner who runs Set Up AI Chat in an Antigravity window while that window, loading with a saved setup whose skill a removal took, has read the receipt (removed) and not yet cleared that setup: the new setup saves first, so the clear at load, which counts the saves of this window's setups across its look, keeps that save and writes no Output line that it cleared a setup, and the next window load starts the agent server; fails_when=the clear at load trusts its first look and erases the save of the setup that said ready after it (Cycle 0164 pass 2, specialist finding 2 and Codex structured review P2: this branch had no test), or the Output says the saved setup was cleared when it was kept (Cycle 0164 pass 3, specialist, Codex outside voice finding 6, structured review P2); no_claim=the receipt's own reading (a stand-in: the held read at load answers removed as it found it, and the stand-in setup writes it installed again); the storage, the server and the setup are stand-ins
 test('a setup run while a window loading a removed Antigravity setup reads the skill receipt keeps its save', async (context) => {
   // Arrange
   const repository = await newRepository(context)
@@ -2410,6 +2414,79 @@ test('a setup run while a window loading a removed Antigravity setup reads the s
   assert.deepEqual(window.savedSetupWrites(), [{ workspace: repository }])
   assert.deepEqual(window.savedSetup(), { workspace: repository })
   assert.deepEqual(window.antigravityCalls, ['refresh', 'set up'])
+  assert.deepEqual(window.outputLines, [])
+})
+
+// Value: protects=the learner who removed the Antigravity setup in a window whose clear of the saved setup a reload dropped, while another window places the skill again: the window that loads with that removed setup still starts no agent server, clears that saved setup and says so in its one Output line, because no setup of this window saved since its look at the receipt, so the next window load starts nothing for the setup the learner removed; fails_when=the clear at load reads the shared receipt again in its turn, finds the skill another window placed and keeps the removed setup, which reconnects at the next window load (Cycle 0164 pass 3, Codex structured review P1); no_claim=the receipt's own reading (a stand-in: the held read at load answers removed as it found it, then the test turns it installed as another window's setup would) and the other window itself (no second window runs); the storage and the server are stand-ins
+test("another window's setup that places the Antigravity skill again while a window loads its removed setup does not keep that setup", async (context) => {
+  // Arrange
+  const repository = await newRepository(context)
+  const window = await editorWindow(context, 'antigravity', {
+    folder: repository,
+    initialState: { 'codebook.aiChatSetup': { workspace: repository } },
+    isSkillRemovedBeforeLoad: true,
+    isLoadReceiptReadHeld: true,
+  })
+  await waitUntil(
+    () => window.waitingSkillReceiptReads() === 1,
+    "the reconnect's read of the skill receipt at load to wait",
+  )
+  window.placeSkillElsewhere()
+  // Act
+  window.releaseLoadReceiptRead()
+  await window.whenReconnected()
+  await window.settle()
+  // Assert
+  assert.deepEqual(window.serverStarts, [])
+  assert.deepEqual(window.savedSetupWrites(), [undefined])
+  assert.equal(window.savedSetup(), undefined)
+  assert.deepEqual(window.outputLines, [
+    "Codebook's Antigravity setup was removed (its skill is no longer installed), so this window started no agent server for the setup it had saved and clears that saved setup. Run Codebook: Set Up AI Chat to set up Antigravity again.",
+  ])
+  assert.deepEqual(window.notices, [])
+})
+
+// Value: protects=the learner whose Antigravity window loads with a saved setup whose skill a removal took, while the editor's storage refuses the clear of that setup: the Output names the failure (and never says the setup was cleared), the window starts no agent server and shows no notice, and the saved setup stays stored, so the next window load reads the receipt again; fails_when=the Output says the saved setup was cleared before the clear ran and then that it could not be cleared (Cycle 0164 pass 3, specialist, Codex outside voice finding 6), the failed clear starts the agent server, or it turns into a warning (Cycle 0164 pass 3, adversarial review finding 5: this branch had no test); no_claim=the receipt's own reading (a stand-in answers removed) and how the editor's storage fails (a stand-in throws once); the server is a stand-in
+test('a window loading a removed Antigravity setup whose storage refuses the clear writes the failure to the Output, starts no agent server and keeps the saved setup', async (context) => {
+  // Arrange
+  const repository = await newRepository(context)
+  const window = await editorWindow(context, 'antigravity', {
+    folder: repository,
+    initialState: { 'codebook.aiChatSetup': { workspace: repository } },
+    isSkillRemovedBeforeLoad: true,
+    isLoadReceiptReadHeld: true,
+  })
+  await waitUntil(
+    () => window.waitingSkillReceiptReads() === 1,
+    "the reconnect's read of the skill receipt at load to wait",
+  )
+  window.failNextStateWrite(new Error('THE STORAGE REFUSED THE CLEAR'))
+  // Act
+  window.releaseLoadReceiptRead()
+  await window.whenReconnected()
+  await window.settle()
+  // Assert
+  assert.deepEqual(window.outputLines, [
+    "Codebook could not clear this window's saved Antigravity setup: THE STORAGE REFUSED THE CLEAR",
+  ])
+  assert.deepEqual(window.serverStarts, [])
+  assert.deepEqual(window.notices, [])
+  assert.deepEqual(window.savedSetupWrites(), [])
+  assert.deepEqual(window.savedSetup(), { workspace: repository })
+})
+
+// Value: protects=the learner who adds a second folder to an Antigravity window while it loads with the saved setup of its first folder and still reads the skill's receipt, with the editor's storage refusing that folder change's clear of the saved setup: once the read answers installed, the reconnect sees the folder change that ended during its check and starts no agent server, although the saved setup still names the first folder, which stays the window's folder; fails_when=the reconnect only compares the saved setup with the folder open now, finds them equal after the folder change ended, and starts the agent server (Cycle 0164 pass 3, Codex structured review P1); no_claim=the receipt's own reading (a stand-in answers installed, held until the test releases it), the folder change's own notice of its failed clear (the folder change tests) and a real multi-root window (the test fires the editor's event with the first folder kept); the readers, the storage and the server are stand-ins
+test('a second folder added while a window loading its saved Antigravity setup reads the skill receipt starts no agent server, also when the folder change could not clear the saved setup', async (context) => {
+  // Arrange / Act
+  const window = await reconnectAfterReceiptReadWhile(context, (loading) => {
+    loading.failNextStateWrite(new Error('THE STORAGE REFUSED THE CLEAR'))
+    // A second folder is added: the first folder stays the one the window serves.
+    return loading.changeFolder(loading.directory)
+  })
+  await window.settle()
+  // Assert
+  assert.deepEqual(window.savedSetup(), { workspace: window.directory })
+  assert.deepEqual(window.serverStarts, [])
 })
 
 // Value: protects=the learner whose Antigravity window loads with a saved setup while Codebook's receipt of the skill cannot be read: one warning with the step to run, no agent server and the saved setup kept; the refresh at load reads the same receipt and warns, so the reconnect adds no second warning of the same failure, while a receipt that only the reconnect could not read still gets the reconnect's own warning; fails_when=the learner reads two warnings of one failure, the reconnect starts the agent server without the receipt, or a failure the refresh did not meet goes unsaid (Cycle 0164 pass 2, specialist finding 2 and Codex structured review P2: this branch had no test); no_claim=the receipt's own refusal sentence (a stand-in throws it) and that the real refresh fails on the same receipt (the stand-in refresh is told to throw the same failure, as the real refresh throws the receipt's failure when its other pieces passed); the storage and the server are stand-ins
@@ -2456,6 +2533,34 @@ test('a skill receipt that cannot be read when an Antigravity window loads its s
   assert.deepEqual(onlyReconnectFails.serverStarts, [])
   assert.deepEqual(refreshAlsoFails.savedSetupWrites(), [])
   assert.deepEqual(onlyReconnectFails.savedSetupWrites(), [])
+})
+
+// Value: protects=the learner whose Antigravity window loads with a saved setup while the refresh at load fails for one cause (the launcher) and Codebook's receipt of the skill cannot be read for another: two warnings, each naming its own cause and the step to run, no agent server and the saved setup kept; fails_when=the reconnect stays silent because the refresh warned of anything, so the unreadable receipt goes unsaid (Cycle 0164 pass 3, Codex outside voice finding 5, structured review P2, adversarial review finding 1); no_claim=the receipt's and the launcher's own refusal sentences (stand-ins throw them) and a real refresh that reads the receipt (the stand-in refresh throws its own failure); the storage and the server are stand-ins
+test('a failed launcher refresh and an unreadable skill receipt when an Antigravity window loads its saved setup are two warnings, each naming its cause', async (context) => {
+  // Arrange
+  const repository = await newRepository(context)
+  // Act
+  const window = await editorWindow(context, 'antigravity', {
+    folder: repository,
+    initialState: { 'codebook.aiChatSetup': { workspace: repository } },
+    refreshFailure: new Error('THE LAUNCHER CANNOT BE REFRESHED'),
+    skillReceiptFailure: new Error('THE RECEIPT CANNOT BE READ'),
+  })
+  await window.whenReconnected()
+  await window.settle()
+  // Assert
+  assert.deepEqual(window.notices, [
+    {
+      text: 'warning: Codebook could not refresh its Antigravity setup: THE LAUNCHER CANNOT BE REFRESHED. Run Codebook: Set Up AI Chat again.',
+      actions: [],
+    },
+    {
+      text: 'warning: Codebook AI chat did not reconnect: THE RECEIPT CANNOT BE READ. Run Codebook: Set Up AI Chat.',
+      actions: [],
+    },
+  ])
+  assert.deepEqual(window.serverStarts, [])
+  assert.deepEqual(window.savedSetupWrites(), [])
 })
 
 // Value: protects=the learner whose Antigravity setup answered at a lapse of its save and whose late run then failed with a value Codebook cannot put into words (a thrown value with no string form): the refusal that guards the window still lifts, the Output still shows the line the learner was told to wait for, and the next Set Up AI Chat runs and says ready; fails_when=wording the failure throws inside the run's late end, so the guard stays set (Set Up AI Chat refuses until the window reloads), the line never comes and the rejection goes unhandled (Cycle 0164 pass 1, adversarial review finding 4); no_claim=how the editor's storage could fail that way (a stand-in throws a prototype-less object), the 10-second budget itself (a stand-in constant shortens it to 300 ms) and the real setup (a stand-in answers)

@@ -351,6 +351,47 @@ test('a reconnect whose refresh is passed by Stop Agent Server starts no server 
   }
 })
 
+// Value: protects=a learner who confirms Codebook: Remove Devin Desktop Setup while a Devin Desktop window that loads with its saved setup still checks that setup, and whose removal fails and ends before that check does: the reconnect still starts no agent server, because the learner asked for the removal during the check; fails_when=the reconnect only reads whether a removal is under way once its check ended, finds none (the failed removal turned that off again) and starts the agent server of the setup the learner asked to remove (Cycle 0164 pass 3, Codex structured review P1); no_claim=what the learner reads of the failed removal (the removal tests) and a removal still under way when the check ends (the held-refresh test above); seam=the reconnect's skill check held at its gate, a stand-in skill removal that throws, module stand-ins of the config, Node and server
+test('a Devin Desktop removal that fails while a window loading its saved setup checks that setup starts no agent server', async (context) => {
+  // Arrange
+  const window = await devinWindow(context, {
+    savedSetup: true,
+    confirmRemoval: true,
+    holdSkillCheck: true,
+    failSkillRemoval: true,
+  })
+  try {
+    await waitUntil(
+      () => window.holds.skillCheck.reachedAtMs(),
+      "the reconnect's skill check at window load",
+    )
+    const removalOutcome = await within(
+      window.commands.get('codebook.removeManagedDevinSetup')!().then(
+        () => 'resolved',
+        (error: Error) => error.message,
+      ),
+      5_000,
+    )
+    // Act
+    window.holds.skillCheck.release()
+    const reconnect = await within(window.whenReconnected(), 10_000)
+    // Assert
+    assert.equal(removalOutcome, 'Injected skill removal failure')
+    assert.equal(reconnect, undefined)
+    assert.deepEqual(window.steps, [
+      'verify Devin skill',
+      'remove Devin skill',
+      'resolve Node',
+      'refresh MCP entry',
+    ])
+    assert.deepEqual(window.state.get('codebook.aiChatSetup'), {
+      workspace: window.directory,
+    })
+  } finally {
+    await window.loaded.deactivate()
+  }
+})
+
 // Value: protects=a failed write of the saved setup never stops the removal before Codebook's entry is taken out of the shared config, and the learner still gets the notice; fails_when=the state write rejects first and the entry stays in Devin's config with no notice; why_new=review round (CodeRabbit, the state write came before the entry cleanup); seam=a workspace state stand-in that rejects the clear
 test('Remove Devin Desktop Setup removes the MCP entry and shows its notice even when clearing the saved setup fails', async (context) => {
   // Arrange
