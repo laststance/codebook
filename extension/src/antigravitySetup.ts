@@ -388,22 +388,34 @@ const ANTIGRAVITY_CONFIG_FOLDERS: readonly (readonly string[])[] = [
   ['.gemini', 'config'],
 ]
 
+/** How a config folder is told apart before and after the read: its device and inode number, or this text for a folder that cannot be looked at (it is missing, or this account may not look at it). */
+const CONFIG_FOLDER_NOT_THERE = 'not there'
+
 /**
  * Refuses a removal whose way to the MCP config goes through a link, as the skill's removal refuses the same folders: the file the link leads to may not be the one Antigravity reads, so an entry found missing there proves nothing about the entry that stands in the real file. A link at `mcp_config.json` itself is no refusal (dotfiles tools keep the file as one, and {@link readAntigravityConfig} follows it).
- * Called by {@link settleEntryRecord} before the config is read. The sentence names the link as `~/…`, never a full path.
+ * Called by {@link settleEntryRecord} before the config is read, and again by {@link assertConfigFoldersUnchanged} after it. The sentence names the link as `~/…`, never a full path.
  * @param homeRoot - The home folder whose `.gemini/config` holds the MCP config.
+ * @returns How each folder of the way stood, the upper one first, as the device and the inode number of the folder or `not there`; the caller compares them with a second look.
  * @throws One sentence naming the folder that is a link, saying that nothing was changed and the record was kept, with the step that frees the path; nothing for a folder that is a real folder, is missing or cannot be looked at (the read of the file words that).
- * @example await assertConfigFoldersNotRedirected('/work/me') // resolves unless /work/me/.gemini or /work/me/.gemini/config is a link
+ * @example await assertConfigFoldersNotRedirected('/work/me') // => ['12:3456', '12:3457'] unless /work/me/.gemini or /work/me/.gemini/config is a link
  */
 async function assertConfigFoldersNotRedirected(
   homeRoot: string,
-): Promise<void> {
+): Promise<string[]> {
+  const standings: string[] = []
   for (const segments of ANTIGRAVITY_CONFIG_FOLDERS) {
-    const status = await lstat(join(homeRoot, ...segments)).catch(
-      () => undefined,
-    )
+    const status = await lstat(join(homeRoot, ...segments), {
+      bigint: true,
+    }).catch(() => undefined)
     // Only a link is refused here: a missing or unreadable folder is for the read of the file to word.
-    if (!status?.isSymbolicLink()) continue
+    if (!status?.isSymbolicLink()) {
+      standings.push(
+        status === undefined
+          ? CONFIG_FOLDER_NOT_THERE
+          : `${status.dev}:${status.ino}`,
+      )
+      continue
+    }
     const step = stepPastNoRealFolder(
       status,
       PUT_FOLDER_IN_PLACE_OR_REMOVE_LINK,
@@ -413,13 +425,35 @@ async function assertConfigFoldersNotRedirected(
       `Codebook will not follow a redirected folder on the way to ${ANTIGRAVITY_MCP_CONFIG_LABEL}: ~/${segments.join('/')}. Codebook changed nothing and kept its record of the entry. ${step}`,
     )
   }
+  return standings
+}
+
+/**
+ * Refuses a removal whose way to the MCP config changed while the config was read: the read resolves the path on its own, so a folder swapped after the first look can make it find no entry in a place Antigravity does not read, and the record would be forgotten while the entry stands in the folder that was moved away.
+ * Called by {@link settleEntryRecord} right after the read. A folder that became a link gets the sentence of {@link assertConfigFoldersNotRedirected}; one that is another folder than before, or is no longer there, or cannot be looked at now, gets the sentence that the folder changed.
+ * @param homeRoot - The home folder whose `.gemini/config` holds the MCP config.
+ * @param before - What {@link assertConfigFoldersNotRedirected} answered before the read.
+ * @throws One sentence naming the folder that changed, saying that nothing was changed and the record was kept, and that the removal is to run again.
+ * @example await assertConfigFoldersUnchanged('/work/me', before) // resolves while both folders are the ones the first look found
+ */
+async function assertConfigFoldersUnchanged(
+  homeRoot: string,
+  before: readonly string[],
+): Promise<void> {
+  const after = await assertConfigFoldersNotRedirected(homeRoot)
+  for (const [index, segments] of ANTIGRAVITY_CONFIG_FOLDERS.entries()) {
+    if (after[index] === before[index]) continue
+    throw new Error(
+      `A folder on the way to ${ANTIGRAVITY_MCP_CONFIG_LABEL} changed while Codebook read it: ~/${segments.join('/')}. Codebook changed nothing and kept its record of the entry. Run Codebook: Remove Antigravity Setup again.`,
+    )
+  }
 }
 
 /**
  * Settles Codebook's record against what the file holds now, without changing the file.
  * @param input - See {@link AntigravitySetupInput}.
  * @returns How the record ended ({@link AntigravityEntryRemoval}).
- * @throws The sentence of {@link readAntigravityConfig} for a file that cannot be used, or of {@link assertConfigFoldersNotRedirected} for a config folder that is a link; the record stays.
+ * @throws The sentence of {@link readAntigravityConfig} for a file that cannot be used, of {@link assertConfigFoldersNotRedirected} for a config folder that is a link, or of {@link assertConfigFoldersUnchanged} for one that changed during the read; the record stays.
  * @example await settleEntryRecord(input) // => { entry: 'removed' } once the learner took the entry out
  */
 async function settleEntryRecord(
@@ -428,8 +462,10 @@ async function settleEntryRecord(
   const record = await readAntigravityEntryRecord(input.storageRoot)
   if (record === undefined) return { entry: 'not-installed' }
   const homeRoot = input.homeRoot ?? homedir()
-  await assertConfigFoldersNotRedirected(homeRoot)
+  const foldersBefore = await assertConfigFoldersNotRedirected(homeRoot)
   const { entry } = await readAntigravityConfig(homeRoot, record, 'removal')
+  // Checked before any outcome is acted on: the entry that was read may be from another folder than the one first looked at.
+  await assertConfigFoldersUnchanged(homeRoot, foldersBefore)
   // The entry of the record still stands: only the learner (or their command) takes it away.
   if (entry === 'expected') return { entry: 'manual-removal-needed' }
   await dropAntigravityEntryRecord(input.storageRoot)

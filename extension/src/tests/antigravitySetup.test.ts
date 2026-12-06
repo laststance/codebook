@@ -19,6 +19,7 @@ import { delimiter, dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
+import * as antigravityMcpEntry from '../antigravityMcpEntry'
 import { readAntigravityEntryRecord } from '../antigravityMcpEntry'
 import {
   ANTIGRAVITY_NODE_FAILURE_SENTENCE,
@@ -1235,6 +1236,125 @@ test(
     assert.equal(
       await readFile(join(realFolder, 'mcp_config.json'), 'utf8'),
       paths.fileText,
+    )
+  },
+)
+
+/**
+ * Removes a set-up Antigravity install while one change of the config folder happens between the removal's look at the folders and its read of the config, as a dotfiles tool or a second process could do it.
+ * @param context - The test, which removes the folders afterwards.
+ * @param change - What happens to the folders; it receives the install's paths, and runs when the removal reads the config.
+ * @returns The install's paths and the sentence the removal was refused with, or `removed` when it ended well.
+ * @example const { refusal } = await removeWhileConfigFolderChanges(context, async ({ configFolder }) => rm(configFolder, { recursive: true }))
+ */
+async function removeWhileConfigFolderChanges(
+  context: { after: (callback: () => Promise<void>) => void },
+  change: (paths: Awaited<ReturnType<typeof fixture>>) => Promise<void>,
+) {
+  const paths = await fixture(context)
+  await writeFile(paths.configPath, paths.fileText)
+  await setUpAntigravity(paths.input())
+  const setupModule = await loadModule<typeof AntigravitySetupModule>(
+    resolve(__dirname, '../antigravitySetup.js'),
+    {
+      './antigravityMcpEntry': {
+        ...antigravityMcpEntry,
+        readAntigravityConfig: async (
+          ...reading: Parameters<
+            typeof antigravityMcpEntry.readAntigravityConfig
+          >
+        ) => {
+          await change(paths)
+          return antigravityMcpEntry.readAntigravityConfig(...reading)
+        },
+      },
+    },
+    { Error },
+  )
+  const refusal = await setupModule.removeAntigravitySetup(paths.input()).then(
+    () => 'removed',
+    (error: Error) => error.message,
+  )
+  return { paths, refusal }
+}
+
+// Value: protects=a removal whose config folder is swapped while the config is read (a dotfiles tool replaced `~/.gemini/config`, or the folder is gone): the removal does not take the entry it finds missing in the new place for a removed entry and forget its record while the entry still stands in the folder that was moved away; it keeps the record and says the folder changed and the removal is to run again; fails_when=the record is forgotten, or the removal ends as removed, after the folder changed between the look at the folders and the read; why_new=the link test above puts the link there before the removal starts, so a look at the folders before the read passes it; seam=the read of the config (loaded module stand-in) changes the folders right before it reads; no_claim=a swap back to the same folder between the two looks, which no look at the folders can see
+for (const [name, change] of [
+  [
+    'replaced by another folder',
+    async (paths: Awaited<ReturnType<typeof fixture>>): Promise<void> => {
+      await rename(
+        dirname(paths.configPath),
+        join(paths.directory, 'moved-config'),
+      )
+      await mkdir(dirname(paths.configPath))
+    },
+  ],
+  [
+    'gone',
+    async (paths: Awaited<ReturnType<typeof fixture>>): Promise<void> => {
+      await rename(
+        dirname(paths.configPath),
+        join(paths.directory, 'moved-config'),
+      )
+    },
+  ],
+] as const) {
+  test(`a removal whose config folder is ${name} while the config is read keeps its record of the entry`, async (context) => {
+    // Act
+    const { paths, refusal } = await removeWhileConfigFolderChanges(
+      context,
+      change,
+    )
+    // Assert
+    assert.equal(
+      refusal,
+      `A folder on the way to ~/.gemini/config/mcp_config.json changed while Codebook read it: ~/.gemini/config. Codebook changed nothing and kept its record of the entry. Run Codebook: Remove Antigravity Setup again. The skill was removed.`,
+    )
+    assert.equal(
+      await exists(join(paths.storageRoot, 'antigravity-mcp', 'entry.json')),
+      true,
+    )
+    assert.equal(
+      await readFile(
+        join(paths.directory, 'moved-config', 'mcp_config.json'),
+        'utf8',
+      ),
+      paths.fileText,
+    )
+  })
+}
+
+// Value: protects=a removal whose config folder becomes a link while the config is read: the removal names the link and keeps its record, as for a link that was there before it started; fails_when=the link is followed to a folder with no entry and the record is forgotten while the entry stands in the folder the link replaced; no_claim=the wording of the link sentence before the read (the test above)
+test(
+  'a removal whose config folder becomes a link while the config is read names the link and keeps its record of the entry',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const swapTo = async (
+      paths: Awaited<ReturnType<typeof fixture>>,
+    ): Promise<void> => {
+      const otherFolder = join(paths.directory, 'other-config')
+      await rename(
+        dirname(paths.configPath),
+        join(paths.directory, 'moved-config'),
+      )
+      await mkdir(otherFolder)
+      await symlink(otherFolder, dirname(paths.configPath))
+    }
+    // Act
+    const { paths, refusal } = await removeWhileConfigFolderChanges(
+      context,
+      swapTo,
+    )
+    // Assert
+    assert.equal(
+      refusal,
+      `Codebook will not follow a redirected folder on the way to ~/.gemini/config/mcp_config.json: ~/.gemini/config. Codebook changed nothing and kept its record of the entry. That path is a link, and Codebook leaves what it points to as it is. Put the folder it points to in the link's place, or remove the link, then run Codebook: Remove Antigravity Setup again. The skill was removed.`,
+    )
+    assert.equal(
+      await exists(join(paths.storageRoot, 'antigravity-mcp', 'entry.json')),
+      true,
     )
   },
 )
