@@ -9,16 +9,37 @@ import {
 } from './constants'
 import { atomicPrivateBytes } from './utils/atomicPrivateBytes'
 import { openWithoutFollowing } from './utils/openWithoutFollowing'
+import { StorageLockHeldError } from './utils/storageLockHeldError'
+import { withStorageLock } from './utils/withStorageLock'
 
 /** What the launcher writes to stderr, and so what a Claude Code session shows for the `codebook` server, when Codebook is gone from the place the server points at: no path of this machine, and the two ways out. */
 export const CLAUDE_LAUNCHER_GONE_SENTENCE = `Codebook is no longer installed where this MCP server points. Run Codebook: Set Up AI Chat in VS Code, or remove this server with claude mcp remove ${CLAUDE_MCP_SERVER_NAME} --scope user.`
 
 /**
+ * What differs between the editors whose stdio MCP entry starts a launcher of this kind: the folder in Codebook's private storage that holds it, which editor's bridge the file names in its own first comment, and the sentence it writes when Codebook is gone. The Claude Code extension and Antigravity IDE each have one ({@link CLAUDE_LAUNCHER_HOST}), so removing one editor's setup never touches the other's launcher.
+ */
+export interface LauncherHost {
+  /** The folder below Codebook's storage that holds the launcher, its pointer, the entry's record and the lock of the setup. */
+  folderName: string
+  /** The editor as the launcher's own first comment names it. */
+  label: string
+  /** What the launcher writes to stderr when Codebook is gone from the place the server points at. */
+  goneSentence: string
+}
+
+/** The Claude Code extension's launcher, the one every release had. */
+const CLAUDE_LAUNCHER_HOST: LauncherHost = {
+  folderName: 'claude-mcp',
+  label: 'Claude Code',
+  goneSentence: CLAUDE_LAUNCHER_GONE_SENTENCE,
+}
+
+/**
  * The text of the launcher: plain CommonJS with no dependency, so any Node can run it and no Codebook update changes it.
  * It ends at once for a start that carries the setup-check variable, a health check of a `claude mcp` command that Codebook's setup ran (any value of the variable, the empty one too), says {@link CLAUDE_LAUNCHER_GONE_SENTENCE} and exits 1 when `current.json` is unreadable (also no regular file, or larger than {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}) or names a file that is gone or that cannot be loaded (also one that vanished or lost its read right after the pointer was read), and otherwise loads that bridge file, which reads the agent folder from the same `process.argv`. An error of the bridge's own code is not caught: a broken bundle never reads as "not installed".
  */
-const LAUNCHER_TEXT = `'use strict'
-// Starts the Claude Code bridge of the Codebook installation that loaded last. Codebook writes this file; do not edit it.
+const launcherText = (host: LauncherHost): string => `'use strict'
+// Starts the ${host.label} bridge of the Codebook installation that loaded last. Codebook writes this file; do not edit it.
 const fs = require('node:fs')
 const path = require('node:path')
 // A claude mcp command of Codebook's setup may start this server as a health check, which is no chat session.
@@ -32,7 +53,7 @@ const isReadableFile = (file) => {
   }
 }
 const sayGone = () => {
-  process.stderr.write(${JSON.stringify(`${CLAUDE_LAUNCHER_GONE_SENTENCE}\n`)})
+  process.stderr.write(${JSON.stringify(`${host.goneSentence}\n`)})
   process.exitCode = 1
 }
 // One open of a regular file, read with a bound: a pipe or a huge file in the pointer's place must not hold a Claude Code start.
@@ -75,26 +96,43 @@ else {
 `
 
 /**
- * The folder in Codebook's private storage that holds everything the Claude Code entry needs: the receipt, the launcher, its pointer and the lock of the setup.
+ * The bridge file one installation of Codebook lets the launcher start; the Claude Code extension's and Antigravity's launchers both start it.
+ * @param extensionPath - The install folder of Codebook.
+ * @returns The path of its `dist/claudeMcpBridge.js`.
+ * @example claudeBridgePath('/ext/codebook-0.2.156') // => '/ext/codebook-0.2.156/dist/claudeMcpBridge.js'
+ */
+export const claudeBridgePath = (extensionPath: string): string =>
+  join(extensionPath, 'dist', 'claudeMcpBridge.js')
+
+/**
+ * The folder in Codebook's private storage that holds everything one editor's stdio entry needs: the receipt, the launcher, its pointer and the lock of the setup.
  * @param storageRoot - Codebook's private storage.
+ * @param host - The editor the entry is for; the Claude Code extension when left out.
  * @returns The folder's path.
  * @example claudeMcpFolder('/storage') // => '/storage/claude-mcp'
  */
-export const claudeMcpFolder = (storageRoot: string): string =>
-  join(storageRoot, 'claude-mcp')
+export const claudeMcpFolder = (
+  storageRoot: string,
+  host: LauncherHost = CLAUDE_LAUNCHER_HOST,
+): string => join(storageRoot, host.folderName)
 
 /**
- * The launcher file the Claude Code entry runs, which stays the same path through every update of Codebook.
+ * The launcher file one editor's entry runs, which stays the same path through every update of Codebook.
  * @param storageRoot - Codebook's private storage.
+ * @param host - The editor the entry is for; the Claude Code extension when left out.
  * @returns The launcher's path.
  * @example claudeLauncherPath('/storage') // => '/storage/claude-mcp/launcher.cjs'
  */
-export const claudeLauncherPath = (storageRoot: string): string =>
-  join(claudeMcpFolder(storageRoot), 'launcher.cjs')
+export const claudeLauncherPath = (
+  storageRoot: string,
+  host: LauncherHost = CLAUDE_LAUNCHER_HOST,
+): string => join(claudeMcpFolder(storageRoot, host), 'launcher.cjs')
 
 /** The pointer the launcher reads: the bridge file of the installation that wrote it last. */
-const claudeBridgePointerPath = (storageRoot: string): string =>
-  join(claudeMcpFolder(storageRoot), 'current.json')
+const claudeBridgePointerPath = (
+  storageRoot: string,
+  host: LauncherHost,
+): string => join(claudeMcpFolder(storageRoot, host), 'current.json')
 
 /** The mode bits that let a group or others write a file; a file with one of them set is no file only its owner can change. */
 const GROUP_OR_OTHERS_WRITE_BITS = 0o022
@@ -157,14 +195,16 @@ async function folderWasOpenToOtherAccounts(folder: string): Promise<boolean> {
  * Called by the Claude Code setup (also when no `claude` program was found, so the command the learner runs by hand works) and by the refresh at window load, where it is the only change an update of Codebook makes for Claude Code. Each file is replaced in one step, so a Claude Code session that starts meanwhile reads a whole file; the pointer comes first, so the launcher never stands without it. A link or a second name at either path is replaced itself, never its target ({@link holdsPlainFileWithText}), and the folder is made private when it existed with wider rights. A folder that existed with any right for a group or others had its files open to that group or those others: another account may still hold a write handle on either file, so both are written again whatever their bytes, and the new file no old handle reaches.
  * @param storageRoot - Codebook's private storage.
  * @param bridgePath - The absolute path of this installation's `dist/claudeMcpBridge.js`.
+ * @param host - The editor the launcher is for; the Claude Code extension when left out. Antigravity's setup passes its own, so its launcher, pointer and folder are separate files.
  * @throws When the folder's mode cannot be set (Codebook does not own it) or a file cannot be written.
  * @example await placeClaudeLauncher('/storage', '/ext/codebook-0.2.156/dist/claudeMcpBridge.js')
  */
 export async function placeClaudeLauncher(
   storageRoot: string,
   bridgePath: string,
+  host: LauncherHost = CLAUDE_LAUNCHER_HOST,
 ): Promise<void> {
-  const folder = claudeMcpFolder(storageRoot)
+  const folder = claudeMcpFolder(storageRoot, host)
   // Looked at before the chmod below, which hides that another account could reach the files here.
   const wasOpenToOtherAccounts = await folderWasOpenToOtherAccounts(folder)
   await mkdir(folder, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
@@ -172,10 +212,10 @@ export async function placeClaudeLauncher(
   await chmod(folder, PRIVATE_DIRECTORY_MODE)
   for (const [path, text] of [
     [
-      claudeBridgePointerPath(storageRoot),
+      claudeBridgePointerPath(storageRoot, host),
       JSON.stringify({ bridge: bridgePath }),
     ],
-    [claudeLauncherPath(storageRoot), LAUNCHER_TEXT],
+    [claudeLauncherPath(storageRoot, host), launcherText(host)],
   ] as const)
     if (wasOpenToOtherAccounts || !(await holdsPlainFileWithText(path, text)))
       await atomicPrivateBytes(path, text)
@@ -184,11 +224,49 @@ export async function placeClaudeLauncher(
 /**
  * Tells whether the Claude Code setup placed a launcher in this storage, which is what the refresh at window load keeps current.
  * @param storageRoot - Codebook's private storage.
+ * @param host - The editor whose launcher is looked for; the Claude Code extension when left out.
  * @returns `true` when the launcher file exists.
  * @example await hasClaudeLauncher('/storage') // => false before the first setup
  */
-export const hasClaudeLauncher = (storageRoot: string): Promise<boolean> =>
-  access(claudeLauncherPath(storageRoot)).then(
+export const hasClaudeLauncher = (
+  storageRoot: string,
+  host: LauncherHost = CLAUDE_LAUNCHER_HOST,
+): Promise<boolean> =>
+  access(claudeLauncherPath(storageRoot, host)).then(
     () => true,
     () => false,
   )
+
+/**
+ * Brings the launcher's pointer to this installation, under the lock the setup and the removal hold, when a launcher stands; called by the window-load refresh of the Claude Code setup and of the Antigravity setup.
+ * Why the lock: a window that read "launcher stands" before another window's removal ended would write the launcher again after the removal took it away, and a folder that is a link is refused by the lock, so nothing is written through it. The refresh never waits for another window: a held lock is skipped, since that window writes the current files or removes them.
+ * @param storageRoot - Codebook's private storage.
+ * @param bridgePath - The absolute path of this installation's `dist/claudeMcpBridge.js`.
+ * @param host - The editor whose launcher it is; the Claude Code extension when left out.
+ * @returns `true` when a launcher stood (also when another window's hold made this refresh skip it), `false` when none stood, before or inside the lock.
+ * @throws What the lock refuses for another reason than a hold (a folder that is no real folder) and what placing the launcher throws.
+ * @example await refreshClaudeLauncher('/storage', '/ext/dist/claudeMcpBridge.js') // => false for a storage that never ran the setup
+ */
+export async function refreshClaudeLauncher(
+  storageRoot: string,
+  bridgePath: string,
+  host: LauncherHost = CLAUDE_LAUNCHER_HOST,
+): Promise<boolean> {
+  // The cheap look comes first: a storage that never ran the setup gets no folder and no lock.
+  if (!(await hasClaudeLauncher(storageRoot, host))) return false
+  try {
+    return await withStorageLock(
+      claudeMcpFolder(storageRoot, host),
+      async () => {
+        // A removal of another window may have taken the launcher away since the look above: it stays away.
+        const isStanding = await hasClaudeLauncher(storageRoot, host)
+        if (isStanding) await placeClaudeLauncher(storageRoot, bridgePath, host)
+        return isStanding
+      },
+    )
+  } catch (error) {
+    // Another window at work on the setup is no failure: it writes the current files or removes them.
+    if (error instanceof StorageLockHeldError) return true
+    throw error
+  }
+}

@@ -101,6 +101,10 @@
         "title": "Codebook: Remove Managed Claude Code Setup"
       },
       {
+        "command": "codebook.removeManagedAntigravitySetup",
+        "title": "Codebook: Remove Antigravity Setup"
+      },
+      {
         "command": "codebook.openStudyWorkspace",
         "title": "Codebook: Open Study Workspace"
       },
@@ -459,6 +463,10 @@
         {
           "command": "codebook.removeManagedClaudeSetup",
           "when": "codebook.hasClaudeCode"
+        },
+        {
+          "command": "codebook.removeManagedAntigravitySetup",
+          "when": "codebook.isAntigravity"
         },
         {
           "command": "codebook.showKeyboardShortcuts"

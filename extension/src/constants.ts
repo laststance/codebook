@@ -521,6 +521,15 @@ export const DEVIN_BRIDGE_SCAN_WAIT_MS = 1_000
 export const DEVIN_BRIDGE_REFUSAL_EXIT_MS = 1_000
 /** The URI scheme Antigravity IDE registers (`vscode.env.uriScheme`, read in a live window of version 2.10.0, Issue 412 experiment E1); its application name, "Antigravity IDE", is not what tells it apart. */
 export const ANTIGRAVITY_URI_SCHEME = 'antigravity-ide'
+/** The second argument of the stdio entry Antigravity's setup hands out; the bridge of the Claude Code extension reads it to word its refusals for Antigravity and to take the window's folder from its own working folder (Issue 412). */
+export const ANTIGRAVITY_BRIDGE_ARGUMENT = 'antigravity'
+/** The MCP configuration file of Antigravity's App, CLI and IDE as every sentence names it; the home folder's `~` is the learner's own. Codebook only reads it. */
+export const ANTIGRAVITY_MCP_CONFIG_LABEL = '~/.gemini/config/mcp_config.json'
+/** The command that removes the `codebook` entry from that file, by the editor's own program (it is not on PATH); Codebook never runs it, the removal's sentence names it for the learner. */
+export const ANTIGRAVITY_MCP_REMOVE_COMMAND =
+  '~/.gemini/bin/agy mcp remove codebook'
+/** The largest `mcp_config.json` the Antigravity setup reads to look for its `codebook` entry; a larger file is no answer and the setup refuses it. 1 MiB: the file holds a few server entries. */
+export const ANTIGRAVITY_MCP_CONFIG_LIMIT_BYTES = 1_048_576
 /** The Marketplace id of the Claude Code extension; its presence in a window is what offers the Claude Code setup. */
 export const CLAUDE_CODE_EXTENSION_ID = 'anthropic.claude-code'
 /** The name of the MCP entry Codebook adds to Claude Code's user scope, and so the prefix of its tools (`mcp__codebook__…`). */

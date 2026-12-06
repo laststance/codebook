@@ -1,4 +1,3 @@
-import { access, constants as fileModes } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
@@ -12,10 +11,11 @@ import {
   type ClaudeMcpEntrySpec,
 } from './claudeMcpEntry'
 import {
+  claudeBridgePath,
   claudeLauncherPath,
   claudeMcpFolder,
-  hasClaudeLauncher,
   placeClaudeLauncher,
+  refreshClaudeLauncher,
 } from './claudeMcpLauncher'
 import { AGENT_STORAGE_DIRECTORY, CLAUDE_MCP_SERVER_NAME } from './constants'
 import {
@@ -24,9 +24,11 @@ import {
   removeManagedClaudeSkill,
   verifyManagedClaudeSkill,
 } from './cursorSkillDeployment'
+import { createStepOrder } from './utils/createStepOrder'
 import { declaresProjectMcpServer } from './utils/declaresProjectMcpServer'
-import { StorageLockHeldError } from './utils/storageLockHeldError'
-import { withStorageLock } from './utils/withStorageLock'
+import { isCommandStartable } from './utils/isCommandStartable'
+import { refreshSetupPieces } from './utils/refreshSetupPieces'
+import { underSetupLock } from './utils/underSetupLock'
 
 /** What the setup of the Claude Code extension needs from the running window; tests pass their own. */
 export interface ClaudeCodeSetupInput {
@@ -94,33 +96,8 @@ export function claudeEntrySpec(
   }
 }
 
-/**
- * The bridge file this installation lets the launcher start.
- * @param extensionPath - The install folder of Codebook.
- * @returns The path of its `dist/claudeMcpBridge.js`.
- * @example claudeBridgePath('/ext/codebook-0.2.156') // => '/ext/codebook-0.2.156/dist/claudeMcpBridge.js'
- */
-const claudeBridgePath = (extensionPath: string): string =>
-  join(extensionPath, 'dist', 'claudeMcpBridge.js')
-
-/** The tail of this window's Claude Code steps; a setup, a refresh and a removal of one window never run at once (the storage lock keeps other windows apart). */
-let stepTail: Promise<unknown> = Promise.resolve()
-
-/**
- * Runs one Claude Code step after every earlier step of this window ended, whatever its outcome.
- * @param step - The setup, refresh or removal.
- * @returns What the step returned.
- * @throws What the step throws; a failed step never blocks the next.
- * @example await inStepOrder(() => setUpClaudeCode(input))
- */
-function inStepOrder<Value>(step: () => Promise<Value>): Promise<Value> {
-  const run = stepTail.then(step, step)
-  stepTail = run.then(
-    () => undefined,
-    () => undefined,
-  )
-  return run
-}
+/** Runs one Claude Code step after every earlier step of this window ended, whatever its outcome; a setup, a refresh and a removal of one window never run at once (the storage lock keeps other windows apart). @example await inStepOrder(() => setUpClaudeCode(input)) */
+const inStepOrder = createStepOrder()
 
 /**
  * Runs a whole setup or a whole removal under the one lock of the Claude Code setup, so another window's setup or removal never changes the skill, the launcher or the entry between two steps of this one.
@@ -129,20 +106,17 @@ function inStepOrder<Value>(step: () => Promise<Value>): Promise<Value> {
  * @param operation - The setup's or the removal's steps.
  * @returns What the operation returned.
  * @throws {@link CLAUDE_SETUP_BUSY_SENTENCE} while another window holds the lock; what the operation throws.
- * @example await underSetupLock('/storage', () => removeUnderLock(input, program))
+ * @example await claudeSetupLock('/storage', () => removeUnderLock(input, program))
  */
-async function underSetupLock<Value>(
+const claudeSetupLock = <Value>(
   storageRoot: string,
   operation: () => Promise<Value>,
-): Promise<Value> {
-  try {
-    return await withStorageLock(claudeMcpFolder(storageRoot), operation)
-  } catch (error) {
-    if (error instanceof StorageLockHeldError)
-      throw new Error(CLAUDE_SETUP_BUSY_SENTENCE)
-    throw error
-  }
-}
+): Promise<Value> =>
+  underSetupLock(
+    claudeMcpFolder(storageRoot),
+    CLAUDE_SETUP_BUSY_SENTENCE,
+    operation,
+  )
 
 /**
  * Resolves the external Node for the entry and builds the entry; the failure of the lookup is one fixed sentence.
@@ -183,7 +157,7 @@ async function setUpInOrder(
   const spec = await entryFor(input)
   // The program lookup can run `claude --version`: it happens before the lock, which no other window should wait on.
   const program = await locateClaudeProgram(input.claudeExtensionPath)
-  await underSetupLock(input.storageRoot, async () => {
+  await claudeSetupLock(input.storageRoot, async () => {
     await deployClaudeSkill(
       input.extensionPath,
       input.storageRoot,
@@ -230,38 +204,6 @@ export function refreshClaudeCode(
 }
 
 /**
- * Brings the launcher's pointer to this installation, under the lock the setup and the removal hold, when a launcher stands.
- * Why the lock: a window that read "launcher stands" before another window's removal ended would write the launcher again after the removal took it away, and a `claude-mcp` folder that is a link is refused by the lock, so nothing is written through it. The refresh never waits for another window: a held lock is skipped, since that window writes the current files or removes them.
- * @param input - See {@link ClaudeCodeSetupInput}.
- * @returns `true` when a launcher stood (also when another window's hold made this refresh skip it), `false` when none stood, before or inside the lock.
- * @throws What the lock refuses for another reason than a hold (a `claude-mcp` that is no real folder) and what placing the launcher throws.
- * @example await refreshLauncher(input) // => false for a storage that never ran the setup
- */
-async function refreshLauncher(input: ClaudeCodeSetupInput): Promise<boolean> {
-  // The cheap look comes first: a storage that never ran the setup gets no folder and no lock.
-  if (!(await hasClaudeLauncher(input.storageRoot))) return false
-  try {
-    return await withStorageLock(
-      claudeMcpFolder(input.storageRoot),
-      async () => {
-        // A removal of another window may have taken the launcher away since the look above: it stays away.
-        const isStanding = await hasClaudeLauncher(input.storageRoot)
-        if (isStanding)
-          await placeClaudeLauncher(
-            input.storageRoot,
-            claudeBridgePath(input.extensionPath),
-          )
-        return isStanding
-      },
-    )
-  } catch (error) {
-    // Another window at work on the setup is no failure: it writes the current files or removes them.
-    if (error instanceof StorageLockHeldError) return true
-    throw error
-  }
-}
-
-/**
  * Checks that the external Node recorded for Codebook's Claude Code entry can still be started: an upgrade or removal of a versioned Node (Homebrew, nvm, fnm, volta) leaves the entry with a command that no longer exists, and Claude Code then cannot start the server.
  * Called by the window-load refresh only; it reads one file and runs no program.
  * @param storageRoot - Codebook's private storage.
@@ -271,47 +213,34 @@ async function refreshLauncher(input: ClaudeCodeSetupInput): Promise<boolean> {
 async function verifyRecordedNode(storageRoot: string): Promise<void> {
   const record = await readReceipt(storageRoot)
   if (record === undefined) return
-  const isStartable = await access(record.command, fileModes.X_OK).then(
-    () => true,
-    () => false,
-  )
-  if (!isStartable) throw new Error(CLAUDE_NODE_GONE_SENTENCE)
-}
-
-/**
- * Checks the skill while its receipt says it is installed: a deleted or edited skill is the learner's choice and reads as a warning, an outdated one is updated.
- * @param input - See {@link ClaudeCodeSetupInput}.
- * @returns `true` when the skill's receipt says it is installed, else `false`.
- * @throws The skill's refusal, or the sentence for a receipt that cannot be read.
- * @example await refreshSkill(input) // => false after the removal command
- */
-async function refreshSkill(input: ClaudeCodeSetupInput): Promise<boolean> {
-  if (!(await hasInstalledClaudeSkill(input.storageRoot, input.homeRoot)))
-    return false
-  await verifyManagedClaudeSkill(
-    input.extensionPath,
-    input.storageRoot,
-    input.homeRoot,
-  )
-  return true
+  if (!(await isCommandStartable(record.command)))
+    throw new Error(CLAUDE_NODE_GONE_SENTENCE)
 }
 
 /** The body of {@link refreshClaudeCode}, run when no other step of this window runs. */
-async function refreshInOrder(
+function refreshInOrder(
   input: ClaudeCodeSetupInput,
 ): Promise<'none' | 'refreshed'> {
-  if ((input.platform ?? process.platform) === 'win32') return 'none'
-  const failures: unknown[] = []
-  const collect = (error: unknown): false => {
-    failures.push(error)
-    return false
-  }
-  // Every piece is tried whatever the others did; the launcher comes first, so a failed skill record never leaves the entry pointing at a deleted bridge.
-  const hadLauncher = await refreshLauncher(input).catch(collect)
-  await verifyRecordedNode(input.storageRoot).catch(collect)
-  const hadSkill = await refreshSkill(input).catch(collect)
-  if (failures.length > 0) throw failures[0]
-  return hadLauncher || hadSkill ? 'refreshed' : 'none'
+  if ((input.platform ?? process.platform) === 'win32')
+    return Promise.resolve('none')
+  return refreshSetupPieces({
+    refreshLauncher: () =>
+      refreshClaudeLauncher(
+        input.storageRoot,
+        claudeBridgePath(input.extensionPath),
+      ),
+    verifyRecordedNode: () => verifyRecordedNode(input.storageRoot),
+    skill: {
+      isInstalled: () =>
+        hasInstalledClaudeSkill(input.storageRoot, input.homeRoot),
+      verify: () =>
+        verifyManagedClaudeSkill(
+          input.extensionPath,
+          input.storageRoot,
+          input.homeRoot,
+        ),
+    },
+  })
 }
 
 /** What **Codebook: Remove Managed Claude Code Setup** did: the state of the entry (`manual-removal-needed` while Codebook's entry still stands: Codebook never removes it itself, and the result then names the file the learner's command must act on) and of the skill. */
@@ -331,7 +260,7 @@ export function removeClaudeCodeSetup(
   input: ClaudeCodeSetupInput,
 ): Promise<ClaudeCodeRemoval> {
   return inStepOrder(() =>
-    underSetupLock(input.storageRoot, () => removeUnderLock(input)),
+    claudeSetupLock(input.storageRoot, () => removeUnderLock(input)),
   )
 }
 

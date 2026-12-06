@@ -1,0 +1,414 @@
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  ANTIGRAVITY_LAUNCHER_HOST,
+  antigravityEntryOneLine,
+  antigravityEntrySpec,
+  antigravityFileText,
+  antigravityMemberText,
+  antigravityMcpConfigPath,
+  dropAntigravityEntryRecord,
+  readAntigravityConfig,
+  readAntigravityEntryRecord,
+  writeAntigravityEntryRecord,
+  type AntigravityConfigReading,
+  type AntigravityEntrySpec,
+} from './antigravityMcpEntry'
+import {
+  claudeBridgePath,
+  claudeMcpFolder,
+  placeClaudeLauncher,
+  refreshClaudeLauncher,
+} from './claudeMcpLauncher'
+import {
+  AGENT_STORAGE_DIRECTORY,
+  ANTIGRAVITY_MCP_CONFIG_LABEL,
+  ANTIGRAVITY_MCP_REMOVE_COMMAND,
+  CLAUDE_MCP_SERVER_NAME,
+} from './constants'
+import {
+  deployAntigravitySkill,
+  hasInstalledAntigravitySkill,
+  removeManagedAntigravitySkill,
+  verifyManagedAntigravitySkill,
+} from './cursorSkillDeployment'
+import { createStepOrder } from './utils/createStepOrder'
+import { isCommandStartable } from './utils/isCommandStartable'
+import { refreshSetupPieces } from './utils/refreshSetupPieces'
+import { underSetupLock } from './utils/underSetupLock'
+
+/** What the setup of Antigravity needs from the running window; tests pass their own. */
+export interface AntigravitySetupInput {
+  /** The install folder of Codebook, which holds `dist/claudeMcpBridge.js` and the bundled skill. */
+  extensionPath: string
+  /** Codebook's private storage, which holds the agent folder and the records of what Codebook placed. */
+  storageRoot: string
+  /** Resolves the external Node.js 24 or later the launcher and the bridge run on (the `codebook.nodeExecutable` setting). */
+  resolveNode: () => Promise<string>
+  /** The home folder; tests pass a temporary one. */
+  homeRoot?: string
+  /** The operating system; tests pass their own. */
+  platform?: NodeJS.Platform
+}
+
+/** What the learner reads on Windows, before anything is placed: the bridge names its window from the process listing, which Windows lacks. */
+export const ANTIGRAVITY_WINDOWS_SENTENCE =
+  "Codebook's Antigravity setup needs macOS or Linux in this version: the bridge names its Antigravity window from the process listing, which Windows does not have. Nothing was placed for Antigravity."
+
+/** What the learner reads when no external Node.js 24 or later could be resolved; the failure's own text can carry the program's stderr, so it never reaches the learner. Nothing was placed. */
+export const ANTIGRAVITY_NODE_FAILURE_SENTENCE =
+  "Codebook could not find the program node, version 24 or later, which its Antigravity server runs on: Antigravity's own Node.js is older. Install Node.js 24 or later from nodejs.org (or set codebook.nodeExecutable to it), then run Codebook: Set Up AI Chat again. Nothing was placed for Antigravity."
+
+/** What the learner reads when another window is changing the Antigravity setup at this moment. */
+const ANTIGRAVITY_SETUP_BUSY_SENTENCE =
+  'Another Codebook window is changing the Antigravity setup right now. Wait a moment, then run the command again.'
+
+/** What the learner reads at window load when the external Node that the recorded Antigravity entry runs on can no longer be started (it was upgraded or removed): no path in it, and the one way out. */
+const ANTIGRAVITY_NODE_GONE_SENTENCE =
+  "The Node.js program that Codebook's Antigravity server runs on is no longer there. Run Codebook: Set Up AI Chat again."
+
+/**
+ * What a setup ended with. `ready`: the learner's file holds exactly the entry Codebook asks for. `waiting`: the file lacks it; Codebook placed its skill and launcher, wrote nothing in the file, and hands the learner the entry to put there.
+ */
+export type AntigravitySetupResult =
+  | { state: 'ready' }
+  | {
+      state: 'waiting'
+      /** The sentence of the notification: what was placed, the entry to paste and the next step. */
+      message: string
+      /** What **Copy Entry** copies: the whole file for an empty one, else the `codebook` member. */
+      copyText: string
+      /** The file **Open MCP Config** opens. */
+      configPath: string
+    }
+
+/** Runs one Antigravity step after every earlier step of this window ended, whatever its outcome; a setup, a refresh and a removal of one window never run at once (the storage lock keeps other windows apart). @example await inStepOrder(() => setUpInOrder(input)) */
+const inStepOrder = createStepOrder()
+
+/**
+ * Runs a whole setup or a whole removal under the one lock of the Antigravity setup, so another window's setup or removal never changes the skill, the launcher or the record between two steps of this one.
+ * @param storageRoot - Codebook's private storage.
+ * @param operation - The setup's or the removal's steps.
+ * @returns What the operation returned.
+ * @throws {@link ANTIGRAVITY_SETUP_BUSY_SENTENCE} while another window holds the lock; what the operation throws.
+ * @example await antigravitySetupLock('/storage', () => removeUnderLock(input))
+ */
+const antigravitySetupLock = <Value>(
+  storageRoot: string,
+  operation: () => Promise<Value>,
+): Promise<Value> =>
+  underSetupLock(
+    claudeMcpFolder(storageRoot, ANTIGRAVITY_LAUNCHER_HOST),
+    ANTIGRAVITY_SETUP_BUSY_SENTENCE,
+    operation,
+  )
+
+/**
+ * Words the refusal for a `codebook` entry in the learner's file that is not the one Codebook asks for, and shows the entry that would be: what differs (never a value, which could be a credential), that Codebook changed nothing, and the two ways out.
+ * @param differs - The parts of the entry that differ.
+ * @param spec - The entry Codebook asks for.
+ * @param wasHandedOut - Whether the record says Codebook handed out an entry that this one equals.
+ * @returns The error whose message is the sentence the learner reads; the file holds a server, so the member is what it names.
+ * @example differentEntryRefusal(['its command'], spec, false).message // => 'The codebook entry in ~/.gemini/config/mcp_config.json is not the one Codebook needs (its command), and Codebook did not add it. …'
+ */
+function differentEntryRefusal(
+  differs: string[],
+  spec: AntigravityEntrySpec,
+  wasHandedOut: boolean,
+): Error {
+  const lead = wasHandedOut
+    ? `The codebook entry in ${ANTIGRAVITY_MCP_CONFIG_LABEL} is the one Codebook handed out earlier, but it no longer matches this installation (${differs.join(', ')}).`
+    : `The codebook entry in ${ANTIGRAVITY_MCP_CONFIG_LABEL} is not the one Codebook needs (${differs.join(', ')}), and Codebook did not add it.`
+  return new Error(
+    `${lead} Codebook left the file as it is and placed nothing. Replace the codebook server there with ${antigravityEntryOneLine(spec, 'servers')}, or delete that server (its key is "${CLAUDE_MCP_SERVER_NAME}" inside mcpServers), then run Codebook: Set Up AI Chat again.`,
+  )
+}
+
+/**
+ * Looks at the learner's file and refuses a `codebook` entry that is not the one Codebook asks for.
+ * @param input - See {@link AntigravitySetupInput}.
+ * @param spec - The entry Codebook asks for.
+ * @returns The reading, whose entry is `missing` or `expected`.
+ * @throws The sentence of {@link readAntigravityConfig} for a file that cannot be used, or {@link differentEntryRefusal}.
+ * @example await standingEntry(input, spec) // => { layout: 'empty', entry: 'missing' }
+ */
+async function standingEntry(
+  input: AntigravitySetupInput,
+  spec: AntigravityEntrySpec,
+): Promise<AntigravityConfigReading & { entry: 'missing' | 'expected' }> {
+  const reading = await readAntigravityConfig(input.homeRoot ?? homedir(), spec)
+  if (reading.entry === 'missing' || reading.entry === 'expected')
+    return { ...reading, entry: reading.entry }
+  const record = await readAntigravityEntryRecord(input.storageRoot)
+  throw differentEntryRefusal(
+    reading.entry.differs,
+    spec,
+    record?.state === 'handed-out',
+  )
+}
+
+/**
+ * Words what the learner reads while the entry is not in the file: what Codebook placed, what to put where, and the next step.
+ * @param spec - The entry Codebook asks for.
+ * @param layout - Which paste the learner needs: the whole file for an empty one, else the member.
+ * @returns The sentence, and the text **Copy Entry** copies.
+ * @example describeWaiting(spec, 'empty') // => { message: 'Codebook placed its skill for Antigravity. To connect the Agent panel, put this in ~/.gemini/config/mcp_config.json, which is empty and which Codebook never writes: {...}. …', copyText: '{\n  "mcpServers": {…' }
+ */
+function describeWaiting(
+  spec: AntigravityEntrySpec,
+  layout: AntigravityConfigReading['layout'],
+): { message: string; copyText: string } {
+  const placed = 'Codebook placed its skill for Antigravity.'
+  if (layout === 'empty')
+    return {
+      message: `${placed} To connect the Agent panel, put this in ${ANTIGRAVITY_MCP_CONFIG_LABEL}, which is empty and which Codebook never writes: ${antigravityEntryOneLine(spec, 'empty')}. Copy Entry copies the whole file. Then choose Check Again.`,
+      copyText: antigravityFileText(spec),
+    }
+  return {
+    message: `${placed} Codebook left ${ANTIGRAVITY_MCP_CONFIG_LABEL} as it is, and never writes it. To connect the Agent panel, add this member inside mcpServers there: ${antigravityEntryOneLine(spec, 'servers')}. Copy Entry copies the member. Then choose Check Again.`,
+    copyText: antigravityMemberText(spec),
+  }
+}
+
+/**
+ * Sets Antigravity up for Codebook: the bundled skill in Antigravity's skills, the launcher in Codebook's storage, and a look at the learner's MCP config for the one `codebook` entry that starts it.
+ * Called by **Codebook: Set Up AI Chat** in an Antigravity window, by **Check Again** and by every later setup; setup is repeatable. Codebook never writes the MCP config (the editor's own program overwrites a server of the same name without asking, so no write by Codebook can tell the learner's server from its own): when the entry is not there yet, the result carries the exact entry for the learner to paste. Before anything is placed the Node.js 24 or later check and the look at the file run, so a refusal leaves nothing behind; the skill comes first among the placements, so a refused skill leaves no launcher.
+ * @param input - See {@link AntigravitySetupInput}.
+ * @returns `ready` once the file holds exactly the entry (and the record says Codebook handed it out); `waiting` with the sentence and the text to copy while it does not (the record then says Codebook waits for that entry).
+ * @throws {@link ANTIGRAVITY_WINDOWS_SENTENCE} on Windows, {@link ANTIGRAVITY_NODE_FAILURE_SENTENCE}, the sentence for a file that cannot be used or a `codebook` entry that differs, the busy sentence, or the refusal sentence of the skill deployment.
+ * @example await setUpAntigravity({ extensionPath, storageRoot, resolveNode }) // => { state: 'waiting', message: 'Codebook placed its skill for Antigravity. …', copyText: '{…}', configPath: '/home/me/.gemini/config/mcp_config.json' }
+ */
+export function setUpAntigravity(
+  input: AntigravitySetupInput,
+): Promise<AntigravitySetupResult> {
+  return inStepOrder(() => setUpInOrder(input))
+}
+
+/** The body of {@link setUpAntigravity}, run when no other step of this window runs. */
+async function setUpInOrder(
+  input: AntigravitySetupInput,
+): Promise<AntigravitySetupResult> {
+  if ((input.platform ?? process.platform) === 'win32')
+    throw new Error(ANTIGRAVITY_WINDOWS_SENTENCE)
+  const node = await input.resolveNode().catch(() => {
+    throw new Error(ANTIGRAVITY_NODE_FAILURE_SENTENCE)
+  })
+  const spec = antigravityEntrySpec(
+    input.storageRoot,
+    node,
+    join(input.storageRoot, AGENT_STORAGE_DIRECTORY),
+  )
+  // The learner's file decides before anything is placed: a file that cannot be used, or a codebook server that is not Codebook's, leaves nothing behind.
+  await standingEntry(input, spec)
+  return antigravitySetupLock(input.storageRoot, async () => {
+    const homeRoot = input.homeRoot ?? homedir()
+    await deployAntigravitySkill(
+      input.extensionPath,
+      input.storageRoot,
+      homeRoot,
+    )
+    await placeClaudeLauncher(
+      input.storageRoot,
+      claudeBridgePath(input.extensionPath),
+      ANTIGRAVITY_LAUNCHER_HOST,
+    )
+    // Looked at again: the learner may have pasted the entry while the skill and the launcher were placed.
+    const { layout, entry } = await standingEntry(input, spec)
+    if (entry === 'expected') {
+      await writeAntigravityEntryRecord(input.storageRoot, spec, 'handed-out')
+      return { state: 'ready' }
+    }
+    await writeAntigravityEntryRecord(input.storageRoot, spec, 'waiting')
+    return {
+      state: 'waiting',
+      configPath: antigravityMcpConfigPath(homeRoot),
+      ...describeWaiting(spec, layout),
+    }
+  })
+}
+
+/**
+ * Brings an earlier Antigravity setup to this installation after an extension update, with no program run and no Node lookup.
+ * Called once at activation. The entry the learner pasted names the launcher in Codebook's storage, which an update never moves, so only the launcher's pointer follows this installation, and only when a setup placed a launcher. The skill is checked only while its receipt says it is installed, so a skill the learner removed with the removal command is never reported. When the entry's record exists, the Node it names is checked for being startable: an upgrade or removal of a versioned Node leaves the entry with a command that no longer exists, and Antigravity then starts nothing and says nothing (Issue 412 experiment E1). Every piece is tried, and the first failure is thrown once all were tried.
+ * @param input - See {@link AntigravitySetupInput}.
+ * @returns `'none'` when this storage holds neither a launcher nor an installed skill, no piece failed, or this is Windows; `'refreshed'` after the pieces were checked and brought current.
+ * @throws The first failure: the launcher's lock or pointer, the sentence for a recorded Node that is gone ({@link ANTIGRAVITY_NODE_GONE_SENTENCE}), or the skill's refusal (an edited or deleted skill is the learner's choice, shown as one warning).
+ * @example await refreshAntigravity(input) // => 'none'
+ */
+export function refreshAntigravity(
+  input: AntigravitySetupInput,
+): Promise<'none' | 'refreshed'> {
+  return inStepOrder(() => refreshInOrder(input))
+}
+
+/**
+ * Checks that the external Node recorded for Codebook's Antigravity entry can still be started.
+ * @param storageRoot - Codebook's private storage.
+ * @throws {@link ANTIGRAVITY_NODE_GONE_SENTENCE} when the record names a command that cannot be executed; nothing when no record exists.
+ * @example await verifyRecordedNode('/storage') // resolves while /usr/local/bin/node exists
+ */
+async function verifyRecordedNode(storageRoot: string): Promise<void> {
+  const record = await readAntigravityEntryRecord(storageRoot)
+  if (record === undefined) return
+  if (!(await isCommandStartable(record.command)))
+    throw new Error(ANTIGRAVITY_NODE_GONE_SENTENCE)
+}
+
+/** The body of {@link refreshAntigravity}, run when no other step of this window runs. */
+function refreshInOrder(
+  input: AntigravitySetupInput,
+): Promise<'none' | 'refreshed'> {
+  if ((input.platform ?? process.platform) === 'win32')
+    return Promise.resolve('none')
+  const homeRoot = input.homeRoot ?? homedir()
+  return refreshSetupPieces({
+    refreshLauncher: () =>
+      refreshClaudeLauncher(
+        input.storageRoot,
+        claudeBridgePath(input.extensionPath),
+        ANTIGRAVITY_LAUNCHER_HOST,
+      ),
+    verifyRecordedNode: () => verifyRecordedNode(input.storageRoot),
+    skill: {
+      isInstalled: () =>
+        hasInstalledAntigravitySkill(input.storageRoot, homeRoot),
+      verify: () =>
+        verifyManagedAntigravitySkill(
+          input.extensionPath,
+          input.storageRoot,
+          homeRoot,
+        ),
+    },
+  })
+}
+
+/**
+ * What the removal did with Codebook's record of its entry.
+ * - `removed`: the entry is gone from the file, so Codebook forgot its record.
+ * - `waiting-cleared`: the record only said Codebook waited for the entry, and the file holds none: Codebook stopped waiting.
+ * - `record-cleared-entry-kept`: the file holds a `codebook` server that is not the one the record names (it was changed or replaced), so Codebook forgot its record and kept the learner's server.
+ * - `manual-removal-needed`: the entry Codebook handed out still stands; it and its record stay, and the learner removes the entry (Codebook never does) and runs the removal again.
+ * - `not-installed`: no record existed.
+ */
+type AntigravityEntryRemoval = {
+  entry:
+    | 'removed'
+    | 'waiting-cleared'
+    | 'record-cleared-entry-kept'
+    | 'manual-removal-needed'
+    | 'not-installed'
+}
+
+/** What **Codebook: Remove Antigravity Setup** did: the state of the entry and of the skill. */
+type AntigravityRemoval = AntigravityEntryRemoval & {
+  skill: Awaited<ReturnType<typeof removeManagedAntigravitySkill>>['status']
+}
+
+/**
+ * Removes what Codebook placed for Antigravity: its skill, and its record of the MCP entry once the entry is gone. Codebook never removes the entry itself, never writes the MCP config and never runs the editor's program; the launcher stays in Codebook's own storage, where it starts nothing by itself.
+ * Called by the removal command after the learner confirmed. The two steps run under one lock across windows. They are independent: both are tried, and a refusal of one is thrown after the other was attempted, saying so. The file is only read, and against the entry the record names (not against what this installation would ask for today).
+ * @param input - See {@link AntigravitySetupInput}.
+ * @returns The state of the entry and of the skill after removal.
+ * @throws The first refusal (an edited skill, a file that cannot be read, the busy sentence), after the other piece was attempted.
+ * @example await removeAntigravitySetup(input) // => { entry: 'manual-removal-needed', skill: 'removed' }
+ */
+export function removeAntigravitySetup(
+  input: AntigravitySetupInput,
+): Promise<AntigravityRemoval> {
+  return inStepOrder(() =>
+    antigravitySetupLock(input.storageRoot, () => removeUnderLock(input)),
+  )
+}
+
+/**
+ * Settles Codebook's record against what the file holds now, without changing the file.
+ * @param input - See {@link AntigravitySetupInput}.
+ * @returns How the record ended ({@link AntigravityEntryRemoval}).
+ * @throws The sentence of {@link readAntigravityConfig} for a file that cannot be used; the record stays.
+ * @example await settleEntryRecord(input) // => { entry: 'removed' } once the learner took the entry out
+ */
+async function settleEntryRecord(
+  input: AntigravitySetupInput,
+): Promise<AntigravityEntryRemoval> {
+  const record = await readAntigravityEntryRecord(input.storageRoot)
+  if (record === undefined) return { entry: 'not-installed' }
+  const { entry } = await readAntigravityConfig(
+    input.homeRoot ?? homedir(),
+    record,
+    'removal',
+  )
+  // The entry of the record still stands: only the learner (or their command) takes it away.
+  if (entry === 'expected') return { entry: 'manual-removal-needed' }
+  await dropAntigravityEntryRecord(input.storageRoot)
+  if (entry !== 'missing') return { entry: 'record-cleared-entry-kept' }
+  return { entry: record.state === 'waiting' ? 'waiting-cleared' : 'removed' }
+}
+
+/** The body of {@link removeAntigravitySetup}, run under the lock. */
+async function removeUnderLock(
+  input: AntigravitySetupInput,
+): Promise<AntigravityRemoval> {
+  let skillFailure: Error | undefined, entryFailure: Error | undefined
+  const skill = await removeManagedAntigravitySkill(
+    input.storageRoot,
+    input.homeRoot,
+  ).then(
+    (removal) => removal.status,
+    (error: Error) => {
+      skillFailure = error
+      return 'not-installed' as const
+    },
+  )
+  const removal = await settleEntryRecord(input).catch(
+    (error: Error): AntigravityEntryRemoval => {
+      entryFailure = error
+      return { entry: 'not-installed' }
+    },
+  )
+  const failure = skillFailure ?? entryFailure
+  if (failure) {
+    // The refusal says what happened to the other piece.
+    const otherPiece =
+      entryFailure && !skillFailure && skill === 'removed'
+        ? ' The skill was removed.'
+        : ''
+    throw new Error(`${failure.message}${otherPiece}`)
+  }
+  return { ...removal, skill }
+}
+
+/** What the learner reads about the entry once the removal left nothing to take away by hand. */
+const SETTLED_ENTRY_SENTENCES: Record<
+  Exclude<AntigravityEntryRemoval['entry'], 'manual-removal-needed'>,
+  string | undefined
+> = {
+  removed: `The codebook entry is gone from ${ANTIGRAVITY_MCP_CONFIG_LABEL}, so Codebook forgot its record of it.`,
+  'waiting-cleared': `Codebook stopped waiting for the codebook entry it had shown you; ${ANTIGRAVITY_MCP_CONFIG_LABEL} holds none.`,
+  'record-cleared-entry-kept': `Codebook forgot its record of the codebook entry it handed out: the codebook server in ${ANTIGRAVITY_MCP_CONFIG_LABEL} now is not that one (it was changed or replaced), so it is yours, Codebook keeps it, and nothing was removed.`,
+  'not-installed': undefined,
+}
+
+/**
+ * Words what the learner reads after **Codebook: Remove Antigravity Setup** ended, naming only what the removal did. Codebook never removes its MCP entry, so no sentence says it did: an entry found gone is the learner's removal, and Codebook only forgot its record of it.
+ * @param removal - What {@link removeAntigravitySetup} did.
+ * @returns Nothing set up; or the skill removed, the record of an entry the learner already took out forgotten, or both; and while the entry still stands, the command that removes it (or deleting its key), when the Agent panel loses the tools, and the removal to run again.
+ * @example antigravityRemovalMessage({ entry: 'removed', skill: 'not-installed' }) // => 'The codebook entry is gone from ~/.gemini/config/mcp_config.json, so Codebook forgot its record of it.'
+ */
+export function antigravityRemovalMessage(removal: AntigravityRemoval): string {
+  const skillSentence =
+    removal.skill === 'removed'
+      ? 'Codebook removed its skill from Antigravity.'
+      : undefined
+  const entrySentence =
+    removal.entry === 'manual-removal-needed'
+      ? `Codebook's codebook entry still stands in ${ANTIGRAVITY_MCP_CONFIG_LABEL}, and Codebook never removes it. Run ${ANTIGRAVITY_MCP_REMOVE_COMMAND} in a terminal, or delete that server from the file yourself; the Agent panel then loses Codebook's tools at the agent's next turn. Run Codebook: Remove Antigravity Setup again afterwards so Codebook forgets its record.`
+      : SETTLED_ENTRY_SENTENCES[removal.entry]
+  const sentences = [skillSentence, entrySentence].filter(
+    (sentence) => sentence !== undefined,
+  )
+  // Nothing was done: say so, so the command never looks like it did nothing silently.
+  if (sentences.length === 0)
+    return 'Codebook had set up nothing in Antigravity.'
+  return sentences.join(' ')
+}

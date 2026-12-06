@@ -15,6 +15,13 @@ import { URLSearchParams } from 'node:url'
 import * as vscode from 'vscode'
 
 import {
+  antigravityRemovalMessage,
+  refreshAntigravity,
+  removeAntigravitySetup,
+  setUpAntigravity,
+  type AntigravitySetupInput,
+} from './antigravitySetup'
+import {
   refreshClaudeCode,
   removeClaudeCodeSetup,
   claudeRemovalMessage,
@@ -84,7 +91,6 @@ import {
   DEVIN_SETUP_REMOVED_LINE,
   RELOAD_WINDOW_ACTION,
   RELOAD_WINDOW_COMMAND,
-  SET_CONTEXT_COMMAND,
 } from './constants'
 import {
   deployCursorSkill,
@@ -241,6 +247,7 @@ import { listWikiCandidates } from './utils/listWikiCandidates'
 import { createLlmWikiView } from './utils/llmWikiView'
 import { mayWikiChatStillPublish } from './utils/mayWikiChatStillPublish'
 import { noticeWithSetupStep } from './utils/noticeWithSetupStep'
+import { offerAntigravityEntry } from './utils/offerAntigravityEntry'
 import {
   clearOwedDevinTakeBack,
   readOwedDevinTakeBack,
@@ -284,6 +291,7 @@ import {
   type WikiLastRun,
 } from './utils/selectActiveWikiCandidate'
 import { setDescriptorDevinChat } from './utils/setDescriptorDevinChat'
+import { setEditorHostContext } from './utils/setEditorHostContext'
 import { settledWithin } from './utils/settledWithin'
 import { shouldRegisterMcpProvider } from './utils/shouldRegisterMcpProvider'
 import { showPlainNotice, type NoticeSeverity } from './utils/showPlainNotice'
@@ -423,6 +431,8 @@ export function activate(
   let devinSetup: Promise<void> | undefined,
     devinRemoval: Promise<void> | undefined,
     devinRemoving = false
+  /** The Set Up AI Chat run of this Antigravity window that is going on, which a second command joins and the removal waits for. */
+  let antigravitySetup: Promise<void> | undefined
   /** What this window still runs after its Devin Desktop command answered because a step waited {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} on storage, with the step it waits on now; while it is set, setup and removal refuse at once ({@link assertNoDevinBackgroundWork}). */
   let devinBackgroundWork: DevinLapse | undefined
   /** Whether the take-back of a failed Devin Desktop setup that runs in this window now owes nothing a reload of the window would lose: `true` when its setup installed no entry, or once its record of that entry was written ({@link recordTakeBackOwed}); `false` while that write waits on storage or after it failed. Set by {@link rollBackDevinSetup}; read by {@link assertNoDevinBackgroundWork} for the reload its refusal offers. */
@@ -516,20 +526,8 @@ export function activate(
   // Only the AI chat setup of Devin Desktop and of Antigravity tells them apart; every other path treats them as VS Code (Cycle 0143 decision D3; Issue 412).
   const isDevinHost = editorKind === 'devin'
   const isAntigravityHost = editorKind === 'antigravity'
-  // The Command Palette shows the Devin removal only while this key is true; every other editor leaves the key unset, which reads as false.
-  const setDevinDesktopContext = (): void => {
-    if (!isDevinHost) return
-    void Promise.resolve()
-      .then(() =>
-        vscode.commands.executeCommand(
-          SET_CONTEXT_COMMAND,
-          'codebook.isDevinDesktop',
-          isDevinHost,
-        ),
-      )
-      .catch(() => undefined)
-  }
-  setDevinDesktopContext()
+  // The Command Palette shows the Devin and the Antigravity removal only while their key is true; every other editor leaves the keys unset, which reads as false.
+  setEditorHostContext(vscode, editorKind)
   // The one lookup of the Claude Code extension; it keeps the key the palette reads for its removal command.
   const claudeCode = trackClaudeCodeExtension(vscode, editorKind)
   context.subscriptions.push(claudeCode)
@@ -1531,8 +1529,8 @@ export function activate(
     ],
     env: {},
   })
-  /** Shows a Devin Desktop notice whose Reload Window button reloads this window, because Devin Local loads its MCP servers only when a window loads; not awaited, so a setup or removal ends without waiting for the learner. @example offerDevinReload('information', devinEntryRefreshedMessage(false)) */
-  const offerDevinReload = (
+  /** Shows a notice whose Reload Window button reloads this window, because Devin Local and Antigravity's Agent panel load their MCP servers only when a window loads; not awaited, so a setup or removal ends without waiting for the learner. @example offerWindowReload('information', devinEntryRefreshedMessage(false)) */
+  const offerWindowReload = (
     severity: NoticeSeverity,
     message: string,
   ): void => {
@@ -1551,7 +1549,7 @@ export function activate(
     )
       return
     hasStoppedServer = false
-    offerDevinReload('information', DEVIN_SERVER_RESTARTED_SENTENCE)
+    offerWindowReload('information', DEVIN_SERVER_RESTARTED_SENTENCE)
   }
   /** Offers the Reload Window button once a late mark marked this Devin Desktop window: the bridge Devin Local started at the window load found the unmarked descriptor; also at the window's first start, unlike {@link offerReloadAfterServerRestart}, and not while a removal runs. When the setup was removed or changed meanwhile ({@link isSetupGoneAfterLateMark}), a reload starts a bridge that refuses it, so the notice names Set Up AI Chat instead and offers no reload. @param isSetupGone - Whether the bridge's own check after the mark found the setup removed or changed. @example offerDevinReloadAfterLateMark(false) */
   const offerDevinReloadAfterLateMark = (isSetupGone: boolean): void => {
@@ -1561,7 +1559,7 @@ export function activate(
       void showNotice('information', DEVIN_LATE_MARK_SETUP_GONE_SENTENCE)
       return
     }
-    offerDevinReload('information', DEVIN_LATE_MARK_SENTENCE)
+    offerWindowReload('information', DEVIN_LATE_MARK_SENTENCE)
   }
   /**
    * Whether the setup a late mark just marked this Devin Desktop window for is gone, as the bridge's own check of the marked descriptor and both records sees it ({@link checkDevinBridgeReceipts}): the late mark's read may have come before another window's removal, which never unmarks this window, and a reload then starts a bridge that refuses the removed setup. Called by {@link markDevinChatLate} once its late mark marked the window, before the decision settles, so the one notice says what a reload does.
@@ -2408,7 +2406,7 @@ export function activate(
     disabled?: true
   }): void => {
     devinSetupsReady += 1
-    offerDevinReload(
+    offerWindowReload(
       'information',
       [
         aiChatReadyMessage('devin', { devinEntryDisabled: Boolean(disabled) }),
@@ -2628,7 +2626,10 @@ export function activate(
     }
     // Devin Local runs the entry it read when the window loaded, so the updated one needs a reload; an entry turned off in Customize needs turning on first.
     if (entryStatus === 'refreshed')
-      offerDevinReload('information', devinEntryRefreshedMessage(entryDisabled))
+      offerWindowReload(
+        'information',
+        devinEntryRefreshedMessage(entryDisabled),
+      )
     return true
   }
   /**
@@ -2689,7 +2690,7 @@ export function activate(
   const showDevinRemovalNotice = (
     notice: ReturnType<typeof devinRemovalNotice>,
   ): void => {
-    if (notice.reload) offerDevinReload(notice.severity, notice.text)
+    if (notice.reload) offerWindowReload(notice.severity, notice.text)
     else void showNotice(notice.severity, notice.text)
   }
   /** Removes Codebook's Devin Desktop skill and entry after the learner confirms; called by Codebook: Remove Devin Desktop Setup. A removal whose step outlasts its budget shows what it did so far and the step that waits, then its own notice once storage answers. @example await removeDevinSetup() */
@@ -2762,6 +2763,13 @@ export function activate(
     devinSetup = tracked
     return tracked
   }
+  /** Finds the external Node.js 24 or later the learner's `codebook.nodeExecutable` setting names (`node` on PATH by default), which the Claude Code and Antigravity launchers run on. @example await resolveConfiguredNode() // => '/usr/local/bin/node' */
+  const resolveConfiguredNode = (): Promise<string> =>
+    resolveExternalNodeExecutable(
+      vscode.workspace
+        .getConfiguration('codebook')
+        .get<string>('nodeExecutable', 'node'),
+    )
   /** What the Claude Code setup reads from this window each time it runs: the install folders, Codebook's private storage, the opened folders (for a project's own `codebook` server) and the lookup of the external Node. @example await setUpClaudeCode(claudeSetupInput()) */
   const claudeSetupInput = (): ClaudeCodeSetupInput => ({
     extensionPath: context.extensionPath,
@@ -2770,12 +2778,7 @@ export function activate(
     workspaceFolders: (vscode.workspace.workspaceFolders ?? []).map(
       (folder) => folder.uri.fsPath,
     ),
-    resolveNode: () =>
-      resolveExternalNodeExecutable(
-        vscode.workspace
-          .getConfiguration('codebook')
-          .get<string>('nodeExecutable', 'node'),
-      ),
+    resolveNode: resolveConfiguredNode,
   })
   /** Sets the Claude Code extension up beside Copilot Chat when this VS Code window has it installed; a refusal is one warning, never a failure of the Copilot setup that ran before. A project that declares its own `codebook` server gets one more warning after the ready message. @example await setUpClaudeIfInstalled() */
   const setUpClaudeIfInstalled = async (): Promise<void> => {
@@ -2832,16 +2835,102 @@ export function activate(
       claudeRemovalMessage(await removeClaudeCodeSetup(claudeSetupInput())),
     )
   }
+  /** What the Antigravity setup reads from this window each time it runs: the install folder, Codebook's private storage and the lookup of the external Node. @example await setUpAntigravity(antigravitySetupInput()) */
+  const antigravitySetupInput = (): AntigravitySetupInput => ({
+    extensionPath: context.extensionPath,
+    storageRoot: context.globalStorageUri.fsPath,
+    resolveNode: resolveConfiguredNode,
+  })
+  /** Hands the learner the entry the setup found missing from Antigravity's MCP config, with its three buttons; Check Again runs the setup once more. Not awaited by the command, so Set Up AI Chat ends without waiting for the learner; a failed button is one warning. @param waiting - What the setup answered. @example offerAntigravityPaste(result) */
+  const offerAntigravityPaste = (
+    waiting: Extract<
+      Awaited<ReturnType<typeof setUpAntigravity>>,
+      { state: 'waiting' }
+    >,
+  ): void => {
+    void offerAntigravityEntry({
+      message: waiting.message,
+      copyText: waiting.copyText,
+      configPath: waiting.configPath,
+      show: (message, ...actions) =>
+        showNotice('information', message, ...actions),
+      copy: (text) => vscode.env.clipboard.writeText(text),
+      open: (path) =>
+        vscode.commands.executeCommand('vscode.open', vscode.Uri.file(path)),
+      checkAgain: setupAntigravityChat,
+    }).catch((error: unknown) =>
+      showNotice(
+        'warning',
+        noticeWithSetupStep(
+          'Codebook could not finish the Antigravity entry step',
+          error,
+          `Run ${SET_UP_AI_CHAT_COMMAND} again.`,
+        ),
+      ),
+    )
+  }
+  /** Sets Antigravity's Agent panel up: the setup places the skill and the launcher and looks for the entry in the learner's MCP config (it never writes that file), this window's agent server starts and the setup is saved for this workspace, then the learner reads either the entry to paste or the ready sentence with Reload Window. @example await performAntigravitySetup() */
+  const performAntigravitySetup = async (): Promise<void> => {
+    requireWorkspace()
+    const result = await setUpAntigravity(antigravitySetupInput())
+    await start()
+    if (!running)
+      throw new Error(
+        `Codebook server is not running. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
+      )
+    const setupWorkspace = running.endpoint.descriptor.workspace
+    // In the queue of the saved setup's writes, so a folder change's clear asked for before it never lands after it.
+    await writeSavedSetup(() => ({ workspace: setupWorkspace }))
+    if (result.state === 'waiting') return offerAntigravityPaste(result)
+    offerWindowReload('information', aiChatReadyMessage('antigravity'))
+  }
+  /** Coalesces overlapping Antigravity setup commands, so the removal can await the whole run and a second command joins the one going on. @example await setupAntigravityChat() */
+  const setupAntigravityChat = (): Promise<void> => {
+    if (antigravitySetup) return antigravitySetup
+    const tracked = performAntigravitySetup().finally(() => {
+      if (antigravitySetup === tracked) antigravitySetup = undefined
+    })
+    antigravitySetup = tracked
+    return tracked
+  }
+  /** Removes the skill Codebook placed for Antigravity and forgets its record of the MCP entry once the entry is gone, after the learner confirmed; Codebook never edits Antigravity's MCP config and never runs the editor's program, so the result names the command that removes the entry. The saved setup of this workspace is cleared, so the next activation starts no agent server. A setup of this window that is still going ends first. @example await removeAntigravityChat() */
+  const removeAntigravityChat = async (): Promise<void> => {
+    if (!isAntigravityHost)
+      throw new Error('This command is available in Antigravity only.')
+    const confirmAction = 'Remove Antigravity setup'
+    const choice = await vscode.window.showWarningMessage(
+      "Remove the Codebook skill from Antigravity? Antigravity's App, CLI and IDE share it. Codebook never removes its MCP server or edits ~/.gemini/config/mcp_config.json; the result names the command that does.",
+      { modal: true },
+      confirmAction,
+    )
+    if (choice !== confirmAction) return
+    // A setup that is still going would place again what this removal takes away.
+    await antigravitySetup?.catch(() => undefined)
+    const removal = await removeAntigravitySetup(antigravitySetupInput())
+    await writeSavedSetup(() => undefined)
+    void showNotice('information', antigravityRemovalMessage(removal))
+  }
+  /** Brings an earlier Antigravity setup to this installation at window load: the launcher's pointer follows this installation, the skill is checked and the recorded Node is looked for, with no program run; a window that never ran the setup changes nothing. @example void refreshAntigravitySetupAtLoad() */
+  const refreshAntigravitySetupAtLoad = async (): Promise<void> => {
+    if (!isAntigravityHost) return
+    try {
+      await refreshAntigravity(antigravitySetupInput())
+    } catch (error) {
+      void showNotice(
+        'warning',
+        noticeWithSetupStep(
+          'Codebook could not refresh its Antigravity setup',
+          error,
+          `Run ${SET_UP_AI_CHAT_COMMAND} again.`,
+        ),
+      )
+    }
+  }
   /** Coalesces overlapping Cursor setup commands so removal can await the whole deployment and saved state; a VS Code window adds each run to {@link allAiChatSetupRunsSettled} for the Claude Code removal and returns the run itself to the caller. @example await setupAiChat() */
   const setupAiChat = (): Promise<void> => {
     if (isDevinHost) return setupDevinChat()
     // The Copilot setup below never runs in Antigravity: its Agent panel reaches Codebook through an entry in its own MCP config, not through a provider.
-    if (isAntigravityHost)
-      return Promise.reject(
-        new Error(
-          'Codebook cannot set up the Antigravity Agent panel yet: nothing was changed.',
-        ),
-      )
+    if (isAntigravityHost) return setupAntigravityChat()
     if (!isCursorHost) {
       const run = performSetupAiChat().then(() => setUpClaudeIfInstalled())
       allAiChatSetupRunsSettled = Promise.allSettled([
@@ -4823,6 +4912,10 @@ export function activate(
       await setupAiChat()
     }),
     registerCommand('codebook.removeManagedDevinSetup', removeDevinSetup),
+    registerCommand(
+      'codebook.removeManagedAntigravitySetup',
+      removeAntigravityChat,
+    ),
     registerCommand(SHOW_KEYBOARD_SHORTCUTS_COMMAND, () =>
       showKeyboardShortcuts(vscode, process.platform),
     ),
@@ -5227,6 +5320,8 @@ export function activate(
   void finishOwedDevinTakeBackAtLoad()
   // An update moves the install folder the Claude Code launcher's pointer names; a window that never ran the Claude Code setup changes nothing.
   void refreshClaudeSetupAtLoad()
+  // The same for Antigravity's launcher, skill and recorded Node.
+  void refreshAntigravitySetupAtLoad()
   // Settles when the reconnect at activation ended (started the server or decided not to); tests wait on it.
   let reconnectSettled: Promise<void> = Promise.resolve()
   if (

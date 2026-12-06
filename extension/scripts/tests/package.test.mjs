@@ -287,6 +287,48 @@ test(
   },
 )
 
+// Value: protects=the Antigravity MCP entry, which starts the same dist/claudeMcpBridge.js of the installed VSIX with `antigravity` as its second argument: the bundled bridge words its refusal for Antigravity, takes the window's folder from its working folder (not from a Claude Code project variable of another window), and exits 1 without a Codebook window of that folder; fails_when=the bundled bridge ignores the argument, names VS Code or Claude Code, or decides by the Claude project variable; no_claim=a connection to a live window (the bridge tests cover it), only the packaged file and its refusal
+test(
+  "the packaged bridge started as Antigravity's entry exits 1 with Antigravity's recovery line when no Codebook window matches",
+  // The bridge lists processes with a POSIX command to name its window, so on Windows it refuses with another sentence.
+  { skip: process.platform === 'win32' },
+  async () => {
+    // Arrange
+    const bridge = original.get('extension/dist/claudeMcpBridge.js')
+    assert.ok(bridge, 'The VSIX holds extension/dist/claudeMcpBridge.js.')
+    const unpacked = await mkdtemp(
+        join(tmpdir(), 'codebook-antigravity-bridge-'),
+      ),
+      agentDirectory = join(unpacked, 'agent'),
+      workspace = join(await realpath(unpacked), 'workspace'),
+      bridgePath = join(unpacked, 'claudeMcpBridge.js')
+    await mkdir(agentDirectory)
+    await mkdir(workspace)
+    await writeFile(bridgePath, bridge)
+    // Act
+    const result = await new Promise((resolve) =>
+      execFile(
+        process.execPath,
+        [bridgePath, agentDirectory, 'antigravity'],
+        {
+          cwd: workspace,
+          // A Claude Code project folder of another window must not decide the window.
+          env: { PATH: process.env.PATH, CLAUDE_PROJECT_DIR: unpacked },
+          timeout: 60_000,
+        },
+        (error, stdout, stderr) => resolve({ error, stdout, stderr }),
+      ),
+    )
+    await rm(unpacked, { recursive: true, force: true })
+    // Assert
+    assert.equal(result.error?.code, 1)
+    assert.equal(
+      result.stderr.trim(),
+      `Codebook is not running for ${workspace} in this Antigravity window; nothing ran. Open this folder in Antigravity with Codebook enabled, run Codebook: Set Up AI Chat, then reload the window and ask again.`,
+    )
+  },
+)
+
 // Value: protects=every node or tsx server run of the installed VSIX, which imports dist/nodeRequestContext.js into the learner's Node before the server's entry (`node --import`): a preload bundle that throws at load fails the package build, naming the preload and its error, instead of shipping and breaking each such run where only native QA would see it; fails_when=the isolated load no longer imports the shipped preload in a Node process of its own, or accepts a preload whose process exits non-zero or writes to stderr; why_new=Cycle 0155 review round (the VSIX ships an esbuild bundle of the preload, not the compiler's output the tests import, and nothing loaded it); seam=loadBuiltExtension on the real VSIX's entries with the preload's bytes replaced; no_claim=a learner's server run, or the preload on a Node other than the build's
 test('a VSIX whose node request-context preload throws at load fails the isolated load, naming the preload and its error', async () => {
   // Arrange

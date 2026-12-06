@@ -8,17 +8,44 @@ import {
   type DevinSelectOptions,
 } from './devinMcpBridge'
 
+/**
+ * The three refusal lines of this bridge, which the editor whose entry starts it words for its own learner and agent: what failed, that nothing ran where it says so, and the next step.
+ * The Claude Code extension and Antigravity IDE start the same bridge file ({@link runClaudeMcpBridge}); the entry's second argument says which of the two it serves.
+ */
+export interface BridgeWords {
+  /** The bridge could not name its window: Windows has no process listing for it, and a wrapper around the editor's agent hides the parent. */
+  windowUnknown: string
+  /** No live Codebook instance of the window answered in time; takes the project folder. */
+  notRunning: (projectDir: string) => string
+  /** The instance was found but the connection failed; fixed on purpose, because a descriptor error can carry a credential. */
+  connectFailed: string
+}
+
 /** What the learner reads when the bridge could not name its window: Windows has no process listing for it, and a wrapper around `claude` hides the parent. */
 export const CLAUDE_WINDOW_UNKNOWN_SENTENCE =
   'Codebook cannot tell which VS Code window started this Claude Code session: the editor process that owns it was not found. Codebook supports Claude Code from the VS Code extension on macOS and Linux; a claudeProcessWrapper setting hides that process.'
 
-/** What the learner reads when no live Codebook instance of the window answered in time. */
-const notRunningLine = (projectDir: string): string =>
-  `Codebook is not running for ${projectDir} in this VS Code window. Open this folder in VS Code with Codebook enabled, run Codebook: Set Up AI Chat, then start a new Claude Code session.`
-
 /** What the learner reads when the instance was found but the connection failed; fixed on purpose, because a descriptor error can carry a credential. */
 export const CLAUDE_CONNECT_FAILED_SENTENCE =
   'Codebook Claude Code bridge could not connect. Run Codebook: Set Up AI Chat in this VS Code window, then start a new Claude Code session.'
+
+/** The Claude Code extension's lines, the ones every release had. */
+export const CLAUDE_BRIDGE_WORDS: BridgeWords = {
+  windowUnknown: CLAUDE_WINDOW_UNKNOWN_SENTENCE,
+  notRunning: (projectDir) =>
+    `Codebook is not running for ${projectDir} in this VS Code window. Open this folder in VS Code with Codebook enabled, run Codebook: Set Up AI Chat, then start a new Claude Code session.`,
+  connectFailed: CLAUDE_CONNECT_FAILED_SENTENCE,
+}
+
+/** Antigravity's lines: each says what failed, that nothing ran, and the next step; the Agent panel shows none of them (Issue 412 experiment E1), so they reach the Antigravity logs and a terminal run of the entry only. */
+export const ANTIGRAVITY_BRIDGE_WORDS: BridgeWords = {
+  windowUnknown:
+    'Codebook cannot tell which Antigravity window started this server: the editor process that owns it was not found; nothing ran. Codebook supports Antigravity on macOS and Linux.',
+  notRunning: (projectDir) =>
+    `Codebook is not running for ${projectDir} in this Antigravity window; nothing ran. Open this folder in Antigravity with Codebook enabled, run Codebook: Set Up AI Chat, then reload the window and ask again.`,
+  connectFailed:
+    'Codebook Antigravity bridge could not connect; nothing ran. Run Codebook: Set Up AI Chat in this Antigravity window, reload the window, then ask again.',
+}
 
 /**
  * Connects one Claude Code session's stdio MCP server to the Codebook instance of the VS Code window that started it.
@@ -28,6 +55,7 @@ export const CLAUDE_CONNECT_FAILED_SENTENCE =
  * @param projectDir - The project folder of the Claude Code session.
  * @param hostPid - The extension host process id of the window that owns the session.
  * @param options - The selection options; `timeoutMs` bounds the wait for a live descriptor, `onClosed` runs once the bridge's cleanup completed after its stdio closed.
+ * @param words - The refusal lines of the editor the entry serves; the Claude Code extension's when left out.
  * @returns
  * - `undefined` once the bridge connected and serves, or ended during its first handshake because Claude Code closed it
  * - A one-line refusal for the learner, without a descriptor's contents, when no live instance of the window answered or the connection failed
@@ -38,13 +66,14 @@ export async function runClaudeMcpBridge(
   projectDir: string,
   hostPid: number,
   options: DevinSelectOptions = {},
+  words: BridgeWords = CLAUDE_BRIDGE_WORDS,
 ): Promise<string | undefined> {
   const selection = await selectDevinDescriptor(agentDir, projectDir, hostPid, {
     ...options,
     timeoutMs: options.timeoutMs ?? CLAUDE_BRIDGE_SELECT_TIMEOUT_MS,
   })
   // No live descriptor of this window in time: one fixed recovery line.
-  if (!selection) return notRunningLine(projectDir)
+  if (!selection) return words.notRunning(projectDir)
   try {
     const served = await runCursorMcpBridge(
       selection.descriptorPath,
@@ -67,6 +96,6 @@ export async function runClaudeMcpBridge(
     )
     return undefined
   } catch {
-    return CLAUDE_CONNECT_FAILED_SENTENCE
+    return words.connectFailed
   }
 }

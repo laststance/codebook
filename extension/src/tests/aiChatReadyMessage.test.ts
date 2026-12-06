@@ -57,3 +57,14 @@ test('after setup for the Claude Code extension the learner is told to start a n
     'Codebook skill and MCP server saved for the Claude Code extension. Start a new Claude Code chat in this window, then type /codebook. A chat that was already open does not load the new server.',
   )
 })
+
+// Value: protects=an Antigravity learner reading what Set Up AI Chat wrote (the skill folder and the entry it found, by name), that the Agent panel loads a new MCP server only when a window loads, and what to type there; never a Copilot or Local-session sentence (Issue 412); fails_when=the VS Code Local-session wording, Cursor's Customize wording or a promise of tools in the already open window replaces it; no_claim=that the Agent panel then lists /codebook (the native check reads the panel)
+test('after setup in Antigravity the learner is told what was written, to reload the window, and to type /codebook in the Agent panel', () => {
+  // Arrange / Act
+  const message = aiChatReadyMessage('antigravity')
+  // Assert
+  assert.equal(
+    message,
+    'Codebook placed its skill in ~/.gemini/config/skills/codebook and found its codebook entry in ~/.gemini/config/mcp_config.json. Antigravity loads a new MCP server only when a window loads, so reload this window, then open the Agent panel and type /codebook with your question.',
+  )
+})
