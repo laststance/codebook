@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { EvidenceIntegrityError } from '../errors'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { recordedReaderHarness } from './studyWorkspaceHarness'
@@ -12,10 +13,10 @@ const APPLICATION_GROUP_NOTICE = {
   items: [],
 }
 
-/** What an Antigravity learner is told, with its one button, when an agent's replay open leaves the Learning summary behind the Agent panel. It names no shortcut key. */
+/** What an Antigravity learner is told, with its one button, when an agent's replay open leaves the Learning summary behind the Agent panel. It names no shortcut key and claims nothing about the keyboard: only that "the Agent panel, or whatever you are using" keeps its place. */
 const ANTIGRAVITY_SUMMARY_BEHIND_AGENT_PANEL_NOTICE = {
   message:
-    "Codebook showed the replay an agent asked for without bringing its controls to the front, so the Agent panel keeps its place and your keyboard. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel). After you press the button, Antigravity's Agent toggle in the title bar brings the Agent panel back, and the replay stays where it was.",
+    "Codebook showed the replay an agent asked for and left its controls in the background, so the Agent panel, or whatever you are using, keeps its place. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel). To go back to the Agent panel after that, use Antigravity's Agent toggle in the title bar; the replay stays where it was.",
   items: ['Show Learning Summary'],
 }
 
@@ -354,6 +355,103 @@ test('pressing Show Learning Summary when the editor does not know the command t
       "command 'codebook.showLearningSummary' not found",
     ])
     assert.deepEqual(harness.viewFocusCommands.slice(viewFocusBefore), [])
+    assert.equal(harness.summary.visible, false)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the extension host of an Antigravity learner whose press fails while the editor also refuses the error notification that would tell it: the press ends there, and no unhandled rejection reaches the process; fails_when=the rejection of the error notice itself is left without a handler (the press's rejection handler discards the promise of its own notice), so a second failure of the editor's notifications turns a failed press into an unhandled rejection of the extension; why_new=Cycle 0165 ship review pass 1 (Codex outside voice 2: a probe that rejected both the command and the notification failed on the second rejection); seam=as the test above (harness.removeHostCommands makes the press fail), harness.answerErrorDialogs makes the fake editor's error notification reject, and a process unhandledRejection listener is watched for 200 ms after the notice was asked for (staysFalse); no_claim=what a real editor does when it cannot show a notification, or that the learner learns of the failure (no channel is left to tell it)
+test('a press whose failure the editor cannot show as an error notification leaves no unhandled rejection', async () => {
+  // Arrange: as the test above, and the editor's error notification rejects too.
+  const harness = await recordedReaderHarness(true, true)
+  const unhandledRejections: unknown[] = []
+  const noteUnhandledRejection = (reason: unknown): void => {
+    unhandledRejections.push(reason)
+  }
+  process.on('unhandledRejection', noteUnhandledRejection)
+  try {
+    harness.useHostAppName('Antigravity IDE')
+    harness.useHostUriScheme('antigravity-ide')
+    harness.removeHostCommands(SHOW_LEARNING_SUMMARY_COMMAND_ID)
+    harness.answerErrorDialogs(async () => {
+      throw new Error('The editor could not show the notification.')
+    })
+    await harness.reader.close()
+    harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
+    harness.leaveEmptyGroup(1)
+    harness.focusMutableDraft('actions.ts', 1)
+    harness.focusChatInSecondarySideBar()
+    harness.answerInformationMessages(async (buttons) =>
+      buttons.includes(SHOW_LEARNING_SUMMARY_BUTTON)
+        ? SHOW_LEARNING_SUMMARY_BUTTON
+        : undefined,
+    )
+
+    // Act: the agent opens the replay, the learner presses the button at once, and the editor refuses the error notice of the refused press.
+    await agentOpensRecording(harness)
+    await waitUntil(
+      () => harness.errorMessages.length > 0,
+      'the refused press to be asked for as an error notice',
+      5_000,
+    )
+    // A rejection left without a handler reaches the process right after the turn that rejected it.
+    await staysFalse(
+      () => unhandledRejections.length > 0,
+      'an unhandled rejection of the refused error notice',
+    )
+
+    // Assert
+    assert.deepEqual(harness.errorMessages, [
+      "command 'codebook.showLearningSummary' not found",
+    ])
+    assert.deepEqual(unhandledRejections, [])
+  } finally {
+    process.off('unhandledRejection', noteUnhandledRejection)
+    await harness.close()
+  }
+})
+
+// Value: protects=the Antigravity learner whose press meets a failure that shares the no-replay refusal's code: a replay whose evidence fails its integrity check (an EvidenceIntegrityError: code EVIDENCE_UNAVAILABLE with a sentence of its own) is told as an error notification, because only the refusal of a window with no replay shown, its code and its sentence together, ends the press quietly; fails_when=the press reads every EVIDENCE_UNAVAILABLE cause as "nothing to show" (the code alone, or the class StudyError, decides), so a broken replay's failure is swallowed and the learner presses the button and nothing tells why; why_new=Cycle 0165 ship review pass 1 (Codex structured note 3, and the native adversarial note that the check read the class where its comment said shape); seam=as the third test, with the press held until the reader's showLearningSummary was replaced (context.mock.method) by one that rejects with an EvidenceIntegrityError; no_claim=which real step of showLearningSummary fails an integrity check (the stand-in throws it), what Antigravity shows for the error notification
+test('pressing Show Learning Summary when the summary fails its evidence integrity check tells the failure in an error notification', async (context) => {
+  // Arrange: as the third test, with the press held until the reader's summary fails its evidence check.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    harness.useHostAppName('Antigravity IDE')
+    harness.useHostUriScheme('antigravity-ide')
+    await harness.reader.close()
+    harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
+    harness.leaveEmptyGroup(1)
+    harness.focusMutableDraft('actions.ts', 1)
+    harness.focusChatInSecondarySideBar()
+    let releasePress = (): void => {}
+    const pressHeld = new Promise<void>((resolve) => {
+      releasePress = resolve
+    })
+    harness.answerInformationMessages(async (buttons) => {
+      if (!buttons.includes(SHOW_LEARNING_SUMMARY_BUTTON)) return undefined
+      await pressHeld
+      return SHOW_LEARNING_SUMMARY_BUTTON
+    })
+    await agentOpensRecording(harness)
+    context.mock.method(harness.reader, 'showLearningSummary', async () => {
+      throw new EvidenceIntegrityError(
+        'Captured image no longer matches its sealed hash.',
+      )
+    })
+
+    // Act: the learner presses the button.
+    releasePress()
+    await waitUntil(
+      () => harness.errorMessages.length > 0,
+      'the failed press to be told',
+      5_000,
+    )
+
+    // Assert
+    assert.deepEqual(harness.errorMessages, [
+      'Captured image no longer matches its sealed hash.',
+    ])
     assert.equal(harness.summary.visible, false)
   } finally {
     await harness.close()

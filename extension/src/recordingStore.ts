@@ -10,7 +10,7 @@ import {
   unlink,
 } from 'node:fs/promises'
 import { hostname } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import type { CROSS_RUNTIME_RECORDING_VERSION } from './constants'
@@ -22,6 +22,7 @@ import {
   MAX_RECORDING_CONTEXT_BYTES,
   MAX_RECORDING_FRAMES,
   MAX_RECORDING_HEADER_BYTES,
+  MAX_RECORDING_INVENTORY_RESCANS,
   MAX_RECORDING_JOURNAL_BYTES,
   MAX_RECORDING_METADATA_FILES,
   MAX_RECORDING_PENDING_BYTES,
@@ -87,12 +88,13 @@ import { recordingOfDirectory } from './utils/readRecordingWriterRecord'
 import { recordingOwnerRecordPath } from './utils/recordingOwnerRecordPath'
 import { recordingPhases } from './utils/recordingPhases'
 import { savedStudyLimit } from './utils/savedStudyLimit'
+import { systemErrorCode } from './utils/systemErrorCode'
 import { validateRecordingContext } from './utils/validateRecordingContext'
 import { withStorageLock } from './utils/withStorageLock'
 
-/** The name of a temporary file an atomic write of a recording's header, context or seal makes beside its file before it renames it into place ({@link atomicPrivateWrite}). */
+/** The name of a temporary file an atomic write of a recording's header, context or seal makes beside its file before it renames it into place ({@link atomicPrivateWrite}): the file's name, a lowercase `randomUUID()` in its 8-4-4-4-12 shape, and `.tmp`. */
 const ATOMIC_TEMPORARY_NAME_PATTERN =
-  /^(?:header|context|sealed)\.json\.[a-f0-9-]{36}\.tmp$/
+  /^(?:header|context|sealed)\.json\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/
 
 const defaultLimits = {
   slots: MAX_SAVED_STUDIES,
@@ -895,11 +897,11 @@ export class RecordingStore {
 
   /**
    * Counts blobs, orphan files and atomic temporaries before validating the full recording budget; called by {@link read} and before a context is saved.
-   * A temporary file that its write renamed into place or removed after the listing named it is skipped: {@link saveContext} replaces a context also while the run's stop reads its sealed recording back (Cycle 0165: that read-back answered `HISTORY_SEAL_FAILED` with ENOENT on `context.json.<uuid>.tmp`).
+   * {@link saveContext} replaces a context also while the run's stop reads its sealed recording back (Cycle 0165: that read-back answered `HISTORY_SEAL_FAILED` with ENOENT on `context.json.<uuid>.tmp`), so one of this store's temporary files can vanish during a scan of the folder: at the inventory's look at a listed entry, or at the listing's own look on a filesystem whose listing reports no entry type (Node's directory iterator then looks at each entry before it yields it). The scan may then miss the file the temporary became, so the inventory lists the folder again ({@link scanFolder}), at most {@link MAX_RECORDING_INVENTORY_RESCANS} times; the last scan skips a temporary file that is gone and throws a failure of the listing as it came.
    * @param studyId - The recording to inspect.
    * @param expectedVersion - The recording format its header named.
    * @returns The bytes of all frame files, the bytes of all files, and the size of each frame file by its hash, so {@link read} can tell that a frame its writer measured is still on disk.
-   * @throws When the directory holds a non-regular or unknown file, too many files, or more bytes than a recording may use; and when any entry but a temporary file is gone between the listing and the look at it.
+   * @throws When the directory holds a non-regular or unknown file, too many files, or more bytes than a recording may use; when any entry but a temporary file of this folder is gone between the listing and the look at it; and when the listing still fails on a vanished temporary file at the last scan.
    * @example await store.inventory(studyId) // => { pngBytes: 35812, totalBytes: 36400, frameBytes: Map { '<hash>' => 35812 } }
    */
   async inventory(
@@ -911,6 +913,32 @@ export class RecordingStore {
     frameBytes: ReadonlyMap<string, number>
   }> {
     const { directory } = await this.location(studyId, expectedVersion)
+    for (let rescanCount = 0; ; rescanCount++) {
+      const isLastScan = rescanCount >= MAX_RECORDING_INVENTORY_RESCANS
+      const counts = await this.scanFolder(directory, isLastScan).catch(
+        (error: unknown) => {
+          // A temporary file of this folder vanished during the scan, so the scan may miss the file it became: list the folder again while rescans are left.
+          if (!isLastScan && this.isVanishedTemporaryOf(directory, error))
+            return undefined
+          throw error
+        },
+      )
+      if (counts) return counts
+    }
+  }
+
+  /**
+   * Counts one listing of a recording's folder for {@link inventory}, which lists the folder again when this scan fails on one of the store's temporary files of the folder that vanished ({@link isVanishedTemporaryOf}).
+   * @param directory - The recording's folder.
+   * @param isLastScan - Whether {@link inventory} lists the folder no more: then a listed temporary file gone at the look is skipped, as it holds none of the recording's bytes; before it, its ENOENT ends the scan.
+   * @returns What {@link inventory} answers.
+   * @throws As {@link inventory}; also the ENOENT of a vanished temporary file before the last scan, and every failure of the listing itself.
+   * @example await this.scanFolder(directory, false) // => { pngBytes: 35812, totalBytes: 36400, frameBytes: Map { '<hash>' => 35812 } }
+   */
+  private async scanFolder(
+    directory: string,
+    isLastScan: boolean,
+  ): ReturnType<RecordingStore['inventory']> {
     const frameBytes = new Map<string, number>()
     let fileCount = 0,
       pngBytes = 0,
@@ -920,13 +948,13 @@ export class RecordingStore {
         throw new Error('Recording directory has excess files.')
       const stat = await lstat(join(directory, entry.name)).catch(
         (error: unknown) => {
-          // Only this store's own temporary file may leave the folder between the listing and this look: its write renamed it into place (a context saved while the run's stop reads its sealed recording back) or removed it. Any other missing entry is a lost file of the recording.
-          if (ATOMIC_TEMPORARY_NAME_PATTERN.test(entry.name))
+          // Only this store's own temporary file may leave the folder between the listing and this look: its write renamed it into place (a context saved while the run's stop reads its sealed recording back) or removed it. Only the last scan skips it; any other missing entry is a lost file of the recording.
+          if (isLastScan && ATOMIC_TEMPORARY_NAME_PATTERN.test(entry.name))
             return passIfMissing(error)
           throw error
         },
       )
-      // A temporary file gone since the listing holds none of the recording's bytes.
+      // A temporary file gone since the last scan's listing holds none of the recording's bytes.
       if (!stat) continue
       if (!stat.isFile())
         throw new Error('Recording contains a non-regular file.')
@@ -953,6 +981,32 @@ export class RecordingStore {
         )
     }
     return { pngBytes, totalBytes, frameBytes }
+  }
+
+  /**
+   * Tells whether a scan of a recording's folder ({@link scanFolder}) failed because one of this store's temporary files of that folder vanished during it, so that {@link inventory} lists the folder again.
+   * The failure is an ENOENT whose `path` is a temporary file's name ({@link ATOMIC_TEMPORARY_NAME_PATTERN}) directly inside the folder: from the scan's look at a listed entry, or from the listing's own look on a filesystem whose listing reports no entry type. An ENOENT of any other name, or of a path in another folder, is a lost file of the recording.
+   * @param directory - The recording's folder the scan listed.
+   * @param error - What the scan threw.
+   * @returns `true` for an ENOENT of a temporary file of this folder; `false` for every other failure.
+   * @example
+   * this.isVanishedTemporaryOf(directory, enoent(join(directory, 'context.json.<uuid>.tmp'))) // => true
+   * this.isVanishedTemporaryOf(directory, enoent(join(directory, '<hash>.png')))            // => false
+   */
+  private isVanishedTemporaryOf(directory: string, error: unknown): boolean {
+    // Only a missing entry that names its path can be a temporary file its write renamed or removed.
+    if (
+      systemErrorCode(error) !== 'ENOENT' ||
+      !(error instanceof Error) ||
+      !('path' in error) ||
+      typeof error.path !== 'string'
+    )
+      return false
+    const name = basename(error.path)
+    return (
+      join(directory, name) === error.path &&
+      ATOMIC_TEMPORARY_NAME_PATTERN.test(name)
+    )
   }
 
   /** Gives writers an explicit format destination; readers use {@link location} to honor newer-file presence. @example store.path(studyId, 2) */

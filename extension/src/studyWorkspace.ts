@@ -36,6 +36,7 @@ import {
   LEARNER_SIGN_FRESH_MS,
   LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE,
   LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE,
+  LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE,
   SHOW_LEARNING_SUMMARY_ACTION,
   CONTROL_RETIRING_MESSAGE_TYPES,
   CURSOR_FOCUS_AGENT_COMMAND,
@@ -19824,7 +19825,7 @@ export class StudyWorkspace {
     if (!this.summaryComposition || this.closing)
       throw new StudyError(
         'EVIDENCE_UNAVAILABLE',
-        'Open saved learning before showing its summary.',
+        LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE,
       )
     if (!vscode.window.state.focused)
       throw new StudyError(

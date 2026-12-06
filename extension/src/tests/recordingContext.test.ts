@@ -487,13 +487,16 @@ test('a browser run that stops while its saved study’s recording context is be
   // Arrange: the checkpoint's context write stops between its temporary file and its rename.
   let heldTemporary: string | undefined,
     publish: () => void = () => undefined,
-    announcePublished: () => void = () => undefined
+    settlePublished: (renamed: Promise<void>) => void = () => undefined
   const publication = new Promise<void>((resolve) => {
       publish = resolve
     }),
+    // Settled with the rename's own result, its rejection included, so a failed rename reaches the look that waits for it and the test reports the file-system error instead of waiting for good.
     published = new Promise<void>((resolve) => {
-      announcePublished = resolve
+      settlePublished = resolve
     })
+  // A rename that fails before any look waits for it rejects the checkpoint too; this keeps the same rejection from also being unhandled here.
+  void published.catch(() => undefined)
   const harness = await contextHarness({
     ...recordingDiskIo,
     async json(path, value, limit) {
@@ -506,8 +509,9 @@ test('a browser run that stops while its saved study’s recording context is be
       })
       heldTemporary = temporary
       await publication
-      await rename(temporary, path)
-      announcePublished()
+      const renamed = rename(temporary, path)
+      settlePublished(renamed)
+      await renamed
     },
   })
   const lstat = fsPromises.lstat.bind(fsPromises)
@@ -553,6 +557,114 @@ test('a browser run that stops while its saved study’s recording context is be
     // Act
     const answer = await harness.service.stopForTool(harness.receipt)
     // The read-back's look at the temporary file publishes the held write; a read-back that never looks at it (it skips the store's temporary names) would leave the write held for good, so the release is made here too.
+    publish()
+    await releasedCheckpoint
+    await harness.checkpoint()
+    const index = await harness.store.read(
+      harness.record.recording!.header.studyId,
+    )
+
+    // Assert
+    assert.deepEqual(
+      {
+        sealFailure: answer.sealFailure?.causeDetail,
+        recording: answer.state.recording.status,
+        reason: answer.state.recording.reason,
+        seal: index.seal?.status,
+        recordedStudyOutcome: harness.service.state(harness.record)
+          .recordedStudyOutcome,
+      },
+      {
+        sealFailure: undefined,
+        recording: 'finalized',
+        reason: undefined,
+        seal: 'complete',
+        recordedStudyOutcome: 'demonstrated',
+      },
+    )
+  } finally {
+    publish()
+    await harness.close()
+  }
+})
+
+// Value: protects=a complete explained browser run saving a complete replay when the reader's checkpoint replaces the recording's context while the run stops, on a filesystem whose listing reports no entry type: Node's directory iterator looks at each entry itself before it yields it, its look at the context's temporary file fails with ENOENT once the write renamed it, and the stop still answers no HISTORY_SEAL_FAILED, the recording reads finalized and sealed complete, and the recorded study is demonstrated; fails_when=the read-back's inventory takes the listing's own ENOENT on `context.json.<uuid>.tmp` for a lost file (only its own look skips a vanished temporary file), so codebook_stop answers HISTORY_SEAL_FAILED and the learner reads "Learning partially saved"; why_new=Cycle 0165 ship review pass 1 (Codex outside voice 1: the test above covers only the inventory's own look); seam=the store's io.json stand-in holds the context write between its temporary file and its rename, and node:fs/promises opendir wraps the real listing so that, at the held temporary file, it lets the rename finish and looks at the file as Node's iterator does; no_claim=a real filesystem without entry types, the native timing of the reader's checkpoint, Windows rename semantics
+test('a browser run that stops while its context is being replaced on a filesystem whose listing looks at each entry seals its recording complete instead of answering HISTORY_SEAL_FAILED', async (context) => {
+  // Arrange: the checkpoint's context write stops between its temporary file and its rename.
+  let heldTemporary: string | undefined,
+    publish: () => void = () => undefined,
+    settlePublished: (renamed: Promise<void>) => void = () => undefined
+  const publication = new Promise<void>((resolve) => {
+      publish = resolve
+    }),
+    // Settled with the rename's own result, its rejection included, so a failed rename reaches the listing that waits for it.
+    published = new Promise<void>((resolve) => {
+      settlePublished = resolve
+    })
+  // A rename that fails before any listing waits for it rejects the checkpoint too; this keeps the same rejection from also being unhandled here.
+  void published.catch(() => undefined)
+  const harness = await contextHarness({
+    ...recordingDiskIo,
+    async json(path, value, limit) {
+      if (!path.endsWith(RECORDING_CONTEXT_FILE))
+        return recordingDiskIo.json(path, value, limit)
+      const temporary = `${path}.${randomUUID()}.tmp`
+      await writeFile(temporary, JSON.stringify(value), {
+        flag: 'wx',
+        mode: 0o600,
+      })
+      heldTemporary = temporary
+      await publication
+      const renamed = rename(temporary, path)
+      settlePublished(renamed)
+      await renamed
+    },
+  })
+  const opendir = fsPromises.opendir.bind(fsPromises)
+  context.mock.method(fsPromises, 'opendir', async (directory: string) => {
+    const listing = await opendir(directory)
+    return (async function* () {
+      for await (const entry of listing) {
+        // The listing looks at the held temporary file itself before it yields it: the held context write publishes first, so that look fails with ENOENT, as Node's iterator fails for an entry of unknown type.
+        if (join(directory, entry.name) === heldTemporary) {
+          publish()
+          await published
+          await fsPromises.lstat(join(directory, entry.name))
+        }
+        yield entry
+      }
+    })()
+  })
+  const stopRuntime = harness.runtime.stop.bind(harness.runtime)
+  let releasedCheckpoint: Promise<unknown> = Promise.resolve()
+  harness.runtime.stop = async (): Promise<void> => {
+    await stopRuntime()
+    // The reader checkpoints the released run, as the workspace does when the run's state changes, and that checkpoint's context write reaches its temporary file before the stop seals the recording.
+    releasedCheckpoint = harness.checkpoint()
+    // Bounded: a checkpoint that never writes the temporary file fails here, naming what was awaited, instead of hanging the run.
+    await waitUntil(
+      () => heldTemporary !== undefined,
+      'the released checkpoint’s context temporary file',
+      5_000,
+    )
+  }
+  try {
+    harness.record.recording!.frame({
+      bytes: png,
+      elapsedMs: 20,
+      kind: 'stream',
+    })
+    harness.clock(100)
+    harness.service.action({
+      ...harness.receipt,
+      key: 'input',
+      action: 'repository-click',
+    })
+    harness.clock(200)
+
+    // Act
+    const answer = await harness.service.stopForTool(harness.receipt)
+    // A read-back that never lists the held temporary file would leave the write held for good, so the release is made here too.
     publish()
     await releasedCheckpoint
     await harness.checkpoint()

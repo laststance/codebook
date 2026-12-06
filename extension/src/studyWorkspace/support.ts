@@ -1,14 +1,15 @@
 import * as vscode from 'vscode'
+import { z } from 'zod'
 
 import type {
   AGENT_SELECTION_FAILED_PANE_KEYBOARD_MESSAGES,
   CHAT_KEYBOARD_RETURNED_MESSAGES,
 } from '../constants'
 import {
+  LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE,
   MILLISECONDS_PER_SECOND,
   SHOW_LEARNING_SUMMARY_COMMAND,
 } from '../constants'
-import { StudyError } from '../errors'
 import {
   type NodeTestHistoryIndex,
   type NodeTestHistoryLearningDecision,
@@ -149,16 +150,30 @@ export function tellKeyboardNoticeOnce(
       action.label,
     )
     if (choice === action.label) await action.run()
-  })().catch((error: unknown) => {
-    void showPlainNotice(vscode.window, 'error', thrownMessage(error))
-  })
+  })()
+    .catch(async (error: unknown) => {
+      await showPlainNotice(vscode.window, 'error', thrownMessage(error))
+    })
+    // The editor refused the error notice too: this module reaches no other channel to tell the learner (the reader's Output diagnostics belong to a reader the extension may have replaced since), so the press ends without a word rather than as an unhandled rejection.
+    .catch(() => undefined)
   return true
 }
 
 /**
+ * The rejection of Show Learning Summary in a window that shows no replay, as {@link showLearningSummaryFromNotice} recognizes it: its `cause` carries the code `EVIDENCE_UNAVAILABLE` and the sentence {@link LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE} together, because an {@link EvidenceIntegrityError} carries the same code with another sentence. Read by shape, not with `instanceof`, because an error of another realm is no `Error` of this one.
+ * @example noReplayShownRefusalSchema.safeParse(new Error('…', { cause: new StudyError('EVIDENCE_UNAVAILABLE', LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE) })).success // => true
+ */
+const noReplayShownRefusalSchema = z.object({
+  cause: z.object({
+    code: z.literal('EVIDENCE_UNAVAILABLE'),
+    message: z.literal(LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE),
+  }),
+})
+
+/**
  * Brings the Learning summary of the replay shown now to the front for the button of a keyboard notice, by running the learner's own Show Learning Summary command ({@link SHOW_LEARNING_SUMMARY_COMMAND}); `StudyWorkspace.tellSummaryKeptBehindChat` passes it as its button's step.
  *
- * The command's handler looks the reader up when it runs, so a press reaches the reader the extension holds now: a notice told by a reader that the extension replaced since (a change of the workspace's folders) shows the current reader's summary, not nothing. A window with no replay shown refuses with `EVIDENCE_UNAVAILABLE`, which the command's registration keeps as the rejection's `cause` ({@link registerPlainCommand}); a notice that outlived its replay ends the press quietly on that refusal alone, and every other failure rejects.
+ * The command's handler looks the reader up when it runs, so a press reaches the reader the extension holds now: a notice told by a reader that the extension replaced since (a change of the workspace's folders) shows the current reader's summary, not nothing. A window with no replay shown refuses with `EVIDENCE_UNAVAILABLE` and {@link LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE}, which the command's registration keeps as the rejection's `cause` ({@link registerPlainCommand}); a notice that outlived its replay ends the press quietly on that refusal alone ({@link noReplayShownRefusalSchema}), and every other failure rejects, an {@link EvidenceIntegrityError} with the same code included.
  * @throws What the command rejects with, except the refusal of a window with no replay shown; {@link tellKeyboardNoticeOnce} tells it as an error notice.
  * @example await showLearningSummaryFromNotice() // the learner pressed Show Learning Summary on the notice
  */
@@ -166,14 +181,8 @@ export async function showLearningSummaryFromNotice(): Promise<void> {
   try {
     await vscode.commands.executeCommand(SHOW_LEARNING_SUMMARY_COMMAND)
   } catch (error) {
-    // Only the refusal of a reader with no replay shown is quiet; the check reads the `cause` by shape, because an error of another realm is no `Error` of this one.
-    const refusal =
-      typeof error === 'object' && error !== null && 'cause' in error
-        ? error.cause
-        : undefined
-    const isNothingToShow =
-      refusal instanceof StudyError && refusal.code === 'EVIDENCE_UNAVAILABLE'
-    if (!isNothingToShow) throw error
+    // Only the refusal of a reader with no replay shown is quiet.
+    if (!noReplayShownRefusalSchema.safeParse(error).success) throw error
   }
 }
 

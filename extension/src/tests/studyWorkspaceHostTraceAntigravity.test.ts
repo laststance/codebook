@@ -223,7 +223,7 @@ function shownRefusals(harness: Harness): string {
     .trim()
 }
 
-// Value: protects=a learner who opens a replay from the Codebook library in Antigravity IDE 2.10.0 (VS Code 1.107.0), with the Agent panel closed, while the window holds one group with a Wiki article's tabs: the Application opens in that group, two groups open beside it, and the Study opens in the third with the captured source in the second, in the order the host reported them and with the Study group active, as the take ended; fails_when=the harness state at the open's start differs from the take's, the open is refused or times out, the role-normalized end state differs from the take's (another group count, another tab in a group, another layout share, another active group), a burst or trace event the counts name stays unaligned, or the Study pane shows a refusal; seam=workspaceHarness hostOrder (with-operation), the reader's open (the Open Study Workspace the library's Open replay ends in), one native group; no_claim=the Wiki article's own steps before it (the take's first 15 s and its source tab, seq 6 to 38, are outside this window), the recorded replay's playback, the editor's own placement of a webview, Antigravity's Agent panel (closed in this take, not an editor group), which editor identity the layout code reads (a mutant that reads Antigravity as Cursor stays green here; studyWorkspaceEntrySummaryMove.test.ts pins that), later Antigravity versions, other editors
+// Value: protects=a learner who opens a replay from the Codebook library in Antigravity IDE 2.10.0 (VS Code 1.107.0), with the Agent panel closed, while the window holds one group with a Wiki article's tabs: the Application opens in that group, two groups open beside it, and the Study opens in the third with the captured source in the second, in the order the host reported them and with the Study group active, as the take ended, and the Repository Wiki and the learner's source tab stay in the Application's group, as the take shows them after the open; fails_when=the harness state at the open's start differs from the take's, the open is refused or times out, the role-normalized end state differs from the take's (another group count, another tab in a group, another layout share, another active group), the open closes or moves the Repository Wiki's tab or the learner's source tab (the role-normalized comparison drops both, so only the fake editor's own tabs read after the open hold them; Cycle 0165 ship review pass 1, Codex outside voice 4), a burst or trace event the counts name stays unaligned, or the Study pane shows a refusal; seam=workspaceHarness hostOrder (with-operation), the reader's open (the Open Study Workspace the library's Open replay ends in), one native group, addForeignWebviewTab for the Repository Wiki's tab in front of it; no_claim=the Wiki article's own steps before it (the take's first 15 s and its source tab, seq 6 to 38, are outside this window), the Repository Wiki reader's own panel (the tab stands in for it, owned by no reader of the harness), the recorded replay's playback, the editor's own placement of a webview, Antigravity's Agent panel (closed in this take, not an editor group), which editor identity the layout code reads (a mutant that reads Antigravity as Cursor stays green here; studyWorkspaceEntrySummaryMove.test.ts pins that), later Antigravity versions, other editors
 test('Open replay from the library in Antigravity IDE 2.10.0 (VS Code 1.107.0) with the Agent panel closed opens the Application, the captured source and the Study in three groups, with the Study group active, as the take did', async () => {
   // Arrange
   const window = hostTraceWindow(
@@ -238,8 +238,13 @@ test('Open replay from the library in Antigravity IDE 2.10.0 (VS Code 1.107.0) w
   const harness = await harnessForWindow(window)
   const replay = harness.hostOrder!
   try {
-    // The window has one group, 583 px wide, holding the Wiki article and its source tab.
+    // The window has one group, 583 px wide, holding the Wiki article and its source tab. The fake's one-group layout holds the source tab alone (it places its Repository Wiki tab in a second group only), so the Wiki's tab is added in front of that group, as the take shows it (seq 39): a webview tab under the main-thread view type whose panel the Study reader does not own, as the Wiki reader's panel is not the Study reader's.
     harness.useNativeLayout({ orientation: 1, groups: [{ size: 583 }] })
+    harness.addForeignWebviewTab(
+      'codebook.repositoryWiki',
+      'codebook · Repository Wiki',
+      1,
+    )
     replay.bypass(false)
     assertStartState(harness, startSnapshot(window), 'replay-opens')
 
@@ -248,6 +253,14 @@ test('Open replay from the library in Antigravity IDE 2.10.0 (VS Code 1.107.0) w
     await replay.settled()
     // Read before the rest of the take comes, which sets the fake to the take's own end.
     const arrangedGroups = replay.roleNormalizedState(OPTIONS).groups
+    // The two tabs the role-normalized comparison drops, read by their labels in each group of the fake editor.
+    const learnerTabsByGroup = harness.groups.map((group) =>
+      group.tabs
+        .map((tab) => tab.label)
+        .filter((label) =>
+          ['article-source.ts', 'codebook · Repository Wiki'].includes(label),
+        ),
+    )
     await replay.deliverTrailing()
     const result = replay.windowResult(OPTIONS)
 
@@ -262,6 +275,12 @@ test('Open replay from the library in Antigravity IDE 2.10.0 (VS Code 1.107.0) w
         isActive: false,
       },
       { tabs: ['study'], frontTab: 'study', isActive: true },
+    ])
+    // The open closed neither the learner's source tab (the take's `text`) nor the Repository Wiki's: both stay in the Application's group, the first, where the take shows them beside the Application after the open (seq 71); their order is the fake's, the order they were opened in.
+    assert.deepEqual(learnerTabsByGroup, [
+      ['article-source.ts', 'codebook · Repository Wiki'],
+      [],
+      [],
     ])
     assert.deepEqual(result.fakeState, result.traceState)
     // Every report of the fake editor matched one of the take's.
