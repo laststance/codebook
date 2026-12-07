@@ -1,0 +1,786 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { PageRequestLog } from '../utils/pageRequestLog'
+
+type PageRequestEvent = Parameters<PageRequestLog['start']>[0]
+
+const APPLICATION_ORIGIN = 'http://app.test:4321'
+
+// Wall times in this file: the entry load is requested at 1000 s, operation 1's input is sent at 1002 s and operation 2's at 1010 s.
+const ENTRY_REQUESTED_MS = 1_000_000
+const OPERATION_1_DISPATCHED_MS = 1_002_000
+const OPERATION_2_DISPATCHED_MS = 1_010_000
+
+/** Makes a log of the application at `http://app.test:4321` whose mask changes nothing unless a test passes one. */
+function newLog(maskText: (text: string) => string = (text) => text) {
+  return new PageRequestLog({
+    isApplicationOrigin: (origin) => origin === APPLICATION_ORIGIN,
+    maskText,
+  })
+}
+
+/** Makes the `Network.requestWillBeSent` fields of a fetch of `/dashboard/invoices` sent 1.5 s after operation 1's input, changed by `overrides`. */
+function requestEvent(
+  overrides: Partial<PageRequestEvent> = {},
+): PageRequestEvent {
+  return {
+    requestId: 'r1',
+    method: 'GET',
+    url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
+    type: 'Fetch',
+    wallTime: 1_003.5,
+    ...overrides,
+  }
+}
+
+/** Makes a log whose entry load and operation 1 were requested at the times above. */
+function logAfterOperation1() {
+  const log = newLog()
+  log.noteEntryRequested(ENTRY_REQUESTED_MS)
+  log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+  return log
+}
+
+// Value: protects=AC2 a document, an XHR and a fetch request to the application are accepted with their method upper-cased, their path, their type in lower case, their window and their delay, and handed back to be journaled; fails_when=a type is refused, the method keeps its case, the window or the delay is wrong; no_claim=requests from a real browser (the events are built by hand)
+test('a document, an XHR and a fetch request to the application are accepted and journaled with method, path, type, window and delay', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  // Act
+  const results = [
+    log.start(
+      requestEvent({
+        requestId: 'a',
+        method: 'get',
+        type: 'Document',
+        wallTime: 1_002.5,
+      }),
+    ),
+    log.start(
+      requestEvent({
+        requestId: 'b',
+        method: 'POST',
+        type: 'XHR',
+        wallTime: 1_003,
+      }),
+    ),
+    log.start(
+      requestEvent({
+        requestId: 'c',
+        method: 'GET',
+        type: 'Fetch',
+        wallTime: 1_003.25,
+      }),
+    ),
+  ]
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(results, [
+    {
+      accepted: true,
+      journal: {
+        method: 'GET',
+        path: '/dashboard/invoices',
+        type: 'document',
+        window: 1,
+        sentAfterMs: 500,
+      },
+    },
+    {
+      accepted: true,
+      journal: {
+        method: 'POST',
+        path: '/dashboard/invoices',
+        type: 'xhr',
+        window: 1,
+        sentAfterMs: 1_000,
+      },
+    },
+    {
+      accepted: true,
+      journal: {
+        method: 'GET',
+        path: '/dashboard/invoices',
+        type: 'fetch',
+        window: 1,
+        sentAfterMs: 1_250,
+      },
+    },
+  ])
+  assert.deepEqual(fact.available && fact.requests, [
+    {
+      method: 'GET',
+      path: '/dashboard/invoices',
+      type: 'document',
+      sentAfterMs: 500,
+      state: 'unanswered',
+    },
+    {
+      method: 'POST',
+      path: '/dashboard/invoices',
+      type: 'xhr',
+      sentAfterMs: 1_000,
+      state: 'unanswered',
+    },
+    {
+      method: 'GET',
+      path: '/dashboard/invoices',
+      type: 'fetch',
+      sentAfterMs: 1_250,
+      state: 'unanswered',
+    },
+  ])
+})
+
+// Value: protects=AC2 a request to another origin, to another port or to a non-http scheme is never kept; fails_when=the origin test is skipped so the page's calls to third parties appear as requests to the application; no_claim=redirects that move a request to another origin
+test('a request to another origin is not accepted', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  // Act
+  const results = [
+    log.start(requestEvent({ url: 'http://example.test/dashboard/invoices' })),
+    log.start(requestEvent({ url: 'http://app.test:9999/dashboard/invoices' })),
+    log.start(requestEvent({ url: 'data:text/plain,hello' })),
+  ]
+  // Assert
+  assert.deepEqual(results, [
+    { accepted: false },
+    { accepted: false },
+    { accepted: false },
+  ])
+  assert.deepEqual(log.summary(), { accepted: 0, journaled: 0 })
+})
+
+// Value: protects=AC2 only Document, XHR and Fetch requests count, so the page's scripts, images, styles and sockets are never listed as requests; fails_when=another resource type, or an event without a type, is accepted; no_claim=none beyond protects
+test('a request of any other resource type is not accepted', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  const types = [
+    'Script',
+    'Stylesheet',
+    'Image',
+    'Font',
+    'Media',
+    'WebSocket',
+    'EventSource',
+    'Ping',
+    'Other',
+  ]
+  // Act
+  const results = [
+    ...types.map((type) => log.start(requestEvent({ type }))),
+    log.start(requestEvent({ type: undefined })),
+  ]
+  // Assert
+  assert.deepEqual(
+    results.filter((result) => result.accepted),
+    [],
+  )
+  assert.deepEqual(log.summary(), { accepted: 0, journaled: 0 })
+})
+
+// Value: protects=AC2 the development tooling's own requests (each ignored prefix and the hot-update rule) are never kept, whatever their type; fails_when=a prefix is missing from the filter or the hot-update rule is dropped, so the dev server's chatter fills the fact; no_claim=requests of a dev server this list does not know
+test('each development tooling path prefix and a hot-update download is not accepted', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  const paths = [
+    '/_next/static/chunks/main.js',
+    '/_next/webpack-hmr?id=abc',
+    '/__nextjs_original-stack-frames',
+    '/@vite/client',
+    '/@fs/Users/learner/app/src/main.ts',
+    '/@react-refresh',
+    '/node_modules/.vite/deps/react.js',
+    '/main.4f2a.hot-update.js',
+    '/static/webpack/abc.webpack.hot-update.json',
+  ]
+  // Act
+  const results = paths.map((path, index) =>
+    log.start(
+      requestEvent({
+        requestId: `dev${index}`,
+        url: `${APPLICATION_ORIGIN}${path}`,
+      }),
+    ),
+  )
+  // Assert
+  assert.deepEqual(
+    results.filter((result) => result.accepted),
+    [],
+  )
+  assert.deepEqual(log.summary(), { accepted: 0, journaled: 0 })
+})
+
+// Value: protects=AC2 a prefix is tested at the start of the path only, and Next's own page data is the application's request; fails_when=a path that merely holds an ignored prefix further in, or `/_next/data/`, is refused; no_claim=none beyond protects
+test('a path that holds an ignored prefix further in, and Next page data, are accepted', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  // Act
+  const results = [
+    log.start(
+      requestEvent({
+        requestId: 'a',
+        url: `${APPLICATION_ORIGIN}/dashboard/_next/static/a.js`,
+      }),
+    ),
+    log.start(
+      requestEvent({
+        requestId: 'b',
+        url: `${APPLICATION_ORIGIN}/_next/data/build/dashboard.json`,
+      }),
+    ),
+  ]
+  // Assert
+  assert.deepEqual(
+    results.map((result) => result.accepted),
+    [true, true],
+  )
+})
+
+// Value: protects=AC2 a method that is no HTTP token, or is longer than the bound, is not kept, and a custom token is; fails_when=the token pattern or the length bound is skipped; no_claim=none beyond protects
+test('a method that is no HTTP token or is too long is not accepted', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  // Act
+  const results = [
+    log.start(requestEvent({ requestId: 'a', method: 'GE T' })),
+    log.start(requestEvent({ requestId: 'b', method: 'BAD,METHOD' })),
+    log.start(requestEvent({ requestId: 'c', method: 'ABCDEFGHIJKLMNOPQ' })),
+    log.start(requestEvent({ requestId: 'd', method: 'propfind' })),
+  ]
+  // Assert
+  assert.deepEqual(
+    results.map((result) => result.accepted),
+    [false, false, false, true],
+  )
+})
+
+// Value: protects=AC2 a URL that does not parse names no request; fails_when=a malformed URL throws out of the event handler; no_claim=none beyond protects
+test('a URL that does not parse is not accepted', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  // Act
+  const result = log.start(requestEvent({ url: 'not a url' }))
+  // Assert
+  assert.deepEqual(result, { accepted: false })
+})
+
+// Value: protects=AC2 a URL's query and fragment never reach the kept path, the journal record or the sentence; fails_when=the path keeps its query or fragment, so what the learner typed into a search box is relayed; no_claim=a secret in the path itself (the mask test covers it)
+test('a URL with a query and a fragment keeps only its path', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  // Act
+  const result = log.start(
+    requestEvent({
+      url: `${APPLICATION_ORIGIN}/dashboard/invoices?query=lee&page=2#top`,
+    }),
+  )
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(result.journal?.path, '/dashboard/invoices')
+  assert.deepEqual(
+    fact.available && fact.requests.map((request) => request.path),
+    ['/dashboard/invoices'],
+  )
+  assert.equal(
+    fact.sentence,
+    "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET /dashboard/invoices (1500 ms after the input, no answer yet).",
+  )
+})
+
+// Value: protects=AC2 a learner secret in a path is masked by the mask the run passes, in the journal record and in the fact with its sentence; fails_when=the path is kept as the browser sent it; no_claim=that the run's own mask knows every secret (the test passes a mask that knows one word)
+test('a learner secret in a path is masked in the journal record, the fact and the sentence', () => {
+  // Arrange
+  const log = newLog((text) => text.replaceAll('hunter2', '[masked]'))
+  log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+  // Act
+  const result = log.start(
+    requestEvent({ url: `${APPLICATION_ORIGIN}/users/hunter2/settings` }),
+  )
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  // Assert
+  assert.equal(result.journal?.path, '/users/[masked]/settings')
+  assert.deepEqual(
+    fact.available && fact.requests.map((request) => request.path),
+    ['/users/[masked]/settings'],
+  )
+  assert.equal(fact.sentence.includes('hunter2'), false)
+})
+
+// Value: protects=AC2 a path longer than the bound is cut to the bound and ends with the ellipsis; fails_when=a hostile page makes the fact or the journal grow without bound; no_claim=none beyond protects
+test('a path longer than the bound is cut to 2048 characters ending with an ellipsis', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  // Act
+  const result = log.start(
+    requestEvent({ url: `${APPLICATION_ORIGIN}/${'a'.repeat(3_000)}` }),
+  )
+  // Assert
+  assert.equal(result.journal?.path.length, 2_048)
+  assert.equal(result.journal?.path, `/${'a'.repeat(2_046)}…`)
+})
+
+// Value: protects=AC2 a request is placed in the window of the last operation whose input was sent at or before the page sent it: 0 before the first operation, the operation's own number between two inputs and exactly at an input; fails_when=a request exactly at a dispatch time lands in the earlier window, or a request before the first operation is given a number; no_claim=the shared window function's own rows (operationWindowOf.test.ts)
+test('a request before the first operation, between two operations and exactly at an input is placed in the right window', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  log.noteDispatch(2, OPERATION_2_DISPATCHED_MS)
+  // Act
+  const windows = [1_001.5, 1_002, 1_009.5, 1_010, 1_500].map(
+    (wallTime, index) =>
+      log.start(requestEvent({ requestId: `r${index}`, wallTime })).journal
+        ?.window,
+  )
+  // Assert
+  assert.deepEqual(windows, [0, 1, 1, 2, 2])
+})
+
+// Value: protects=AC2 the delay counts from the window's own start: the entry navigation for window 0, the operation's input for a later one; a window whose start was never noted, or a request before the noted start, reads 0; fails_when=a delay counts from the wrong start or reads negative; no_claim=none beyond protects
+test('the delay of a request counts from its window start and never reads below 0', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  log.noteDispatch(2, OPERATION_2_DISPATCHED_MS)
+  const withoutEntry = newLog()
+  const lateEntry = newLog()
+  lateEntry.noteEntryRequested(1_001_600)
+  // Act
+  const delays = [
+    log.start(requestEvent({ requestId: 'a', wallTime: 1_001.5 })).journal
+      ?.sentAfterMs,
+    log.start(requestEvent({ requestId: 'b', wallTime: 1_002 })).journal
+      ?.sentAfterMs,
+    log.start(requestEvent({ requestId: 'c', wallTime: 1_003.1234 })).journal
+      ?.sentAfterMs,
+    log.start(requestEvent({ requestId: 'd', wallTime: 1_010.75 })).journal
+      ?.sentAfterMs,
+    withoutEntry.start(requestEvent({ wallTime: 1_001.5 })).journal
+      ?.sentAfterMs,
+    lateEntry.start(requestEvent({ wallTime: 1_001.5 })).journal?.sentAfterMs,
+  ]
+  // Assert
+  assert.deepEqual(delays, [1_500, 0, 1_123, 750, 0, 0])
+})
+
+// Value: protects=AC2 the three end states: a request with no end is unanswered, a response gives answered with its status, a failed load gives failed with no status; fails_when=a state or status is lost, or a failed request carries a status; no_claim=Network events from a real browser
+test('a request ends unanswered, answered with its status or failed', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  log.start(requestEvent({ requestId: 'a' }))
+  log.start(requestEvent({ requestId: 'b', method: 'POST' }))
+  log.start(requestEvent({ requestId: 'c', method: 'PUT' }))
+  // Act
+  log.answered('a', 200)
+  log.failed('b')
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(
+    fact.available &&
+      fact.requests.map(({ method, state, status }) => [method, state, status]),
+    [
+      ['GET', 'answered', 200],
+      ['POST', 'failed', undefined],
+      ['PUT', 'unanswered', undefined],
+    ],
+  )
+  assert.equal(fact.available && 'status' in fact.requests[1]!, false)
+})
+
+// Value: protects=AC2 the first end of a request stands: a failure notice after a response does not erase the answer, and an end event of a request the log never kept changes nothing; fails_when=a later end overwrites the first, or an unknown id throws; no_claim=none beyond protects
+test('the first end of a request stands and an end of an unknown request is ignored', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  log.start(requestEvent({ requestId: 'a' }))
+  log.start(requestEvent({ requestId: 'b', method: 'POST' }))
+  // Act
+  log.answered('a', 200)
+  log.failed('a')
+  log.failed('b')
+  log.answered('b', 500)
+  log.answered('unknown', 404)
+  log.failed('unknown')
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(
+    fact.available && fact.requests.map(({ state, status }) => [state, status]),
+    [
+      ['answered', 200],
+      ['failed', undefined],
+    ],
+  )
+})
+
+// Value: protects=AC4 a fact shows a request as it stands when the fact is built: read before the response it says unanswered, read after it says answered with the status; fails_when=the fact holds the live record, so an earlier pause's fact changes later; no_claim=none beyond protects
+test('a fact built before the response keeps the request unanswered while a later fact shows the answer', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  log.start(requestEvent())
+  const pause = { pausedAtWallMs: 1_004_000, sinceOperation: 1, settled: true }
+  // Act
+  const before = log.factAt(pause)
+  log.answered('r1', 201)
+  const after = log.factAt(pause)
+  // Assert
+  assert.deepEqual(
+    before.available && before.requests.map((request) => request.state),
+    ['unanswered'],
+  )
+  assert.deepEqual(
+    after.available &&
+      after.requests.map(({ state, status }) => [state, status]),
+    [['answered', 201]],
+  )
+})
+
+// Value: protects=a redirect hop is a request of its own and the redirect's response ends the hop before it with its status; the later end event reaches the new hop; fails_when=a redirected request stays unanswered forever, or the final response is credited to the first URL; no_claim=a real redirect (the events are built by hand)
+test('a redirect hop is listed as its own request and ends the hop before it with the redirect status', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  // Act
+  log.start(
+    requestEvent({
+      requestId: 'r',
+      url: `${APPLICATION_ORIGIN}/old`,
+      type: 'Document',
+      wallTime: 1_003,
+    }),
+  )
+  log.start(
+    requestEvent({
+      requestId: 'r',
+      url: `${APPLICATION_ORIGIN}/new`,
+      type: 'Document',
+      wallTime: 1_003.25,
+      redirectStatus: 302,
+    }),
+  )
+  log.answered('r', 200)
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(
+    fact.available &&
+      fact.requests.map(({ path, state, status }) => [path, state, status]),
+    [
+      ['/old', 'answered', 302],
+      ['/new', 'answered', 200],
+    ],
+  )
+})
+
+// Value: protects=AC9 a window with 300 accepted requests lists its first 8 in the order they were sent and counts the other 292 as omitted, and a later window starts its own list; fails_when=the list holds more or fewer than 8, is out of order, evicts the first requests, or the window count leaks into the next window; no_claim=that real pages send 300 requests
+test('300 accepted requests in a window give the first 8 in order and omitted 292, and the next window lists its own', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  log.noteDispatch(2, OPERATION_2_DISPATCHED_MS)
+  // Act
+  for (let index = 0; index < 300; index++)
+    log.start(
+      requestEvent({
+        requestId: `r${index}`,
+        url: `${APPLICATION_ORIGIN}/items/${index}`,
+        wallTime: 1_003 + index * 0.01,
+      }),
+    )
+  log.start(
+    requestEvent({
+      requestId: 'later',
+      url: `${APPLICATION_ORIGIN}/later`,
+      wallTime: 1_011,
+    }),
+  )
+  const window1 = log.factAt({
+    pausedAtWallMs: 1_009_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  const window2 = log.factAt({
+    pausedAtWallMs: 1_012_000,
+    sinceOperation: 2,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(
+    window1.available && [
+      window1.requests.map((request) => request.path),
+      window1.omitted,
+    ],
+    [
+      [
+        '/items/0',
+        '/items/1',
+        '/items/2',
+        '/items/3',
+        '/items/4',
+        '/items/5',
+        '/items/6',
+        '/items/7',
+      ],
+      292,
+    ],
+  )
+  assert.deepEqual(
+    window2.available && [
+      window2.requests.map((request) => request.path),
+      window2.omitted,
+    ],
+    [['/later'], 0],
+  )
+})
+
+// Value: protects=AC2 the end of a request is followed for the kept requests only: the end of a ninth request, past the window's bound, changes no listed request; fails_when=an end event of an unkept request is credited to a kept one; no_claim=none beyond protects
+test('the end of a request past the eighth of its window changes no listed request', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  for (let index = 0; index < 9; index++)
+    log.start(
+      requestEvent({
+        requestId: `r${index}`,
+        url: `${APPLICATION_ORIGIN}/items/${index}`,
+      }),
+    )
+  // Act
+  log.answered('r8', 200)
+  log.answered('r0', 204)
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(
+    fact.available && [fact.requests.map(({ state }) => state), fact.omitted],
+    [
+      [
+        'answered',
+        'unanswered',
+        'unanswered',
+        'unanswered',
+        'unanswered',
+        'unanswered',
+        'unanswered',
+        'unanswered',
+      ],
+      1,
+    ],
+  )
+})
+
+// Value: protects=AC3 a request the page sends after the pause's own time is not listed in that pause's fact, one at the pause's time is, and the next pause's fact lists them all; fails_when=a request sent while the pause was being read appears in the earlier pause's fact, or the boundary is exclusive; no_claim=how long the pause takes to be read
+test('a request sent after the pause time is not listed, and a request exactly at it is', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  log.start(
+    requestEvent({
+      requestId: 'a',
+      url: `${APPLICATION_ORIGIN}/a`,
+      wallTime: 1_003,
+    }),
+  )
+  log.start(
+    requestEvent({
+      requestId: 'b',
+      url: `${APPLICATION_ORIGIN}/b`,
+      wallTime: 1_004,
+    }),
+  )
+  log.start(
+    requestEvent({
+      requestId: 'c',
+      url: `${APPLICATION_ORIGIN}/c`,
+      wallTime: 1_005,
+    }),
+  )
+  // Act
+  const atPause = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  const nextPause = log.factAt({
+    pausedAtWallMs: 1_006_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(
+    atPause.available && atPause.requests.map((request) => request.path),
+    ['/a', '/b'],
+  )
+  assert.deepEqual(
+    nextPause.available && nextPause.requests.map((request) => request.path),
+    ['/a', '/b', '/c'],
+  )
+})
+
+// Value: protects=AC9 omitted counts the window's accepted requests past the first eight when the fact is built, also when the pause's cut-off hides some listed ones; fails_when=omitted subtracts the requests the cut-off hid, so a request past the eighth is not counted; no_claim=none beyond protects
+test('omitted still counts the requests past the eighth when the pause time hides some of the first eight', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  for (let index = 0; index < 10; index++)
+    log.start(
+      requestEvent({
+        requestId: `r${index}`,
+        url: `${APPLICATION_ORIGIN}/items/${index}`,
+        wallTime: 1_003 + index,
+      }),
+    )
+  // Act
+  const fact = log.factAt({
+    pausedAtWallMs: 1_005_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(
+    fact.available && [
+      fact.requests.map((request) => request.path),
+      fact.omitted,
+    ],
+    [['/items/0', '/items/1', '/items/2'], 2],
+  )
+})
+
+// Value: protects=AC9 the journal answer stops after 40 requests and summary counts every accepted request: 60 accepted give 40 journal records and accepted 60, journaled 40; fails_when=the journal bound is missing or off by one, or summary counts only the journaled; no_claim=that the run journals what it is handed
+test('60 accepted requests are handed back for the journal 40 times and summarised as accepted 60, journaled 40', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  // Act
+  const results = Array.from({ length: 60 }, (_, index) =>
+    log.start(
+      requestEvent({
+        requestId: `r${index}`,
+        url: `${APPLICATION_ORIGIN}/items/${index}`,
+      }),
+    ),
+  )
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(
+    [
+      results.filter((result) => result.journal).length,
+      results[39]!.journal?.path,
+      results[40],
+    ],
+    [40, '/items/39', { accepted: true }],
+  )
+  assert.deepEqual(log.summary(), { accepted: 60, journaled: 40 })
+  assert.deepEqual(
+    fact.available && [fact.requests.length, fact.omitted],
+    [8, 52],
+  )
+})
+
+// Value: protects=AC3 a window with no accepted request gives an available fact with an empty list, settled true and the no request observed sentence; fails_when=an empty window is reported unavailable, drops sinceOperation, or claims none was sent; no_claim=that the page sent nothing
+test('a window with no request gives an available fact with an empty list and the none observed sentence', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  // Act
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(fact, {
+    available: true,
+    sinceOperation: 1,
+    requests: [],
+    omitted: 0,
+    settled: true,
+    basis: 'observed',
+    sentence:
+      "No request of the page to the application was observed between operation 1's input and this pause.",
+  })
+})
+
+// Value: protects=AC5 a flush that did not answer in time reaches the fact as settled false with the may be incomplete sentence; fails_when=settled is ignored, so an empty list is read as a stop before sending; no_claim=the flush itself (the run owns it)
+test('an unsettled window says its list may be incomplete', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  // Act
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    sinceOperation: 1,
+    settled: false,
+  })
+  // Assert
+  assert.deepEqual(fact, {
+    available: true,
+    sinceOperation: 1,
+    requests: [],
+    omitted: 0,
+    settled: false,
+    basis: 'observed',
+    sentence:
+      "No request of the page to the application was observed between operation 1's input and this pause. The page's connection did not confirm in time, so this list may be incomplete.",
+  })
+})
+
+// Value: protects=AC6 after the page's requests were marked unobservable, every fact is unavailable with the masked first line of the refusal, however many requests it holds; fails_when=a fact claims that none was observed, shows a later line of the refusal, or leaks an unmasked word; no_claim=the refusal's real text (the test writes one)
+test('an unobservable page gives an unavailable fact with the masked first line of the refusal', () => {
+  // Arrange
+  const log = newLog((text) => text.replaceAll('hunter2', '[masked]'))
+  log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+  log.start(requestEvent())
+  // Act
+  log.markUnavailable(
+    'Network.enable was refused for hunter2\n    at Cdp.request (cdp.ts:1)',
+  )
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(fact, {
+    available: false,
+    basis: 'observed',
+    sentence:
+      "Codebook could not observe the page's requests in this editor (Network.enable was refused for [masked]), so it cannot tell whether the page sent one.",
+  })
+})
+
+// Value: protects=AC6 a refusal with no text still gives a sentence that names a reason; fails_when=the sentence holds empty parentheses; no_claim=none beyond protects
+test('a refusal with an empty message still gives a readable unavailable sentence', () => {
+  // Arrange
+  const log = newLog()
+  // Act
+  log.markUnavailable('')
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  // Assert
+  assert.equal(
+    fact.sentence,
+    "Codebook could not observe the page's requests in this editor (no reason was given), so it cannot tell whether the page sent one.",
+  )
+})

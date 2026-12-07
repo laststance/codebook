@@ -4,15 +4,13 @@ import type {
 } from '../configuredStudySchemas'
 import {
   API_REQUEST_EARLY_END_LIMIT,
-  API_REQUEST_METHOD_LIMIT_CHARS,
-  API_REQUEST_METHOD_TOKEN_PATTERN,
-  API_REQUEST_PATH_ELLIPSIS,
-  API_REQUEST_PATH_LIMIT_CHARS,
   API_REQUEST_SEVERAL_MIN_COUNT,
   ROUTE_HANDLER_REQUEST_LIMIT,
 } from '../constants'
 
 import { apiRequestFactOf, type ApiRequestDecision } from './apiRequestFactOf'
+import { capRequestPath } from './capRequestPath'
+import { isKeepableRequestMethod } from './isKeepableRequestMethod'
 
 /** The `Network.requestWillBeSent` fields {@link ApiRequestTracker} reads. */
 interface ApiRequestWillBeSent {
@@ -72,17 +70,6 @@ interface ApiProxyOptions {
 interface RequestClassification {
   route: ApiRequestRoute
   proxyPath?: string
-}
-
-/** Keeps a masked path within {@link API_REQUEST_PATH_LIMIT_CHARS}, ending a cut path with {@link API_REQUEST_PATH_ELLIPSIS}. */
-function capPath(path: string): string {
-  if (path.length <= API_REQUEST_PATH_LIMIT_CHARS) return path
-  return (
-    path.slice(
-      0,
-      API_REQUEST_PATH_LIMIT_CHARS - API_REQUEST_PATH_ELLIPSIS.length,
-    ) + API_REQUEST_PATH_ELLIPSIS
-  )
 }
 
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]'])
@@ -228,7 +215,7 @@ export class ApiRequestTracker {
   /**
    * Judges one API pause: the requests that started in the window and were still open at the cutoff.
    *
-   * Uniqueness is refused when it cannot be shown: a candidate whose method cannot be saved (not an RFC 9110 token within {@link API_REQUEST_METHOD_LIMIT_CHARS}) is counted but never named, so a lone one gives `none` (no request Codebook can name), and history dropped at the limit that may hold an in-window request turns a lone candidate into `several`.
+   * Uniqueness is refused when it cannot be shown: a candidate whose method cannot be saved (not an RFC 9110 token within the length bound of {@link isKeepableRequestMethod}) is counted but never named, so a lone one gives `none` (no request Codebook can name), and history dropped at the limit that may hold an in-window request turns a lone candidate into `several`.
    * @param pause - The window, operation and masking.
    * @returns The fact with its ready sentence.
    */
@@ -245,11 +232,11 @@ export class ApiRequestTracker {
     if (
       only &&
       method !== undefined &&
-      isKeepableMethod(method) &&
+      isKeepableRequestMethod(method) &&
       !mayHaveLostCandidate
     ) {
       // Cut at the producer so the saved study stays valid; the sentence names the same path.
-      const path = capPath(pause.maskText(new URL(only.url).pathname))
+      const path = capRequestPath(pause.maskText(new URL(only.url).pathname))
       decision = {
         state: 'attributed',
         method,
@@ -353,12 +340,4 @@ export class ApiRequestTracker {
 function hopEndWallMs(hop: TrackedHop): number {
   if (hop.endTimestamp === undefined) return Infinity
   return hop.startWallMs + (hop.endTimestamp - hop.startTimestamp) * 1000
-}
-
-/** Whether an upper-cased method can be saved in an `apiRequest` fact (token characters, within the length bound). */
-function isKeepableMethod(method: string): boolean {
-  return (
-    method.length <= API_REQUEST_METHOD_LIMIT_CHARS &&
-    API_REQUEST_METHOD_TOKEN_PATTERN.test(method)
-  )
 }

@@ -4198,6 +4198,24 @@ export const API_ROUTE_MAX_REQUEST_URL_CHARS = 2048
 export const ROUTE_HANDLER_REQUEST_LIMIT = 256
 /** The most candidate requests an `unattributed` `apiRequest` fact may count: the tracker keeps at most {@link ROUTE_HANDLER_REQUEST_LIMIT} requests. */
 export const API_REQUEST_COUNT_LIMIT = ROUTE_HANDLER_REQUEST_LIMIT
+/** The most requests one operation window of a pause's `pageRequests` fact lists, and the most the page request log keeps for it: the first eight accepted requests are enough to tell what the page sent after an operation's input, and the rest are only counted, so the fact and the log's memory stay small however many requests the page makes. */
+export const PAGE_REQUEST_FACT_LIMIT = 8
+/** The most page requests one run journals as `page.request-sent`; the later ones are only counted in the `page.requests-summary` at cleanup, so a page that polls cannot fill the run's journal. */
+export const PAGE_REQUEST_JOURNAL_LIMIT = 40
+/** The longest the pause waits for the page's connection to answer the flush that comes before a `pageRequests` fact is read: a request event and a pause travel on different connections, so one quiet request on the page's own connection proves the events sent before its answer have arrived. A later answer makes the fact `settled: false` and never fails the pause. */
+export const PAGE_REQUEST_FLUSH_TIMEOUT_MS = 1_000
+/** The path prefixes of the development tooling's own requests (Next's static files and hot-reload channel, Vite's client and file server, React Refresh, `node_modules` files): the page makes them for the dev server, not for the application, so the page request log never keeps them. */
+export const PAGE_REQUEST_IGNORED_PATH_PREFIXES = [
+  '/_next/static/',
+  '/_next/webpack-hmr',
+  '/__nextjs',
+  '/@vite/',
+  '/@fs/',
+  '/@react-refresh',
+  '/node_modules/',
+] as const
+/** A request whose path holds this text is a hot-module-replacement download of the dev server, which the page request log never keeps (it sits beside {@link PAGE_REQUEST_IGNORED_PATH_PREFIXES}). */
+export const PAGE_REQUEST_HOT_UPDATE_MARKER = '.hot-update.'
 /** The file name of an App Router route handler (`route.ts|js|tsx|jsx`); the one pattern the route lookup and the stop judgement read. */
 export const ROUTE_HANDLER_FILE_NAME = /^route\.(?:ts|js|tsx|jsx)$/
 /** The HTTP method names a route handler exports; the one list the classifier and the help read. */
