@@ -873,3 +873,286 @@ test('a request event that arrives while the flush is held is listed at the brow
     },
   )
 })
+
+/**
+ * Builds a made-up token in the three-part shape the product's credential redaction knows (a JSON header, a JSON payload and a signature), so no such literal stands in this file.
+ * @returns The token, as a server would put it in a reset link's path.
+ * @example madeUpToken().split('.').length // => 3
+ */
+function madeUpToken(): string {
+  const part = (value: object): string =>
+    Buffer.from(JSON.stringify(value)).toString('base64url')
+  return [
+    part({ alg: 'HS256', typ: 'JWT' }),
+    part({ sub: 'learner-1', purpose: 'reset' }),
+    'signature',
+  ].join('.')
+}
+
+/**
+ * Sends operation 1 of a prepared run whose stop pauses inside that operation and, while the flush before the pause's fact is held, lets a test deliver the page's events, timed at the operation's input.
+ * @param harness - The prepared run.
+ * @param deliver - Sends the page's events; it gets the wall time, in seconds, of operation 1's input.
+ * @param learnerSecret - The value the learner types, for a run whose operation 1 asks for one.
+ * @returns The committed browser pause.
+ * @example const pause = await pauseWithEventsAtInput(harness, (inputSentAt) => harness.pageRequest.start('9', url, 'Fetch', 'main', 'GET', inputSentAt))
+ */
+async function pauseWithEventsAtInput(
+  harness: ConfiguredRuntimeHarness,
+  deliver: (inputSentAtSeconds: number) => void,
+  learnerSecret?: string,
+) {
+  const releaseFlush = harness.holdPageRequestFlush()
+  harness.run.action(
+    'op-1',
+    OPERATION_ACTION,
+    learnerSecret === undefined ? undefined : { learnerSecret },
+  )
+  await waitUntil(
+    () => harness.pageRequestFlushTimeouts.length > 0,
+    'the flush before the fact was sent',
+  )
+  deliver(
+    Date.parse(journaled(harness, 'input.dispatched')[0]!.wallTime) / 1000,
+  )
+  releaseFlush()
+  return browserPause(harness)
+}
+
+// Value: protects=a credential-shaped token in a request path of a Next run is redacted in the fact's path, its sentence and the journal's page.request-sent (Cycle 0166 ship review, outside voice High, structured P0): the page request log masks with the product's own credential redaction on every adapter; fails_when=the log masks only the learner's secrets, which is all a Next run's text mask does, so a reset link's token reaches the chat and the evidence journal; no_claim=a secret of no known shape (only the learner's secrets and the credential shapes are masked)
+test('a token in a request path of a Next run is redacted in the fact, its sentence and the journal', async (context) => {
+  // Arrange
+  const harness = await browserStopRun(context)
+  const token = madeUpToken()
+  // Act
+  const pause = await pauseWithEventsAtInput(harness, (inputSentAt) =>
+    harness.pageRequest.start(
+      'reset',
+      `${APP_ORIGIN}/reset/${token}`,
+      'Fetch',
+      'main',
+      'GET',
+      inputSentAt,
+    ),
+  )
+  // Assert
+  const fact = plain(pause.pageRequests)
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    fact.requests.map((request) => request.path),
+    ['/reset/[masked]'],
+  )
+  assert.match(
+    fact.sentence,
+    /^Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET \/reset\/\[masked\] \(\d+ ms after the input, no answer yet\)\.$/,
+  )
+  assert.deepEqual(
+    journaled(harness, 'page.request-sent').map(
+      (event) => (plain(event.detail) as { path: string }).path,
+    ),
+    ['/reset/[masked]'],
+  )
+})
+
+// Value: protects=a learner secret holding `#` that the page sends raw in a path is masked whole: the run hands the log the URL with the fragment the protocol gives apart (request.urlFragment), so the log masks the secret before the fragment is cut away (Cycle 0166 ship review, specialist Low); fails_when=the run passes request.url alone, so `/search/correct` (the secret's first part) reaches the fact; no_claim=a real browser's split of the URL (the harness sends the two fields by hand)
+test('a learner secret holding # that the page sends raw in a path is masked whole at the pause', async (context) => {
+  // Arrange
+  const harness = await configuredRuntimeHarness(context, undefined, [], {
+    operations: {
+      operations: [
+        {
+          kind: 'text',
+          title: 'Password',
+          selector: '#password',
+          secret: 'ask-learner',
+        },
+      ],
+      stopOperations: [1],
+      controls: { '#password': { tagName: 'input', type: 'password' } },
+    },
+  })
+  await harness.run.prepare()
+  // Act
+  const pause = await pauseWithEventsAtInput(
+    harness,
+    (inputSentAt) =>
+      harness.emitPageEvent('Network.requestWillBeSent', {
+        requestId: 'search',
+        frameId: 'main',
+        request: {
+          url: `${APP_ORIGIN}/search/correct`,
+          urlFragment: '#horse',
+          method: 'GET',
+        },
+        type: 'Fetch',
+        wallTime: inputSentAt,
+      }),
+    'correct#horse',
+  )
+  // Assert
+  const fact = plain(pause.pageRequests)
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    fact.requests.map((request) => request.path),
+    ['/search/[masked]'],
+  )
+})
+
+// Value: protects=the run hands the log where each answer came from (Cycle 0166 ship review, outside voice High, structured P1): Network.requestServedFromCache, a response from the disk or the prefetch cache and one of a service worker list their request with answeredBy, a network answer without it, and the run subscribes the cache event with the others; fails_when=the run reads only the response's status or does not subscribe Network.requestServedFromCache, so a cached answer reads as the server's; no_claim=a real browser's cache (the harness sends the events by hand)
+test('the browser pause lists answers of the browser’s cache and of a service worker with where they came from', async (context) => {
+  // Arrange
+  const harness = await browserStopRun(context)
+  const requestIds = ['memory', 'disk', 'prefetch', 'worker', 'network']
+  // Act
+  const pause = await pauseWithEventsAtInput(harness, (inputSentAt) => {
+    for (const requestId of requestIds)
+      harness.pageRequest.start(
+        requestId,
+        `${APP_ORIGIN}/api/${requestId}`,
+        'Fetch',
+        'main',
+        'GET',
+        inputSentAt,
+      )
+    harness.emitPageEvent('Network.requestServedFromCache', {
+      requestId: 'memory',
+    })
+    for (const [requestId, source] of [
+      ['memory', {}],
+      ['disk', { fromDiskCache: true }],
+      ['prefetch', { fromPrefetchCache: true }],
+      ['worker', { fromServiceWorker: true }],
+      ['network', {}],
+    ] as const)
+      harness.emitPageEvent('Network.responseReceived', {
+        requestId,
+        response: { status: 200, ...source },
+      })
+  })
+  // Assert
+  const fact = plain(pause.pageRequests)
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    fact.requests.map((request) => [
+      request.path,
+      request.state,
+      request.answeredBy,
+    ]),
+    [
+      ['/api/memory', 'answered', 'browser-cache'],
+      ['/api/disk', 'answered', 'browser-cache'],
+      ['/api/prefetch', 'answered', 'browser-cache'],
+      ['/api/worker', 'answered', 'service-worker'],
+      ['/api/network', 'answered', undefined],
+    ],
+  )
+  assert.match(
+    fact.sentence,
+    /GET \/api\/worker \(\d+ ms after the input, status 200 received from a service worker\); GET \/api\/network \(\d+ ms after the input, status 200 received\)\.$/,
+  )
+  assert.equal(
+    harness.pageSubscriptions.includes('Network.requestServedFromCache'),
+    true,
+  )
+})
+
+// Value: protects=the pause's own time is the earlier receipt of its two channels (Cycle 0166 ship review, outside voice High): a server pause the inspector reports before the adapter's stopped arrives lists no request the page sent between the two; fails_when=the cut-off is the receipt of the adapter's stopped alone, so a request sent while the server already stood still is listed as sent before the pause; no_claim=a real adapter's delay between its two channels (the harness sends the stopped at least 20 ms after the inspector's pause)
+test('a request the page sends after the inspector reported a server pause and before the adapter’s stopped is not listed at that pause', async (context) => {
+  // Arrange
+  const harness = await entryRenderHarness(context)
+  const prepared = harness.run.prepare().catch((error: unknown) => error)
+  await armedEntry(harness)
+  // Act: the inspector's pause comes first; the page sends a request before the adapter's stopped arrives
+  harness.server!.pauseCdp({ route: '/dashboard' })
+  const inspectorPausedByMs = Date.now()
+  harness.pageRequest.start(
+    'late',
+    `${APP_ORIGIN}/dashboard/invoices`,
+    'Fetch',
+    'main',
+    'GET',
+    (inspectorPausedByMs + 5) / 1000,
+  )
+  await waitUntil(
+    () => Date.now() > inspectorPausedByMs + 20,
+    'the adapter’s stopped is late',
+  )
+  harness.server!.stopDap()
+  const serverPause = await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the published server pause',
+  )
+  const fact = plain(serverPause.pageRequests)
+  await harness.run.stop()
+  await prepared
+  // Assert: the request was accepted into the entry load's window, and the inspector's earlier receipt keeps it out of this fact
+  assert.deepEqual(fact, {
+    available: true,
+    sinceOperation: 0,
+    requests: [],
+    omitted: 0,
+    settled: true,
+    basis: 'observed',
+    sentence:
+      'No request of the page to the application was observed between the start of the entry load and this pause.',
+  })
+  assert.deepEqual(
+    journaled(harness, 'page.request-sent').map((event) => {
+      const { path, window } = plain(event.detail) as Record<string, unknown>
+      return [path, window]
+    }),
+    [['/dashboard/invoices', 0]],
+  )
+})
+
+// Value: protects=the fact's window follows the pause's own time (Cycle 0166 ship review, red team and adversarial): when the next operation's input is sent while a pause is still being read, the fact keeps the pause's own window and its request; fails_when=the run reads the window from the operations sent when the fact is built, so the fact names operation 2's window, lists nothing and hides the request the page sent after operation 1's input; seam=operation 2's input is sent through the run's own beforeInput hook while the browser pause is read, as the chat's next operation does during a server pause the run still reads as ready (the harness cannot reach that state through action()); no_claim=how often a chat sends an operation during a pause's inspection
+test('a pause whose fact is built after the next operation’s input was sent keeps its own window and lists its request', async (context) => {
+  // Arrange
+  const harness = await configuredRuntimeHarness(context, undefined, [], {
+    operations: {
+      operations: [SEARCH, { ...SEARCH, title: 'Next page' }],
+      stopOperations: [1],
+    },
+  })
+  await harness.run.prepare()
+  const releaseRead = harness.holdCallFrameEvaluations()
+  // Act: operation 1's click pauses; while the pause is read, the page's request of operation 1 arrives and operation 2's input is sent
+  harness.run.action('op-1', OPERATION_ACTION)
+  await waitUntil(
+    () => harness.callFrameEvaluations() > 0,
+    'the browser pause is being read',
+  )
+  harness.pageRequest.start(
+    '9',
+    `${APP_ORIGIN}/dashboard/invoices`,
+    'Fetch',
+    'main',
+    'GET',
+    Date.parse(journaled(harness, 'input.dispatched')[0]!.wallTime) / 1000,
+  )
+  await waitUntil(
+    () => Date.now() > pausedAtMs(harness) + 5,
+    'the pause’s own time has passed',
+  )
+  harness.run['operationHooks'](2, SEARCH).beforeInput()
+  releaseRead()
+  const pause = await browserPause(harness)
+  // Assert
+  const fact = plain(pause.pageRequests)
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    {
+      sinceOperation: fact.sinceOperation,
+      requests: fact.requests.map((request) => [request.method, request.path]),
+      dispatched: journaled(harness, 'input.dispatched').map(
+        (event) =>
+          (plain(event.detail) as { operationIndex: number }).operationIndex,
+      ),
+    },
+    {
+      sinceOperation: 1,
+      requests: [['GET', '/dashboard/invoices']],
+      dispatched: [1, 2],
+    },
+  )
+})

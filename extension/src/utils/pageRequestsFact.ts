@@ -4,6 +4,9 @@ export type PageRequestType = 'document' | 'xhr' | 'fetch'
 /** How far a kept page request has come: no end seen yet, the response's status code arrived (its body may still be arriving), or the load failed or was cancelled. */
 type PageRequestState = 'unanswered' | 'answered' | 'failed'
 
+/** Where an answer that did not come over the network came from: the browser's own cache (memory, disk or prefetch) or a service worker. Such a request never reached the application's server. */
+export type PageRequestAnsweredBy = 'browser-cache' | 'service-worker'
+
 /** One request of the page to the application as a pause's `pageRequests` fact lists it: its method and path, never a query, a fragment, a header or a body. */
 export type PageRequest = {
   method: string
@@ -15,6 +18,8 @@ export type PageRequest = {
   state: PageRequestState
   /** The response's status code, when `state` is `answered`. */
   status?: number
+  /** Present only when the answer did not come from the network: the browser's cache or a service worker gave it, so the request never reached the application's server. */
+  answeredBy?: PageRequestAnsweredBy
 }
 
 /**
@@ -25,11 +30,11 @@ export type PageRequest = {
 export type PageRequestsFact =
   | {
       available: true
-      /** The operation whose input opens the window; 0 = since the entry navigation was requested. */
+      /** The operation whose input opens the window: the last one whose input was sent at or before the pause's own time; 0 = since the entry navigation was requested. */
       sinceOperation: number
       /** Oldest first: those of the window's first `PAGE_REQUEST_FACT_LIMIT` accepted requests that were sent at or before the pause's own time. */
       requests: PageRequest[]
-      /** The window's accepted requests beyond the first eight, counted when the fact is built. They are not listed, and a few of them may have been sent while the pause was being read. */
+      /** The window's accepted requests beyond the first eight, counted when the fact is built and only when all of those eight are listed; 0 when the pause's own time left one of them out, since the page's requests arrive in the order they were sent, so every later one was sent after the pause too. They are not listed. */
       omitted: number
       /** False when the page's connection did not answer the flush in time, so the list may miss a request. */
       settled: boolean

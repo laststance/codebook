@@ -30,7 +30,7 @@ async function resourceText(service: StudyService, uri: string) {
 }
 
 /**
- * Runs a version 3 study through a real {@link StudyService} on the run harness: the learner types a password at operation 1, whose browser stop pauses in the page's handler, and while that pause is read the page's search request for the typed text arrives, sent at the pause's own time.
+ * Runs a version 3 study through a real {@link StudyService} on the run harness: the learner types a password at operation 1, whose browser stop pauses in the page's handler, and while that pause is read the page's search request for the typed text arrives, sent at the operation's input.
  * Why it exists: the agent reads the pause's `pageRequests` through the service's resources and the study is saved by the service; both need the real run and the real service together.
  * @param context - The test.
  * @returns The service, the run's record, the library the study is saved in and the harness, with the browser pause committed.
@@ -117,16 +117,17 @@ async function pausedRunWithSearchRequest(context: TestContext) {
     () => harness.callFrameEvaluations() > 0,
     'the browser pause is being read',
   )
-  const stopped = harness.run
+  // The request is timed at the operation's input, which comes before the pause's own time however the clock's milliseconds fall.
+  const inputDispatched = harness.run
     .view()
-    .events.find((event) => event.type === 'dap.stopped')!
+    .events.find((event) => event.type === 'input.dispatched')!
   harness.pageRequest.start(
     'search-1',
     `${APP_ORIGIN}/search/${SECRET}`,
     'Fetch',
     'main',
     'GET',
-    Date.parse(stopped.wallTime) / 1000,
+    Date.parse(inputDispatched.wallTime) / 1000,
   )
   releaseRead()
   await waitUntil(

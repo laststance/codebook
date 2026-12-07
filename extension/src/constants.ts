@@ -4208,7 +4208,7 @@ export const PAGE_REQUEST_FACT_LIMIT = 8
 export const PAGE_REQUEST_JOURNAL_LIMIT = 40
 /** The longest the pause waits for the page's connection to answer the flush that comes before a `pageRequests` fact is read: a request event and a pause travel on different connections, so one quiet request on the page's own connection (`Performance.getMetrics`, which the page answers also while a navigation waits for its response) proves the events sent before its answer have arrived. A later answer makes the fact `settled: false` and never fails the pause. */
 export const PAGE_REQUEST_FLUSH_TIMEOUT_MS = 1_000
-/** The path prefixes of the development tooling's own requests (Next's static files and hot-reload channel, Vite's client and file server, React Refresh, `node_modules` files, Metro's and Expo's development endpoints): the page makes them for the dev server, not for the application, so the page request log never keeps them. */
+/** The path prefixes of the development tooling's own requests (Next's static files and hot-reload channel, Vite's client and file server, React Refresh, `node_modules` files, Expo's development endpoints): the page makes them for the dev server, not for the application, so the page request log never keeps them. */
 export const PAGE_REQUEST_IGNORED_PATH_PREFIXES = [
   '/_next/static/',
   '/_next/webpack-hmr',
@@ -4217,8 +4217,11 @@ export const PAGE_REQUEST_IGNORED_PATH_PREFIXES = [
   '/@fs/',
   '/@react-refresh',
   '/node_modules/',
-  // Metro's and Expo's development endpoints, which Expo's error toast calls on the app's origin (read from `@expo/log-box`'s source, not yet seen natively).
+  // Expo's development endpoints, which Expo's error toast calls on the app's origin (read from `@expo/log-box`'s source, not yet seen natively).
   '/_expo/',
+] as const
+/** Metro's development endpoints, which Expo's error toast calls on the app's origin (read from `@expo/log-box`'s source, not yet seen natively): the page request log leaves out each path and its sub-paths, as whole path segments, so an application route that only starts with the same letters (`/symbolicated-reports`) is still kept. */
+export const PAGE_REQUEST_IGNORED_PATHS = [
   '/symbolicate',
   '/open-stack-frame',
 ] as const

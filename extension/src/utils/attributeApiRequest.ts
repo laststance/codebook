@@ -11,6 +11,7 @@ import {
 import { apiRequestFactOf, type ApiRequestDecision } from './apiRequestFactOf'
 import { capRequestPath } from './capRequestPath'
 import { isKeepableRequestMethod } from './isKeepableRequestMethod'
+import { matchedPrefixOf } from './matchedPrefixOf'
 
 /** The `Network.requestWillBeSent` fields {@link ApiRequestTracker} reads. */
 interface ApiRequestWillBeSent {
@@ -85,25 +86,6 @@ function loopbackHttpUrlOf(text: string): URL | undefined {
   return url.protocol === 'http:' && LOOPBACK_HOSTNAMES.has(url.hostname)
     ? url
     : undefined
-}
-
-/**
- * Finds the longest declared prefix a path equals or continues at a `/` boundary.
- * @example matchedPrefixOf('/api/x', ['/api']) // => '/api'; matchedPrefixOf('/apiculture', ['/api']) // => undefined
- */
-function matchedPrefixOf(
-  pathname: string,
-  prefixes: readonly string[],
-): string | undefined {
-  let best: string | undefined
-  for (const prefix of prefixes) {
-    const boundary = prefix.endsWith('/') ? prefix : `${prefix}/`
-    const isMatch = pathname === prefix || pathname.startsWith(boundary)
-    // The longest matching prefix names the route.
-    if (isMatch && (best === undefined || prefix.length > best.length))
-      best = prefix
-  }
-  return best
 }
 
 /**

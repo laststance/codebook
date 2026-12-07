@@ -193,3 +193,25 @@ test('an answered request without a status reads status received', () => {
     "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (418 ms after the input, status received).",
   )
 })
+
+// Value: protects=a request the browser's cache or a service worker answered is worded as such, so the chat never relays it as the server's answer (Cycle 0166 ship review, outside voice High, structured P1); fails_when=the sentence reads `status 200 received` alone for either, as for an answer from the network; no_claim=that the source was read right from the browser's events (the log and run tests own that)
+test('an answer of the browser’s cache or a service worker reads status received from the browser’s cache or from a service worker', () => {
+  // Arrange
+  const fact = {
+    available: true as const,
+    sinceOperation: 1,
+    requests: [
+      { ...answered, answeredBy: 'browser-cache' as const },
+      { ...answered, method: 'GET', answeredBy: 'service-worker' as const },
+    ],
+    omitted: 0,
+    settled: true,
+  }
+  // Act
+  const sentence = describePageRequests(fact)
+  // Assert
+  assert.equal(
+    sentence,
+    "Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: POST /dashboard/invoices (418 ms after the input, status 200 received from the browser's cache); GET /dashboard/invoices (418 ms after the input, status 200 received from a service worker).",
+  )
+})

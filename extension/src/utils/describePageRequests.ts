@@ -1,4 +1,8 @@
-import type { PageRequest, PageRequestsFact } from './pageRequestsFact'
+import type {
+  PageRequest,
+  PageRequestAnsweredBy,
+  PageRequestsFact,
+} from './pageRequestsFact'
 
 /** What {@link describePageRequests} words: the parts of a pause's `pageRequests` fact that its sentence names. */
 type PageRequestsSentenceInput =
@@ -17,17 +21,28 @@ function countRequests(count: number): string {
   return `${count} ${count === 1 ? 'request' : 'requests'}`
 }
 
+/** The words that end an answered request's state when the answer did not come from the network, so the chat never takes it for the server's answer. */
+const ANSWER_SOURCE_WORDS: Record<PageRequestAnsweredBy, string> = {
+  'browser-cache': " from the browser's cache",
+  'service-worker': ' from a service worker',
+}
+
 /**
  * Words where one listed request stands, as far as Codebook observed it: `no answer yet`, `status 200 received` or `failed or cancelled`.
- * An `answered` request's status line arrived (`Network.responseReceived`), while its body may still be streaming; a `failed` one also covers a request the page cancelled (`Network.loadingFailed`), so the words claim no more than that.
+ * An `answered` request's status line arrived (`Network.responseReceived`), while its body may still be streaming; a `failed` one also covers a request the page cancelled (`Network.loadingFailed`), so the words claim no more than that. An answer of the browser's cache or a service worker says so (`status 200 received from the browser's cache`).
  */
 function describeRequestState(request: PageRequest): string {
   if (request.state === 'unanswered') return 'no answer yet'
   if (request.state === 'failed') return 'failed or cancelled'
   // An answered request carries its status; without one the sentence still states only that a status arrived.
-  return request.status === undefined
-    ? 'status received'
-    : `status ${request.status} received`
+  const received =
+    request.status === undefined
+      ? 'status received'
+      : `status ${request.status} received`
+  // An answer that did not come over the network names where it came from.
+  return request.answeredBy === undefined
+    ? received
+    : `${received}${ANSWER_SOURCE_WORDS[request.answeredBy]}`
 }
 
 /**
@@ -47,7 +62,7 @@ function describeListedRequest(request: PageRequest, timeBase: string): string {
  * @param input - The window, its listed requests, the count of the unlisted ones and whether the page's connection confirmed the list; or, for a page whose requests cannot be observed, the refusal's first line (already masked by the caller).
  * @returns
  * - no request listed: `No request of the page to the application was observed between operation 1's input and this pause.` (window 0: `… between the start of the entry load and this pause.`)
- * - some listed: `Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: GET /a (312 ms after the input, no answer yet); POST /a (418 ms after the input, status 200 received).` A failed or cancelled load reads `failed or cancelled`.
+ * - some listed: `Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: GET /a (312 ms after the input, no answer yet); POST /a (418 ms after the input, status 200 received).` A failed or cancelled load reads `failed or cancelled`; an answer of the browser's cache reads `status 200 received from the browser's cache`, one of a service worker `status 200 received from a service worker`.
  * - unlisted requests: the sentence ends ` 3 more requests of this window are not listed.`
  * - not confirmed: the sentence ends ` The page's connection did not confirm in time, so this list may be incomplete.`
  * - unavailable: `Codebook could not observe the page's requests in this editor (<reason>), so it cannot tell whether the page sent one.`

@@ -81,6 +81,24 @@ test('a secret made of dot segments adds no path form that masks unrelated text'
   assert.equal(masked, '/dashboard/yearly')
 })
 
+// protects=a learner secret holding a tab, a carriage return or a line feed that a page sends raw in a request path is masked in the form the URL parser leaves of it, those characters dropped (Cycle 0166 ship review, adversarial Low), while a secret of only those characters adds no empty form; fails_when=the path form is dropped as shortened, so `/x/password` (the secret `pass<tab>word` as the parser sends it) reaches the page request fact and the journal, or an empty form puts [masked] between every two characters; no_claim=other characters the parser drops (leading and trailing spaces of a whole URL)
+test('a learner secret holding a tab, a carriage return or a line feed is masked in the path the URL parser leaves of it', () => {
+  // Arrange
+  const secrets = new Set(['pass\tword', 'two\r\nlines', '\n\t'])
+  const sentPaths = ['/x/pass\tword', '/y/two\r\nlines'].map(
+    (path) => new URL(`http://app.test${path}`).pathname,
+  )
+  // Act
+  const masked = sentPaths.map((path) => maskLearnerSecretText(path, secrets))
+  // Assert
+  assert.deepEqual(sentPaths, ['/x/password', '/y/twolines'])
+  assert.deepEqual(masked, ['/x/[masked]', '/y/[masked]'])
+  assert.equal(
+    maskLearnerSecretText('/dashboard', new Set(['\n\t'])),
+    '/dashboard',
+  )
+})
+
 /** A service stand-in that masks like the real one. */
 function maskingService(secrets: ReadonlySet<string>) {
   return {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { maskLearnerSecretText } from '../utils/maskLearnerSecretText'
 import { PageRequestLog } from '../utils/pageRequestLog'
 
 type PageRequestEvent = Parameters<PageRequestLog['start']>[0]
@@ -75,7 +76,6 @@ test('a document, an XHR and a fetch request to the application are accepted and
   ]
   const fact = log.factAt({
     pausedAtWallMs: 1_004_000,
-    sinceOperation: 1,
     settled: true,
   })
   // Assert
@@ -273,6 +273,34 @@ test('a path that holds an ignored prefix further in, and Next page data, are ac
   )
 })
 
+// Value: protects=Metro's development endpoints are left out as whole path segments only (Cycle 0166 ship review, outside voice Medium): `/symbolicate`, `/open-stack-frame` and their sub-paths are not accepted, while an application route that only starts with the same letters is; fails_when=the two endpoints are matched as prefixes, so the page's request to `/symbolicated-reports` or `/open-stack-frames-panel` disappears from the list and from the count; no_claim=which paths Metro serves below them
+test('an application route that only starts with a Metro endpoint name is accepted, while the endpoint and its sub-paths are not', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  const paths = [
+    '/symbolicated-reports',
+    '/open-stack-frames-panel',
+    '/symbolicate',
+    '/symbolicate/frames',
+    '/open-stack-frame',
+    '/open-stack-frame/0',
+  ]
+  // Act
+  const results = paths.map((path, index) =>
+    log.start(
+      requestEvent({
+        requestId: `metro${index}`,
+        url: `${APPLICATION_ORIGIN}${path}`,
+      }),
+    ),
+  )
+  // Assert
+  assert.deepEqual(
+    results.map((result) => result.accepted),
+    [true, true, false, false, false, false],
+  )
+})
+
 // Value: protects=AC2 a method that is no HTTP token, or is longer than the bound, is not kept, and a custom token is; fails_when=the token pattern or the length bound is skipped; no_claim=none beyond protects
 test('a method that is no HTTP token or is too long is not accepted', () => {
   // Arrange
@@ -313,7 +341,6 @@ test('a URL with a query and a fragment keeps only its path', () => {
   )
   const fact = log.factAt({
     pausedAtWallMs: 1_004_000,
-    sinceOperation: 1,
     settled: true,
   })
   // Assert
@@ -339,7 +366,6 @@ test('a learner secret in a path is masked in the journal record, the fact and t
   )
   const fact = log.factAt({
     pausedAtWallMs: 1_004_000,
-    sinceOperation: 1,
     settled: true,
   })
   // Assert
@@ -377,7 +403,6 @@ test('a learner secret that straddles the path bound is masked before the path i
   )
   const fact = log.factAt({
     pausedAtWallMs: 1_004_000,
-    sinceOperation: 1,
     settled: true,
   })
   // Assert
@@ -386,6 +411,72 @@ test('a learner secret that straddles the path bound is masked before the path i
     fact.available && fact.requests.map((request) => request.path),
     [`/${'a'.repeat(2_040)}[maske…`],
   )
+})
+
+// Value: protects=a learner secret the page's URL carries with lower-case percent escapes is masked like one with upper-case escapes, and the kept path spells every escape in upper case (Cycle 0166 ship review, outside voice High, structured P0); fails_when=the path is masked as the browser spelled it, so `/search/caf%c3%a9` reaches the journal record, the fact and the sentence while the mask knows only `caf%C3%A9`; no_claim=other spellings of the same character (a precomposed and a decomposed é differ)
+test('a learner secret in a path with lower-case percent escapes is masked, and the kept path spells its escapes in upper case', () => {
+  // Arrange
+  const log = newLog((text) => maskLearnerSecretText(text, new Set(['café'])))
+  log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+  // Act
+  const results = [
+    log.start(
+      requestEvent({
+        requestId: 'a',
+        url: `${APPLICATION_ORIGIN}/search/caf%c3%a9`,
+      }),
+    ),
+    log.start(
+      requestEvent({
+        requestId: 'b',
+        url: `${APPLICATION_ORIGIN}/files/%e2%9c%93`,
+      }),
+    ),
+  ]
+  const fact = log.factAt({ pausedAtWallMs: 1_004_000, settled: true })
+  // Assert
+  assert.deepEqual(
+    results.map((result) => result.journal?.path),
+    ['/search/[masked]', '/files/%E2%9C%93'],
+  )
+  assert.deepEqual(
+    fact.available && fact.requests.map((request) => request.path),
+    ['/search/[masked]', '/files/%E2%9C%93'],
+  )
+  assert.equal(fact.sentence.includes('caf'), false)
+})
+
+// Value: protects=a learner secret holding `?` or `#` that the page sends raw in a path is masked whole, before the URL's query and fragment are cut away, and no text of them is kept, also when the mask swallowed the path's end (Cycle 0166 ship review, specialist and adversarial Low); fails_when=the path is masked after the cut, so `/search/correct` (the secret's first part) reaches the journal record and the fact, or the text the URL parser put in the query after the masked secret (`&page=2`) is kept as part of the path; no_claim=that the run hands the fragment to the log (the run's own wiring reads request.urlFragment)
+test('a learner secret holding ? or # sent raw in a path is masked whole and no query or fragment text is kept', () => {
+  // Arrange
+  const log = newLog((text) =>
+    maskLearnerSecretText(text, new Set(['correct#horse', 'correct?staple'])),
+  )
+  log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+  // Act
+  const paths = [
+    '/search/correct#horse',
+    '/search/correct?staple',
+    '/search/correct?staple&page=2',
+    '/search/correct?staple?page=2#top',
+    '/search/plain?page=2#top',
+  ].map(
+    (path, index) =>
+      log.start(
+        requestEvent({
+          requestId: `r${index}`,
+          url: `${APPLICATION_ORIGIN}${path}`,
+        }),
+      ).journal?.path,
+  )
+  // Assert
+  assert.deepEqual(paths, [
+    '/search/[masked]',
+    '/search/[masked]',
+    '/search/[masked]',
+    '/search/[masked]',
+    '/search/plain',
+  ])
 })
 
 // Value: protects=AC2 a request is placed in the window of the last operation whose input was sent at or before the page sent it: 0 before the first operation, the operation's own number between two inputs and exactly at an input; fails_when=a request exactly at a dispatch time lands in the earlier window, or a request before the first operation is given a number; no_claim=the shared window function's own rows (operationWindowOf.test.ts)
@@ -456,7 +547,6 @@ test('a second entry request starts window 0 afresh, so the earlier load’s req
   )
   const fact = log.factAt({
     pausedAtWallMs: 1_001_500,
-    sinceOperation: 0,
     settled: true,
   })
   // Assert
@@ -481,6 +571,51 @@ test('a second entry request starts window 0 afresh, so the earlier load’s req
   assert.deepEqual(log.summary(), { accepted: 10, journaled: 10 })
 })
 
+// Value: protects=a warm-up request whose event arrives after the real entry load was requested is no request of the real load (Cycle 0166 ship review, four readers): sent before the entry request's time, it is neither listed nor counted as omitted, while the summary counts it and it is journaled, as the warm-up's other requests are; fails_when=the request lands in the fresh window 0 at 0 ms, so the real entry load's pause lists the warm-up's document request as its own; no_claim=a request the old document sends after the real load was requested (it is sent after the entry request's time)
+test('a warm-up request whose event arrives after the real entry request is neither listed nor counted as omitted, but is journaled and summarised', () => {
+  // Arrange: the warm-up load was requested at 1000 s and the real load at 1001 s
+  const log = newLog()
+  log.noteEntryRequested(ENTRY_REQUESTED_MS)
+  log.noteEntryRequested(1_001_000)
+  // Act: the warm-up's request, sent at 1000.9 s, arrives after the real entry request
+  const late = log.start(
+    requestEvent({
+      requestId: 'warm-late',
+      url: `${APPLICATION_ORIGIN}/dashboard`,
+      type: 'Document',
+      wallTime: 1_000.9,
+    }),
+  )
+  log.start(
+    requestEvent({
+      requestId: 'entry',
+      url: `${APPLICATION_ORIGIN}/dashboard`,
+      type: 'Document',
+      wallTime: 1_001.25,
+    }),
+  )
+  const fact = log.factAt({ pausedAtWallMs: 1_001_500, settled: true })
+  // Assert
+  assert.deepEqual(late, {
+    accepted: true,
+    journal: {
+      method: 'GET',
+      path: '/dashboard',
+      type: 'document',
+      window: 0,
+      sentAfterMs: 0,
+    },
+  })
+  assert.deepEqual(
+    fact.available && [
+      fact.requests.map(({ path, sentAfterMs }) => [path, sentAfterMs]),
+      fact.omitted,
+    ],
+    [[['/dashboard', 250]], 0],
+  )
+  assert.deepEqual(log.summary(), { accepted: 2, journaled: 2 })
+})
+
 // Value: protects=AC2 the three end states: a request with no end is unanswered, a response gives answered with its status, a failed load gives failed with no status; fails_when=a state or status is lost, or a failed request carries a status; no_claim=Network events from a real browser
 test('a request ends unanswered, answered with its status or failed', () => {
   // Arrange
@@ -493,7 +628,6 @@ test('a request ends unanswered, answered with its status or failed', () => {
   log.failed('b')
   const fact = log.factAt({
     pausedAtWallMs: 1_004_000,
-    sinceOperation: 1,
     settled: true,
   })
   // Assert
@@ -507,6 +641,43 @@ test('a request ends unanswered, answered with its status or failed', () => {
     ],
   )
   assert.equal(fact.available && 'status' in fact.requests[1]!, false)
+})
+
+// Value: protects=an answer that did not come from the network says where it came from (Cycle 0166 ship review, outside voice High, structured P1): the browser's cache, announced before the response, or a service worker named with the response give answeredBy, and the sentence says so, while a network answer and a failed load carry none; fails_when=the log drops the source, so a cached 200 reads `status 200 received` among the requests sent to the application, as if the server had answered it; no_claim=the run's reading of the response's fields (the run test owns it)
+test('an answer of the browser’s cache or a service worker is listed with answeredBy and its sentence says so', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  for (const requestId of ['memory', 'worker', 'network', 'cached-then-failed'])
+    log.start(
+      requestEvent({ requestId, url: `${APPLICATION_ORIGIN}/${requestId}` }),
+    )
+  // Act
+  log.servedFromCache('memory')
+  log.answered('memory', 200)
+  log.answered('worker', 200, 'service-worker')
+  log.answered('network', 200)
+  log.servedFromCache('cached-then-failed')
+  log.failed('cached-then-failed')
+  const fact = log.factAt({ pausedAtWallMs: 1_004_000, settled: true })
+  // Assert
+  assert.deepEqual(
+    fact.available &&
+      fact.requests.map(({ path, state, answeredBy }) => [
+        path,
+        state,
+        answeredBy,
+      ]),
+    [
+      ['/memory', 'answered', 'browser-cache'],
+      ['/worker', 'answered', 'service-worker'],
+      ['/network', 'answered', undefined],
+      ['/cached-then-failed', 'failed', undefined],
+    ],
+  )
+  assert.equal(
+    fact.sentence,
+    "Between operation 1's input and this pause, Codebook observed the page send 4 requests to the application: GET /memory (1500 ms after the input, status 200 received from the browser's cache); GET /worker (1500 ms after the input, status 200 received from a service worker); GET /network (1500 ms after the input, status 200 received); GET /cached-then-failed (1500 ms after the input, failed or cancelled).",
+  )
 })
 
 // Value: protects=AC2 the first end of a request stands: a failure notice after a response does not erase the answer, and an end event of a request the log never kept changes nothing; fails_when=a later end overwrites the first, or an unknown id throws; no_claim=none beyond protects
@@ -524,7 +695,6 @@ test('the first end of a request stands and an end of an unknown request is igno
   log.failed('unknown')
   const fact = log.factAt({
     pausedAtWallMs: 1_004_000,
-    sinceOperation: 1,
     settled: true,
   })
   // Assert
@@ -542,7 +712,7 @@ test('a fact built before the response keeps the request unanswered while a late
   // Arrange
   const log = logAfterOperation1()
   log.start(requestEvent())
-  const pause = { pausedAtWallMs: 1_004_000, sinceOperation: 1, settled: true }
+  const pause = { pausedAtWallMs: 1_004_000, settled: true }
   // Act
   const before = log.factAt(pause)
   log.answered('r1', 201)
@@ -584,7 +754,6 @@ test('a redirect hop is listed as its own request and ends the hop before it wit
   log.answered('r', 200)
   const fact = log.factAt({
     pausedAtWallMs: 1_004_000,
-    sinceOperation: 1,
     settled: true,
   })
   // Assert
@@ -621,12 +790,10 @@ test('300 accepted requests in a window give the first 8 in order and omitted 29
   )
   const window1 = log.factAt({
     pausedAtWallMs: 1_009_000,
-    sinceOperation: 1,
     settled: true,
   })
   const window2 = log.factAt({
     pausedAtWallMs: 1_012_000,
-    sinceOperation: 2,
     settled: true,
   })
   // Assert
@@ -674,7 +841,6 @@ test('the end of a request past the eighth of its window changes no listed reque
   log.answered('r0', 204)
   const fact = log.factAt({
     pausedAtWallMs: 1_004_000,
-    sinceOperation: 1,
     settled: true,
   })
   // Assert: the first request keeps its own 204, so the ninth's 200 reached no listed request
@@ -727,12 +893,10 @@ test('a request sent after the pause time is not listed, and a request exactly a
   // Act
   const atPause = log.factAt({
     pausedAtWallMs: 1_004_000,
-    sinceOperation: 1,
     settled: true,
   })
   const nextPause = log.factAt({
     pausedAtWallMs: 1_006_000,
-    sinceOperation: 1,
     settled: true,
   })
   // Assert
@@ -746,8 +910,26 @@ test('a request sent after the pause time is not listed, and a request exactly a
   )
 })
 
-// Value: protects=AC9 omitted counts the window's accepted requests past the first eight when the fact is built, also when the pause's cut-off hides some listed ones; fails_when=omitted subtracts the requests the cut-off hid, so a request past the eighth is not counted; no_claim=none beyond protects
-test('omitted still counts the requests past the eighth when the pause time hides some of the first eight', () => {
+// Value: protects=the fact's window follows the pause's own time, not the operations sent by the time the fact is built (Cycle 0166 ship review, red team and adversarial): an operation whose input was sent after the pause leaves the fact in the pause's own window with that window's request; fails_when=the window is the last operation sent when the fact is read, so the fact names operation 2's window, lists nothing and hides the request of the pause's own window; no_claim=how the run reaches such a pause (the run test drives it)
+test('an operation sent after the pause time leaves the fact in the pause’s own window with its request', () => {
+  // Arrange: a request of operation 1's window, then operation 2's input at 1010 s
+  const log = logAfterOperation1()
+  log.start(requestEvent({ requestId: 'a', wallTime: 1_003.5 }))
+  log.noteDispatch(2, OPERATION_2_DISPATCHED_MS)
+  // Act: the pause's own time, 1004 s, is before operation 2's input
+  const fact = log.factAt({ pausedAtWallMs: 1_004_000, settled: true })
+  // Assert
+  assert.deepEqual(
+    fact.available && [
+      fact.sinceOperation,
+      fact.requests.map((request) => request.path),
+    ],
+    [1, ['/dashboard/invoices']],
+  )
+})
+
+// Value: protects=omitted claims only requests that could have been sent before the pause (Cycle 0166 ship review, outside voice Medium, structured P1): a page's requests arrive in the order they were sent, so when the pause's own time leaves out one of the window's first eight, every request past them was sent after the pause too and omitted reads 0; fails_when=omitted counts the requests past the eighth however the cut-off fell, so the fact says 2 more requests of this window are not listed although all of them were sent after the pause; no_claim=a page whose requests arrive out of their send order (the cap keeps the first eight delivered)
+test('omitted reads 0 when the pause time leaves out one of the first eight, since every later request was sent after the pause too', () => {
   // Arrange
   const log = logAfterOperation1()
   for (let index = 0; index < 10; index++)
@@ -761,7 +943,6 @@ test('omitted still counts the requests past the eighth when the pause time hide
   // Act
   const fact = log.factAt({
     pausedAtWallMs: 1_005_000,
-    sinceOperation: 1,
     settled: true,
   })
   // Assert
@@ -770,7 +951,59 @@ test('omitted still counts the requests past the eighth when the pause time hide
       fact.requests.map((request) => request.path),
       fact.omitted,
     ],
-    [['/items/0', '/items/1', '/items/2'], 2],
+    [['/items/0', '/items/1', '/items/2'], 0],
+  )
+})
+
+// Value: protects=an empty list never comes with omitted requests (Cycle 0166 ship review, outside voice Medium, structured P1): when nine requests of the window were all sent after the pause, the fact lists none, reads omitted 0 and gives the plain none observed sentence; fails_when=omitted counts the ninth request, so the sentence says that no request was observed and that 1 more request of this window is not listed; no_claim=none beyond protects
+test('a window whose requests were all sent after the pause lists none, reads omitted 0 and says only that none was observed', () => {
+  // Arrange: nine requests of operation 1's window, all sent after the pause at 1003 s
+  const log = logAfterOperation1()
+  for (let index = 0; index < 9; index++)
+    log.start(
+      requestEvent({
+        requestId: `r${index}`,
+        url: `${APPLICATION_ORIGIN}/items/${index}`,
+        wallTime: 1_004 + index,
+      }),
+    )
+  // Act
+  const fact = log.factAt({ pausedAtWallMs: 1_003_000, settled: true })
+  // Assert
+  assert.deepEqual(fact, {
+    available: true,
+    sinceOperation: 1,
+    requests: [],
+    omitted: 0,
+    settled: true,
+    basis: 'observed',
+    sentence:
+      "No request of the page to the application was observed between operation 1's input and this pause.",
+  })
+})
+
+// Value: protects=a window whose first eight requests are all listed at the pause still counts the requests past them as omitted, so the chat says that more requests of the window are not listed; fails_when=omitted reads 0 whenever the window holds more than its kept requests, so a request the chat looks for is said to be not observed while it may be among the unlisted ones; why_new=pins the other side of the omitted rule beside the empty-list case (a mutant that always reads 0 turns it red); seam=none; no_claim=when the omitted requests were sent (some may have been sent after the pause)
+test('a window whose eight kept requests are all listed still reads how many are omitted', () => {
+  // Arrange: eleven requests of operation 1's window, all sent before the pause at 1009 s
+  const log = logAfterOperation1()
+  for (let index = 0; index < 11; index++)
+    log.start(
+      requestEvent({
+        requestId: `r${index}`,
+        url: `${APPLICATION_ORIGIN}/items/${index}`,
+        wallTime: 1_003 + index * 0.5,
+      }),
+    )
+  // Act
+  const fact = log.factAt({ pausedAtWallMs: 1_009_000, settled: true })
+  // Assert
+  assert.deepEqual(
+    fact.available && [fact.requests.length, fact.omitted],
+    [8, 3],
+  )
+  assert.equal(
+    fact.sentence.endsWith(' 3 more requests of this window are not listed.'),
+    true,
   )
 })
 
@@ -791,12 +1024,10 @@ test('60 accepted requests over two windows are handed back for the journal 40 t
   )
   const window1 = log.factAt({
     pausedAtWallMs: 1_009_000,
-    sinceOperation: 1,
     settled: true,
   })
   const window2 = log.factAt({
     pausedAtWallMs: 1_011_000,
-    sinceOperation: 2,
     settled: true,
   })
   // Assert
@@ -838,7 +1069,6 @@ test('a window with no request gives an available fact with an empty list and th
   // Act
   const fact = log.factAt({
     pausedAtWallMs: 1_004_000,
-    sinceOperation: 1,
     settled: true,
   })
   // Assert
@@ -861,7 +1091,6 @@ test('an unsettled window says its list may be incomplete', () => {
   // Act
   const fact = log.factAt({
     pausedAtWallMs: 1_004_000,
-    sinceOperation: 1,
     settled: false,
   })
   // Assert
@@ -889,7 +1118,6 @@ test('an unobservable page gives an unavailable fact with the masked first line 
   )
   const fact = log.factAt({
     pausedAtWallMs: 1_004_000,
-    sinceOperation: 1,
     settled: true,
   })
   // Assert
@@ -909,7 +1137,6 @@ test('a refusal with an empty message still gives a readable unavailable sentenc
   log.markUnavailable('')
   const fact = log.factAt({
     pausedAtWallMs: 1_004_000,
-    sinceOperation: 1,
     settled: true,
   })
   // Assert

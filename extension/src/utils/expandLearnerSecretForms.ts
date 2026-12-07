@@ -11,17 +11,23 @@ const HTML_ESCAPES: ReadonlyArray<readonly [string, string]> = [
 const LONE_SURROGATE =
   /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
 
+/** The characters the URL parser drops anywhere in a URL: a tab, a line feed and a carriage return. */
+const URL_DROPPED_CHARACTERS = /[\t\n\r]/g
+
 /**
- * Spells a secret as the URL parser does inside a request path: a space, a non-ASCII character and `"`, `#`, `<`, `>`, `?`, `^`, `` ` ``, `{`, `}` are percent-encoded, while `@`, `&` and `+` stay as they are.
+ * Spells a secret as the URL parser does inside a request path: a tab, a line feed and a carriage return are dropped, a space, a non-ASCII character and `"`, `#`, `<`, `>`, `?`, `^`, `` ` ``, `{`, `}` are percent-encoded, while `@`, `&` and `+` stay as they are.
  * @param secret - A well-formed learner secret.
- * @returns The path form; `undefined` when the parser shortened it (a `.` or `..` segment it removed), since such a remainder would mask unrelated text.
- * @example pathFormOf('Tokyo @ night') // => 'Tokyo%20@%20night'
+ * @returns The path form; `undefined` when nothing is left once those three characters are dropped, or when the parser shortened the rest (a `.` or `..` segment it removed), since such a remainder would mask unrelated text.
+ * @example pathFormOf('Tokyo @ night') // => 'Tokyo%20@%20night'; pathFormOf('pass\tword') // => 'password'
  */
 function pathFormOf(secret: string): string | undefined {
+  const sent = secret.replace(URL_DROPPED_CHARACTERS, '')
+  // A secret of only those characters would leave an empty form, which masks between every two characters.
+  if (sent.length === 0) return undefined
   const url = new URL('http://path.invalid/')
-  url.pathname = `/${secret}`
+  url.pathname = `/${sent}`
   const form = url.pathname.slice(1)
-  return form.length < secret.length ? undefined : form
+  return form.length < sent.length ? undefined : form
 }
 
 /**
