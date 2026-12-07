@@ -40,6 +40,7 @@ import {
   nextHelpAnchor,
   type NextRefusalCode,
 } from './nextRefusals'
+import { PAGE_REQUESTS_STUDY_FORMAT_HELP } from './pageRequestsHelp'
 
 /** The discovery's one deadline in seconds, as the help names it: the discovery works within the Git read bound ({@link REPOSITORY_GIT_TIMEOUT_MS}). */
 const NEXT_PACKAGE_DISCOVERY_DEADLINE_SECONDS =
@@ -461,8 +462,7 @@ function nextPackageRootHelp() {
     },
     savedSession:
       'A run with packageRoot other than "." never loads the repository\'s saved sign-in session and records no sign-in paths into it; the run resource reports savedSessionSkipped "package-root". An app that needs a sign-in cannot run below the root in this version (package-root-fresh-session).',
-    studies:
-      'A nested run is saved as study format 9 (.study.v9.json) with packageRoot in its configuration, so the saved study names the app that ran; recorded sources and book citations stay repository-relative. A run without packageRoot (or with ".") keeps the format it takes today. Codebook 0.2.74.0 lists a format 9 study as saved by a newer Codebook; update Codebook to open it. Format 9 replays from recorded evidence, also after the app\'s folder is removed.',
+    studies: `A nested run is saved as study format 9 (.study.v9.json) with packageRoot in its configuration, so the saved study names the app that ran; recorded sources and book citations stay repository-relative. A run without packageRoot (or with ".") keeps the format it takes today. Codebook 0.2.74.0 lists a format 9 study as saved by a newer Codebook; update Codebook to open it. Format 9 replays from recorded evidence, also after the app's folder is removed. ${PAGE_REQUESTS_STUDY_FORMAT_HELP}`,
     limits: [
       NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE,
       "A server stop, or since API 1.22 a browser stop, in the checked-out source of a workspace library the app reaches through links inside the repository (directly or through other workspace libraries) can pause (see libraryStops); since API 1.23 a browser stop of a nested App Router app may lie in a workspace library, and since API 1.24 a server stop of one may too (it pauses in the server render, and a pause in another copy of the module, or at a line only a browser stop declares, is resumed and not recorded); the native debugger shows the checked-out library file there. A library that Next compiles from source through transpilePackages has no build of its own to match: when no build map names the stop file, the stop is refused as library-build-unmapped (cause no-map); a library stop of an app with both routers or of a root app, and a library outside the repository, stay outside the stop range, and a stop in a file the app does not link to is refused with NEXT_STOP_NOT_SEALED (outside-package). A run that declares library (API 1.36) is different: a stop in the declared library's own source is refused before anything is built (library-stop-unsupported). A question whose answer needs such code is outside this version's claim.",

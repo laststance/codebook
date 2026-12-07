@@ -17,6 +17,7 @@ import {
   type PressRefusalReason,
 } from './constants'
 import { ERROR_RECOVERY, type ErrorCode } from './errors'
+import { PAGE_REQUESTS_STUDY_FORMAT_HELP } from './pageRequestsHelp'
 
 /**
  * Every code a version 3 run adds, in the order the help's error table lists them: the refusals of one operation, then the failures that end a run.
@@ -382,7 +383,7 @@ export function operationsHelp() {
         "A pause that begins after Codebook's last check and before the key-up reaches the page drops the release; nothing can detect it, and after proves the key's effect, not the release. Only an app that tracks held keys is affected.",
         'A key-up sent after a navigation lands in the new document.',
       ],
-      olderCodebook: `Before API ${PRESS_MINIMUM_API}, a configuration with kind "press" fails with INVALID_CONFIGURATION naming operations[i].kind, so check the API version first. A run that declares a press is saved as study format 21 whatever else it declares, and an older Codebook lists it as saved by a newer Codebook and keeps it.`,
+      olderCodebook: `Before API ${PRESS_MINIMUM_API}, a configuration with kind "press" fails with INVALID_CONFIGURATION naming operations[i].kind, so check the API version first. A run that declares a press is saved as study format 21 whatever else it declares, and an older Codebook lists it as saved by a newer Codebook and keeps it. ${PAGE_REQUESTS_STUDY_FORMAT_HELP}`,
     },
     operationsSecrets: {
       anchor: 'codebook://help/repository-browser#secrets-and-masking',

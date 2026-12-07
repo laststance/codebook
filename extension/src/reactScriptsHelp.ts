@@ -13,6 +13,7 @@ import {
   REPOSITORY_SETUP_TIMEOUT_MS,
 } from './constants'
 import { LIBRARY_STOP_REASONS, packageRootAnchor } from './nextHelp'
+import { PAGE_REQUESTS_STUDY_FORMAT_HELP } from './pageRequestsHelp'
 import {
   REACT_SCRIPTS_REFUSAL_CODES,
   reactScriptsHelpAnchor,
@@ -298,8 +299,7 @@ export function reactScriptsHelp() {
         "Codebook sets CI=true, HOST, PORT and BROWSER for a react-scripts start, overriding the start script's assignments of the same names (PORT is set to the value the script declares, else 3000); a CI, HOST or BROWSER assignment of the script has no effect.",
         'Browser stops only: participant "server" is refused with react-scripts-dev.',
       ],
-      studies:
-        'A react-scripts-dev run is saved as study format 11 (.study.v11.json) with its retained configuration, whether packageRoot is absent, "." or a nested folder. An older Codebook lists a format 11 study as saved by a newer Codebook; update Codebook to open it. It replays from recorded evidence after the app has stopped.',
+      studies: `A react-scripts-dev run is saved as study format 11 (.study.v11.json) with its retained configuration, whether packageRoot is absent, "." or a nested folder. An older Codebook lists a format 11 study as saved by a newer Codebook; update Codebook to open it. It replays from recorded evidence after the app has stopped. ${PAGE_REQUESTS_STUDY_FORMAT_HELP}`,
     },
   }
 }

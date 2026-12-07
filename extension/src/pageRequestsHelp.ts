@@ -1,4 +1,18 @@
-import { PAGE_REQUESTS_MINIMUM_API } from './constants'
+import {
+  PAGE_REQUESTS_MINIMUM_API,
+  PAGE_REQUESTS_STUDY_VERSION,
+} from './constants'
+
+/**
+ * The sentence each repository-browser help that names the format a browser study is saved as adds once, beside that format: a study whose pause holds `pageRequests` is saved as format 26 instead, under the rules of the format named there.
+ *
+ * Why it exists: since API 1.49 {@link studyFormatOfEvidence} saves nearly every new browser study as format 26, so a help that names only the format of its run's configuration would tell the chat a format the study does not have. One shared sentence keeps the wording the same in every help.
+ * Used by {@link viteHelp}, {@link reactScriptsHelp}, {@link staticPageHelp}, {@link expoWebHelp}, {@link nextHelp}, {@link operationsHelp} and {@link serverRenderHelp}.
+ *
+ * @example
+ * `A nested Vite run is saved as study format 10 (.study.v10.json). ${PAGE_REQUESTS_STUDY_FORMAT_HELP}`
+ */
+export const PAGE_REQUESTS_STUDY_FORMAT_HELP = `A study in which a pause holds pageRequests is saved as format ${PAGE_REQUESTS_STUDY_VERSION} (.study.v${PAGE_REQUESTS_STUDY_VERSION}.json) instead, with every field and rule of the format it would otherwise take; an older Codebook lists it as saved by a newer Codebook.`
 
 /**
  * Builds the "Page requests" section of `codebook://help/repository-browser`: what the `pageRequests` fact of a pause holds, which requests it lists, what it never keeps, that a study saved from API 1.49 keeps it and its replay shows it, and the rules for what the chat says with it.

@@ -140,8 +140,66 @@ test('the served repository-browser help documents the pageRequests fact, its wi
   assert.doesNotMatch(text, /live only/i)
 })
 
+/** The help keys that name the format a run of each adapter is saved as; every other key is left unread. */
+type SavedFormatHelpResource = {
+  vitePackageRoot: { studies: string }
+  reactScriptsQuickStart: { studies: string }
+  staticPageQuickStart: { studies: string }
+  expoWebQuickStart: { studies: string }
+  nextPackageRoot: { studies: string }
+  operationsPress: { olderCodebook: string }
+  serverRenderMigration: { table: { item: string; change: string }[] }
+}
+
+// Value: protects=each help of codebook://help/repository-browser that names the format a browser run is saved as (the Vite, react-scripts, static-page, Expo, Next, press and server-render helps) also says, once and with one wording, that a study whose pause holds pageRequests is saved as format 26 under the rules of the format it would otherwise take, so a chat never tells a learner that such a study is format 7, 9, 10, 11, 15, 21 or 23 (Cycle 0167: since API 1.49 nearly every new browser study is format 26); fails_when=one of those helps drops the sentence, words it differently, says it more than once, or the sentence stops naming format 26, its suffix or the base format's rules; no_claim=that studyFormatOfEvidence saves format 26 (the study format tests own that), and the helps of formats 12 to 20 and 22 to 25, which the same helps cover with this one sentence
+test('every help that names the format a browser run is saved as also says once that a study whose pause holds pageRequests is saved as format 26 with the same rules', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const format26Sentence =
+    'A study in which a pause holds pageRequests is saved as format 26 (.study.v26.json) instead, with every field and rule of the format it would otherwise take; an older Codebook lists it as saved by a newer Codebook.'
+  // Act
+  const resource = await readResource(
+    harness.service,
+    'codebook://help/repository-browser',
+  )
+  const text = 'text' in resource ? resource.text : '{}'
+  const help: SavedFormatHelpResource = JSON.parse(text)
+  const savedFormatSentences = {
+    vite: help.vitePackageRoot.studies,
+    reactScripts: help.reactScriptsQuickStart.studies,
+    staticPage: help.staticPageQuickStart.studies,
+    expoWeb: help.expoWebQuickStart.studies,
+    next: help.nextPackageRoot.studies,
+    press: help.operationsPress.olderCodebook,
+    serverRender:
+      help.serverRenderMigration.table.find(
+        (row) =>
+          row.item ===
+          'existing configurations (versions 1, 2 and 3 with browser stops)',
+      )?.change ?? '',
+  }
+  const withoutFormat26 = Object.entries(savedFormatSentences)
+    .filter(([, sentence]) => !sentence.endsWith(` ${format26Sentence}`))
+    .map(([helpName]) => helpName)
+  const servedCount = text.split(format26Sentence).length - 1
+  // Assert
+  assert.deepEqual(withoutFormat26, [])
+  assert.equal(servedCount, 7)
+  assert.ok(
+    savedFormatSentences.vite.startsWith(
+      'A nested Vite run is saved as study format 10 (.study.v10.json)',
+    ),
+  )
+  assert.ok(
+    savedFormatSentences.serverRender.includes(
+      'a version 3 study with browser stops only is still saved as format 7;',
+    ),
+  )
+})
+
 // pregate-literal: API_VERSION=1.48 the card names API 1.48, the API that added the live fact
-// Value: protects=the packaged README tells a learner that each pause of a browser run with operations carries the requests Codebook observed the page send, listed by method and path only, that an answer of the browser's cache or a service worker says so, that the chat says "not observed yet" and never "none was sent", also in the explanation, the closing answer and the summary it saves, that from API 1.49 the saved study keeps the fact as format 26 (.study.v26.json, listed as saved by a newer Codebook in 0.2.162.0 and older, a study without the fact keeping its older format) and its replay shows the sentence with the selected moment or the not-recorded sentence, and that a secret typed in a later operation does not change a fact saved at an earlier pause; fails_when=the bullet or one of its sentences leaves the README, a page-requests text still says the fact is live only, the Saved studies and updating bullet stops naming format 26 and its limits, or the MCP API paragraph stops naming API 1.49 and API 1.48 as additive with their pageRequests facts; no_claim=that the run produces or saves the fact (the run and study format tests own that), and that the replay shows the line (the Study pane tests own that)
+// Value: protects=the packaged README tells a learner that each pause of a browser run with operations carries the requests Codebook observed the page send, listed by method and path only, that an answer of the browser's cache or a service worker says so, that the chat says "not observed yet" and never "none was sent", also in the explanation, the closing answer and the summary it saves, that from API 1.49 the saved study keeps the fact as format 26 (.study.v26.json, listed as saved by a newer Codebook in 0.2.162.0 and older, a study without the fact keeping its older format) and its replay shows the sentence with the selected moment or the not-recorded sentence, that a secret typed in a later operation does not change a fact saved at an earlier pause, and that the sections on a Next and a Vite app below the repository root name format 26 beside formats 9 and 10; fails_when=the bullet or one of its sentences leaves the README, a page-requests text still says the fact is live only, the Saved studies and updating bullet stops naming format 26 and its limits, a below-the-root section names format 9 or 10 without format 26, or the MCP API paragraph stops naming API 1.49 and API 1.48 as additive with their pageRequests facts; no_claim=that the run produces or saves the fact (the run and study format tests own that), and that the replay shows the line (the Study pane tests own that)
 test('the README describes the pageRequests fact, what the chat says with it, and that a saved study keeps it as format 26 and its replay shows it', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -171,6 +229,8 @@ test('the README describes the pageRequests fact, what the chat says with it, an
     '- **Saved studies and updating.** A study of a browser run with operations in which a pause holds `pageRequests` (MCP API 1.49) is saved as format 26 (`.study.v26.json`) and keeps every fact of the format the run would otherwise take; Codebook 0.2.162.0 and older list it as saved by a newer Codebook, so update Codebook to open it.',
     'A study none of whose pauses holds the fact keeps its older format.',
     'A secret the learner types in a later operation does not change a fact saved at an earlier pause: its paths stay as they were masked when each request was sent.',
+    'The study is saved as format 9, or format 26 when a pause holds `pageRequests`, with no new field.',
+    'A nested Vite run is saved as study format 10 (`.study.v10.json`), or format 26 when a pause holds `pageRequests`, with its `packageRoot`',
   ].filter((phrase) => !readme.includes(phrase))
   const bulletStart = readme.indexOf(
     // pregate-literal: API_VERSION=1.48 the bullet's title names API 1.48, the API that added the live fact

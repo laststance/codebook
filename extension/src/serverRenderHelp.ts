@@ -1,4 +1,5 @@
 import { API_ROUTE_MINIMUM_API, REPOSITORY_OPERATION_ACTION } from './constants'
+import { PAGE_REQUESTS_STUDY_FORMAT_HELP } from './pageRequestsHelp'
 import {
   API_ROUTE_NOT_REACHED_POSSIBILITIES,
   ROUTE_HANDLER_NOT_REACHED_POSSIBILITIES,
@@ -429,8 +430,7 @@ export function serverRenderHelp() {
       table: [
         {
           item: 'existing configurations (versions 1, 2 and 3 with browser stops)',
-          change:
-            'unchanged: they run and are saved as before; a version 3 study with browser stops only is still saved as format 7; every study saved before 0.2.73.0 still opens, including a format 7 study with a server-action stop',
+          change: `unchanged: they run and are saved as before; a version 3 study with browser stops only is still saved as format 7; every study saved before 0.2.73.0 still opens, including a format 7 study with a server-action stop. ${PAGE_REQUESTS_STUDY_FORMAT_HELP}`,
         },
         {
           item: 'minimum for an App Router server-render stop',
