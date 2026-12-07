@@ -43,7 +43,7 @@ interface ApiPauseWindow {
   title: string
   /** Masks the request path as the run masks text. */
   maskText: (text: string) => string
-  /** The secrets the learner typed so far: the path is cut at the segment that holds one ({@link maskPathFromLearnerSecret}), whatever spelling the page or the URL parser gave it. */
+  /** The secrets the learner typed so far in any run of the service: the path is cut at the segment that holds one ({@link maskPathFromLearnerSecret}), whatever spelling the page or the URL parser gave it. */
   learnerSecrets: Iterable<string>
 }
 

@@ -547,6 +547,8 @@ export type RuntimeControl = Readonly<{
   runId?: string
   /** Receives one plain Output > Codebook line per operation event of a version 3 run (dispatch, receipt, effect, refusal); the lines never hold a secret. */
   outputLog?: (line: { level: 'info' | 'error'; text: string }) => void
+  /** Reads, read-only, the secrets the learner typed in any run of the service as they stand at each read (the service's {@link StudyService.learnerSecretsOfRuns}), so the run's request facts cut a kept path at a secret of an earlier run too; absent for a run no service started, which then knows only its own. */
+  learnerSecretsOfRuns?: () => ReadonlySet<string>
 }>
 export type RuntimeSource = {
   source: string

@@ -112,6 +112,44 @@ test('an API pause names its request path cut at the segment that holds a secret
   )
 })
 
+// Value: protects=a secret the learner typed in an earlier run of the same service cuts the request path this run keeps at an API pause, in the apiRequest fact, its sentence and the pause's pageRequests alike (Cycle 0167 ship review pass 1, outside voice): both request facts read the service's secrets of every run through the run's control, as the chat's answers are masked with them; fails_when=the run cuts its request paths only at its own secrets, so `/api/users/typed-in-first-run` is kept in both facts, saved with the study and shown by the replay; why_new=the test above puts the secret into the run's own set; seam=learnerSecretsOfRuns stands in for the service's read, which learnerSecretsOfRunsRequestPath.test.ts drives through a real service; no_claim=a real page and API (the harness sends the events)
+test('an API pause cuts its request path at a secret the learner typed in an earlier run of the service, in apiRequest and pageRequests', async (context) => {
+  // Arrange: the service holds a secret typed in an earlier run; this run took none
+  const harness = await apiServerRunHarness(context, {
+    learnerSecretsOfRuns: () => new Set(['typed-in-first-run']),
+  })
+  await openOperation(harness)
+  sendApiRequest(harness, {
+    id: '7',
+    method: 'POST',
+    path: '/api/users/typed-in-first-run/rename?step=1',
+    type: 'Fetch',
+  })
+  // Act
+  await apiServerHit(harness)
+  const snapshot = await publishedPause(harness)
+  // Assert
+  const fact = factOf(snapshot) as { path?: string; sentence: string }
+  const pageRequests = snapshot.pageRequests
+  assert.ok(pageRequests?.available)
+  assert.deepEqual(
+    {
+      apiRequestPath: fact.path,
+      apiRequestSentenceKeepsSecret:
+        fact.sentence.includes('typed-in-first-run'),
+      pageRequestPaths: pageRequests.requests.map((request) => request.path),
+      pageRequestsSentenceKeepsSecret:
+        pageRequests.sentence.includes('typed-in-first-run'),
+    },
+    {
+      apiRequestPath: '/api/users/[masked]',
+      apiRequestSentenceKeepsSecret: false,
+      pageRequestPaths: ['/api/users/[masked]'],
+      pageRequestsSentenceKeepsSecret: false,
+    },
+  )
+})
+
 // Value: protects=AC 4 none row and OV-2: an API pause with no page request open in the operation's window says that none was observed, never a request; fails_when=a request is named or the count is not 0; no_claim=what made the API reach the line
 test('an API pause with no open page request is unattributed with reason none', async (context) => {
   // Arrange

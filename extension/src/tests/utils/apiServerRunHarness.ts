@@ -196,8 +196,11 @@ export type ApiServerRunHarness = Awaited<
   ReturnType<typeof apiServerRunHarness>
 >
 
-/** Builds the control the service gives a run; the whole-run deadline is far away so a test moves only the clock it means to. @example apiControl(context).runId // => 'service-run-99' */
-function apiControl(context: TestContext): RuntimeControl {
+/** Builds the control the service gives a run, with the service's read of every run's learner secrets when a test passes one; the whole-run deadline is far away so a test moves only the clock it means to. @example apiControl(context).runId // => 'service-run-99' */
+function apiControl(
+  context: TestContext,
+  learnerSecretsOfRuns?: RuntimeControl['learnerSecretsOfRuns'],
+): RuntimeControl {
   const abort = new AbortController()
   context.after(() => abort.abort())
   return {
@@ -205,6 +208,7 @@ function apiControl(context: TestContext): RuntimeControl {
     deadlineAt: Date.now() + REPOSITORY_RUN_TIMEOUT_MS,
     preparationDeadlineAt: Date.now() + 300_000,
     runId: 'service-run-99',
+    ...(learnerSecretsOfRuns ? { learnerSecretsOfRuns } : {}),
   }
 }
 
@@ -238,6 +242,8 @@ export async function apiServerRunHarness(
     proxyPaths?: string[]
     /** Further stops after the first (an API stop), such as a browser stop declared after it; their operations and participants come from `extra.operations`. */
     additionalStops?: Parameters<typeof configuredRuntimeHarness>[2]
+    /** Stands in for the service's read of the secrets the learner typed in any of its runs, which the run's control carries. */
+    learnerSecretsOfRuns?: RuntimeControl['learnerSecretsOfRuns']
     extra?: Partial<Parameters<typeof configuredRuntimeHarness>[3]>
   } = {},
 ) {
@@ -249,7 +255,7 @@ export async function apiServerRunHarness(
   let pausedListener: ((event: unknown) => void) | undefined
   const harness = await configuredRuntimeHarness(
     context,
-    apiControl(context),
+    apiControl(context, options.learnerSecretsOfRuns),
     options.additionalStops ?? [],
     {
       participant: 'server',

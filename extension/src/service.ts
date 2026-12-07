@@ -921,6 +921,7 @@ export class StudyService {
 
   /**
    * Gives the secrets the learner typed for ask-learner operations in any run of this service.
+   * Read by the masks of what the service words, writes or answers, and by each configured run it starts, through the run's control ({@link RuntimeControl.learnerSecretsOfRuns}), whenever a request fact keeps a path.
    * @returns The union of every run's learner secrets; empty when no run took one.
    * @example this.learnerSecretsOfRuns().size // => 1 after one password was typed
    */
@@ -5608,6 +5609,8 @@ export class StudyService {
             // A version 3 run names its operations by the service's run id in its log lines and failure fields.
             runId: record.id,
             outputLog: (line) => this.writeOutputLine(line),
+            // Read-only: a request path the run keeps is cut at a secret the learner typed in an earlier run too.
+            learnerSecretsOfRuns: () => this.learnerSecretsOfRuns(),
           },
         )
         const acquired = record.runtime.view()

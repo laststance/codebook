@@ -149,7 +149,7 @@ export class PageRequestLog {
   /**
    * @param options.isApplicationOrigin - Says whether an origin (`http://app.test:3000`) is the run's application origin: the run's own origin test, which {@link RouteHandlerRequests} takes too, and for a run with an `apiServer` the API server's origin as well. A request to any other origin is not kept.
    * @param options.maskText - Masks a request path as the run masks the text it serves, credential shapes included, so a token in a path never reaches a fact or the journal.
-   * @param options.learnerSecrets - Reads the secrets the learner typed so far, each time a request starts (the learner can type one during the run): a path is cut at the segment that holds one ({@link maskPathFromLearnerSecret}).
+   * @param options.learnerSecrets - Reads the secrets the learner typed so far in any run of the service, each time a request starts (the learner can type one during the run): a path is cut at the segment that holds one ({@link maskPathFromLearnerSecret}).
    */
   constructor(options: {
     isApplicationOrigin: (origin: string) => boolean

@@ -1731,6 +1731,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   get learnerSecrets(): ReadonlySet<string> {
     return this.learnerSecretValues
   }
+
+  /**
+   * Gives the secrets a kept request path is cut at: this run's own and those of every run of the service, as they stand now ({@link RuntimeControl.learnerSecretsOfRuns}).
+   * Read by the page request log when each request starts and by the API request attribution at each API pause, so a secret the learner typed in an earlier run of the service never stays in a path this run keeps ({@link keptRequestPathOf}). The run only reads the service's set.
+   * @returns The secrets; this run's own alone for a run no service started.
+   * @example this.requestPathLearnerSecrets() // => ['typed-in-earlier-run', 'typed-now']
+   */
+  private requestPathLearnerSecrets(): string[] {
+    return [
+      ...(this.options.control?.learnerSecretsOfRuns?.() ?? []),
+      ...this.learnerSecretValues,
+    ]
+  }
   private snapshot?: ConfiguredRuntimeSnapshot
   private snapshotReady = false
   /** Declared stop indexes recorded without a hold (`hold: "record"`), in recording order; read by {@link view}. A stop is listed once its observation is committed ({@link inspect} pushed the snapshot, as for a held stop) and before its evidence save, so "recorded" means "observation committed", not "saved": the persisted view that save writes already names it, and a run that fails there keeps both the snapshot and this index. */
@@ -1759,13 +1772,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const configuration = this.definition.configuration
     if (configuration.version === OPERATIONS_CONFIG_VERSION) {
       this.operationsConfiguration = configuration
-      // The same origin test as the route-handler requests, plus the API server's own origin in a run with one; paths are masked as every text the run serves, and credential shapes are redacted as in captured values, also on an adapter without a mask of its own (Next); a path is cut at the segment that holds a learner secret, read live because the learner can type one during the run.
+      // The same origin test as the route-handler requests, plus the API server's own origin in a run with one; paths are masked as every text the run serves, and credential shapes are redacted as in captured values, also on an adapter without a mask of its own (Next); a path is cut at the segment that holds a learner secret of any run of the service, read live because the learner can type one during the run.
       this.pageRequestLog = new PageRequestLog({
         isApplicationOrigin: (origin) =>
           this.isOwned(origin) ||
           this.apiRequests?.goesToApiOrigin(origin) === true,
         maskText: (text) => redactSecretText(this.maskRunText(text)),
-        learnerSecrets: () => this.learnerSecretValues,
+        learnerSecrets: () => this.requestPathLearnerSecrets(),
       })
       for (const [index, operation] of declaredOperationsOf(
         configuration,
@@ -13288,7 +13301,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       operation: entry.operationIndex,
       title: this.operationRecords[entry.operationIndex - 1]!.title,
       maskText: this.maskRunText,
-      learnerSecrets: this.learnerSecretValues,
+      learnerSecrets: this.requestPathLearnerSecrets(),
     })
   }
 

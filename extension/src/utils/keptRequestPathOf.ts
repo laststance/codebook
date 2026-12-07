@@ -51,7 +51,7 @@ function isSavedShape(path: string): boolean {
  * Why it exists: a run's mask replaces a value anywhere in a text, so an env-file value that starts a path (`VITE_API_BASE=/api/v1`) takes the path's leading `/` with it, and one path the saved schema refuses made every checkpoint of the run fail to save. A page that sends a value through `encodeURIComponent` spells it with escapes the mask does not know (`plain%2Fwords%2Bvalue%3D%3D`), so each kept segment is also shown to the mask decoded, the way the learner-secret cut compares a decoded spelling. Both request facts that are saved with a study build their path here, so neither keeps a path the saved schema refuses, a one-line sentence cannot name, or a reader can decode to a hidden value: the page request log ({@link PageRequestLog.start}) and the API request attribution ({@link ApiRequestTracker.attribute}).
  * @param url - The parsed request URL.
  * @param masking.maskText - Masks a text as the run masks the text it serves.
- * @param masking.learnerSecrets - The secrets the learner typed so far: the path is cut at the segment that holds one ({@link maskPathFromLearnerSecret}).
+ * @param masking.learnerSecrets - The secrets the learner typed so far in any run of the service: the path is cut at the segment that holds one ({@link maskPathFromLearnerSecret}).
  * @returns
  * - the masked path, with its leading `/` back when the mask took it: `[masked]/invoices` is kept as `/[masked]/invoices`, `[masked]` as `/[masked]`
  * - each segment whose decoded spelling the mask changes, or that still holds a percent escape once decoded (a value encoded twice, an escape that is no UTF-8), kept as `[masked]`, never partly masked or encoded again
