@@ -419,6 +419,92 @@ test('a learner secret that straddles the path bound is masked before the path i
   )
 })
 
+// Value: protects=a request path that starts with a value the run's mask hides (a Vite `.env` value `VITE_API_BASE=/api/v1`, or a whole path such as `/graphql`) keeps its leading "/", so the pause's fact parses with the saved schema and a study of that run still saves (Cycle 0167 review: every checkpoint of such a run failed with "History not saved"); fails_when=the mask takes the path's leading "/" with the value, so the kept path reads `[masked]/invoices` or `[masked]` in the journal, the fact and its sentence, and pageRequestsFactSchema refuses the fact; why_new=every other log test masks a word inside the path or masks nothing, so no test had a mask whose value starts with "/"; seam=none; no_claim=which values a launcher loads into the run's mask (the test's mask knows two values)
+test('a request path that starts with a masked value keeps its leading slash, so the fact parses with the saved schema', () => {
+  // Arrange
+  const log = newLog((text) =>
+    text.replaceAll('/api/v1', '[masked]').replaceAll('/graphql', '[masked]'),
+  )
+  log.noteEntryRequested(ENTRY_REQUESTED_MS)
+  log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+  // Act
+  const journaledPaths = [
+    log.start(
+      requestEvent({
+        requestId: 'invoices',
+        url: `${APPLICATION_ORIGIN}/api/v1/invoices`,
+      }),
+    ).journal?.path,
+    log.start(
+      requestEvent({
+        requestId: 'graphql',
+        method: 'POST',
+        url: `${APPLICATION_ORIGIN}/graphql`,
+        wallTime: 1_003.75,
+      }),
+    ).journal?.path,
+  ]
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(journaledPaths, ['/[masked]/invoices', '/[masked]'])
+  assert.deepEqual(
+    fact.available &&
+      fact.requests.map((request) => [request.method, request.path]),
+    [
+      ['GET', '/[masked]/invoices'],
+      ['POST', '/[masked]'],
+    ],
+  )
+  assert.equal(
+    fact.sentence,
+    "Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: GET /[masked]/invoices (1500 ms after the input, no answer yet); POST /[masked] (1750 ms after the input, no answer yet).",
+  )
+  assert.equal(pageRequestsFactSchema.safeParse(fact).success, true)
+})
+
+// Value: protects=whatever a run's mask writes into a request path, the log keeps only a path the saved schema accepts and a one-line sentence can name: a path the mask gave a "?", a "#", a control character or a line separator is kept as `/[masked]`, nothing of it besides; fails_when=the log keeps such a path, so the fact fails the saved schema (and with it the save) or its sentence breaks a line in the Study pane; why_new=the log kept whatever the mask returned; seam=none; no_claim=that the run's own masks write such characters (they write `[masked]`), so this pins the fallback with a mask the test writes
+test('a request path a mask gives a query mark, a fragment mark, a control character or a line separator is kept as /[masked]', () => {
+  // Arrange
+  const log = newLog((text) =>
+    text
+      .replace('invoices', 'in?voices')
+      .replace('customers', 'cus#tomers')
+      .replace('orders', 'or\x07ders')
+      .replace('items', 'it\u{2028}ems'),
+  )
+  log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+  // Act
+  const journaledPaths = ['invoices', 'customers', 'orders', 'items'].map(
+    (name, index) =>
+      log.start(
+        requestEvent({
+          requestId: name,
+          url: `${APPLICATION_ORIGIN}/dashboard/${name}`,
+          wallTime: 1_003 + index / 10,
+        }),
+      ).journal?.path,
+  )
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(journaledPaths, [
+    '/[masked]',
+    '/[masked]',
+    '/[masked]',
+    '/[masked]',
+  ])
+  assert.deepEqual(
+    fact.available && fact.requests.map((request) => request.path),
+    ['/[masked]', '/[masked]', '/[masked]', '/[masked]'],
+  )
+  assert.equal(pageRequestsFactSchema.safeParse(fact).success, true)
+})
+
 /** One request of the table below: the learner's secrets, the URL the page sent and the path the log keeps. */
 type SecretPathRow = {
   name: string
@@ -1503,13 +1589,62 @@ test('a long refusal is cut to 300 characters in the unavailable sentence, which
   assert.equal(pageRequestsFactSchema.safeParse(fact).success, true)
 })
 
-// Value: protects=a listed request names only a status a saved study accepts (a whole number from 100 to 999), so a server's unusual answer never fails a save: 999 is named, and 1000, 99 or a fraction leaves the request answered without a status; fails_when=the log keeps a status the saved observation schema refuses, or the schema refuses 999; no_claim=which statuses real servers send
+// Value: protects=an unavailable fact masks the editor's refusal before it cuts it to 300 characters, so a learner secret that straddles the cut is hidden whole and no fragment of it reaches the saved sentence; fails_when=the refusal is cut first and masked after, so the cut leaves `hun`, a fragment the mask no longer recognizes, in the sentence the study saves; why_new=the long-refusal test above uses no secret, so it cannot tell the two orders apart (Cycle 0167 tests review); seam=none; no_claim=new behavior (it pins the order that held, shown red with a mutant that cuts before it masks) and which refusals real editors give
+test('a learner secret that straddles the 300-character cut of a refusal is masked before the cut', () => {
+  // Arrange: the secret starts 4 characters before the 299th, so a refusal cut first would end in "hun"
+  const log = newLog((text) => text.replaceAll('hunter2', '[masked]'))
+  // Act
+  log.markUnavailable(`${'x'.repeat(296)}hunter2 refused Network.enable`)
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    settled: true,
+  })
+  // Assert
+  assert.equal(
+    fact.sentence,
+    `Codebook could not observe the page's requests in this editor (${'x'.repeat(296)}[ma…), so it cannot tell whether the page sent one.`,
+  )
+  assert.equal(fact.sentence.includes('hun'), false)
+})
+
+// Value: protects=an unavailable fact names only the refusal's first line, whatever ends it (a lone carriage return, a next line U+0085, a line separator U+2028, a paragraph separator U+2029, or another control character such as a tab), so its sentence stays on one line in the Study pane, whose selected-observation text keeps line breaks, and the saved schema accepts it; fails_when=the refusal is cut only at "\n", so the rest of the message after one of them reaches the sentence and a study cannot save it; why_new=Cycle 0167 review: a lone "\r" or U+2028 in an editor's refusal reached the saved sentence; seam=none; no_claim=which refusals real editors give
+test('a refusal whose first line ends with a carriage return, a Unicode line break or a tab names only that first line', () => {
+  // Arrange
+  const refusals = [
+    'Network.enable was refused\rat Cdp.request (cdp.ts:1)',
+    'Network.enable was refused\x85at Cdp.request (cdp.ts:1)',
+    'Network.enable was refused\u{2028}at Cdp.request (cdp.ts:1)',
+    'Network.enable was refused\u{2029}at Cdp.request (cdp.ts:1)',
+    'Network.enable was refused\tat Cdp.request (cdp.ts:1)',
+  ]
+  // Act
+  const facts = refusals.map((refusal) => {
+    const log = newLog()
+    log.markUnavailable(refusal)
+    return log.factAt({ pausedAtWallMs: 1_004_000, settled: true })
+  })
+  // Assert
+  assert.deepEqual(
+    facts.map((fact) => fact.sentence),
+    refusals.map(
+      () =>
+        "Codebook could not observe the page's requests in this editor (Network.enable was refused), so it cannot tell whether the page sent one.",
+    ),
+  )
+  assert.deepEqual(
+    facts.map((fact) => pageRequestsFactSchema.safeParse(fact).success),
+    [true, true, true, true, true],
+  )
+})
+
+// Value: protects=a listed request names only a status a saved study accepts (a whole number from 100 to 999), so a server's unusual answer never fails a save: 100 and 999 are named, and 1000, 99 or a fraction leaves the request answered without a status; fails_when=the log keeps a status the saved observation schema refuses, or drops a status at either bound (100 or 999) that the schema accepts; no_claim=which statuses real servers send
 test('a response status is named from 100 to 999, and any other value leaves the request answered without a status', () => {
   // Arrange
   const log = logAfterOperation1()
-  for (const requestId of ['high', 'over', 'under', 'fraction'])
+  for (const requestId of ['low', 'high', 'over', 'under', 'fraction'])
     log.start(requestEvent({ requestId }))
   // Act
+  log.answered('low', 100)
   log.answered('high', 999)
   log.answered('over', 1000)
   log.answered('under', 99)
@@ -1522,6 +1657,7 @@ test('a response status is named from 100 to 999, and any other value leaves the
   assert.deepEqual(
     fact.available && fact.requests.map(({ state, status }) => [state, status]),
     [
+      ['answered', 100],
       ['answered', 999],
       ['answered', undefined],
       ['answered', undefined],

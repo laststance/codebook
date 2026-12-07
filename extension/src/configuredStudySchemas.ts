@@ -25,6 +25,8 @@ import {
   PAGE_REQUEST_STATUS_MAX,
   PAGE_REQUEST_STATUS_MIN,
   PAGE_REQUESTS_SENTENCE_LIMIT_CHARS,
+  LINE_BREAK_OR_CONTROL_CHARACTER_PATTERN,
+  REQUEST_PATH_PATTERN,
   HOLD_STUDY_VERSION,
   PRESS_STUDY_VERSION,
   REVERSE_PROXY_STUDY_VERSION,
@@ -143,18 +145,13 @@ const requestMethodSchema = z
     API_REQUEST_METHOD_TOKEN_PATTERN,
     'Use an upper-case HTTP method token.',
   )
-/** A request's pathname as a saved request fact (`apiRequest`, `pageRequests`) keeps it: masked and cut to {@link API_REQUEST_PATH_LIMIT_CHARS}, never a query or a fragment. */
+/** A request's pathname as a saved request fact (`apiRequest`, `pageRequests`) keeps it: masked and cut to {@link API_REQUEST_PATH_LIMIT_CHARS}, never a query, a fragment or a control character; the shape {@link keptRequestPathOf} gives every path it builds. */
 const requestPathSchema = z
   .string()
   .max(API_REQUEST_PATH_LIMIT_CHARS)
   .regex(
-    /^\/[^?#]*$/,
-    'Use a request path that starts with "/" and has no query or fragment.',
-  )
-  // Control characters never belong in a request path.
-  .regex(
-    /^[^\u0000-\u001F\u007F]*$/,
-    'Use a request path without control characters.',
+    REQUEST_PATH_PATTERN,
+    'Use a request path that starts with "/" and has no query, fragment or control characters.',
   )
 
 /**
@@ -221,6 +218,16 @@ const pageRequestSchema = z
     (request) => request.status === undefined || request.state === 'answered',
     'Use a status only with state answered.',
   )
+/** The sentence of a saved `pageRequests` fact: never empty, within {@link PAGE_REQUESTS_SENTENCE_LIMIT_CHARS}, on one line. */
+const pageRequestsSentenceSchema = z
+  .string()
+  .min(1)
+  .max(PAGE_REQUESTS_SENTENCE_LIMIT_CHARS)
+  // The Study pane keeps line breaks in the selected-observation text, so a line break in a saved sentence would show a line Codebook did not write.
+  .refine(
+    (sentence) => !LINE_BREAK_OR_CONTROL_CHARACTER_PATTERN.test(sentence),
+    'Use a sentence on one line, without control characters.',
+  )
 /**
  * The `pageRequests` fact of a pause: the requests Codebook observed the page send to the application in the pause's operation window, with the sentence the chat relays; or, for a page whose requests cannot be observed, that sentence alone.
  * Why it exists: at a browser pause the source line alone does not prove a sent request, so every pause of a version 3 run carries what the page really sent, and a format 26 study keeps the fact key for key, so the replay shows the words the chat relayed. Built by {@link PageRequestLog.factAt} (its `sentence` from {@link describePageRequests}); read by {@link configuredObservationSchema}. The TypeScript type {@link PageRequestsFact} is inferred from it.
@@ -239,12 +246,12 @@ export const pageRequestsFactSchema = z.discriminatedUnion('available', [
     /** False when the page's connection did not answer the flush in time, so the list may miss a request. */
     settled: z.boolean(),
     basis: z.literal('observed'),
-    sentence: z.string().min(1).max(PAGE_REQUESTS_SENTENCE_LIMIT_CHARS),
+    sentence: pageRequestsSentenceSchema,
   }),
   z.strictObject({
     available: z.literal(false),
     basis: z.literal('observed'),
-    sentence: z.string().min(1).max(PAGE_REQUESTS_SENTENCE_LIMIT_CHARS),
+    sentence: pageRequestsSentenceSchema,
   }),
 ])
 export const configuredObservationSchema = z.strictObject({

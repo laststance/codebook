@@ -1,4 +1,5 @@
 import {
+  LINE_BREAK_OR_CONTROL_CHARACTER_PATTERN,
   MILLISECONDS_PER_SECOND,
   PAGE_REQUEST_FACT_LIMIT,
   PAGE_REQUEST_HOT_UPDATE_MARKER,
@@ -8,11 +9,10 @@ import {
   PAGE_REQUESTS_REASON_LIMIT_CHARS,
 } from '../constants'
 
-import { capRequestPath } from './capRequestPath'
 import { describePageRequests } from './describePageRequests'
 import { isKeepableRequestMethod } from './isKeepableRequestMethod'
 import { isListableResponseStatus } from './isListableResponseStatus'
-import { maskPathFromLearnerSecret } from './maskPathFromLearnerSecret'
+import { keptRequestPathOf } from './keptRequestPathOf'
 import { matchedPrefixOf } from './matchedPrefixOf'
 import { operationWindowOf } from './operationWindowOf'
 import type {
@@ -199,7 +199,7 @@ export class PageRequestLog {
   /**
    * Notes a request the page sent, when it is a request of the application.
    *
-   * A request is accepted when its URL's origin is the application's, its resource type is `Document`, `XHR` or `Fetch`, its path is no development tooling path and its method is an HTTP token. It is placed in its window by the wall time the page sent it. The first {@link PAGE_REQUEST_FACT_LIMIT} accepted requests of a window are kept to follow their end; later ones are only counted. One whose loader id belongs to a document load seen before the latest entry request ({@link PageRequestLog.noteEntryRequested}) is the earlier load's: it is counted in the summary and journaled, never kept or counted in a window. Its path is cut at the segment that holds a learner secret, and never holds a query or a fragment ({@link maskPathFromLearnerSecret}). A redirect hop is a request of its own, and the redirect's response ends the hop before it.
+   * A request is accepted when its URL's origin is the application's, its resource type is `Document`, `XHR` or `Fetch`, its path is no development tooling path and its method is an HTTP token. It is placed in its window by the wall time the page sent it. The first {@link PAGE_REQUEST_FACT_LIMIT} accepted requests of a window are kept to follow their end; later ones are only counted. One whose loader id belongs to a document load seen before the latest entry request ({@link PageRequestLog.noteEntryRequested}) is the earlier load's: it is counted in the summary and journaled, never kept or counted in a window. Its path is cut at the segment that holds a learner secret, masked, and always of the shape a saved study accepts, never a query or a fragment ({@link keptRequestPathOf}). A redirect hop is a request of its own, and the redirect's response ends the hop before it.
    * @param event - The fields of `Network.requestWillBeSent` the log reads.
    * @returns Whether the request was accepted and, for each of the first {@link PAGE_REQUEST_JOURNAL_LIMIT} accepted requests, the record the caller journals as `page.request-sent`.
    * @example
@@ -241,9 +241,10 @@ export class PageRequestLog {
       0,
       Math.round(wallTimeMs - (windowStartMs ?? wallTimeMs)),
     )
-    const path = capRequestPath(
-      this.maskText(maskPathFromLearnerSecret(url, this.learnerSecrets())),
-    )
+    const path = keptRequestPathOf(url, {
+      maskText: this.maskText,
+      learnerSecrets: this.learnerSecrets(),
+    })
     // A request of an earlier load (the saved-session warm-up) whose event came late is counted and journaled, never kept, listed or counted as omitted.
     if (!isEarlierLoad)
       this.keep(event.requestId, window, {
@@ -310,16 +311,18 @@ export class PageRequestLog {
 
   /**
    * Marks the page's requests as unobservable, after `Network.enable` was refused: every later fact reads `available: false`.
-   * @param refusal - The refusal's message; only its first line is kept, masked.
+   * @param refusal - The refusal's message; it is masked whole, and only its first line is kept: the text before its first line break or other control character ({@link LINE_BREAK_OR_CONTROL_CHARACTER_PATTERN}), so the saved sentence stays on one line.
    * @returns The masked first line the facts name, which the run journals once as `page.requests-unavailable`.
    * @example log.markUnavailable('Network domain is not available\nat …') // => 'Network domain is not available'
    */
   markUnavailable(refusal: string): string {
-    const firstLine = refusal.split(/\r?\n/, 1)[0]?.trim() ?? ''
-    const maskedReason = this.maskText(
-      firstLine === '' ? 'no reason was given' : firstLine,
-    )
-    // Masked first, then cut: the fact is saved with the study, so its sentence stays bounded whatever the editor's message holds.
+    // Masked before any cut, so a secret across a line break or the length bound is hidden whole.
+    const firstLine =
+      this.maskText(refusal)
+        .split(LINE_BREAK_OR_CONTROL_CHARACTER_PATTERN, 1)[0]
+        ?.trim() ?? ''
+    const maskedReason = firstLine === '' ? 'no reason was given' : firstLine
+    // The fact is saved with the study, so its sentence stays bounded whatever the editor's message holds.
     this.unavailableReason =
       maskedReason.length <= PAGE_REQUESTS_REASON_LIMIT_CHARS
         ? maskedReason

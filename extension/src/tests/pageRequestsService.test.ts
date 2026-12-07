@@ -34,16 +34,21 @@ async function resourceText(service: StudyService, uri: string) {
  * Starts a version 3 study through a real {@link StudyService} on the run harness, with one password operation whose browser stop pauses in the page's handler, and waits until the run is prepared, before any operation is sent.
  * Why it exists: the study is saved by the service from the real run, both before its first pause and at it.
  * @param context - The test.
+ * @param extra - Further harness options (a Vite run whose mask knows its env-file values).
  * @returns The service, the run's start receipt and record, the library the study is saved in and the harness.
  * @example const { service, record } = await runBeforeItsFirstPause(context)
  */
-async function runBeforeItsFirstPause(context: TestContext) {
+async function runBeforeItsFirstPause(
+  context: TestContext,
+  extra: Partial<Parameters<typeof configuredRuntimeHarness>[3]> = {},
+) {
   let service: StudyService | undefined, books: RepositoryBookStore | undefined
   context.after(async () => {
     await service?.shutdown()
     books?.dispose()
   })
   const harness = await configuredRuntimeHarness(context, undefined, [], {
+    ...extra,
     operations: {
       operations: [
         {
@@ -116,12 +121,20 @@ async function runBeforeItsFirstPause(context: TestContext) {
  * Runs a version 3 study through a real {@link StudyService} on the run harness: the learner types a password at operation 1, whose browser stop pauses in the page's handler, and while that pause is read the page's search request for the typed text arrives, sent at the operation's input.
  * Why it exists: the agent reads the pause's `pageRequests` through the service's resources and the study is saved by the service; both need the real run and the real service together.
  * @param context - The test.
+ * @param request.path - The path of the page's request; by default the search for the typed text.
+ * @param request.extra - Further harness options ({@link runBeforeItsFirstPause}).
  * @returns The service, the run's record, the library the study is saved in and the harness, with the browser pause committed.
  * @example const { service, record } = await pausedRunWithSearchRequest(context)
  */
-async function pausedRunWithSearchRequest(context: TestContext) {
+async function pausedRunWithSearchRequest(
+  context: TestContext,
+  request: {
+    path?: string
+    extra?: Partial<Parameters<typeof configuredRuntimeHarness>[3]>
+  } = {},
+) {
   const { service, receipt, record, library, harness } =
-    await runBeforeItsFirstPause(context)
+    await runBeforeItsFirstPause(context, request.extra)
   const releaseRead = harness.holdCallFrameEvaluations()
   service.action(
     { ...receipt, key: 'one', action: 'repository-operation' },
@@ -137,7 +150,7 @@ async function pausedRunWithSearchRequest(context: TestContext) {
     .events.find((event) => event.type === 'input.dispatched')!
   harness.pageRequest.start(
     'search-1',
-    `${APP_ORIGIN}/search/${SECRET}`,
+    `${APP_ORIGIN}${request.path ?? `/search/${SECRET}`}`,
     'Fetch',
     'main',
     'GET',
@@ -227,6 +240,38 @@ test('a study saved from a pause with pageRequests is format 26 and keeps the pa
     `${study.id}.study.meta.v26.json`,
     `${study.id}.study.v26.json`,
   ])
+  assert.deepEqual(listed, ['v26'])
+})
+
+// Value: protects=a study of a real Vite run whose mask hides an env-file value that starts a request path (`VITE_API_BASE=/api/v1`) saves, as format 26 with the pause's fact, its path keeping the leading "/" (Cycle 0167 review: captureStudy threw a ZodError at that checkpoint and at every later one, "History not saved"); fails_when=the run keeps the path as `[masked]/invoices`, so the save throws, drops the fact or keeps the study at its base format; why_new=the service test above runs with no env value in the run's mask; seam=maskedValues stands in for the launcher's env-file values; no_claim=a real Vite launcher and page (the harness stands in for both)
+test('a study of a Vite run whose mask hides the start of a request path saves as format 26 with the fact', async (context) => {
+  // Arrange
+  const { service, record, library, harness } =
+    await pausedRunWithSearchRequest(context, {
+      path: '/api/v1/invoices',
+      extra: { adapter: 'vite-dev', maskedValues: ['/api/v1'] },
+    })
+  const fact = plain(harness.run.view().snapshots[0]!.pageRequests)
+  // Act
+  const study = await captureStudy(service, record, library.workspaceKey)
+  assert.ok(study)
+  await library.saveStudy(study)
+  const listed = (await library.list()).map((entry) => entry.format)
+  // Assert: the saved study, then the live pause it was saved from
+  assert.equal(study.version, 26)
+  assert.deepEqual(
+    study.observations.map((observation) => plain(observation.pageRequests)),
+    [fact],
+  )
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    fact.requests.map((request) => [request.method, request.path]),
+    [['GET', '/[masked]/invoices']],
+  )
+  assert.match(
+    fact.sentence,
+    /^Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET \/\[masked\]\/invoices \(\d+ ms after the input, no answer yet\)\.$/,
+  )
   assert.deepEqual(listed, ['v26'])
 })
 

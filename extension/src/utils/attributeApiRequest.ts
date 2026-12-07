@@ -9,9 +9,8 @@ import {
 } from '../constants'
 
 import { apiRequestFactOf, type ApiRequestDecision } from './apiRequestFactOf'
-import { capRequestPath } from './capRequestPath'
 import { isKeepableRequestMethod } from './isKeepableRequestMethod'
-import { maskPathFromLearnerSecret } from './maskPathFromLearnerSecret'
+import { keptRequestPathOf } from './keptRequestPathOf'
 import { matchedPrefixOf } from './matchedPrefixOf'
 
 /** The `Network.requestWillBeSent` fields {@link ApiRequestTracker} reads. */
@@ -220,12 +219,8 @@ export class ApiRequestTracker {
       isKeepableRequestMethod(method) &&
       !mayHaveLostCandidate
     ) {
-      // Cut at the producer so the saved study stays valid; the sentence names the same path. A learner secret in the path cuts it at that segment first, as in the pause's `pageRequests`, because this fact is saved with the study.
-      const path = capRequestPath(
-        pause.maskText(
-          maskPathFromLearnerSecret(new URL(only.url), pause.learnerSecrets),
-        ),
-      )
+      // Built as the pause's `pageRequests` paths are, so the saved study stays valid: cut at a learner secret, masked, of the saved shape and bounded; the sentence names the same path.
+      const path = keptRequestPathOf(new URL(only.url), pause)
       decision = {
         state: 'attributed',
         method,

@@ -17,6 +17,7 @@ import { maskLearningSummaryText } from './maskLearningSummaryText'
 import { observationOfFormat } from './observationOfFormat'
 import { projectSavedOperations } from './projectSavedOperations'
 import { redactPreparedConfiguration } from './redactPreparedConfiguration'
+import { savedPageRequestsOf } from './savedPageRequestsOf'
 import {
   studyFormatOfEvidence,
   studyRulesVersionOf,
@@ -114,12 +115,17 @@ export async function captureStudy(
         throw new Error(
           'Configured snapshot differs from its committed source/receipt.',
         )
-      // The format 8 pause fields and `pageRequests` are kept or dropped once, by observationOfFormat, when the study is assembled below; `pageRequests` is the pause's own fact, key for key (format 26).
+      // The format 8 pause fields and `pageRequests` are kept or dropped once, by observationOfFormat, when the study is assembled below; `pageRequests` is the pause's own fact, key for key (format 26), kept only when the saved schema accepts it, so one fact never fails the whole save.
       // `preparationRequest` is a live field of the run resource; it is never saved, so the strict observation schema never sees it.
-      const { preparationRequest: _preparationRequest, ...saved } = snapshot
+      const {
+        preparationRequest: _preparationRequest,
+        pageRequests: _pageRequests,
+        ...saved
+      } = snapshot
       observations.push(
         configuredObservationSchema.parse({
           ...saved,
+          ...savedPageRequestsOf(snapshot, record.runtime),
           snapshotUri,
           interpretations,
         }),

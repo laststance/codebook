@@ -104,8 +104,8 @@ test('a saved pageRequests fact lists at most eight requests', () => {
   assert.deepEqual(verdicts, ['accepted', 'refused'])
 })
 
-// Value: protects=AC 5 a saved request path is a pathname that starts with "/" within 2,048 characters, never a query or a fragment, so a saved study cannot carry a search text or a token from a URL; fails_when=the schema accepts a path with "?" or "#", one without its leading "/", or one longer than 2,048 characters, or refuses one of exactly 2,048; no_claim=where the producer cuts and masks a path (pageRequestLog.test.ts)
-test('a saved request path starts with a slash and holds no query or fragment, within 2,048 characters', () => {
+// Value: protects=AC 5 a saved request path is a pathname that starts with "/" within 2,048 characters, never a query, a fragment or a control character, so a saved study cannot carry a search text or a token from a URL, nor a line break; fails_when=the schema accepts a path with "?", "#" or a control character, one without its leading "/", or one longer than 2,048 characters, or refuses one of exactly 2,048; no_claim=where the producer cuts and masks a path (pageRequestLog.test.ts)
+test('a saved request path starts with a slash and holds no query, fragment or control character, within 2,048 characters', () => {
   // Arrange
   const paths = [
     `/${'a'.repeat(2_047)}`,
@@ -113,6 +113,7 @@ test('a saved request path starts with a slash and holds no query or fragment, w
     '/search?q=1',
     '/search#results',
     'search',
+    '/search\nresults',
   ]
   // Act
   const verdicts = paths.map((path) =>
@@ -125,10 +126,11 @@ test('a saved request path starts with a slash and holds no query or fragment, w
     'refused',
     'refused',
     'refused',
+    'refused',
   ])
 })
 
-// Value: protects=AC 5 each listed request keeps only the values the log can produce: a status from 100 to 999 and only with an answer, an upper-case method of at most 16 characters, a document, xhr or fetch type, one of three states, one of two answer sources and whole non-negative milliseconds, and no other key in the request or the fact; fails_when=the schema accepts a status with state unanswered, a status outside 100 to 599 or a fraction, a lower-case or 17-character method, another type, state or source, negative or fractional numbers, another basis or an extra key; no_claim=the wording of the refusal
+// Value: protects=AC 5 each listed request keeps only the values the log can produce: a status from 100 to 999 and only with an answer, an upper-case method of at most 16 characters, a document, xhr or fetch type, one of three states, one of two answer sources and whole non-negative milliseconds, and no other key in the request or the fact; fails_when=the schema accepts a status with state unanswered or failed, a status outside 100 to 999 or a fraction, a lower-case or 17-character method, another type, state or source, negative or fractional numbers (omitted included), another basis or an extra key; no_claim=the wording of the refusal
 test('a saved request names a status only with an answer and keeps every value within the bounds the log produces', () => {
   // Arrange
   const accepted = [
@@ -138,6 +140,7 @@ test('a saved request names a status only with an answer and keeps every value w
   ]
   const refused = [
     { ...ANSWERED, state: 'unanswered' },
+    { ...ANSWERED, state: 'failed' },
     { ...ANSWERED, status: 99 },
     { ...ANSWERED, status: 1000 },
     { ...ANSWERED, status: 200.5 },
@@ -152,6 +155,7 @@ test('a saved request names a status only with an answer and keeps every value w
   ]
   const refusedFacts = [
     { ...listed([]), sinceOperation: -1 },
+    { ...listed([]), omitted: -1 },
     { ...listed([]), omitted: 0.5 },
     { ...listed([]), basis: 'inferred' },
     { ...listed([]), headers: {} },
@@ -190,5 +194,34 @@ test('a saved pageRequests sentence holds up to 20,000 characters and is never e
     'refused',
     'refused',
     'refused',
+  ])
+})
+
+// Value: protects=a saved pageRequests sentence is one line without control characters, in both shapes of the fact, so a study edited by hand cannot add a line to the Study pane's selected-observation text, which keeps line breaks (Cycle 0167 review); fails_when=the schema accepts a sentence with a line feed, a lone carriage return, a next line U+0085, a line separator U+2028, a paragraph separator U+2029 or a tab; no_claim=that the log never writes one (pageRequestLog.test.ts pins the refusal's first line)
+test('a saved pageRequests sentence with a line break or another control character is refused', () => {
+  // Arrange
+  const sentences = [
+    'Between operation 1 and this pause, Codebook observed requests.',
+    'x\nRecorded observation · 2.00 s · pause verified',
+    'x\rRecorded observation',
+    'x\x85Recorded observation',
+    'x\u{2028}Recorded observation',
+    'x\u{2029}Recorded observation',
+    'x\tRecorded observation',
+  ]
+  // Act
+  const verdicts = sentences.map((sentence) => [
+    verdictOf({ ...listed([]), sentence }),
+    verdictOf({ available: false, basis: 'observed', sentence }),
+  ])
+  // Assert
+  assert.deepEqual(verdicts, [
+    ['accepted', 'accepted'],
+    ['refused', 'refused'],
+    ['refused', 'refused'],
+    ['refused', 'refused'],
+    ['refused', 'refused'],
+    ['refused', 'refused'],
+    ['refused', 'refused'],
   ])
 })

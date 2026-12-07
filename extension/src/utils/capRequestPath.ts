@@ -6,7 +6,7 @@ import {
 /**
  * Keeps a masked request path within {@link API_REQUEST_PATH_LIMIT_CHARS}, ending a cut path with {@link API_REQUEST_PATH_ELLIPSIS}.
  *
- * Why it exists: a request path is named in a fact the chat relays and, for an `apiRequest`, saved with the study, so a hostile page cannot make it grow without bound. Called by {@link ApiRequestTracker.attribute} and by {@link PageRequestLog.start}, after the path was masked.
+ * Why it exists: a request path is named in a fact the chat relays and, for an `apiRequest`, saved with the study, so a hostile page cannot make it grow without bound. Called by {@link keptRequestPathOf}, for both request facts, after the path was masked and given the saved shape.
  * @param path - The masked pathname (no query, no fragment).
  * @returns `path` itself when it fits, otherwise its beginning ending with the ellipsis, exactly {@link API_REQUEST_PATH_LIMIT_CHARS} characters long.
  * @example

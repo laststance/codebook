@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { configuredObservationSchema } from '../configuredStudySchemas'
 import { ApiRequestTracker } from '../utils/attributeApiRequest'
+
+import { createOperationsStudy } from './utils/createOperationsStudy'
 
 const PORT = 4100
 // Wall time (s) and monotonic base: window 1000 s .. 1010 s.
@@ -255,6 +258,37 @@ test('a 3000-character path is cut to the 2048-character limit with an ellipsis,
   assert.equal(fact.state === 'attributed' && fact.path, expectedPath)
   assert.equal(fact.state === 'attributed' && fact.path.length, 2048)
   assert.match(fact.sentence, new RegExp(`POST ${expectedPath},`))
+})
+
+test('an API path that starts with a masked value keeps its leading slash, so the saved apiRequest fact parses', () => {
+  // protects=the saved apiRequest fact of an apiServer run never loses its path's leading "/" to the run's mask (an `.env` value `VITE_API_BASE=/api/v1` of the API or the app, or a whole path such as `/graphql`), so the study of that run still saves (Cycle 0167 review: the same failure as pageRequests, older than that cycle); fails_when=the fact keeps `[masked]/invoices` or `[masked]`, which the saved observation schema refuses, or the sentence names another path than the fact; no_claim=which values a launcher loads into the run's mask (the test's mask knows two values) and the format rules of a saved apiRequest (studyFormat19.test.ts)
+  // Arrange
+  const mask = (text: string) =>
+    text.replaceAll('/api/v1', '[masked]').replaceAll('/graphql', '[masked]')
+  const invoices = new ApiRequestTracker(PORT)
+  start(invoices, 'a', 1005, `http://localhost:${PORT}/api/v1/invoices`)
+  const graphql = new ApiRequestTracker(PORT)
+  start(graphql, 'b', 1005, `http://localhost:${PORT}/graphql`)
+  const observation = createOperationsStudy().observations[0]!
+  // Act
+  const facts = [judge(invoices, mask), judge(graphql, mask)]
+  // Assert
+  assert.deepEqual(
+    facts.map((fact) => fact.state === 'attributed' && fact.path),
+    ['/[masked]/invoices', '/[masked]'],
+  )
+  assert.match(facts[0]!.sentence, /POST \/\[masked\]\/invoices,/)
+  assert.match(facts[1]!.sentence, /POST \/\[masked\],/)
+  assert.deepEqual(
+    facts.map(
+      (fact) =>
+        configuredObservationSchema.safeParse({
+          ...observation,
+          apiRequest: fact,
+        }).success,
+    ),
+    [true, true],
+  )
 })
 
 test('a request redirected away from the API origin stops being a candidate', () => {

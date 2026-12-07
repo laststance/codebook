@@ -2591,6 +2591,8 @@ export const NOTICE_PARTIAL_LINE_LIMIT_CHARS = 512
 export const API_REQUEST_PATH_LIMIT_CHARS = 2_048
 /** The marker that ends an `apiRequest` path cut to {@link API_REQUEST_PATH_LIMIT_CHARS}. */
 export const API_REQUEST_PATH_ELLIPSIS = '…'
+/** The shape of a request path a saved request fact (`apiRequest`, `pageRequests`) keeps: it starts with `/` and holds no `?`, no `#` and no C0 control character or DEL. The saved schema and {@link keptRequestPathOf}, which builds every such path, share it, so the producer never keeps a path the schema refuses. */
+export const REQUEST_PATH_PATTERN = /^\/[^?#\x00-\x1F\x7F]*$/
 /** The fewest candidate requests an `unattributed` `several` fact may count. */
 export const API_REQUEST_SEVERAL_MIN_COUNT = 2
 /** The highest study format this Codebook reads; a saved study above it is listed as saved by a newer Codebook. */
@@ -4217,6 +4219,9 @@ export const PAGE_REQUEST_FACT_LIMIT = 8
 export const PAGE_REQUESTS_SENTENCE_LIMIT_CHARS = 20_000
 /** The most characters of a refusal's first line an unavailable `pageRequests` fact names: the message is the editor's own text of any length, and the fact is saved with the study, so its sentence stays far below {@link PAGE_REQUESTS_SENTENCE_LIMIT_CHARS}. */
 export const PAGE_REQUESTS_REASON_LIMIT_CHARS = 300
+/** A character a saved `pageRequests` sentence never holds: a control character (a line feed, a carriage return, a next line U+0085 and a tab among them) or a line or paragraph separator (U+2028, U+2029). The Study pane keeps line breaks in the selected-observation text, so one would show a line Codebook did not write. The saved schema refuses it; {@link PageRequestLog.markUnavailable} and {@link keptRequestPathOf} keep it out of what the sentence names. */
+export const LINE_BREAK_OR_CONTROL_CHARACTER_PATTERN =
+  /[\p{Cc}\u{2028}\u{2029}]/u
 /** What the replay of a format 26 study shows with an Observed moment whose pause carried no `pageRequests` fact (a pause before the entry load was requested), so an absent fact never reads as "no request was observed". */
 export const PAGE_REQUESTS_NOT_RECORDED_SENTENCE =
   'Page requests were not recorded at this moment.'
