@@ -220,13 +220,23 @@ export class PageRequestLog {
   /**
    * Marks the page's requests as unobservable, after `Network.enable` was refused: every later fact reads `available: false`.
    * @param refusal - The refusal's message; only its first line is kept, masked.
-   * @example log.markUnavailable('Network domain is not available\nat …')
+   * @returns The masked first line the facts name, which the run journals once as `page.requests-unavailable`.
+   * @example log.markUnavailable('Network domain is not available\nat …') // => 'Network domain is not available'
    */
-  markUnavailable(refusal: string): void {
+  markUnavailable(refusal: string): string {
     const firstLine = refusal.split(/\r?\n/, 1)[0]?.trim() ?? ''
     this.unavailableReason = this.maskText(
       firstLine === '' ? 'no reason was given' : firstLine,
     )
+    return this.unavailableReason
+  }
+
+  /**
+   * Says whether the page's requests can be observed: `false` once {@link PageRequestLog.markUnavailable} ran, so the run skips the flush that only a list of requests needs.
+   * @example log.isAvailable // => true until Network.enable was refused
+   */
+  get isAvailable(): boolean {
+    return this.unavailableReason === undefined
   }
 
   /**

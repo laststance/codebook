@@ -115,8 +115,12 @@ export async function captureStudy(
           'Configured snapshot differs from its committed source/receipt.',
         )
       // The format 8 pause fields are kept or dropped once, by observationOfFormat, when the study is assembled below.
-      // `preparationRequest` is a live field of the run resource; it is never saved, so the strict observation schema never sees it.
-      const { preparationRequest: _preparationRequest, ...saved } = snapshot
+      // `preparationRequest` and `pageRequests` are live fields of the run resource; they are never saved, so the strict observation schema never sees them.
+      const {
+        preparationRequest: _preparationRequest,
+        pageRequests: _pageRequests,
+        ...saved
+      } = snapshot
       observations.push(
         configuredObservationSchema.parse({
           ...saved,
