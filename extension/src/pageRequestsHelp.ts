@@ -17,7 +17,7 @@ export function pageRequestsHelp() {
       anchor: 'codebook://help/repository-browser#page-requests',
       minimumApi: PAGE_REQUESTS_MINIMUM_API,
       summary:
-        "Each pause of a browser run with operations (a version 3 configuration), of the browser or the server participant, carries pageRequests: the requests Codebook observed the page send to the application since the last operation's input. It lets you tell a stop before the page sends a request from a request that was observed. The same object is in the run resource's observations[], in the inspection resource and in the snapshot resource. A run of configuration version 1 or 2, and a run of another profile, carries none.",
+        "Each pause of a browser run with operations (a version 3 configuration), of the browser or the server participant, carries pageRequests once the page's entry load was requested: the requests Codebook observed the page send to the application since the last operation's input. It lets you tell a stop before the page sends a request from a request that was observed. The same object is in the run resource's observations[], in the inspection resource and in the snapshot resource. A pause before the page's entry load was requested (Codebook's own readiness request), a run of configuration version 1 or 2, and a run of another profile carry none.",
       versionCheck: `Read pageRequests only when codebook_status reports API ${PAGE_REQUESTS_MINIMUM_API} or later (compare the number after the dot as a whole number). An older Codebook carries no pageRequests: then say that Codebook did not observe the page's requests.`,
       fields: {
         available:
@@ -33,11 +33,11 @@ export function pageRequestsHelp() {
         'requests[].sentAfterMs':
           "Milliseconds between the window's start (the operation's input, or the entry navigation for window 0) and the request.",
         'requests[].state':
-          "unanswered (no answer yet when the fact was built), answered or failed. The state is as it stands when the fact is built, after Codebook confirmed with the page's connection that it had received what the page had sent.",
+          "unanswered: no response had started when the fact was built. answered: the response's status code arrived (it is in status); its body may still be arriving, so answered does not say that the server finished the request. failed: the request failed or the page cancelled it. The state is as it stands when the fact is built, after Codebook confirmed with the page's connection that it had received what the page had sent.",
         'requests[].status':
           "The response's status code, present only when state is answered.",
         omitted:
-          'How many accepted requests of the window lie beyond the eight listed, counted when the fact is built. They are not listed, and a few of them may have been sent while the pause was being read.',
+          'How many accepted requests of the window lie beyond its first eight, counted when the fact is built. They are not listed, a request you look for may be among them, and a few of them may have been sent while the pause was being read.',
         settled:
           "false when the page's connection did not confirm in time (or refused the confirmation), so the list may miss a request. The pause is still committed.",
         basis:
@@ -46,14 +46,16 @@ export function pageRequestsHelp() {
           'The wording to relay as it is. It names only what was observed: it never says that a request was caused by the paused code and never that none was sent, only that none was observed.',
       },
       window:
-        "The window of a pause is the time between the last operation's input and the pause (or, before the first operation, between the entry navigation and the pause). A request the page sends after the pause's own time, the moment Codebook first observed the pause, belongs to no earlier pause's fact.",
-      kept: "A request counts only when it goes to the application's own origin and is a document, XHR or fetch request; the development server's own tooling requests (hot updates, static chunks and the like) are left out. Only the method and the path are kept, never a query, a fragment, a header or a body.",
+        "The window of a pause is the time between the last operation's input and the pause (or, before the first operation, between the request of the entry load and the pause; a load Codebook repeats, as after the warm-up of a saved-session run, starts that window again). A request the page sends after the pause's own time, the moment Codebook first observed the pause, belongs to no earlier pause's fact.",
+      kept: "A request counts only when it is an http or https request to the application's own origin (in a run with an apiServer also to that API server) and is a document, XHR or fetch request; the development server's own tooling requests (hot updates, static chunks, Metro's and Expo's development endpoints and the like) are left out. A request to any other origin is never listed, so its absence says nothing. Only the method and the path are kept, never a query, a fragment, a header or a body.",
       live: 'The fact is live only. A saved study and its replay do not keep the list in this version, so never describe a request list as part of the replay.',
       rules: [
-        'Say that the page sent a request only when pageRequests.requests lists it, and relay pageRequests.sentence as it is.',
-        "When it lists no request for what the paused code is about to do (an empty list, or a list without that path), say that no such request was observed yet at this pause. Never say that none was sent: a source line alone never proves a sent request, and a request sent after the pause's own time is not in the list.",
+        'Say that the page sent a request only when pageRequests.requests lists it, by method and path, and relay pageRequests.sentence as it is.',
+        "Every listed request was sent at or before the pause. At a browser pause the page's code stands still, so no listed request is the one the paused line is about to send, even when a listed request has the same method and path (a page that polls, for example).",
+        "When it lists no request for what the paused code is about to do (an empty list, or a list without that path) and omitted is 0, say that no such request was observed yet at this pause. Never say that none was sent: a source line alone never proves a sent request, and a request sent after the pause's own time is not in the list. When omitted is above 0, say only that the request is not among the listed ones: it may be among the unlisted.",
         'When settled is false, say that the list may be incomplete. When omitted is above 0, say that more requests of the window are not listed.',
-        "When pageRequests is absent or its available is false, say that Codebook did not observe the page's requests. Never read that as no request having been sent.",
+        "answered says that the response's status arrived, not that the response is complete or that the server finished its work, and failed includes a request the page cancelled. Say that a request completed only when something you observed shows it.",
+        `When available is false, or codebook_status reports an API older than ${PAGE_REQUESTS_MINIMUM_API}, say that Codebook did not observe the page's requests wherever your explanation turns on a request, and never read that as no request having been sent. A pause that carries no pageRequests on API ${PAGE_REQUESTS_MINIMUM_API} or later (before the page's entry load was requested, or a run of another kind) says nothing about requests.`,
         'A listed request is an observed fact; which line of code caused it is source reasoning, so label it as such and name the paused line as its cause only when the source shows it.',
       ],
     },

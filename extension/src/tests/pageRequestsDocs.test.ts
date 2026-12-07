@@ -23,7 +23,7 @@ function readPackaged(...segments: string[]): Promise<string> {
   return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
 }
 
-// Value: protects=the bundled skill tells the chat, within the first 46,080 bytes that Antigravity's agent reads, to say the page sent a request only when pageRequests lists it, to say "not observed yet" (never "none was sent") at a pause before the request, to say Codebook did not observe the requests when the fact is absent or unavailable, and to keep a listed request apart from the line that caused it; fails_when=one of the five rules, the API 1.48 gate or the unsettled-list clause leaves the paragraph, the paragraph moves out of the browser-run guidance, or its last byte reaches offset 46,080; no_claim=that a chat follows the paragraph (native checks own that)
+// Value: protects=the bundled skill tells the chat, within the first 46,080 bytes that Antigravity's agent reads, to say the page sent a request only when pageRequests lists it, that a listed request was sent before the pause, to say "not observed yet" (never "none was sent") at a pause before the request and only "not among the listed ones" when requests are omitted, that answered is no completed response, to say Codebook did not observe the requests when the fact is unavailable or the API is older, and to keep a listed request apart from the line that caused it; fails_when=one of these rules, the API 1.48 gate or the unsettled-list clause leaves the paragraph, the paragraph moves out of the browser-run guidance (or the Browser runs paragraph it follows is gone), or its last byte reaches offset 46,080; no_claim=that a chat follows the paragraph (native checks own that)
 test('the bundled skill states the pageRequests rules for a browser pause inside its first 46,080 bytes', async () => {
   // Arrange
   const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
@@ -37,16 +37,22 @@ test('the bundled skill states the pageRequests rules for a browser pause inside
     'each pause of a browser run with operations carries `pageRequests`',
     'Say the page sent a request only when `pageRequests.requests` lists it',
     'relay `pageRequests.sentence` as it is',
-    'When it lists no request for what the paused code is about to do (an empty list, or a list without that path)',
+    'Every listed request was sent at or before the pause, so at a browser pause none of them is the request the paused line is about to send',
+    'When it lists no request for what the paused code is about to do (an empty list, or a list without that path) and `omitted` is 0',
     'say that no such request was observed yet at this pause, never that none was sent',
     'a source line alone never proves a sent request',
+    'when `omitted` is above 0, say only that the request is not among the listed ones',
+    "`answered` means that the response's status arrived, not that the response is complete",
     'When `settled` is `false` the list may be incomplete: say so',
-    "When `pageRequests` is absent or its `available` is `false`, say that Codebook did not observe the page's requests",
+    "When `available` is `false` or the API is older than 1.48, say that Codebook did not observe the page's requests",
+    'a request to another origin is never listed',
     'A listed request is an observed fact; which line of code caused it is source reasoning',
   ].filter((phrase) => !paragraph.includes(phrase))
+  const browserRunsStart = skill.indexOf('**Browser runs.**')
   // Assert
   assert.deepEqual(missing, [])
-  assert.ok(skill.indexOf('**Browser runs.**') < start)
+  assert.ok(browserRunsStart >= 0)
+  assert.ok(browserRunsStart < start)
   assert.ok(start < skill.indexOf('**A Next app below the repository root'))
   assert.equal(lastByteOffset < 46_080, true)
 })
@@ -73,7 +79,12 @@ test('the served repository-browser help documents the pageRequests fact, its wi
     'The fact is live only',
     'never describe a request list as part of the replay',
     'relay pageRequests.sentence as it is',
-    'say that no such request was observed yet at this pause. Never say that none was sent',
+    'Every listed request was sent at or before the pause',
+    'and omitted is 0, say that no such request was observed yet at this pause. Never say that none was sent',
+    'When omitted is above 0, say only that the request is not among the listed ones',
+    "answered says that the response's status arrived, not that the response is complete",
+    'A request to any other origin is never listed, so its absence says nothing',
+    "A pause before the page's entry load was requested",
     'When settled is false, say that the list may be incomplete',
     "say that Codebook did not observe the page's requests",
     'which line of code caused it is source reasoning',
@@ -108,7 +119,11 @@ test('the README describes the pageRequests fact, what the chat says with it and
   // Act
   const missing = [
     "- **Page requests at each pause (MCP API 1.48).** Each pause of a browser run with operations carries `pageRequests`, the requests Codebook observed the page send to the application since the last operation's input",
+    "a pause before the page's entry load is requested carries none",
+    "Only `http` and `https` requests to the application's own origin count, and in a run with an `apiServer` those to that API server; a request to another origin is never listed.",
     "A request is listed by method and path only, never with its query, a header or a body, oldest first, as the window's first eight requests sent at or before the pause",
+    "its response's status arrived (the response itself may still be arriving), or it failed or was cancelled",
+    'when the window holds more than the eight listed, it says only that the request is not among the listed ones',
     "The chat says the page sent a request only when the list shows it and relays the fact's sentence as it is",
     'it says that no such request was observed yet, never that none was sent, because a source line alone does not prove a sent request',
     "When the list may be incomplete (`settled: false`) or the editor did not let Codebook observe the page's requests (`available: false`), the sentence says so",
