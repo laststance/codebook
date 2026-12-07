@@ -128,18 +128,18 @@ test('a saved request path starts with a slash and holds no query or fragment, w
   ])
 })
 
-// Value: protects=AC 5 each listed request keeps only the values the log can produce: a status from 100 to 599 and only with an answer, an upper-case method of at most 16 characters, a document, xhr or fetch type, one of three states, one of two answer sources and whole non-negative milliseconds, and no other key in the request or the fact; fails_when=the schema accepts a status with state unanswered, a status outside 100 to 599 or a fraction, a lower-case or 17-character method, another type, state or source, negative or fractional numbers, another basis or an extra key; no_claim=the wording of the refusal
+// Value: protects=AC 5 each listed request keeps only the values the log can produce: a status from 100 to 999 and only with an answer, an upper-case method of at most 16 characters, a document, xhr or fetch type, one of three states, one of two answer sources and whole non-negative milliseconds, and no other key in the request or the fact; fails_when=the schema accepts a status with state unanswered, a status outside 100 to 599 or a fraction, a lower-case or 17-character method, another type, state or source, negative or fractional numbers, another basis or an extra key; no_claim=the wording of the refusal
 test('a saved request names a status only with an answer and keeps every value within the bounds the log produces', () => {
   // Arrange
   const accepted = [
     { ...ANSWERED, status: 100 },
-    { ...ANSWERED, status: 599, answeredBy: 'service-worker' },
+    { ...ANSWERED, status: 999, answeredBy: 'service-worker' },
     { ...ANSWERED, method: 'PROPFINDPROPFIND' },
   ]
   const refused = [
     { ...ANSWERED, state: 'unanswered' },
     { ...ANSWERED, status: 99 },
-    { ...ANSWERED, status: 600 },
+    { ...ANSWERED, status: 1000 },
     { ...ANSWERED, status: 200.5 },
     { ...ANSWERED, method: 'post' },
     { ...ANSWERED, method: 'PROPFINDPROPFINDX' },

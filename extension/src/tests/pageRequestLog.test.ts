@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { pageRequestsFactSchema } from '../configuredStudySchemas'
 import { maskLearnerSecretText } from '../utils/maskLearnerSecretText'
 import { PageRequestLog } from '../utils/pageRequestLog'
 
@@ -1482,4 +1483,50 @@ test('a refusal with an empty message still gives a readable unavailable sentenc
     fact.sentence,
     "Codebook could not observe the page's requests in this editor (no reason was given), so it cannot tell whether the page sent one.",
   )
+})
+
+// Value: protects=an unavailable fact names at most 300 characters of the editor's refusal, cut after masking, so its sentence stays within what a saved study accepts whatever the message holds; fails_when=a long refusal makes a sentence the saved observation schema refuses, which would fail the save; no_claim=which refusals real editors give
+test('a long refusal is cut to 300 characters in the unavailable sentence, which a saved study accepts', () => {
+  // Arrange
+  const log = newLog()
+  // Act
+  log.markUnavailable('x'.repeat(30_000))
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    settled: true,
+  })
+  // Assert
+  assert.equal(
+    fact.sentence,
+    `Codebook could not observe the page's requests in this editor (${'x'.repeat(299)}…), so it cannot tell whether the page sent one.`,
+  )
+  assert.equal(pageRequestsFactSchema.safeParse(fact).success, true)
+})
+
+// Value: protects=a listed request names only a status a saved study accepts (a whole number from 100 to 999), so a server's unusual answer never fails a save: 999 is named, and 1000, 99 or a fraction leaves the request answered without a status; fails_when=the log keeps a status the saved observation schema refuses, or the schema refuses 999; no_claim=which statuses real servers send
+test('a response status is named from 100 to 999, and any other value leaves the request answered without a status', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  for (const requestId of ['high', 'over', 'under', 'fraction'])
+    log.start(requestEvent({ requestId }))
+  // Act
+  log.answered('high', 999)
+  log.answered('over', 1000)
+  log.answered('under', 99)
+  log.answered('fraction', 200.5)
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(
+    fact.available && fact.requests.map(({ state, status }) => [state, status]),
+    [
+      ['answered', 999],
+      ['answered', undefined],
+      ['answered', undefined],
+      ['answered', undefined],
+    ],
+  )
+  assert.equal(pageRequestsFactSchema.safeParse(fact).success, true)
 })

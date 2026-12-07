@@ -4214,6 +4214,12 @@ export const API_REQUEST_COUNT_LIMIT = ROUTE_HANDLER_REQUEST_LIMIT
 export const PAGE_REQUEST_FACT_LIMIT = 8
 /** The longest `sentence` a saved `pageRequests` fact may hold: the sentence repeats every listed path, so eight requests with {@link API_REQUEST_PATH_LIMIT_CHARS} paths (about 17,400 characters) exceed the {@link MAX_UI_TEXT_CHARS} of other saved texts. */
 export const PAGE_REQUESTS_SENTENCE_LIMIT_CHARS = 20_000
+/** The most characters of a refusal's first line an unavailable `pageRequests` fact names: the message is the editor's own text of any length, and the fact is saved with the study, so its sentence stays far below {@link PAGE_REQUESTS_SENTENCE_LIMIT_CHARS}. */
+export const PAGE_REQUESTS_REASON_LIMIT_CHARS = 300
+/** The lowest response status a listed page request names: a browser delivers three-digit status codes only. */
+export const PAGE_REQUEST_STATUS_MIN = 100
+/** The highest response status a listed page request names: a server may answer outside the registered classes, up to 999. */
+export const PAGE_REQUEST_STATUS_MAX = 999
 /** The most page requests one run journals as `page.request-sent`; the later ones are only counted in the `page.requests-summary` at cleanup, so a page that polls cannot fill the run's journal. */
 export const PAGE_REQUEST_JOURNAL_LIMIT = 40
 /** The longest the pause waits for the page's connection to answer the flush that comes before a `pageRequests` fact is read: a request event and a pause travel on different connections, so one quiet request on the page's own connection (`Performance.getMetrics`, which the page answers also while a navigation waits for its response) proves the events sent before its answer have arrived. A later answer makes the fact `settled: false` and never fails the pause. */

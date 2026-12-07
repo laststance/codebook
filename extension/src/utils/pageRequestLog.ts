@@ -5,11 +5,13 @@ import {
   PAGE_REQUEST_IGNORED_PATH_PREFIXES,
   PAGE_REQUEST_IGNORED_PATHS,
   PAGE_REQUEST_JOURNAL_LIMIT,
+  PAGE_REQUESTS_REASON_LIMIT_CHARS,
 } from '../constants'
 
 import { capRequestPath } from './capRequestPath'
 import { describePageRequests } from './describePageRequests'
 import { isKeepableRequestMethod } from './isKeepableRequestMethod'
+import { isListableResponseStatus } from './isListableResponseStatus'
 import { maskPathFromLearnerSecret } from './maskPathFromLearnerSecret'
 import { matchedPrefixOf } from './matchedPrefixOf'
 import { operationWindowOf } from './operationWindowOf'
@@ -278,7 +280,8 @@ export class PageRequestLog {
     const request = this.keptById.get(requestId)
     if (request?.state !== 'unanswered') return
     request.state = 'answered'
-    request.status = status
+    // A status outside what a browser delivers is not named: the request still reads answered, and the saved fact stays within its schema.
+    if (isListableResponseStatus(status)) request.status = status
     // The memory cache is told before the response, by `Network.requestServedFromCache`, and its response names no source of its own.
     if (answeredBy !== undefined) request.answeredBy = answeredBy
   }
@@ -313,9 +316,14 @@ export class PageRequestLog {
    */
   markUnavailable(refusal: string): string {
     const firstLine = refusal.split(/\r?\n/, 1)[0]?.trim() ?? ''
-    this.unavailableReason = this.maskText(
+    const maskedReason = this.maskText(
       firstLine === '' ? 'no reason was given' : firstLine,
     )
+    // Masked first, then cut: the fact is saved with the study, so its sentence stays bounded whatever the editor's message holds.
+    this.unavailableReason =
+      maskedReason.length <= PAGE_REQUESTS_REASON_LIMIT_CHARS
+        ? maskedReason
+        : `${maskedReason.slice(0, PAGE_REQUESTS_REASON_LIMIT_CHARS - 1)}…`
     return this.unavailableReason
   }
 

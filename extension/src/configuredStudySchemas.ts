@@ -22,6 +22,8 @@ import {
   ENTRY_BROWSER_STUDY_VERSION,
   PAGE_REQUESTS_STUDY_VERSION,
   PAGE_REQUEST_FACT_LIMIT,
+  PAGE_REQUEST_STATUS_MAX,
+  PAGE_REQUEST_STATUS_MIN,
   PAGE_REQUESTS_SENTENCE_LIMIT_CHARS,
   HOLD_STUDY_VERSION,
   PRESS_STUDY_VERSION,
@@ -205,7 +207,12 @@ const pageRequestSchema = z
     /** How far the request has come: no end seen yet, the response's status code arrived (its body may still be arriving), or the load failed or was cancelled. */
     state: z.enum(['unanswered', 'answered', 'failed']),
     /** The response's status code, when `state` is `answered`. */
-    status: z.number().int().min(100).max(599).optional(),
+    status: z
+      .number()
+      .int()
+      .min(PAGE_REQUEST_STATUS_MIN)
+      .max(PAGE_REQUEST_STATUS_MAX)
+      .optional(),
     /** Present only when the answer did not come straight from the network: the browser's own cache (memory, disk or prefetch; it may have confirmed the answer with the server) or a service worker (it may have passed the request on), and Codebook did not observe whether the application's server was asked. */
     answeredBy: z.enum(['browser-cache', 'service-worker']).optional(),
   })
