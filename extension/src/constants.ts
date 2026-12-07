@@ -2593,6 +2593,12 @@ export const API_REQUEST_PATH_LIMIT_CHARS = 2_048
 export const API_REQUEST_PATH_ELLIPSIS = '…'
 /** The shape of a request path a saved request fact (`apiRequest`, `pageRequests`) keeps: it starts with `/` and holds no `?`, no `#` and no C0 control character or DEL. The saved schema and {@link keptRequestPathOf}, which builds every such path, share it, so the producer never keeps a path the schema refuses. */
 export const REQUEST_PATH_PATTERN = /^\/[^?#\x00-\x1F\x7F]*$/
+/**
+ * A request path written in plain characters: `/`-led segments of ASCII letters, digits and `.` `_` `~` `-` `,` `@` `:` `=` only. Such a path has one spelling, the one it was sent in, so a mask shown it once has seen every reading of it; {@link keptRequestPathOf} keeps nothing of any other path (`/[masked]`) and decodes none.
+ *
+ * Every other character a parsed path can hold is out, each for a reason: `%` starts a percent escape (`%2F`, the legacy `%u2713`) that a reader decodes to another text; `+` reads as a space in a form-encoded value; `&` and `;` spell an HTML entity (`&amp;`) and `&` joins form fields; `[` and `]` write the mask's own marker `[masked]`, so a mask's answer and the path it was shown share no character where the answer starts to differ; `!` `$` `'` `(` `)` `*` `|` `^` mark no encoding Codebook knows, but a path seldom needs them, and a character the set does not take costs only a path kept as `/[masked]`, while one it takes wrongly would keep a hidden value. A non-ASCII character, a space and a quote never stand raw in a parsed path: the URL parser escapes them with `%`.
+ */
+export const PLAIN_REQUEST_PATH_PATTERN = /^(?:\/[A-Za-z0-9._~,@:=-]*)+$/
 /** The fewest candidate requests an `unattributed` `several` fact may count. */
 export const API_REQUEST_SEVERAL_MIN_COUNT = 2
 /** The highest study format this Codebook reads; a saved study above it is listed as saved by a newer Codebook. */

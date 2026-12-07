@@ -80,8 +80,8 @@ test('an API pause is tied to the one open page request and names its method and
   )
 })
 
-// Value: protects=an API pause's request fact, which is saved with the study, is cut at the segment that holds a secret the learner typed for the run, also when the page spelled it with lower-case escapes that the run's text mask does not know (Cycle 0166 ship review pass 3, structured P0); fails_when=the run does not hand its live learner secrets to the attribution, or the escaped path goes to the text mask as it is, so the fact and its sentence keep `caf%c3%a9`; no_claim=a real page's spelling of a secret, a secret a page encodes twice, how the secret was typed (it is put into the run's set directly)
-test('an API pause names its request path cut at the segment that holds a secret the learner typed, whatever escapes the page spelled', async (context) => {
+// Value: protects=an API pause's request fact, which is saved with the study, keeps nothing of a request path that holds a secret the learner typed for the run in a spelling with escapes the run's text mask does not know (Cycle 0166 ship review pass 3, structured P0; Cycle 0167 ship review pass 2 redesign: a path with an escape is kept as `/[masked]` whole); fails_when=the escaped path is kept, whole or cut at the secret's segment, so the fact and its sentence keep `caf%c3%a9` or `/api/users`; no_claim=a real page's spelling of a secret, a secret a page encodes twice, how the secret was typed (it is put into the run's set directly; the earlier-run test below drives the live secrets on a plain path)
+test('an API pause keeps nothing of a request path that holds a secret the learner typed in escapes', async (context) => {
   // Arrange: the learner's secret is known to the run, and the page sends it in an API path with lower-case escapes
   const harness = await apiServerRunHarness(context)
   await openOperation(harness)
@@ -99,13 +99,11 @@ test('an API pause names its request path cut at the segment that holds a secret
   assert.deepEqual(
     {
       path: fact.path,
-      sentenceNamesMaskedPath: fact.sentence.includes(
-        'POST /api/users/[masked]',
-      ),
+      sentenceNamesMaskedPath: fact.sentence.includes('POST /[masked],'),
       sentenceKeepsSecret: fact.sentence.includes('caf'),
     },
     {
-      path: '/api/users/[masked]',
+      path: '/[masked]',
       sentenceNamesMaskedPath: true,
       sentenceKeepsSecret: false,
     },

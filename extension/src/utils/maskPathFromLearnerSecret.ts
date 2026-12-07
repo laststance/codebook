@@ -1,6 +1,7 @@
 import { REDACTION_MASK, URL_PARSER_TRIMMED_MAX_CODE_UNIT } from '../constants'
 
 import { canonicalUrlText } from './canonicalUrlText'
+import { pathQueryAndFragmentOf } from './pathQueryAndFragmentOf'
 
 /** Where a part of a URL's text ends: a `/` between path segments, the `?` that starts the query or the `#` that starts the fragment. */
 const URL_PART_BOUNDARY = /[/?#]/
@@ -123,12 +124,10 @@ export function maskPathFromLearnerSecret(
         .some((part) => part === '.' || part === '..')
     )
       return `/${REDACTION_MASK}`
-  // The URL as it was sent after its origin, without user name and password: the path, the query and the fragment, an empty query's `?` and an empty fragment's `#` included.
-  const withoutCredentials = new URL(url.href)
-  withoutCredentials.username = ''
-  withoutCredentials.password = ''
-  const sent = withoutCredentials.href.slice(withoutCredentials.origin.length)
-  const secretStart = earliestSecretStart(canonicalUrlText(sent), spellings)
+  const secretStart = earliestSecretStart(
+    canonicalUrlText(pathQueryAndFragmentOf(url)),
+    spellings,
+  )
   // A secret wholly in the query or the fragment leaves the path as it is.
   if (
     secretStart === undefined ||

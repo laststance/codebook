@@ -1028,7 +1028,7 @@ test('a token in a request path of a Next run is redacted in the fact, its sente
   )
 })
 
-// Value: protects=a learner secret the learner typed for the run cuts the page request's path at its segment, and the fact, its sentence and the journal agree (Cycle 0166 ship fixing cycle 2): the run hands the log the URL with the fragment the protocol gives apart (request.urlFragment) and reads its learner secrets live, so a secret holding `#` is found whole and a request with the secret in a middle segment keeps nothing after it; fails_when=the run passes request.url alone, so `/search/correct` (the secret's first part) reaches the fact, or hands the log no secrets, so the later segments `/edit` stay in the path, the sentence or the journal; no_claim=a real browser's split of the URL (the harness sends the two fields by hand)
+// Value: protects=a learner secret the learner typed for the run cuts the page request's path at its segment, and the fact, its sentence and the journal agree (Cycle 0166 ship fixing cycle 2): the run hands the log the URL with the fragment the protocol gives apart (request.urlFragment) and reads its learner secrets live, so a secret holding `#` is found whole, and a request with the secret escaped in a middle segment keeps nothing of its path (`/[masked]`, Cycle 0167 ship review pass 2 redesign: a path with an escape is never kept); fails_when=the run passes request.url alone, so `/search/correct` (the secret's first part) reaches the fact, or hands the log no secrets, or a path with an escape keeps a segment, so `/users` or `/edit` stays in the path, the sentence or the journal; no_claim=a real browser's split of the URL (the harness sends the two fields by hand)
 test('a learner secret typed for the run cuts the path of a page request in the fact, its sentence and the journal alike', async (context) => {
   // Arrange
   const harness = await configuredRuntimeHarness(context, undefined, [], {
@@ -1079,17 +1079,17 @@ test('a learner secret typed for the run cuts the path of a page request in the 
   assert.ok(fact?.available)
   assert.deepEqual(
     fact.requests.map((request) => request.path),
-    ['/search/[masked]', '/users/[masked]'],
+    ['/search/[masked]', '/[masked]'],
   )
   assert.match(
     fact.sentence,
-    /^Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: GET \/search\/\[masked\] \(\d+ ms after the input, no answer yet\); GET \/users\/\[masked\] \(\d+ ms after the input, no answer yet\)\.$/,
+    /^Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: GET \/search\/\[masked\] \(\d+ ms after the input, no answer yet\); GET \/\[masked\] \(\d+ ms after the input, no answer yet\)\.$/,
   )
   assert.deepEqual(
     journaled(harness, 'page.request-sent').map(
       (event) => (plain(event.detail) as { path: string }).path,
     ),
-    ['/search/[masked]', '/users/[masked]'],
+    ['/search/[masked]', '/[masked]'],
   )
 })
 

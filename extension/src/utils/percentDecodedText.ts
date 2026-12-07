@@ -18,7 +18,7 @@ function decodeEscapes(escapes: string): string {
 /**
  * Decodes the percent escapes of URL text once, as `decodeURIComponent` does, without refusing the text for an escape it cannot decode.
  *
- * Why it exists: a request path is compared with what a learner typed and with what the run's mask hides in the spelling a reader of the path gets back by decoding it. Called by {@link canonicalUrlText}, which the learner-secret cut reads, and by {@link keptRequestPathOf}, which shows the run's mask each kept path segment decoded.
+ * Why it exists: a request URL is compared with what a learner typed in the spelling a reader of it gets back by decoding it. Called by {@link canonicalUrlText}, which the learner-secret cut reads.
  * @param text - URL text as sent: a path, a path segment, a query or a fragment.
  * @returns The text with each valid percent-encoded UTF-8 character decoded, in either case of hex digit; an escape that is no valid UTF-8, a lone `%` and every other character stay as they are.
  * @example

@@ -248,7 +248,7 @@ test('the proxied attributed sentence says declared relation, matched by time, f
   )
 })
 
-// Value: protects=masked path; fails_when=masking a prefix-equal env value stops the attribution; no_claim=format 20 storage
+// Value: protects=masked path: the segment a prefix-equal env value fills reads `[masked]` whatever text the mask writes (Cycle 0167 ship review pass 2 redesign: the mask's answer only says where it hid a value, and the kept path never takes its text); fails_when=masking a prefix-equal env value stops the attribution, or the kept path keeps the segment or the mask's own text; no_claim=format 20 storage
 test('a prefix equal to a masked env value still attributes and stores the masked path', () => {
   // Arrange
   const tracker = proxyTracker(['/secretprefix'])
@@ -256,6 +256,6 @@ test('a prefix equal to a masked env value still attributes and stores the maske
   // Act
   const fact = judge(tracker, (text) => text.replace('secretprefix', '***'))
   // Assert
-  assert.equal(fact.state === 'attributed' && fact.path, '/***/x')
+  assert.equal(fact.state === 'attributed' && fact.path, '/[masked]/x')
   assert.equal(fact.state === 'attributed' && fact.proxyPath, '/secretprefix')
 })

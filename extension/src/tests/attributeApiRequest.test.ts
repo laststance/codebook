@@ -220,21 +220,21 @@ test('the mask is applied to the path in the fact and the sentence', () => {
   assert.match(fact.sentence, /POST \/users\/\[masked\],/)
 })
 
-test('a learner secret the page spelled with lower-case escapes cuts the path in the fact and the sentence', () => {
-  // protects=the saved apiRequest fact never keeps a learner secret that the page put into an API path in a spelling the run's text mask does not know (Cycle 0166 ship review pass 3): the path ends with [masked] at the segment that holds it, in the fact and in its sentence; fails_when=the escaped path goes to the text mask as it is, so `/users/caf%c3%a9/rename` stays in the fact that is saved with the study; no_claim=the run passing its live secrets (apiServerRunPauses owns that), a secret a page encodes twice
+test('a learner secret the page spelled with lower-case escapes leaves nothing of the path in the fact and the sentence', () => {
+  // protects=the saved apiRequest fact never keeps a learner secret that the page put into an API path in a spelling the run's text mask does not know (Cycle 0166 ship review pass 3; Cycle 0167 ship review pass 2 redesign): a path holding an escape is kept as `/[masked]`, in the fact and in its sentence; fails_when=the escaped path is kept, cut at the secret's segment as before the redesign (`/users/[masked]`) or whole, so a part of it reaches the fact that is saved with the study; no_claim=the run passing its live secrets (apiServerRunPauses owns that), a secret a page encodes twice
   // Arrange
   const tracker = new ApiRequestTracker(PORT)
   start(tracker, 'a', 1005, `http://localhost:${PORT}/users/caf%c3%a9/rename`)
   // Act
   const fact = judge(tracker, identity, ['café'])
   // Assert
-  assert.equal(fact.state === 'attributed' && fact.path, '/users/[masked]')
-  assert.match(fact.sentence, /POST \/users\/\[masked\],/)
+  assert.equal(fact.state === 'attributed' && fact.path, '/[masked]')
+  assert.match(fact.sentence, /POST \/\[masked\],/)
   assert.equal(fact.sentence.includes('caf'), false)
 })
 
-test('an env value the page sends to the API through encodeURIComponent is kept neither encoded nor decoded in the fact or its sentence', () => {
-  // protects=the saved apiRequest fact hides an env-file value the run's mask knows when the page sends it to the API through `encodeURIComponent` (Cycle 0167 ship review pass 1, outside voice and structured P0): the segment that held it reads `[masked]`, in the fact and in its sentence; fails_when=the path goes to the mask only in the spelling the URL gives it, so `/api/keys/plain%2Fwords%2Bvalue%3D%3D/rename` is saved with the study and decodes to the value; why_new=the mask test above masks a value the page put raw into the path; no_claim=which values a launcher loads into the run's mask (the test's mask knows one) and a value the page transforms otherwise than by percent-encoding
+test('an env value the page sends to the API through encodeURIComponent leaves nothing of the path in the fact or its sentence', () => {
+  // protects=the saved apiRequest fact hides an env-file value the run's mask knows when the page sends it to the API through `encodeURIComponent` (Cycle 0167 ship review pass 1, outside voice and structured P0; pass 2 redesign): a path holding an escape is kept as `/[masked]`, in the fact and in its sentence; fails_when=the path is judged in a spelling the comparison chose, so `/api/keys/plain%2Fwords%2Bvalue%3D%3D/rename` or a part of it is saved with the study and decodes to the value; why_new=pass 1 kept `/api/keys/[masked]/rename` after decoding the segment; no_claim=which values a launcher loads into the run's mask (the test's mask knows one) and a value the page transforms otherwise than by an encoding
   // Arrange
   const envValue = 'plain/words+value=='
   const tracker = new ApiRequestTracker(PORT)
@@ -247,13 +247,91 @@ test('an env value the page sends to the API through encodeURIComponent is kept 
   // Act
   const fact = judge(tracker, (text) => maskKnownValues(text, [envValue]))
   // Assert
-  assert.equal(
-    fact.state === 'attributed' && fact.path,
-    '/api/keys/[masked]/rename',
-  )
+  assert.equal(fact.state === 'attributed' && fact.path, '/[masked]')
   assert.equal(
     fact.sentence,
-    'While the API paused here, the page\'s POST /api/keys/[masked]/rename, sent after operation 2 "Press", was the only request waiting for it; Codebook matched it by time and did not read it inside the API.',
+    'While the API paused here, the page\'s POST /[masked], sent after operation 2 "Press", was the only request waiting for it; Codebook matched it by time and did not read it inside the API.',
+  )
+})
+
+/** One API request of the table below: the env-file values the run's mask knows, the secrets the learner typed in an earlier run of the service, the path the page sent and the path the fact keeps. */
+type HiddenValueApiPathRow = {
+  name: string
+  envValues: readonly string[]
+  earlierRunSecrets: readonly string[]
+  path: string
+  keptPath: string
+}
+
+test('a hidden value the page sent to the API in a spelling of its own leaves nothing of the path in the fact', () => {
+  // protects=the saved apiRequest fact keeps nothing of an API path that holds a value the run hides in a spelling of the page's own (Cycle 0167 ship review pass 2, the confirmed leaks): a form `+` with a lower-case escape, an env value that holds an escape of its own, the legacy `%u` escape, an HTML entity, a shorter value masked inside a longer one that spans segments, and a whole URL sent encoded with its host hidden too each read `/[masked]`; fails_when=the path is compared in the spellings the comparison thought of, so any of the paths reaches the fact, partly or whole; why_new=every row was kept with its value at 835583fbc; no_claim=a value the application rewrites before it sends it, a real API (the tracker is fed by hand)
+  // Arrange
+  const rows: HiddenValueApiPathRow[] = [
+    {
+      name: 'an env value sent with a form plus and a lower-case escape',
+      envValues: ['blue sky+7'],
+      earlierRunSecrets: [],
+      path: '/q/blue+sky%2b7',
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'an earlier run’s secret sent with a form plus and a lower-case escape',
+      envValues: [],
+      earlierRunSecrets: ['blue sky+7'],
+      path: '/q/blue+sky%2b7',
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'an env value that holds an escape of its own',
+      envValues: ['alpha%20beta/gamma'],
+      earlierRunSecrets: [],
+      path: '/q/alpha%20beta%2Fgamma',
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'an env value sent with the legacy %u escape',
+      envValues: ['ticket-✓x'],
+      earlierRunSecrets: [],
+      path: '/q/ticket-%u2713x',
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'an earlier run’s secret sent with an HTML entity',
+      envValues: [],
+      earlierRunSecrets: ['rock&roll'],
+      path: '/q/rock&amp;roll',
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'a shorter env value masked inside a longer one that spans two segments',
+      envValues: ['tenant id', 'tenant id/private-token'],
+      earlierRunSecrets: [],
+      path: '/api/tenant%20id/private-token',
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'a whole URL sent encoded, its host and the URL both hidden',
+      envValues: ['host.example', 'https://host.example/t/plain-words'],
+      earlierRunSecrets: [],
+      path: `/go/${encodeURIComponent('https://host.example/t/plain-words')}`,
+      keptPath: '/[masked]',
+    },
+  ]
+  // Act
+  const kept = rows.map((row) => {
+    const tracker = new ApiRequestTracker(PORT)
+    start(tracker, 'a', 1005, `http://localhost:${PORT}${row.path}`)
+    const fact = judge(
+      tracker,
+      (text) => maskKnownValues(text, row.envValues),
+      row.earlierRunSecrets,
+    )
+    return [row.name, fact.state === 'attributed' && fact.path]
+  })
+  // Assert
+  assert.deepEqual(
+    kept,
+    rows.map((row) => [row.name, row.keptPath]),
   )
 })
 
@@ -271,18 +349,21 @@ test('the tracker keeps at most its limit, dropping the oldest finished request 
   assert.equal(fact.state === 'unattributed' && fact.count, 2)
 })
 
-test('a 3000-character path is cut to the 2048-character limit with an ellipsis, in the fact and the sentence', () => {
-  // protects=R2 a long API path keeps the saved study valid; fails_when=the path is longer than 2048 or the sentence names another path; no_claim=masking
+test('a 2048-character API path is kept whole and a 3000-character one keeps nothing of it, in the fact and the sentence', () => {
+  // protects=R2 a long API path keeps the saved study valid, and a path over the bound is never shown to a mask (Cycle 0167 ship review pass 2 redesign): a path of exactly 2048 characters is kept whole, a longer one reads `/[masked]`; fails_when=the path is longer than 2048, a longer path is cut to its first characters and an ellipsis as before the redesign, or the sentence names another path; no_claim=masking
   // Arrange
-  const tracker = new ApiRequestTracker(PORT)
-  start(tracker, 'a', 1005, `http://localhost:${PORT}/${'a'.repeat(2999)}`)
+  const atTheBound = new ApiRequestTracker(PORT)
+  start(atTheBound, 'a', 1005, `http://localhost:${PORT}/${'a'.repeat(2047)}`)
+  const pastTheBound = new ApiRequestTracker(PORT)
+  start(pastTheBound, 'b', 1005, `http://localhost:${PORT}/${'a'.repeat(2999)}`)
   // Act
-  const fact = judge(tracker)
+  const facts = [judge(atTheBound), judge(pastTheBound)]
   // Assert
-  const expectedPath = `/${'a'.repeat(2046)}…`
-  assert.equal(fact.state === 'attributed' && fact.path, expectedPath)
-  assert.equal(fact.state === 'attributed' && fact.path.length, 2048)
-  assert.match(fact.sentence, new RegExp(`POST ${expectedPath},`))
+  assert.deepEqual(
+    facts.map((fact) => fact.state === 'attributed' && fact.path),
+    [`/${'a'.repeat(2047)}`, '/[masked]'],
+  )
+  assert.match(facts[1]!.sentence, /POST \/\[masked\],/)
 })
 
 test('an API path that starts with a masked value keeps its leading slash, so the saved apiRequest fact parses', () => {
