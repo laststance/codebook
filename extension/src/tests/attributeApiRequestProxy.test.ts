@@ -14,6 +14,7 @@ const judge = (tracker: ApiRequestTracker, maskText = (text: string) => text) =>
     operation: 2,
     title: 'Press',
     maskText,
+    learnerSecrets: [],
   })
 const start = (
   tracker: ApiRequestTracker,

@@ -19,9 +19,10 @@ function readPackaged(...segments: string[]): Promise<string> {
  * Gives the README's section on Bun's test runner, from its heading to the next heading of the same level.
  * @param readme - The packaged README's text.
  * @returns The section's text, or an empty string when the heading is missing.
- * @example bunTestSectionOf('#### Tests on Bun\'s test runner (MCP API 1.47)\n…\n#### Terms') // => '#### Tests on Bun\'s test runner (MCP API 1.47)\n…'
+ * @example bunTestSectionOf('#### Tests on Bun\'s test runner (MCP API 1.47)\n…\n#### Terms') // => '#### Tests on Bun\'s test runner (MCP API 1.47)\n…' // pregate-literal: API_VERSION=1.47 the README heading names the API that added the bun-test adapter, not the current API
  */
 function bunTestSectionOf(readme: string): string {
+  // pregate-literal: API_VERSION=1.47 the README heading names the API that added the bun-test adapter, not the current API
   const start = readme.indexOf("#### Tests on Bun's test runner (MCP API 1.47)")
   if (start < 0) return ''
   const end = readme.indexOf('\n#### ', start + 1)
@@ -36,6 +37,7 @@ test("the README explains how a test on Bun's test runner is declared, where it 
   const section = bunTestSectionOf(readme)
   const missing = [
     'when the chat declares `adapter: "bun-test"`',
+    // pregate-literal: API_VERSION=1.47 the README sentence names the API that added the bun-test adapter, not the current API
     'only when `codebook_status` reports MCP API 1.47 or later and Bun ready for `node-test`',
     'Install Bun 1.4.4 or later',
     '`bunTest` (`ready`, `missing`, `version`) beside `vitestSearch`',
@@ -225,13 +227,14 @@ test('the README says captureMissing lists stop-attribution for a Bun run whose 
   assert.equal(hasCaptureClause, true)
 })
 
-// Value: protects=the README's API paragraph names API 1.47 as the current API and says what it adds; fails_when=the API sentence still names the previous API as current or omits the bun-test adapter; no_claim=the value of API_VERSION (the API pins test it)
-test('the README names API 1.47 and its bun-test adapter as the newest additive change', async () => {
+// Value: protects=the README keeps the sentence of the API that added the bun-test adapter; fails_when=that sentence leaves the README or omits the bun-test adapter; no_claim=where the sentence stands (its place in the API paragraph, after the newer API's sentence, is not checked) and the value of API_VERSION (the API pins test it)
+test('the README keeps the sentence of the API that added the bun-test adapter', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
   // Act
   const hasApiSentence = readme.includes(
-    'with **MCP API 1.47** (`codebook_status` reports the installed build). API 1.47 is additive: it lets a `node-test` declaration name `adapter: "bun-test"`',
+    // pregate-literal: API_VERSION=1.47 the README sentence names the API that added the bun-test adapter, not the current API
+    'API 1.47 is additive: it lets a `node-test` declaration name `adapter: "bun-test"`',
   )
   // Assert
   assert.equal(hasApiSentence, true)

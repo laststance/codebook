@@ -81,6 +81,7 @@ import type {
   VitestListingReleaseFailure,
 } from './utils/listVitestTestFiles'
 import type { NodeTestResultFacts } from './utils/nodeTestResultKind'
+import type { PageRequestsFact } from './utils/pageRequestsFact'
 import type { PagesDataFunctionName } from './utils/pagesDataFunctionHitVerdictOf'
 import type {
   PagesAttributionSummary,
@@ -462,6 +463,8 @@ export type ConfiguredRuntimeSnapshot = Omit<
   preparationRequest?: 'readiness' | 'warm-load'
   /** With `after-operation`: the operation (k >= 1) after which the render was observed. */
   operationIndex?: number
+  /** Every pause of a run with operations: the requests Codebook observed the page send to the application in the pause's operation window, with the sentence the chat relays. A live field only, never saved in a study. */
+  pageRequests?: PageRequestsFact
 }
 export type RuntimeSnapshot = ConfiguredRuntimeSnapshot
 export type RuntimeAction =

@@ -480,6 +480,10 @@ export async function configuredRuntimeHarness(
     holdScreenshot?: boolean
     /** The screenshot requests (counted from 1 over the run) the stand-in page leaves unanswered until the request's bound, as a page paused in the middle of a frame does: each fails with the client's timeout error. */
     timedOutScreenshots?: readonly number[]
+    /** Makes the stand-in page refuse `Network.enable` with this message, as an editor's page channel without the Network domain does; by default the page enables it. */
+    networkEnableRefusal?: string
+    /** How the stand-in page answers the flush before a pause's `pageRequests` fact (the run's only quiet `Performance.getMetrics`): `timed-out` fails it with the client's timeout error, as an answer later than its bound does; `refused` fails it with an error answer. By default it answers at once. */
+    pageRequestFlush?: 'timed-out' | 'refused'
     /**
      * Runs a version 3 configuration of ordered operations instead of the single action: the first stop and each of `additionalStops` follow the operation `stopOperations` names (the first stop first). A stop's pause is reported inside the input of its operation, which the page answers only once the operation's last stop was continued, as a handler paused in the debugger does.
      */
@@ -979,6 +983,13 @@ export async function configuredRuntimeHarness(
   }[] = []
   /** The timeout each `Page.navigate` request asked for (`undefined`: the channel's own default). */
   const navigateTimeouts: (number | undefined)[] = []
+  /** The events the run subscribed on the page's channel, in order. */
+  const pageSubscriptions: string[] = []
+  /** The timeout each flush before a `pageRequests` fact asked for, in order. */
+  const pageRequestFlushTimeouts: (number | undefined)[] = []
+  /** Holds the answer of the next flush until a test releases it ({@link holdPageRequestFlush}); `undefined` while no flush is to be held. */
+  let pageRequestFlushHold: Promise<void> | undefined
+  let networkEnableRequests = 0
   let closeAttempts = 0
   let applicationCloseAttempts = 0
   let pageCloseAttempts = 0
@@ -1604,9 +1615,23 @@ export async function configuredRuntimeHarness(
           isPageDebuggerPaused = false
           listener(value)
         })
-      else listeners.set(event, listener)
+      // Several request trackers of one run listen to the same Network event, and the page's channel delivers it to each of them.
+      else if (event.startsWith('Network.')) {
+        const earlier = listeners.get(event)
+        listeners.set(
+          event,
+          earlier
+            ? (value): void => {
+                earlier(value)
+                listener(value)
+              }
+            : listener,
+        )
+      } else listeners.set(event, listener)
     },
-    async subscribe(): Promise<void> {},
+    async subscribe(events: string[]): Promise<void> {
+      pageSubscriptions.push(...events)
+    },
     aggregateScreencastTelemetry(): void {},
     close(): void {
       if (this.closed) return
@@ -1649,7 +1674,25 @@ export async function configuredRuntimeHarness(
         !CHROME_IO_CHANNEL_METHODS.has(method)
       )
         await new Promise<void>((release, reject) => {
-          commandsHeldByNavigation.push({ release, reject })
+          // A command sent with its own bound fails at that bound, as the real channel's timer ends a command Chrome holds.
+          const bound =
+            timeout === undefined
+              ? undefined
+              : setTimeout(
+                  () => reject(new CdpRequestTimeoutError(method)),
+                  timeout,
+                )
+          // Either end of the hold clears the bound, so a disconnect leaves no timer behind.
+          commandsHeldByNavigation.push({
+            release: () => {
+              clearTimeout(bound)
+              release()
+            },
+            reject: (error: Error) => {
+              clearTimeout(bound)
+              reject(error)
+            },
+          })
         })
       // The page close the Vite library route asks for: acknowledged, then the page is detached (unless it stays listed).
       if (method === 'Page.close') {
@@ -1668,6 +1711,13 @@ export async function configuredRuntimeHarness(
       }
       if (method === 'Runtime.evaluate')
         evaluatedExpressions.push(parameters?.expression ?? '')
+      // The page enables its Network domain unless a test makes it refuse, as an editor without the domain does.
+      if (method === 'Network.enable') {
+        networkEnableRequests++
+        if (options.networkEnableRefusal !== undefined)
+          throw new Error(options.networkEnableRefusal)
+        return {}
+      }
       // After the input, the after conditions answer the failure a test chose, and every read of them is counted.
       if (
         method === 'Runtime.evaluate' &&
@@ -2022,11 +2072,26 @@ export async function configuredRuntimeHarness(
       parameters?: Record<string, unknown>,
       timeout?: number,
     ) {
-      return (
-        this as unknown as {
-          request(m: string, p?: unknown, t?: number): Promise<unknown>
-        }
-      ).request(method, parameters, timeout)
+      const answer = (): Promise<unknown> =>
+        (
+          this as unknown as {
+            request(m: string, p?: unknown, t?: number): Promise<unknown>
+          }
+        ).request(method, parameters, timeout)
+      // The run's only quiet `Performance.getMetrics` is the flush before a pause's request fact: answered as any other, held until a test releases it, or failed as a test chose.
+      if (method === 'Performance.getMetrics') {
+        pageRequestFlushTimeouts.push(timeout)
+        if (options.pageRequestFlush === 'timed-out')
+          return Promise.reject(new CdpRequestTimeoutError(method))
+        if (options.pageRequestFlush === 'refused')
+          return Promise.reject(
+            new Error("'Performance.getMetrics' wasn't found"),
+          )
+        const hold = pageRequestFlushHold
+        pageRequestFlushHold = undefined
+        if (hold) return hold.then(answer)
+      }
+      return answer()
     },
   }
   const documents = [
@@ -3206,8 +3271,12 @@ export async function configuredRuntimeHarness(
           parentFrameId: 'main',
         })
       },
-      finish(requestId: string): void {
-        listeners.get('Network.responseReceived')?.({ requestId })
+      /** Reports the request's response, as `Network.responseReceived` does with its status code. */
+      finish(requestId: string, status = 200): void {
+        listeners.get('Network.responseReceived')?.({
+          requestId,
+          response: { status },
+        })
       },
     },
     /** The answers the run asked the stand-in server to judge the App way (`app.confirmAppEntry`), in order. */
@@ -3234,6 +3303,20 @@ export async function configuredRuntimeHarness(
     },
     /** The timeout each `Page.navigate` request asked for, in order (`undefined`: the channel's own default). */
     navigateTimeouts,
+    /** Every event the run subscribed on the page's channel, in order. */
+    pageSubscriptions,
+    /** The timeout each flush before a pause's `pageRequests` fact asked for, in order. */
+    pageRequestFlushTimeouts,
+    /** Keeps the answer of the next flush before a pause's `pageRequests` fact back until the returned function is called, as a page connection still delivering its earlier events does. @example const releaseFlush = harness.holdPageRequestFlush() */
+    holdPageRequestFlush(): () => void {
+      let release = (): void => {}
+      pageRequestFlushHold = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return release
+    },
+    /** How many times the run asked the page to enable its Network domain. */
+    networkEnableRequests: (): number => networkEnableRequests,
     /** How many `Page.navigate` requests are still unanswered ({@link holdNavigation}). */
     heldNavigationCount: (): number => heldNavigations.length,
     /** Answers the oldest held `Page.navigate` and commits the main frame's document for it, as the browser does once the response headers arrive. @example harness.answerNavigation() */

@@ -5,6 +5,7 @@ import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.48 is additive: each pause of a browser run with operations (`repository-browser`, configuration version 3) carries `pageRequests`, a live fact of the requests Codebook observed the page send to the application since the last operation's input (since the entry load was requested, before the first operation): `{ available, sinceOperation, requests[], omitted, settled, basis, sentence }`, where a request is `{ method, path, type, sentAfterMs, state, status?, answeredBy? }` with no query, header or body (`answeredBy` is present only when the browser's cache or a service worker gave the answer), and `sentence` is the wording the chat relays as it is. It lists the window's first eight requests sent at or before the pause's own time, and says that none was observed, never that none was sent; `available: false` means Codebook could not observe the page's requests in that editor. The fact is in the run resource's `observations[]`, the inspection resource and the snapshot resource; it is never saved with the study, so a replay does not show it. `codebook://help/repository-browser` documents it as `pageRequests`.
  * 1.47 is additive: a `node-test` configuration accepts `adapter: "bun-test"`, which runs the cited test with Bun's test runner (`bun test`, on the Bun a `loader: "bun"` server run finds, 1.4.4 or later): Codebook preloads a test bootstrap that opens Bun's `node:inspector` endpoint and holds the test until its stops are armed, reads the test's result from Bun's JUnit report, and saves the Test replay with history header version 3, which an older Codebook skips and keeps on disk. A run whose stops Codebook cannot attribute to the cited test (its report cannot confirm that exactly the cited test ran, or the run withdrew the attribution at a pause) seals its history partial with its stops attributed to no test: the seal holds `unattributedStops { reason }`, `nodeTest.captureMissing` lists `{ kind: "stop-attribution", reason }`, the learning asks no step for those stops, and `codebook_explain_node_history` refuses a step that cites one with `INVALID_REFERENCE`. `codebook://help/node-test` documents the adapter, its working folder, its refusals and its limits.
  * 1.46 is additive: a `node-server` configuration accepts `loader: "bun"`, which runs the entry on the Bun runtime (Bun 1.4.4 or later, the first `bun` on the PATH or `~/.bun/bin/bun`): Codebook preloads a bootstrap that opens Bun's `node:inspector` endpoint, attaches the native JavaScript debugger with the package root mapped for Bun's source maps, and arms the stops once the declared port listens, before any request. A missing or older Bun is refused with `NODE_SERVER_SOURCE_REFUSED` before anything is launched, and `codebook://help/node-server` documents the loader, its prerequisite and the module-scope limit (a stop in code that runs only while a module loads is not reached on Bun).
  * 1.45 is additive: a browser stop of a `next-dev-webpack` run (configuration version 3) may declare `afterOperation: 0`, a line of the app's own client code that runs while the entry page loads. Codebook arms it before the first navigation, accepts the pause with no input sent and labels it `attribution: "entry-load"`; a server stop of the entry load is declared before its browser stops, and a pause in the server's copy of a client component that holds such a stop is resumed (`breakpoint.server-copy-resumed`) and never recorded. A stop the page never reaches fails the run 20 s after the page finished loading with an uncoded sentence that names the declared browser stop (never `SERVER_STOP_NOT_REACHED`); other adapters still refuse `afterOperation: 0` on a browser stop. A run that declares such a stop is saved as format 25 ({@link ENTRY_BROWSER_STUDY_VERSION}), whatever else it declares, and a Codebook older than API 1.45 lists it as saved by a newer Codebook.
@@ -49,13 +50,16 @@ import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.47'
+export const API_VERSION = '1.48'
 
 /** The API that first accepts `loader: "bun"` in a node-server configuration (Cycle 0152). */
 export const BUN_LOADER_API = '1.46'
 
 /** The API that first accepts `adapter: "bun-test"` in a node-test configuration (Cycle 0156). */
 export const BUN_TEST_API = '1.47'
+
+/** The API that first gives each pause of a browser run with operations the `pageRequests` fact (Cycle 0166). */
+export const PAGE_REQUESTS_MINIMUM_API = '1.48'
 
 /** The oldest Bun release a `loader: "bun"` node-server run accepts: the oldest one the Cycle 0152 inspector probes (E1-M1, M2) passed on; an older Bun is refused before launch. */
 export const BUN_MINIMUM_VERSION = '1.4.4'
@@ -435,7 +439,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.161'
+export const EXTENSION_VERSION = '0.2.162'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -4198,6 +4202,33 @@ export const API_ROUTE_MAX_REQUEST_URL_CHARS = 2048
 export const ROUTE_HANDLER_REQUEST_LIMIT = 256
 /** The most candidate requests an `unattributed` `apiRequest` fact may count: the tracker keeps at most {@link ROUTE_HANDLER_REQUEST_LIMIT} requests. */
 export const API_REQUEST_COUNT_LIMIT = ROUTE_HANDLER_REQUEST_LIMIT
+/** The most requests one operation window of a pause's `pageRequests` fact lists, and the most the page request log keeps for it: the first eight accepted requests are enough to tell what the page sent after an operation's input, and the rest are only counted, so the fact and the log's memory stay small however many requests the page makes. */
+export const PAGE_REQUEST_FACT_LIMIT = 8
+/** The most page requests one run journals as `page.request-sent`; the later ones are only counted in the `page.requests-summary` at cleanup, so a page that polls cannot fill the run's journal. */
+export const PAGE_REQUEST_JOURNAL_LIMIT = 40
+/** The longest the pause waits for the page's connection to answer the flush that comes before a `pageRequests` fact is read: a request event and a pause travel on different connections, so one quiet request on the page's own connection (`Performance.getMetrics`, which the page answers also while a navigation waits for its response) proves the events sent before its answer have arrived. A later answer makes the fact `settled: false` and never fails the pause. */
+export const PAGE_REQUEST_FLUSH_TIMEOUT_MS = 1_000
+/** The path prefixes of the development tooling's own requests (Next's static files and hot-reload channel, Vite's client and file server, React Refresh, `node_modules` files, Expo's development endpoints): the page makes them for the dev server, not for the application, so the page request log never keeps them. */
+export const PAGE_REQUEST_IGNORED_PATH_PREFIXES = [
+  '/_next/static/',
+  '/_next/webpack-hmr',
+  '/__nextjs',
+  '/@vite/',
+  '/@fs/',
+  '/@react-refresh',
+  '/node_modules/',
+  // Expo's development endpoints, which Expo's error toast calls on the app's origin (read from `@expo/log-box`'s source, not yet seen natively).
+  '/_expo/',
+] as const
+/** Metro's development endpoints, which Expo's error toast calls on the app's origin (read from `@expo/log-box`'s source, not yet seen natively): the page request log leaves out each path and its sub-paths, as whole path segments, so an application route that only starts with the same letters (`/symbolicated-reports`) is still kept. */
+export const PAGE_REQUEST_IGNORED_PATHS = [
+  '/symbolicate',
+  '/open-stack-frame',
+] as const
+/** A request whose path holds this text is a hot-module-replacement download of the dev server, which the page request log never keeps (it sits beside {@link PAGE_REQUEST_IGNORED_PATH_PREFIXES}). */
+export const PAGE_REQUEST_HOT_UPDATE_MARKER = '.hot-update.'
+/** The last UTF-16 code unit (a space) the URL parser trims from each end of the text it is given: every code unit up to it, the C0 controls included, is dropped there, so a learner secret that ends with one is sent without it at the end of a URL. */
+export const URL_PARSER_TRIMMED_MAX_CODE_UNIT = 0x20
 /** The file name of an App Router route handler (`route.ts|js|tsx|jsx`); the one pattern the route lookup and the stop judgement read. */
 export const ROUTE_HANDLER_FILE_NAME = /^route\.(?:ts|js|tsx|jsx)$/
 /** The HTTP method names a route handler exports; the one list the classifier and the help read. */

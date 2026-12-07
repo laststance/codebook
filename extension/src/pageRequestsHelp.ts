@@ -1,0 +1,67 @@
+import { PAGE_REQUESTS_MINIMUM_API } from './constants'
+
+/**
+ * Builds the "Page requests" section of `codebook://help/repository-browser`: what the `pageRequests` fact of a pause holds, which requests it lists, what it never keeps, that it is live only, and the rules for what the chat says with it.
+ *
+ * Why it exists: a chat at a browser pause before the page's request can only say that its code "is about to" send one, unless it knows that Codebook lists the requests it observed; it must also know that an empty list proves nothing was observed yet, never that nothing was sent. The skill's paragraph points here for the fields.
+ * Called by the resource reader for the repository-browser help, which spreads it after {@link savedSessionHelp}.
+ *
+ * @returns The key `pageRequests` to spread into the help object.
+ * @example
+ * const help = { ...savedSessionHelp(), ...pageRequestsHelp() }
+ * help.pageRequests.anchor // => 'codebook://help/repository-browser#page-requests'
+ */
+export function pageRequestsHelp() {
+  return {
+    pageRequests: {
+      anchor: 'codebook://help/repository-browser#page-requests',
+      minimumApi: PAGE_REQUESTS_MINIMUM_API,
+      summary:
+        "Each pause of a browser run with operations (a version 3 configuration), of the browser or the server participant, carries pageRequests once the page's entry load was requested: the requests Codebook observed the page send to the application since the last operation's input. It lets you tell a stop before the page sends a request from a request that was observed. The same object is in the run resource's observations[], in the inspection resource and in the snapshot resource. A pause before the page's entry load was requested (Codebook's own readiness request), a run of configuration version 1 or 2, and a run of another profile carry none.",
+      versionCheck: `Read pageRequests only when codebook_status reports API ${PAGE_REQUESTS_MINIMUM_API} or later (compare the number after the dot as a whole number). An older Codebook carries no pageRequests: then say that Codebook did not observe the page's requests.`,
+      fields: {
+        available:
+          "true when Codebook observed the page's requests; false when it could not in this editor (the first line of the refusal is in sentence). With available false there are no other fields but basis and sentence.",
+        sinceOperation:
+          "The operation whose input opens the window: the last operation whose input was sent at or before the pause's own time. 0 means since the entry navigation was requested, before the first operation's input.",
+        requests:
+          'Oldest first, the requests of the window that were sent at or before the pause, at most the first eight of the window. Each is { method, path, type, sentAfterMs, state, status?, answeredBy? }.',
+        'requests[].method': 'The HTTP method, such as GET or POST.',
+        'requests[].path':
+          "The URL's path only, with a learner secret masked. From the segment that holds a learner secret onward the path reads [masked]. Never a query, a fragment, a header or a body.",
+        'requests[].type': 'document, xhr or fetch.',
+        'requests[].sentAfterMs':
+          "Milliseconds between the window's start (the operation's input, or the entry navigation for window 0) and the request.",
+        'requests[].state':
+          "unanswered: no response had started when the fact was built. answered: the response's status code arrived (it is in status); its body may still be arriving, so answered does not say that the server finished the request. failed: the request failed or the page cancelled it. The state is as it stands when the fact is built, after Codebook confirmed with the page's connection that it had received what the page had sent.",
+        'requests[].status':
+          "The response's status code, present only when state is answered.",
+        'requests[].answeredBy':
+          "Present only when the answer did not come straight from the network: browser-cache (the browser's own cache gave the answer; it may have confirmed it with the server) or service-worker (a service worker gave the answer; it may have passed the request on). Codebook did not observe whether the server was asked.",
+        omitted:
+          "How many accepted requests of the window lie beyond its first eight. It is counted only when all of those first eight are listed at this pause; when the pause's own time left one of them out, every later request was sent after the pause too, and omitted is 0. A request you look for may be among the omitted ones.",
+        settled:
+          "false when the page's connection did not confirm in time (or refused the confirmation), so the list may miss a request. The pause is still committed.",
+        basis:
+          'Always observed: the fact is what Codebook saw, not source reasoning.',
+        sentence:
+          'The wording to relay as it is. It names only what was observed: it never says that a request was caused by the paused code and never that none was sent, only that none was observed.',
+      },
+      window:
+        "The window of a pause is the time between the last operation's input and the pause (or, before the first operation, between the request of the entry load and the pause; a load Codebook repeats, as after the warm-up of a saved-session run, starts that window again). A request the page sends after the pause's own time, the moment Codebook first observed the pause, belongs to no earlier pause's fact.",
+      kept: "A request counts only when it is an http or https request to the application's own origin (in a run with an apiServer also to that API server) and is a document, XHR or fetch request; the development server's own tooling requests (hot updates, static chunks, Metro's and Expo's development endpoints and the like) are left out. A request to any other origin is never listed, so its absence says nothing. Only the method and the path are kept, never a query, a fragment, a header or a body.",
+      live: 'The fact is live only. A saved study and its replay do not keep the list in this version, so never describe a request list as part of the replay.',
+      rules: [
+        'Say that the page sent a request only when pageRequests.requests lists it, by method and path, and relay pageRequests.sentence as it is.',
+        "In a run with an apiServer the pause's apiRequest names an observed request too, also when pageRequests does not list it (only the window's first eight are listed). A listed path that ends with [masked] was cut at a learner secret, so compare it with another path only up to that segment.",
+        "Every listed request was sent at or before the pause. At a browser pause the page's code stands still, so no listed request is the one the paused line is about to send, even when a listed request has the same method and path (a page that polls, for example).",
+        "When it lists no request for what the paused code is about to do (an empty list, or a list without that path) and omitted is 0, say that no such request was observed yet at this pause. Never say that none was sent: a source line alone never proves a sent request, and a request sent after the pause's own time is not in the list. When omitted is above 0, say only that the request is not among the listed ones: it may be among the unlisted.",
+        'Both wordings (no such request was observed yet; not among the listed ones when omitted is above 0) hold wherever you write about that pause: in the chat, in the explanation you save for it, in your closing answer and in the summary you save. A wording such as "has not sent it yet", "the server has not been reached yet", "has not started talking to the server" or "never sent a request until this line ran" states an absence as a fact, which Codebook did not observe.',
+        'When settled is false, say that the list may be incomplete. When omitted is above 0, say that more requests of the window are not listed.',
+        "answered says that the response's status arrived, not that the response is complete or that the server finished its work, and failed includes a request the page cancelled. Say that a request completed only when something you observed shows it. When answeredBy is present, say where the answer came from; never say that the server answered the request, and never that the server was not asked.",
+        `When available is false, or codebook_status reports an API older than ${PAGE_REQUESTS_MINIMUM_API}, say that Codebook did not observe the page's requests wherever your explanation turns on a request, and never read that as no request having been sent. A pause that carries no pageRequests on API ${PAGE_REQUESTS_MINIMUM_API} or later (before the page's entry load was requested, or a run of another kind) says nothing about requests.`,
+        'A listed request is an observed fact; which line of code caused it is source reasoning, so label it as such and name the paused line as its cause only when the source shows it.',
+      ],
+    },
+  }
+}

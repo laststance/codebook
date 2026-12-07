@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.162.0] - 2026-12-08 (development candidate)
+
+Cycle 0166 ([Issue #419](https://github.com/laststance/codebook/issues/419)), a feature cycle. **At each pause of a browser run with operations, the chat can tell a stop before the page sends its request from a request Codebook observed (MCP API 1.48).**
+
+### Added
+
+- **Each pause of a browser run with operations carries `pageRequests`, the requests Codebook observed the page send to the application since the last operation's input (before the first operation: since the entry load was requested);** the run resource's `observations[]`, the inspection and the snapshot all hold it.
+- **A request is listed by method and path only, never with its query, a header or a body, oldest first, as the window's first eight requests sent at or before the pause,** with how long after the input it was sent and whether it has no answer yet, its response's status arrived, or it failed or was cancelled. Only `http` and `https` requests to the application's own origin count, and in a run with an `apiServer` those to that API server; the development server's own tooling requests are left out.
+- **When the browser's own cache or a service worker gave the answer, the list says so, because Codebook then did not observe whether the server was asked.**
+- **From the segment that holds a learner secret onward, a listed path reads `[masked]`.**
+- **The chat says the page sent a request only when the list shows it, and at a pause before the page's request it says that no such request was observed yet, never that none was sent;** it keeps that wording in the explanation it saves, in its closing answer and in the summary it saves. In a run with an `apiServer`, a request that the pause's `apiRequest` names counts as observed too.
+- **When the list may be incomplete (`settled: false`) or the editor did not let Codebook observe the page's requests (`available: false`), the fact's sentence says so.**
+- **The fact is live only: the saved study and its replay do not keep the list in this version, so the replay does not show it yet.**
+
+### Fixed
+
+- **A secret the learner typed for the run is no longer saved with an API request whose path holds it in another spelling: from the segment that holds it, the request's path reads `[masked]`, in the live `apiRequest` fact and in the saved study alike.** Before, a path that the page spelled with lower-case escapes kept the secret.
+
 ## [0.2.161.0] - 2026-12-07 (development candidate)
 
 Cycle 0165 ([Issue #417](https://github.com/laststance/codebook/issues/417)), a feature cycle. **In Antigravity, a `/codebook` question in the Agent panel gives a live explanation that pauses real code in the native debugger, saves as a learning replay and replays, checked in Antigravity IDE 2.10.0; and a complete run no longer saves as "partially saved" by a timing accident.**

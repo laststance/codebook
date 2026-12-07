@@ -8,13 +8,18 @@ const PORT = 4100
 const WINDOW_START_MS = 1_000_000
 const CUTOFF_MS = 1_010_000
 const identity = (text: string) => text
-const judge = (tracker: ApiRequestTracker, maskText = identity) =>
+const judge = (
+  tracker: ApiRequestTracker,
+  maskText = identity,
+  learnerSecrets: readonly string[] = [],
+) =>
   tracker.attribute({
     windowStartWallMs: WINDOW_START_MS,
     cutoffWallMs: CUTOFF_MS,
     operation: 2,
     title: 'Press',
     maskText,
+    learnerSecrets,
   })
 const start = (
   tracker: ApiRequestTracker,
@@ -209,6 +214,19 @@ test('the mask is applied to the path in the fact and the sentence', () => {
   // Assert
   assert.equal(fact.state === 'attributed' && fact.path, '/users/[masked]')
   assert.match(fact.sentence, /POST \/users\/\[masked\],/)
+})
+
+test('a learner secret the page spelled with lower-case escapes cuts the path in the fact and the sentence', () => {
+  // protects=the saved apiRequest fact never keeps a learner secret that the page put into an API path in a spelling the run's text mask does not know (Cycle 0166 ship review pass 3): the path ends with [masked] at the segment that holds it, in the fact and in its sentence; fails_when=the escaped path goes to the text mask as it is, so `/users/caf%c3%a9/rename` stays in the fact that is saved with the study; no_claim=the run passing its live secrets (apiServerRunPauses owns that), a secret a page encodes twice
+  // Arrange
+  const tracker = new ApiRequestTracker(PORT)
+  start(tracker, 'a', 1005, `http://localhost:${PORT}/users/caf%c3%a9/rename`)
+  // Act
+  const fact = judge(tracker, identity, ['café'])
+  // Assert
+  assert.equal(fact.state === 'attributed' && fact.path, '/users/[masked]')
+  assert.match(fact.sentence, /POST \/users\/\[masked\],/)
+  assert.equal(fact.sentence.includes('caf'), false)
 })
 
 test('the tracker keeps at most its limit, dropping the oldest finished request first', () => {

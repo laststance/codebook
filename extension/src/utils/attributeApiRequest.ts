@@ -4,15 +4,15 @@ import type {
 } from '../configuredStudySchemas'
 import {
   API_REQUEST_EARLY_END_LIMIT,
-  API_REQUEST_METHOD_LIMIT_CHARS,
-  API_REQUEST_METHOD_TOKEN_PATTERN,
-  API_REQUEST_PATH_ELLIPSIS,
-  API_REQUEST_PATH_LIMIT_CHARS,
   API_REQUEST_SEVERAL_MIN_COUNT,
   ROUTE_HANDLER_REQUEST_LIMIT,
 } from '../constants'
 
 import { apiRequestFactOf, type ApiRequestDecision } from './apiRequestFactOf'
+import { capRequestPath } from './capRequestPath'
+import { isKeepableRequestMethod } from './isKeepableRequestMethod'
+import { maskPathFromLearnerSecret } from './maskPathFromLearnerSecret'
+import { matchedPrefixOf } from './matchedPrefixOf'
 
 /** The `Network.requestWillBeSent` fields {@link ApiRequestTracker} reads. */
 interface ApiRequestWillBeSent {
@@ -44,6 +44,8 @@ interface ApiPauseWindow {
   title: string
   /** Masks the request path as the run masks text. */
   maskText: (text: string) => string
+  /** The secrets the learner typed so far: the path is cut at the segment that holds one ({@link maskPathFromLearnerSecret}), whatever spelling the page or the URL parser gave it. */
+  learnerSecrets: Iterable<string>
 }
 
 /** One stretch of a request's life spent at the API origin: a redirect chain gives a request one hop per URL. */
@@ -74,17 +76,6 @@ interface RequestClassification {
   proxyPath?: string
 }
 
-/** Keeps a masked path within {@link API_REQUEST_PATH_LIMIT_CHARS}, ending a cut path with {@link API_REQUEST_PATH_ELLIPSIS}. */
-function capPath(path: string): string {
-  if (path.length <= API_REQUEST_PATH_LIMIT_CHARS) return path
-  return (
-    path.slice(
-      0,
-      API_REQUEST_PATH_LIMIT_CHARS - API_REQUEST_PATH_ELLIPSIS.length,
-    ) + API_REQUEST_PATH_ELLIPSIS
-  )
-}
-
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 /** Parses a URL that is `http:` on a loopback host; `undefined` for anything else (including text that is no URL). */
@@ -101,25 +92,6 @@ function loopbackHttpUrlOf(text: string): URL | undefined {
 }
 
 /**
- * Finds the longest declared prefix a path equals or continues at a `/` boundary.
- * @example matchedPrefixOf('/api/x', ['/api']) // => '/api'; matchedPrefixOf('/apiculture', ['/api']) // => undefined
- */
-function matchedPrefixOf(
-  pathname: string,
-  prefixes: readonly string[],
-): string | undefined {
-  let best: string | undefined
-  for (const prefix of prefixes) {
-    const boundary = prefix.endsWith('/') ? prefix : `${prefix}/`
-    const isMatch = pathname === prefix || pathname.startsWith(boundary)
-    // The longest matching prefix names the route.
-    if (isMatch && (best === undefined || prefix.length > best.length))
-      best = prefix
-  }
-  return best
-}
-
-/**
  * Follows the page's requests to the API origin so one API pause can be matched to the request waiting for it (D7).
  *
  * Why it exists: the paused API frames reach no request object (E1), so the only honest attribution is by time. Lifetimes come from each request's own timestamps, so the verdict never depends on the order events were delivered in (OV-1). Pure: the browser run feeds it the page's Network events and asks {@link ApiRequestTracker.attribute} at the pause.
@@ -127,7 +99,7 @@ function matchedPrefixOf(
  * ```ts
  * const tracker = new ApiRequestTracker(4100)
  * tracker.requestWillBeSent(event)
- * tracker.attribute({ windowStartWallMs, cutoffWallMs, operation: 1, title: 'Press', maskText: (text) => text }).state // 'attributed'
+ * tracker.attribute({ windowStartWallMs, cutoffWallMs, operation: 1, title: 'Press', maskText: (text) => text, learnerSecrets: [] }).state // 'attributed'
  * ```
  */
 export class ApiRequestTracker {
@@ -228,7 +200,7 @@ export class ApiRequestTracker {
   /**
    * Judges one API pause: the requests that started in the window and were still open at the cutoff.
    *
-   * Uniqueness is refused when it cannot be shown: a candidate whose method cannot be saved (not an RFC 9110 token within {@link API_REQUEST_METHOD_LIMIT_CHARS}) is counted but never named, so a lone one gives `none` (no request Codebook can name), and history dropped at the limit that may hold an in-window request turns a lone candidate into `several`.
+   * Uniqueness is refused when it cannot be shown: a candidate whose method cannot be saved (not an RFC 9110 token within the length bound of {@link isKeepableRequestMethod}) is counted but never named, so a lone one gives `none` (no request Codebook can name), and history dropped at the limit that may hold an in-window request turns a lone candidate into `several`.
    * @param pause - The window, operation and masking.
    * @returns The fact with its ready sentence.
    */
@@ -245,11 +217,15 @@ export class ApiRequestTracker {
     if (
       only &&
       method !== undefined &&
-      isKeepableMethod(method) &&
+      isKeepableRequestMethod(method) &&
       !mayHaveLostCandidate
     ) {
-      // Cut at the producer so the saved study stays valid; the sentence names the same path.
-      const path = capPath(pause.maskText(new URL(only.url).pathname))
+      // Cut at the producer so the saved study stays valid; the sentence names the same path. A learner secret in the path cuts it at that segment first, as in the pause's `pageRequests`, because this fact is saved with the study.
+      const path = capRequestPath(
+        pause.maskText(
+          maskPathFromLearnerSecret(new URL(only.url), pause.learnerSecrets),
+        ),
+      )
       decision = {
         state: 'attributed',
         method,
@@ -276,6 +252,17 @@ export class ApiRequestTracker {
       title: pause.title,
       watched: this.watched(),
     })
+  }
+
+  /**
+   * Says whether a URL or an origin goes to the API origin itself, by the same test the tracker follows requests with.
+   * Why it exists: a page that calls its API on the API's own port sends a request of the application to another origin than the page's, and the run's page request log must keep it too (Cycle 0166). Called by the run's origin test for that log; a request a `vite-dev` page sends through its dev server's proxy goes to the page's own origin and is not this.
+   * @param text - A request URL or an origin, such as `http://localhost:4100`.
+   * @returns `true` for an `http:` URL on a loopback host at the declared API port; `false` otherwise.
+   * @example new ApiRequestTracker(4100).goesToApiOrigin('http://localhost:4100') // => true
+   */
+  goesToApiOrigin(text: string): boolean {
+    return this.classify(text)?.route === 'api-origin'
   }
 
   /** What a proxy-aware tracker watches; `undefined` for an Expo tracker. */
@@ -353,12 +340,4 @@ export class ApiRequestTracker {
 function hopEndWallMs(hop: TrackedHop): number {
   if (hop.endTimestamp === undefined) return Infinity
   return hop.startWallMs + (hop.endTimestamp - hop.startTimestamp) * 1000
-}
-
-/** Whether an upper-cased method can be saved in an `apiRequest` fact (token characters, within the length bound). */
-function isKeepableMethod(method: string): boolean {
-  return (
-    method.length <= API_REQUEST_METHOD_LIMIT_CHARS &&
-    API_REQUEST_METHOD_TOKEN_PATTERN.test(method)
-  )
 }

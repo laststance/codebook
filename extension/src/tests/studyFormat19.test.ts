@@ -427,6 +427,7 @@ test('accepts the capped long path and refuses an oversized count or a control c
     operation: 4,
     title: 'Press',
     maskText: (text) => text,
+    learnerSecrets: [],
   })
   const tooMany: ApiRequestFact = {
     state: 'unattributed',
@@ -462,6 +463,7 @@ test('a custom-token or over-long API method produces a fact that saves and reop
       operation: 4,
       title: 'Press',
       maskText: (text) => text,
+      learnerSecrets: [],
     })
   }
   const tokenFact = factOfMethod('m.search')
