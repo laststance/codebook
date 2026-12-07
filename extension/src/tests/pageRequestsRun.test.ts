@@ -279,6 +279,88 @@ test('the server pause after the continue lists the POST the page sent, unanswer
   )
 })
 
+// Value: protects=the page's own answers reach the pause's list: at the server pause after the continue, a request whose response arrived reads answered with its status code, one whose load failed reads failed and one with no end reads unanswered, and the sentence words each as observed, so the chat can tell a request still waiting from one that got a status or was lost; fails_when=the run reads the wrong field of Network.responseReceived or Network.loadingFailed, or drops either subscription, so every listed request stays unanswered with "no answer yet"; why_new=the pure log's tests call answered() and failed() directly and every run test lists only unanswered requests, so nothing proves that the run hands the browser's two end events to the log; seam=none; no_claim=a real browser's event fields and order (the harness sends the events by hand) and that a status means the response finished
+test('the server pause lists the page’s requests with the status that arrived, the failure and the one still waiting', async (context) => {
+  // Arrange
+  const harness = await browserThenServerRun(context)
+  harness.run.action('op-2', OPERATION_ACTION)
+  const browser = await browserPause(harness)
+  // Act: the learner continues; the page sends three requests, the first gets its response, the second fails, and the route handler pauses for the POST
+  await harness.run.continue('browser', browser.pause)
+  const sentAtSeconds = (Date.now() - 1) / 1000
+  sendRequest(harness, '7', 'GET', '/api/profile', sentAtSeconds)
+  sendRequest(harness, '8', 'GET', '/api/health', sentAtSeconds)
+  sendRequest(harness, '9', 'POST', '/api/todos', sentAtSeconds)
+  harness.pageRequest.finish('7', 200)
+  harness.emitPageEvent('Network.loadingFailed', {
+    requestId: '8',
+    timestamp: 1,
+    errorText: 'net::ERR_ABORTED',
+    canceled: true,
+  })
+  const serverPause = await pauseInRouteHandler(harness)
+  // Assert
+  const fact = plain(serverPause.pageRequests)
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    fact.requests.map((request) => [
+      request.method,
+      request.path,
+      request.state,
+      request.status,
+    ]),
+    [
+      ['GET', '/api/profile', 'answered', 200],
+      ['GET', '/api/health', 'failed', undefined],
+      ['POST', '/api/todos', 'unanswered', undefined],
+    ],
+  )
+  assert.match(
+    fact.sentence,
+    /^Between operation 2's input and this pause, Codebook observed the page send 3 requests to the application: GET \/api\/profile \(\d+ ms after the input, status 200 received\); GET \/api\/health \(\d+ ms after the input, failed or cancelled\); POST \/api\/todos \(\d+ ms after the input, no answer yet\)\.$/,
+  )
+})
+
+// Value: protects=a redirect the page's request took reaches the pause's list as two requests: the hop the redirect left reads answered with the redirect's status code, and its target is a request of its own that is still waiting; fails_when=the run does not hand the redirect's response (redirectResponse.status of the second Network.requestWillBeSent) to the log, so the hop the redirect left stays "no answer yet" beside its target; why_new=the pure log's redirect test passes redirectStatus by hand, and no run test sends a redirect hop, so the run's reading of the event's redirectResponse is unproven; seam=none; no_claim=a real redirect (the harness sends the two events by hand) and the redirect's own response headers
+test('the server pause lists the hop a redirect left as answered with the redirect status, and its target as a request of its own', async (context) => {
+  // Arrange
+  const harness = await browserThenServerRun(context)
+  harness.run.action('op-2', OPERATION_ACTION)
+  const browser = await browserPause(harness)
+  // Act: the learner continues; the page's POST is redirected by the server and its target reaches the route handler
+  await harness.run.continue('browser', browser.pause)
+  const sentAtSeconds = (Date.now() - 1) / 1000
+  sendRequest(harness, '9', 'POST', '/api/legacy-todos', sentAtSeconds)
+  harness.emitPageEvent('Network.requestWillBeSent', {
+    requestId: '9',
+    frameId: 'main',
+    request: { url: `${APP_ORIGIN}/api/todos`, method: 'POST' },
+    type: 'Fetch',
+    wallTime: sentAtSeconds,
+    redirectResponse: { status: 307 },
+  })
+  const serverPause = await pauseInRouteHandler(harness)
+  // Assert
+  const fact = plain(serverPause.pageRequests)
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    fact.requests.map((request) => [
+      request.method,
+      request.path,
+      request.state,
+      request.status,
+    ]),
+    [
+      ['POST', '/api/legacy-todos', 'answered', 307],
+      ['POST', '/api/todos', 'unanswered', undefined],
+    ],
+  )
+  assert.match(
+    fact.sentence,
+    /^Between operation 2's input and this pause, Codebook observed the page send 2 requests to the application: POST \/api\/legacy-todos \(\d+ ms after the input, status 307 received\); POST \/api\/todos \(\d+ ms after the input, no answer yet\)\.$/,
+  )
+})
+
 // Value: protects=AC 5 a page connection that does not answer the flush within its bound leaves the list unconfirmed and the pause committed; fails_when=the pause fails or never commits, the fact reads settled, the sentence omits "may be incomplete", or the flush asks for another bound than 1,000 ms; no_claim=the real timer of the CDP client (the stand-in page fails the flush with the client's timeout error at once, as the client does at the bound)
 test('a flush the page does not answer within its bound leaves the browser pause committed with an unconfirmed list', async (context) => {
   // Arrange

@@ -159,6 +159,31 @@ test('a request to another origin, or of a data or blob URL of the page, is not 
   assert.deepEqual(log.summary(), { accepted: 0, journaled: 0 })
 })
 
+// Value: protects=AC2 a request to an https application origin, as a reverse-proxy run declares one (https://app.example.test), is a request of the application and is kept with its path, so the pause of such a run lists what its page sent; fails_when=only the http scheme is accepted, so every pause of a reverse-proxy run says that no request was observed although the page sent one over https; why_new=every accepted request in this file and in the run tests goes to an http origin, and the blob and data refusals pin the rejecting side of the scheme rule only; seam=none; no_claim=a real reverse proxy and its certificate (the origin test is a stand-in that knows one origin)
+test('a request to an https application origin is accepted with its path', () => {
+  // Arrange
+  const log = new PageRequestLog({
+    isApplicationOrigin: (origin) => origin === 'https://app.example.test',
+    maskText: (text) => text,
+  })
+  log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+  // Act
+  const result = log.start(
+    requestEvent({ url: 'https://app.example.test/api/todos?page=2' }),
+  )
+  // Assert
+  assert.deepEqual(result, {
+    accepted: true,
+    journal: {
+      method: 'GET',
+      path: '/api/todos',
+      type: 'fetch',
+      window: 1,
+      sentAfterMs: 1_500,
+    },
+  })
+})
+
 // Value: protects=AC2 only Document, XHR and Fetch requests count, so the page's scripts, images, styles and sockets are never listed as requests; fails_when=another resource type, or an event without a type, is accepted; no_claim=none beyond protects
 test('a request of any other resource type is not accepted', () => {
   // Arrange
@@ -337,6 +362,30 @@ test('a path longer than the bound is cut to 2048 characters ending with an elli
   // Assert
   assert.equal(result.journal?.path.length, 2_048)
   assert.equal(result.journal?.path, `/${'a'.repeat(2_046)}…`)
+})
+
+// Value: protects=AC2 a learner secret that straddles the path bound is masked before the path is cut, so the cut path never ends in a fragment of it; fails_when=the path is cut first and masked after, so the cut leaves `hunter`, a fragment the mask no longer recognizes, in the journal record and the fact; why_new=the mask test above uses a short path and the cap test an unmasked one, so neither pins the order of the two steps; seam=none; no_claim=a secret the run's mask does not know (the test's mask knows one word)
+test('a learner secret that straddles the path bound is masked before the path is cut', () => {
+  // Arrange: the secret starts 6 characters before the bound, so a path cut first would end in "hunter"
+  const log = newLog((text) => text.replaceAll('hunter2', '[masked]'))
+  log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+  // Act
+  const result = log.start(
+    requestEvent({
+      url: `${APPLICATION_ORIGIN}/${'a'.repeat(2_040)}hunter2${'b'.repeat(50)}`,
+    }),
+  )
+  const fact = log.factAt({
+    pausedAtWallMs: 1_004_000,
+    sinceOperation: 1,
+    settled: true,
+  })
+  // Assert
+  assert.equal(result.journal?.path, `/${'a'.repeat(2_040)}[maske…`)
+  assert.deepEqual(
+    fact.available && fact.requests.map((request) => request.path),
+    [`/${'a'.repeat(2_040)}[maske…`],
+  )
 })
 
 // Value: protects=AC2 a request is placed in the window of the last operation whose input was sent at or before the page sent it: 0 before the first operation, the operation's own number between two inputs and exactly at an input; fails_when=a request exactly at a dispatch time lands in the earlier window, or a request before the first operation is given a number; no_claim=the shared window function's own rows (operationWindowOf.test.ts)
