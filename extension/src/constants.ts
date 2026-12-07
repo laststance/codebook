@@ -4215,7 +4215,7 @@ export const ROUTE_HANDLER_REQUEST_LIMIT = 256
 export const API_REQUEST_COUNT_LIMIT = ROUTE_HANDLER_REQUEST_LIMIT
 /** The most requests one operation window of a pause's `pageRequests` fact lists, and the most the page request log keeps for it: the first eight accepted requests are enough to tell what the page sent after an operation's input, and the rest are only counted, so the fact and the log's memory stay small however many requests the page makes. */
 export const PAGE_REQUEST_FACT_LIMIT = 8
-/** The longest `sentence` a saved `pageRequests` fact may hold: the sentence repeats every listed path, so eight requests with {@link API_REQUEST_PATH_LIMIT_CHARS} paths (about 17,400 characters) exceed the {@link MAX_UI_TEXT_CHARS} of other saved texts. */
+/** The longest `sentence` a saved `pageRequests` fact may hold: the sentence repeats every listed path, so eight requests with {@link API_REQUEST_PATH_LIMIT_CHARS} paths (up to about 17,500 characters) exceed the {@link MAX_UI_TEXT_CHARS} of other saved texts. */
 export const PAGE_REQUESTS_SENTENCE_LIMIT_CHARS = 20_000
 /** The most characters of a refusal's first line an unavailable `pageRequests` fact names: the message is the editor's own text of any length, and the fact is saved with the study, so its sentence stays far below {@link PAGE_REQUESTS_SENTENCE_LIMIT_CHARS}. */
 export const PAGE_REQUESTS_REASON_LIMIT_CHARS = 300
