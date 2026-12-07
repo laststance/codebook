@@ -530,7 +530,7 @@ test('the migration table separates the saved Pages run (format 8 unchanged) fro
   )
   assert.ok(
     saved?.change.startsWith(
-      'format 8, or format 26 when a pause holds pageRequests; a Pages server stop adds no field to either. Codebook 0.2.73.2 or later opens and replays a format 8 study',
+      'format 8, or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study); a Pages server stop adds no field to either. Codebook 0.2.73.2 or later opens and replays a format 8 study',
     ),
   )
   assert.ok(

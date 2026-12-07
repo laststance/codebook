@@ -146,7 +146,7 @@ test('the Expo help states its limits, the line rule, the sign-in note and the f
     assert.ok(limitText.includes(phrase), phrase)
   assert.ok(
     section.studies.includes(
-      'study format 15 (.study.v15.json), or format 26 when a pause holds pageRequests, with its retained configuration and expoVersion',
+      'study format 15 (.study.v15.json), or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study), with its retained configuration and expoVersion',
     ),
   )
   assert.ok(
