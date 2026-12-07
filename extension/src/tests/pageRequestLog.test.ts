@@ -810,7 +810,7 @@ function urlWithUserInfo(path: string): string {
   return `http://${userInfo}@app.test:4321${path}`
 }
 
-// Value: protects=a learner secret the page puts raw into a request path is found in decoded text, once, and the kept path ends at the segment that holds it, whatever the spelling the URL parser or the page gave it (Cycle 0166 ship fixing cycle 2, replacing the encoded-spelling search that every review round found a spelling to miss); fails_when=a secret spelled with upper- or lower-case escapes, holding `?`, `#`, a space, a tab, a backslash or a literal escape, overlapping another secret, with a trailing space at the URL's end or after a user name reaches the journal record or the fact as text, a later segment, a query or a fragment is kept after it, a secret made of `.` segments goes unmasked, or a path with no secret is rewritten; why_new=14 of the 21 rows were red at 295e5db38, and the 7 that pin behavior that already held there are `raw in the last segment`, `holding ?`, `holding #`, `with a space before the ?`, `ending with ?`, `wholly in the query` and `wholly in the fragment`; the third fixing cycle added 3 rows: `holding a literal %2F, encoded by the page with lower-case escapes` and `holding a /. before a ? of its own` were red at f17498029 (the kept paths read `/x/caf%c3%a9%252Fhome/more` and `/p/abcd/`), and `after an escape that is no valid UTF-8` is red when the decoder's refusal is not caught; since the Cycle 0167 ship review pass 2 redesign, a row whose parsed path holds an escape (the escape rows, the space the parser escapes, the escape that is no UTF-8) keeps nothing of the path, `/[masked]`, by the plain rule of the tests above, and the cut is read on plain paths only; no_claim=a secret of no known spelling, a secret a page encodes twice, a Bearer-prefixed token (the credential redaction owns it), a real page (the URLs are built by hand)
+// Value: protects=a learner secret the page puts raw into a request path is found in decoded text, once, and the kept path ends at the segment that holds it, whatever the spelling the URL parser or the page gave it (Cycle 0166 ship fixing cycle 2, replacing the encoded-spelling search that every review round found a spelling to miss); fails_when=a secret spelled with upper- or lower-case escapes, holding `?`, `#`, a space, a tab, a backslash or a literal escape, overlapping another secret, with a trailing space at the URL's end or after a user name reaches the journal record or the fact as text, a later segment, a query or a fragment is kept after it, a secret with `.` or `..` segments goes unmasked where the parser left the rest of it, or a path with no secret is rewritten; why_new=14 of the 21 rows were red at 295e5db38, and the 7 that pin behavior that already held there are `raw in the last segment`, `holding ?`, `holding #`, `with a space before the ?`, `ending with ?`, `wholly in the query` and `wholly in the fragment`; the third fixing cycle added 3 rows: `holding a literal %2F, encoded by the page with lower-case escapes` and `holding a /. before a ? of its own` were red at f17498029 (the kept paths read `/x/caf%c3%a9%252Fhome/more` and `/p/abcd/`), and `after an escape that is no valid UTF-8` is red when the decoder's refusal is not caught; since the Cycle 0167 ship review pass 2 redesign, a row whose parsed path holds an escape (the escape rows, the space the parser escapes, the escape that is no UTF-8) keeps nothing of the path, `/[masked]`, by the plain rule of the tests above, and the cut is read on plain paths only; the same pass's structured P1-7 made a secret with a `.` or `..` segment cut only a path that holds what the URL parser leaves of it, so the rows `holding a /. before a ? of its own` and `holding a .. segment`, which read `/[masked]` for every path before, and the added rows `holding ./.. whose .. runs on into the text after it` and `of which the parser leaves nothing` were red at 1f20ad16; no_claim=a secret of no known spelling, a secret a page encodes twice, a Bearer-prefixed token (the credential redaction owns it), a real page (the URLs are built by hand)
 test('a learner secret in a request path cuts the kept path at its segment, and no query, fragment or user name is kept', () => {
   // Arrange
   const rows: SecretPathRow[] = [
@@ -905,10 +905,16 @@ test('a learner secret in a request path cuts the kept path at its segment, and 
       keptPath: '/[masked]',
     },
     {
-      name: 'holding a /. before a ? of its own: every path reads /[masked]',
+      name: 'holding a /. before a ? of its own: cut where the parser leaves abcd/?x',
       secrets: ['abcd/.?x'],
       url: `${APPLICATION_ORIGIN}/p/abcd/.?x`,
-      keptPath: '/[masked]',
+      keptPath: '/p/[masked]',
+    },
+    {
+      name: 'holding ./.. whose .. runs on into the text after it: cut where the parser leaves q/..',
+      secrets: ['q/./..'],
+      url: `${APPLICATION_ORIGIN}/p/q/./..abc`,
+      keptPath: '/p/[masked]',
     },
     {
       name: 'after an escape that is no valid UTF-8: a path with an escape keeps nothing',
@@ -947,10 +953,16 @@ test('a learner secret in a request path cuts the kept path at its segment, and 
       keptPath: '/search/results',
     },
     {
-      name: 'made of a .. segment: every path reads /[masked]',
+      name: 'holding a .. segment: cut where what the parser leaves of it (y) starts',
       secrets: ['x/../y'],
       url: `${APPLICATION_ORIGIN}/dashboard/yearly`,
-      keptPath: '/[masked]',
+      keptPath: '/dashboard/[masked]',
+    },
+    {
+      name: 'of which the parser leaves nothing: found nowhere, the path is kept',
+      secrets: ['x/..'],
+      url: `${APPLICATION_ORIGIN}/dashboard/yearly`,
+      keptPath: '/dashboard/yearly',
     },
     {
       name: 'no secret, a path with escapes: nothing of it is kept, and no query or fragment',
@@ -979,6 +991,37 @@ test('a learner secret in a request path cuts the kept path at its segment, and 
   assert.deepEqual(
     kept,
     rows.map((row) => [row.name, row.keptPath, [row.keptPath]]),
+  )
+})
+
+// Value: protects=a learner secret that holds a `.` segment is looked for as the URL parser leaves it, so it cuts the path that holds it and leaves every other path of the run as sent (Cycle 0167 ship review pass 2, structured P1-7: with the service-wide secrets of this cycle, one such secret hid every path of every later run); fails_when=any secret with a `.` or `..` segment makes every path read `/[masked]`, so `/orders` is lost from the fact, or the secret is looked for only as typed, so `/api/demo/token`, where the parser removed its `./`, keeps `demo/token`; why_new=at 835583fbc both requests read `/[masked]`; seam=none; no_claim=a real page (the URLs are built by hand)
+test('a learner secret with a . segment cuts the path that holds it as the URL parser leaves it, and another path of the run is kept', () => {
+  // Arrange: a page that puts the secret raw into a path sends /api/demo/./token, which the URL parser reads as /api/demo/token
+  const log = newLog((text) => text, ['demo/./token'])
+  log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+  // Act
+  const holdingTheSecret = log.start(
+    requestEvent({
+      requestId: 'token',
+      url: `${APPLICATION_ORIGIN}/api/demo/token`,
+    }),
+  )
+  const another = log.start(
+    requestEvent({
+      requestId: 'orders',
+      url: `${APPLICATION_ORIGIN}/orders`,
+      wallTime: 1_003.75,
+    }),
+  )
+  const fact = log.factAt({ pausedAtWallMs: 1_004_000, settled: true })
+  // Assert
+  assert.deepEqual(
+    [holdingTheSecret.journal?.path, another.journal?.path],
+    ['/api/[masked]', '/orders'],
+  )
+  assert.deepEqual(
+    fact.available && fact.requests.map((request) => request.path),
+    ['/api/[masked]', '/orders'],
   )
 })
 
