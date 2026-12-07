@@ -4,6 +4,7 @@ import {
   ROUTE_HANDLER_REQUEST_WAIT_MS,
 } from './constants'
 import { packageRootAnchor } from './nextHelp'
+import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
 
 /** What each reused node-server code means for an `apiServer` run, what the chat does and what started; one anchor per code (`#api-server-<CODE>`, from {@link apiServerHelpAnchor}). */
 const API_SERVER_REFUSAL_TEXTS = {
@@ -136,6 +137,6 @@ export function apiServerHelp<Configuration extends object>(
         },
       ]),
     ),
-    studies: `${input.runLabel} that declares apiServer is saved as study format ${input.studyVersion} (.study.v${input.studyVersion}.json), whose server observations carry apiRequest. An older Codebook lists a format ${input.studyVersion} study as saved by a newer Codebook; update Codebook to open it.`,
+    studies: `${input.runLabel} that declares apiServer is saved as study format ${input.studyVersion} (.study.v${input.studyVersion}.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}; its server observations carry apiRequest. An older Codebook lists a format ${input.studyVersion} study as saved by a newer Codebook; update Codebook to open it.`,
   }
 }

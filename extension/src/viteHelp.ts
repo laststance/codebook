@@ -27,7 +27,7 @@ import {
   PACKAGE_ROOT_REFUSALS,
   packageRootAnchor,
 } from './nextHelp'
-import { PAGE_REQUESTS_STUDY_FORMAT_HELP } from './pageRequestsHelp'
+import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
 import {
   VITE_REFUSAL_CODES,
   viteHelpAnchor,
@@ -380,7 +380,7 @@ function vitePackageRoot() {
     libraryStops: {
       anchor: packageRootAnchor('vite-library-stops'),
       minimumApi: VITE_LIBRARY_STOP_MINIMUM_API,
-      rule: 'In a version 3 vite-dev run with a packageRoot other than ".", a browser stop (participant browser) may lie in the checked-out source of a workspace library the app reaches through links inside the repository (directly or through other workspace libraries), for example packages/<library>/src/…; a stop outside the root of a root run (packageRoot absent or ".") stays refused as outside-package. Codebook never builds the library and you never run its build: the learner builds it, with source maps that include sourcesContent. Codebook asks its own Vite server which library modules the entry page reaches, keeps the one served module (/@fs/…) whose source map names the stop file and maps the line, seals it and pauses there; the native debugger shows the library line and values. The run is saved as study format 10 with no new field, and the replay shows the library line. When the library is refused, follow the fix of the refusal\'s details.reason in refusals (one anchor per reason); do not retry with the same stop.',
+      rule: `In a version 3 vite-dev run with a packageRoot other than ".", a browser stop (participant browser) may lie in the checked-out source of a workspace library the app reaches through links inside the repository (directly or through other workspace libraries), for example packages/<library>/src/…; a stop outside the root of a root run (packageRoot absent or ".") stays refused as outside-package. Codebook never builds the library and you never run its build: the learner builds it, with source maps that include sourcesContent. Codebook asks its own Vite server which library modules the entry page reaches, keeps the one served module (/@fs/…) whose source map names the stop file and maps the line, seals it and pauses there; the native debugger shows the library line and values. The run is saved as study format 10, ${PAGE_REQUESTS_FORMAT_CLAUSE}; a library stop adds no field to either, and the replay shows the library line. When the library is refused, follow the fix of the refusal's details.reason in refusals (one anchor per reason); do not retry with the same stop.`,
       reasons: Object.keys(viteLibraryRefusals()),
     },
     refusals: {
@@ -394,7 +394,7 @@ function vitePackageRoot() {
     },
     savedSession:
       'A Vite run with packageRoot other than "." starts with a fresh browser profile and never loads the repository\'s saved sign-in session; the run resource reports savedSessionSkipped "package-root".',
-    studies: `A nested Vite run is saved as study format 10 (.study.v10.json) with packageRoot in its configuration; recorded sources and book citations stay repository-relative. A root Vite run keeps the format it takes today. Codebook 0.2.77.0 lists a format 10 study as saved by a newer Codebook; update Codebook to open it. Format 10 replays from recorded evidence, also after the app's folder is removed. ${PAGE_REQUESTS_STUDY_FORMAT_HELP}`,
+    studies: `A nested Vite run is saved as study format 10 (.study.v10.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with packageRoot in its configuration; recorded sources and book citations stay repository-relative. A root Vite run keeps the format it takes today. Codebook 0.2.77.0 lists a format 10 study as saved by a newer Codebook; update Codebook to open it. Format 10 replays from recorded evidence, also after the app's folder is removed.`,
     limits: [
       "Codebook starts the app's own Vite from its folder and reads its dev script without running it (the same dev script forms as a root app). Vite resolves as Node would from the app's folder: the first node_modules/vite from packageRoot up to the repository root, never above it, whose real path is inside the repository (a pnpm link and a hoisted install inside the repository qualify; Yarn PnP and NODE_PATH count as not installed).",
       `Stops must lie in the app's own files or, since API 1.21, in the checked-out source of a workspace library the app reaches through links inside the repository (see libraryStops); a stop in any other file outside the app is refused with VITE_SEAL_FAILED (outside-package). Browser stops only, and server stops inside the API folder of a declared apiServer (API ${VITE_API_SERVER_MINIMUM_API}, see viteApiServer).`,
@@ -459,7 +459,7 @@ function viteLibraryHelp() {
       'Ignored inputs: the build reads and writes what the project ignores; Codebook compares tracked and untracked-not-ignored files only.',
       'Yarn and Bun repositories are refused (package-manager-unsupported); the Example runs its installed copy.',
     ],
-    studies: `A vite-dev run that declares library is saved as study format ${VITE_LIBRARY_STUDY_VERSION} (.study.v${VITE_LIBRARY_STUDY_VERSION}.json) with its retained configuration and the library facts; a run without library keeps the format it takes today. An older Codebook lists a format ${VITE_LIBRARY_STUDY_VERSION} study as saved by a newer Codebook; update Codebook to open it. The replay reads only the saved facts and recorded evidence, never the packed files.`,
+    studies: `A vite-dev run that declares library is saved as study format ${VITE_LIBRARY_STUDY_VERSION} (.study.v${VITE_LIBRARY_STUDY_VERSION}.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with its retained configuration and the library facts; a run without library keeps the format it takes today. An older Codebook lists a format ${VITE_LIBRARY_STUDY_VERSION} study as saved by a newer Codebook; update Codebook to open it. The replay reads only the saved facts and recorded evidence, never the packed files.`,
     sample: VITE_LIBRARY_CONFIGURATION,
   }
 }

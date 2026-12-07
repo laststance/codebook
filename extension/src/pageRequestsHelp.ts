@@ -1,18 +1,31 @@
 import {
+  PAGE_REQUEST_STATUS_MAX,
+  PAGE_REQUEST_STATUS_MIN,
   PAGE_REQUESTS_MINIMUM_API,
+  PAGE_REQUESTS_REASON_LIMIT_CHARS,
   PAGE_REQUESTS_STUDY_VERSION,
 } from './constants'
 
 /**
- * The sentence each repository-browser help that names the format a browser study is saved as adds once, beside that format: a study whose pause holds `pageRequests` is saved as format 26 instead, under the rules of the format named there.
+ * The clause that follows every base format a repository-browser help names as the format a version 3 study is saved as, after a comma: `saved as study format 10 (.study.v10.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with …`.
  *
- * Why it exists: since API 1.49 {@link studyFormatOfEvidence} saves nearly every new browser study as format 26, so a help that names only the format of its run's configuration would tell the chat a format the study does not have. One shared sentence keeps the wording the same in every help.
- * Used by {@link viteHelp}, {@link reactScriptsHelp}, {@link staticPageHelp}, {@link expoWebHelp}, {@link nextHelp}, {@link operationsHelp} and {@link serverRenderHelp}.
+ * Why it exists: since API 1.49 {@link studyFormatOfEvidence} saves a version 3 study in which a pause holds `pageRequests` as format 26, nearly every new browser study, so a sentence that names only the base format would tell the chat a format and a file the study does not have. With the clause each such sentence is true on its own; {@link PAGE_REQUESTS_STUDY_FORMAT_HELP} states the whole rule once.
+ * Used by every help that names a saved format: {@link viteHelp}, {@link apiServerHelp}, {@link reactScriptsHelp}, {@link staticPageHelp}, {@link expoWebHelp}, {@link nextHelp}, {@link operationsHelp} and {@link serverRenderHelp}.
  *
  * @example
- * `A nested Vite run is saved as study format 10 (.study.v10.json). ${PAGE_REQUESTS_STUDY_FORMAT_HELP}`
+ * `A nested Vite run is saved as study format 10 (.study.v10.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with packageRoot in its configuration.`
  */
-export const PAGE_REQUESTS_STUDY_FORMAT_HELP = `A study in which a pause holds pageRequests is saved as format ${PAGE_REQUESTS_STUDY_VERSION} (.study.v${PAGE_REQUESTS_STUDY_VERSION}.json) instead, with every field and rule of the format it would otherwise take; an older Codebook lists it as saved by a newer Codebook.`
+export const PAGE_REQUESTS_FORMAT_CLAUSE = `or format ${PAGE_REQUESTS_STUDY_VERSION} when a pause holds pageRequests`
+
+/**
+ * The format 26 rule, served once at the end of {@link REPOSITORY_BROWSER_START_HERE}, the first key of `codebook://help/repository-browser`, which every reader of the resource passes before any section that names a base format.
+ *
+ * Why it exists: the sections name a study's base format followed by {@link PAGE_REQUESTS_FORMAT_CLAUSE}; this sentence says what format 26 keeps, which Codebook opens it, and that a study without the fact keeps its base format, as {@link studyFormatOfEvidence} and {@link baseStudyFormatOf} decide.
+ *
+ * @example
+ * `… read viteApiServer. ${API_SERVER_PAGE_ROUTE_RULE} ${PAGE_REQUESTS_STUDY_FORMAT_HELP}`
+ */
+export const PAGE_REQUESTS_STUDY_FORMAT_HELP = `From API 1.49 a version 3 study in which a pause holds pageRequests is saved as format ${PAGE_REQUESTS_STUDY_VERSION} (.study.v${PAGE_REQUESTS_STUDY_VERSION}.json) with every field and rule of its base format, the format each section below names before the words: ${PAGE_REQUESTS_FORMAT_CLAUSE}. Codebook 0.2.162.0 and older list a format ${PAGE_REQUESTS_STUDY_VERSION} study as saved by a newer Codebook and do not open it. A study none of whose pauses holds the fact keeps its base format and opens as before; nearly every new browser study holds it.`
 
 /**
  * Builds the "Page requests" section of `codebook://help/repository-browser`: what the `pageRequests` fact of a pause holds, which requests it lists, what it never keeps, that a study saved from API 1.49 keeps it and its replay shows it, and the rules for what the chat says with it.
@@ -34,8 +47,7 @@ export function pageRequestsHelp() {
         "Each pause of a browser run with operations (a version 3 configuration), of the browser or the server participant, carries pageRequests once the page's entry load was requested: the requests Codebook observed the page send to the application since the last operation's input. It lets you tell a stop before the page sends a request from a request that was observed. The same object is in the run resource's observations[], in the inspection resource and in the snapshot resource. A pause before the page's entry load was requested (Codebook's own readiness request), a run of configuration version 1 or 2, and a run of another profile carry none.",
       versionCheck: `Read pageRequests only when codebook_status reports API ${PAGE_REQUESTS_MINIMUM_API} or later (compare the number after the dot as a whole number). An older Codebook carries no pageRequests: then say that Codebook did not observe the page's requests.`,
       fields: {
-        available:
-          "true when Codebook observed the page's requests; false when it could not in this editor (the first line of the refusal is in sentence). With available false there are no other fields but basis and sentence.",
+        available: `true when Codebook observed the page's requests; false when it could not in this editor (the first line of the refusal is in sentence, at most its first ${PAGE_REQUESTS_REASON_LIMIT_CHARS} characters: a longer line is cut and ends with …). With available false there are no other fields but basis and sentence.`,
         sinceOperation:
           "The operation whose input opens the window: the last operation whose input was sent at or before the pause's own time. 0 means since the entry navigation was requested, before the first operation's input.",
         requests:
@@ -47,9 +59,8 @@ export function pageRequestsHelp() {
         'requests[].sentAfterMs':
           "Milliseconds between the window's start (the operation's input, or the entry navigation for window 0) and the request.",
         'requests[].state':
-          "unanswered: no response had started when the fact was built. answered: the response's status code arrived (it is in status); its body may still be arriving, so answered does not say that the server finished the request. failed: the request failed or the page cancelled it. The state is as it stands when the fact is built, after Codebook confirmed with the page's connection that it had received what the page had sent.",
-        'requests[].status':
-          "The response's status code, present only when state is answered.",
+          "unanswered: no response had started when the fact was built. answered: the response's status code arrived (it is in status when it is one Codebook lists); its body may still be arriving, so answered does not say that the server finished the request. failed: the request failed or the page cancelled it. The state is as it stands when the fact is built, after Codebook confirmed with the page's connection that it had received what the page had sent.",
+        'requests[].status': `The response's status code, present only when state is answered and the code is a whole number from ${PAGE_REQUEST_STATUS_MIN} to ${PAGE_REQUEST_STATUS_MAX}: an answered request without status got a code outside that range.`,
         'requests[].answeredBy':
           "Present only when the answer did not come straight from the network: browser-cache (the browser's own cache gave the answer; it may have confirmed it with the server) or service-worker (a service worker gave the answer; it may have passed the request on). Codebook did not observe whether the server was asked.",
         omitted:

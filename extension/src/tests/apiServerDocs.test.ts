@@ -673,7 +673,9 @@ test('README, SKILL and CHANGELOG hold one sentence per behavior and no trial va
   ])
     assert.ok(section.includes(phrase), phrase)
   assert.ok(
-    readme.includes('format 20 (`.study.v20.json`) with the `apiRequest` fact'),
+    readme.includes(
+      'format 20 (`.study.v20.json`), or format 26 when a pause holds `pageRequests`, with the `apiRequest` fact',
+    ),
   )
   assert.ok(
     skill.includes(

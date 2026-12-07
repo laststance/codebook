@@ -146,7 +146,7 @@ test('the Expo help states its limits, the line rule, the sign-in note and the f
     assert.ok(limitText.includes(phrase), phrase)
   assert.ok(
     section.studies.includes(
-      'study format 15 (.study.v15.json) with its retained configuration and expoVersion',
+      'study format 15 (.study.v15.json), or format 26 when a pause holds pageRequests, with its retained configuration and expoVersion',
     ),
   )
   assert.ok(
@@ -267,7 +267,7 @@ test('the README documents the Expo web adapter, its limits, format 15 and the A
   assert.equal(readme.includes('P08'), false)
   assert.ok(
     readme.includes(
-      'A study of an Expo run (`expo-web-dev`) is saved as format 15 (`.study.v15.json`) with its `expoVersion`; Codebook 0.2.88 and older list it as saved by a newer Codebook, so update Codebook to open it.',
+      'A study of an Expo run (`expo-web-dev`) is saved as format 15 (`.study.v15.json`), or format 26 when a pause holds `pageRequests`, with its `expoVersion`; Codebook 0.2.88 and older list it as saved by a newer Codebook, so update Codebook to open it.',
     ),
   )
   assert.ok(readme.includes("so Cursor's managed skill updates to **1.0.108**"))

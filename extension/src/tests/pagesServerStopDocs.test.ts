@@ -498,7 +498,7 @@ test('the client-component recovery reads the same in the help, the static recov
   assert.ok(message.includes('only after a client navigation'))
 })
 
-// Value: protects=the migration table separates saved-study compatibility (format 8 unchanged, no new field, 0.2.73.2 the rollback target) from the live feature's minimums (0.2.74.0 and API 1.17); fails_when=a row leaves, or the live minimum is worded as a saved-study requirement; no_claim=that an older Codebook refuses a Pages stop (the run tests)
+// Value: protects=the migration table separates saved-study compatibility (format 8, or format 26 when a pause holds pageRequests, no field from the Pages stop, 0.2.73.2 the rollback target of a format 8 study) from the live feature's minimums (0.2.74.0 and API 1.17); fails_when=a row leaves, or the live minimum is worded as a saved-study requirement; no_claim=that an older Codebook refuses a Pages stop (the run tests)
 test('the migration table separates the saved Pages run (format 8 unchanged) from the live minimums', () => {
   // Arrange
   const { table } = serverRenderHelp().serverRenderMigration
@@ -530,10 +530,14 @@ test('the migration table separates the saved Pages run (format 8 unchanged) fro
   )
   assert.ok(
     saved?.change.startsWith(
-      'format 8, unchanged and with no new field: Codebook 0.2.73.2 or later opens and replays it',
+      'format 8, or format 26 when a pause holds pageRequests; a Pages server stop adds no field to either. Codebook 0.2.73.2 or later opens and replays a format 8 study',
     ),
   )
-  assert.ok(saved?.change.includes('0.2.73.2 is the supported rollback target'))
+  assert.ok(
+    saved?.change.includes(
+      '0.2.73.2 is the supported rollback target for a format 8 study',
+    ),
+  )
   assert.ok(
     saved?.change.includes(
       'Only starting such a run needs 0.2.74.0 and API 1.17',
@@ -640,7 +644,7 @@ test('the README Server renders section describes the Pages data-function stops,
     '`getStaticPaths`',
     "`runtime: 'experimental-edge'`",
     '`_app`',
-    'Codebook 0.2.73.2 or later opens and replays it',
+    'Codebook 0.2.73.2 or later opens and replays a format 8 study',
     'an older Codebook refuses it with `NEXT_SERVER_ONLY_STOP`',
   ])
     assert.ok(section.includes(phrase), phrase)

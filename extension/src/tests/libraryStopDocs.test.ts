@@ -242,7 +242,7 @@ test('the help rule names browser library stops of a nested Pages app and the af
     'A browser library stop declares afterOperation from 1',
     'observed through a server library stop, or after a client navigation',
     "never through a browser stop at the entry load, whose afterOperation 0 (API 1.45) is for the app's own client code",
-    'study format 9 with no new field',
+    'study format 9, or format 26 when a pause holds pageRequests; a library stop adds no field to either.',
     'A library stop of an app with both routers keeps the outside-package refusal; a root app (packageRoot absent or ".") has no files outside the app and a version 2 configuration cannot carry packageRoot, so the app readers refuse such a stop as not in the code the page loads at start',
   ])
     assert.ok(rule.includes(phrase), phrase)

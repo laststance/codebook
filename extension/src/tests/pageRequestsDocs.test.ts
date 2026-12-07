@@ -67,8 +67,8 @@ test('the bundled skill states the pageRequests rules for a browser pause and th
   assert.equal(lastByteOffset < 46_080, true)
 })
 
-// Value: protects=codebook://help/repository-browser serves a "Page requests" section that names every field of the pageRequests fact (14, answeredBy included), what the window is, that only eight requests of it are listed and omitted counts the rest only when all eight are listed, that an answer of the browser's cache or a service worker leaves it unobserved whether the server was asked, that a path reads [masked] from the segment that holds a learner secret, that only method and path are kept, that from API 1.49 a saved study keeps the fact as format 26 and its replay shows the sentence with the selected moment (a moment without the fact reads the not-recorded sentence; a study of an older Codebook holds none), and the rules for what the chat says, the rule that the "no request was observed" wording holds in every text about the pause included; fails_when=a field, the window, the eight-request limit, the path-only rule, the saved-study rule or a rule is missing from the served help, the section still says the fact is live only, or the section is not served at all; no_claim=that the fields match the run's runtime object (the run tests own that), and that the replay shows the line (the replay and Study pane tests own that)
-test('the served repository-browser help documents the pageRequests fact, its window, its limits, that a saved study keeps it, and the rules for the chat', async (context) => {
+// Value: protects=codebook://help/repository-browser serves a "Page requests" section that names every field of the pageRequests fact (14, answeredBy included), what the window is, that only eight requests of it are listed and omitted counts the rest only when all eight are listed, that an answer of the browser's cache or a service worker leaves it unobserved whether the server was asked, that a path reads [masked] from the segment that holds a learner secret, that only method and path are kept, that an answered request names its status only when it is a whole number from 100 to 999 and an unavailable fact names at most the first 300 characters of the editor's refusal (Cycle 0167 bounds), that from API 1.49 a saved study keeps the fact as format 26 and its replay shows the sentence with the selected moment (a moment without the fact reads the not-recorded sentence; a study of an older Codebook holds none), and the rules for what the chat says, the rule that the "no request was observed" wording holds in every text about the pause included; fails_when=a field, the window, the eight-request limit, the path-only rule, the status or refusal bound, the saved-study rule or a rule is missing from the served help, the section still says the fact is live only, or the section is not served at all; no_claim=that the fields match the run's runtime object (the run tests own that), and that the replay shows the line (the replay and Study pane tests own that)
+test('the served repository-browser help documents the pageRequests fact, its window, its limits and bounds, that a saved study keeps it, and the rules for the chat', async (context) => {
   // Arrange
   const harness = await createHarness()
   context.after(() => harness.close())
@@ -114,6 +114,8 @@ test('the served repository-browser help documents the pageRequests fact, its wi
     'When settled is false, say that the list may be incomplete',
     "say that Codebook did not observe the page's requests",
     'which line of code caused it is source reasoning',
+    "The response's status code, present only when state is answered and the code is a whole number from 100 to 999: an answered request without status got a code outside that range.",
+    'the first line of the refusal is in sentence, at most its first 300 characters: a longer line is cut and ends with …',
   ].filter((phrase) => !text.includes(phrase))
   // Assert
   assert.equal(
@@ -140,61 +142,160 @@ test('the served repository-browser help documents the pageRequests fact, its wi
   assert.doesNotMatch(text, /live only/i)
 })
 
-/** The help keys that name the format a run of each adapter is saved as; every other key is left unread. */
-type SavedFormatHelpResource = {
-  vitePackageRoot: { studies: string }
-  reactScriptsQuickStart: { studies: string }
-  staticPageQuickStart: { studies: string }
-  expoWebQuickStart: { studies: string }
-  nextPackageRoot: { studies: string }
-  operationsPress: { olderCodebook: string }
-  serverRenderMigration: { table: { item: string; change: string }[] }
+/** The lowest and the highest base format of a version 3 study, the formats a study takes when no pause holds pageRequests. */
+const VERSION_3_BASE_FORMATS = { lowest: 7, highest: 25 }
+
+/**
+ * Splits a help string or a README line into sentences: at a period followed by a space and a capital letter, a backtick or an asterisk.
+ * @param text - A served help string or one README line.
+ * @returns The sentences, in order.
+ * @example sentencesOf('Saved as format 9. Format 9 replays.') // => ['Saved as format 9.', 'Format 9 replays.']
+ */
+function sentencesOf(text: string): string[] {
+  return text.split(/(?<=\.)\s+(?=[A-Z`*])/)
 }
 
-// Value: protects=each help of codebook://help/repository-browser that names the format a browser run is saved as (the Vite, react-scripts, static-page, Expo, Next, press and server-render helps) also says, once and with one wording, that a study whose pause holds pageRequests is saved as format 26 under the rules of the format it would otherwise take, so a chat never tells a learner that such a study is format 7, 9, 10, 11, 15, 21 or 23 (Cycle 0167: since API 1.49 nearly every new browser study is format 26); fails_when=one of those helps drops the sentence, words it differently, says it more than once, or the sentence stops naming format 26, its suffix or the base format's rules; no_claim=that studyFormatOfEvidence saves format 26 (the study format tests own that), and the helps of formats 12 to 20 and 22 to 25, which the same helps cover with this one sentence
-test('every help that names the format a browser run is saved as also says once that a study whose pause holds pageRequests is saved as format 26 with the same rules', async (context) => {
+/**
+ * Says whether a sentence names a version 3 base format as the format a study is saved in: a format number from 7 to 25 (or a range that reaches into them), or a `.study.vN.json` suffix of one. A format named only as a kind of study ("a format 9 study", "the fields of format 12", "Format 10 replays", "format 7 or later") does not count.
+ * @param sentence - One sentence of the served help or the README.
+ * @returns `true` when the sentence tells which base format a study is saved in.
+ * @example
+ * namesSavedBaseFormat('A nested run is saved as study format 9 (.study.v9.json).') // => true
+ * namesSavedBaseFormat('Codebook 0.2.74.0 lists a format 9 study as saved by a newer Codebook.') // => false
+ */
+function namesSavedBaseFormat(sentence: string): boolean {
+  const isBaseFormat = (format: number) =>
+    format >= VERSION_3_BASE_FORMATS.lowest &&
+    format <= VERSION_3_BASE_FORMATS.highest
+  const suffixes = [...sentence.matchAll(/\.study\.v(\d+)\.json/g)]
+  if (suffixes.some((suffix) => isBaseFormat(Number(suffix[1])))) return true
+  return [
+    ...sentence.matchAll(/\b[Ff]ormats? (\d+)(?: (?:to|or|and) (\d+))?/g),
+  ].some((mention) => {
+    const lowest = Number(mention[1])
+    const highest = Number(mention[2] ?? mention[1])
+    const before = sentence.slice(0, mention.index)
+    const after = sentence.slice(mention.index + mention[0].length)
+    // A format named as a kind of study, not as the format a study is saved in.
+    const namesOnlyAKind =
+      /\b(?:a|of)\s$/i.test(before) ||
+      /^\s(?:study|replays|or later)\b/.test(after)
+    return (
+      !namesOnlyAKind &&
+      lowest <= VERSION_3_BASE_FORMATS.highest &&
+      highest >= VERSION_3_BASE_FORMATS.lowest
+    )
+  })
+}
+
+/**
+ * Lists the sentences that break the format 26 rule: a sentence that names a version 3 base format as the saved format, or says which Codebook version or later opens a study, without the clause that names format 26, and any sentence that still says "with no new field".
+ * @param sentences - The sentences to check, each with where it was found.
+ * @param clause - The words that must follow a base format: "or format 26 when a pause holds pageRequests", with `pageRequests` in backticks in the README.
+ * @returns Each breaking sentence as `<where>: <sentence>`; empty when every sentence holds the rule.
+ * @example
+ * format26RuleBreaks([{ where: 'studies', sentence: 'A run is saved as study format 9.' }], clause) // => ['studies: A run is saved as study format 9.']
+ */
+function format26RuleBreaks(
+  sentences: readonly { where: string; sentence: string }[],
+  clause: string,
+): string[] {
+  return sentences
+    .filter(({ sentence }) => {
+      const carriesClause = sentence.includes(clause)
+      // "X or later opens it" is true of a format 26 study only when the sentence names the format it means.
+      const namesAnOpeningVersion =
+        /\bor later\)? (?:opens|to open)\b|\bopening it needs\b/.test(
+          sentence,
+        ) && !/\ba format \d+ study\b/i.test(sentence)
+      return (
+        sentence.includes('with no new field') ||
+        (!carriesClause &&
+          (namesSavedBaseFormat(sentence) || namesAnOpeningVersion))
+      )
+    })
+    .map(({ where, sentence }) => `${where}: ${sentence}`)
+}
+
+/**
+ * Lists every sentence of every string of a parsed help resource, with the key path that holds it.
+ * @param value - The parsed resource, or a value inside it.
+ * @param where - The key path of `value`.
+ * @returns The sentences in the order the resource serves them.
+ * @example helpSentencesOf({ a: ['One. Two.'] }, '') // => [{ where: 'a[0]', sentence: 'One.' }, { where: 'a[0]', sentence: 'Two.' }]
+ */
+function helpSentencesOf(
+  value: unknown,
+  where: string,
+): { where: string; sentence: string }[] {
+  if (typeof value === 'string')
+    return sentencesOf(value).map((sentence) => ({ where, sentence }))
+  if (Array.isArray(value))
+    return value.flatMap((item, index) =>
+      helpSentencesOf(item, `${where}[${index}]`),
+    )
+  if (typeof value !== 'object' || value === null) return []
+  return Object.entries(value).flatMap(([key, item]) =>
+    helpSentencesOf(item, where === '' ? key : `${where}.${key}`),
+  )
+}
+
+// Value: protects=codebook://help/repository-browser never tells a chat that a version 3 study is saved in format 7 to 25 (or which Codebook opens it) without saying it is format 26 when a pause holds pageRequests: startHere, the key every reader passes first, states the format 26 rule once (base format kept, Codebook 0.2.162.0 and older do not open it, a study without the fact keeps its base format), and every sentence of every section that names a base format as the saved format (formats 7 to 25 or their .study.vN.json suffix, the server-render migration table included) or says which Codebook or later opens a study carries "or format 26 when a pause holds pageRequests", and no sentence says "with no new field" (Cycle 0167: the earlier fix added the rule to seven strings only, so the apiServer, library, route-handler, API-route, module-evaluation and entry-load helps and the migration table still named the pre-26 format); fails_when=startHere drops the rule or the help serves it more than once, or any sentence names a base format, a base suffix or an opening version without the clause, or says "with no new field"; no_claim=that studyFormatOfEvidence saves format 26 (the study format tests own that), and that a sentence the scan does not recognize as naming a saved format (one without a format number, such as "keeps the format it takes today") is true
+test('every sentence of the served repository-browser help that names the format a version 3 study is saved as also names format 26, and startHere states the rule once', async (context) => {
   // Arrange
   const harness = await createHarness()
   context.after(() => harness.close())
-  const format26Sentence =
-    'A study in which a pause holds pageRequests is saved as format 26 (.study.v26.json) instead, with every field and rule of the format it would otherwise take; an older Codebook lists it as saved by a newer Codebook.'
+  const format26Rule =
+    'From API 1.49 a version 3 study in which a pause holds pageRequests is saved as format 26 (.study.v26.json) with every field and rule of its base format, the format each section below names before the words: or format 26 when a pause holds pageRequests. Codebook 0.2.162.0 and older list a format 26 study as saved by a newer Codebook and do not open it. A study none of whose pauses holds the fact keeps its base format and opens as before; nearly every new browser study holds it.'
   // Act
   const resource = await readResource(
     harness.service,
     'codebook://help/repository-browser',
   )
   const text = 'text' in resource ? resource.text : '{}'
-  const help: SavedFormatHelpResource = JSON.parse(text)
-  const savedFormatSentences = {
-    vite: help.vitePackageRoot.studies,
-    reactScripts: help.reactScriptsQuickStart.studies,
-    staticPage: help.staticPageQuickStart.studies,
-    expoWeb: help.expoWebQuickStart.studies,
-    next: help.nextPackageRoot.studies,
-    press: help.operationsPress.olderCodebook,
-    serverRender:
-      help.serverRenderMigration.table.find(
-        (row) =>
-          row.item ===
-          'existing configurations (versions 1, 2 and 3 with browser stops)',
-      )?.change ?? '',
-  }
-  const withoutFormat26 = Object.entries(savedFormatSentences)
-    .filter(([, sentence]) => !sentence.endsWith(` ${format26Sentence}`))
-    .map(([helpName]) => helpName)
-  const servedCount = text.split(format26Sentence).length - 1
+  const help: { startHere?: string } = JSON.parse(text)
+  const breaks = format26RuleBreaks(
+    helpSentencesOf(help, ''),
+    'or format 26 when a pause holds pageRequests',
+  )
   // Assert
-  assert.deepEqual(withoutFormat26, [])
-  assert.equal(servedCount, 7)
+  assert.deepEqual(breaks, [])
+  assert.ok(help.startHere?.endsWith(` ${format26Rule}`))
+  assert.equal(text.split(format26Rule).length - 1, 1)
+})
+
+// Value: protects=the packaged README never tells a learner that a study of a browser run with operations is saved in format 7 to 25, or that a Codebook version or later opens it, without saying it is format 26 when a pause holds pageRequests: the bullet that states the format 26 rule comes first among the saved-studies bullets of the server-render section, and every sentence outside the API history that names a base format as the saved format (or its .study.vN.json suffix) or an opening version carries "or format 26 when a pause holds `pageRequests`", and none says "with no new field" (Cycle 0167: the Pages server run bullet still named format 8 and the 0.2.73.2 rollback target, and the static-page, Expo, apiServer, library and hold sentences named their old format); fails_when=a sentence outside the API history names a base format, a base suffix or an opening version without the clause, says "with no new field", or the Saved studies and updating bullet moves below the Pages and below-the-root saved-studies bullets; no_claim=the API history paragraph (each entry tells what its own API version added, and its newest entry, API 1.49, names format 26), and sentences the scan does not recognize as naming a saved format
+test('every README sentence that names the format a study of a browser run is saved as also names format 26, and the rule leads the saved-studies bullets', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const apiHistoryStart = 'Minimum versions:'
+  // Act
+  const sentences = readme.split('\n').flatMap((line, index) =>
+    line.startsWith(apiHistoryStart)
+      ? []
+      : sentencesOf(line).map((sentence) => ({
+          where: `line ${index + 1}`,
+          sentence,
+        })),
+  )
+  const breaks = format26RuleBreaks(
+    sentences,
+    'or format 26 when a pause holds `pageRequests`',
+  )
+  const ruleBullet = readme.indexOf('- **Saved studies and updating.**')
+  // Assert
+  assert.deepEqual(breaks, [])
+  assert.ok(readme.includes(`\n${apiHistoryStart}`))
+  assert.ok(ruleBullet >= 0)
   assert.ok(
-    savedFormatSentences.vite.startsWith(
-      'A nested Vite run is saved as study format 10 (.study.v10.json)',
-    ),
+    ruleBullet <
+      readme.indexOf('- **Pages server runs: saved studies and updating.**'),
   )
   assert.ok(
-    savedFormatSentences.serverRender.includes(
-      'a version 3 study with browser stops only is still saved as format 7;',
-    ),
+    ruleBullet <
+      readme.indexOf(
+        '- **A run below the repository root: saved studies and updating.**',
+      ),
   )
 })
 
@@ -227,9 +328,9 @@ test('the README describes the pageRequests fact, what the chat says with it, an
     // pregate-literal: API_VERSION=1.48 the API 1.48 entry points to the bullet titled with API 1.48 and says 1.48 does not save the fact
     '(see **Page requests at each pause (MCP API 1.48)** under **Declare a web flow as operations**); API 1.48 does not save it with the study.',
     '- **Saved studies and updating.** A study of a browser run with operations in which a pause holds `pageRequests` (MCP API 1.49) is saved as format 26 (`.study.v26.json`) and keeps every fact of the format the run would otherwise take; Codebook 0.2.162.0 and older list it as saved by a newer Codebook, so update Codebook to open it.',
-    'A study none of whose pauses holds the fact keeps its older format.',
+    'A study none of whose pauses holds the fact keeps its older format, and a Codebook that opens that format opens it as before;',
     'A secret the learner types in a later operation does not change a fact saved at an earlier pause: its paths stay as they were masked when each request was sent.',
-    'The study is saved as format 9, or format 26 when a pause holds `pageRequests`, with no new field.',
+    'The study is saved as format 9, or format 26 when a pause holds `pageRequests`; a library stop adds no field to either.',
     'A nested Vite run is saved as study format 10 (`.study.v10.json`), or format 26 when a pause holds `pageRequests`, with its `packageRoot`',
   ].filter((phrase) => !readme.includes(phrase))
   const bulletStart = readme.indexOf(

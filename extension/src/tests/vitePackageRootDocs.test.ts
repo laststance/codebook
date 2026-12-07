@@ -212,7 +212,7 @@ test('the Vite help states the library-stop rule and lists the four library reas
     'Codebook never builds the library and you never run its build',
     'sourcesContent',
     'a root run (packageRoot absent or ".") stays refused as outside-package',
-    'study format 10 with no new field',
+    'study format 10, or format 26 when a pause holds pageRequests; a library stop adds no field to either',
   ])
     assert.ok(libraryStops.rule.includes(phrase), phrase)
   assert.deepEqual(libraryStops.reasons, [
@@ -341,7 +341,7 @@ test('the README documents Vite library stops, their refusals and replay with AP
     '`prebundled` means Vite serves the library as an optimized dependency',
     '`lazy-import`',
     '`library-build-changed`',
-    'saved as study format 10 with no new field',
+    'saved as study format 10, or format 26 when a pause holds `pageRequests`; the library stop adds no field to either',
     "also after the library's build is removed",
   ])
     assert.ok(section.includes(phrase), phrase)
