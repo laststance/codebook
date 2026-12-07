@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { pageRequestsFactSchema } from '../configuredStudySchemas'
+import { maskKnownValues } from '../utils/maskKnownValues'
 import { maskLearnerSecretText } from '../utils/maskLearnerSecretText'
 import { PageRequestLog } from '../utils/pageRequestLog'
 
@@ -505,6 +506,95 @@ test('a request path a mask gives a query mark, a fragment mark, a control chara
   assert.equal(pageRequestsFactSchema.safeParse(fact).success, true)
 })
 
+/** An env-file value holding the three characters `encodeURIComponent` escapes in it: `/`, `+` and `=`. */
+const ENV_VALUE = 'plain/words+value=='
+
+// Value: protects=an env-file value the run's mask hides stays hidden when the page sends it through `encodeURIComponent` (Cycle 0167 ship review pass 1, outside voice and structured P0): the kept path, the fact's sentence and the journal hold the value neither encoded nor decoded, and the segment that held it reads `[masked]` with the segments around it kept; fails_when=the path goes to the mask only in the spelling the URL gives it, so `/api/keys/plain%2Fwords%2Bvalue%3D%3D/edit` is kept and saved with the study, and decodes to the value; why_new=every earlier log test masks a value the page put raw into the path; seam=none; no_claim=which values a launcher loads into the run's mask (the test's mask knows one, as a Vite run's does) and a value the page transforms otherwise than by percent-encoding
+test('an env value the page sends through encodeURIComponent is kept neither encoded nor decoded in the path, the fact or its sentence', () => {
+  // Arrange
+  const log = newLog((text) => maskKnownValues(text, [ENV_VALUE]))
+  log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+  // Act
+  const result = log.start(
+    requestEvent({
+      url: `${APPLICATION_ORIGIN}/api/keys/${encodeURIComponent(ENV_VALUE)}/edit`,
+    }),
+  )
+  const fact = log.factAt({ pausedAtWallMs: 1_004_000, settled: true })
+  // Assert
+  assert.equal(result.journal?.path, '/api/keys/[masked]/edit')
+  assert.deepEqual(
+    fact.available && fact.requests.map((request) => request.path),
+    ['/api/keys/[masked]/edit'],
+  )
+  assert.equal(
+    fact.sentence,
+    "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET /api/keys/[masked]/edit (1500 ms after the input, no answer yet).",
+  )
+})
+
+/** One request of the table below: the env-file value the run's mask knows, the URL the page sent and the path the log keeps. */
+type EnvValuePathRow = {
+  name: string
+  envValue: string
+  url: string
+  keptPath: string
+}
+
+// Value: protects=a kept path segment is only ever one the run's mask was shown in its final decoded spelling (Cycle 0167 ship review pass 1): a value encoded twice and a segment whose escapes are no UTF-8 (the legacy `escape()` spelling) read `[masked]` whatever they hold, a value whose decoded spelling spans two segments leaves `/[masked]` because the path cannot say where it sits, and a path whose escapes decode to text that hides nothing is kept as the URL gives it; fails_when=a segment is judged only once decoded, so `plain%252Fwords…` (a value encoded twice) or `caf%E9-noir` keeps a value a reader decodes again, a value split by a slash in its decoded spelling (`two%20words/more`) stays whole across its segments, or an ordinary escaped path is masked; why_new=the run's mask never saw a decoded spelling before this fix; seam=none; no_claim=a value the page transforms otherwise than by percent-encoding, and a value a reader decodes with another character set than UTF-8 or Latin-1
+test('a request path segment that is encoded twice, holds an escape that is no UTF-8, or spans a decoded slash is masked, and an ordinary escaped path is kept', () => {
+  // Arrange
+  const rows: EnvValuePathRow[] = [
+    {
+      name: 'sent through encodeURIComponent twice',
+      envValue: ENV_VALUE,
+      url: `${APPLICATION_ORIGIN}/api/keys/${encodeURIComponent(encodeURIComponent(ENV_VALUE))}/edit`,
+      keptPath: '/api/keys/[masked]/edit',
+    },
+    {
+      name: 'sent with the Latin-1 escapes of the legacy escape(), which are no UTF-8',
+      envValue: 'café-noir',
+      url: `${APPLICATION_ORIGIN}/menu/caf%E9-noir/edit`,
+      keptPath: '/menu/[masked]/edit',
+    },
+    {
+      name: 'a segment that cannot be decoded and hides nothing the mask knows',
+      envValue: ENV_VALUE,
+      url: `${APPLICATION_ORIGIN}/x/%c0%80/edit`,
+      keptPath: '/x/[masked]/edit',
+    },
+    {
+      name: 'spanning two segments once decoded: nothing of the path is kept',
+      envValue: 'two words/more',
+      url: `${APPLICATION_ORIGIN}/api/two%20words/more/edit`,
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'ordinary escapes that decode to text the mask leaves: kept as sent',
+      envValue: ENV_VALUE,
+      url: `${APPLICATION_ORIGIN}/files/caf%C3%A9/100%25/a%2Fb`,
+      keptPath: '/files/caf%C3%A9/100%25/a%2Fb',
+    },
+  ]
+  // Act
+  const kept = rows.map((row) => {
+    const log = newLog((text) => maskKnownValues(text, [row.envValue]))
+    log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+    const result = log.start(requestEvent({ url: row.url }))
+    const fact = log.factAt({ pausedAtWallMs: 1_004_000, settled: true })
+    return [
+      row.name,
+      result.journal?.path,
+      fact.available && fact.requests.map((request) => request.path),
+    ]
+  })
+  // Assert
+  assert.deepEqual(
+    kept,
+    rows.map((row) => [row.name, row.keptPath, [row.keptPath]]),
+  )
+})
+
 /** One request of the table below: the learner's secrets, the URL the page sent and the path the log keeps. */
 type SecretPathRow = {
   name: string
@@ -524,7 +614,7 @@ function urlWithUserInfo(path: string): string {
   return `http://${userInfo}@app.test:4321${path}`
 }
 
-// Value: protects=a learner secret the page puts raw into a request path is found in decoded text, once, and the kept path ends at the segment that holds it, whatever the spelling the URL parser or the page gave it (Cycle 0166 ship fixing cycle 2, replacing the encoded-spelling search that every review round found a spelling to miss); fails_when=a secret spelled with upper- or lower-case escapes, holding `?`, `#`, a space, a tab, a backslash or a literal escape, overlapping another secret, with a trailing space at the URL's end or after a user name reaches the journal record or the fact as text, a later segment, a query or a fragment is kept after it, a secret made of `.` segments goes unmasked, or a path with no secret is rewritten; why_new=14 of the 21 rows were red at 295e5db38, and the 7 that pin behavior that already held there are `raw in the last segment`, `holding ?`, `holding #`, `with a space before the ?`, `ending with ?`, `wholly in the query` and `wholly in the fragment`; the third fixing cycle added 3 rows: `holding a literal %2F, encoded by the page with lower-case escapes` and `holding a /. before a ? of its own` were red at f17498029 (the kept paths read `/x/caf%c3%a9%252Fhome/more` and `/p/abcd/`), and `after an escape that is no valid UTF-8` pins behavior that held and is red when the decoder's refusal is not caught; no_claim=a secret of no known spelling, a secret a page encodes twice, a Bearer-prefixed token (the credential redaction owns it), a real page (the URLs are built by hand)
+// Value: protects=a learner secret the page puts raw into a request path is found in decoded text, once, and the kept path ends at the segment that holds it, whatever the spelling the URL parser or the page gave it (Cycle 0166 ship fixing cycle 2, replacing the encoded-spelling search that every review round found a spelling to miss); fails_when=a secret spelled with upper- or lower-case escapes, holding `?`, `#`, a space, a tab, a backslash or a literal escape, overlapping another secret, with a trailing space at the URL's end or after a user name reaches the journal record or the fact as text, a later segment, a query or a fragment is kept after it, a secret made of `.` segments goes unmasked, or a path with no secret is rewritten; why_new=14 of the 21 rows were red at 295e5db38, and the 7 that pin behavior that already held there are `raw in the last segment`, `holding ?`, `holding #`, `with a space before the ?`, `ending with ?`, `wholly in the query` and `wholly in the fragment`; the third fixing cycle added 3 rows: `holding a literal %2F, encoded by the page with lower-case escapes` and `holding a /. before a ? of its own` were red at f17498029 (the kept paths read `/x/caf%c3%a9%252Fhome/more` and `/p/abcd/`), and `after an escape that is no valid UTF-8` is red when the decoder's refusal is not caught (since the Cycle 0167 ship fix, that segment reads `[masked]`: a segment that cannot be decoded is never shown to a reader, see the encoded env value tests below); no_claim=a secret of no known spelling, a secret a page encodes twice, a Bearer-prefixed token (the credential redaction owns it), a real page (the URLs are built by hand)
 test('a learner secret in a request path cuts the kept path at its segment, and no query, fragment or user name is kept', () => {
   // Arrange
   const rows: SecretPathRow[] = [
@@ -625,10 +715,10 @@ test('a learner secret in a request path cuts the kept path at its segment, and 
       keptPath: '/[masked]',
     },
     {
-      name: 'after an escape that is no valid UTF-8, which stays as it was sent',
+      name: 'after an escape that is no valid UTF-8, a segment that cannot be decoded and is kept as [masked]',
       secrets: ['hunter2'],
       url: `${APPLICATION_ORIGIN}/x/%c0%80/hunter2/more`,
-      keptPath: '/x/%c0%80/[masked]',
+      keptPath: '/x/[masked]/[masked]',
     },
     {
       name: 'two secrets where one is the start of the other, and a query after them',

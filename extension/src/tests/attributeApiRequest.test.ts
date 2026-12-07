@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import { configuredObservationSchema } from '../configuredStudySchemas'
 import { ApiRequestTracker } from '../utils/attributeApiRequest'
+import { maskKnownValues } from '../utils/maskKnownValues'
 
 import { createOperationsStudy } from './utils/createOperationsStudy'
 
@@ -230,6 +231,30 @@ test('a learner secret the page spelled with lower-case escapes cuts the path in
   assert.equal(fact.state === 'attributed' && fact.path, '/users/[masked]')
   assert.match(fact.sentence, /POST \/users\/\[masked\],/)
   assert.equal(fact.sentence.includes('caf'), false)
+})
+
+test('an env value the page sends to the API through encodeURIComponent is kept neither encoded nor decoded in the fact or its sentence', () => {
+  // protects=the saved apiRequest fact hides an env-file value the run's mask knows when the page sends it to the API through `encodeURIComponent` (Cycle 0167 ship review pass 1, outside voice and structured P0): the segment that held it reads `[masked]`, in the fact and in its sentence; fails_when=the path goes to the mask only in the spelling the URL gives it, so `/api/keys/plain%2Fwords%2Bvalue%3D%3D/rename` is saved with the study and decodes to the value; why_new=the mask test above masks a value the page put raw into the path; no_claim=which values a launcher loads into the run's mask (the test's mask knows one) and a value the page transforms otherwise than by percent-encoding
+  // Arrange
+  const envValue = 'plain/words+value=='
+  const tracker = new ApiRequestTracker(PORT)
+  start(
+    tracker,
+    'a',
+    1005,
+    `http://localhost:${PORT}/api/keys/${encodeURIComponent(envValue)}/rename`,
+  )
+  // Act
+  const fact = judge(tracker, (text) => maskKnownValues(text, [envValue]))
+  // Assert
+  assert.equal(
+    fact.state === 'attributed' && fact.path,
+    '/api/keys/[masked]/rename',
+  )
+  assert.equal(
+    fact.sentence,
+    'While the API paused here, the page\'s POST /api/keys/[masked]/rename, sent after operation 2 "Press", was the only request waiting for it; Codebook matched it by time and did not read it inside the API.',
+  )
 })
 
 test('the tracker keeps at most its limit, dropping the oldest finished request first', () => {
