@@ -58,8 +58,8 @@ test('the entry load window with no listed request counts from the start of the 
   )
 })
 
-// Value: protects=the server stop after the page's request names each observed request with its method, path, delay and end state, the way the Issue words it; fails_when=a request is left out, a state is worded another way, or the count or separator changes; no_claim=that the paused code sent these requests
-test('two listed requests are named with their delay and their no answer yet and answered states', () => {
+// Value: protects=the server stop after the page's request names each observed request with its method, path, delay and end state, and an answered one only as far as Codebook observed it: its status arrived, while its body may still be streaming (Cycle 0166 review, OCR lens 4); fails_when=a request is left out, a state is worded another way (an answered request reads `answered 200`, which the chat relays as a completed request), or the count or separator changes; no_claim=that the paused code sent these requests
+test('two listed requests are named with their delay and their no answer yet and status received states', () => {
   // Arrange
   const fact = {
     available: true as const,
@@ -73,12 +73,12 @@ test('two listed requests are named with their delay and their no answer yet and
   // Assert
   assert.equal(
     sentence,
-    "Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: GET /dashboard/invoices (312 ms after the input, no answer yet); POST /dashboard/invoices (418 ms after the input, answered 200).",
+    "Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: GET /dashboard/invoices (312 ms after the input, no answer yet); POST /dashboard/invoices (418 ms after the input, status 200 received).",
   )
 })
 
-// Value: protects=one request reads `1 request` and a failed request reads `failed`; fails_when=the count reads `1 requests` or a failed request is worded as unanswered or answered; no_claim=the wording the Issue's examples do not spell out is this module's own choice
-test('one failed request reads 1 request and failed', () => {
+// Value: protects=one request reads `1 request` and a failed request reads `failed or cancelled`, since a failed load also covers a request the page cancelled (Cycle 0166 review, OCR lens 4); fails_when=the count reads `1 requests`, a failed request is worded as unanswered or answered, or it reads `failed` alone; no_claim=the wording the Issue's examples do not spell out is this module's own choice
+test('one failed request reads 1 request and failed or cancelled', () => {
   // Arrange
   const fact = {
     available: true as const,
@@ -92,7 +92,7 @@ test('one failed request reads 1 request and failed', () => {
   // Assert
   assert.equal(
     sentence,
-    "Between operation 2's input and this pause, Codebook observed the page send 1 request to the application: GET /dashboard/invoices (312 ms after the input, failed).",
+    "Between operation 2's input and this pause, Codebook observed the page send 1 request to the application: GET /dashboard/invoices (312 ms after the input, failed or cancelled).",
   )
 })
 
@@ -111,7 +111,7 @@ test('listed requests of the entry load window are timed from the start of the e
   // Assert
   assert.equal(
     sentence,
-    'Between the start of the entry load and this pause, Codebook observed the page send 1 request to the application: GET /dashboard/invoices (12 ms after the start of the entry load, answered 200).',
+    'Between the start of the entry load and this pause, Codebook observed the page send 1 request to the application: GET /dashboard/invoices (12 ms after the start of the entry load, status 200 received).',
   )
 })
 
@@ -174,8 +174,8 @@ test('an unobservable page says why and that it cannot tell whether a request wa
   )
 })
 
-// Value: protects=an answered request that carries no status still reads as answered and never as `answered undefined`; fails_when=the sentence prints undefined; no_claim=the log always gives an answered request its status
-test('an answered request without a status reads answered', () => {
+// Value: protects=an answered request that carries no status still says that a status arrived and never prints `status undefined received`; fails_when=the sentence prints undefined; no_claim=the log always gives an answered request its status
+test('an answered request without a status reads status received', () => {
   // Arrange
   const { status: _status, ...withoutStatus } = answered
   const fact = {
@@ -190,6 +190,6 @@ test('an answered request without a status reads answered', () => {
   // Assert
   assert.equal(
     sentence,
-    "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (418 ms after the input, answered).",
+    "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (418 ms after the input, status received).",
   )
 })

@@ -57,6 +57,30 @@ test('an encoded copy of a learner secret is masked in a URL query and in HTML-e
   assert.deepEqual(inData, { url: 'http://x/?pw=[masked]' })
 })
 
+// protects=a learner secret a page puts into a request path is masked in the URL parser's path encoding, which escapes a space but keeps `@` (Cycle 0166 review, OCR lens 2), in text and in journal data alike; fails_when=only the encodeURIComponent and form encodings are known, so `fetch('/search/' + value)` with `Tokyo @ night` reaches the page request fact and the journal as /search/Tokyo%20@%20night; no_claim=other encodings
+test('a learner secret in a request path is masked in the path encoding the URL parser gives it', () => {
+  // Arrange
+  const secrets = new Set(['Tokyo @ night'])
+  const sentPath = new URL('http://app.test/search/Tokyo @ night').pathname
+  // Act
+  const inText = maskLearnerSecretText(sentPath, secrets)
+  const inData = maskLearnerSecretData({ path: sentPath }, secrets)
+  // Assert
+  assert.equal(sentPath, '/search/Tokyo%20@%20night')
+  assert.equal(inText, '/search/[masked]')
+  assert.deepEqual(inData, { path: '/search/[masked]' })
+})
+
+// protects=a secret the URL parser shortens in a path (a `.` or `..` segment it removes) adds no path form, so no empty or partial form masks unrelated text; fails_when=the path form of `..` is the empty string or that of `x/../y` is `y`, and every text gets [masked] between its characters or every y is masked; no_claim=that a page sends such a path
+test('a secret made of dot segments adds no path form that masks unrelated text', () => {
+  // Arrange
+  const secrets = new Set(['..', 'x/../y'])
+  // Act
+  const masked = maskLearnerSecretText('/dashboard/yearly', secrets)
+  // Assert
+  assert.equal(masked, '/dashboard/yearly')
+})
+
 /** A service stand-in that masks like the real one. */
 function maskingService(secrets: ReadonlySet<string>) {
   return {

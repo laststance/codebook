@@ -7,6 +7,11 @@ import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import {
+  apiServerHit,
+  apiServerRunHarness,
+  sendApiRequest,
+} from './utils/apiServerRunHarness'
+import {
   configuredRuntimeHarness,
   type ConfiguredRuntimeHarness,
 } from './utils/configuredRuntimeHarness'
@@ -14,7 +19,11 @@ import {
   armedServerThenBrowser,
   serverThenBrowserHarness,
 } from './utils/entryBrowserStopHarness'
-import { entryControl } from './utils/entryRenderHarness'
+import {
+  armedEntry,
+  entryControl,
+  entryRenderHarness,
+} from './utils/entryRenderHarness'
 import {
   ADD,
   APP_ORIGIN,
@@ -22,6 +31,7 @@ import {
   publishedPause,
   routeHandlerHit,
   routeHandlerRunHarness,
+  sendOperation,
   sendRequest,
   type RouteHandlerRunHarness,
 } from './utils/routeHandlerRunHarness'
@@ -47,6 +57,23 @@ const NOTHING_OBSERVED_SINCE_OPERATION_1 = {
     "No request of the page to the application was observed between operation 1's input and this pause.",
 }
 
+/** The harness options of an entry-render run with the saved session whose entry is behind sign-in: Codebook's own request is redirected to `/login`, so the run loads the entry once to warm it up (its navigation held until the test answers it) before the real entry load, whose render the server stop pauses (as moduleEvaluationStops.test.ts opens it). */
+const SAVED_SESSION_WARM_UP: Parameters<typeof entryRenderHarness>[1] = {
+  realSourceRoot: true,
+  holdNavigation: true,
+  savedSession: { admission: 'saved' },
+  entryAnswer: { status: 307, location: '/login' },
+  navigationLandings: ['/dashboard', '/dashboard'],
+  documentReadyState: 'complete',
+  loadingFromNavigation: 2,
+  operations: {
+    operations: [],
+    stopOperations: [0],
+    stopParticipants: ['server'],
+    signInPaths: ['/login'],
+  },
+}
+
 /** Copies a value out of the run module's realm, whose objects a strict deep comparison would not take for this realm's. @example plain(snapshot.pageRequests) */
 function plain<Value>(value: Value): Value {
   // An absent field stays absent, so a missing fact fails the assertion that reads it.
@@ -61,7 +88,7 @@ function journaled(
   return harness.run.view().events.filter((event) => event.type === type)
 }
 
-/** The wall time, in epoch milliseconds, at which the run first observed its first pause: the time of its `dap.stopped`. @example pausedAtMs(harness) */
+/** The wall time, in epoch milliseconds, of the run's first `dap.stopped`: no earlier than the first receipt of that pause's `stopped` event, which cuts its fact off. @example pausedAtMs(harness) */
 function pausedAtMs(harness: Pick<ConfiguredRuntimeHarness, 'run'>): number {
   return Date.parse(journaled(harness, 'dap.stopped')[0]!.wallTime)
 }
@@ -456,4 +483,311 @@ test('a run without operations subscribes no request event, enables no Network d
   )
   assert.equal(harness.networkEnableRequests(), 0)
   assert.deepEqual(harness.pageRequestFlushTimeouts, [])
+})
+
+// Value: protects=the pause's own time is the first receipt of its stopped event (Cycle 0166 review, CodeRabbit Major): a server stop whose adapter stopped arrives before its inspector pause waits for its classification while the page runs on, and a request the page sends meanwhile is not listed at that pause; fails_when=the cut-off is the moment the stop was accepted (its dap.stopped journal time), so a request sent after the run first observed the pause is listed as sent before it; no_claim=a real adapter's delay between its two channels (the harness sends the inspector pause at least 20 ms after the stopped)
+test('a request the page sends while a server stop waits for its classification is not listed at that pause', async (context) => {
+  // Arrange
+  const harness = await entryRenderHarness(context)
+  const prepared = harness.run.prepare().catch((error: unknown) => error)
+  await armedEntry(harness)
+  // Act: the adapter's stopped comes first; the page sends a request before the inspector's pause lets the run accept the stop
+  harness.server!.stopDap()
+  const stoppedSentAtMs = Date.now()
+  harness.pageRequest.start(
+    'late',
+    `${APP_ORIGIN}/dashboard/invoices`,
+    'Fetch',
+    'main',
+    'GET',
+    (stoppedSentAtMs + 1) / 1000,
+  )
+  await waitUntil(
+    () => Date.now() > stoppedSentAtMs + 20,
+    'the stop waited for its classification',
+  )
+  harness.server!.pauseCdp({ route: '/dashboard' })
+  const serverPause = await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the published server pause',
+  )
+  const fact = plain(serverPause.pageRequests)
+  await harness.run.stop()
+  await prepared
+  // Assert: the request was accepted into the entry load's window, and the first receipt of the stopped keeps it out of this fact
+  assert.deepEqual(fact, {
+    available: true,
+    sinceOperation: 0,
+    requests: [],
+    omitted: 0,
+    settled: true,
+    basis: 'observed',
+    sentence:
+      'No request of the page to the application was observed between the start of the entry load and this pause.',
+  })
+  assert.deepEqual(
+    journaled(harness, 'page.request-sent').map((event) => {
+      const { method, path, window } = plain(event.detail) as Record<
+        string,
+        unknown
+      >
+      return [method, path, window]
+    }),
+    [['GET', '/dashboard/invoices', 0]],
+  )
+})
+
+// Value: protects=the saved-session warm-up load (Codebook loads an entry behind sign-in once before the real load) starts no list of the real entry load: at the entry render's server stop the fact names only the real load's document request (Cycle 0166 review, OCR lens 1 High); fails_when=the real load's entry request only moves the window's time base, so the warm-up's answered document request is listed as this load's, or takes one of its eight slots; no_claim=a real Next route behind a real sign-in (the harness stands in for the redirect and both loads)
+test('at the entry render after a saved-session warm-up load, the fact lists only the real entry load’s request', async (context) => {
+  // Arrange
+  const harness = await entryRenderHarness(context, SAVED_SESSION_WARM_UP)
+  const prepared = harness.run.prepare()
+  await waitUntil(
+    () => harness.navigations.length >= 1,
+    'the warm-up navigation started',
+  )
+  harness.pageRequest.start(
+    'warm',
+    `${APP_ORIGIN}/dashboard`,
+    'Document',
+    'main',
+    'GET',
+    Date.now() / 1000,
+  )
+  harness.pageRequest.finish('warm', 200)
+  harness.answerNavigation()
+  await waitUntil(
+    () => harness.navigations.length >= 2,
+    'the entry navigation started',
+  )
+  // Act: the real load sends its document request, and the server's render pauses before it answers
+  harness.pageRequest.start(
+    'entry',
+    `${APP_ORIGIN}/dashboard`,
+    'Document',
+    'main',
+    'GET',
+    Date.now() / 1000,
+  )
+  harness.server!.hit({ route: '/dashboard' })
+  const entryPause = await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the published entry-render pause',
+  )
+  const fact = plain(entryPause.pageRequests)
+  await harness.run.continue('server', entryPause.pause)
+  harness.answerNavigation()
+  harness.setDocumentReadyState('complete')
+  await prepared
+  // Assert
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    {
+      attribution: entryPause.attribution,
+      sinceOperation: fact.sinceOperation,
+      requests: fact.requests.map((request) => [
+        request.method,
+        request.path,
+        request.type,
+        request.state,
+      ]),
+      omitted: fact.omitted,
+    },
+    {
+      attribution: 'entry-load',
+      sinceOperation: 0,
+      requests: [['GET', '/dashboard', 'document', 'unanswered']],
+      omitted: 0,
+    },
+  )
+})
+
+// Value: protects=a pause during Codebook's own readiness request, before the browser opens and before the entry load was requested, carries no pageRequests, so the chat is not told about an entry load or a page connection that do not exist (Cycle 0166 review, OCR lenses 1, 3 and 4); fails_when=that pause carries an available fact whose sentence names the start of the entry load and a page connection that did not confirm; no_claim=a real Next server's module evaluation (the harness sends the recorded stack)
+test('a server pause in the readiness request, before the browser opens, carries no pageRequests', async (context) => {
+  // Arrange
+  const harness = await entryRenderHarness(context, {
+    holdReadiness: true,
+    realSourceRoot: true,
+  })
+  const prepared = harness.run.prepare()
+  await waitUntil(
+    () =>
+      harness.readinessRequestHeld() &&
+      harness.server!.breakpointsAcknowledged() > 0 &&
+      harness.run
+        .view()
+        .events.some((event) => event.type === 'preparation.window-opened'),
+    'the readiness request sent with the provisional breakpoints registered',
+  )
+  // Act: Next evaluates the stop's module for Codebook's own readiness request
+  const server = harness.server!
+  server.setScriptText('server', server.instanceText(';AAAA', server.sealedUrl))
+  server.hit({ stack: 'evaluation', generated: { line: 1, column: 0 } })
+  const pause = await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the published readiness pause',
+  )
+  const navigationsAtPause = harness.navigations.length
+  await harness.run.continue('server', pause.pause)
+  harness.releaseReadiness()
+  await waitUntil(
+    () => harness.navigations.length >= 1,
+    'the entry navigation started',
+  )
+  harness.setDocumentReadyState('complete')
+  await prepared
+  // Assert
+  assert.deepEqual(
+    [pause.preparationRequest, navigationsAtPause, 'pageRequests' in pause],
+    ['readiness', 0, false],
+  )
+})
+
+// Value: protects=a run with an apiServer lists the page's request to the API server's own origin, so the API pause's pageRequests agrees with its apiRequest sentence instead of saying no request was observed (Cycle 0166 review, OCR lens 4); fails_when=the log keeps only the page's own origin, so the page's POST to the API port is missing from the fact; no_claim=a vite-dev run's proxied requests (they go to the page's own origin and are listed as before) and a real Expo page
+test('the API pause of a run with an apiServer lists the page’s request to the API origin', async (context) => {
+  // Arrange
+  const harness = await apiServerRunHarness(context)
+  await harness.run.prepare()
+  await sendOperation(harness, 1)
+  await waitUntil(
+    () => harness.run['operationDispatchedAtMs'].get(1) !== undefined,
+    'the dispatch record of operation 1',
+  )
+  sendApiRequest(harness, {
+    id: '7',
+    method: 'POST',
+    path: '/api/rpc/switches/switchTo?activity=3',
+    type: 'Fetch',
+  })
+  // Act
+  await apiServerHit(harness)
+  const snapshot = await publishedPause(harness)
+  // Assert
+  const fact = plain(snapshot.pageRequests)
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    {
+      sinceOperation: fact.sinceOperation,
+      requests: fact.requests.map((request) => [
+        request.method,
+        request.path,
+        request.type,
+        request.state,
+      ]),
+      omitted: fact.omitted,
+      apiRequestState: snapshot.apiRequest?.state,
+    },
+    {
+      sinceOperation: 1,
+      requests: [['POST', '/api/rpc/switches/switchTo', 'fetch', 'unanswered']],
+      omitted: 0,
+      apiRequestState: 'attributed',
+    },
+  )
+})
+
+// Value: protects=nothing is accepted or journaled once the run's cleanup began, so the page.requests-summary stays the run's final count and no page.request-sent follows it (Cycle 0166 review, OCR lens 1); fails_when=a request the page sends during cleanup's awaits is journaled after the summary; no_claim=a real page polling during a real close (the harness sends one event while the cleanup runs)
+test('a request the page sends after the run began its cleanup is not journaled after the summary', async (context) => {
+  // Arrange
+  const harness = await browserStopRun(context)
+  harness.run.action('op-1', OPERATION_ACTION)
+  await browserPause(harness)
+  // Act: the page polls once more while the run cleans up
+  const stopping = harness.run.stop()
+  harness.pageRequest.start(
+    'poll-late',
+    `${APP_ORIGIN}/api/poll`,
+    'Fetch',
+    'main',
+    'GET',
+    Date.now() / 1000,
+  )
+  await stopping
+  // Assert
+  assert.deepEqual(
+    harness.run
+      .view()
+      .events.filter((event) => event.type.startsWith('page.'))
+      .map((event) => [event.type, plain(event.detail)]),
+    [['page.requests-summary', { accepted: 0, journaled: 0 }]],
+  )
+})
+
+// Value: protects=a request event that carries no wallTime is timed at its receipt, so it is still listed and counted (Cycle 0166 review, OCR lens 3); fails_when=the missing wallTime becomes NaN, so the request is journaled but never listed, and the route handler's pause says no request was observed; no_claim=that Chrome ever omits wallTime (an older event or a bridge that drops it does)
+test('the server pause lists the POST whose request event carried no wall time', async (context) => {
+  // Arrange
+  const harness = await browserThenServerRun(context)
+  harness.run.action('op-2', OPERATION_ACTION)
+  const browser = await browserPause(harness)
+  // Act: the learner continues; the page's POST arrives without its own send time, and the route handler pauses
+  await harness.run.continue('browser', browser.pause)
+  sendRequest(harness, '9', 'POST', '/api/todos')
+  const serverPause = await pauseInRouteHandler(harness)
+  // Assert
+  const fact = plain(serverPause.pageRequests)
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    {
+      sinceOperation: fact.sinceOperation,
+      requests: fact.requests.map((request) => [
+        request.method,
+        request.path,
+        request.state,
+      ]),
+      omitted: fact.omitted,
+    },
+    {
+      sinceOperation: 2,
+      requests: [['POST', '/api/todos', 'unanswered']],
+      omitted: 0,
+    },
+  )
+})
+
+// Value: protects=AC 5 the fact is read only after the flush answered: a request the page sent at operation 1's input, whose event arrives while the flush waits, is listed at the browser pause with settled true (Cycle 0166 review, OCR lens 3); fails_when=the log is read before or beside the flush (a fact built before the await, with only settled taken after it), so the browser pause says no request was observed although the page's connection had confirmed one; no_claim=the real order of one connection's events (the harness holds the flush's answer and sends the event meanwhile)
+test('a request event that arrives while the flush is held is listed at the browser pause', async (context) => {
+  // Arrange
+  const harness = await browserStopRun(context)
+  const releaseFlush = harness.holdPageRequestFlush()
+  // Act: operation 1's click pauses; while the flush waits, the event of a request the page sent at the input arrives
+  harness.run.action('op-1', OPERATION_ACTION)
+  await waitUntil(
+    () => harness.pageRequestFlushTimeouts.length > 0,
+    'the flush before the fact was sent',
+  )
+  const inputDispatchedAtMs = Date.parse(
+    journaled(harness, 'input.dispatched')[0]!.wallTime,
+  )
+  harness.pageRequest.start(
+    '9',
+    `${APP_ORIGIN}/dashboard/invoices`,
+    'Fetch',
+    'main',
+    'GET',
+    inputDispatchedAtMs / 1000,
+  )
+  releaseFlush()
+  const pause = await browserPause(harness)
+  // Assert
+  const fact = plain(pause.pageRequests)
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    {
+      sinceOperation: fact.sinceOperation,
+      requests: fact.requests.map((request) => [
+        request.method,
+        request.path,
+        request.type,
+        request.state,
+      ]),
+      omitted: fact.omitted,
+      settled: fact.settled,
+    },
+    {
+      sinceOperation: 1,
+      requests: [['GET', '/dashboard/invoices', 'fetch', 'unanswered']],
+      omitted: 0,
+      settled: true,
+    },
+  )
 })

@@ -227,8 +227,8 @@ test('the README says captureMissing lists stop-attribution for a Bun run whose 
   assert.equal(hasCaptureClause, true)
 })
 
-// Value: protects=the README's API paragraph keeps the sentence of the API that added the bun-test adapter, after the newer API's sentence; fails_when=that sentence leaves the paragraph or omits the bun-test adapter; no_claim=the value of API_VERSION (the API pins test it)
-test("the README's API paragraph keeps the sentence of the API that added the bun-test adapter", async () => {
+// Value: protects=the README keeps the sentence of the API that added the bun-test adapter; fails_when=that sentence leaves the README or omits the bun-test adapter; no_claim=where the sentence stands (its place in the API paragraph, after the newer API's sentence, is not checked) and the value of API_VERSION (the API pins test it)
+test('the README keeps the sentence of the API that added the bun-test adapter', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
   // Act

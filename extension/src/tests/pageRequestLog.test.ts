@@ -136,8 +136,8 @@ test('a document, an XHR and a fetch request to the application are accepted and
   ])
 })
 
-// Value: protects=AC2 a request to another origin, to another port or to a non-http scheme is never kept; fails_when=the origin test is skipped so the page's calls to third parties appear as requests to the application; no_claim=redirects that move a request to another origin
-test('a request to another origin is not accepted', () => {
+// Value: protects=AC2 a request to another origin, to another port or to a non-http scheme is never kept, also a `blob:` URL of the application's own page, which carries the page's origin but never leaves the browser (Cycle 0166 review, OCR lens 2); fails_when=the origin test is skipped so the page's calls to third parties appear as requests to the application, or a `blob:` read (`fetch(URL.createObjectURL(file))`) is listed as a request to the application with its whole inner URL as its path; no_claim=redirects that move a request to another origin
+test('a request to another origin, or of a data or blob URL of the page, is not accepted', () => {
   // Arrange
   const log = logAfterOperation1()
   // Act
@@ -145,9 +145,13 @@ test('a request to another origin is not accepted', () => {
     log.start(requestEvent({ url: 'http://example.test/dashboard/invoices' })),
     log.start(requestEvent({ url: 'http://app.test:9999/dashboard/invoices' })),
     log.start(requestEvent({ url: 'data:text/plain,hello' })),
+    log.start(
+      requestEvent({ url: `blob:${APPLICATION_ORIGIN}/6f0c-avatar-crop` }),
+    ),
   ]
   // Assert
   assert.deepEqual(results, [
+    { accepted: false },
     { accepted: false },
     { accepted: false },
     { accepted: false },
@@ -183,7 +187,7 @@ test('a request of any other resource type is not accepted', () => {
   assert.deepEqual(log.summary(), { accepted: 0, journaled: 0 })
 })
 
-// Value: protects=AC2 the development tooling's own requests (each ignored prefix and the hot-update rule) are never kept, whatever their type; fails_when=a prefix is missing from the filter or the hot-update rule is dropped, so the dev server's chatter fills the fact; no_claim=requests of a dev server this list does not know
+// Value: protects=AC2 the development tooling's own requests (each ignored prefix and the hot-update rule) are never kept, whatever their type, Metro's and Expo's development endpoints included (Cycle 0166 review, OCR lenses 1 and 4); fails_when=a prefix is missing from the filter or the hot-update rule is dropped, so the dev server's chatter fills the fact, or Expo's error toast's POST /symbolicate is listed as a request of the page to the application; no_claim=requests of a dev server this list does not know, and that a real Expo page sends these paths (read from @expo/log-box's source)
 test('each development tooling path prefix and a hot-update download is not accepted', () => {
   // Arrange
   const log = logAfterOperation1()
@@ -197,6 +201,9 @@ test('each development tooling path prefix and a hot-update download is not acce
     '/node_modules/.vite/deps/react.js',
     '/main.4f2a.hot-update.js',
     '/static/webpack/abc.webpack.hot-update.json',
+    '/_expo/error-overlay-meta',
+    '/symbolicate',
+    '/open-stack-frame',
   ]
   // Act
   const results = paths.map((path, index) =>
@@ -371,6 +378,58 @@ test('the delay of a request counts from its window start and never reads below 
   ]
   // Assert
   assert.deepEqual(delays, [1_500, 0, 1_123, 750, 0, 0])
+})
+
+// Value: protects=a second entry request starts window 0 afresh: the saved-session warm-up load's requests (Codebook loads the entry once before the real load) are neither listed nor counted as omitted at a pause of the real entry load, while the summary still counts them, as the journal does (Cycle 0166 review, OCR lens 1 High); fails_when=the second entry request only moves the time base, so the warm-up's answered requests are listed as this load's or take its eight slots and the real load's request falls into omitted, or the summary drops the warm-up's requests the journal holds; no_claim=the run's own warm-up order (pageRequestsRun tests drive it)
+test('a second entry request starts window 0 afresh, so the earlier load’s requests are neither listed nor counted as omitted', () => {
+  // Arrange: the warm-up load sends nine requests, the second load one
+  const log = newLog()
+  log.noteEntryRequested(ENTRY_REQUESTED_MS)
+  for (let index = 0; index < 9; index++)
+    log.start(
+      requestEvent({
+        requestId: `warm${index}`,
+        url: `${APPLICATION_ORIGIN}/warm/${index}`,
+        type: 'Document',
+        wallTime: 1_000.1,
+      }),
+    )
+  log.answered('warm0', 200)
+  // Act
+  log.noteEntryRequested(1_001_000)
+  log.start(
+    requestEvent({
+      requestId: 'entry',
+      url: `${APPLICATION_ORIGIN}/dashboard`,
+      type: 'Document',
+      wallTime: 1_001.25,
+    }),
+  )
+  const fact = log.factAt({
+    pausedAtWallMs: 1_001_500,
+    sinceOperation: 0,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(fact, {
+    available: true,
+    sinceOperation: 0,
+    requests: [
+      {
+        method: 'GET',
+        path: '/dashboard',
+        type: 'document',
+        sentAfterMs: 250,
+        state: 'unanswered',
+      },
+    ],
+    omitted: 0,
+    settled: true,
+    basis: 'observed',
+    sentence:
+      'Between the start of the entry load and this pause, Codebook observed the page send 1 request to the application: GET /dashboard (250 ms after the start of the entry load, no answer yet).',
+  })
+  assert.deepEqual(log.summary(), { accepted: 10, journaled: 10 })
 })
 
 // Value: protects=AC2 the three end states: a request with no end is unanswered, a response gives answered with its status, a failed load gives failed with no status; fails_when=a state or status is lost, or a failed request carries a status; no_claim=Network events from a real browser
@@ -550,7 +609,7 @@ test('300 accepted requests in a window give the first 8 in order and omitted 29
   )
 })
 
-// Value: protects=AC2 the end of a request is followed for the kept requests only: the end of a ninth request, past the window's bound, changes no listed request; fails_when=an end event of an unkept request is credited to a kept one; no_claim=none beyond protects
+// Value: protects=AC2 the end of a request is followed for the kept requests only: the end of a ninth request, past the window's bound, changes no listed request, and each listed request keeps the status of its own end; fails_when=an end event of an unkept request is credited to a kept one (the oldest unanswered one then reads answered 200 instead of its own 204); no_claim=none beyond protects
 test('the end of a request past the eighth of its window changes no listed request', () => {
   // Arrange
   const log = logAfterOperation1()
@@ -569,19 +628,22 @@ test('the end of a request past the eighth of its window changes no listed reque
     sinceOperation: 1,
     settled: true,
   })
-  // Assert
+  // Assert: the first request keeps its own 204, so the ninth's 200 reached no listed request
   assert.deepEqual(
-    fact.available && [fact.requests.map(({ state }) => state), fact.omitted],
+    fact.available && [
+      fact.requests.map(({ path, state, status }) => [path, state, status]),
+      fact.omitted,
+    ],
     [
       [
-        'answered',
-        'unanswered',
-        'unanswered',
-        'unanswered',
-        'unanswered',
-        'unanswered',
-        'unanswered',
-        'unanswered',
+        ['/items/0', 'answered', 204],
+        ['/items/1', 'unanswered', undefined],
+        ['/items/2', 'unanswered', undefined],
+        ['/items/3', 'unanswered', undefined],
+        ['/items/4', 'unanswered', undefined],
+        ['/items/5', 'unanswered', undefined],
+        ['/items/6', 'unanswered', undefined],
+        ['/items/7', 'unanswered', undefined],
       ],
       1,
     ],
@@ -663,37 +725,60 @@ test('omitted still counts the requests past the eighth when the pause time hide
   )
 })
 
-// Value: protects=AC9 the journal answer stops after 40 requests and summary counts every accepted request: 60 accepted give 40 journal records and accepted 60, journaled 40; fails_when=the journal bound is missing or off by one, or summary counts only the journaled; no_claim=that the run journals what it is handed
-test('60 accepted requests are handed back for the journal 40 times and summarised as accepted 60, journaled 40', () => {
+// Value: protects=AC9 the journal bound is one per run, across windows: 60 accepted requests, 30 in operation 1's window and 30 in operation 2's, give 40 journal records in all and a summary of accepted 60, journaled 40, while each window lists its own first 8; fails_when=the journal bound is missing or off by one, is counted per window (60 records, 30 of each window), or summary counts only the journaled; no_claim=that the run journals what it is handed
+test('60 accepted requests over two windows are handed back for the journal 40 times in all and summarised as accepted 60, journaled 40', () => {
   // Arrange
   const log = logAfterOperation1()
-  // Act
+  log.noteDispatch(2, OPERATION_2_DISPATCHED_MS)
+  // Act: the first 30 are sent after operation 1's input, the last 30 after operation 2's
   const results = Array.from({ length: 60 }, (_, index) =>
     log.start(
       requestEvent({
         requestId: `r${index}`,
         url: `${APPLICATION_ORIGIN}/items/${index}`,
+        wallTime: index < 30 ? 1_003.5 : 1_010.5,
       }),
     ),
   )
-  const fact = log.factAt({
-    pausedAtWallMs: 1_004_000,
+  const window1 = log.factAt({
+    pausedAtWallMs: 1_009_000,
     sinceOperation: 1,
+    settled: true,
+  })
+  const window2 = log.factAt({
+    pausedAtWallMs: 1_011_000,
+    sinceOperation: 2,
     settled: true,
   })
   // Assert
   assert.deepEqual(
     [
       results.filter((result) => result.journal).length,
-      results[39]!.journal?.path,
+      results[39]!.journal,
       results[40],
     ],
-    [40, '/items/39', { accepted: true }],
+    [
+      40,
+      {
+        method: 'GET',
+        path: '/items/39',
+        type: 'fetch',
+        window: 2,
+        sentAfterMs: 500,
+      },
+      { accepted: true },
+    ],
   )
   assert.deepEqual(log.summary(), { accepted: 60, journaled: 40 })
   assert.deepEqual(
-    fact.available && [fact.requests.length, fact.omitted],
-    [8, 52],
+    [
+      window1.available && [window1.requests.length, window1.omitted],
+      window2.available && [window2.requests.length, window2.omitted],
+    ],
+    [
+      [8, 22],
+      [8, 22],
+    ],
   )
 })
 

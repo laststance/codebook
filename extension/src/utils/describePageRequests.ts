@@ -17,21 +17,24 @@ function countRequests(count: number): string {
   return `${count} ${count === 1 ? 'request' : 'requests'}`
 }
 
-/** Words where one listed request stands: `no answer yet`, `answered 200` or `failed`. */
+/**
+ * Words where one listed request stands, as far as Codebook observed it: `no answer yet`, `status 200 received` or `failed or cancelled`.
+ * An `answered` request's status line arrived (`Network.responseReceived`), while its body may still be streaming; a `failed` one also covers a request the page cancelled (`Network.loadingFailed`), so the words claim no more than that.
+ */
 function describeRequestState(request: PageRequest): string {
   if (request.state === 'unanswered') return 'no answer yet'
-  if (request.state === 'failed') return 'failed'
-  // An answered request carries its status; without one the sentence still states only that it was answered.
+  if (request.state === 'failed') return 'failed or cancelled'
+  // An answered request carries its status; without one the sentence still states only that a status arrived.
   return request.status === undefined
-    ? 'answered'
-    : `answered ${request.status}`
+    ? 'status received'
+    : `status ${request.status} received`
 }
 
 /**
  * Words one listed request: its method and path, how long after the window's start it was sent and where it stands.
  * @param request - The request as the fact lists it; its path is already masked.
  * @param timeBase - What the time counts from, `the input` or `the start of the entry load`.
- * @returns For example `GET /dashboard/invoices (312 ms after the input, no answer yet)`.
+ * @returns For example `GET /dashboard/invoices (312 ms after the input, status 200 received)`.
  */
 function describeListedRequest(request: PageRequest, timeBase: string): string {
   return `${request.method} ${request.path} (${request.sentAfterMs} ms after ${timeBase}, ${describeRequestState(request)})`
@@ -44,7 +47,7 @@ function describeListedRequest(request: PageRequest, timeBase: string): string {
  * @param input - The window, its listed requests, the count of the unlisted ones and whether the page's connection confirmed the list; or, for a page whose requests cannot be observed, the refusal's first line (already masked by the caller).
  * @returns
  * - no request listed: `No request of the page to the application was observed between operation 1's input and this pause.` (window 0: `… between the start of the entry load and this pause.`)
- * - some listed: `Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: GET /a (312 ms after the input, no answer yet); POST /a (418 ms after the input, answered 200).`
+ * - some listed: `Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: GET /a (312 ms after the input, no answer yet); POST /a (418 ms after the input, status 200 received).` A failed or cancelled load reads `failed or cancelled`.
  * - unlisted requests: the sentence ends ` 3 more requests of this window are not listed.`
  * - not confirmed: the sentence ends ` The page's connection did not confirm in time, so this list may be incomplete.`
  * - unavailable: `Codebook could not observe the page's requests in this editor (<reason>), so it cannot tell whether the page sent one.`

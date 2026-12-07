@@ -1,7 +1,7 @@
 /** The resource types of `Network.requestWillBeSent` the page request log keeps, in lower case. */
 export type PageRequestType = 'document' | 'xhr' | 'fetch'
 
-/** How far a kept page request has come: no end seen yet, the response's status code arrived, or the load failed. */
+/** How far a kept page request has come: no end seen yet, the response's status code arrived (its body may still be arriving), or the load failed or was cancelled. */
 type PageRequestState = 'unanswered' | 'answered' | 'failed'
 
 /** One request of the page to the application as a pause's `pageRequests` fact lists it: its method and path, never a query, a fragment, a header or a body. */

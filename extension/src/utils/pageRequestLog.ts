@@ -104,7 +104,7 @@ export class PageRequestLog {
   private unavailableReason: string | undefined
 
   /**
-   * @param options.isApplicationOrigin - Says whether an origin (`http://app.test:3000`) is the run's application origin; the same test {@link RouteHandlerRequests} takes. A request to any other origin is not kept.
+   * @param options.isApplicationOrigin - Says whether an origin (`http://app.test:3000`) is the run's application origin: the run's own origin test, which {@link RouteHandlerRequests} takes too, and for a run with an `apiServer` the API server's origin as well. A request to any other origin is not kept.
    * @param options.maskText - Masks a request path as the run masks text (`maskRunText`), so a learner secret in a path never reaches a fact or the journal.
    */
   constructor(options: {
@@ -127,11 +127,26 @@ export class PageRequestLog {
 
   /**
    * Records the wall time at which Codebook requested the entry navigation: the start of window 0, the entry load.
+   *
+   * A later call starts window 0 afresh: a saved-session run loads its entry once to warm it up before the real load, and that load's requests are no request of the real one. Window 0's kept records, their ids and its count are dropped, so an end event of a dropped request is ignored; {@link PageRequestLog.summary} still counts them, as the journal does.
    * @param wallTimeMs - The wall clock in epoch milliseconds; a later call replaces the earlier one.
    * @example log.noteEntryRequested(1_700_000_000_000)
    */
   noteEntryRequested(wallTimeMs: number): void {
     this.entryRequestedAtMs = wallTimeMs
+    const dropped = new Set(this.windows.get(0)?.kept)
+    // The ids of the earlier load's kept requests go too, so their later end events reach nothing.
+    for (const [requestId, request] of this.keptById)
+      if (dropped.has(request)) this.keptById.delete(requestId)
+    this.windows.delete(0)
+  }
+
+  /**
+   * Says whether Codebook requested the page's entry navigation yet: before it, no page load exists to tell about, so the run carries no fact (a pause during Codebook's own readiness request, before the browser opens).
+   * @example log.isEntryRequested // => false until log.noteEntryRequested(…) ran
+   */
+  get isEntryRequested(): boolean {
+    return this.entryRequestedAtMs !== undefined
   }
 
   /**
@@ -302,14 +317,14 @@ export class PageRequestLog {
 
   /**
    * Counts the requests the log saw.
-   * @returns `accepted`: every request that passed the filter; `journaled`: those {@link PageRequestLog.start} handed back to be journaled as `page.request-sent`. The run journals them once, as `page.requests-summary`, at cleanup.
+   * @returns `accepted`: every request of the run that passed the filter, those of an entry load a later entry request started afresh included; `journaled`: those {@link PageRequestLog.start} handed back to be journaled as `page.request-sent`. The run journals them once, as `page.requests-summary`, at cleanup.
    * @example log.summary() // => { accepted: 60, journaled: 40 }
    */
   summary(): { accepted: number; journaled: number } {
     return { accepted: this.acceptedCount, journaled: this.journaledCount }
   }
 
-  /** Parses a request URL; `undefined` when it is no URL or its origin is not the application's. */
+  /** Parses a request URL; `undefined` when it is no URL, is no `http:` or `https:` URL, or its origin is not the application's. */
   private applicationUrlOf(text: string): URL | undefined {
     let url: URL
     try {
@@ -318,6 +333,8 @@ export class PageRequestLog {
       // A URL that does not parse names no request of the application.
       return undefined
     }
+    // A `blob:` URL carries its page's origin but never leaves the browser, so only a network scheme counts.
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined
     return this.isApplicationOrigin(url.origin) ? url : undefined
   }
 

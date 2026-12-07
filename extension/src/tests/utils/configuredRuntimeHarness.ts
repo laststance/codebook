@@ -987,6 +987,8 @@ export async function configuredRuntimeHarness(
   const pageSubscriptions: string[] = []
   /** The timeout each flush before a `pageRequests` fact asked for, in order. */
   const pageRequestFlushTimeouts: (number | undefined)[] = []
+  /** Holds the answer of the next flush until a test releases it ({@link holdPageRequestFlush}); `undefined` while no flush is to be held. */
+  let pageRequestFlushHold: Promise<void> | undefined
   let networkEnableRequests = 0
   let closeAttempts = 0
   let applicationCloseAttempts = 0
@@ -1680,12 +1682,16 @@ export async function configuredRuntimeHarness(
                   () => reject(new CdpRequestTimeoutError(method)),
                   timeout,
                 )
+          // Either end of the hold clears the bound, so a disconnect leaves no timer behind.
           commandsHeldByNavigation.push({
             release: () => {
               clearTimeout(bound)
               release()
             },
-            reject,
+            reject: (error: Error) => {
+              clearTimeout(bound)
+              reject(error)
+            },
           })
         })
       // The page close the Vite library route asks for: acknowledged, then the page is detached (unless it stays listed).
@@ -2066,7 +2072,13 @@ export async function configuredRuntimeHarness(
       parameters?: Record<string, unknown>,
       timeout?: number,
     ) {
-      // The run's only quiet `Performance.getMetrics` is the flush before a pause's request fact: answered as any other, or failed as a test chose.
+      const answer = (): Promise<unknown> =>
+        (
+          this as unknown as {
+            request(m: string, p?: unknown, t?: number): Promise<unknown>
+          }
+        ).request(method, parameters, timeout)
+      // The run's only quiet `Performance.getMetrics` is the flush before a pause's request fact: answered as any other, held until a test releases it, or failed as a test chose.
       if (method === 'Performance.getMetrics') {
         pageRequestFlushTimeouts.push(timeout)
         if (options.pageRequestFlush === 'timed-out')
@@ -2075,12 +2087,11 @@ export async function configuredRuntimeHarness(
           return Promise.reject(
             new Error("'Performance.getMetrics' wasn't found"),
           )
+        const hold = pageRequestFlushHold
+        pageRequestFlushHold = undefined
+        if (hold) return hold.then(answer)
       }
-      return (
-        this as unknown as {
-          request(m: string, p?: unknown, t?: number): Promise<unknown>
-        }
-      ).request(method, parameters, timeout)
+      return answer()
     },
   }
   const documents = [
@@ -3296,6 +3307,14 @@ export async function configuredRuntimeHarness(
     pageSubscriptions,
     /** The timeout each flush before a pause's `pageRequests` fact asked for, in order. */
     pageRequestFlushTimeouts,
+    /** Keeps the answer of the next flush before a pause's `pageRequests` fact back until the returned function is called, as a page connection still delivering its earlier events does. @example const releaseFlush = harness.holdPageRequestFlush() */
+    holdPageRequestFlush(): () => void {
+      let release = (): void => {}
+      pageRequestFlushHold = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return release
+    },
     /** How many times the run asked the page to enable its Network domain. */
     networkEnableRequests: (): number => networkEnableRequests,
     /** How many `Page.navigate` requests are still unanswered ({@link holdNavigation}). */

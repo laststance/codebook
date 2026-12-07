@@ -1456,6 +1456,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly retiredServerCopyIds = new Map<string, Set<number>>()
   /** The `stopped` events whose pause kind the run already settled, so a deferred event is handled once ({@link settleServerStop}). */
   private readonly settledStops = new WeakSet<object>()
+  /** The wall time, in epoch milliseconds, at which {@link onEvent} first received each adapter event, kept across the event's re-entries ({@link firstReceiptOf}). */
+  private readonly eventReceivedAtMs = new WeakMap<object, number>()
   /** Each page `stopped` held for registration answers, with the declared server stops whose page answer it awaits and its judgment ({@link holdsBrowserStopForRegistration}); a retirement of one of those stops' breakpoints waits for that judgment ({@link judgeHeldBrowserStopsOf}). */
   private readonly heldBrowserStops = new Set<{
     awaiting: readonly PreparedStop[]
@@ -1755,9 +1757,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const configuration = this.definition.configuration
     if (configuration.version === OPERATIONS_CONFIG_VERSION) {
       this.operationsConfiguration = configuration
-      // The same origin test as the route-handler requests; paths are masked as every text the run serves.
+      // The same origin test as the route-handler requests, plus the API server's own origin in a run with one; paths are masked as every text the run serves.
       this.pageRequestLog = new PageRequestLog({
-        isApplicationOrigin: (origin) => this.isOwned(origin),
+        isApplicationOrigin: (origin) =>
+          this.isOwned(origin) ||
+          this.apiRequests?.goesToApiOrigin(origin) === true,
         maskText: this.maskRunText,
       })
       for (const [index, operation] of declaredOperationsOf(
@@ -12224,7 +12228,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Feeds the run's page request log from the page's own `Network` events: each start (journaled as `page.request-sent` while the journal bound allows), each response and each failure.
+   * Feeds the run's page request log from the page's own `Network` events: each start (journaled as `page.request-sent` while the journal bound allows; a start without its own `wallTime` is timed at its receipt), each response and each failure. Once cleanup began ({@link cleanupOwned}) every event is ignored, so no request follows the `page.requests-summary` in the journal.
    * Called by {@link observeParticipant} for the browser of a version 3 run; every pause then reads the log ({@link pageRequestsAt}).
    * @param cdp - The page's channel.
    * @param requestLog - The run's page request log.
@@ -12232,24 +12236,28 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.trackPageRequestLog(cdp, log) // ['Network.requestWillBeSent', 'Network.responseReceived', 'Network.loadingFailed']
    */
   private trackPageRequestLog(cdp: Cdp, requestLog: PageRequestLog): string[] {
+    // Once cleanup began nothing is accepted or journaled: the summary journaled then stays the run's final count.
     cdp.on('Network.requestWillBeSent', (event) => {
+      if (this.cleaning) return
       const { journal } = requestLog.start({
         requestId: event.requestId,
         method: event.request.method,
         url: event.request.url,
         type: event.type,
-        wallTime: event.wallTime,
+        // An event without its own send time is timed at its receipt, so the request is still listed and counted.
+        wallTime: event.wallTime ?? Date.now() / MILLISECONDS_PER_SECOND,
         redirectStatus: event.redirectResponse?.status,
       })
       // Only the first requests of a run are journaled; the summary at cleanup counts the rest.
       if (journal) this.evidence.record('page.request-sent', journal)
     })
-    cdp.on('Network.responseReceived', (event) =>
-      requestLog.answered(event.requestId, event.response.status),
-    )
-    cdp.on('Network.loadingFailed', (event) =>
-      requestLog.failed(event.requestId),
-    )
+    cdp.on('Network.responseReceived', (event) => {
+      if (!this.cleaning)
+        requestLog.answered(event.requestId, event.response.status)
+    })
+    cdp.on('Network.loadingFailed', (event) => {
+      if (!this.cleaning) requestLog.failed(event.requestId)
+    })
     return [
       'Network.requestWillBeSent',
       'Network.responseReceived',
@@ -15858,8 +15866,23 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return true
   }
 
+  /**
+   * Gives the wall time at which {@link onEvent} first received an adapter event, noting it on that first receipt.
+   * Why it exists: a pause's `pageRequests` fact lists no request sent after the run first observed the pause (Cycle 0166), and a `stopped` event can wait before it is accepted while the page keeps running: a server stop is classified first ({@link settleServerStop}), a stop can wait behind a continuation or a route-handler judgement ({@link replayQueuedStops}) or for the page's registration answer ({@link releaseHeldBrowserStop}). Each of them hands the same event object back to {@link onEvent}, so the time noted on its first receipt stays the pause's own time. Called by {@link onEvent} on every entry, and where it accepts a stop.
+   * @param event - The adapter's event, as {@link onEvent} received it.
+   * @returns The wall time, in epoch milliseconds, of the event's first receipt.
+   * @example this.firstReceiptOf(event) // the same 1_765_000_000_000 on the first receipt and on every re-entry of the event
+   */
+  private firstReceiptOf(event: DebugProtocol.Event): number {
+    const receivedAtMs = this.eventReceivedAtMs.get(event) ?? Date.now()
+    this.eventReceivedAtMs.set(event, receivedAtMs)
+    return receivedAtMs
+  }
+
   /** Reserves stops in declared order, retaining per-session generations across participant transitions. An accepted stop starts the pause hold and its inspection; the status becomes `paused-<participant>` only when {@link inspect} commits the observation. @example run.onEvent(selected, stopped) */
   onEvent(session: vscode.DebugSession, event: DebugProtocol.Event): void {
+    // A pause's own time is its first receipt here, also when it is classified, queued or held before it is accepted (Cycle 0166).
+    this.firstReceiptOf(event)
     // The API's entry pause is held before its session is a participant, and its later pauses are stamped on receipt (Cycle 0099).
     if (this.consumesApiServerEvent(session, event)) return
     const name = this.participantName(session)
@@ -15986,13 +16009,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       participant.hitBreakpointIds = body.hitBreakpointIds
       // The run's status stays what it was until inspect has committed the observation: a read in between must not answer a pause it can neither read nor continue.
       this.holdPauseDeadline()
-      const stopped = this.evidence.record('dap.stopped', {
+      this.evidence.record('dap.stopped', {
         participant: name,
         ...pause,
         reason: body.reason,
       })
       // The pause's own time: the page requests its fact lists were sent no later than this (Cycle 0166).
-      this.track(this.inspect(pause, Date.parse(stopped.wallTime)))
+      this.track(this.inspect(pause, this.firstReceiptOf(event)))
     } else if (
       event.event === 'continued' &&
       (this.operation || this.entryLoad || this.preparationWindow)
@@ -17675,11 +17698,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Seals actual configured values and renderer pixels only while the exact source-bound pause remains current, called by {@link onEvent} for an accepted debugger stop.
    * When the observation is committed it publishes, in one synchronous step, the snapshot, the status `paused-<participant>` and the ready snapshot that offers the continuation; until then the run's status is the one before the stop, so a read of the run never finds a paused state without its observation.
    * @param pause - The identity the pause gate gave the accepted stop.
-   * @param pausedAtWallMs - The wall time, in epoch milliseconds, at which the run first observed the pause (its `dap.stopped`): the cut-off of the pause's `pageRequests` fact.
+   * @param pausedAtWallMs - The wall time, in epoch milliseconds, at which the run first observed the pause (the first receipt of its `stopped` event, {@link firstReceiptOf}): the cut-off of the pause's `pageRequests` fact.
    * @throws The failure that ends the run when the pause changed, its binding or frame is refused, or the evidence cannot be saved; a failed image or required inspection is thrown after the snapshot was committed, so its facts stay readable. A stop's image the page drew nothing for in time is not thrown: the stop commits and stays paused, its capture reads `failed` with {@link STOP_IMAGE_UNAVAILABLE_TEXT} (a server stop's with {@link SERVER_STOP_IMAGE_UNAVAILABLE_TEXT}), and the run goes on ({@link screenshotOrUnavailable}).
    * @example
    * ```ts
-   * this.track(this.inspect(pause, Date.parse(stopped.wallTime)))
+   * this.track(this.inspect(pause, this.firstReceiptOf(event)))
    * ```
    */
   private async inspect(
@@ -17964,18 +17987,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Builds the `pageRequests` fact of a pause, of either participant, after one quiet round trip on the page's connection.
    * Why it exists: a request event and a pause travel on different connections, and events of one connection keep their order, so the page's answer proves that every request event it sent before has arrived (Cycle 0166). Called by {@link inspect} for every pause of a run with a page request log.
    * The round trip is `Performance.getMetrics`, as in {@link deliverEarlierPauses}: Chrome answers it also while a document navigation waits for its response, so a server stop of the entry render confirms its list too, where a `Runtime.evaluate` would wait for the navigation to commit.
-   * @param pausedAtWallMs - The wall time at which the run first observed the pause: the fact lists no request sent after it.
-   * @returns `{ pageRequests }` for a version 3 run, `settled: false` when the page did not answer within {@link PAGE_REQUEST_FLUSH_TIMEOUT_MS}, refused, or has no connection yet; `{}` for every other run. A late or refused answer never fails the pause.
+   * @param pausedAtWallMs - The wall time at which the run first observed the pause ({@link firstReceiptOf}): the fact lists no request sent after it.
+   * @returns `{ pageRequests }` for a version 3 run once its entry load was requested, `settled: false` when the page did not answer within {@link PAGE_REQUEST_FLUSH_TIMEOUT_MS}, refused, or has no connection yet; `{}` for every other run and for a pause before the entry load was requested (Codebook's own readiness request, before the browser opens). A late or refused answer never fails the pause.
    * @example
    * ```ts
-   * const pageRequests = await this.pageRequestsAt(Date.parse(stopped.wallTime)) // { pageRequests: { available: true, sinceOperation: 1, … } }
+   * const pageRequests = await this.pageRequestsAt(this.firstReceiptOf(event)) // { pageRequests: { available: true, sinceOperation: 1, … } }
    * ```
    */
   private async pageRequestsAt(
     pausedAtWallMs: number,
   ): Promise<Pick<ConfiguredRuntimeSnapshot, 'pageRequests'>> {
     const requestLog = this.pageRequestLog
-    if (!requestLog) return {}
+    // Before the entry load was requested no page load exists to tell about, nor a connection to confirm it.
+    if (!requestLog?.isEntryRequested) return {}
     const cdp = this.participants.browser.cdp
     // A page whose requests cannot be observed has nothing to flush; without a page connection nothing can confirm the list.
     const settled =

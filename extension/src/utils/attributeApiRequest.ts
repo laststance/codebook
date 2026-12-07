@@ -265,6 +265,17 @@ export class ApiRequestTracker {
     })
   }
 
+  /**
+   * Says whether a URL or an origin goes to the API origin itself, by the same test the tracker follows requests with.
+   * Why it exists: a page that calls its API on the API's own port sends a request of the application to another origin than the page's, and the run's page request log must keep it too (Cycle 0166). Called by the run's origin test for that log; a request a `vite-dev` page sends through its dev server's proxy goes to the page's own origin and is not this.
+   * @param text - A request URL or an origin, such as `http://localhost:4100`.
+   * @returns `true` for an `http:` URL on a loopback host at the declared API port; `false` otherwise.
+   * @example new ApiRequestTracker(4100).goesToApiOrigin('http://localhost:4100') // => true
+   */
+  goesToApiOrigin(text: string): boolean {
+    return this.classify(text)?.route === 'api-origin'
+  }
+
   /** What a proxy-aware tracker watches; `undefined` for an Expo tracker. */
   private watched(): ApiRequestWatched | undefined {
     if (!this.proxyPaths) return undefined
