@@ -1410,6 +1410,144 @@ async function check(page, options, collected) {
         'Selected stop: Page load · Server render · app/lib/data.ts:23',
   })
 
+  // Cycle 0167 (Issue 421, Task 2): a format 26 replay names the page requests observed by the selected moment on a line of its own under the line that names the moment.
+  const postObserved =
+    "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet)."
+  /** The Observed moments of a replay whose selected moment is the server stop after operation 4, with the given page request sentence. */
+  const requestMoments = (pageRequestsSentence) => [
+    {
+      id: selectedId,
+      itemId: 'repository/book/node',
+      title: 'After operation 4 · Server action · app/lib/actions.ts:12',
+      pauseName: {
+        state: 'After operation 4',
+        kind: 'Server action',
+        path: 'app/lib/actions.ts',
+        line: 12,
+        text: 'After operation 4 · Server action · app/lib/actions.ts:12',
+      },
+      pageRequestsSentence,
+      at: '2026-11-02T00:00:00.000Z',
+      elapsedMs: 1000,
+    },
+  ]
+  /** A browser replay message presenting the server stop after operation 4, whose moment carries the given sentence; `step` is its distance from the first message. */
+  const requestReplay = (step, pageRequestsSentence) => ({
+    ...operationReplay(step, { operations: [], presentedMs: 1000 }),
+    moments: requestMoments(pageRequestsSentence),
+  })
+  /** A message of the same study read as history, with no recording open, whose selected moment carries the given sentence. */
+  const requestHistory = (step, pageRequestsSentence) => ({
+    ...options.message,
+    revision: revisionAt(step),
+    moments: requestMoments(pageRequestsSentence),
+  })
+  /** Reads the selected-observation block as the learner sees it: its lines, whether the page request line starts below the last character of the line before it, whether the block holds markup, and the stop announcement. */
+  const readRequestLine = () =>
+    page.evaluate(() => {
+      const block = document.getElementById('observation')
+      const text = block.textContent
+      const breakAt = text.indexOf('\n')
+      const box = (offset) => {
+        const range = document.createRange()
+        range.setStart(block.firstChild, offset)
+        range.setEnd(block.firstChild, offset + 1)
+        return range.getBoundingClientRect()
+      }
+      return {
+        lines: text.split('\n'),
+        ownLineBelow:
+          breakAt > 0 && box(breakAt + 1).top >= box(breakAt - 1).bottom - 0.5,
+        wrapsInside: block.scrollWidth <= block.clientWidth,
+        visible: block.checkVisibility(),
+        markupElements: block.childElementCount,
+        announcement: document.getElementById('pause-announcement').textContent,
+      }
+    })
+  const requestLineCases = []
+  for (const width of [960, 461]) {
+    await page.setViewportSize({ width, height: 640 })
+    await render(requestReplay(0, postObserved))
+    const line = await readRequestLine()
+    if (width === 960)
+      await page.screenshot({
+        path: `${options.output}/page-requests-line.png`,
+      })
+    requestLineCases.push({ width, line })
+  }
+  // protects=a learner who selects the server stop after operation 4 in a reopened replay reads, on its own line under the line that names that stop, the page's POST the run observed by then, wrapped inside the pane at the desktop layout's wide pane and its side column, while the stop announcement stays the stop's name; fails_when=the line is missing, joins the moment's line, lacks its "Page requests: " label, overflows the pane, or enters the stop announcement; no_claim=native webview fonts and theme (stand-ins: the Study message the host posts)
+  cases.push({
+    name: 'the selected moment of a replay shows its page request sentence on its own line under the line that names it, at 960 and 461 px',
+    actual: requestLineCases,
+    passed: requestLineCases.every(
+      ({ line }) =>
+        line.visible &&
+        line.lines.length === 2 &&
+        line.lines[0] ===
+          'After operation 4 · Server action · app/lib/actions.ts:12 · Recorded observation · 2.00 s' &&
+        line.lines[1] ===
+          "Page requests: Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet)." &&
+        line.ownLineBelow &&
+        line.wrapsInside &&
+        line.announcement ===
+          'Selected stop: After operation 4 · Server action · app/lib/actions.ts:12',
+    ),
+  })
+  // The history branch: the same study read without its recording, at a moment whose pause recorded no fact.
+  await page.setViewportSize({ width: 960, height: 640 })
+  await render(
+    requestHistory(0, 'Page requests were not recorded at this moment.'),
+  )
+  const historyLine = await readRequestLine()
+  // protects=a learner reading a saved moment as history, without its recording, still reads the page request line, and a moment whose pause recorded no fact says so without the "Page requests: " label; fails_when=the history branch drops the line, or the not-recorded sentence carries the label; no_claim=native webview fonts and theme (stand-ins: the Study message the host posts)
+  cases.push({
+    name: 'a moment read as history shows its page request line, and a moment without a recorded fact says so without the label',
+    actual: historyLine,
+    passed:
+      historyLine.visible &&
+      historyLine.lines.length === 2 &&
+      historyLine.lines[0].startsWith('Captured observation — history · ') &&
+      historyLine.lines[1] ===
+        'Page requests were not recorded at this moment.' &&
+      historyLine.ownLineBelow,
+  })
+  // A saved sentence is the page's own text: markup in a request path is shown as written.
+  await render(
+    requestReplay(
+      0,
+      "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /<b>bold</b> (40 ms after the input, no answer yet).",
+    ),
+  )
+  const markupLine = await readRequestLine()
+  // protects=a saved sentence whose request path holds markup reaches the learner as the characters the run saved, never as markup the pane runs or draws; fails_when=the pane parses the sentence as HTML, so a <b> element appears in the block or the tags disappear from the line; no_claim=every injection shape (the line is written as text only)
+  cases.push({
+    name: 'a page request sentence holding <b> is shown literally as text',
+    actual: markupLine,
+    passed:
+      markupLine.markupElements === 0 &&
+      markupLine.lines[1] ===
+        "Page requests: Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /<b>bold</b> (40 ms after the input, no answer yet).",
+  })
+  // The playhead moves before the first recorded stop: no observation is selected.
+  await render(requestReplay(0, postObserved))
+  const lineBeforeLeaving = await readRequestLine()
+  await publish({
+    ...requestReplay(1, postObserved),
+    model: { ...options.message.model, observation: undefined },
+  })
+  await waitUntilRendered(revisionAt(1))
+  const lineWithoutSelection = await readRequestLine()
+  // protects=with the playhead before the first recorded stop no page request line shows, also right after one showed, so no moment's requests read as the present state; fails_when=the line stays after the selection is gone, or the block keeps a second line; no_claim=the host's choice of the selected observation (studyWorkspacePageRequests.test.ts)
+  cases.push({
+    name: 'the page request line shown at a selected moment is gone when no observation is selected',
+    actual: { lineBeforeLeaving, lineWithoutSelection },
+    passed:
+      lineBeforeLeaving.lines.length === 2 &&
+      lineWithoutSelection.lines.length === 1 &&
+      lineWithoutSelection.lines[0] ===
+        'No source or values were observed by this recorded position.',
+  })
+
   // Cycle 0138 T1: the timeline's width follows the position label's width, so it must not change when the presented time gains a digit.
   // protects=a learner's click aimed at a stop's tick on the timeline lands on that tick while a replay plays past 10 s and 100 s, because the timeline keeps its width; fails_when=the slider is narrower or wider at 10.00 s than at 9.99 s, or at 100.00 s than at 99.99 s, by more than 0.5 px, in either pane at either width, the slider is hidden or under 40 px at any time, or a label's text changes; no_claim=native webview fonts and zoom (stand-ins: Chromium with the product's own styles and a simulated host message)
   const longReplay = (step, presentedMs) =>

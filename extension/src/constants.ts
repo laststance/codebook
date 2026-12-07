@@ -4217,6 +4217,9 @@ export const PAGE_REQUEST_FACT_LIMIT = 8
 export const PAGE_REQUESTS_SENTENCE_LIMIT_CHARS = 20_000
 /** The most characters of a refusal's first line an unavailable `pageRequests` fact names: the message is the editor's own text of any length, and the fact is saved with the study, so its sentence stays far below {@link PAGE_REQUESTS_SENTENCE_LIMIT_CHARS}. */
 export const PAGE_REQUESTS_REASON_LIMIT_CHARS = 300
+/** What the replay of a format 26 study shows with an Observed moment whose pause carried no `pageRequests` fact (a pause before the entry load was requested), so an absent fact never reads as "no request was observed". */
+export const PAGE_REQUESTS_NOT_RECORDED_SENTENCE =
+  'Page requests were not recorded at this moment.'
 /** The lowest response status a listed page request names: a browser delivers three-digit status codes only. */
 export const PAGE_REQUEST_STATUS_MIN = 100
 /** The highest response status a listed page request names: a server may answer outside the registered classes, up to 999. */

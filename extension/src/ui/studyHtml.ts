@@ -112,6 +112,8 @@ export interface StudyViewMessage {
     pauseName?: PauseNameParts
     /** The sentence a format 19 API server stop saved about the page request it was tied to; absent for every other stop. */
     apiRequestSentence?: string
+    /** The sentence of the page requests a format 26 study saved for this moment, or the sentence that they were not recorded here; absent in a study of any other format. */
+    pageRequestsSentence?: string
     at: string
     elapsedMs?: number
   }[]
@@ -1064,6 +1066,18 @@ function studyClient(
       })
   }
   /**
+   * The Observed moment of the selected observation, which the pause name and the selected-observation text read their saved words from.
+   * @param message - The Study message.
+   * @returns The moment whose id is the selected observation's, or `undefined` with no selected observation.
+   * @example selectedMoment(message)?.pauseName?.text // => 'Page load · Server render · app/page.tsx:12'
+   */
+  const selectedMoment = (
+    message: StudyViewMessage,
+  ): StudyViewMessage['moments'][number] | undefined =>
+    message.moments.find(
+      (moment) => moment.id === message.model.observation?.id,
+    )
+  /**
    * The name of the pause the replay presents now, read by the selected-stop label, the announcement and the Previous and Next labels.
    * @param message - The Study message.
    * @returns The server pause's name pieces, or `undefined` for a browser pause or no selection.
@@ -1071,10 +1085,7 @@ function studyClient(
    */
   const selectedPauseName = (
     message: StudyViewMessage,
-  ): PauseNameParts | undefined =>
-    message.moments.find(
-      (moment) => moment.id === message.model.observation?.id,
-    )?.pauseName
+  ): PauseNameParts | undefined => selectedMoment(message)?.pauseName
   /**
    * The saved sentence naming the page request the selected API server stop was tied to.
    * @param message - The Study message.
@@ -1082,10 +1093,22 @@ function studyClient(
    * @example selectedApiRequestNote(message) // => " · While the API paused here, …"
    */
   const selectedApiRequestNote = (message: StudyViewMessage): string => {
-    const sentence = message.moments.find(
-      (moment) => moment.id === message.model.observation?.id,
-    )?.apiRequestSentence
+    const sentence = selectedMoment(message)?.apiRequestSentence
     return sentence ? ` · ${sentence}` : ''
+  }
+  /**
+   * The line of the page requests observed by the selected moment, which the selected-observation text shows under the line that names the moment.
+   * @param message - The Study message.
+   * @returns `\n` and the saved sentence after `Page requests: ` (the not-recorded sentence alone) for a moment with one, else an empty string.
+   * @example selectedPageRequestsLine(message) // => "\nPage requests: No request of the page to the application was observed …"
+   */
+  const selectedPageRequestsLine = (message: StudyViewMessage): string => {
+    const sentence = selectedMoment(message)?.pageRequestsSentence
+    if (!sentence) return ''
+    // The not-recorded sentence names page requests itself, so it needs no label.
+    return sentence === options.pageRequests.notRecorded
+      ? `\n${sentence}`
+      : `\n${options.pageRequests.label}${sentence}`
   }
   /**
    * Builds the pieces of a pause name as spans the stylesheet shrinks by priority when the pane is narrow: the state and the attribution never shrink, the name shrinks late, the path first, cut in the middle so the file and line stay.
@@ -5095,12 +5118,12 @@ function studyClient(
       'observation',
       recording
         ? model.observation
-          ? `${selectedPauseName(message)?.text ? `${selectedPauseName(message)?.text} · ` : ''}Recorded observation · ${seconds(model.observation.elapsedMs)}${recording.pauseConfirmed ? ' · pause verified' : ''}${recording.rendererConfirmed ? ' · original renderer receipt available' : ''}${selectedApiRequestNote(message)}`
+          ? `${selectedPauseName(message)?.text ? `${selectedPauseName(message)?.text} · ` : ''}Recorded observation · ${seconds(model.observation.elapsedMs)}${recording.pauseConfirmed ? ' · pause verified' : ''}${recording.rendererConfirmed ? ' · original renderer receipt available' : ''}${selectedApiRequestNote(message)}${selectedPageRequestsLine(message)}`
           : 'No source or values were observed by this recorded position.'
         : !model.observation && !model.currentSourceAvailable
           ? 'Current source unavailable — read a captured observation or retry.'
           : model.observation
-            ? `${model.matching ? 'Observed in this run — current inspected pause' : 'Captured observation — history'} · ${new Date(model.observation.capturedAt).toLocaleString()}${selectedApiRequestNote(message)}`
+            ? `${model.matching ? 'Observed in this run — current inspected pause' : 'Captured observation — history'} · ${new Date(model.observation.capturedAt).toLocaleString()}${selectedApiRequestNote(message)}${selectedPageRequestsLine(message)}`
             : message.study?.terminal
               ? 'Not observed before this study ended — source-derived material only'
               : 'Not observed — source-derived material only',

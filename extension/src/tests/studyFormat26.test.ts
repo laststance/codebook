@@ -19,9 +19,14 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { assertReadableStudyFormat } from '../utils/assertReadableStudyFormat'
 import type * as AssertReadableStudyFormatModule from '../utils/assertReadableStudyFormat'
 import { buildRecordingContext } from '../utils/buildRecordingContext'
+import { configuredStops } from '../utils/configuredStops'
 import { describePageRequests } from '../utils/describePageRequests'
 import type * as NewerStudyArchiveModule from '../utils/newerStudyArchive'
 import type { PageRequest, PageRequestsFact } from '../utils/pageRequestsFact'
+import {
+  pageRequestsNoteOf,
+  projectPauseNames,
+} from '../utils/projectPauseNames'
 import { validateRecordingContext } from '../utils/validateRecordingContext'
 
 import { createOperationsStudy } from './utils/createOperationsStudy'
@@ -301,8 +306,8 @@ test('a run saved at format 8 before its first fact moves to format 26 at the ch
   ])
 })
 
-// Value: protects=AC 8 the saved study, not the live run, keeps each pause's fact after a window reload: a new library on the stored files reads a format 26 study whose browser observation holds the "No request … was observed" fact and whose server observation names the POST, and its recording context validates and holds the same facts; fails_when=the reopened study or its recording context drops or changes a fact, the context is refused, or the file is stored under another format; no_claim=the replay's own sentence projection and the Study pane (Task 2 owns them) and the native editor (Task 5)
-test('a format 26 study reopened after a window reload keeps each pause’s pageRequests fact and its recording context validates', async (context) => {
+// Value: protects=AC 8 the saved study, not the live run, keeps each pause's fact after a window reload: a new library on the stored files reads a format 26 study whose browser observation holds the "No request … was observed" fact and whose server observation names the POST, its recording context validates and holds the same facts, and the replay's Observed moments of the study and of its recording context name each fact's sentence with its moment; fails_when=the reopened study or its recording context drops or changes a fact, the context is refused, the file is stored under another format, or a moment names no sentence, another moment's sentence or the not-recorded sentence; no_claim=the Study pane's line (Reader DOM check) and the native editor (Task 5)
+test('a format 26 study reopened after a window reload keeps each pause’s pageRequests fact, its recording context validates, and its replay names each fact with its moment', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-format-26-reload-'))
   context.after(() => removeTestFolder(directory))
@@ -317,6 +322,19 @@ test('a format 26 study reopened after a window reload keeps each pause’s page
     study.workspaceKey,
   )
   const listed = (await library.list()).map((entry) => entry.format)
+  // The replay lists the Observed moments as the Study view message does: each pause by its run order, with its page request sentence.
+  const momentsOf = (
+    saved: Pick<ConfiguredStudy, 'observations' | 'configuration' | 'version'>,
+  ) =>
+    projectPauseNames(
+      saved.observations,
+      configuredStops(saved.configuration),
+    ).map(({ observation }) => ({
+      participant: observation.participant,
+      ...pageRequestsNoteOf(observation, saved.version),
+    }))
+  const studyMoments = momentsOf(reopened)
+  const recordingMoments = momentsOf(recording.study)
   // Assert
   assert.equal(reopened.version, 26)
   assert.deepEqual(listed, ['v26'])
@@ -335,7 +353,24 @@ test('a format 26 study reopened after a window reload keeps each pause’s page
     recording.study.observations.map((observation) => observation.pageRequests),
     [NOTHING_OBSERVED, POST_OBSERVED, POST_ANSWERED],
   )
-  // Task 2's place: the replay's projection of these facts (`pageRequestsNoteOf`, the `moments` of the Study view message) is asserted here once it exists, on `reopened` and `recording` as read above.
+  assert.deepEqual(studyMoments, [
+    {
+      participant: 'browser',
+      pageRequestsSentence:
+        "No request of the page to the application was observed between operation 2's input and this pause.",
+    },
+    {
+      participant: 'server',
+      pageRequestsSentence:
+        "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet).",
+    },
+    {
+      participant: 'browser',
+      pageRequestsSentence:
+        "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, status 303 received).",
+    },
+  ])
+  assert.deepEqual(recordingMoments, studyMoments)
 })
 
 // Value: protects=AC 12 the longest fact the page request log can produce (eight requests with 16-character methods and 2,048-character paths, the longest answer words, requests past the eighth counted, an unconfirmed list) has a sentence longer than the 8,192 characters of other saved texts and still parses with the saved observation schema, so a page with long paths can be saved; fails_when=the sentence bound is 8,192 or another bound refuses a value the log produces, so captureStudy throws at the strict parse and the save fails; no_claim=the log's own cut of a path (pageRequestLog.test.ts)

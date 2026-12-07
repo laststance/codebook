@@ -1,10 +1,16 @@
 import {
+  PAGE_REQUESTS_NOT_RECORDED_SENTENCE,
+  PAGE_REQUESTS_STUDY_VERSION,
+} from '../constants'
+
+import {
   describePauseName,
   joinPauseName,
   type PauseAttribution,
   type PauseExecution,
   type PauseNameParts,
 } from './describePauseName'
+import type { PageRequestsFact } from './pageRequestsFact'
 
 /** The fields of a saved observation this projection reads; format 8 adds `execution` and the indexes, a format 7 study has none of them. */
 type PauseFields = {
@@ -156,6 +162,31 @@ export function apiRequestSentenceOf(observation: object): {
   )?.sentence
   return typeof sentence === 'string' && sentence !== ''
     ? { apiRequestSentence: sentence }
+    : {}
+}
+
+/**
+ * Reads the sentence of the page requests Codebook had observed by one Observed moment of a saved study, for the Study pane's line under the selected moment.
+ * Called by {@link StudyWorkspace} when it lists the Observed moments; only a format 26 study can hold the fact, so only there does a moment without it say so.
+ * @param observation - The observation as saved.
+ * @param studyVersion - The saved study's format number.
+ * @returns
+ * - `{ pageRequestsSentence: <the saved sentence> }` when the observation holds the fact, available or not
+ * - `{ pageRequestsSentence: 'Page requests were not recorded at this moment.' }` for an observation without it in a format 26 study
+ * - an empty object for a study of any other format, which never held the fact
+ * @example pageRequestsNoteOf({ pageRequests: { available: false, basis: 'observed', sentence: 'Codebook could not observe …' } }, 26) // => { pageRequestsSentence: 'Codebook could not observe …' }
+ * @example pageRequestsNoteOf({}, 26) // => { pageRequestsSentence: 'Page requests were not recorded at this moment.' }
+ * @example pageRequestsNoteOf({}, 25) // => {}
+ */
+export function pageRequestsNoteOf(
+  observation: { pageRequests?: PageRequestsFact },
+  studyVersion: number,
+): { pageRequestsSentence?: string } {
+  if (observation.pageRequests)
+    return { pageRequestsSentence: observation.pageRequests.sentence }
+  // A moment without the fact in a format 26 study was not recorded; an older study never kept the fact, so it says nothing.
+  return studyVersion === PAGE_REQUESTS_STUDY_VERSION
+    ? { pageRequestsSentence: PAGE_REQUESTS_NOT_RECORDED_SENTENCE }
     : {}
 }
 

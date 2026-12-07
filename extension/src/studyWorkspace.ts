@@ -421,6 +421,7 @@ import {
 import { projectPageLoadStatus } from './utils/projectPageLoadStatus'
 import {
   apiRequestSentenceOf,
+  pageRequestsNoteOf,
   projectPauseNames,
 } from './utils/projectPauseNames'
 import { projectPlaybackStudy } from './utils/projectPlaybackStudy'
@@ -12887,6 +12888,8 @@ export class StudyWorkspace {
         ...(name && { pauseName: name }),
         // A format 19 API server stop says which page request it was tied to, in the sentence the run saved.
         ...apiRequestSentenceOf(observation),
+        // A format 26 study names the page requests observed by each moment, or says they were not recorded there.
+        ...(study && pageRequestsNoteOf(observation, study.version)),
         at: observation.capturedAt,
         elapsedMs: observation.elapsedMs,
       })),
