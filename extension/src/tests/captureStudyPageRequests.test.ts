@@ -4,6 +4,7 @@ import { test, type TestContext } from 'node:test'
 import { assertStudyCheckpoint } from '../utils/assertStudyCheckpoint'
 import { captureStudy } from '../utils/captureStudy'
 import type { PageRequestsFact } from '../utils/pageRequestsFact'
+import { pageRequestsNoteOf } from '../utils/projectPauseNames'
 
 import {
   commitNextStop,
@@ -138,4 +139,70 @@ test('a pause fact the saved schema refuses is left out of its observation, and 
       .map((event) => event.detail),
     [{ snapshotId: 'browser-session:1', field: 'requests.0.path' }],
   )
+})
+
+// Value: protects=a study none of whose pause facts the saved schema accepts keeps the format the run takes without them (format 7 for this browser-only run), so its replay shows no page-request line at any moment, as the README and the savedPageRequestsOf docstring say; fails_when=the study is saved as format 26 although no observation holds the fact, or its replay says page requests were not recorded at a moment of it; why_new=Cycle 0167 ship review (specialist-batched docs): the docs promised the not-recorded line also for such a study, and the existing test covers only a study in which another pause kept its fact; seam=the test sets each pause's fact on the controlled runtime's snapshots; no_claim=the Study pane's paint (the Study pane tests own that); unchanged behavior, shown red with a mutant of pageRequestsNoteOf
+test('a study whose every pause fact was left out keeps its older format and its replay shows no page-request line', async (context) => {
+  // Arrange
+  const { service, record, workspaceKey } = await runWithTwoPauses(context, [
+    UNSAVABLE_FACT,
+    UNSAVABLE_FACT,
+  ])
+  // Act
+  const study = await captureStudy(service, record, workspaceKey)
+  // Assert
+  assert.ok(study)
+  assert.equal(study.version, 7)
+  assert.deepEqual(
+    study.observations.map((observation) =>
+      pageRequestsNoteOf(observation, study.version),
+    ),
+    [{}, {}],
+  )
+})
+
+// Value: protects=a run's journal says once which pause's fact was left out of the saved study, also when a learner secret appears in the pause's id: the journal masks the id it keeps, so the told-once check cannot read it back; fails_when=every checkpoint journals page.requests-withheld again for the same pause; why_new=Cycle 0167 ship review (adversarial-native): the check compared the snapshotId of the journal, which a one-digit secret had masked to browser-session:[masked]; seam=the test sets a one-character learner secret on the run's evidence after the pauses are committed; no_claim=a real ask-learner operation (the evidence's own masking test covers how a secret reaches the journal)
+test('a left-out pause fact is journaled once although a learner secret masks the pause id in the journal', async (context) => {
+  // Arrange
+  const { service, record, runtime, workspaceKey } = await runWithTwoPauses(
+    context,
+    [UNSAVABLE_FACT, SAVABLE_FACT],
+  )
+  runtime.evidence.learnerSecrets = () => new Set(['1'])
+  // Act
+  await captureStudy(service, record, workspaceKey)
+  await captureStudy(service, record, workspaceKey)
+  // Assert
+  assert.deepEqual(
+    runtime.evidence.events
+      .filter((event) => event.type === 'page.requests-withheld')
+      .map((event) => event.detail),
+    [{ snapshotId: 'browser-session:[masked]', field: 'requests.0.path' }],
+  )
+})
+
+// Value: protects=a save of a run whose evidence already failed leaves the run's journal and its failure as they were, so the failure that ended the run stays the last thing its journal says; fails_when=the save journals page.requests-withheld into the failed journal or changes its failure; why_new=Cycle 0167 ship review (adversarial-native): the save journaled the left-out fact whatever the evidence's state; seam=the test sets the failure on the harness's evidence, which has no bounds and so keeps an event past a failure; no_claim=bounded product evidence, which refuses an event past a failure by itself (evidence tests)
+test('a save of a run whose evidence already failed journals no left-out pause fact and keeps the failure', async (context) => {
+  // Arrange
+  const { service, record, runtime, workspaceKey } = await runWithTwoPauses(
+    context,
+    [UNSAVABLE_FACT, SAVABLE_FACT],
+  )
+  runtime.evidence.failure = 'Error: ENOSPC: no space left on device'
+  // Act
+  const study = await captureStudy(service, record, workspaceKey)
+  // Assert
+  assert.equal(study?.version, 26)
+  assert.deepEqual(
+    runtime.evidence.events.filter(
+      (event) => event.type === 'page.requests-withheld',
+    ),
+    [],
+  )
+  assert.equal(
+    runtime.evidence.failure,
+    'Error: ENOSPC: no space left on device',
+  )
+  // The harness's shutdown flushes the run's evidence, which refuses while it has failed; the failure is cleared once asserted.
+  runtime.evidence.failure = undefined
 })
