@@ -322,6 +322,7 @@ test('the README describes the pageRequests fact, what the chat says with it, an
     "When the list may be incomplete (`settled: false`) or the editor did not let Codebook observe the page's requests (`available: false`), the sentence says so",
     "From MCP API 1.49 the saved study keeps each pause's fact as the pause carried it, and its replay, also after a window reload, shows the fact's sentence in the Study pane on its own line, starting `Page requests:`, under the line that names the selected moment;",
     'a moment whose pause carried no fact reads `Page requests were not recorded at this moment.` there, and a study saved by Codebook 0.2.162.0 or older shows no such line.',
+    "A request path whose start a run's mask hides (an env-file value such as `/api/v1`) is kept as `/[masked]/…`, and a pause whose fact a saved study cannot keep is saved without it, so its replay says that page requests were not recorded at that moment.",
     "API 1.49 is additive: a study saved from a browser run with operations keeps each pause's `pageRequests` as study format 26, and its replay shows the fact's sentence with the selected moment.",
     // pregate-literal: API_VERSION=1.48 the README's API 1.48 entry stays in its history after the current API moved on
     'API 1.48 is additive: each pause of a browser run with operations carries `pageRequests`',
