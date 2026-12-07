@@ -13288,6 +13288,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       operation: entry.operationIndex,
       title: this.operationRecords[entry.operationIndex - 1]!.title,
       maskText: this.maskRunText,
+      learnerSecrets: this.learnerSecretValues,
     })
   }
 

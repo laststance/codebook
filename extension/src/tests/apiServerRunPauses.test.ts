@@ -80,6 +80,38 @@ test('an API pause is tied to the one open page request and names its method and
   )
 })
 
+// Value: protects=an API pause's request fact, which is saved with the study, is cut at the segment that holds a secret the learner typed for the run, also when the page spelled it with lower-case escapes that the run's text mask does not know (Cycle 0166 ship review pass 3, structured P0); fails_when=the run does not hand its live learner secrets to the attribution, or the escaped path goes to the text mask as it is, so the fact and its sentence keep `caf%c3%a9`; no_claim=a real page's spelling of a secret, a secret a page encodes twice, how the secret was typed (it is put into the run's set directly)
+test('an API pause names its request path cut at the segment that holds a secret the learner typed, whatever escapes the page spelled', async (context) => {
+  // Arrange: the learner's secret is known to the run, and the page sends it in an API path with lower-case escapes
+  const harness = await apiServerRunHarness(context)
+  await openOperation(harness)
+  harness.run['learnerSecretValues'].add('café')
+  sendApiRequest(harness, {
+    id: '7',
+    method: 'POST',
+    path: '/api/users/caf%c3%a9/rename?step=1',
+  })
+  // Act
+  await apiServerHit(harness)
+  const snapshot = await publishedPause(harness)
+  // Assert
+  const fact = factOf(snapshot) as { path?: string; sentence: string }
+  assert.deepEqual(
+    {
+      path: fact.path,
+      sentenceNamesMaskedPath: fact.sentence.includes(
+        'POST /api/users/[masked]',
+      ),
+      sentenceKeepsSecret: fact.sentence.includes('caf'),
+    },
+    {
+      path: '/api/users/[masked]',
+      sentenceNamesMaskedPath: true,
+      sentenceKeepsSecret: false,
+    },
+  )
+})
+
 // Value: protects=AC 4 none row and OV-2: an API pause with no page request open in the operation's window says that none was observed, never a request; fails_when=a request is named or the count is not 0; no_claim=what made the API reach the line
 test('an API pause with no open page request is unattributed with reason none', async (context) => {
   // Arrange

@@ -149,6 +149,7 @@ test('the README describes the pageRequests fact, what the chat says with it and
     'and it keeps that wording in the explanation it saves, in its closing answer and in the summary it saves, where it never writes that the page has not sent a request or that the server has not been reached;',
     'From the segment that holds a learner secret onward, a listed path reads `[masked]`.',
     "In a run with an `apiServer`, a request that the pause's `apiRequest` names counts as observed too.",
+    "A secret the learner typed for the run is not saved with that request: from the segment that holds it, the request's path reads `[masked]`, in the live `apiRequest` fact and in the saved study alike.",
     "When the list may be incomplete (`settled: false`) or the editor did not let Codebook observe the page's requests (`available: false`), the sentence says so",
     'The fact is live only: the saved study and its replay do not keep the list in this version, so the replay does not show it yet.',
     'API 1.48 is additive: each pause of a browser run with operations carries `pageRequests`',

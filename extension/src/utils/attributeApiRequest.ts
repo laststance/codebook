@@ -11,6 +11,7 @@ import {
 import { apiRequestFactOf, type ApiRequestDecision } from './apiRequestFactOf'
 import { capRequestPath } from './capRequestPath'
 import { isKeepableRequestMethod } from './isKeepableRequestMethod'
+import { maskPathFromLearnerSecret } from './maskPathFromLearnerSecret'
 import { matchedPrefixOf } from './matchedPrefixOf'
 
 /** The `Network.requestWillBeSent` fields {@link ApiRequestTracker} reads. */
@@ -43,6 +44,8 @@ interface ApiPauseWindow {
   title: string
   /** Masks the request path as the run masks text. */
   maskText: (text: string) => string
+  /** The secrets the learner typed so far: the path is cut at the segment that holds one ({@link maskPathFromLearnerSecret}), whatever spelling the page or the URL parser gave it. */
+  learnerSecrets: Iterable<string>
 }
 
 /** One stretch of a request's life spent at the API origin: a redirect chain gives a request one hop per URL. */
@@ -96,7 +99,7 @@ function loopbackHttpUrlOf(text: string): URL | undefined {
  * ```ts
  * const tracker = new ApiRequestTracker(4100)
  * tracker.requestWillBeSent(event)
- * tracker.attribute({ windowStartWallMs, cutoffWallMs, operation: 1, title: 'Press', maskText: (text) => text }).state // 'attributed'
+ * tracker.attribute({ windowStartWallMs, cutoffWallMs, operation: 1, title: 'Press', maskText: (text) => text, learnerSecrets: [] }).state // 'attributed'
  * ```
  */
 export class ApiRequestTracker {
@@ -217,8 +220,12 @@ export class ApiRequestTracker {
       isKeepableRequestMethod(method) &&
       !mayHaveLostCandidate
     ) {
-      // Cut at the producer so the saved study stays valid; the sentence names the same path.
-      const path = capRequestPath(pause.maskText(new URL(only.url).pathname))
+      // Cut at the producer so the saved study stays valid; the sentence names the same path. A learner secret in the path cuts it at that segment first, as in the pause's `pageRequests`, because this fact is saved with the study.
+      const path = capRequestPath(
+        pause.maskText(
+          maskPathFromLearnerSecret(new URL(only.url), pause.learnerSecrets),
+        ),
+      )
       decision = {
         state: 'attributed',
         method,

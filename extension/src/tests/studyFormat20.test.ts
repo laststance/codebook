@@ -409,6 +409,7 @@ test('a prefix equal to a masked env value attributes, saves and reopens with th
     operation: 3,
     title: 'Press',
     maskText: (text) => text.replace('hidden-prefix', '[masked]'),
+    learnerSecrets: [],
   })
   const study = viteApiServerStudy({
     apiRequest: fact,
