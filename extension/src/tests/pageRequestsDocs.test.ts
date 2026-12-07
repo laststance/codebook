@@ -23,7 +23,7 @@ function readPackaged(...segments: string[]): Promise<string> {
   return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
 }
 
-// Value: protects=the bundled skill tells the chat, within the first 46,080 bytes that Antigravity's agent reads, to say the page sent a request only when pageRequests lists it, that a listed request was sent before the pause, to say "not observed yet" (never "none was sent") at a pause before the request and only "not among the listed ones" when requests are omitted, that answered is no completed response, that, when answeredBy reads browser-cache or service-worker, Codebook did not observe whether the server was asked (never that the server answered, never that it was not asked), that the absence of a request to another origin says nothing, to say Codebook did not observe the requests when the fact is unavailable or the API is older, and to keep a listed request apart from the line that caused it; fails_when=one of these rules, the API 1.48 gate or the unsettled-list clause leaves the paragraph, the paragraph moves out of the browser-run guidance (or the Browser runs paragraph it follows is gone), or its last byte reaches offset 46,080; no_claim=that a chat follows the paragraph (native checks own that)
+// Value: protects=the bundled skill tells the chat, within the first 46,080 bytes that Antigravity's agent reads, to say the page sent a request only when pageRequests lists it, that a listed request was sent before the pause, to say "not observed yet" (never "none was sent") at a pause before the request and only "not among the listed ones" when requests are omitted, to keep that wording in the chat, the saved explanation, the closing answer and the saved summary and which wordings state an absence as a fact (Cycle 0166 Task 5.1: two chats wrote "has not been reached yet" and "never sent a request until" beside the relayed sentence), that answered is no completed response, that, when answeredBy reads browser-cache or service-worker, Codebook did not observe whether the server was asked (never that the server answered, never that it was not asked), that the absence of a request to another origin says nothing, to say Codebook did not observe the requests when the fact is unavailable or the API is older, and to keep a listed request apart from the line that caused it; fails_when=one of these rules, the API 1.48 gate or the unsettled-list clause leaves the paragraph, the paragraph moves out of the browser-run guidance (or the Browser runs paragraph it follows is gone), or its last byte reaches offset 46,080; no_claim=that a chat follows the paragraph (native checks own that)
 test('the bundled skill states the pageRequests rules for a browser pause inside its first 46,080 bytes', async () => {
   // Arrange
   const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
@@ -42,6 +42,8 @@ test('the bundled skill states the pageRequests rules for a browser pause inside
     'say that no such request was observed yet at this pause, never that none was sent',
     'a source line alone never proves a sent request',
     'when `omitted` is above 0, say only that the request is not among the listed ones',
+    'That wording holds wherever you write about that pause: in the chat, in the explanation you save for it, in your closing answer and in the summary you save.',
+    '"Has not sent it yet", "the server has not been reached yet", "has not started talking to the server" and "never sent a request until this line ran" each state an absence as a fact; write that no request was observed instead.',
     "`answered` means that the response's status arrived, not that the response is complete",
     'When `answeredBy` reads `browser-cache` or `service-worker`, the answer came from there, and Codebook did not observe whether the server was asked: never say that the server answered it, and never that it was not asked.',
     'When `settled` is `false` the list may be incomplete: say so',
@@ -58,7 +60,7 @@ test('the bundled skill states the pageRequests rules for a browser pause inside
   assert.equal(lastByteOffset < 46_080, true)
 })
 
-// Value: protects=codebook://help/repository-browser serves a "Page requests" section that names every field of the pageRequests fact (14, answeredBy included), what the window is, that only eight requests of it are listed and omitted counts the rest only when all eight are listed, that an answer of the browser's cache or a service worker leaves it unobserved whether the server was asked, that a path reads [masked] from the segment that holds a learner secret, that only method and path are kept, that the fact is live only and the rules for what the chat says; fails_when=a field, the window, the eight-request limit, the path-only rule, the live-only note or a rule is missing from the served help, or the section is not served at all; no_claim=that the fields match the run's runtime object (the run tests own that)
+// Value: protects=codebook://help/repository-browser serves a "Page requests" section that names every field of the pageRequests fact (14, answeredBy included), what the window is, that only eight requests of it are listed and omitted counts the rest only when all eight are listed, that an answer of the browser's cache or a service worker leaves it unobserved whether the server was asked, that a path reads [masked] from the segment that holds a learner secret, that only method and path are kept, that the fact is live only and the rules for what the chat says, the rule that the "no request was observed" wording holds in every text about the pause included; fails_when=a field, the window, the eight-request limit, the path-only rule, the live-only note or a rule is missing from the served help, or the section is not served at all; no_claim=that the fields match the run's runtime object (the run tests own that)
 test('the served repository-browser help documents the pageRequests fact, its window, its limits and the rules for the chat', async (context) => {
   // Arrange
   const harness = await createHarness()
@@ -83,6 +85,13 @@ test('the served repository-browser help documents the pageRequests fact, its wi
     'Every listed request was sent at or before the pause',
     'and omitted is 0, say that no such request was observed yet at this pause. Never say that none was sent',
     'When omitted is above 0, say only that the request is not among the listed ones',
+    // The served text is read as JSON, where a double quote is escaped, so these pins hold no quote.
+    'holds wherever you write about that pause: in the chat, in the explanation you save for it, in your closing answer and in the summary you save.',
+    'has not sent it yet',
+    'the server has not been reached yet',
+    'has not started talking to the server',
+    'never sent a request until this line ran',
+    'states an absence as a fact, which Codebook did not observe.',
     "answered says that the response's status arrived, not that the response is complete",
     'When answeredBy is present, say where the answer came from; never say that the server answered the request, and never that the server was not asked.',
     "Present only when the answer did not come straight from the network: browser-cache (the browser's own cache gave the answer; it may have confirmed it with the server) or service-worker (a service worker gave the answer; it may have passed the request on). Codebook did not observe whether the server was asked.",
@@ -120,7 +129,7 @@ test('the served repository-browser help documents the pageRequests fact, its wi
   assert.deepEqual(missing, [])
 })
 
-// Value: protects=the packaged README tells a learner that each pause of a browser run with operations carries the requests Codebook observed the page send, listed by method and path only, that an answer of the browser's cache or a service worker says so, that the chat says "not observed yet" and never "none was sent", and that the replay does not show the list yet; fails_when=the bullet or one of its sentences leaves the README, or the MCP API paragraph stops naming API 1.48 as additive with its pageRequests fact; no_claim=that the run produces the fact (the run tests own that)
+// Value: protects=the packaged README tells a learner that each pause of a browser run with operations carries the requests Codebook observed the page send, listed by method and path only, that an answer of the browser's cache or a service worker says so, that the chat says "not observed yet" and never "none was sent", also in the explanation, the closing answer and the summary it saves, and that the replay does not show the list yet; fails_when=the bullet or one of its sentences leaves the README, or the MCP API paragraph stops naming API 1.48 as additive with its pageRequests fact; no_claim=that the run produces the fact (the run tests own that)
 test('the README describes the pageRequests fact, what the chat says with it and that the replay does not show it yet', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -134,6 +143,7 @@ test('the README describes the pageRequests fact, what the chat says with it and
     'when the window holds more than the eight listed, it says only that the request is not among the listed ones',
     "The chat says the page sent a request only when the list shows it and relays the fact's sentence as it is",
     'it says that no such request was observed yet, never that none was sent, because a source line alone does not prove a sent request',
+    'and it keeps that wording in the explanation it saves, in its closing answer and in the summary it saves, where it never writes that the page has not sent a request or that the server has not been reached;',
     "When the list may be incomplete (`settled: false`) or the editor did not let Codebook observe the page's requests (`available: false`), the sentence says so",
     'The fact is live only: the saved study and its replay do not keep the list in this version, so the replay does not show it yet.',
     'API 1.48 is additive: each pause of a browser run with operations carries `pageRequests`',
