@@ -450,7 +450,10 @@ test('a learner secret in a path with lower-case percent escapes is masked, and 
 test('a learner secret holding ? or # sent raw in a path is masked whole and no query or fragment text is kept', () => {
   // Arrange
   const log = newLog((text) =>
-    maskLearnerSecretText(text, new Set(['correct#horse', 'correct?staple'])),
+    maskLearnerSecretText(
+      text,
+      new Set(['correct#horse', 'correct?staple', 'two words?more', 'ends?']),
+    ),
   )
   log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
   // Act
@@ -459,6 +462,10 @@ test('a learner secret holding ? or # sent raw in a path is masked whole and no 
     '/search/correct?staple',
     '/search/correct?staple&page=2',
     '/search/correct?staple?page=2#top',
+    // The parser spells the space as %20 in the path and leaves the rest in the query.
+    '/search/two words?more',
+    // An empty query: only the sent URL still holds the secret's last character.
+    '/search/ends?',
     '/search/plain?page=2#top',
   ].map(
     (path, index) =>
@@ -471,6 +478,8 @@ test('a learner secret holding ? or # sent raw in a path is masked whole and no 
   )
   // Assert
   assert.deepEqual(paths, [
+    '/search/[masked]',
+    '/search/[masked]',
     '/search/[masked]',
     '/search/[masked]',
     '/search/[masked]',

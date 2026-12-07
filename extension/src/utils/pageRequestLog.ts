@@ -436,9 +436,11 @@ export class PageRequestLog {
   private maskedPathOf(url: URL): string {
     const maskUrlText = (text: string): string =>
       this.maskText(upperCasePercentEscapes(this.maskText(text)))
-    const masked = maskUrlText(`${url.pathname}${url.search}${url.hash}`)
+    // The URL as it was sent after its origin: an empty query keeps its `?` and an empty fragment its `#`, which a secret that ends with one needs.
+    const sent = url.href.slice(url.origin.length)
+    const masked = maskUrlText(sent)
     // Without a query or a fragment the masked text is the path itself.
-    if (url.search === '' && url.hash === '') return masked
+    if (!PATH_END.test(sent)) return masked
     return pathPartOf(masked, maskUrlText(url.pathname))
   }
 
