@@ -110,7 +110,6 @@ import {
   REPLAY_DEBUG_MAX_FRAMES,
   REPLAY_DEBUG_MAX_VARIABLES,
   STATIC_PAGE_FILE_LIMIT_BYTES,
-  PAGE_REQUEST_FLUSH_EXPRESSION,
   PAGE_REQUEST_FLUSH_TIMEOUT_MS,
 } from './constants'
 import type {
@@ -17964,6 +17963,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Builds the `pageRequests` fact of a pause, of either participant, after one quiet round trip on the page's connection.
    * Why it exists: a request event and a pause travel on different connections, and events of one connection keep their order, so the page's answer proves that every request event it sent before has arrived (Cycle 0166). Called by {@link inspect} for every pause of a run with a page request log.
+   * The round trip is `Performance.getMetrics`, as in {@link deliverEarlierPauses}: Chrome answers it also while a document navigation waits for its response, so a server stop of the entry render confirms its list too, where a `Runtime.evaluate` would wait for the navigation to commit.
    * @param pausedAtWallMs - The wall time at which the run first observed the pause: the fact lists no request sent after it.
    * @returns `{ pageRequests }` for a version 3 run, `settled: false` when the page did not answer within {@link PAGE_REQUEST_FLUSH_TIMEOUT_MS}, refused, or has no connection yet; `{}` for every other run. A late or refused answer never fails the pause.
    * @example
@@ -17983,8 +17983,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       cdp !== undefined &&
       (await cdp
         .requestQuietly(
-          'Runtime.evaluate',
-          { expression: PAGE_REQUEST_FLUSH_EXPRESSION, returnByValue: true },
+          'Performance.getMetrics',
+          undefined,
           PAGE_REQUEST_FLUSH_TIMEOUT_MS,
         )
         .then(

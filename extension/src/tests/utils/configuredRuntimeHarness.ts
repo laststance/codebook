@@ -13,7 +13,6 @@ import {
   CROSS_RUNTIME_CONFIG_VERSION,
   SECRET_FRAME_OBSERVER_GLOBAL,
   REPOSITORY_LITERAL_LIMIT_CHARS,
-  PAGE_REQUEST_FLUSH_EXPRESSION,
 } from '../../constants'
 import { StudyError } from '../../errors'
 import type * as OwnedRepositoryBreakpointModule from '../../ownedRepositoryBreakpoint'
@@ -483,7 +482,7 @@ export async function configuredRuntimeHarness(
     timedOutScreenshots?: readonly number[]
     /** Makes the stand-in page refuse `Network.enable` with this message, as an editor's page channel without the Network domain does; by default the page enables it. */
     networkEnableRefusal?: string
-    /** How the stand-in page answers the flush before a pause's `pageRequests` fact ({@link PAGE_REQUEST_FLUSH_EXPRESSION}): `timed-out` fails it with the client's timeout error, as an answer later than its bound does; `refused` fails it with an error answer. By default it answers at once. */
+    /** How the stand-in page answers the flush before a pause's `pageRequests` fact (the run's only quiet `Performance.getMetrics`): `timed-out` fails it with the client's timeout error, as an answer later than its bound does; `refused` fails it with an error answer. By default it answers at once. */
     pageRequestFlush?: 'timed-out' | 'refused'
     /**
      * Runs a version 3 configuration of ordered operations instead of the single action: the first stop and each of `additionalStops` follow the operation `stopOperations` names (the first stop first). A stop's pause is reported inside the input of its operation, which the page answers only once the operation's last stop was continued, as a handler paused in the debugger does.
@@ -1713,18 +1712,6 @@ export async function configuredRuntimeHarness(
           throw new Error(options.networkEnableRefusal)
         return {}
       }
-      // The flush before a pause's request fact: answered at once, or failed as a test chose.
-      if (
-        method === 'Runtime.evaluate' &&
-        parameters?.expression === PAGE_REQUEST_FLUSH_EXPRESSION
-      ) {
-        pageRequestFlushTimeouts.push(timeout)
-        if (options.pageRequestFlush === 'timed-out')
-          throw new CdpRequestTimeoutError(method)
-        if (options.pageRequestFlush === 'refused')
-          throw new Error('Runtime.evaluate: Execution context was destroyed.')
-        return { result: { type: 'undefined' } }
-      }
       // After the input, the after conditions answer the failure a test chose, and every read of them is counted.
       if (
         method === 'Runtime.evaluate' &&
@@ -2079,6 +2066,16 @@ export async function configuredRuntimeHarness(
       parameters?: Record<string, unknown>,
       timeout?: number,
     ) {
+      // The run's only quiet `Performance.getMetrics` is the flush before a pause's request fact: answered as any other, or failed as a test chose.
+      if (method === 'Performance.getMetrics') {
+        pageRequestFlushTimeouts.push(timeout)
+        if (options.pageRequestFlush === 'timed-out')
+          return Promise.reject(new CdpRequestTimeoutError(method))
+        if (options.pageRequestFlush === 'refused')
+          return Promise.reject(
+            new Error("'Performance.getMetrics' wasn't found"),
+          )
+      }
       return (
         this as unknown as {
           request(m: string, p?: unknown, t?: number): Promise<unknown>

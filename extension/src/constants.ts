@@ -4206,10 +4206,8 @@ export const API_REQUEST_COUNT_LIMIT = ROUTE_HANDLER_REQUEST_LIMIT
 export const PAGE_REQUEST_FACT_LIMIT = 8
 /** The most page requests one run journals as `page.request-sent`; the later ones are only counted in the `page.requests-summary` at cleanup, so a page that polls cannot fill the run's journal. */
 export const PAGE_REQUEST_JOURNAL_LIMIT = 40
-/** The longest the pause waits for the page's connection to answer the flush that comes before a `pageRequests` fact is read: a request event and a pause travel on different connections, so one quiet request on the page's own connection proves the events sent before its answer have arrived. A later answer makes the fact `settled: false` and never fails the pause. */
+/** The longest the pause waits for the page's connection to answer the flush that comes before a `pageRequests` fact is read: a request event and a pause travel on different connections, so one quiet request on the page's own connection (`Performance.getMetrics`, which the page answers also while a navigation waits for its response) proves the events sent before its answer have arrived. A later answer makes the fact `settled: false` and never fails the pause. */
 export const PAGE_REQUEST_FLUSH_TIMEOUT_MS = 1_000
-/** What the page evaluates as that flush ({@link PAGE_REQUEST_FLUSH_TIMEOUT_MS}): a constant that reads and changes nothing of the page, since only its answer counts. */
-export const PAGE_REQUEST_FLUSH_EXPRESSION = 'undefined'
 /** The path prefixes of the development tooling's own requests (Next's static files and hot-reload channel, Vite's client and file server, React Refresh, `node_modules` files): the page makes them for the dev server, not for the application, so the page request log never keeps them. */
 export const PAGE_REQUEST_IGNORED_PATH_PREFIXES = [
   '/_next/static/',

@@ -11,6 +11,11 @@ import {
   type ConfiguredRuntimeHarness,
 } from './utils/configuredRuntimeHarness'
 import {
+  armedServerThenBrowser,
+  serverThenBrowserHarness,
+} from './utils/entryBrowserStopHarness'
+import { entryControl } from './utils/entryRenderHarness'
+import {
   ADD,
   APP_ORIGIN,
   ROUTE_FILE,
@@ -283,6 +288,61 @@ test('a flush the page refuses leaves the browser pause committed with an unconf
   })
   assert.equal(harness.run.view().status, 'paused-browser')
   assert.deepEqual([...harness.run.view().failures], [])
+})
+
+// Value: protects=AC 5 a server stop of the entry render, whose held response keeps the page's navigation waiting, still confirms its list: the fact names the page's own document request as unanswered with settled true, so the chat is not told "may be incomplete" at every page-load stop; fails_when=the flush is a command Chrome holds for the renderer's main thread until the navigation commits (Runtime.evaluate, as first built), so the fact reads settled false one second later, or the document request is missing from the entry window; no_claim=Chrome itself (the seam navigationHoldsRendererCommands stands in for Chrome 154 holding Runtime and Debugger commands outside its IO channel list, as Cycle 0158 Task 24 saw natively) and the milliseconds after the entry load's start
+test('a server pause that holds the entry page’s navigation confirms its list and names the page’s document request as unanswered', async (context) => {
+  // Arrange: the page's navigation waits for the server's response, and the page holds its renderer's commands meanwhile
+  const harness = await serverThenBrowserHarness(
+    context,
+    entryControl(context),
+    { holdNavigation: true, navigationHoldsRendererCommands: true },
+  )
+  const prepared = harness.run.prepare().catch((error: unknown) => error)
+  await armedServerThenBrowser(harness)
+  harness.pageRequest.start(
+    '1',
+    `${APP_ORIGIN}/dashboard`,
+    'Document',
+    'main',
+    'GET',
+    Date.now() / 1000,
+  )
+  // Act: the server's render pauses before it answers the page
+  harness.server!.hit({ route: '/dashboard' })
+  const serverPause = await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the published server pause',
+  )
+  const fact = plain(serverPause.pageRequests)
+  await harness.run.stop()
+  await prepared
+  // Assert
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    {
+      sinceOperation: fact.sinceOperation,
+      requests: fact.requests.map((request) => [
+        request.method,
+        request.path,
+        request.type,
+        request.state,
+      ]),
+      omitted: fact.omitted,
+      settled: fact.settled,
+    },
+    {
+      sinceOperation: 0,
+      requests: [['GET', '/dashboard', 'document', 'unanswered']],
+      omitted: 0,
+      settled: true,
+    },
+  )
+  assert.match(
+    fact.sentence,
+    /^Between the start of the entry load and this pause, Codebook observed the page send 1 request to the application: GET \/dashboard \(\d+ ms after the start of the entry load, no answer yet\)\.$/,
+  )
+  assert.deepEqual(harness.pageRequestFlushTimeouts, [1_000])
 })
 
 // Value: protects=AC 6 an editor whose page refuses Network.enable makes every pause say that Codebook could not observe the page's requests, and no pause claims that none was observed; fails_when=a pause carries an available fact or no fact, the refusal is journaled more or less than once, a sentence says "No request … was observed", or a flush is still sent; no_claim=which editors refuse the domain (Task 4 settles that natively; the stand-in page refuses with a set message)
