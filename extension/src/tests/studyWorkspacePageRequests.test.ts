@@ -162,6 +162,47 @@ test('the Study view message of a reopened format 26 replay names each moment’
   }
 })
 
+// Value: protects=AC 9 and decision D7 a study saved before format 26 (here format 8, whose pauses never kept the fact), reopened in the Study view, gives the pane no page request sentence at any moment, so it shows no "Page requests were not recorded at this moment." line for studies that could never hold one; fails_when=StudyWorkspace judges the moments by format 26 instead of the reopened study's own format, so every older replay says requests were not recorded at every moment; no_claim=the pane's drawing (Reader DOM check) and a real editor window (Task 5); stand-ins: the workspace harness's fake editor and the shared operations study fixture for a run saved before this cycle
+test('the Study view message of a reopened replay saved before format 26 gives no moment a page request sentence', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    const library = await harness.reader.learningStorage()
+    const study = {
+      ...createOperationsStudy(),
+      workspaceKey: library.workspaceKey,
+    }
+    await library.saveStudy(study)
+    await harness.reader.open()
+    // Act
+    harness.receive({
+      type: 'history',
+      revision: harness.reader.inspect().view!.revision,
+      studyId: study.id,
+    })
+    await waitUntil(
+      () =>
+        harness.reader.inspect().view!.model.selection.studyId === study.id &&
+        !harness.reader.inspect().view!.loading,
+      'the reopened format 8 study is selected',
+      READER_RESULT_BOUND_MS,
+    )
+    const moments = harness.reader.inspect().view!.moments.map((moment) => ({
+      id: moment.id,
+      pageRequestsSentence: moment.pageRequestsSentence,
+    }))
+    // Assert
+    assert.equal(study.version, 8)
+    assert.deepEqual(moments, [
+      { id: 'browser-session:1', pageRequestsSentence: undefined },
+      { id: 'server-session:1', pageRequestsSentence: undefined },
+      { id: 'browser-session:2', pageRequestsSentence: undefined },
+    ])
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=AC 11 a stop's page request sentence appears in the replay only from that stop's recorded time: one millisecond before the browser stop and one before the server stop no moment is selected (before the first stop, and in the gap after the browser stop, whose recorded state is not carried forward, 4A), so no sentence shows; at each stop's own time its own sentence shows; fails_when=projectRecording selects a stop before its recorded time, so the line names a request the page had not sent at that moment, or carries the browser stop's sentence into the gap; no_claim=the pane's drawing (Reader DOM check); it pins projectRecording's existing selection by time for this field, so it is also shown red with a mutant that selects each stop one millisecond early
 test('a replay shows a stop’s page request sentence from that stop’s recorded time, never earlier and never carried into a gap', () => {
   // Arrange

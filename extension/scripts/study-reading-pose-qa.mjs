@@ -7,6 +7,7 @@ import { resolve } from 'node:path'
 
 import { projectStudy } from '../dist/studyModel.js'
 import { createConfiguredStudy } from '../dist/tests/utils/createConfiguredStudy.js'
+import { longestPageRequestsFact } from '../dist/tests/utils/longestPageRequestsFact.js'
 import { studyHtml } from '../dist/ui/studyHtml.js'
 import { decodeLearnerProgress } from '../dist/utils/decodeLearnerProgress.js'
 import { selectStudy } from '../dist/utils/selectStudy.js'
@@ -1547,6 +1548,66 @@ async function check(page, options, collected) {
       lineWithoutSelection.lines[0] ===
         'No source or values were observed by this recorded position.',
   })
+  // A study saved before format 26 never kept the fact, so the host sends its moment without a page request sentence.
+  const [olderMoment] = requestMoments('').map(
+    ({ pageRequestsSentence: _none, ...moment }) => moment,
+  )
+  await render({ ...requestReplay(0, ''), moments: [olderMoment] })
+  const olderReplayLine = await readRequestLine()
+  await render({ ...requestHistory(0, ''), moments: [olderMoment] })
+  const olderHistoryLine = await readRequestLine()
+  // protects=a learner who reopens a study saved before format 26 reads the selected moment's line alone, in the replay and as history, with no page request line, no empty second line and no claim that requests were not recorded; fails_when=the pane writes a line for a moment without a sentence ("Page requests: undefined", the not-recorded sentence or a stray line break); no_claim=the host's choice to send no sentence for an older study (studyWorkspacePageRequests.test.ts), native webview fonts and theme (stand-ins: the Study message the host posts)
+  cases.push({
+    name: 'a moment of a study saved before format 26 shows no page request line, in the replay and read as history',
+    actual: { olderReplayLine, olderHistoryLine },
+    passed:
+      olderReplayLine.visible &&
+      olderReplayLine.lines.length === 1 &&
+      olderReplayLine.lines[0] ===
+        'After operation 4 · Server action · app/lib/actions.ts:12 · Recorded observation · 2.00 s' &&
+      olderHistoryLine.visible &&
+      olderHistoryLine.lines.length === 1 &&
+      olderHistoryLine.lines[0].startsWith('Captured observation — history · '),
+  })
+  // The longest sentence a run can save: eight 2,048-character paths with no space to break at.
+  const longestLineCases = []
+  for (const width of [960, 461]) {
+    await page.setViewportSize({ width, height: 640 })
+    await render(requestReplay(0, options.longestPageRequestsSentence))
+    const line = await readRequestLine()
+    const pageOverflows = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    )
+    if (width === 461)
+      await page.screenshot({
+        path: `${options.output}/page-requests-longest-line.png`,
+      })
+    longestLineCases.push({
+      width,
+      lineCount: line.lines.length,
+      labelled:
+        line.lines[1] ===
+        `Page requests: ${options.longestPageRequestsSentence}`,
+      ownLineBelow: line.ownLineBelow,
+      wrapsInside: line.wrapsInside,
+      pageOverflows,
+    })
+  }
+  // protects=a learner who selects a moment whose pause saved the longest sentence a run can keep (the entry-load window, eight 2,048-character paths without a space) reads it whole on its own line, wrapped inside the pane at the desktop layout's wide pane and its side column, with no horizontal scrolling; fails_when=a path without a break point runs past the pane's edge (the block or the page scrolls sideways), or the line is cut or loses its label; no_claim=native webview fonts and theme, and how far the pane scrolls down (stand-ins: the Study message the host posts, the sentence from the product's own wording)
+  cases.push({
+    name: 'the longest page request sentence a run can save wraps inside the pane without horizontal overflow, at 960 and 461 px',
+    actual: longestLineCases,
+    passed: longestLineCases.every(
+      (entry) =>
+        entry.lineCount === 2 &&
+        entry.labelled &&
+        entry.ownLineBelow &&
+        entry.wrapsInside &&
+        !entry.pageOverflows,
+    ),
+  })
 
   // Cycle 0138 T1: the timeline's width follows the position label's width, so it must not change when the presented time gains a digit.
   // protects=a learner's click aimed at a stop's tick on the timeline lands on that tick while a replay plays past 10 s and 100 s, because the timeline keeps its width; fails_when=the slider is narrower or wider at 10.00 s than at 9.99 s, or at 100.00 s than at 99.99 s, by more than 0.5 px, in either pane at either width, the slider is hidden or under 40 px at any time, or a label's text changes; no_claim=native webview fonts and zoom (stand-ins: Chromium with the product's own styles and a simulated host message)
@@ -1637,7 +1698,15 @@ let recording = false
 try {
   await writeFile(
     flowPath,
-    readerDomFlowText(check, { html, momentsHtml, message, output, url }),
+    readerDomFlowText(check, {
+      html,
+      momentsHtml,
+      message,
+      output,
+      url,
+      // The longest sentence a run can save, built by the product's own wording outside the page.
+      longestPageRequestsSentence: longestPageRequestsFact().sentence,
+    }),
   )
   await command(['open', 'about:blank'], 'open')
   await command(

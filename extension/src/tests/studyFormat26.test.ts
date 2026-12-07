@@ -10,6 +10,8 @@ import {
 } from '../configuredStudySchemas'
 import {
   MAX_RECORDING_CONTEXT_BYTES,
+  MAX_UI_TEXT_CHARS,
+  PAGE_REQUESTS_SENTENCE_LIMIT_CHARS,
   READABLE_STUDY_VERSION,
   STUDY_STORAGE_FORMATS,
 } from '../constants'
@@ -22,7 +24,7 @@ import { buildRecordingContext } from '../utils/buildRecordingContext'
 import { configuredStops } from '../utils/configuredStops'
 import { describePageRequests } from '../utils/describePageRequests'
 import type * as NewerStudyArchiveModule from '../utils/newerStudyArchive'
-import type { PageRequest, PageRequestsFact } from '../utils/pageRequestsFact'
+import type { PageRequestsFact } from '../utils/pageRequestsFact'
 import {
   pageRequestsNoteOf,
   projectPauseNames,
@@ -31,6 +33,7 @@ import { validateRecordingContext } from '../utils/validateRecordingContext'
 
 import { createOperationsStudy } from './utils/createOperationsStudy'
 import { loadModule } from './utils/loadModule'
+import { longestPageRequestsFact } from './utils/longestPageRequestsFact'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 type Observation = ConfiguredStudy['observations'][number]
@@ -106,40 +109,18 @@ function pageRequestsStudy(): ConfiguredStudy {
   }
 }
 
-/**
- * Builds the longest `pageRequests` fact the page request log can produce: eight requests with 16-character methods and 2,048-character paths of ASCII letters, answered by the browser's cache, sent near the end of a ten-minute run, with requests past the eighth counted and the list unconfirmed; its sentence comes from {@link describePageRequests}.
- * @returns The fact.
- * @example longestFact().sentence.length // => 17_365
- */
-function longestFact(): PageRequestsFact {
-  const requests: PageRequest[] = Array.from({ length: 8 }, (_, index) => ({
-    method: 'PROPFINDPROPFIND',
-    path: `/${String.fromCharCode(97 + index).repeat(2_047)}`,
-    type: 'fetch',
-    sentAfterMs: 599_999,
-    state: 'answered',
-    status: 599,
-    answeredBy: 'browser-cache',
-  }))
-  const window = {
-    sinceOperation: 8,
-    requests,
-    omitted: 999_999,
-    settled: false,
-  }
-  return {
-    available: true,
-    ...window,
-    basis: 'observed',
-    sentence: describePageRequests({ available: true, ...window }),
-  }
+/** The server pause's fact as an earlier wording put it: the same POST as {@link POST_OBSERVED}, in words {@link describePageRequests} does not build. */
+const POST_OBSERVED_IN_EARLIER_WORDS: PageRequestsFact = {
+  ...POST_OBSERVED,
+  sentence:
+    'Codebook saw the page send POST /dashboard/invoices after operation 4; no answer had come back when the server paused.',
 }
 
 /**
  * Builds the shared operations study with eight stops (the most a configuration declares: five more browser stops after operation 4), every observation holding the given fact, as format 26.
  * @param fact - The fact each of the eight observations holds.
  * @returns A decodable demonstrated format 26 study with eight observations.
- * @example eightStopStudy(longestFact()).observations.length // => 8
+ * @example eightStopStudy(longestPageRequestsFact()).observations.length // => 8
  */
 function eightStopStudy(fact: PageRequestsFact): ConfiguredStudy {
   const study = createOperationsStudy()
@@ -373,18 +354,82 @@ test('a format 26 study reopened after a window reload keeps each pause’s page
   assert.deepEqual(recordingMoments, studyMoments)
 })
 
-// Value: protects=AC 12 the longest fact the page request log can produce (eight requests with 16-character methods and 2,048-character paths, the longest answer words, requests past the eighth counted, an unconfirmed list) has a sentence longer than the 8,192 characters of other saved texts and still parses with the saved observation schema, so a page with long paths can be saved; fails_when=the sentence bound is 8,192 or another bound refuses a value the log produces, so captureStudy throws at the strict parse and the save fails; no_claim=the log's own cut of a path (pageRequestLog.test.ts)
+// Value: protects=decision D4 a saved fact's sentence is the evidence the chat relayed: a format 26 study reopened from its files shows with the server moment the words its pause saved, also when today's describePageRequests words the same POST differently, so a later change of wording cannot rewrite a saved explanation's evidence; fails_when=the reader or the replay's moment rebuilds the sentence from the saved requests (the moment then shows today's words); no_claim=the Study pane's drawing (Reader DOM check); the earlier wording is made up for the test, no released Codebook wrote it
+test('a reopened format 26 study shows the sentence its pause saved, not the one today’s wording builds from the same requests', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-format-26-words-'))
+  context.after(() => removeTestFolder(directory))
+  const facts = [
+    NOTHING_OBSERVED,
+    POST_OBSERVED_IN_EARLIER_WORDS,
+    POST_ANSWERED,
+  ]
+  const saved = pageRequestsStudy()
+  const study: ConfiguredStudy = {
+    ...saved,
+    observations: saved.observations.map((observation, position) => ({
+      ...observation,
+      pageRequests: facts[position],
+    })),
+  }
+  await new LearningLibrary(directory, study.workspaceKey).saveStudy(study)
+  // Act
+  // A new library object on the stored files is what a window reload does.
+  const reopened = await new LearningLibrary(
+    directory,
+    study.workspaceKey,
+  ).readStudy(study.id)
+  const serverMoment = projectPauseNames(
+    reopened.observations,
+    configuredStops(reopened.configuration),
+  ).map(({ observation }) =>
+    pageRequestsNoteOf(observation, reopened.version),
+  )[1]
+  const todaysWords = describePageRequests({
+    available: true,
+    sinceOperation: 4,
+    requests: POST_OBSERVED.requests,
+    omitted: 0,
+    settled: true,
+  })
+  // Assert
+  assert.deepEqual(serverMoment, {
+    pageRequestsSentence:
+      'Codebook saw the page send POST /dashboard/invoices after operation 4; no answer had come back when the server paused.',
+  })
+  // The saved words must differ from today's for the moment to tell them apart; today's wording itself is not pinned here.
+  assert.notEqual(
+    todaysWords,
+    'Codebook saw the page send POST /dashboard/invoices after operation 4; no answer had come back when the server paused.',
+  )
+})
+
+// Value: protects=AC 12 the longest fact the page request log can produce (the entry-load window, whose words "the start of the entry load" are longer than an operation's, eight requests with 16-character methods and 2,048-character paths, the browser's-cache answer words, a 599,999 ms delay inside the run's 600,000 ms deadline, requests past the eighth counted, an unconfirmed list) has a sentence longer than the 8,192 characters of other saved texts and still parses with the saved observation schema, so a page with long paths can be saved; no other window or answer wording of describePageRequests is longer, so the fixture stays the longest when the wording changes; fails_when=the sentence bound is 8,192 or refuses the entry-load window's longest sentence (a bound that only admits the operation window's), another bound refuses a value the log produces, so captureStudy throws at the strict parse and the save fails, or a wording change makes another window or answer longer than this fixture; no_claim=the exact length of today's wording (not pinned: the wording is out of scope), the log's own cut of a path (pageRequestLog.test.ts)
 test('the longest pageRequests fact the log can produce is longer than 8,192 characters and parses with the saved observation schema', () => {
   // Arrange
-  const fact = longestFact()
+  const fact = longestPageRequestsFact()
   const observation = createOperationsStudy().observations[0]!
+  const answerWordings = [
+    { state: 'unanswered' },
+    { state: 'failed' },
+    { state: 'answered', status: 599 },
+    { state: 'answered', status: 599, answeredBy: 'service-worker' },
+    { state: 'answered', status: 599, answeredBy: 'browser-cache' },
+  ] as const
+  const everyWordingLength = [0, 8].flatMap((window) =>
+    answerWordings.map(
+      (wording) => longestPageRequestsFact(window, wording).sentence.length,
+    ),
+  )
   // Act
   const parsed = configuredObservationSchema.safeParse({
     ...observation,
     pageRequests: fact,
   })
   // Assert
-  assert.equal(fact.sentence.length, 17_365)
+  assert.equal(fact.sentence.length > MAX_UI_TEXT_CHARS, true)
+  assert.equal(fact.sentence.length <= PAGE_REQUESTS_SENTENCE_LIMIT_CHARS, true)
+  assert.equal(fact.sentence.length, Math.max(...everyWordingLength))
   assert.equal(parsed.success, true)
   assert.deepEqual(parsed.data?.pageRequests, fact)
 })
@@ -392,7 +437,7 @@ test('the longest pageRequests fact the log can produce is longer than 8,192 cha
 // Value: protects=AC 12 a format 26 study whose eight observations (the most a study holds) each hold the longest fact gives a recording context below the 8 MiB the recording store writes, so the replay of such a study can be saved; fails_when=the recording context of such a study reaches 8 MiB or is refused; no_claim=the bytes of the study archive (its images dominate it) or the recording store's own write
 test('a format 26 study with eight observations holding the longest fact gives a recording context below 8 MiB', () => {
   // Arrange
-  const study = eightStopStudy(longestFact())
+  const study = eightStopStudy(longestPageRequestsFact())
   // Act
   const recording = buildRecordingContext(study, [], 1)
   const bytes = Buffer.byteLength(JSON.stringify(recording))
