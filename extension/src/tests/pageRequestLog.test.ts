@@ -437,7 +437,7 @@ function urlWithUserInfo(path: string): string {
   return `http://${userInfo}@app.test:4321${path}`
 }
 
-// Value: protects=a learner secret the page puts raw into a request path is found in decoded text, once, and the kept path ends at the segment that holds it, whatever the spelling the URL parser or the page gave it (Cycle 0166 ship fixing cycle 2, replacing the encoded-spelling search that every review round found a spelling to miss); fails_when=a secret spelled with upper- or lower-case escapes, holding `?`, `#`, a space, a tab, a backslash or a literal escape, overlapping another secret, with a trailing space at the URL's end or after a user name reaches the journal record or the fact as text, a later segment, a query or a fragment is kept after it, a secret made of `.` segments goes unmasked, or a path with no secret is rewritten; why_new=14 of the 21 rows were red at 295e5db38, and the 7 that pin behavior that already held there are `raw in the last segment`, `holding ?`, `holding #`, `with a space before the ?`, `ending with ?`, `wholly in the query` and `wholly in the fragment`; no_claim=a secret of no known spelling, a Bearer-prefixed token (the credential redaction owns it), a real page (the URLs are built by hand)
+// Value: protects=a learner secret the page puts raw into a request path is found in decoded text, once, and the kept path ends at the segment that holds it, whatever the spelling the URL parser or the page gave it (Cycle 0166 ship fixing cycle 2, replacing the encoded-spelling search that every review round found a spelling to miss); fails_when=a secret spelled with upper- or lower-case escapes, holding `?`, `#`, a space, a tab, a backslash or a literal escape, overlapping another secret, with a trailing space at the URL's end or after a user name reaches the journal record or the fact as text, a later segment, a query or a fragment is kept after it, a secret made of `.` segments goes unmasked, or a path with no secret is rewritten; why_new=14 of the 21 rows were red at 295e5db38, and the 7 that pin behavior that already held there are `raw in the last segment`, `holding ?`, `holding #`, `with a space before the ?`, `ending with ?`, `wholly in the query` and `wholly in the fragment`; the third fixing cycle added 3 rows: `holding a literal %2F, encoded by the page with lower-case escapes` and `holding a /. before a ? of its own` were red at f17498029 (the kept paths read `/x/caf%c3%a9%252Fhome/more` and `/p/abcd/`), and `after an escape that is no valid UTF-8` pins behavior that held and is red when the decoder's refusal is not caught; no_claim=a secret of no known spelling, a secret a page encodes twice, a Bearer-prefixed token (the credential redaction owns it), a real page (the URLs are built by hand)
 test('a learner secret in a request path cuts the kept path at its segment, and no query, fragment or user name is kept', () => {
   // Arrange
   const rows: SecretPathRow[] = [
@@ -524,6 +524,24 @@ test('a learner secret in a request path cuts the kept path at its segment, and 
       secrets: ['café%2fhome'],
       url: `${APPLICATION_ORIGIN}/x/caf%C3%A9%2Fhome/more`,
       keptPath: '/x/[masked]',
+    },
+    {
+      name: 'holding a literal %2F, encoded by the page with lower-case escapes',
+      secrets: ['café%2Fhome'],
+      url: `${APPLICATION_ORIGIN}/x/caf%c3%a9%252Fhome/more`,
+      keptPath: '/x/[masked]',
+    },
+    {
+      name: 'holding a /. before a ? of its own: every path reads /[masked]',
+      secrets: ['abcd/.?x'],
+      url: `${APPLICATION_ORIGIN}/p/abcd/.?x`,
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'after an escape that is no valid UTF-8, which stays as it was sent',
+      secrets: ['hunter2'],
+      url: `${APPLICATION_ORIGIN}/x/%c0%80/hunter2/more`,
+      keptPath: '/x/%c0%80/[masked]',
     },
     {
       name: 'two secrets where one is the start of the other, and a query after them',

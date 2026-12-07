@@ -2,6 +2,9 @@ import { REDACTION_MASK, URL_PARSER_TRIMMED_MAX_CODE_UNIT } from '../constants'
 
 import { canonicalUrlText } from './canonicalUrlText'
 
+/** Where a part of a URL's text ends: a `/` between path segments, the `?` that starts the query or the `#` that starts the fragment. */
+const URL_PART_BOUNDARY = /[/?#]/
+
 /**
  * Cuts the code units up to a space from both ends of a text, as the URL parser does with the text it is given.
  * @example trimmedUrlInputText(' ab?cd ') // => 'ab?cd'
@@ -23,17 +26,25 @@ function trimmedUrlInputText(text: string): string {
 }
 
 /**
- * Lists the spellings a learner secret can have in a sent URL, in the canonical form ({@link canonicalUrlText}): the secret as it is, and without the leading and trailing characters the URL parser trims.
+ * Lists the spellings a learner secret can have in a sent URL, in the canonical form ({@link canonicalUrlText}): the secret as the URL parser spells it when a page puts it raw into a URL, the secret as a page's own encoding of it reads once decoded, and each of them without the leading and trailing characters the URL parser trims.
  * @param learnerSecrets - The secrets the learner typed so far.
  * @returns The distinct, non-empty spellings.
- * @example learnerSecretSpellings(['two words?more ']) // => Set { 'two words?more ', 'two words?more' }
+ * @example
+ * learnerSecretSpellings(['two words?more ']) // => Set { 'two words?more ', 'two words?more' }
+ * learnerSecretSpellings(['a%2Fb'])           // => Set { 'a/b', 'a%2Fb' }
  */
 function learnerSecretSpellings(learnerSecrets: Iterable<string>): Set<string> {
   const spellings = new Set<string>()
   for (const secret of learnerSecrets) {
-    const canonical = canonicalUrlText(secret)
-    spellings.add(canonical)
-    spellings.add(trimmedUrlInputText(canonical))
+    for (const spelling of [
+      // Put raw into a URL, the secret's own escape (`%2F`) is decoded with the URL's.
+      canonicalUrlText(secret),
+      // A page that encodes the secret writes its `%` as `%25`, so the secret's own escape comes back as the text the learner typed.
+      canonicalUrlText(secret.replaceAll('%', '%25')),
+    ]) {
+      spellings.add(spelling)
+      spellings.add(trimmedUrlInputText(spelling))
+    }
   }
   // An empty spelling would be found everywhere.
   spellings.delete('')
@@ -87,7 +98,7 @@ function pathBeforeOffset(pathname: string, secretStart: number): string {
  *
  * Why it exists: a page that puts a learner secret raw into a request path may spell it differently once the URL parser has run (escapes in either case, a `?` that starts the query, a trailing space cut off), and masking each spelling in the text missed one in every review round. The sent URL and each secret are compared in one canonical form ({@link canonicalUrlText}), once, and a secret found in the path fails closed by path segment. Called by {@link PageRequestLog.start} for each accepted request, with the secrets the learner typed so far.
  *
- * The sent URL is read without its user name and password, so no credential reaches the path. A secret that holds a `.` or `..` segment cannot be found in a parsed path, because the parser removes such segments: while the run holds one, every path reads `/[masked]`.
+ * The sent URL is read without its user name and password, so no credential reaches the path. A secret that holds a `.` or `..` segment (also right before a `?` or `#` of its own, which ends its path part) cannot be found in a parsed path, because the parser removes such segments: while the run holds one, every path reads `/[masked]`.
  * @param url - The parsed request URL (its user name and password are ignored).
  * @param learnerSecrets - The secrets the learner typed so far; may be empty.
  * @returns
@@ -104,9 +115,13 @@ export function maskPathFromLearnerSecret(
 ): string {
   const spellings = learnerSecretSpellings(learnerSecrets)
   if (spellings.size === 0) return url.pathname
-  // The parser removes `.` and `..` segments, so a secret made of them is never found in a parsed path.
+  // The parser removes `.` and `..` segments, so a secret made of them is never found in a parsed path; a `?` or `#` in the secret ends its path part, so `abcd/.?x` holds one too.
   for (const spelling of spellings)
-    if (spelling.split('/').some((part) => part === '.' || part === '..'))
+    if (
+      spelling
+        .split(URL_PART_BOUNDARY)
+        .some((part) => part === '.' || part === '..')
+    )
       return `/${REDACTION_MASK}`
   // The URL as it was sent after its origin, without user name and password: the path, the query and the fragment, an empty query's `?` and an empty fragment's `#` included.
   const withoutCredentials = new URL(url.href)
