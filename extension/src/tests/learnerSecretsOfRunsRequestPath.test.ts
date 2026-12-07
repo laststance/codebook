@@ -75,30 +75,45 @@ function forwardingControl(
   }
 }
 
+/** The service and the book store a test makes, torn down by the hook {@link serviceTeardown} registers. */
+type ServiceParts = { service?: StudyService; books?: RepositoryBookStore }
+
+/**
+ * Registers the teardown of the service a test makes later, before any run is made: node:test runs after hooks in the order they were registered, so the service shuts down while the runs' folders still exist, and they are removed after it.
+ * @param context - The test.
+ * @returns The holder {@link serviceOfRuns} fills.
+ * @example const parts = serviceTeardown(context)
+ */
+function serviceTeardown(context: TestContext): ServiceParts {
+  const parts: ServiceParts = {}
+  context.after(async () => {
+    await parts.service?.shutdown()
+    parts.books?.dispose()
+  })
+  return parts
+}
+
 /**
  * Makes a real {@link StudyService} over the first run's repository whose environment hands out the given runs in order, and the library its studies are saved in.
- * @param context - The test.
+ * @param parts - The holder whose teardown the test registered before its runs ({@link serviceTeardown}); the service and the book store are put into it.
  * @param repository - The harness whose repository and cited sources the service opens.
  * @param runs - The runs createRuntime returns, first to last.
- * @returns The service, the library and the controls the service passed to createRuntime.
- * @example const { service } = await serviceOfRuns(context, firstRun, [firstRun, laterRun], serviceControls)
+ * @param serviceControls - The controls the service passed to createRuntime, in order.
+ * @returns The service and the library.
+ * @example const { service } = await serviceOfRuns(parts, firstRun, [firstRun, laterRun], serviceControls)
  */
 async function serviceOfRuns(
-  context: TestContext,
+  parts: ServiceParts,
   repository: ConfiguredRuntimeHarness,
   runs: readonly ConfiguredRuntimeHarness[],
   serviceControls: (RuntimeControl | undefined)[],
 ) {
-  let service: StudyService | undefined, books: RepositoryBookStore | undefined
-  context.after(async () => {
-    await service?.shutdown()
-    books?.dispose()
-  })
   const library = new LearningLibrary(
     join(repository.directory, '.learning'),
     '0'.repeat(64),
   )
-  books = new RepositoryBookStore(repository.sources, library)
+  const books = new RepositoryBookStore(repository.sources, library)
+  parts.books = books
   await books.publish({
     bookId: 'interface',
     expectedRevision: 0,
@@ -118,7 +133,7 @@ async function serviceOfRuns(
       edges: [],
     },
   })
-  service = new StudyService(
+  const service = new StudyService(
     {
       workspace: repository.directory,
       host: {
@@ -140,6 +155,7 @@ async function serviceOfRuns(
     },
     join(repository.directory, '.service'),
   )
+  parts.service = service
   service.repository = books
   return { service, library }
 }
@@ -147,6 +163,7 @@ async function serviceOfRuns(
 // Value: protects=a secret the learner typed in an earlier run of the same service never stays in a request path a later run keeps (Cycle 0167 ship review pass 1, outside voice): the later run's pageRequests fact, its sentence and the study saved from it cut the path at that secret, as the service's chat answers already mask it; fails_when=a run cuts its request paths only at its own secrets, so `/search/typed-in-first-run/results` is kept in the later run's fact and, since facts are not masked again at save (Issue 421 decision D8), in the saved study the replay shows; why_new=every earlier request path test runs one run; seam=forwardingControl stands in for the editor's environment, which makes the run with the control the service passes to createRuntime; no_claim=a real page (the harness stands in for it) and the apiRequest fact (apiServerRunPauses.test.ts drives it from the same control)
 test('a secret typed in an earlier run of the service cuts the request path a later run keeps, in its fact and in the saved study', async (context) => {
   // Arrange: two runs of one service; the learner types a password in the first, which is then stopped
+  const parts = serviceTeardown(context)
   const serviceControls: (RuntimeControl | undefined)[] = []
   const firstRun = await passwordRun(context)
   const laterRun = await passwordRun(
@@ -154,7 +171,7 @@ test('a secret typed in an earlier run of the service cuts the request path a la
     forwardingControl(context, serviceControls),
   )
   const { service, library } = await serviceOfRuns(
-    context,
+    parts,
     firstRun,
     [firstRun, laterRun],
     serviceControls,
