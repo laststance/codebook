@@ -402,6 +402,22 @@ export function isEvidenceFormatMove(prior: number, next: number): boolean {
     return (
       prior >= OPERATIONS_STUDY_VERSION && prior < PAGE_REQUESTS_STUDY_VERSION
     )
+  return isNextEvidenceFormatMove(prior, next)
+}
+
+/**
+ * Says whether a Next study may move between two of its evidence formats from one checkpoint of a run to the next: to module evaluation (12), route handler (13) or API route (14).
+ * Why it exists: such a study takes its format from the first observation that holds the matching field, so a later checkpoint may name a later format; called by {@link isEvidenceFormatMove} for every move that does not end at {@link PAGE_REQUESTS_STUDY_VERSION}.
+ * @param prior - The format of the earlier checkpoint.
+ * @param next - The format of the later checkpoint.
+ * @returns
+ * - `true` for a move to 14 from 8, 9, 12 or 13, to 13 from 8, 9 or 12, and to 12 from 8 or 9
+ * - `false` for every other pair
+ * @example
+ * isNextEvidenceFormatMove(8, 13) // => true
+ * isNextEvidenceFormatMove(13, 8) // => false
+ */
+function isNextEvidenceFormatMove(prior: number, next: number): boolean {
   const isFromNextFormat =
     prior === SERVER_RENDER_STUDY_VERSION ||
     prior === PACKAGE_ROOT_STUDY_VERSION
