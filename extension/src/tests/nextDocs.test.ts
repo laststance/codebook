@@ -218,6 +218,7 @@ test('the repository-browser help keeps its existing top keys and leads with sta
     'serverRenderMigration',
     'serverRenderErrors',
     'savedSession',
+    'pageRequests',
     'profile',
     'configurationSchema',
     'entry',

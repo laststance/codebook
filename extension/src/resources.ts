@@ -47,6 +47,7 @@ import { nodeServerHelp } from './nodeServerHelp'
 import { nodeTestBunHelp } from './nodeTestBunHelp'
 import { nodeTestConfigSchema } from './nodeTestConfigSchemas'
 import { operationsHelp } from './operationsHelp'
+import { pageRequestsHelp } from './pageRequestsHelp'
 import { reactScriptsHelp } from './reactScriptsHelp'
 import { liveRepositoryConfigSchema } from './repositoryConfigSchemas'
 import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
@@ -303,6 +304,8 @@ export async function readResource(
       ...serverRenderHelp(),
       // The saved-session section: what it keeps, where it lives, how to remove it and how the chat waits (API 1.15).
       ...savedSessionHelp(),
+      // The page-requests section: the live fact each pause of a browser run with operations carries and the rules for what the chat says with it (API 1.48).
+      ...pageRequestsHelp(),
       profile: CONFIGURED_PROFILE,
       configurationSchema: z.toJSONSchema(liveRepositoryConfigSchema, {
         io: 'input',
