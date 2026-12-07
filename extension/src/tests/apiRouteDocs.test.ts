@@ -180,7 +180,7 @@ test('the README documents API-route stops under API 1.29 and no longer lists Pa
     '`api-route-before-operation` or `api-route-edge-runtime`',
     '`SERVER_STOP_NOT_REACHED`',
     '`apiRouteStops.configuration`',
-    'is saved as format 14 (`.study.v14.json`), or format 26 when a pause holds `pageRequests`, which also keeps the fields of format 13; Codebook 0.2.87 and older list it as saved by a newer Codebook',
+    'is saved as format 14 (`.study.v14.json`), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), which also keeps the fields of format 13; Codebook 0.2.87 and older list it as saved by a newer Codebook',
     'updates to **1.0.108**',
     '- **Not supported.** Stops in `_document` (see `NEXT_SERVER_ONLY_STOP` below)',
     'and a Pages API route from MCP API 1.29, see **API routes** below)',

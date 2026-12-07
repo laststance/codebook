@@ -188,8 +188,26 @@ function namesSavedBaseFormat(sentence: string): boolean {
   })
 }
 
+/** The bound of format 26 that a sentence must give beside the clause when it gives its base format's bound by "it" or "either of which", in the README and the served help alike. */
+const FORMAT_26_BOUND =
+  'Codebook 0.2.162.0 and older do not open a format 26 study'
+
 /**
- * Lists the sentences that break the format 26 rule: a sentence that names a version 3 base format as the saved format, or says which Codebook version or later opens a study, without the clause that names format 26, and any sentence that still says "with no new field".
+ * Says whether a sentence tells which Codebook lists the study it is about as saved by a newer one, or does not open it, by "it" or "either of which": beside the clause that names format 26, such a bound reads as the format 26 study's too. A bound that names its format ("lists a format 10 study") does not count.
+ * @param sentence - One sentence of the served help or the README.
+ * @returns `true` when the sentence bounds its study without naming the study's format.
+ * @example
+ * boundsTheStudyByPronoun('A run is saved as format 22, or format 26 when a pause holds pageRequests; Codebook 0.2.103 and older list it as saved by a newer Codebook.') // => true
+ * boundsTheStudyByPronoun('Codebook 0.2.77.0 lists a format 10 study as saved by a newer Codebook.') // => false
+ */
+function boundsTheStudyByPronoun(sentence: string): boolean {
+  return /\blists? it as saved by a newer Codebook\b|\beither of which\b[^;]*\bas saved by a newer Codebook\b|\bnot open it\b/.test(
+    sentence,
+  )
+}
+
+/**
+ * Lists the sentences that break the format 26 rule: a sentence that names a version 3 base format as the saved format, or says which Codebook version or later opens a study, without the clause that names format 26; a sentence with the clause that bounds its study by "it" or "either of which" without {@link FORMAT_26_BOUND}; and any sentence that still says "with no new field".
  * @param sentences - The sentences to check, each with where it was found.
  * @param clause - The words that must follow a base format: "or format 26 when a pause holds pageRequests", with `pageRequests` in backticks in the README.
  * @returns Each breaking sentence as `<where>: <sentence>`; empty when every sentence holds the rule.
@@ -208,8 +226,14 @@ function format26RuleBreaks(
         /\bor later\)? (?:opens|to open)\b|\bopening it needs\b/.test(
           sentence,
         ) && !/\ba format \d+ study\b/i.test(sentence)
+      // "Codebook 0.2.101 and older list it" beside the clause is true of format 26 only with format 26's own bound.
+      const leavesFormat26Unbounded =
+        carriesClause &&
+        boundsTheStudyByPronoun(sentence) &&
+        !sentence.includes(FORMAT_26_BOUND)
       return (
         sentence.includes('with no new field') ||
+        leavesFormat26Unbounded ||
         (!carriesClause &&
           (namesSavedBaseFormat(sentence) || namesAnOpeningVersion))
       )
@@ -240,8 +264,8 @@ function helpSentencesOf(
   )
 }
 
-// Value: protects=codebook://help/repository-browser never tells a chat that a version 3 study is saved in format 7 to 25 (or which Codebook opens it) without saying it is format 26 when a pause holds pageRequests: startHere, the key every reader passes first, states the format 26 rule once (base format kept, Codebook 0.2.162.0 and older do not open it, a study without the fact keeps its base format), and every sentence of every section that names a base format as the saved format (formats 7 to 25 or their .study.vN.json suffix, the server-render migration table included) or says which Codebook or later opens a study carries "or format 26 when a pause holds pageRequests", and no sentence says "with no new field" (Cycle 0167: the earlier fix added the rule to seven strings only, so the apiServer, library, route-handler, API-route, module-evaluation and entry-load helps and the migration table still named the pre-26 format); fails_when=startHere drops the rule or the help serves it more than once, or any sentence names a base format, a base suffix or an opening version without the clause, or says "with no new field"; no_claim=that studyFormatOfEvidence saves format 26 (the study format tests own that), and that a sentence the scan does not recognize as naming a saved format (one without a format number, such as "keeps the format it takes today") is true
-test('every sentence of the served repository-browser help that names the format a version 3 study is saved as also names format 26, and startHere states the rule once', async (context) => {
+// Value: protects=codebook://help/repository-browser never tells a chat that a version 3 study is saved in format 7 to 25 (or which Codebook opens it) without saying it is format 26 when a pause holds pageRequests: startHere, the key every reader passes first, states the format 26 rule once (base format kept, Codebook 0.2.162.0 and older do not open it, a study without the fact keeps its base format), and every sentence of every section that names a base format as the saved format (formats 7 to 25 or their .study.vN.json suffix, the server-render migration table included) or says which Codebook or later opens a study carries "or format 26 when a pause holds pageRequests", a sentence with the clause that bounds its study by "it" or "either of which" ("Codebook 0.2.85 and older list it as saved by a newer Codebook") also says "Codebook 0.2.162.0 and older do not open a format 26 study", because that bound alone reads as format 26's too, and no sentence says "with no new field" (Cycle 0167: the earlier fix added the rule to seven strings only, so the apiServer, library, route-handler, API-route, module-evaluation and entry-load helps and the migration table still named the pre-26 format; the ship review found the press and module-evaluation sentences giving format 26 their base format's bound); fails_when=startHere drops the rule or the help serves it more than once, or any sentence names a base format, a base suffix or an opening version without the clause, bounds its study by "it" or "either of which" beside the clause without format 26's bound, or says "with no new field"; no_claim=that studyFormatOfEvidence saves format 26 (the study format tests own that), that a sentence the scan does not recognize as naming a saved format (one without a format number, such as "keeps the format it takes today") is true, and a bound by "it" in the sentence after the clause's (the migration table's route-handler and API-route rows carry format 26's bound, but the scan reads one sentence at a time)
+test('every sentence of the served repository-browser help that names the format a version 3 study is saved as also names format 26 and gives format 26 its own Codebook bound, and startHere states the rule once', async (context) => {
   // Arrange
   const harness = await createHarness()
   context.after(() => harness.close())
@@ -264,8 +288,8 @@ test('every sentence of the served repository-browser help that names the format
   assert.equal(text.split(format26Rule).length - 1, 1)
 })
 
-// Value: protects=the packaged README never tells a learner that a study of a browser run with operations is saved in format 7 to 25, or that a Codebook version or later opens it, without saying it is format 26 when a pause holds pageRequests: the bullet that states the format 26 rule comes first among the saved-studies bullets of the server-render section, and every sentence outside the API history that names a base format as the saved format (or its .study.vN.json suffix) or an opening version carries "or format 26 when a pause holds `pageRequests`", and none says "with no new field" (Cycle 0167: the Pages server run bullet still named format 8 and the 0.2.73.2 rollback target, and the static-page, Expo, apiServer, library and hold sentences named their old format); fails_when=a sentence outside the API history names a base format, a base suffix or an opening version without the clause, says "with no new field", or the Saved studies and updating bullet moves below the Pages and below-the-root saved-studies bullets; no_claim=the API history paragraph (each entry tells what its own API version added, and its newest entry, API 1.49, names format 26), and sentences the scan does not recognize as naming a saved format
-test('every README sentence that names the format a study of a browser run is saved as also names format 26, and the rule leads the saved-studies bullets', async () => {
+// Value: protects=the packaged README never tells a learner that a study of a browser run with operations is saved in format 7 to 25, or that a Codebook version or later opens it, without saying it is format 26 when a pause holds pageRequests: the bullet that states the format 26 rule comes first among the saved-studies bullets of the server-render section, and every sentence outside the API history that names a base format as the saved format (or its .study.vN.json suffix) or an opening version carries "or format 26 when a pause holds `pageRequests`", a sentence with the clause that bounds its study by "it" or "either of which" ("Codebook 0.2.101 and older list it as saved by a newer Codebook") also says "Codebook 0.2.162.0 and older do not open a format 26 study", because that bound alone reads as format 26's too, and none says "with no new field" (Cycle 0167: the Pages server run bullet still named format 8 and the 0.2.73.2 rollback target, and the static-page, Expo, apiServer, library and hold sentences named their old format; the ship review found eighteen sentences giving format 26 their base format's bound); fails_when=a sentence outside the API history names a base format, a base suffix or an opening version without the clause, bounds its study by "it" or "either of which" beside the clause without format 26's bound, says "with no new field", or the Saved studies and updating bullet moves below the Pages and below-the-root saved-studies bullets; no_claim=the API history paragraph (each entry tells what its own API version added, and its newest entry, API 1.49, names format 26), and sentences the scan does not recognize as naming a saved format
+test('every README sentence that names the format a study of a browser run is saved as also names format 26 and gives format 26 its own Codebook bound, and the rule leads the saved-studies bullets', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
   const apiHistoryStart = 'Minimum versions:'

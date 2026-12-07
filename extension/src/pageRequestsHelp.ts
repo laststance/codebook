@@ -18,6 +18,16 @@ import {
 export const PAGE_REQUESTS_FORMAT_CLAUSE = `or format ${PAGE_REQUESTS_STUDY_VERSION} when a pause holds pageRequests`
 
 /**
+ * The Codebook bound of format 26, which follows {@link PAGE_REQUESTS_FORMAT_CLAUSE} in parentheses wherever a help sentence gives its base format's bound by "it": `saved as format 12 (.study.v12.json), ${PAGE_REQUESTS_FORMAT_CLAUSE} (${PAGE_REQUESTS_FORMAT_BOUND}); Codebook 0.2.85 and older list it as saved by a newer Codebook.`
+ *
+ * Why it exists: "Codebook 0.2.85 and older list it" beside the clause reads as the bound of the format 26 study too, which every Codebook up to 0.2.162.0 lists as saved by a newer one. Used by {@link operationsHelp} and {@link serverRenderHelp}.
+ *
+ * @example
+ * `A run that declares a press is saved as study format 21, ${PAGE_REQUESTS_FORMAT_CLAUSE} (${PAGE_REQUESTS_FORMAT_BOUND}), and an older Codebook lists it as saved by a newer Codebook.`
+ */
+export const PAGE_REQUESTS_FORMAT_BOUND = `Codebook 0.2.162.0 and older do not open a format ${PAGE_REQUESTS_STUDY_VERSION} study`
+
+/**
  * The format 26 rule, served once at the end of {@link REPOSITORY_BROWSER_START_HERE}, the first key of `codebook://help/repository-browser`, which every reader of the resource passes before any section that names a base format.
  *
  * Why it exists: the sections name a study's base format followed by {@link PAGE_REQUESTS_FORMAT_CLAUSE}; this sentence says what format 26 keeps, which Codebook opens it, and that a study without the fact keeps its base format, as {@link studyFormatOfEvidence} and {@link baseStudyFormatOf} decide.

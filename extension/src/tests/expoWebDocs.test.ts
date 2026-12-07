@@ -267,7 +267,7 @@ test('the README documents the Expo web adapter, its limits, format 15 and the A
   assert.equal(readme.includes('P08'), false)
   assert.ok(
     readme.includes(
-      'A study of an Expo run (`expo-web-dev`) is saved as format 15 (`.study.v15.json`), or format 26 when a pause holds `pageRequests`, with its `expoVersion`; Codebook 0.2.88 and older list it as saved by a newer Codebook, so update Codebook to open it.',
+      'A study of an Expo run (`expo-web-dev`) is saved as format 15 (`.study.v15.json`), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), with its `expoVersion`; Codebook 0.2.88 and older list it as saved by a newer Codebook, so update Codebook to open it.',
     ),
   )
   assert.ok(readme.includes("so Cursor's managed skill updates to **1.0.108**"))

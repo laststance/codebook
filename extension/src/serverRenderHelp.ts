@@ -1,5 +1,8 @@
 import { API_ROUTE_MINIMUM_API, REPOSITORY_OPERATION_ACTION } from './constants'
-import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
+import {
+  PAGE_REQUESTS_FORMAT_BOUND,
+  PAGE_REQUESTS_FORMAT_CLAUSE,
+} from './pageRequestsHelp'
 import {
   API_ROUTE_NOT_REACHED_POSSIBILITIES,
   ROUTE_HANDLER_NOT_REACHED_POSSIBILITIES,
@@ -369,7 +372,7 @@ export function serverRenderHelp() {
           'Module evaluation is observed only in App Router runs without a Pages folder; a Pages run keeps pagesLineChoice.',
         example:
           "Placeholder only, not a project file: a line such as `export const client = createClient(url)` in lib/db.ts, imported by the entry page, with a server stop on that line and afterOperation 0, pauses at the first evaluation of lib/db.ts; replace the path and the line with the learner's module.",
-        savedStudy: `A study with such a pause is saved as format 12 (.study.v12.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}; Codebook 0.2.85 and older list it as saved by a newer Codebook. Minimum: Codebook ${SERVER_RENDER_MODULE_MINIMUM_EXTENSION} or later, API ${SERVER_RENDER_MODULE_MINIMUM_API} or later.`,
+        savedStudy: `A study with such a pause is saved as format 12 (.study.v12.json), ${PAGE_REQUESTS_FORMAT_CLAUSE} (${PAGE_REQUESTS_FORMAT_BOUND}); Codebook 0.2.85 and older list it as saved by a newer Codebook. Minimum: Codebook ${SERVER_RENDER_MODULE_MINIMUM_EXTENSION} or later, API ${SERVER_RENDER_MODULE_MINIMUM_API} or later.`,
       },
       afterOperationRule: `afterOperation: 0 means the entry load (the page load itself; a module evaluation in a preparation request of Codebook reads attribution preparation instead, so name a pause by its attribution) and is allowed for a stop with participant "server" and, under adapter next-dev-webpack, for a stop with participant "browser" (client code that runs while the entry page loads, such as a fetch on mount; the pause reads attribution entry-load and the saved study is format 25 (API 1.45), ${PAGE_REQUESTS_FORMAT_CLAUSE}; declare every server stop of the entry load before its browser stops); a browser stop under another adapter, or one that runs after an input, declares afterOperation from 1. A stop with afterOperation k from 1 is armed for the render observed after operation k (Pages Router: for the data function run after operation k, see pagesAfterOperation).`,
       omittedOperations:
@@ -443,7 +446,7 @@ export function serverRenderHelp() {
         },
         {
           item: 'saved study of a Pages Router server run (saved-study compatibility)',
-          change: `format 8, ${PAGE_REQUESTS_FORMAT_CLAUSE}; a Pages server stop adds no field to either. Codebook 0.2.73.2 or later opens and replays a format 8 study with the recorded server values, and 0.2.73.2 is the supported rollback target for a format 8 study (earlier versions do not mask saved debugger history when they serve it); Codebook 0.2.162.0 and older do not open a format 26 study. Only starting such a run needs 0.2.74.0 and API 1.17`,
+          change: `format 8, ${PAGE_REQUESTS_FORMAT_CLAUSE}; a Pages server stop adds no field to either. Codebook 0.2.73.2 or later opens and replays a format 8 study with the recorded server values, and 0.2.73.2 is the supported rollback target for a format 8 study (earlier versions do not mask saved debugger history when they serve it); ${PAGE_REQUESTS_FORMAT_BOUND}. Only starting such a run needs 0.2.74.0 and API 1.17`,
         },
         {
           item: 'saved study of a run below the repository root (packageRoot, API 1.18)',
@@ -467,11 +470,11 @@ export function serverRenderHelp() {
         },
         {
           item: 'saved study of a Pages API-route pause (API 1.29)',
-          change: `format 14 (.study.v14.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, for a study whose observation carries execution api-route. Codebook 0.2.87 and older list it as saved by a newer Codebook; update Codebook to open it (apiRouteStops)`,
+          change: `format 14 (.study.v14.json), ${PAGE_REQUESTS_FORMAT_CLAUSE} (${PAGE_REQUESTS_FORMAT_BOUND}), for a study whose observation carries execution api-route. Codebook 0.2.87 and older list it as saved by a newer Codebook; update Codebook to open it (apiRouteStops)`,
         },
         {
           item: 'saved study of an App Router route-handler pause (API 1.28)',
-          change: `format 13 (.study.v13.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, for a study whose observation carries execution route-handler. Codebook 0.2.86 and older list it as saved by a newer Codebook; update Codebook to open it (routeHandlerStops)`,
+          change: `format 13 (.study.v13.json), ${PAGE_REQUESTS_FORMAT_CLAUSE} (${PAGE_REQUESTS_FORMAT_BOUND}), for a study whose observation carries execution route-handler. Codebook 0.2.86 and older list it as saved by a newer Codebook; update Codebook to open it (routeHandlerStops)`,
         },
       ],
     },

@@ -239,7 +239,7 @@ test('the skill and the README carry the reverse proxy paragraph and the format 
     assert.ok(readmeItem.includes(phrase), phrase)
   assert.ok(
     readme.includes(
-      'A run that declares `reverseProxy` is saved as format 22, or format 26 when a pause holds `pageRequests`; Codebook 0.2.103 and older list it as saved by a newer Codebook, so update Codebook to open it.',
+      'A run that declares `reverseProxy` is saved as format 22, or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study); Codebook 0.2.103 and older list it as saved by a newer Codebook, so update Codebook to open it.',
     ),
   )
   assert.ok(readme.includes('with **MCP API 1.49** (`codebook_status`'))
