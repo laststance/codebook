@@ -32,6 +32,9 @@
     "AGENTS.md": [
       ".claude/restore-product-context.test.mjs"
     ],
+    "CLAUDE.md": [
+      ".claude/restore-product-context.test.mjs"
+    ],
     ".claude/settings.json": [
       ".claude/restore-product-context.test.mjs",
       "extension/scripts/tests/sessionWatch.test.mjs"
@@ -117,6 +120,9 @@
       "extension/scripts/tests/staticHealth.test.mjs"
     ],
     "extension/fallow-dupes-baseline.json": [
+      "extension/scripts/tests/workflowPins.test.mjs"
+    ],
+    "extension/fallow-dead-code-baseline.json": [
       "extension/scripts/tests/workflowPins.test.mjs"
     ],
     "extension/pnpm-workspace.yaml": [
