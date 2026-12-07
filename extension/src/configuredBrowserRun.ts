@@ -13192,7 +13192,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         requestId: event.requestId,
         timestamp: event.timestamp,
         wallTime: event.wallTime,
-        request: { method: event.request.method, url: event.request.url },
+        request: {
+          method: event.request.method,
+          // The fragment comes apart from the URL; a secret the page put raw into a path may run on into it, so the attribution reads them together, as the page request log does.
+          url: `${event.request.url}${event.request.urlFragment ?? ''}`,
+        },
         redirectResponse: event.redirectResponse,
       }),
     )

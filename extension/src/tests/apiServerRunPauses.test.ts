@@ -148,6 +148,39 @@ test('an API pause cuts its request path at a secret the learner typed in an ear
   )
 })
 
+// Value: protects=an API pause's request fact, which is saved with the study, is cut at a learner secret that the page put raw into the API path and that runs on into the URL fragment the protocol gives apart (`request.urlFragment`), as the page request log already reads it (Cycle 0167 ship review pass 2, outside voice); fails_when=the run hands the API request tracker `request.url` alone, so the secret's start `correct` stays in the apiRequest path and its sentence, saved with the study; why_new=every earlier API pause test sends a URL without a fragment; seam=none; no_claim=a real browser's split of the URL (the harness sends the two fields by hand), how the secret was typed (it is put into the run's set directly)
+test('an API pause cuts its request path at a learner secret that runs on into the URL fragment', async (context) => {
+  // Arrange: the learner's secret holds a #, and the page put it raw into an API path, so its end arrives as the URL's fragment
+  const harness = await apiServerRunHarness(context)
+  await openOperation(harness)
+  harness.run['learnerSecretValues'].add('correct#horse')
+  sendApiRequest(harness, {
+    id: '7',
+    method: 'POST',
+    path: '/api/search/correct',
+    urlFragment: '#horse',
+  })
+  // Act
+  await apiServerHit(harness)
+  const snapshot = await publishedPause(harness)
+  // Assert
+  const fact = factOf(snapshot) as { path?: string; sentence: string }
+  assert.deepEqual(
+    {
+      path: fact.path,
+      sentenceNamesCutPath: fact.sentence.includes(
+        'POST /api/search/[masked],',
+      ),
+      sentenceKeepsSecretStart: fact.sentence.includes('correct'),
+    },
+    {
+      path: '/api/search/[masked]',
+      sentenceNamesCutPath: true,
+      sentenceKeepsSecretStart: false,
+    },
+  )
+})
+
 // Value: protects=AC 4 none row and OV-2: an API pause with no page request open in the operation's window says that none was observed, never a request; fails_when=a request is named or the count is not 0; no_claim=what made the API reach the line
 test('an API pause with no open page request is unattributed with reason none', async (context) => {
   // Arrange

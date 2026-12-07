@@ -20,6 +20,7 @@ interface ApiRequestWillBeSent {
   timestamp: number
   /** Wall-clock seconds. */
   wallTime: number
+  /** The request's method, and its URL with its fragment: the protocol gives the fragment apart (`request.urlFragment`), and a secret the page put raw into a path may run on into it. */
   request: { method: string; url: string }
   redirectResponse?: unknown
 }

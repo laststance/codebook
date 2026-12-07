@@ -509,7 +509,7 @@ export async function apiServerHit(
 /**
  * Reports the start of a page request to the API origin, as the browser's `Network` event does.
  * @param harness - The run's harness.
- * @param request - Its id, method, path and the time it started (default now) with its monotonic timestamp (seconds), and its resource type (`Fetch`, `XHR`; none by default, as the API trackers read none).
+ * @param request - Its id, method, path and the time it started (default now) with its monotonic timestamp (seconds), its resource type (`Fetch`, `XHR`; none by default, as the API trackers read none), and the fragment the protocol gives apart from the URL (`request.urlFragment`, with its `#`; none by default).
  * @example sendApiRequest(harness, { id: '7', method: 'POST', path: '/api/rpc/switchTo' })
  */
 export function sendApiRequest(
@@ -518,6 +518,7 @@ export function sendApiRequest(
     id: string
     method?: string
     path: string
+    urlFragment?: string
     startedAtMs?: number
     timestamp?: number
     origin?: string
@@ -531,6 +532,9 @@ export function sendApiRequest(
     request: {
       method: request.method ?? 'POST',
       url: `${request.origin ?? API_ORIGIN}${request.path}`,
+      ...(request.urlFragment === undefined
+        ? {}
+        : { urlFragment: request.urlFragment }),
     },
     ...(request.type === undefined ? {} : { type: request.type }),
   })
