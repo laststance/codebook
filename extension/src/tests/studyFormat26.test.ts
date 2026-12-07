@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readdir } from 'node:fs/promises'
+import {
+  copyFile,
+  mkdtemp,
+  readdir,
+  readFile,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -37,6 +44,16 @@ import { longestPageRequestsFact } from './utils/longestPageRequestsFact'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 type Observation = ConfiguredStudy['observations'][number]
+
+/** The folder of the format 26 study this release's library saved once (Cycle 0167): the archive and its catalog sidecar, which later builds must keep reading. */
+const GOLDEN_DIRECTORY = resolve(
+  __dirname,
+  '../../src/tests/fixtures/page-requests-study-v26',
+)
+
+/** The id of the golden format 26 study, which both of its file names start with. */
+const GOLDEN_STUDY_ID =
+  '11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222'
 
 /** The fact of the browser pause in operation 2's handler, before the page sent anything. */
 const NOTHING_OBSERVED: PageRequestsFact = {
@@ -352,6 +369,123 @@ test('a format 26 study reopened after a window reload keeps each pause’s page
     },
   ])
   assert.deepEqual(recordingMoments, studyMoments)
+})
+
+// Value: protects=the storage contract of the format 26 files this release writes: a study archive and its catalog sidecar that this build's LearningLibrary saved (committed in fixtures/page-requests-study-v26; its three pauses hold an empty observed list, an unanswered POST, and two answered requests with a status and a browser-cache answer on an unconfirmed list) are listed as v26 with a validated checkpoint after a window reload and reopen with each pause's pageRequests fact key for key; fails_when=a later change renames, reorders or adds a required key to the saved observation or its fact (sentAfterMs, answeredBy, settled, …), or tightens a bound, in both the producer and the schema, so every round-trip test still passes while the studies this release saved are refused on reopening or their checkpoint reads failed and asks for Retry storage; why_new=every other format 26 test builds its study from today's typed fixtures, which such a change rewrites together with the schema (Cycle 0167 review: no golden fixture of a format 26 study's bytes); seam=none; no_claim=a live run's capture (the file holds the shared operations study with the operation key op-4 and facts worded by describePageRequests, saved once by this build's LearningLibrary at 2ba05f1cc; captureStudyPageRequests.test.ts and pageRequestsService.test.ts cover the capture), the unavailable form of the fact (not in the file), and the archive's real write time (the sidecar records 1970-01-02T00:00:00Z, which the test gives the copied archive, because a copy cannot keep the time the library wrote it)
+test('a format 26 study file and sidecar this release saved are listed as v26 with a validated checkpoint and reopen with each pause’s pageRequests fact', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-format-26-golden-'))
+  context.after(() => removeTestFolder(directory))
+  const archiveName = `${GOLDEN_STUDY_ID}.study.v26.json`
+  const sidecarName = `${GOLDEN_STUDY_ID}.study.meta.v26.json`
+  // The library wrote the archive as compact JSON and the committed copy is formatted, so writing it compact again gives back the bytes its sidecar measured and hashed.
+  const archive = JSON.stringify(
+    JSON.parse(await readFile(join(GOLDEN_DIRECTORY, archiveName), 'utf8')),
+  )
+  await writeFile(join(directory, archiveName), archive)
+  await copyFile(
+    join(GOLDEN_DIRECTORY, sidecarName),
+    join(directory, sidecarName),
+  )
+  // The sidecar records the archive's write time as a whole second every file system keeps exactly.
+  const recordedWriteTime = new Date('1970-01-02T00:00:00.000Z')
+  await utimes(
+    join(directory, archiveName),
+    recordedWriteTime,
+    recordedWriteTime,
+  )
+  // A new library object on the stored files is what a window reload does.
+  const library = new LearningLibrary(directory, '0'.repeat(64))
+  // Act
+  const listed = (await library.list()).map(
+    ({ format, metadata, outcome }) => ({ format, metadata, outcome }),
+  )
+  const reopened = await library.readCheckpoint(GOLDEN_STUDY_ID).then(
+    ({ status, study }) => ({
+      status,
+      version: study.version,
+      facts: study.observations.map((observation) => [
+        observation.participant,
+        observation.pageRequests,
+      ]),
+    }),
+    (error: Error) => ({ refusal: error.message }),
+  )
+  // Assert
+  assert.deepEqual(listed, [
+    { format: 'v26', metadata: 'validated', outcome: 'demonstrated' },
+  ])
+  assert.deepEqual(reopened, {
+    status: 'saved',
+    version: 26,
+    facts: [
+      [
+        'browser',
+        {
+          available: true,
+          sinceOperation: 2,
+          requests: [],
+          omitted: 0,
+          settled: true,
+          basis: 'observed',
+          sentence:
+            "No request of the page to the application was observed between operation 2's input and this pause.",
+        },
+      ],
+      [
+        'server',
+        {
+          available: true,
+          sinceOperation: 4,
+          requests: [
+            {
+              method: 'POST',
+              path: '/dashboard/invoices',
+              type: 'fetch',
+              sentAfterMs: 40,
+              state: 'unanswered',
+            },
+          ],
+          omitted: 0,
+          settled: true,
+          basis: 'observed',
+          sentence:
+            "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet).",
+        },
+      ],
+      [
+        'browser',
+        {
+          available: true,
+          sinceOperation: 4,
+          requests: [
+            {
+              method: 'POST',
+              path: '/dashboard/invoices',
+              type: 'fetch',
+              sentAfterMs: 40,
+              state: 'answered',
+              status: 303,
+            },
+            {
+              method: 'GET',
+              path: '/dashboard/invoices',
+              type: 'fetch',
+              sentAfterMs: 95,
+              state: 'answered',
+              status: 200,
+              answeredBy: 'browser-cache',
+            },
+          ],
+          omitted: 0,
+          settled: false,
+          basis: 'observed',
+          sentence:
+            "Between operation 4's input and this pause, Codebook observed the page send 2 requests to the application: POST /dashboard/invoices (40 ms after the input, status 303 received); GET /dashboard/invoices (95 ms after the input, status 200 received from the browser's cache). The page's connection did not confirm in time, so this list may be incomplete.",
+        },
+      ],
+    ],
+  })
 })
 
 // Value: protects=decision D4 a saved fact's sentence is the evidence the chat relayed: a format 26 study reopened from its files shows with the server moment the words its pause saved, also when today's describePageRequests words the same POST differently, so a later change of wording cannot rewrite a saved explanation's evidence; fails_when=the reader or the replay's moment rebuilds the sentence from the saved requests (the moment then shows today's words); no_claim=the Study pane's drawing (Reader DOM check); the earlier wording is made up for the test, no released Codebook wrote it

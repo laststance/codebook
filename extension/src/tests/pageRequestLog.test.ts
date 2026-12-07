@@ -1589,6 +1589,24 @@ test('a long refusal is cut to 300 characters in the unavailable sentence, which
   assert.equal(pageRequestsFactSchema.safeParse(fact).success, true)
 })
 
+// Value: protects=the bound the served help states for an unavailable fact ("at most its first 300 characters: a longer line is cut and ends with …"): a refusal line of exactly 300 characters is named whole, and one of 301 is cut to 299 characters and "…", 300 in all; fails_when=the cut is off by one at the bound: a refusal that fits loses its last character to an ellipsis, or a 301-character refusal keeps 301 characters; why_new=the long-refusal test above cuts a 30,000-character refusal, which an off-by-one in the length comparison does not change (Cycle 0167 review named the boundary as untested); seam=none; no_claim=which refusals real editors give
+test('a refusal of exactly 300 characters is named whole, and one of 301 characters is cut to 299 and an ellipsis', () => {
+  // Arrange
+  const fittingLog = newLog()
+  const overByOneLog = newLog()
+  // Act
+  fittingLog.markUnavailable('x'.repeat(300))
+  overByOneLog.markUnavailable('x'.repeat(301))
+  const sentences = [fittingLog, overByOneLog].map(
+    (log) => log.factAt({ pausedAtWallMs: 1_004_000, settled: true }).sentence,
+  )
+  // Assert
+  assert.deepEqual(sentences, [
+    `Codebook could not observe the page's requests in this editor (${'x'.repeat(300)}), so it cannot tell whether the page sent one.`,
+    `Codebook could not observe the page's requests in this editor (${'x'.repeat(299)}…), so it cannot tell whether the page sent one.`,
+  ])
+})
+
 // Value: protects=an unavailable fact masks the editor's refusal before it cuts it to 300 characters, so a learner secret that straddles the cut is hidden whole and no fragment of it reaches the saved sentence; fails_when=the refusal is cut first and masked after, so the cut leaves `hun`, a fragment the mask no longer recognizes, in the sentence the study saves; why_new=the long-refusal test above uses no secret, so it cannot tell the two orders apart (Cycle 0167 tests review); seam=none; no_claim=new behavior (it pins the order that held, shown red with a mutant that cuts before it masks) and which refusals real editors give
 test('a learner secret that straddles the 300-character cut of a refusal is masked before the cut', () => {
   // Arrange: the secret starts 4 characters before the 299th, so a refusal cut first would end in "hun"
