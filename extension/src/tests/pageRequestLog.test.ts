@@ -788,6 +788,40 @@ test('a late request of the warm-up load is neither listed nor counted as omitte
   assert.deepEqual(log.summary(), { accepted: 3, journaled: 3 })
 })
 
+// Value: protects=a request with an empty loader id (the protocol's value for a request no document load owns, as a worker's fetch) is listed in the real entry load although a request with an empty loader id was seen before the entry request; fails_when=the empty loader id is remembered as an earlier document load, so every later request without a document load is dropped from window 0 and the entry load's pause says that no request was observed although one was sent; no_claim=which requests a real Chrome reports with an empty loader id on the page's own connection
+test('a request with an empty loader id is listed although an earlier load sent one with an empty loader id too', () => {
+  // Arrange: the warm-up load saw a fetch with an empty loader id, then the real load was requested at 1001 s
+  const log = newLog()
+  log.noteEntryRequested(ENTRY_REQUESTED_MS)
+  log.start(
+    requestEvent({
+      requestId: 'warm-worker',
+      url: `${APPLICATION_ORIGIN}/api/warm`,
+      loaderId: '',
+      wallTime: 1_000.1,
+    }),
+  )
+  log.noteEntryRequested(1_001_000)
+  // Act: the real load sends a fetch with an empty loader id
+  log.start(
+    requestEvent({
+      requestId: 'entry-worker',
+      url: `${APPLICATION_ORIGIN}/api/items`,
+      loaderId: '',
+      wallTime: 1_001.3,
+    }),
+  )
+  const fact = log.factAt({ pausedAtWallMs: 1_001_500, settled: true })
+  // Assert
+  assert.deepEqual(
+    fact.available && [
+      fact.requests.map(({ path, sentAfterMs }) => [path, sentAfterMs]),
+      fact.omitted,
+    ],
+    [[['/api/items', 300]], 0],
+  )
+})
+
 // Value: protects=the real entry document is listed even when its send time reads a few milliseconds before the entry request's time, as two clocks that differ by their resolution give (Cycle 0166 ship fixing cycle 2, red team); fails_when=a request is dropped from window 0 because its send time is earlier than the time Codebook noted for the entry request, so the pause of a coarse-clock host says that no request was observed although the entry document was sent; no_claim=how far two real clocks differ
 test('the real entry document stamped a few milliseconds before the entry request time is still listed', () => {
   // Arrange: the entry load is requested at 1000.000 s

@@ -37,7 +37,7 @@ type PageRequestWillBeSent = {
   type?: string
   /** Wall-clock seconds since the epoch, as the protocol gives them. */
   wallTime: number
-  /** The protocol's loader id: the document load the request belongs to; absent when the event gave none. */
+  /** The protocol's loader id: the document load the request belongs to; absent when the event gave none, and empty for a request no document load owns (a worker's fetch), which is read as absent. */
   loaderId?: string
   /** The status code of the response that redirected the request to this URL, when this event is a redirect hop (`redirectResponse.status`). */
   redirectStatus?: number
@@ -209,9 +209,11 @@ export class PageRequestLog {
   start(event: PageRequestWillBeSent): PageRequestStartResult {
     this.endRedirectedHop(event)
     // A request of a document load that was seen before the latest entry request is no request of the entry load.
+    // The protocol gives an empty loader id to a request no document load owns (a worker's fetch), so it tells no load from another.
+    const loaderId = event.loaderId === '' ? undefined : event.loaderId
     const isEarlierLoad =
-      event.loaderId !== undefined && this.earlierLoaderIds.has(event.loaderId)
-    if (event.loaderId !== undefined) this.loaderIds.add(event.loaderId)
+      loaderId !== undefined && this.earlierLoaderIds.has(loaderId)
+    if (loaderId !== undefined) this.loaderIds.add(loaderId)
     const wallTimeMs = event.wallTime * MILLISECONDS_PER_SECOND
     const type =
       event.type === undefined ? undefined : PAGE_REQUEST_TYPES.get(event.type)
