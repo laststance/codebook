@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { refusalFailureOf } from '../utils/refusalFailureOf'
+import { baseStudyFormatOf } from '../utils/studyFormatOfConfiguration'
 
 import { armedEntry } from './utils/entryRenderHarness'
 import {
@@ -33,7 +34,9 @@ test('a server stop in a linked workspace library pauses, saves in format 9 and 
   const replayed = await replaySavedServerStop(context, study)
   // Assert
   const recorded = replayed.study.observations[0]!
-  assert.equal(replayed.study.version, 9)
+  // Format 26 over the format 9 rules, since the pause carries its pageRequests fact (Cycle 0167).
+  assert.equal(replayed.study.version, 26)
+  assert.equal(baseStudyFormatOf(replayed.study), 9)
   assert.equal(recorded.source.line, LIBRARY_RETURN_LINE)
   assert.equal(recorded.source.hash, sha256(LIBRARY_SOURCE))
   assert.equal(recorded.source.text, LIBRARY_SOURCE)

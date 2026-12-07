@@ -362,8 +362,8 @@ test('a replay with a press saves as .study.v21.json, lists as v21, repairs a lo
   await library.reconcile()
   const repaired = await library.readCheckpoint(study.id)
   await writeFile(
-    join(directory, `${newerId}.study.v26.json`),
-    '{"version":26}',
+    join(directory, `${newerId}.study.v27.json`),
+    '{"version":27}',
   )
   const withNewer = (await library.list()).map((entry) => entry.format).sort()
   // Assert
@@ -603,13 +603,13 @@ test('Codebook 0.2.102 lists a .study.v21.json archive and its sidecar as saved 
   // Assert
   assert.deepEqual({ ...archive }, { id: 'a_b', version: 21 })
   assert.equal(sidecar, undefined)
-  assert.equal(READABLE_STUDY_VERSION, 25)
+  assert.equal(READABLE_STUDY_VERSION, 26)
   assert.equal(isOperationsStudyFormat(21), true)
   assert.equal(isOperationsStudyFormat(22), true)
-  assert.equal(isOperationsStudyFormat(26), false)
+  assert.equal(isOperationsStudyFormat(27), false)
   assert.doesNotThrow(() => assertReadableStudyFormat({ version: 21 }))
   assert.throws(
-    () => assertReadableStudyFormat({ version: 26 }),
-    /saved in format 26 by a newer Codebook; this Codebook reads formats up to 25/,
+    () => assertReadableStudyFormat({ version: 27 }),
+    /saved in format 27 by a newer Codebook; this Codebook reads formats up to 26/,
   )
 })

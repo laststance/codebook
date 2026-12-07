@@ -10,6 +10,7 @@ import {
 } from '../serverRenderHelp'
 import { captureStudy } from '../utils/captureStudy'
 import { configuredDomExpression } from '../utils/configuredDomExpression'
+import { baseStudyFormatOf } from '../utils/studyFormatOfConfiguration'
 
 import {
   serviceHostedEntryRun,
@@ -216,7 +217,7 @@ test('a mixed run asks the saved-session confirmation after the entry pause was 
   )
 })
 
-// Value: protects=AC 15 while paused: during an entry-render pause the run resource reads paused-server with the pause's inspection, source and continue arguments and the status words, Save keeps a format 8 study holding the pause, and no operation record says an input was dispatched; fails_when=the paused state is hidden, Save refuses or writes format 7, or an operation record reads dispatched; no_claim=the editor's Save command (captureStudy is the copy it makes)
+// Value: protects=AC 15 while paused: during an entry-render pause the run resource reads paused-server with the pause's inspection, source and continue arguments and the status words, Save keeps a study holding the pause by the format 8 rules (format 26 since the pause carries its pageRequests fact, Cycle 0167), and no operation record says an input was dispatched; fails_when=the paused state is hidden, Save refuses or writes format 7 rules, or an operation record reads dispatched; no_claim=the editor's Save command (captureStudy is the copy it makes)
 test('during an entry-render pause the run resource, a Save copy and the operation records match a server-action pause', async (context) => {
   // Arrange
   const run = await serviceHostedEntryRun(context)
@@ -238,7 +239,8 @@ test('during an entry-render pause the run resource, a Save copy and the operati
     ],
     [true, true, true],
   )
-  assert.equal(saved?.version, 8)
+  assert.equal(saved?.version, 26)
+  assert.equal(saved && baseStudyFormatOf(saved), 8)
   assert.deepEqual(
     saved?.observations.map((observation) => [
       observation.execution,
@@ -251,7 +253,7 @@ test('during an entry-render pause the run resource, a Save copy and the operati
   assert.equal(harness.inputsSeen(), 0)
 })
 
-// Value: protects=AC 15 declined confirmation: with the saved session and one operation, the learner declines the confirmation after the entry pause; the run stays ready, the operation is not run, and the partial study is format 8 and holds the entry pause; fails_when=the declined run loses the entry pause, writes format 7, or sends an input; no_claim=the real confirmation dialog (the environment's question is stubbed)
+// Value: protects=AC 15 declined confirmation: with the saved session and one operation, the learner declines the confirmation after the entry pause; the run stays ready, the operation is not run, and the partial study follows the format 8 rules (format 26 since the pause carries its pageRequests fact, Cycle 0167) and holds the entry pause; fails_when=the declined run loses the entry pause, writes format 7 rules, or sends an input; no_claim=the real confirmation dialog (the environment's question is stubbed)
 test('a declined confirmation after an entry pause leaves a partial format 8 study that holds the pause and sends no input', async (context) => {
   // Arrange
   const run = await serviceHostedEntryRun(
@@ -290,7 +292,8 @@ test('a declined confirmation after an entry pause leaves a partial format 8 stu
   assert.equal((declined as { code: string }).code, 'OPERATIONS_NOT_CONFIRMED')
   assert.equal(harness.inputsSeen(), 0)
   assert.equal(harness.run.view().operations?.[0]?.state, 'not-run')
-  assert.equal(saved?.version, 8)
+  assert.equal(saved?.version, 26)
+  assert.equal(saved && baseStudyFormatOf(saved), 8)
   assert.deepEqual(
     saved?.observations.map((observation) => [
       observation.execution,

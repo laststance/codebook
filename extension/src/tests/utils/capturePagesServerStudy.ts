@@ -22,7 +22,7 @@ export const PAGES_SERVER_STUDY_WORKSPACE_KEY = '0'.repeat(64)
  * @param context - The running test, which owns the harness cleanup.
  * @param extra - Harness options handed to {@link pagesServerService}.
  * @param frameName - The name of the paused frame (`getServerSideProps` by default).
- * @param options - `terminalSummary: true` publishes an explanation whose learning summary holds one observed step citing the run's terminal reference before the study is captured, as an agent does at the end of a run.
+ * @param options - `terminalSummary: true` publishes an explanation whose learning summary holds one observed step citing the run's terminal reference before the study is captured, as an agent does at the end of a run. `withoutPageRequests: true` removes the `pageRequests` fact from the run's pauses before the capture, as a pause that carried none (one before the entry load was requested), so the study keeps its base format.
  * @returns The study the writer produced and the run it came from.
  * @example const { study, run } = await capturePagesServerRun(context, { packageRoot: 'examples/web' }, 'getStaticProps')
  */
@@ -30,7 +30,7 @@ export async function capturePagesServerRun(
   context: TestContext,
   extra: PagesServerRunOptions = {},
   frameName = 'getServerSideProps',
-  options: { terminalSummary?: boolean } = {},
+  options: { terminalSummary?: boolean; withoutPageRequests?: boolean } = {},
 ): Promise<{
   study: RetainedStudy
   run: Awaited<ReturnType<typeof pagesServerService>>
@@ -90,6 +90,10 @@ export async function capturePagesServerRun(
       },
     })
   }
+  // A pause without the fact, as before the entry load was requested: the study keeps its base format.
+  if (options.withoutPageRequests)
+    for (const snapshot of harness.run.view().snapshots)
+      delete snapshot.pageRequests
   const study = await captureStudy(
     service,
     service.record(receipt),
@@ -103,11 +107,15 @@ export async function capturePagesServerRun(
  * Runs the study writer ({@link captureStudy}) on a Pages run that paused its `getServerSideProps` stop at the entry load (the debugger shows `count` 3 in a frame named `getServerSideProps`), was continued and completed, as the service saves it.
  * Used by the replay test of a saved Pages server run, and once at this change to produce `fixtures/pages-server-study-v0.2.74.0/pages-server-entry-load.study.v8.json`, the study file the rollback test reopens.
  * @param context - The running test, which owns the harness cleanup.
- * @returns The study the writer produced, before it is saved: format 8, one server-render pause with attribution entry-load.
- * @example const study = await capturePagesServerStudy(context) // study.version === 8
+ * @param options - `withoutPageRequests: true` captures the pause without its `pageRequests` fact (see {@link capturePagesServerRun}).
+ * @returns The study the writer produced, before it is saved: one server-render pause with attribution entry-load, format 26 over the format 8 rules with the pause's fact, format 8 without it.
+ * @example const study = await capturePagesServerStudy(context) // study.version === 26
  */
 export async function capturePagesServerStudy(
   context: TestContext,
+  options: { withoutPageRequests?: boolean } = {},
 ): Promise<RetainedStudy> {
-  return (await capturePagesServerRun(context)).study
+  return (
+    await capturePagesServerRun(context, {}, 'getServerSideProps', options)
+  ).study
 }

@@ -19,6 +19,7 @@ import { isSavedSourceAtStop } from './isSavedSourceAtStop'
 import { legacyStudyFormatOfConfiguration } from './legacyStudyFormatOfConfiguration'
 import { stopOfObservation } from './stopOfObservation'
 import {
+  baseStudyFormatOf,
   isOperationsStudyFormat,
   isReadableStudyFormatOfConfiguration,
   studyRulesVersionOf,
@@ -34,9 +35,13 @@ export function validateConfiguredStudyEvidence(
 ): void {
   const configuration = study.configuration
   // A new save is the current format of its kind: format 7 or 8 for a version 3 configuration (studyFormatOfConfiguration), the recorded-location format for versions 1 and 2; an older archive keeps the format its configuration implied when it was saved.
+  // A format 26 study holds any version 3 configuration and is judged by its base format; versions 1 and 2 never hold it.
   if (
     configuration.version === OPERATIONS_CONFIG_VERSION
-      ? !isReadableStudyFormatOfConfiguration(study.version, configuration)
+      ? !isReadableStudyFormatOfConfiguration(
+          baseStudyFormatOf(study),
+          configuration,
+        )
       : isOperationsStudyFormat(study.version) ||
         (study.version !== RECORDED_LOCATION_STUDY_VERSION &&
           study.version !== legacyStudyFormatOfConfiguration(configuration))

@@ -16,7 +16,7 @@ import type * as NewerStudyFormatMessageModule from '../utils/newerStudyFormatMe
 import { pauseLabelOf } from '../utils/pauseLabelOf'
 import { projectPauseNames } from '../utils/projectPauseNames'
 import {
-  isModuleEvaluationUpgrade,
+  isEvidenceFormatMove,
   studyFormatOfEvidence,
 } from '../utils/studyFormatOfConfiguration'
 import { validateConfiguredStudyEvidence } from '../utils/validateConfiguredStudyEvidence'
@@ -259,7 +259,7 @@ test('a run saved at format 8, 9 or 12 moves to format 14 at the checkpoint that
   ])
 })
 
-// Value: protects=OV-E3 the checkpoint rule lets a Next study move up to format 14 from 8, 9, 12 and 13 and never back down or sideways; fails_when=isModuleEvaluationUpgrade refuses 13 to 14 or accepts 14 to 13; no_claim=a live run
+// Value: protects=OV-E3 the checkpoint rule lets a Next study move up to format 14 from 8, 9, 12 and 13 and never back down or sideways; fails_when=isEvidenceFormatMove refuses 13 to 14 or accepts 14 to 13; no_claim=a live run
 test('a checkpoint may move from format 8, 9, 12 or 13 up to 14, never from 14 back to 13', () => {
   // Arrange
   const moves = [
@@ -272,7 +272,7 @@ test('a checkpoint may move from format 8, 9, 12 or 13 up to 14, never from 14 b
   ] as const
   // Act
   const allowed = moves.map(([prior, next]) =>
-    isModuleEvaluationUpgrade(prior, next),
+    isEvidenceFormatMove(prior, next),
   )
   // Assert
   assert.deepEqual(allowed, [true, true, true, true, false, false])

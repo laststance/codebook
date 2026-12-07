@@ -13,6 +13,7 @@ import { describePauseName } from '../utils/describePauseName'
 import { projectPageLoadStatus } from '../utils/projectPageLoadStatus'
 import { projectPauseNames } from '../utils/projectPauseNames'
 import { serverRenderAttributionOf } from '../utils/serverRenderAttributionOf'
+import { baseStudyFormatOf } from '../utils/studyFormatOfConfiguration'
 
 import { createOperationsStudy } from './utils/createOperationsStudy'
 import { serviceHostedEntryRun } from './utils/entryRenderService'
@@ -312,8 +313,9 @@ test('a run with an entry-render stop and an operation without a stop is saved a
   const library = new LearningLibrary(directory, WORKSPACE_KEY)
   await library.saveStudy(saved!)
   const reopened = await library.readStudy(saved!.id)
-  // Assert
-  assert.equal(reopened.version, 8)
+  // Assert: format 26 over the format 8 rules, since the pauses carry their pageRequests facts (Cycle 0167)
+  assert.equal(reopened.version, 26)
+  assert.equal(baseStudyFormatOf(reopened), 8)
   assert.deepEqual(
     reopened.operations?.map((operation) => operation.state),
     ['done'],

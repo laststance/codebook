@@ -2572,6 +2572,8 @@ export const STATIC_PAGE_STUDY_VERSION = 23
 export const HOLD_STUDY_VERSION = 24
 /** The format of a study saved from a version 3 `next-dev-webpack` configuration in which any stop (the top-level stop or an `additionalStops` entry) is a browser stop with `afterOperation: 0` (API 1.45): a compatibility format that keeps every fact of the underlying run's format, because the sealed configuration holds a stop an older strict reader refuses; it wins over every other format, a `hold` format 24 included. Its observation of that stop reads `execution: "browser"` and `attribution: "entry-load"` with no `operationIndex`; a configuration without such a stop keeps its earlier format; the suffix `.study.v25.json` makes Codebook 0.2.128 and older list such a study as saved by a newer Codebook and keep it. */
 export const ENTRY_BROWSER_STUDY_VERSION = 25
+/** The format of a version 3 study in which at least one observation holds the `pageRequests` fact its pause carried: the requests Codebook observed the page send to the application, saved key for key. It keeps every field and rule of its base format, the format the same study takes without the fact (formats 7 to 25, as {@link studyFormatOfEvidence} gives it), plus `pageRequests`; a study none of whose observations holds the fact keeps its base format and its bytes. A run moves to it at the checkpoint that holds its first fact; the suffix `.study.v26.json` makes Codebook 0.2.162.0 and older list such a study as saved by a newer Codebook and keep it. */
+export const PAGE_REQUESTS_STUDY_VERSION = 26
 /** The longest HTTP method token an `apiRequest` fact may name. */
 export const API_REQUEST_METHOD_LIMIT_CHARS = 16
 /** The characters of an upper-cased HTTP method token an `apiRequest` fact may name: RFC 9110 `tchar` without lower-case letters (the producer upper-cases first). */
@@ -2591,7 +2593,7 @@ export const API_REQUEST_PATH_ELLIPSIS = '…'
 /** The fewest candidate requests an `unattributed` `several` fact may count. */
 export const API_REQUEST_SEVERAL_MIN_COUNT = 2
 /** The highest study format this Codebook reads; a saved study above it is listed as saved by a newer Codebook. */
-export const READABLE_STUDY_VERSION = ENTRY_BROWSER_STUDY_VERSION
+export const READABLE_STUDY_VERSION = PAGE_REQUESTS_STUDY_VERSION
 /** The replay's operation marks closer than this many pixels stack vertically instead of overlapping. */
 export const OPERATION_MARK_STACK_PX = 24
 /** Below this webview width in pixels the operation marks show their numbers only. */
@@ -2603,6 +2605,12 @@ export const CONFIGURED_STUDY_METADATA_SUFFIX = '.study.meta.v3.json'
 // Highest existing version owns a logical study, including when its bytes are corrupt.
 // A change of the saved study format that an older Codebook cannot read takes the next format number and its own `.study.v<n>.json` suffix in this table; an older Codebook then lists such a study as saved by a newer one and keeps it, instead of failing on its schema.
 export const STUDY_STORAGE_FORMATS = [
+  {
+    version: PAGE_REQUESTS_STUDY_VERSION,
+    format: 'v26',
+    archiveSuffix: '.study.v26.json',
+    metadataSuffix: '.study.meta.v26.json',
+  },
   {
     version: ENTRY_BROWSER_STUDY_VERSION,
     format: 'v25',
@@ -4204,6 +4212,8 @@ export const ROUTE_HANDLER_REQUEST_LIMIT = 256
 export const API_REQUEST_COUNT_LIMIT = ROUTE_HANDLER_REQUEST_LIMIT
 /** The most requests one operation window of a pause's `pageRequests` fact lists, and the most the page request log keeps for it: the first eight accepted requests are enough to tell what the page sent after an operation's input, and the rest are only counted, so the fact and the log's memory stay small however many requests the page makes. */
 export const PAGE_REQUEST_FACT_LIMIT = 8
+/** The longest `sentence` a saved `pageRequests` fact may hold: the sentence repeats every listed path, so eight requests with {@link API_REQUEST_PATH_LIMIT_CHARS} paths (about 17,400 characters) exceed the {@link MAX_UI_TEXT_CHARS} of other saved texts. */
+export const PAGE_REQUESTS_SENTENCE_LIMIT_CHARS = 20_000
 /** The most page requests one run journals as `page.request-sent`; the later ones are only counted in the `page.requests-summary` at cleanup, so a page that polls cannot fill the run's journal. */
 export const PAGE_REQUEST_JOURNAL_LIMIT = 40
 /** The longest the pause waits for the page's connection to answer the flush that comes before a `pageRequests` fact is read: a request event and a pause travel on different connections, so one quiet request on the page's own connection (`Performance.getMetrics`, which the page answers also while a navigation waits for its response) proves the events sent before its answer have arrived. A later answer makes the fact `settled: false` and never fails the pause. */

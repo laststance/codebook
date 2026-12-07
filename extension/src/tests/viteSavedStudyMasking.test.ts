@@ -9,6 +9,7 @@ import { EvidenceIntegrityError } from '../errors'
 import { readResource } from '../resources'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { captureStudy } from '../utils/captureStudy'
+import { baseStudyFormatOf } from '../utils/studyFormatOfConfiguration'
 
 import { pausedViteRun } from './utils/pausedViteRun'
 
@@ -52,7 +53,9 @@ test('a .env value captured at a pause of a Vite app below the repository root i
   // Assert
   assert.ok(archive)
   assert.equal(JSON.stringify(archive).includes(SECRET), false)
-  assert.equal(archive.version, 10)
+  // Format 26 over the format 10 rules, since the pause carries its pageRequests fact (Cycle 0167).
+  assert.equal(archive.version, 26)
+  assert.equal(baseStudyFormatOf(archive), 10)
   assert.equal(
     'packageRoot' in archive.configuration && archive.configuration.packageRoot,
     'examples/react/basic',

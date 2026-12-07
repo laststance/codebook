@@ -20,6 +20,9 @@ import {
   OPERATIONS_STUDY_VERSION,
   PACKAGE_ROOT_STUDY_VERSION,
   ENTRY_BROWSER_STUDY_VERSION,
+  PAGE_REQUESTS_STUDY_VERSION,
+  PAGE_REQUEST_FACT_LIMIT,
+  PAGE_REQUESTS_SENTENCE_LIMIT_CHARS,
   HOLD_STUDY_VERSION,
   PRESS_STUDY_VERSION,
   REVERSE_PROXY_STUDY_VERSION,
@@ -130,6 +133,27 @@ const apiRequestWatchedSchema = z
     { message: 'devServerPort is kept only with a non-empty proxyPaths.' },
   )
 export type ApiRequestWatched = z.infer<typeof apiRequestWatchedSchema>
+/** An upper-case HTTP method token as a saved request fact (`apiRequest`, `pageRequests`) names it: the bound and pattern of {@link isKeepableRequestMethod}. */
+const requestMethodSchema = z
+  .string()
+  .max(API_REQUEST_METHOD_LIMIT_CHARS)
+  .regex(
+    API_REQUEST_METHOD_TOKEN_PATTERN,
+    'Use an upper-case HTTP method token.',
+  )
+/** A request's pathname as a saved request fact (`apiRequest`, `pageRequests`) keeps it: masked and cut to {@link API_REQUEST_PATH_LIMIT_CHARS}, never a query or a fragment. */
+const requestPathSchema = z
+  .string()
+  .max(API_REQUEST_PATH_LIMIT_CHARS)
+  .regex(
+    /^\/[^?#]*$/,
+    'Use a request path that starts with "/" and has no query or fragment.',
+  )
+  // Control characters never belong in a request path.
+  .regex(
+    /^[^\u0000-\u001F\u007F]*$/,
+    'Use a request path without control characters.',
+  )
 
 /**
  * The request a format 19 server pause was tied to: the one page request the API was serving when it paused (`attributed`, matched by time), or the reason no single request could be named (`unattributed`: none or several candidates).
@@ -141,25 +165,8 @@ export type ApiRequestWatched = z.infer<typeof apiRequestWatchedSchema>
 const apiRequestFactSchema = z.union([
   z.strictObject({
     state: z.literal('attributed'),
-    method: z
-      .string()
-      .max(API_REQUEST_METHOD_LIMIT_CHARS)
-      .regex(
-        API_REQUEST_METHOD_TOKEN_PATTERN,
-        'Use an upper-case HTTP method token.',
-      ),
-    path: z
-      .string()
-      .max(API_REQUEST_PATH_LIMIT_CHARS)
-      .regex(
-        /^\/[^?#]*$/,
-        'Use a request path that starts with "/" and has no query or fragment.',
-      )
-      // Control characters never belong in a request path.
-      .regex(
-        /^[^\u0000-\u001F\u007F]*$/,
-        'Use a request path without control characters.',
-      ),
+    method: requestMethodSchema,
+    path: requestPathSchema,
     operation: z.number().int().min(1).max(REPOSITORY_OPERATION_LIMIT),
     basis: z.literal('time-window'),
     sentence: z.string().min(1).max(MAX_UI_TEXT_CHARS),
@@ -185,6 +192,54 @@ const apiRequestFactSchema = z.union([
     ),
 ])
 export type ApiRequestFact = z.infer<typeof apiRequestFactSchema>
+/** One request of the page to the application as a pause's `pageRequests` fact lists it: its method and path, never a query, a fragment, a header or a body. */
+const pageRequestSchema = z
+  .strictObject({
+    method: requestMethodSchema,
+    /** The masked pathname, within the request path bound. */
+    path: requestPathSchema,
+    /** The resource type of `Network.requestWillBeSent`, in lower case. */
+    type: z.enum(['document', 'xhr', 'fetch']),
+    /** Milliseconds between the window's start and the request. */
+    sentAfterMs: z.number().int().nonnegative(),
+    /** How far the request has come: no end seen yet, the response's status code arrived (its body may still be arriving), or the load failed or was cancelled. */
+    state: z.enum(['unanswered', 'answered', 'failed']),
+    /** The response's status code, when `state` is `answered`. */
+    status: z.number().int().min(100).max(599).optional(),
+    /** Present only when the answer did not come straight from the network: the browser's own cache (memory, disk or prefetch; it may have confirmed the answer with the server) or a service worker (it may have passed the request on), and Codebook did not observe whether the application's server was asked. */
+    answeredBy: z.enum(['browser-cache', 'service-worker']).optional(),
+  })
+  // A status code arrives with an answer only.
+  .refine(
+    (request) => request.status === undefined || request.state === 'answered',
+    'Use a status only with state answered.',
+  )
+/**
+ * The `pageRequests` fact of a pause: the requests Codebook observed the page send to the application in the pause's operation window, with the sentence the chat relays; or, for a page whose requests cannot be observed, that sentence alone.
+ * Why it exists: at a browser pause the source line alone does not prove a sent request, so every pause of a version 3 run carries what the page really sent, and a format 26 study keeps the fact key for key, so the replay shows the words the chat relayed. Built by {@link PageRequestLog.factAt} (its `sentence` from {@link describePageRequests}); read by {@link configuredObservationSchema}. The TypeScript type {@link PageRequestsFact} is inferred from it.
+ * @example
+ * pageRequestsFactSchema.parse({ available: true, sinceOperation: 1, requests: [], omitted: 0, settled: true, basis: 'observed', sentence: "No request of the page to the application was observed between operation 1's input and this pause." })
+ */
+export const pageRequestsFactSchema = z.discriminatedUnion('available', [
+  z.strictObject({
+    available: z.literal(true),
+    /** The operation whose input opens the window: the last one whose input was sent at or before the pause's own time; 0 = since the entry navigation was requested. */
+    sinceOperation: z.number().int().nonnegative(),
+    /** Oldest first: those of the window's first {@link PAGE_REQUEST_FACT_LIMIT} accepted requests that were sent at or before the pause's own time. */
+    requests: z.array(pageRequestSchema).max(PAGE_REQUEST_FACT_LIMIT),
+    /** The window's accepted requests beyond the first eight, counted when the fact is built and only when all of those eight are listed; 0 when the pause's own time left one of them out, since the page's requests arrive in the order they were sent, so every later one was sent after the pause too. They are not listed. */
+    omitted: z.number().int().nonnegative(),
+    /** False when the page's connection did not answer the flush in time, so the list may miss a request. */
+    settled: z.boolean(),
+    basis: z.literal('observed'),
+    sentence: z.string().min(1).max(PAGE_REQUESTS_SENTENCE_LIMIT_CHARS),
+  }),
+  z.strictObject({
+    available: z.literal(false),
+    basis: z.literal('observed'),
+    sentence: z.string().min(1).max(PAGE_REQUESTS_SENTENCE_LIMIT_CHARS),
+  }),
+])
 export const configuredObservationSchema = z.strictObject({
   id: shortText,
   itemId: repositoryItemSchema,
@@ -225,6 +280,8 @@ export const configuredObservationSchema = z.strictObject({
   scope: z.literal('module').optional(),
   // Format 19 only (checked by assertObservationFormatFields): on every server observation of an `expo-web-dev` run that declared `apiServer`, the page request the API pause was tied to, or why none was.
   apiRequest: apiRequestFactSchema.optional(),
+  // Format 26 only (checked by assertObservationFormatFields): the requests Codebook observed the page send to the application at this pause, as the pause carried them.
+  pageRequests: pageRequestsFactSchema.optional(),
   operationIndex: z
     .number()
     .int()
@@ -338,6 +395,7 @@ export const configuredStudySchema = z.strictObject({
     z.literal(STATIC_PAGE_STUDY_VERSION),
     z.literal(HOLD_STUDY_VERSION),
     z.literal(ENTRY_BROWSER_STUDY_VERSION),
+    z.literal(PAGE_REQUESTS_STUDY_VERSION),
   ]),
   workspaceKey: repositoryHashSchema,
   id: studyIdSchema,

@@ -24,7 +24,7 @@ import { decodeConfiguredStudy } from '../utils/decodeConfiguredStudy'
 import type * as NewerStudyArchiveModule from '../utils/newerStudyArchive'
 import {
   evidenceFormatOfStudy,
-  isModuleEvaluationUpgrade,
+  isEvidenceFormatMove,
   isOperationsStudyFormat,
   studyFormatOfConfiguration,
   studyFormatOfEvidence,
@@ -304,8 +304,8 @@ test('studyFormatOfEvidence keeps format 18 for every pause kind and still gives
   // Assert
   assert.deepEqual(withLibraryFormats, [18, 18, 18, 18])
   assert.deepEqual(plainFormats, [12, 13, 14, 9])
-  assert.equal(isModuleEvaluationUpgrade(9, 18), false)
-  assert.equal(isModuleEvaluationUpgrade(18, 12), false)
+  assert.equal(isEvidenceFormatMove(9, 18), false)
+  assert.equal(isEvidenceFormatMove(18, 12), false)
 })
 
 // Value: protects=T3 / A1 the acceptance stop of Cycle 0098 (a server stop in the Example's module evaluation) saves as .study.v18.json beside its metadata, reopens with its scope, attribution and library facts and is listed as v18; fails_when=format 18 refuses scope module, drops the library facts, or the storage table lacks v18; no_claim=a live run writes it
@@ -441,12 +441,12 @@ test('format 18 is a stored and readable format and a format above the readable 
     metadataSuffix: '.study.meta.v18.json',
   })
   assert.equal(NEXT_LIBRARY_STUDY_VERSION, 18)
-  assert.equal(READABLE_STUDY_VERSION, 25)
+  assert.equal(READABLE_STUDY_VERSION, 26)
   assert.equal(isOperationsStudyFormat(18), true)
   assert.doesNotThrow(() => assertReadableStudyFormat({ version: 18 }))
   assert.throws(
-    () => assertReadableStudyFormat({ version: 26 }),
-    /saved in format 26 by a newer Codebook; this Codebook reads formats up to 25/,
+    () => assertReadableStudyFormat({ version: 27 }),
+    /saved in format 27 by a newer Codebook; this Codebook reads formats up to 26/,
   )
 })
 

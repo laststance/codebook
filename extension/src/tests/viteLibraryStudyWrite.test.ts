@@ -12,6 +12,7 @@ import { StudyService } from '../service'
 import { captureStudy } from '../utils/captureStudy'
 import { decodeConfiguredStudy } from '../utils/decodeConfiguredStudy'
 import { describeStudyLibraryLine } from '../utils/describeStudyLibraryLine'
+import { baseStudyFormatOf } from '../utils/studyFormatOfConfiguration'
 
 import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -175,8 +176,9 @@ async function savedLibraryStudy(
 test('a library run is saved as format 16 with its final facts and the replay sentence', async (context) => {
   // Arrange / Act
   const study = await savedLibraryStudy(context, 'packed')
-  // Assert
-  assert.equal(study?.version, 16)
+  // Assert: format 26 over the format 16 rules, since the pause carries its pageRequests fact (Cycle 0167)
+  assert.equal(study?.version, 26)
+  assert.equal(study && baseStudyFormatOf(study), 16)
   const facts: LibraryRunFacts | undefined =
     study && 'library' in study ? study.library : undefined
   assert.equal(facts?.observation, 'complete')
