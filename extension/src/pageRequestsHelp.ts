@@ -1,4 +1,5 @@
 import {
+  API_REQUEST_PATH_LIMIT_CHARS,
   PAGE_REQUEST_STATUS_MAX,
   PAGE_REQUEST_STATUS_MIN,
   PAGE_REQUESTS_MINIMUM_API,
@@ -63,8 +64,7 @@ export function pageRequestsHelp() {
         requests:
           'Oldest first, the requests of the window that were sent at or before the pause, at most the first eight of the window. Each is { method, path, type, sentAfterMs, state, status?, answeredBy? }.',
         'requests[].method': 'The HTTP method, such as GET or POST.',
-        'requests[].path':
-          "The URL's path only, with a learner secret masked. From the segment that holds a learner secret onward the path reads [masked]. Never a query, a fragment, a header or a body.",
+        'requests[].path': `The URL's path only, never a query, a fragment, a header or a body. A path is listed only when each of its segments is written in plain characters (ASCII letters, digits and . _ ~ - , @ : =) and the path is at most ${API_REQUEST_PATH_LIMIT_CHARS.toLocaleString('en-US')} characters long; any other path reads /[masked], because a value written with escapes has more spellings than Codebook compares. From the segment that holds a learner secret onward the path reads [masked]. In a listed path, each segment that holds a part of a value the run's mask hides (an env-file value such as /api/v1) reads [masked], so a path that starts with such a value is kept as /[masked]/….`,
         'requests[].type': 'document, xhr or fetch.',
         'requests[].sentAfterMs':
           "Milliseconds between the window's start (the operation's input, or the entry navigation for window 0) and the request.",
@@ -89,7 +89,7 @@ export function pageRequestsHelp() {
         "From API 1.49 a study saved from such a run keeps each pause's pageRequests exactly as the pause carried it, as study format 26, and its replay shows the fact's sentence with the selected moment. A moment of such a study whose pause carried no fact reads: Page requests were not recorded at this moment. A study saved by an older Codebook holds no pageRequests, and its replay shows no page-request line, which says nothing about requests.",
       rules: [
         'Say that the page sent a request only when pageRequests.requests lists it, by method and path, and relay pageRequests.sentence as it is.',
-        "In a run with an apiServer the pause's apiRequest names an observed request too, also when pageRequests does not list it (only the window's first eight are listed). A listed path that ends with [masked] was cut at a learner secret, so compare it with another path only up to that segment. A listed path that starts /[masked]/, or is /[masked] whole, may instead have had its start hidden by the run's mask (an env-file value such as /api/v1), so compare it with another path only by what follows /[masked].",
+        "In a run with an apiServer the pause's apiRequest names an observed request too, also when pageRequests does not list it (only the window's first eight are listed). A [masked] segment does not say what it hides, so compare two paths only by their other segments, and never say what a [masked] segment held.",
         "Every listed request was sent at or before the pause. At a browser pause the page's code stands still, so no listed request is the one the paused line is about to send, even when a listed request has the same method and path (a page that polls, for example).",
         "When it lists no request for what the paused code is about to do (an empty list, or a list without that path) and omitted is 0, say that no such request was observed yet at this pause. Never say that none was sent: a source line alone never proves a sent request, and a request sent after the pause's own time is not in the list. When omitted is above 0, say only that the request is not among the listed ones: it may be among the unlisted.",
         'Both wordings (no such request was observed yet; not among the listed ones when omitted is above 0) hold wherever you write about that pause: in the chat, in the explanation you save for it, in your closing answer and in the summary you save. A wording such as "has not sent it yet", "the server has not been reached yet", "has not started talking to the server" or "never sent a request until this line ran" states an absence as a fact, which Codebook did not observe.',
