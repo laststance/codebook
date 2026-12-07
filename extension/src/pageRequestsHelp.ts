@@ -28,7 +28,7 @@ export function pageRequestsHelp() {
           'Oldest first, the requests of the window that were sent at or before the pause, at most the first eight of the window. Each is { method, path, type, sentAfterMs, state, status?, answeredBy? }.',
         'requests[].method': 'The HTTP method, such as GET or POST.',
         'requests[].path':
-          "The URL's path only, with a learner secret masked. Never a query, a fragment, a header or a body.",
+          "The URL's path only, with a learner secret masked. From the segment that holds a learner secret onward the path reads [masked]. Never a query, a fragment, a header or a body.",
         'requests[].type': 'document, xhr or fetch.',
         'requests[].sentAfterMs':
           "Milliseconds between the window's start (the operation's input, or the entry navigation for window 0) and the request.",
@@ -37,7 +37,7 @@ export function pageRequestsHelp() {
         'requests[].status':
           "The response's status code, present only when state is answered.",
         'requests[].answeredBy':
-          "Present only when the answer did not come from the network: browser-cache (the browser's own cache answered) or service-worker. Such a request did not reach the application's server.",
+          "Present only when the answer did not come straight from the network: browser-cache (the browser's own cache gave the answer; it may have confirmed it with the server) or service-worker (a service worker gave the answer; it may have passed the request on). Codebook did not observe whether the server was asked.",
         omitted:
           "How many accepted requests of the window lie beyond its first eight. It is counted only when all of those first eight are listed at this pause; when the pause's own time left one of them out, every later request was sent after the pause too, and omitted is 0. A request you look for may be among the omitted ones.",
         settled:
@@ -56,7 +56,7 @@ export function pageRequestsHelp() {
         "Every listed request was sent at or before the pause. At a browser pause the page's code stands still, so no listed request is the one the paused line is about to send, even when a listed request has the same method and path (a page that polls, for example).",
         "When it lists no request for what the paused code is about to do (an empty list, or a list without that path) and omitted is 0, say that no such request was observed yet at this pause. Never say that none was sent: a source line alone never proves a sent request, and a request sent after the pause's own time is not in the list. When omitted is above 0, say only that the request is not among the listed ones: it may be among the unlisted.",
         'When settled is false, say that the list may be incomplete. When omitted is above 0, say that more requests of the window are not listed.',
-        "answered says that the response's status arrived, not that the response is complete or that the server finished its work, and failed includes a request the page cancelled. Say that a request completed only when something you observed shows it. A request answered by the browser's cache or a service worker (answeredBy) did not reach the server: never say that the server answered it.",
+        "answered says that the response's status arrived, not that the response is complete or that the server finished its work, and failed includes a request the page cancelled. Say that a request completed only when something you observed shows it. When answeredBy is present, say where the answer came from; never say that the server answered the request, and never that the server was not asked.",
         `When available is false, or codebook_status reports an API older than ${PAGE_REQUESTS_MINIMUM_API}, say that Codebook did not observe the page's requests wherever your explanation turns on a request, and never read that as no request having been sent. A pause that carries no pageRequests on API ${PAGE_REQUESTS_MINIMUM_API} or later (before the page's entry load was requested, or a run of another kind) says nothing about requests.`,
         'A listed request is an observed fact; which line of code caused it is source reasoning, so label it as such and name the paused line as its cause only when the source shows it.',
       ],

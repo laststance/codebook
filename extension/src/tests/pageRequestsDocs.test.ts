@@ -23,7 +23,7 @@ function readPackaged(...segments: string[]): Promise<string> {
   return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
 }
 
-// Value: protects=the bundled skill tells the chat, within the first 46,080 bytes that Antigravity's agent reads, to say the page sent a request only when pageRequests lists it, that a listed request was sent before the pause, to say "not observed yet" (never "none was sent") at a pause before the request and only "not among the listed ones" when requests are omitted, that answered is no completed response, that a request the browser's cache or a service worker answered (answeredBy) did not reach the server, that the absence of a request to another origin says nothing, to say Codebook did not observe the requests when the fact is unavailable or the API is older, and to keep a listed request apart from the line that caused it; fails_when=one of these rules, the API 1.48 gate or the unsettled-list clause leaves the paragraph, the paragraph moves out of the browser-run guidance (or the Browser runs paragraph it follows is gone), or its last byte reaches offset 46,080; no_claim=that a chat follows the paragraph (native checks own that)
+// Value: protects=the bundled skill tells the chat, within the first 46,080 bytes that Antigravity's agent reads, to say the page sent a request only when pageRequests lists it, that a listed request was sent before the pause, to say "not observed yet" (never "none was sent") at a pause before the request and only "not among the listed ones" when requests are omitted, that answered is no completed response, that, when answeredBy reads browser-cache or service-worker, Codebook did not observe whether the server was asked (never that the server answered, never that it was not asked), that the absence of a request to another origin says nothing, to say Codebook did not observe the requests when the fact is unavailable or the API is older, and to keep a listed request apart from the line that caused it; fails_when=one of these rules, the API 1.48 gate or the unsettled-list clause leaves the paragraph, the paragraph moves out of the browser-run guidance (or the Browser runs paragraph it follows is gone), or its last byte reaches offset 46,080; no_claim=that a chat follows the paragraph (native checks own that)
 test('the bundled skill states the pageRequests rules for a browser pause inside its first 46,080 bytes', async () => {
   // Arrange
   const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
@@ -43,7 +43,7 @@ test('the bundled skill states the pageRequests rules for a browser pause inside
     'a source line alone never proves a sent request',
     'when `omitted` is above 0, say only that the request is not among the listed ones',
     "`answered` means that the response's status arrived, not that the response is complete",
-    'A request whose `answeredBy` reads `browser-cache` or `service-worker` did not reach the server: never say the server answered it.',
+    'When `answeredBy` reads `browser-cache` or `service-worker`, the answer came from there, and Codebook did not observe whether the server was asked: never say that the server answered it, and never that it was not asked.',
     'When `settled` is `false` the list may be incomplete: say so',
     "When `available` is `false` or the API is older than 1.48, say that Codebook did not observe the page's requests",
     'and a request to another origin is never listed, so its absence says nothing.',
@@ -58,7 +58,7 @@ test('the bundled skill states the pageRequests rules for a browser pause inside
   assert.equal(lastByteOffset < 46_080, true)
 })
 
-// Value: protects=codebook://help/repository-browser serves a "Page requests" section that names every field of the pageRequests fact (14, answeredBy included), what the window is, that only eight requests of it are listed and omitted counts the rest only when all eight are listed, that an answer of the browser's cache or a service worker did not reach the server, that only method and path are kept, that the fact is live only and the rules for what the chat says; fails_when=a field, the window, the eight-request limit, the path-only rule, the live-only note or a rule is missing from the served help, or the section is not served at all; no_claim=that the fields match the run's runtime object (the run tests own that)
+// Value: protects=codebook://help/repository-browser serves a "Page requests" section that names every field of the pageRequests fact (14, answeredBy included), what the window is, that only eight requests of it are listed and omitted counts the rest only when all eight are listed, that an answer of the browser's cache or a service worker leaves it unobserved whether the server was asked, that a path reads [masked] from the segment that holds a learner secret, that only method and path are kept, that the fact is live only and the rules for what the chat says; fails_when=a field, the window, the eight-request limit, the path-only rule, the live-only note or a rule is missing from the served help, or the section is not served at all; no_claim=that the fields match the run's runtime object (the run tests own that)
 test('the served repository-browser help documents the pageRequests fact, its window, its limits and the rules for the chat', async (context) => {
   // Arrange
   const harness = await createHarness()
@@ -84,8 +84,9 @@ test('the served repository-browser help documents the pageRequests fact, its wi
     'and omitted is 0, say that no such request was observed yet at this pause. Never say that none was sent',
     'When omitted is above 0, say only that the request is not among the listed ones',
     "answered says that the response's status arrived, not that the response is complete",
-    "A request answered by the browser's cache or a service worker (answeredBy) did not reach the server: never say that the server answered it.",
-    "Present only when the answer did not come from the network: browser-cache (the browser's own cache answered) or service-worker. Such a request did not reach the application's server.",
+    'When answeredBy is present, say where the answer came from; never say that the server answered the request, and never that the server was not asked.',
+    "Present only when the answer did not come straight from the network: browser-cache (the browser's own cache gave the answer; it may have confirmed it with the server) or service-worker (a service worker gave the answer; it may have passed the request on). Codebook did not observe whether the server was asked.",
+    'From the segment that holds a learner secret onward the path reads [masked].',
     "How many accepted requests of the window lie beyond its first eight. It is counted only when all of those first eight are listed at this pause; when the pause's own time left one of them out, every later request was sent after the pause too, and omitted is 0. A request you look for may be among the omitted ones.",
     "the last operation whose input was sent at or before the pause's own time",
     'Each is { method, path, type, sentAfterMs, state, status?, answeredBy? }.',
@@ -129,7 +130,7 @@ test('the README describes the pageRequests fact, what the chat says with it and
     "a pause before the page's entry load is requested carries none",
     "Only `http` and `https` requests to the application's own origin count, and in a run with an `apiServer` those to that API server; a request to another origin is never listed.",
     "A request is listed by method and path only, never with its query, a header or a body, oldest first, as the window's first eight requests sent at or before the pause",
-    "its response's status arrived (the response itself may still be arriving), or it failed or was cancelled, and when the browser's own cache or a service worker gave the answer, it says so, because such a request did not reach the server;",
+    "its response's status arrived (the response itself may still be arriving), or it failed or was cancelled, and when the browser's own cache or a service worker gave the answer, it says so, because Codebook then did not observe whether the server was asked;",
     'when the window holds more than the eight listed, it says only that the request is not among the listed ones',
     "The chat says the page sent a request only when the list shows it and relays the fact's sentence as it is",
     'it says that no such request was observed yet, never that none was sent, because a source line alone does not prove a sent request',

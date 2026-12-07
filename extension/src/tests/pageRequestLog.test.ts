@@ -13,11 +13,15 @@ const ENTRY_REQUESTED_MS = 1_000_000
 const OPERATION_1_DISPATCHED_MS = 1_002_000
 const OPERATION_2_DISPATCHED_MS = 1_010_000
 
-/** Makes a log of the application at `http://app.test:4321` whose mask changes nothing unless a test passes one. */
-function newLog(maskText: (text: string) => string = (text) => text) {
+/** Makes a log of the application at `http://app.test:4321` whose mask changes nothing, and which knows no learner secret, unless a test passes them. */
+function newLog(
+  maskText: (text: string) => string = (text) => text,
+  learnerSecrets: readonly string[] = [],
+) {
   return new PageRequestLog({
     isApplicationOrigin: (origin) => origin === APPLICATION_ORIGIN,
     maskText,
+    learnerSecrets: () => learnerSecrets,
   })
 }
 
@@ -165,6 +169,7 @@ test('a request to an https application origin is accepted with its path', () =>
   const log = new PageRequestLog({
     isApplicationOrigin: (origin) => origin === 'https://app.example.test',
     maskText: (text) => text,
+    learnerSecrets: () => [],
   })
   log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
   // Act
@@ -413,79 +418,227 @@ test('a learner secret that straddles the path bound is masked before the path i
   )
 })
 
-// Value: protects=a learner secret the page's URL carries with lower-case percent escapes is masked like one with upper-case escapes, and the kept path spells every escape in upper case (Cycle 0166 ship review, outside voice High, structured P0); fails_when=the path is masked as the browser spelled it, so `/search/caf%c3%a9` reaches the journal record, the fact and the sentence while the mask knows only `caf%C3%A9`; no_claim=other spellings of the same character (a precomposed and a decomposed é differ)
-test('a learner secret in a path with lower-case percent escapes is masked, and the kept path spells its escapes in upper case', () => {
+/** One request of the table below: the learner's secrets, the URL the page sent and the path the log keeps. */
+type SecretPathRow = {
+  name: string
+  secrets: readonly string[]
+  url: string
+  keptPath: string
+}
+
+/**
+ * Builds a request URL with a user name and a password in front of the application's host, from parts, so no such literal stands in this file.
+ * @param path - The path, query and fragment after the origin.
+ * @returns The URL as a page's XHR with credentials would send it.
+ * @example urlWithUserInfo('/api/x?q=1') // => a URL of the host app.test:4321 with a user name and a password before it
+ */
+function urlWithUserInfo(path: string): string {
+  const userInfo = ['reporter', 'plain-word'].join(':')
+  return `http://${userInfo}@app.test:4321${path}`
+}
+
+// Value: protects=a learner secret the page puts raw into a request path is found in decoded text, once, and the kept path ends at the segment that holds it, whatever the spelling the URL parser or the page gave it (Cycle 0166 ship fixing cycle 2, replacing the encoded-spelling search that every review round found a spelling to miss); fails_when=a secret spelled with upper- or lower-case escapes, holding `?`, `#`, a space, a tab, a backslash or a literal escape, overlapping another secret, with a trailing space at the URL's end or after a user name reaches the journal record or the fact as text, a later segment, a query or a fragment is kept after it, a secret made of `.` segments goes unmasked, or a path with no secret is rewritten; why_new=14 of the 21 rows were red at 295e5db38, and the 7 that pin behavior that already held there are `raw in the last segment`, `holding ?`, `holding #`, `with a space before the ?`, `ending with ?`, `wholly in the query` and `wholly in the fragment`; no_claim=a secret of no known spelling, a Bearer-prefixed token (the credential redaction owns it), a real page (the URLs are built by hand)
+test('a learner secret in a request path cuts the kept path at its segment, and no query, fragment or user name is kept', () => {
   // Arrange
-  const log = newLog((text) => maskLearnerSecretText(text, new Set(['café'])))
-  log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
-  // Act
-  const results = [
-    log.start(
-      requestEvent({
-        requestId: 'a',
-        url: `${APPLICATION_ORIGIN}/search/caf%c3%a9`,
-      }),
-    ),
-    log.start(
-      requestEvent({
-        requestId: 'b',
-        url: `${APPLICATION_ORIGIN}/files/%e2%9c%93`,
-      }),
-    ),
+  const rows: SecretPathRow[] = [
+    {
+      name: 'raw in the last segment',
+      secrets: ['hunter2'],
+      url: `${APPLICATION_ORIGIN}/users/hunter2`,
+      keptPath: '/users/[masked]',
+    },
+    {
+      name: 'in a middle segment: the later segments are dropped',
+      secrets: ['hunter2'],
+      url: `${APPLICATION_ORIGIN}/users/hunter2/settings/edit`,
+      keptPath: '/users/[masked]',
+    },
+    {
+      name: 'inside a segment: the whole segment is masked',
+      secrets: ['hunter2'],
+      url: `${APPLICATION_ORIGIN}/users/id-hunter2-x/settings`,
+      keptPath: '/users/[masked]',
+    },
+    {
+      name: 'sent with upper-case escapes',
+      secrets: ['café'],
+      url: `${APPLICATION_ORIGIN}/search/caf%C3%A9/more`,
+      keptPath: '/search/[masked]',
+    },
+    {
+      name: 'sent with lower-case escapes',
+      secrets: ['café'],
+      url: `${APPLICATION_ORIGIN}/search/caf%c3%a9/more`,
+      keptPath: '/search/[masked]',
+    },
+    {
+      name: 'holding ? before a query',
+      secrets: ['correct?staple'],
+      url: `${APPLICATION_ORIGIN}/search/correct?staple&page=2`,
+      keptPath: '/search/[masked]',
+    },
+    {
+      name: 'holding # before a fragment',
+      secrets: ['correct#horse'],
+      url: `${APPLICATION_ORIGIN}/search/correct#horse`,
+      keptPath: '/search/[masked]',
+    },
+    {
+      name: 'with a space before the ?',
+      secrets: ['two words?more'],
+      url: `${APPLICATION_ORIGIN}/search/two words?more&page=2`,
+      keptPath: '/search/[masked]',
+    },
+    {
+      name: 'ending with ? (an empty query)',
+      secrets: ['ends?'],
+      url: `${APPLICATION_ORIGIN}/search/ends?`,
+      keptPath: '/search/[masked]',
+    },
+    {
+      name: 'with a trailing space at the end of the URL, which the parser trims',
+      secrets: ['correct?horse '],
+      url: `${APPLICATION_ORIGIN}/search/correct?horse `,
+      keptPath: '/search/[masked]',
+    },
+    {
+      name: 'holding a tab, which the parser drops',
+      secrets: ['pass\tword'],
+      url: `${APPLICATION_ORIGIN}/x/pass\tword/more`,
+      keptPath: '/x/[masked]',
+    },
+    {
+      name: 'holding a backslash, which the parser reads as a slash',
+      secrets: ['back\\slash'],
+      url: `${APPLICATION_ORIGIN}/x/back\\slash/more`,
+      keptPath: '/x/[masked]',
+    },
+    {
+      name: 'holding a literal %2f, sent with lower-case escapes',
+      secrets: ['café%2fhome'],
+      url: `${APPLICATION_ORIGIN}/x/caf%c3%a9%2fhome/more`,
+      keptPath: '/x/[masked]',
+    },
+    {
+      name: 'holding a literal %2f, sent with upper-case escapes',
+      secrets: ['café%2fhome'],
+      url: `${APPLICATION_ORIGIN}/x/caf%C3%A9%2Fhome/more`,
+      keptPath: '/x/[masked]',
+    },
+    {
+      name: 'two secrets where one is the start of the other, and a query after them',
+      secrets: ['alpha', 'alpha?beta'],
+      url: `${APPLICATION_ORIGIN}/search/alpha?beta&view=private`,
+      keptPath: '/search/[masked]',
+    },
+    {
+      name: 'after a user name and a password, which are not kept',
+      secrets: ['hunter2'],
+      url: urlWithUserInfo('/users/hunter2/edit'),
+      keptPath: '/users/[masked]',
+    },
+    {
+      name: 'no secret, after a user name and a password',
+      secrets: [],
+      url: urlWithUserInfo('/api/x?q=1'),
+      keptPath: '/api/x',
+    },
+    {
+      name: 'wholly in the query: the path is kept whole',
+      secrets: ['hunter2'],
+      url: `${APPLICATION_ORIGIN}/search/results?q=hunter2`,
+      keptPath: '/search/results',
+    },
+    {
+      name: 'wholly in the fragment: the path is kept whole',
+      secrets: ['hunter2'],
+      url: `${APPLICATION_ORIGIN}/search/results#hunter2`,
+      keptPath: '/search/results',
+    },
+    {
+      name: 'made of a .. segment: every path reads /[masked]',
+      secrets: ['x/../y'],
+      url: `${APPLICATION_ORIGIN}/dashboard/yearly`,
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'no secret: the path keeps its escapes as the URL gives them, and no query or fragment',
+      secrets: [],
+      url: `${APPLICATION_ORIGIN}/files/%e2%9c%93/caf%c3%a9?page=2#top`,
+      keptPath: '/files/%e2%9c%93/caf%c3%a9',
+    },
   ]
-  const fact = log.factAt({ pausedAtWallMs: 1_004_000, settled: true })
+  // Act
+  const kept = rows.map((row) => {
+    // The mask is the run's: it knows the learner's secrets too.
+    const log = newLog(
+      (text) => maskLearnerSecretText(text, new Set(row.secrets)),
+      row.secrets,
+    )
+    log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+    const result = log.start(requestEvent({ url: row.url }))
+    const fact = log.factAt({ pausedAtWallMs: 1_004_000, settled: true })
+    return [
+      row.name,
+      result.journal?.path,
+      fact.available && fact.requests.map((request) => request.path),
+    ]
+  })
   // Assert
   assert.deepEqual(
-    results.map((result) => result.journal?.path),
-    ['/search/[masked]', '/files/%E2%9C%93'],
+    kept,
+    rows.map((row) => [row.name, row.keptPath, [row.keptPath]]),
   )
-  assert.deepEqual(
-    fact.available && fact.requests.map((request) => request.path),
-    ['/search/[masked]', '/files/%E2%9C%93'],
-  )
-  assert.equal(fact.sentence.includes('caf'), false)
 })
 
-// Value: protects=a learner secret holding `?` or `#` that the page sends raw in a path is masked whole, before the URL's query and fragment are cut away, and no text of them is kept, also when the mask swallowed the path's end (Cycle 0166 ship review, specialist and adversarial Low); fails_when=the path is masked after the cut, so `/search/correct` (the secret's first part) reaches the journal record and the fact, or the text the URL parser put in the query after the masked secret (`&page=2`) is kept as part of the path; no_claim=that the run hands the fragment to the log (the run's own wiring reads request.urlFragment)
-test('a learner secret holding ? or # sent raw in a path is masked whole and no query or fragment text is kept', () => {
+// Value: protects=a learner secret that is one character long once the URL parser's dropped tabs are removed cuts only the request path, and no other text the run serves is rewritten (Cycle 0166 ship fixing cycle 2, outside voice and structured P1: `a` and three tabs made `p[masked]used` of `paused-browser`); fails_when=the run's general masker learns the parser's spelling of a secret, so that one character is masked in every text the run serves, or the path rule widens beyond the path of the request; no_claim=that a secret this short is a good secret
+test('a secret that is one character long without its tabs cuts the request path and masks no other text', () => {
   // Arrange
-  const log = newLog((text) =>
-    maskLearnerSecretText(
-      text,
-      new Set(['correct#horse', 'correct?staple', 'two words?more', 'ends?']),
-    ),
+  const secrets = new Set(['a\t\t\t'])
+  const log = newLog(
+    (text) => maskLearnerSecretText(text, secrets),
+    [...secrets],
   )
   log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
   // Act
-  const paths = [
-    '/search/correct#horse',
-    '/search/correct?staple',
-    '/search/correct?staple&page=2',
-    '/search/correct?staple?page=2#top',
-    // The parser spells the space as %20 in the path and leaves the rest in the query.
-    '/search/two words?more',
-    // An empty query: only the sent URL still holds the secret's last character.
-    '/search/ends?',
-    '/search/plain?page=2#top',
-  ].map(
-    (path, index) =>
-      log.start(
-        requestEvent({
-          requestId: `r${index}`,
-          url: `${APPLICATION_ORIGIN}${path}`,
-        }),
-      ).journal?.path,
+  const result = log.start(
+    requestEvent({ url: `${APPLICATION_ORIGIN}/dashboard/yearly` }),
+  )
+  const otherText = maskLearnerSecretText('paused-browser', secrets)
+  // Assert
+  assert.equal(result.journal?.path, '/[masked]')
+  assert.equal(otherText, 'paused-browser')
+})
+
+// Value: protects=the log reads the learner's secrets when a request starts, not when the log was made, because the learner types a secret during the run; fails_when=the log copies the secrets at its construction, so a secret typed for operation 1 reaches the journal record and the fact of a request the page sends afterwards; no_claim=how the run keeps its secrets (the run test drives them)
+test('a secret the learner types after the log was made cuts the path of a later request', () => {
+  // Arrange
+  const learnerSecrets: string[] = []
+  const log = new PageRequestLog({
+    isApplicationOrigin: (origin) => origin === APPLICATION_ORIGIN,
+    maskText: (text) => text,
+    learnerSecrets: () => learnerSecrets,
+  })
+  log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+  // Act
+  const before = log.start(
+    requestEvent({
+      requestId: 'a',
+      url: `${APPLICATION_ORIGIN}/users/hunter2/edit`,
+    }),
+  )
+  learnerSecrets.push('hunter2')
+  const after = log.start(
+    requestEvent({
+      requestId: 'b',
+      url: `${APPLICATION_ORIGIN}/users/hunter2/edit`,
+    }),
   )
   // Assert
-  assert.deepEqual(paths, [
-    '/search/[masked]',
-    '/search/[masked]',
-    '/search/[masked]',
-    '/search/[masked]',
-    '/search/[masked]',
-    '/search/[masked]',
-    '/search/plain',
-  ])
+  assert.deepEqual(
+    [before.journal?.path, after.journal?.path],
+    ['/users/hunter2/edit', '/users/[masked]'],
+  )
 })
 
 // Value: protects=AC2 a request is placed in the window of the last operation whose input was sent at or before the page sent it: 0 before the first operation, the operation's own number between two inputs and exactly at an input; fails_when=a request exactly at a dispatch time lands in the earlier window, or a request before the first operation is given a number; no_claim=the shared window function's own rows (operationWindowOf.test.ts)
@@ -580,19 +733,28 @@ test('a second entry request starts window 0 afresh, so the earlier load’s req
   assert.deepEqual(log.summary(), { accepted: 10, journaled: 10 })
 })
 
-// Value: protects=a warm-up request whose event arrives after the real entry load was requested is no request of the real load (Cycle 0166 ship review, four readers): sent before the entry request's time, it is neither listed nor counted as omitted, while the summary counts it and it is journaled, as the warm-up's other requests are; fails_when=the request lands in the fresh window 0 at 0 ms, so the real entry load's pause lists the warm-up's document request as its own; no_claim=a request the old document sends after the real load was requested (it is sent after the entry request's time)
-test('a warm-up request whose event arrives after the real entry request is neither listed nor counted as omitted, but is journaled and summarised', () => {
-  // Arrange: the warm-up load was requested at 1000 s and the real load at 1001 s
+// Value: protects=a request of an earlier document load is told by its loader id, not by a clock (Cycle 0166 ship fixing cycle 2, red team): a warm-up request whose event arrives after the real entry request is neither listed nor counted as omitted, also when its send time reads later than the entry request's time, while the summary counts it and it is journaled; fails_when=the earlier load is told by comparing Chrome's send time with the extension host's clock, so a warm-up request stamped after the entry request's time lands in the fresh window 0 and the real entry load's pause lists it as its own; no_claim=a request of the earlier document that has no loader id (it is kept as before), and a request the old document sends before its first event reached the log
+test('a late request of the warm-up load is neither listed nor counted as omitted, but is journaled and summarised, whatever its send time reads', () => {
+  // Arrange: the warm-up load, loader "warm", sent its document request, then the real load was requested at 1001 s
   const log = newLog()
   log.noteEntryRequested(ENTRY_REQUESTED_MS)
+  log.start(
+    requestEvent({
+      requestId: 'warm',
+      url: `${APPLICATION_ORIGIN}/dashboard`,
+      type: 'Document',
+      loaderId: 'warm',
+      wallTime: 1_000.1,
+    }),
+  )
   log.noteEntryRequested(1_001_000)
-  // Act: the warm-up's request, sent at 1000.9 s, arrives after the real entry request
+  // Act: a fetch of the warm-up document arrives late, stamped 20 ms after the real entry request, then the real entry document
   const late = log.start(
     requestEvent({
       requestId: 'warm-late',
-      url: `${APPLICATION_ORIGIN}/dashboard`,
-      type: 'Document',
-      wallTime: 1_000.9,
+      url: `${APPLICATION_ORIGIN}/api/warm`,
+      loaderId: 'warm',
+      wallTime: 1_001.02,
     }),
   )
   log.start(
@@ -600,6 +762,7 @@ test('a warm-up request whose event arrives after the real entry request is neit
       requestId: 'entry',
       url: `${APPLICATION_ORIGIN}/dashboard`,
       type: 'Document',
+      loaderId: 'entry',
       wallTime: 1_001.25,
     }),
   )
@@ -609,10 +772,10 @@ test('a warm-up request whose event arrives after the real entry request is neit
     accepted: true,
     journal: {
       method: 'GET',
-      path: '/dashboard',
-      type: 'document',
+      path: '/api/warm',
+      type: 'fetch',
       window: 0,
-      sentAfterMs: 0,
+      sentAfterMs: 20,
     },
   })
   assert.deepEqual(
@@ -622,7 +785,33 @@ test('a warm-up request whose event arrives after the real entry request is neit
     ],
     [[['/dashboard', 250]], 0],
   )
-  assert.deepEqual(log.summary(), { accepted: 2, journaled: 2 })
+  assert.deepEqual(log.summary(), { accepted: 3, journaled: 3 })
+})
+
+// Value: protects=the real entry document is listed even when its send time reads a few milliseconds before the entry request's time, as two clocks that differ by their resolution give (Cycle 0166 ship fixing cycle 2, red team); fails_when=a request is dropped from window 0 because its send time is earlier than the time Codebook noted for the entry request, so the pause of a coarse-clock host says that no request was observed although the entry document was sent; no_claim=how far two real clocks differ
+test('the real entry document stamped a few milliseconds before the entry request time is still listed', () => {
+  // Arrange: the entry load is requested at 1000.000 s
+  const log = newLog()
+  log.noteEntryRequested(ENTRY_REQUESTED_MS)
+  // Act: Chrome stamps the document request 5 ms earlier
+  log.start(
+    requestEvent({
+      requestId: 'entry',
+      url: `${APPLICATION_ORIGIN}/dashboard`,
+      type: 'Document',
+      loaderId: 'entry',
+      wallTime: 999.995,
+    }),
+  )
+  const fact = log.factAt({ pausedAtWallMs: 1_001_000, settled: true })
+  // Assert
+  assert.deepEqual(
+    fact.available && [
+      fact.requests.map(({ path, sentAfterMs }) => [path, sentAfterMs]),
+      fact.omitted,
+    ],
+    [[['/dashboard', 0]], 0],
+  )
 })
 
 // Value: protects=AC2 the three end states: a request with no end is unanswered, a response gives answered with its status, a failed load gives failed with no status; fails_when=a state or status is lost, or a failed request carries a status; no_claim=Network events from a real browser
@@ -831,6 +1020,94 @@ test('300 accepted requests in a window give the first 8 in order and omitted 29
       window2.omitted,
     ],
     [['/later'], 0],
+  )
+})
+
+// Value: protects=a redirect hop keeps where its redirect response came from (Cycle 0166 ship fixing cycle 2, outside voice and structured review): a redirect the browser's cache or a service worker gave reads answeredBy on the hop it ended, and one the network gave reads none; fails_when=the log takes only the redirect's status code, so a cached permanent redirect reads `status 301 received` as if the server had answered it; no_claim=the run's reading of redirectResponse (the run test owns it)
+test('a redirect hop ended by a cached or service worker redirect is listed with where its answer came from', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  for (const [requestId, firstPath] of [
+    ['cached', '/old-cached'],
+    ['worker', '/old-worker'],
+    ['network', '/old-network'],
+  ] as const)
+    log.start(
+      requestEvent({
+        requestId,
+        url: `${APPLICATION_ORIGIN}${firstPath}`,
+        type: 'Document',
+      }),
+    )
+  // Act: each request continues at its redirect's target
+  for (const [requestId, redirectAnsweredBy] of [
+    ['cached', 'browser-cache'],
+    ['worker', 'service-worker'],
+    ['network', undefined],
+  ] as const)
+    log.start(
+      requestEvent({
+        requestId,
+        url: `${APPLICATION_ORIGIN}/new-${requestId}`,
+        type: 'Document',
+        redirectStatus: 301,
+        redirectAnsweredBy,
+      }),
+    )
+  const fact = log.factAt({ pausedAtWallMs: 1_004_000, settled: true })
+  // Assert
+  assert.deepEqual(
+    fact.available &&
+      fact.requests.map(({ path, state, status, answeredBy }) => [
+        path,
+        state,
+        status,
+        answeredBy,
+      ]),
+    [
+      ['/old-cached', 'answered', 301, 'browser-cache'],
+      ['/old-worker', 'answered', 301, 'service-worker'],
+      ['/old-network', 'answered', 301, undefined],
+      ['/new-cached', 'unanswered', undefined, undefined],
+      ['/new-worker', 'unanswered', undefined, undefined],
+      ['/new-network', 'unanswered', undefined, undefined],
+    ],
+  )
+  assert.equal(
+    fact.sentence.includes(
+      "GET /old-cached (1500 ms after the input, status 301 received from the browser's cache); GET /old-worker (1500 ms after the input, status 301 received from a service worker); GET /old-network (1500 ms after the input, status 301 received);",
+    ),
+    true,
+  )
+})
+
+// Value: protects=the cut-off at a pause compares whole milliseconds (Cycle 0166 ship fixing cycle 2, outside voice Medium and structured P1): a request sent in the pause's own millisecond, with a fraction of it, is listed, and one sent in the next millisecond is not; fails_when=the request's fractional send time is compared with the pause's whole Date.now(), so a request sent 0.5 ms into the pause's own millisecond drops out of the list and the fact says that none was observed; no_claim=a real page's clock (the wall times are built by hand)
+test('a request sent a fraction of a millisecond into the pause’s own millisecond is listed, and one sent in the next millisecond is not', () => {
+  // Arrange
+  const log = logAfterOperation1()
+  log.start(
+    requestEvent({
+      requestId: 'same-millisecond',
+      url: `${APPLICATION_ORIGIN}/same`,
+      wallTime: 1_004.0005,
+    }),
+  )
+  log.start(
+    requestEvent({
+      requestId: 'next-millisecond',
+      url: `${APPLICATION_ORIGIN}/next`,
+      wallTime: 1_004.0015,
+    }),
+  )
+  // Act
+  const fact = log.factAt({ pausedAtWallMs: 1_004_000, settled: true })
+  // Assert
+  assert.deepEqual(
+    fact.available && [
+      fact.requests.map((request) => request.path),
+      fact.omitted,
+    ],
+    [['/same'], 0],
   )
 })
 

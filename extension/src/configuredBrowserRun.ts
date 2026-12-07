@@ -1759,12 +1759,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const configuration = this.definition.configuration
     if (configuration.version === OPERATIONS_CONFIG_VERSION) {
       this.operationsConfiguration = configuration
-      // The same origin test as the route-handler requests, plus the API server's own origin in a run with one; paths are masked as every text the run serves, and credential shapes are redacted as in captured values, also on an adapter without a mask of its own (Next).
+      // The same origin test as the route-handler requests, plus the API server's own origin in a run with one; paths are masked as every text the run serves, and credential shapes are redacted as in captured values, also on an adapter without a mask of its own (Next); a path is cut at the segment that holds a learner secret, read live because the learner can type one during the run.
       this.pageRequestLog = new PageRequestLog({
         isApplicationOrigin: (origin) =>
           this.isOwned(origin) ||
           this.apiRequests?.goesToApiOrigin(origin) === true,
         maskText: (text) => redactSecretText(this.maskRunText(text)),
+        learnerSecrets: () => this.learnerSecretValues,
       })
       for (const [index, operation] of declaredOperationsOf(
         configuration,
@@ -12232,7 +12233,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Feeds the run's page request log from the page's own `Network` events: each start (journaled as `page.request-sent` while the journal bound allows; a start without its own `wallTime` is timed at its receipt), each answer of the browser's cache, each response (with where it came from, {@link answerSourceOf}) and each failure. Once cleanup began ({@link cleanupOwned}) every event is ignored, so no request follows the `page.requests-summary` in the journal.
+   * Feeds the run's page request log from the page's own `Network` events: each start (journaled as `page.request-sent` while the journal bound allows; a start without its own `wallTime` is timed at its receipt), each answer of the browser's cache, each response (with where it came from, {@link answerSourceOf}; a redirect hop's response too) and each failure. Once cleanup began ({@link cleanupOwned}) every event is ignored, so no request follows the `page.requests-summary` in the journal.
    * Called by {@link observeParticipant} for the browser of a version 3 run; every pause then reads the log ({@link pageRequestsAt}).
    * @param cdp - The page's channel.
    * @param requestLog - The run's page request log.
@@ -12246,12 +12247,15 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       const { journal } = requestLog.start({
         requestId: event.requestId,
         method: event.request.method,
-        // The fragment comes apart from the URL; a secret the page put raw into a path may run on into it, so the log masks them together.
+        // The fragment comes apart from the URL; a secret the page put raw into a path may run on into it, so the log reads them together.
         url: `${event.request.url}${event.request.urlFragment ?? ''}`,
         type: event.type,
+        loaderId: event.loaderId,
         // An event without its own send time is timed at its receipt, so the request is still listed and counted.
         wallTime: event.wallTime ?? Date.now() / MILLISECONDS_PER_SECOND,
         redirectStatus: event.redirectResponse?.status,
+        redirectAnsweredBy:
+          event.redirectResponse && answerSourceOf(event.redirectResponse),
       })
       // Only the first requests of a run are journaled; the summary at cleanup counts the rest.
       if (journal) this.evidence.record('page.request-sent', journal)

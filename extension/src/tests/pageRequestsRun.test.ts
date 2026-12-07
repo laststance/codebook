@@ -684,6 +684,80 @@ test('at the entry render after a saved-session warm-up load, the fact lists onl
   )
 })
 
+// Value: protects=the run hands the log each request's loader id (Cycle 0166 ship fixing cycle 2, red team), so a request of the saved-session warm-up document whose event arrives after the real entry load was requested is told by its loader and is no request of the real load; fails_when=the run does not pass event.loaderId, so the warm-up page's late fetch is listed at the entry render as a request of the real load; why_new=the pure log's loader rows hand the id by hand, so the run's reading of the event is unproven; seam=none; pins=the late request is stamped 5 s before the entry request, so 295e5db38's clock rule dropped it too and this test is green there, and it is red when the run hands the log no loaderId; no_claim=a real browser's loader ids or clocks (the harness sends the events by hand)
+test('at the entry render after a saved-session warm-up load, a late request of the warm-up document is not listed', async (context) => {
+  // Arrange
+  const harness = await entryRenderHarness(context, SAVED_SESSION_WARM_UP)
+  const prepared = harness.run.prepare()
+  /** Sends one `Network.requestWillBeSent` of a document load, as the page's channel does. */
+  const sendOfLoader = (
+    requestId: string,
+    path: string,
+    type: 'Document' | 'Fetch',
+    loaderId: string,
+    wallTimeSeconds: number,
+  ): void =>
+    harness.emitPageEvent('Network.requestWillBeSent', {
+      requestId,
+      frameId: 'main',
+      request: { url: `${APP_ORIGIN}${path}`, method: 'GET' },
+      type,
+      loaderId,
+      wallTime: wallTimeSeconds,
+    })
+  await waitUntil(
+    () => harness.navigations.length >= 1,
+    'the warm-up navigation started',
+  )
+  sendOfLoader(
+    'warm',
+    '/dashboard',
+    'Document',
+    'warm-loader',
+    Date.now() / 1000,
+  )
+  harness.pageRequest.finish('warm', 200)
+  harness.answerNavigation()
+  await waitUntil(
+    () => harness.navigations.length >= 2,
+    'the entry navigation started',
+  )
+  // Act: the warm-up page's last fetch arrives after the real load was requested, then the real entry document; the server's render pauses
+  sendOfLoader(
+    'warm-late',
+    '/api/warm',
+    'Fetch',
+    'warm-loader',
+    Date.now() / 1000 - 5,
+  )
+  sendOfLoader(
+    'entry',
+    '/dashboard',
+    'Document',
+    'entry-loader',
+    Date.now() / 1000,
+  )
+  harness.server!.hit({ route: '/dashboard' })
+  const entryPause = await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the published entry-render pause',
+  )
+  const fact = plain(entryPause.pageRequests)
+  await harness.run.continue('server', entryPause.pause)
+  harness.answerNavigation()
+  harness.setDocumentReadyState('complete')
+  await prepared
+  // Assert
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    [
+      fact.requests.map((request) => [request.method, request.path]),
+      fact.omitted,
+    ],
+    [[['GET', '/dashboard']], 0],
+  )
+})
+
 // Value: protects=a pause during Codebook's own readiness request, before the browser opens and before the entry load was requested, carries no pageRequests, so the chat is not told about an entry load or a page connection that do not exist (Cycle 0166 review, OCR lenses 1, 3 and 4); fails_when=that pause carries an available fact whose sentence names the start of the entry load and a page connection that did not confirm; no_claim=a real Next server's module evaluation (the harness sends the recorded stack)
 test('a server pause in the readiness request, before the browser opens, carries no pageRequests', async (context) => {
   // Arrange
@@ -954,8 +1028,8 @@ test('a token in a request path of a Next run is redacted in the fact, its sente
   )
 })
 
-// Value: protects=a learner secret holding `#` that the page sends raw in a path is masked whole: the run hands the log the URL with the fragment the protocol gives apart (request.urlFragment), so the log masks the secret before the fragment is cut away (Cycle 0166 ship review, specialist Low); fails_when=the run passes request.url alone, so `/search/correct` (the secret's first part) reaches the fact; no_claim=a real browser's split of the URL (the harness sends the two fields by hand)
-test('a learner secret holding # that the page sends raw in a path is masked whole at the pause', async (context) => {
+// Value: protects=a learner secret the learner typed for the run cuts the page request's path at its segment, and the fact, its sentence and the journal agree (Cycle 0166 ship fixing cycle 2): the run hands the log the URL with the fragment the protocol gives apart (request.urlFragment) and reads its learner secrets live, so a secret holding `#` is found whole and a request with the secret in a middle segment keeps nothing after it; fails_when=the run passes request.url alone, so `/search/correct` (the secret's first part) reaches the fact, or hands the log no secrets, so the later segments `/edit` stay in the path, the sentence or the journal; no_claim=a real browser's split of the URL (the harness sends the two fields by hand)
+test('a learner secret typed for the run cuts the path of a page request in the fact, its sentence and the journal alike', async (context) => {
   // Arrange
   const harness = await configuredRuntimeHarness(context, undefined, [], {
     operations: {
@@ -975,7 +1049,7 @@ test('a learner secret holding # that the page sends raw in a path is masked who
   // Act
   const pause = await pauseWithEventsAtInput(
     harness,
-    (inputSentAt) =>
+    (inputSentAt) => {
       harness.emitPageEvent('Network.requestWillBeSent', {
         requestId: 'search',
         frameId: 'main',
@@ -986,7 +1060,18 @@ test('a learner secret holding # that the page sends raw in a path is masked who
         },
         type: 'Fetch',
         wallTime: inputSentAt,
-      }),
+      })
+      harness.emitPageEvent('Network.requestWillBeSent', {
+        requestId: 'profile',
+        frameId: 'main',
+        request: {
+          url: `${APP_ORIGIN}/users/correct%23horse/edit?page=2`,
+          method: 'GET',
+        },
+        type: 'Fetch',
+        wallTime: inputSentAt,
+      })
+    },
     'correct#horse',
   )
   // Assert
@@ -994,7 +1079,61 @@ test('a learner secret holding # that the page sends raw in a path is masked who
   assert.ok(fact?.available)
   assert.deepEqual(
     fact.requests.map((request) => request.path),
-    ['/search/[masked]'],
+    ['/search/[masked]', '/users/[masked]'],
+  )
+  assert.match(
+    fact.sentence,
+    /^Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: GET \/search\/\[masked\] \(\d+ ms after the input, no answer yet\); GET \/users\/\[masked\] \(\d+ ms after the input, no answer yet\)\.$/,
+  )
+  assert.deepEqual(
+    journaled(harness, 'page.request-sent').map(
+      (event) => (plain(event.detail) as { path: string }).path,
+    ),
+    ['/search/[masked]', '/users/[masked]'],
+  )
+})
+
+// Value: protects=the run hands the log where a redirect hop's own response came from (Cycle 0166 ship fixing cycle 2): a redirect the browser's disk cache gave reads answeredBy on the hop it ended and in its sentence; fails_when=the run passes only the redirect's status, so a cached permanent redirect reads `status 301 received` as if the server had answered it; no_claim=a real browser's redirect cache (the harness sends the events by hand)
+test('the browser pause lists a redirect hop that the browser’s cache gave with where its answer came from', async (context) => {
+  // Arrange
+  const harness = await browserStopRun(context)
+  // Act
+  const pause = await pauseWithEventsAtInput(harness, (inputSentAt) => {
+    harness.pageRequest.start(
+      'moved',
+      `${APP_ORIGIN}/old`,
+      'Document',
+      'main',
+      'GET',
+      inputSentAt,
+    )
+    harness.emitPageEvent('Network.requestWillBeSent', {
+      requestId: 'moved',
+      frameId: 'main',
+      request: { url: `${APP_ORIGIN}/new`, method: 'GET' },
+      type: 'Document',
+      wallTime: inputSentAt,
+      redirectResponse: { status: 301, fromDiskCache: true },
+    })
+  })
+  // Assert
+  const fact = plain(pause.pageRequests)
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    fact.requests.map((request) => [
+      request.path,
+      request.state,
+      request.status,
+      request.answeredBy,
+    ]),
+    [
+      ['/old', 'answered', 301, 'browser-cache'],
+      ['/new', 'unanswered', undefined, undefined],
+    ],
+  )
+  assert.match(
+    fact.sentence,
+    /GET \/old \(\d+ ms after the input, status 301 received from the browser's cache\); GET \/new \(\d+ ms after the input, no answer yet\)\.$/,
   )
 })
 
