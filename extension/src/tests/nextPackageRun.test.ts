@@ -90,8 +90,8 @@ async function savedFileNames(
   return readdir(directory)
 }
 
-// protects=AC 1/E12: a Pages server stop in getStaticProps of an app below a decoy root runs, saves as format 9 with packageRoot, and the saved study replays its recorded values, also after the package folder is removed; fails_when=the entry/route/seal read the decoy root (the run fails or pauses elsewhere), the study is saved without packageRoot or as another format, or the replay needs the folder; no_claim=a real Next server or editor (scripted inspector, stand-in launcher)
-test('a getStaticProps stop of a Pages app below the repository root saves as format 9 and replays after the app folder is removed', async (context) => {
+// protects=AC 1/E12: a Pages server stop in getStaticProps of an app below a decoy root runs, saves as format 26 over the format 9 rules (its pause carries its pageRequests fact) with packageRoot, and the saved study replays its recorded values, also after the package folder is removed; fails_when=the entry/route/seal read the decoy root (the run fails or pauses elsewhere), the study is saved without packageRoot or as another format, or the replay needs the folder; no_claim=a real Next server or editor (scripted inspector, stand-in launcher)
+test('a getStaticProps stop of a Pages app below the repository root saves as format 26 over the format 9 rules and replays after the app folder is removed', async (context) => {
   // Arrange
   const { study, run } = await capturePagesServerRun(
     context,
@@ -182,8 +182,8 @@ test('a packageRoot that links to the repository root serves no packageRoot, so 
   assert.equal(sha256(JSON.stringify(manifestBody)), manifestHash)
 })
 
-// protects=AC 3/E10: a packageRoot that is a symlinked alias inside the repository runs and the study saves the target's canonical path; fails_when=the alias is refused, the stop is judged outside the package, or the alias is saved; no_claim=an alias that leaves the repository (resolver tests)
-test('a symlinked alias packageRoot runs the target app and saves the target path in format 9', async (context) => {
+// protects=AC 3/E10: a packageRoot that is a symlinked alias inside the repository runs and the study, format 26 over the format 9 rules (its pause carries its pageRequests fact), saves the target's canonical path; fails_when=the alias is refused, the stop is judged outside the package, the study is saved as another format, or the alias is saved; no_claim=an alias that leaves the repository (resolver tests)
+test('a symlinked alias packageRoot runs the target app and saves the target path in format 26 over the format 9 rules', async (context) => {
   // Arrange
   const options = nestedPagesOptions({
     decoyRoot: true,

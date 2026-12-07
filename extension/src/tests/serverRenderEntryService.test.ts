@@ -253,8 +253,8 @@ test('during an entry-render pause the run resource, a Save copy and the operati
   assert.equal(harness.inputsSeen(), 0)
 })
 
-// Value: protects=AC 15 declined confirmation: with the saved session and one operation, the learner declines the confirmation after the entry pause; the run stays ready, the operation is not run, and the partial study follows the format 8 rules (format 26 since the pause carries its pageRequests fact, Cycle 0167) and holds the entry pause; fails_when=the declined run loses the entry pause, writes format 7 rules, or sends an input; no_claim=the real confirmation dialog (the environment's question is stubbed)
-test('a declined confirmation after an entry pause leaves a partial format 8 study that holds the pause and sends no input', async (context) => {
+// Value: protects=AC 15 declined confirmation: with the saved session and one operation, the learner declines the confirmation after the entry pause; the run stays ready, the operation is not run, and the partial study is format 26 over the format 8 rules (its pause carries its pageRequests fact) and holds the entry pause; fails_when=the declined run loses the entry pause, writes another format or the format 7 rules, or sends an input; no_claim=the real confirmation dialog (the environment's question is stubbed)
+test('a declined confirmation after an entry pause leaves a partial study, format 26 over the format 8 rules, that holds the pause and sends no input', async (context) => {
   // Arrange
   const run = await serviceHostedEntryRun(
     context,
