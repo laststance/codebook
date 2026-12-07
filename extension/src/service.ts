@@ -4495,7 +4495,7 @@ export class StudyService {
           actionId: snapshot.actionId,
           participant: snapshot.participant,
           capturePhase: snapshot.capturePhase,
-          // Only the labels the snapshot carries (a server-render pause); browser-only runs gain no key.
+          // Only the labels the snapshot carries (a server-render pause's labels; `pageRequests` at a pause of a run with operations); a pause without them gains no key.
           ...pauseLabelOf(snapshot),
           // A live field of a Pages pause only (never saved in a study): the data function the pause is inside.
           ...(runtime?.dataFunctions?.[snapshot.id]
