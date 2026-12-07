@@ -304,7 +304,7 @@ export async function readResource(
       ...serverRenderHelp(),
       // The saved-session section: what it keeps, where it lives, how to remove it and how the chat waits (API 1.15).
       ...savedSessionHelp(),
-      // The page-requests section: the live fact each pause of a browser run with operations carries and the rules for what the chat says with it (API 1.48).
+      // The page-requests section: the fact each pause of a browser run with operations carries (API 1.48), that a saved study keeps it (API 1.49) and the rules for what the chat says with it.
       ...pageRequestsHelp(),
       profile: CONFIGURED_PROFILE,
       configurationSchema: z.toJSONSchema(liveRepositoryConfigSchema, {

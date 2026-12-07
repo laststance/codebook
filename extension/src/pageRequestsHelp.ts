@@ -1,7 +1,7 @@
 import { PAGE_REQUESTS_MINIMUM_API } from './constants'
 
 /**
- * Builds the "Page requests" section of `codebook://help/repository-browser`: what the `pageRequests` fact of a pause holds, which requests it lists, what it never keeps, that it is live only, and the rules for what the chat says with it.
+ * Builds the "Page requests" section of `codebook://help/repository-browser`: what the `pageRequests` fact of a pause holds, which requests it lists, what it never keeps, that a study saved from API 1.49 keeps it and its replay shows it, and the rules for what the chat says with it.
  *
  * Why it exists: a chat at a browser pause before the page's request can only say that its code "is about to" send one, unless it knows that Codebook lists the requests it observed; it must also know that an empty list proves nothing was observed yet, never that nothing was sent. The skill's paragraph points here for the fields.
  * Called by the resource reader for the repository-browser help, which spreads it after {@link savedSessionHelp}.
@@ -50,7 +50,8 @@ export function pageRequestsHelp() {
       window:
         "The window of a pause is the time between the last operation's input and the pause (or, before the first operation, between the request of the entry load and the pause; a load Codebook repeats, as after the warm-up of a saved-session run, starts that window again). A request the page sends after the pause's own time, the moment Codebook first observed the pause, belongs to no earlier pause's fact.",
       kept: "A request counts only when it is an http or https request to the application's own origin (in a run with an apiServer also to that API server) and is a document, XHR or fetch request; the development server's own tooling requests (hot updates, static chunks, Metro's and Expo's development endpoints and the like) are left out. A request to any other origin is never listed, so its absence says nothing. Only the method and the path are kept, never a query, a fragment, a header or a body.",
-      live: 'The fact is live only. A saved study and its replay do not keep the list in this version, so never describe a request list as part of the replay.',
+      saved:
+        "From API 1.49 a study saved from such a run keeps each pause's pageRequests exactly as the pause carried it, as study format 26, and its replay shows the fact's sentence with the selected moment. A moment of such a study whose pause carried no fact reads: Page requests were not recorded at this moment. A study saved by an older Codebook holds no pageRequests, and its replay shows no page-request line, which says nothing about requests.",
       rules: [
         'Say that the page sent a request only when pageRequests.requests lists it, by method and path, and relay pageRequests.sentence as it is.',
         "In a run with an apiServer the pause's apiRequest names an observed request too, also when pageRequests does not list it (only the window's first eight are listed). A listed path that ends with [masked] was cut at a learner secret, so compare it with another path only up to that segment.",
