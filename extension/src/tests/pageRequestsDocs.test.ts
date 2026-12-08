@@ -24,7 +24,7 @@ function readPackaged(...segments: string[]): Promise<string> {
 }
 
 // pregate-literal: API_VERSION=1.48 the paragraph's title and gate name API 1.48, the API that added the live fact, which stays 1.48 after the current API moved on
-// Value: protects=the bundled skill tells the chat, within the first 46,080 bytes that Antigravity's agent reads, to say the page sent a request only when pageRequests lists it, that a listed request was sent before the pause, the kept-path rule (a path is listed only when each segment is written in plain characters and the path is at most 2,048 characters long, any other path reads /[masked], a learner secret cuts a listed path from its segment, a segment holding a part of a value the run's mask hides reads [masked] so a path that starts with one is kept as /[masked]/…, and a [masked] segment does not say what it hides, so paths are compared only by their other segments; Cycle 0167 ship review, second pass: the paragraph tied a trailing [masked] to a learner secret, which the run's mask also writes), to say "not observed yet" (never "none was sent") at a pause before the request and only "not among the listed ones" when requests are omitted, to keep that wording in the chat, the saved explanation, the closing answer and the saved summary and which wordings state an absence as a fact (Cycle 0166 Task 5.1: two chats wrote "has not been reached yet" and "never sent a request until" beside the relayed sentence), that answered is no completed response, that, when answeredBy reads browser-cache or service-worker, Codebook did not observe whether the server was asked (never that the server answered, never that it was not asked), that the absence of a request to another origin says nothing, to say Codebook did not observe the requests when the fact is unavailable or the API is older, to keep a listed request apart from the line that caused it, and that from API 1.49 the saved study keeps the fact as format 26 when at least one pause's fact was kept and its replay shows its sentence (Cycle 0167; the second ship review pass found the paragraph promising format 26 for every study, while a study none of whose facts was kept keeps its older format); fails_when=one of these rules, the API 1.48 gate, the unsettled-list clause or the API 1.49 saved-study sentence leaves the paragraph, the paragraph says the fact is live only or again ties a [masked] segment to one cause, the paragraph moves out of the browser-run guidance (or the Browser runs paragraph it follows is gone), or its last byte reaches offset 46,080; no_claim=that a chat follows the paragraph (native checks own that)
+// Value: protects=the bundled skill tells the chat, within the first 46,080 bytes that Antigravity's agent reads, to say the page sent a request only when pageRequests lists it, that a listed request was sent before the pause, never to say what /[masked] held (the request path rule itself, a path listed as sent or read /[masked], never in part, is pinned fact by fact in the README's, the help's and this paragraph's words by the same-words test below; Cycle 0167 ship review, third pass), to say "not observed yet" (never "none was sent") at a pause before the request and only "not among the listed ones" when requests are omitted, to keep that wording in the chat, the saved explanation, the closing answer and the saved summary and which wordings state an absence as a fact (Cycle 0166 Task 5.1: two chats wrote "has not been reached yet" and "never sent a request until" beside the relayed sentence), that answered is no completed response, that, when answeredBy reads browser-cache or service-worker, Codebook did not observe whether the server was asked (never that the server answered, never that it was not asked), that the absence of a request to another origin says nothing, to say Codebook did not observe the requests when the fact is unavailable or the API is older, to keep a listed request apart from the line that caused it, and that from API 1.49 the saved study keeps the fact as format 26 when at least one pause's fact was kept and its replay shows its sentence (Cycle 0167; the second ship review pass found the paragraph promising format 26 for every study, while a study none of whose facts was kept keeps its older format); fails_when=one of these rules, the API 1.48 gate, the unsettled-list clause or the API 1.49 saved-study sentence leaves the paragraph, the paragraph says the fact is live only or again ties a [masked] segment to one cause, the paragraph moves out of the browser-run guidance (or the Browser runs paragraph it follows is gone), or its last byte reaches offset 46,080; no_claim=that a chat follows the paragraph (native checks own that)
 test('the bundled skill states the pageRequests rules for a browser pause and that a saved study keeps the fact from API 1.49, inside its first 46,080 bytes', async () => {
   // Arrange
   const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
@@ -47,12 +47,7 @@ test('the bundled skill states the pageRequests rules for a browser pause and th
     'a source line alone never proves a sent request',
     'when `omitted` is above 0, say only that the request is not among the listed ones',
     "In an `apiServer` run the pause's `apiRequest` names an observed request too, also when `pageRequests` does not list it (only the window's first eight are listed).",
-    'A path is listed only when each of its segments is written in plain characters (ASCII letters, digits and `.` `_` `~` `-` `,` `@` `:` `=`)',
-    'and the path is at most 2,048 characters long;',
-    'any other path reads `/[masked]`, because a value written with escapes has more spellings than Codebook compares.',
-    'From the segment that holds a learner secret onward a listed path reads `[masked]`.',
-    "In a listed path, each segment that holds a part of a value the run's mask hides (an env-file value such as `/api/v1`) reads `[masked]`, so a path that starts with such a value is kept as `/[masked]/…`.",
-    'A `[masked]` segment does not say what it hides, so compare two paths only by their other segments, and never say what a `[masked]` segment held.',
+    'compare two requests by their paths only when both are listed, and never say what `/[masked]` held.',
     'Both wordings hold wherever you write about that pause: in the chat, in the explanation you save for it, in your closing answer and in the summary you save.',
     '"Has not sent it yet", "the server has not been reached yet", "has not started talking to the server" and "never sent a request until this line ran" each state an absence as a fact; write that no such request was observed (when `omitted` is above 0, that it is not among the listed ones) instead.',
     "`answered` means that the response's status arrived, not that the response is complete",
@@ -74,7 +69,7 @@ test('the bundled skill states the pageRequests rules for a browser pause and th
   assert.equal(lastByteOffset < 46_080, true)
 })
 
-// Value: protects=codebook://help/repository-browser serves a "Page requests" section that names every field of the pageRequests fact (14, answeredBy included), what the window is, that only eight requests of it are listed and omitted counts the rest only when all eight are listed, that an answer of the browser's cache or a service worker leaves it unobserved whether the server was asked, the kept-path rule (a path is listed only when each segment is written in plain characters and the path is at most 2,048 characters long, any other path reads /[masked], a path reads [masked] from the segment that holds a learner secret, a segment holding a part of a value the run's mask hides reads [masked] so a path that starts with one is kept as /[masked]/…, and a [masked] segment does not say what it hides, so paths are compared only by their other segments; Cycle 0167 ship review, second pass: the rule tied a trailing [masked] to a learner secret, which the run's mask also writes), that only method and path are kept, that an answered request names its status only when it is a whole number from 100 to 999 and an unavailable fact names at most the first 300 characters of the editor's refusal (Cycle 0167 bounds), that from API 1.49 a saved study keeps the fact as format 26 when at least one pause's fact was kept and its replay shows the sentence with the selected moment, while a study none of whose facts was kept keeps its older format and shows no page-request line (a moment without the fact reads the not-recorded sentence; a study of an older Codebook holds none; the second ship review pass found the help promising format 26 for every study), and the rules for what the chat says, the rule that the "no request was observed" wording holds in every text about the pause included; fails_when=a field, the window, the eight-request limit, the path-only rule, a fact of the kept-path rule, the status or refusal bound, the saved-study rule or a rule is missing from the served help, the section still says the fact is live only or again ties a [masked] segment to one cause, or the section is not served at all; no_claim=that the fields match the run's runtime object (the run tests own that), and that the replay shows the line (the replay and Study pane tests own that)
+// Value: protects=codebook://help/repository-browser serves a "Page requests" section that names every field of the pageRequests fact (14, answeredBy included), what the window is, that only eight requests of it are listed and omitted counts the rest only when all eight are listed, that an answer of the browser's cache or a service worker leaves it unobserved whether the server was asked, that the chat never says what /[masked] held (the request path rule itself, a path listed as sent or read /[masked], never in part, is pinned fact by fact in the README's, the skill's and this section's words by the same-words test below; Cycle 0167 ship review, third pass), that only method and path are kept, that an answered request names its status only when it is a whole number from 100 to 999 and an unavailable fact names at most the first 300 characters of the editor's refusal (Cycle 0167 bounds), that from API 1.49 a saved study keeps the fact as format 26 when at least one pause's fact was kept and its replay shows the sentence with the selected moment, while a study none of whose facts was kept keeps its older format and shows no page-request line (a moment without the fact reads the not-recorded sentence; a study of an older Codebook holds none; the second ship review pass found the help promising format 26 for every study), and the rules for what the chat says, the rule that the "no request was observed" wording holds in every text about the pause included; fails_when=a field, the window, the eight-request limit, the path-only rule, the never-say-what-it-held rule, the status or refusal bound, the saved-study rule or a rule is missing from the served help, the section still says the fact is live only or again ties a [masked] segment to one cause, or the section is not served at all; no_claim=that the fields match the run's runtime object (the run tests own that), and that the replay shows the line (the replay and Study pane tests own that)
 test('the served repository-browser help documents the pageRequests fact, its window, its limits and bounds, that a saved study keeps it, and the rules for the chat', async (context) => {
   // Arrange
   const harness = await createHarness()
@@ -103,11 +98,7 @@ test('the served repository-browser help documents the pageRequests fact, its wi
     'When omitted is above 0, say only that the request is not among the listed ones',
     // The served text is read as JSON, where a double quote is escaped, so these pins hold no quote.
     "In a run with an apiServer the pause's apiRequest names an observed request too, also when pageRequests does not list it (only the window's first eight are listed).",
-    'A path is listed only when each of its segments is written in plain characters (ASCII letters, digits and . _ ~ - , @ : =)',
-    'and the path is at most 2,048 characters long;',
-    'any other path reads /[masked], because a value written with escapes has more spellings than Codebook compares.',
-    "In a listed path, each segment that holds a part of a value the run's mask hides (an env-file value such as /api/v1) reads [masked], so a path that starts with such a value is kept as /[masked]/….",
-    'A [masked] segment does not say what it hides, so compare two paths only by their other segments, and never say what a [masked] segment held.',
+    'compare two requests by their paths only when both are listed, and never say what /[masked] held.',
     'Both wordings (no such request was observed yet; not among the listed ones when omitted is above 0) hold wherever you write about that pause: in the chat, in the explanation you save for it, in your closing answer and in the summary you save.',
     'has not sent it yet',
     'the server has not been reached yet',
@@ -117,7 +108,6 @@ test('the served repository-browser help documents the pageRequests fact, its wi
     "answered says that the response's status arrived, not that the response is complete",
     'When answeredBy is present, say where the answer came from; never say that the server answered the request, and never that the server was not asked.',
     "Present only when the answer did not come straight from the network: browser-cache (the browser's own cache gave the answer; it may have confirmed it with the server) or service-worker (a service worker gave the answer; it may have passed the request on). Codebook did not observe whether the server was asked.",
-    'From the segment that holds a learner secret onward the path reads [masked].',
     "How many accepted requests of the window lie beyond its first eight. It is counted only when all of those first eight are listed at this pause; when the pause's own time left one of them out, every later request was sent after the pause too, and omitted is 0. A request you look for may be among the omitted ones.",
     "the last operation whose input was sent at or before the pause's own time",
     'Each is { method, path, type, sentAfterMs, state, status?, answeredBy? }.',
@@ -153,6 +143,64 @@ test('the served repository-browser help documents the pageRequests fact, its wi
   assert.deepEqual(missing, [])
   assert.doesNotMatch(text, /live only/i)
   assert.doesNotMatch(text, /cut at a learner secret|start hidden by/)
+})
+
+// pregate-literal: API_VERSION=1.48 the card names the README bullet titled with API 1.48, the API that added the live fact
+// Value: protects=the README's Page requests at each pause (MCP API 1.48) bullet, the served pageRequests help section and the bundled skill's Page requests paragraph state one request path rule in the same words (the help without backticks): a path is listed exactly as the page sent it or reads /[masked], never in part; it is listed only in plain characters (ASCII letters, digits and . _ ~ - , @ : =), at most 2,048 characters long (16,384 with its query and fragment), and when Codebook finds no learner secret and no value the run's mask hides in the path or in a part of the request's URL that touches it; a learner secret of an earlier run of the editor window counts too, and a learner secret with a . or .. segment makes every path read /[masked]; /[masked] does not say what it hides, so two requests are compared by their paths only when both are listed (Cycle 0167 ship review, third pass, decisions D19 and D20: the path is kept as sent or not at all, and the older wording, a path cut from a learner secret's segment, a path kept as /[masked]/… and paths compared by their other segments, described a partly kept path); fails_when=one of the three texts drops a fact of the rule, words it differently from the others, or still holds the older wording; no_claim=that the run lists paths by this rule (the page request log and attribution tests own that)
+test('the README, the served help and the bundled skill state the request path rule in the same words: a path is listed as sent or reads /[masked], never in part', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const readme = await readPackaged('README.md')
+  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const ruleFacts = [
+    'A path is listed exactly as the page sent it, or it reads `/[masked]`;',
+    'it is never listed in part.',
+    'It is listed only when each of its segments is written in plain characters (ASCII letters, digits and `.` `_` `~` `-` `,` `@` `:` `=`),',
+    'the path is at most 2,048 characters long (16,384 with its query and fragment),',
+    "and Codebook finds no learner secret and no value the run's mask hides (an env-file value such as `/api/v1`) in the path or in a part of the request's URL that touches it.",
+    'A learner secret typed in an earlier run since this editor window loaded counts too,',
+    'and while a learner secret holds a `.` or `..` segment every path reads `/[masked]`.',
+    '`/[masked]` does not say what it hides, so compare two requests by their paths only when both are listed',
+  ]
+  const olderWording =
+    /From the segment that holds a learner secret onward|is kept as `?\/\[masked\]\/…|by their other segments/
+  // Act
+  const bulletStart = readme.indexOf(
+    // pregate-literal: API_VERSION=1.48 the README bullet's title names API 1.48, the API that added the live fact
+    '- **Page requests at each pause (MCP API 1.48).**',
+  )
+  const readmeBullet = readme.slice(
+    bulletStart,
+    readme.indexOf('\n', bulletStart),
+  )
+  // pregate-literal: API_VERSION=1.48 the skill paragraph's title names API 1.48, the API that added the live fact
+  const paragraphStart = skill.indexOf('**Page requests (API 1.48).**')
+  const skillParagraph = skill.slice(
+    paragraphStart,
+    skill.indexOf('\n', paragraphStart),
+  )
+  const resource = await readResource(
+    harness.service,
+    'codebook://help/repository-browser',
+  )
+  const help: PageRequestsHelpResource = JSON.parse(
+    'text' in resource ? resource.text : '{}',
+  )
+  const helpSection = JSON.stringify(help.pageRequests ?? {})
+  const missing = ruleFacts.flatMap((fact) => [
+    ...(readmeBullet.includes(fact) ? [] : [`README: ${fact}`]),
+    ...(skillParagraph.includes(fact) ? [] : [`skill: ${fact}`]),
+    // The served help writes no backticks.
+    ...(helpSection.includes(fact.replaceAll('`', ''))
+      ? []
+      : [`help: ${fact}`]),
+  ])
+  // Assert
+  assert.deepEqual(missing, [])
+  assert.doesNotMatch(readmeBullet, olderWording)
+  assert.doesNotMatch(skillParagraph, olderWording)
+  assert.doesNotMatch(helpSection, olderWording)
 })
 
 /** The lowest and the highest base format of a version 3 study, the formats a study takes when no pause holds pageRequests. */
@@ -339,7 +387,7 @@ test('every README sentence that names the format a study of a browser run is sa
 })
 
 // pregate-literal: API_VERSION=1.48 the card names API 1.48, the API that added the live fact
-// Value: protects=the packaged README tells a learner that each pause of a browser run with operations carries the requests Codebook observed the page send, listed by method and path only, that an answer of the browser's cache or a service worker says so, that the chat says "not observed yet" and never "none was sent", also in the explanation, the closing answer and the summary it saves, that from API 1.49 the saved study keeps the fact as format 26 (.study.v26.json, listed as saved by a newer Codebook in 0.2.162.0 and older, a study without the fact keeping its older format) and its replay shows the sentence with the selected moment or the not-recorded sentence, that a learner secret typed in an earlier run since the editor window loaded cuts a listed path too, the kept-path rule (a path is listed only when each segment is written in plain characters and the path is at most 2,048 characters long, any other path reads /[masked], a segment holding a part of a value the run's mask hides reads [masked] so a path that starts with one is kept as /[masked]/…, and a [masked] segment does not say what it hides) and that an apiRequest path longer than 2,048 characters reads /[masked] in a saved study (Cycle 0167 ship review, second pass: the bullet described decoding percent escapes and a cut long path, which the rebuilt path rule no longer does), that a pause whose fact a study cannot keep reads the not-recorded sentence only in a format 26 study while a study none of whose pauses kept its fact keeps its older format and shows no `Page requests:` line, that a secret typed in a later operation does not change a fact saved at an earlier pause, and that the sections on a Next and a Vite app below the repository root name format 26 beside formats 9 and 10; fails_when=the bullet or one of its sentences leaves the README, a page-requests text still says the fact is live only, the README again says a path's percent escapes are decoded or a long path keeps its first 2,047 characters, the Saved studies and updating bullet stops naming format 26 and its limits, a below-the-root section names format 9 or 10 without format 26, or the MCP API paragraph stops naming API 1.49 and API 1.48 as additive with their pageRequests facts; no_claim=that the run produces or saves the fact (the run and study format tests own that), and that the replay shows the line (the Study pane tests own that)
+// Value: protects=the packaged README tells a learner that each pause of a browser run with operations carries the requests Codebook observed the page send, listed by method and path only, that an answer of the browser's cache or a service worker says so, that the chat says "not observed yet" and never "none was sent", also in the explanation, the closing answer and the summary it saves, that from API 1.49 the saved study keeps the fact as format 26 (.study.v26.json, listed as saved by a newer Codebook in 0.2.162.0 and older, a study without the fact keeping its older format) and its replay shows the sentence with the selected moment or the not-recorded sentence, that an apiRequest path is kept exactly as the page sent it or reads /[masked] by the rule of Page requests at each pause, in the live fact and in a saved study, a learner secret making it read /[masked] whole, while a study saved by Codebook 0.2.162.0 or older may still show such a path cut at the secret (Cycle 0167 ship review, third pass: the path is kept as sent or not at all; the bullet's own path rule is pinned by the same-words test above; the second pass found the bullet describing decoded percent escapes and a cut long path), that a pause whose fact a study cannot keep reads the not-recorded sentence only in a format 26 study while a study none of whose pauses kept its fact keeps its older format and shows no `Page requests:` line, that a secret typed in a later operation does not change a fact saved at an earlier pause, and that the sections on a Next and a Vite app below the repository root name format 26 beside formats 9 and 10; fails_when=the bullet or one of its sentences leaves the README, a page-requests text still says the fact is live only, the README again says a path's percent escapes are decoded or a long path keeps its first 2,047 characters, an apiRequest sentence again says the path reads [masked] from the secret's segment or names only the 2,048-character bound, the Saved studies and updating bullet stops naming format 26 and its limits, a below-the-root section names format 9 or 10 without format 26, or the MCP API paragraph stops naming API 1.49 and API 1.48 as additive with their pageRequests facts; no_claim=that the run produces or saves the fact (the run and study format tests own that), and that the replay shows the line (the Study pane tests own that)
 test('the README describes the pageRequests fact, what the chat says with it, and that a saved study keeps it as format 26 and its replay shows it', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -355,20 +403,14 @@ test('the README describes the pageRequests fact, what the chat says with it, an
     "The chat says the page sent a request only when the list shows it and relays the fact's sentence as it is",
     'it says that no such request was observed yet, never that none was sent, because a source line alone does not prove a sent request',
     'and it keeps that wording in the explanation it saves, in its closing answer and in the summary it saves, where it never writes that the page has not sent a request or that the server has not been reached;',
-    'From the segment that holds a learner secret onward, a listed path reads `[masked]`.',
-    'A learner secret typed in an earlier run since this editor window loaded counts too.',
     "In a run with an `apiServer`, a request that the pause's `apiRequest` names counts as observed too.",
-    "A secret the learner typed for the run is not saved with that request: from the segment that holds it, the request's path reads `[masked]`, in the live `apiRequest` fact and in the saved study alike.",
+    "A secret the learner typed for the run is not saved with that request: the request's path reads `/[masked]` whole, by the rule of **Page requests at each pause**, in the live `apiRequest` fact and in the saved study alike;",
+    'a study saved by Codebook 0.2.162.0 or older may still show such a path cut at the secret, with a `[masked]` segment.',
     "When the list may be incomplete (`settled: false`) or the editor did not let Codebook observe the page's requests (`available: false`), the sentence says so",
     "From MCP API 1.49 the saved study keeps each pause's fact as the pause carried it, and its replay, also after a window reload, shows the fact's sentence in the Study pane on its own line, starting `Page requests:`, under the line that names the selected moment;",
     'a moment whose pause carried no fact reads `Page requests were not recorded at this moment.` there, and a study saved by Codebook 0.2.162.0 or older shows no such line.',
-    'A path is listed only when each of its segments is written in plain characters (ASCII letters, digits and `.` `_` `~` `-` `,` `@` `:` `=`)',
-    'and the path is at most 2,048 characters long;',
-    'any other path reads `/[masked]`, because a value written with escapes has more spellings than Codebook compares.',
-    "In a listed path, each segment that holds a part of a value the run's mask hides (an env-file value such as `/api/v1`) reads `[masked]`, so a path that starts with such a value is kept as `/[masked]/…`.",
-    'A `[masked]` segment does not say what it hides, so compare two paths only by their other segments.',
     'A pause whose fact a saved study cannot keep is saved without it.',
-    '(a request path longer than 2,048 characters reads `/[masked]`, so the study still saves)',
+    "(the request's path is kept exactly as the page sent it or reads `/[masked]`, by the rule of **Page requests at each pause**, so the study still saves)",
     'When another pause of the study kept its fact, the study is format 26 and the moment of the pause without it reads `Page requests were not recorded at this moment.`',
     'When no pause kept its fact, the study keeps its older format and its replay shows no `Page requests:` line.',
     "API 1.49 is additive: a study saved from a browser run with operations keeps each pause's `pageRequests` as study format 26, and its replay shows the fact's sentence with the selected moment.",
@@ -399,10 +441,14 @@ test('the README describes the pageRequests fact, what the chat says with it, an
     readme,
     /percent escapes are decoded|keeps its first 2,047/,
   )
+  assert.doesNotMatch(
+    readme,
+    /from the segment that holds it, the request's path reads|a request path longer than 2,048 characters reads/,
+  )
 })
 
 // pregate-literal: API_VERSION=1.48 the card names the live fact's minimum API, 1.48, which stays after the current API moved on
-// Value: protects=the build serves MCP API 1.49, whose history entry (newest first) says a saved study keeps each pause's pageRequests as format 26 and the replay shows it, while the live fact's own minimum stays API 1.48, the bundled skill is version 1.0.108 and the README names both as current; fails_when=API_VERSION, PAGE_REQUESTS_MINIMUM_API, the 1.49 history entry or its place above 1.48, the skill's metadata version or the README's current-API and skill-version sentences name another value; no_claim=the value of any older pin (each docs test pins the version it reads)
+// Value: protects=the build serves MCP API 1.49, whose history entry (newest first) says a saved study keeps each pause's pageRequests as format 26 and the replay shows it, and that from 1.49 both request facts (pageRequests.requests[].path and apiRequest.path) keep a path only exactly as sent in plain characters and read /[masked] otherwise, never in part, with apiRequest reading the URL with its fragment (Cycle 0167 ship review, third pass: an MCP client written for 1.48 reads /[masked] where it read an escaped path), while the live fact's own minimum stays API 1.48, the bundled skill is version 1.0.108 and the README names both as current; fails_when=API_VERSION, PAGE_REQUESTS_MINIMUM_API, the 1.49 history entry, its path-rule sentence or its place above 1.48, the skill's metadata version or the README's current-API and skill-version sentences name another value; no_claim=the value of any older pin (each docs test pins the version it reads)
 // pregate-literal: API_VERSION=1.48 the title names the live fact's minimum API, 1.48
 test('the build, the bundled skill and the README name MCP API 1.49 and skill 1.0.108 as current, and the live fact keeps its 1.48 minimum', async () => {
   // Arrange
@@ -418,12 +464,17 @@ test('the build, the bundled skill and the README name MCP API 1.49 and skill 1.
   )
   // pregate-literal: API_VERSION=1.48 the API 1.48 history entry, which the 1.49 entry must precede
   const entry148 = constants.indexOf(' * 1.48 is additive:')
+  const pathRuleSentence = constants.indexOf(
+    "From 1.49 both request facts, `pageRequests.requests[].path` and `apiRequest.path`, keep a path only exactly as the page sent it in plain characters and read `/[masked]` otherwise, never a path in part, by the rule of the repository-browser help's `pageRequests` section; `apiRequest` reads the request's URL with its fragment, so a learner secret that runs on into the fragment is found.",
+  )
   // Assert
   assert.equal(API_VERSION, '1.49')
   // pregate-literal: API_VERSION=1.48 the live fact's minimum API stays 1.48
   assert.equal(PAGE_REQUESTS_MINIMUM_API, '1.48')
   assert.ok(entry149 >= 0)
   assert.ok(entry149 < entry148)
+  assert.ok(pathRuleSentence > entry149)
+  assert.ok(pathRuleSentence < entry148)
   assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
   assert.ok(
     readme.includes(
