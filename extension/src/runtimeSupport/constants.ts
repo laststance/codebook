@@ -91,3 +91,9 @@ export const RESUME_COMMANDS = new Set([
   'restartFrame',
   'goto',
 ])
+/**
+ * The V8 flag that turns the baseline compiler (Sparkplug) off; Codebook's baseline switch sets it in each Node process Codebook starts under the debugger: the preload a node or tsx launch requires first (`baselineTierOff.ts`) and the module a debugged Next launch imports first ({@link BASELINE_TIER_OFF_IMPORT_URL}).
+ * Why: Node 24 and 26 confirm a breakpoint set inside a function that already runs as baseline code and then skip it when no closure of that function is alive at that moment, which is the normal state of a callback between two calls (Cycle 0168, Issue 423). Without baseline code a function stays in the interpreter, where breakpoints are checked, until an optimizing tier takes it, and those tiers are invalidated when a breakpoint is set.
+ * Why it is never an option of the command line itself: Next moves the command line's options into `NODE_OPTIONS` for its forked server, where Node refuses this flag, and a V8 flag in `process.execArgv` breaks code that hands its `execArgv` to a worker thread (`ERR_WORKER_INVALID_EXEC_ARGV`).
+ */
+export const V8_BASELINE_TIER_OFF_FLAG = '--no-sparkplug'

@@ -631,8 +631,8 @@ test('package inspection rejects a VS Code import in the Devin MCP bridge', asyn
   )
 })
 
-// Value: protects=the build of every VSIX: the nine bundles the build emits (the extension host, the Cursor, Devin and Claude Code bridges, the Wiki page worker, the Vite launcher, the two Bun bootstraps and the request-context preload) pass the bundle count and a tenth is refused; fails_when=a new entry makes inspection throw the count error for the real build, or the bound is removed
-test('package inspection accepts nine JavaScript bundles and refuses ten', async (context) => {
+// Value: protects=the build of every VSIX: the ten bundles the build emits (the extension host, the Cursor, Devin and Claude Code bridges, the Wiki page worker, the Vite launcher, the two Bun bootstraps, the request-context preload and the baseline switch) pass the bundle count and an eleventh is refused; fails_when=a new entry makes inspection throw the count error for the real build, or the bound is removed
+test('package inspection accepts ten JavaScript bundles and refuses eleven', async (context) => {
   // Arrange
   const fixture = await sourceFixture(context)
   const bundles = (count) => ({
@@ -645,14 +645,6 @@ test('package inspection accepts nine JavaScript bundles and refuses ten', async
     ),
   })
   // Act
-  const nine = await inspectBundle(
-    bundles(9),
-    fixture.repository,
-    new Map(),
-  ).then(
-    () => 'inspected',
-    (error) => error.message,
-  )
   const ten = await inspectBundle(
     bundles(10),
     fixture.repository,
@@ -661,9 +653,17 @@ test('package inspection accepts nine JavaScript bundles and refuses ten', async
     () => 'inspected',
     (error) => error.message,
   )
+  const eleven = await inspectBundle(
+    bundles(11),
+    fixture.repository,
+    new Map(),
+  ).then(
+    () => 'inspected',
+    (error) => error.message,
+  )
   // Assert
-  assert.doesNotMatch(nine, /Unexpected JavaScript bundle count/)
-  assert.match(ten, /Unexpected JavaScript bundle count/)
+  assert.doesNotMatch(ten, /Unexpected JavaScript bundle count/)
+  assert.match(eleven, /Unexpected JavaScript bundle count/)
 })
 
 // Value: protects=the Claude Code bridge, which runs as a plain Node process with no editor module; fails_when=the guard for dist/claudeMcpBridge.js is removed, so a bundle importing the editor's module or a third-party package ships and crashes at the first Claude Code session
@@ -782,6 +782,26 @@ test('package inspection rejects a non-built-in import in the node request-conte
   await assert.rejects(
     inspectBundle(metafile, fixture.repository, new Map()),
     /Node request-context preload contains a non-built-in import/,
+  )
+})
+
+// Value: protects=a node or tsx launch, which requires dist/baselineTierOff.js into the learner's Node before every other module, where neither the editor's module nor the extension's dependencies exist; fails_when=the switch's bundle may import vscode or a package, so every Node script run, node-server run and API server fails before its first line; why_new=Cycle 0168 ship fixing cycle 1 ships the switch as its own bundled entry; seam=a metafile written by the test; no_claim=that Node runs the switch (the real-process tests do)
+test('package inspection rejects a non-built-in import in the baseline switch', async (context) => {
+  // Arrange
+  const fixture = await sourceFixture(context)
+  const metafile = {
+    inputs: {},
+    outputs: {
+      'dist/extension.js': { imports: [{ path: 'vscode', external: true }] },
+      'dist/baselineTierOff.js': {
+        imports: [{ path: 'vscode', external: true }],
+      },
+    },
+  }
+  // Act / Assert
+  await assert.rejects(
+    inspectBundle(metafile, fixture.repository, new Map()),
+    /Baseline switch preload contains a non-built-in import/,
   )
 })
 

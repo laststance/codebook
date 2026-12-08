@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 /** How long the packaged Wiki page worker may take for its small check page: the reader's own deadline, as a slow runner may start the worker slowly. */
 const PACKAGED_PAGE_WORKER_DEADLINE_MS = 10_000
 
-/** How long the Node process that loads the packaged request-context preload, or parses the Bun bootstrap, may run: it only starts and reads one file, so this leaves a slow runner the room the page worker gets. */
+/** How long the Node process that loads the packaged request-context preload or baseline switch, or parses the Bun bootstrap, may run: it only starts and reads one file, so this leaves a slow runner the room the page worker gets. */
 const PACKAGED_PROCESS_DEADLINE_MS = 10_000
 
 /** What the preload's own process evaluates once the preload has loaded: the type of the request-context holder the preload installs (`globalThis[Symbol.for('codebook.request')]`, `src/runtimeSupport/requestContextHolder.ts`), `object` once it is there. */
@@ -18,9 +18,9 @@ const REQUEST_CONTEXT_HOLDER_PROBE =
 
 /**
  * Runs one Node process on a file of the extracted package, in that folder and with an empty environment, and says how it ended.
- * Why it exists: the request-context preload and the Bun bootstrap run in a learner's server process (`node --import`, `bun --preload`), never in the package build's, so each is checked in a fresh process; the empty environment keeps a caller's `NODE_OPTIONS` from adding output.
+ * Why it exists: the request-context preload, the baseline switch and the Bun bootstrap run in a learner's server process (`node --import`, `node --require`, `bun --preload`), never in the package build's, so each is checked in a fresh process; the empty environment keeps a caller's `NODE_OPTIONS` from adding output.
  * Called by {@link loadBuiltExtension}.
- * @param nodeArguments - Node's arguments: `--import` with the preload's file URL and `-e` with {@link REQUEST_CONTEXT_HOLDER_PROBE}, or `--check` with the bootstrap's path.
+ * @param nodeArguments - Node's arguments: `--import` with the preload's file URL and `-e` with {@link REQUEST_CONTEXT_HOLDER_PROBE}, `--require` with the baseline switch's path and an empty `-e`, or `--check` with the bootstrap's path.
  * @param directory - The extracted package outside the checkout, the process's working directory.
  * @returns How the process ended, with everything it printed:
  * - `code: 0` after a clean exit;
@@ -50,13 +50,13 @@ function runPackagedNode(nodeArguments, directory) {
 }
 
 /**
- * Loads this build's byte-verified VSIX entries outside the checkout, as a learner's server and an installed editor would: the node request-context preload in a fresh Node, the syntax of the Bun inspector bootstrap and of the Bun test bootstrap, then the extension's bundle and the Wiki page worker, which it runs on one page.
+ * Loads this build's byte-verified VSIX entries outside the checkout, as a learner's server and an installed editor would: the node request-context preload and the baseline switch in a fresh Node each, the syntax of the Bun inspector bootstrap and of the Bun test bootstrap, then the extension's bundle and the Wiki page worker, which it runs on one page.
  * Why it exists: the VSIX ships esbuild bundles that no test imports (the tests import the compiler's output), so a bundle that throws at load would otherwise reach only native QA. Called by {@link buildPackage} once the archive's content is verified; never by the standalone checker, which runs no code of the archive it checks.
  * @param entries - The VSIX entries by archive path (`extension/dist/extension.js`, …), as {@link readVsixEntries} returns them.
  * @returns The receipt's isolated-load fields, each `true`.
  * @throws The first check that fails: an `AssertionError` naming the file (for the preload and the bootstrap its diff shows what their process printed), or the error the extension's bundle threw while it loaded.
  * @example
- * await loadBuiltExtension(verifiedEntries) // => { isolatedModuleLoad: true, isolatedWikiPageWorker: true, isolatedNodeRequestContextPreload: true, bunInspectorBootstrapParses: true, bunTestBootstrapParses: true }
+ * await loadBuiltExtension(verifiedEntries) // => { isolatedModuleLoad: true, isolatedWikiPageWorker: true, isolatedNodeRequestContextPreload: true, isolatedBaselineTierOffPreload: true, bunInspectorBootstrapParses: true, bunTestBootstrapParses: true }
  */
 export async function loadBuiltExtension(entries) {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-installed-load-')),
@@ -83,6 +83,17 @@ export async function loadBuiltExtension(entries) {
       preload,
       { code: 0, stdout: 'object', stderr: '' },
       'The packaged node request-context preload did not load cleanly in a fresh Node outside the checkout, or left no request-context holder.',
+    )
+    // A node or tsx launch requires the shipped baseline switch into the learner's Node before every other module (`node --require`): it must load in a fresh Node and print nothing.
+    const baselineSwitch = await runPackagedNode(
+      ['--require', join(directory, 'dist/baselineTierOff.js'), '-e', ''],
+      directory,
+    )
+    // The assertion's diff below its sentence shows what the process printed.
+    assert.deepEqual(
+      baselineSwitch,
+      { code: 0, stdout: '', stderr: '' },
+      'The packaged baseline switch did not load cleanly in a fresh Node outside the checkout.',
     )
     // A `loader: "bun"` server run preloads the shipped bootstrap into the learner's Bun (`bun --preload`); the package job (package.yml) installs no Bun, so the bundle is only parsed here.
     const bootstrap = await runPackagedNode(
@@ -147,6 +158,7 @@ export async function loadBuiltExtension(entries) {
       isolatedModuleLoad: true,
       isolatedWikiPageWorker: true,
       isolatedNodeRequestContextPreload: true,
+      isolatedBaselineTierOffPreload: true,
       bunInspectorBootstrapParses: true,
       bunTestBootstrapParses: true,
     }

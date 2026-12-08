@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { BASELINE_TIER_OFF_IMPORT_URL } from '../constants'
 import {
   journaledLaunchOf,
   launchCommandOf,
@@ -59,8 +59,8 @@ test('node and tsx launches keep node --inspect-brk with the tsx loader first', 
     program: '/usr/local/bin/node',
     args: [
       '--inspect-brk=127.0.0.1:0',
-      '--import',
-      BASELINE_TIER_OFF_IMPORT_URL,
+      '--require',
+      join(__dirname, '..', 'runtimeSupport', 'baselineTierOff.js'),
       '--import',
       'file:///repo/node_modules/tsx/dist/loader.mjs',
       '/repo/apps/api/src/index.ts',
@@ -68,8 +68,8 @@ test('node and tsx launches keep node --inspect-brk with the tsx loader first', 
   })
 })
 
-// Value: protects=every node or tsx launch (a Node server run, a Node script run, an app's own API server) imports the baseline switch first, so a declared stop inside a callback pauses (Cycle 0168, Issue 423), and the start journal names it by its role; fails_when=the switch is missing (the stop is skipped as in Cycle 0167), comes after the repository's own loader, or its data URL reaches the journal; seam=the pure command builder; no_claim=that the switch makes the runtime pause (baselineTierBreakpoint.test.ts runs real Node for that)
-test('a node launch imports the baseline switch first and the journal names it by its role', () => {
+// Value: protects=every node or tsx launch (a Node server run, a Node script run, an app's own API server) requires the baseline switch first, so a declared stop inside a callback pauses (Cycle 0168, Issue 423), and the start journal names it by its role; fails_when=the switch is missing (the stop is skipped as in Cycle 0167), comes after the repository's own loader, is passed with --import again (a plain CommonJS entry then starts through Node's asynchronous ESM start), or its private path reaches the journal; seam=the pure command builder; no_claim=that the switch makes the runtime pause (baselineTierBreakpoint.test.ts runs real Node for that)
+test('a node launch requires the baseline switch first and the journal names it by its role', () => {
   // Arrange
   const nodeLaunch = { ...SHARED, loader: { kind: 'node' } } as const
   // Act
@@ -78,13 +78,13 @@ test('a node launch imports the baseline switch first and the journal names it b
   // Assert
   assert.deepEqual(command.args, [
     '--inspect-brk=127.0.0.1:0',
-    '--import',
-    BASELINE_TIER_OFF_IMPORT_URL,
+    '--require',
+    join(__dirname, '..', 'runtimeSupport', 'baselineTierOff.js'),
     '/repo/apps/api/src/index.ts',
   ])
   assert.deepEqual(journaled.args, [
     '--inspect-brk=127.0.0.1:0',
-    '--import',
+    '--require',
     '<baseline-tier-off>',
     '<workspace>/apps/api/src/index.ts',
   ])
@@ -109,8 +109,8 @@ test('a launch with the request-context preload imports it before the tsx loader
   // Assert
   assert.deepEqual(command.args, [
     '--inspect-brk=127.0.0.1:0',
-    '--import',
-    BASELINE_TIER_OFF_IMPORT_URL,
+    '--require',
+    join(__dirname, '..', 'runtimeSupport', 'baselineTierOff.js'),
     '--import',
     'file:///opt/editor/extensions/laststance.codebook/dist/nodeRequestContext.js',
     '--import',
@@ -119,7 +119,7 @@ test('a launch with the request-context preload imports it before the tsx loader
   ])
   assert.deepEqual(journaled.args, [
     '--inspect-brk=127.0.0.1:0',
-    '--import',
+    '--require',
     '<baseline-tier-off>',
     '--import',
     '<request-context-preload>',

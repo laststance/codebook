@@ -17,7 +17,7 @@ import {
 
 /**
  * Bounds one Node script run before anything is spawned: the repository's own script entry (run once by node, optionally through the repository's tsx) and the stops with their inspections.
- * No port, request, environment, node option or script argument can be declared, so the strict schema refuses them: Codebook starts only `node --import <Codebook's baseline switch> [--import <the repository's tsx>] <entry>` in `packageRoot`.
+ * No port, request, environment, node option or script argument can be declared, so the strict schema refuses them: Codebook starts only `node --require <Codebook's baseline switch> [--import <the repository's tsx>] <entry>` in `packageRoot`.
  * The loader defaults from the entry's extension (TypeScript → `tsx`, JavaScript → `node`); a TypeScript entry declared with `node` is refused, and so is an entry beginning with `-`.
  * Reuses the node-server entry, loader, package-root, stop and refinement rules so both profiles share one rule set; parsed by the node-script start.
  * @example

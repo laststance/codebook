@@ -1,4 +1,4 @@
-// Imported by Node before a node-server run's entry: `node --inspect-brk=127.0.0.1:0 --import <Codebook's baseline switch> --import <this file> [--import <the repository's tsx>] <entry>` (`launchCommandOf`, from `resolveNodeServerRunLaunch`).
+// Imported by Node before a node-server run's entry: `node --inspect-brk=127.0.0.1:0 --require <Codebook's baseline switch> --import <this file> [--import <the repository's tsx>] <entry>` (`launchCommandOf`, from `resolveNodeServerRunLaunch`).
 // It imports only Node's built-in modules and the shared holder: Node loads it into the learner's server process before the server's own code, where no extension module exists.
 import { subscribe } from 'node:diagnostics_channel'
 import type { EventEmitter } from 'node:events'

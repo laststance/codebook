@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import {
-  BASELINE_TIER_OFF_IMPORT_URL,
-  V8_BASELINE_TIER_OFF_FLAG,
-} from '../constants'
+import { BASELINE_TIER_OFF_IMPORT_URL } from '../constants'
+import { V8_BASELINE_TIER_OFF_FLAG } from '../runtimeSupport/constants'
+import { launchCommandOf } from '../utils/nodeServerLaunchCommand'
 import { readNodeInspectorEndpoint } from '../utils/readNodeInspectorEndpoint'
 
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -66,6 +65,34 @@ const EAGER_BASELINE_OPTION = '--no-baseline-batch-compilation'
 /** How long one run of the script may take before the test fails instead of hanging. */
 const RUN_LIMIT_MS = 20_000
 
+/**
+ * The suite's environment without `NODE_OPTIONS`, for every Node this file starts: a V8 flag a developer keeps there (`--jitless`, `--no-sparkplug`) would change the tier the callback runs in, so the control and the switch would no longer show what Node does by itself.
+ * @returns A copy of `process.env` without `NODE_OPTIONS`.
+ * @example environmentWithoutNodeOptions().NODE_OPTIONS // => undefined
+ */
+function environmentWithoutNodeOptions(): NodeJS.ProcessEnv {
+  const environment = { ...process.env }
+  delete environment.NODE_OPTIONS
+  return environment
+}
+
+/**
+ * The options a node launch puts between the inspector option and the entry ({@link launchCommandOf}): Codebook's baseline switch, as a Node script run and an app's own API server with the `node` loader start it.
+ * @returns The switch's options.
+ * @example nodeLaunchSwitchOptions() // => ['--require', '/…/dist/runtimeSupport/baselineTierOff.js']
+ */
+function nodeLaunchSwitchOptions(): string[] {
+  const { args } = launchCommandOf({
+    workspace: '/repo',
+    packageRoot: '/repo',
+    entry: '/repo/script.cjs',
+    loader: { kind: 'node' },
+    node: { executable: process.execPath, version: process.versions.node },
+  })
+  // The first word is the inspector option and the last the entry.
+  return args.slice(1, -1)
+}
+
 /** What one run of {@link hotCallbackScript} under the inspector showed. */
 type HotCallbackRun = {
   /** The line the runtime confirmed for each requested breakpoint, in request order. */
@@ -94,7 +121,7 @@ function fieldOf(value: unknown, key: string): unknown {
  * Called by the tests below; the child is ended when the test ends, also after a failure.
  * @param context - The test, for the cleanup of the child and the temporary folder.
  * @param heat - How often the function runs before the breakpoints are set.
- * @param nodeOptions - The options a launch adds before the script (`--import <url>` or the flag itself; none for the control).
+ * @param nodeOptions - The options a launch adds before the script (`--require <preload>`, `--import <url>` or the flag itself; none for the control).
  * @returns The confirmed lines, the callback breakpoint's id, the pauses and the output.
  * @throws When the run exceeds {@link RUN_LIMIT_MS} or the inspector refuses a request.
  * @example
@@ -113,7 +140,7 @@ async function runHotCallbackScript(
   const child = spawn(
     process.execPath,
     [...nodeOptions, '--expose-gc', '--inspect-brk=127.0.0.1:0', scriptPath],
-    { stdio: ['ignore', 'pipe', 'pipe'] },
+    { env: environmentWithoutNodeOptions(), stdio: ['ignore', 'pipe', 'pipe'] },
   )
   context.after(() => {
     child.kill('SIGKILL')
@@ -281,65 +308,150 @@ test('a stop inside a hot callback pauses when Node starts with the import of a 
   assert.equal(run.output.trim(), 'ROWS [{"total":"3"}]')
 })
 
+// Value: protects=a declared stop on a line inside a callback pauses in a Node script run, a node-server run and an app's own API server on Node 24 and later, because the node launch requires Codebook's baseline switch, which turns V8's baseline compiler off before application code runs; fails_when=the node launch drops the switch or the shipped preload no longer sets the flag (the callback's pause is missing, as in Cycle 0167), or Node refuses the preload; no_claim=that a chat declares such a stop; real Node and the real inspector run here with the options launchCommandOf builds, nothing is mocked
+test('a stop inside a hot callback pauses when Node starts with the baseline switch of a node launch', async (context) => {
+  // Arrange
+  const nodeOptions = [EAGER_BASELINE_OPTION, ...nodeLaunchSwitchOptions()]
+  // Act
+  const run = await runHotCallbackScript(context, HEAT, nodeOptions)
+  // Assert
+  assert.deepEqual(run.confirmedLines, [1, 4, 6])
+  assert.deepEqual(
+    run.pauses.map((pause) => pause.line),
+    [1, 4, 6],
+  )
+  assert.deepEqual(run.pauses[1]?.hitBreakpoints, [run.callbackBreakpointId])
+  assert.equal(run.output.trim(), 'ROWS [{"total":"3"}]')
+})
+
 /**
- * Runs a script in a real Node with the given options and reports what its worker thread said: the script starts a worker with its own `process.execArgv`, as code that carries a loader into a worker does.
- * @param nodeOptions - The options a launch adds before the script.
- * @returns The script's whole output: `WORKER STARTED` when the worker ran, `WORKER REFUSED <code>` when Node refused its options, and `EXEC_ARGV <json>` for the parent's options.
- * @example await workerOutputWith(['--import', BASELINE_TIER_OFF_IMPORT_URL]) // => 'EXEC_ARGV [...]\nWORKER STARTED\n'
+ * Runs one script file in a real Node (the suite's own) with the given options, without `NODE_OPTIONS`, and says how it ended.
+ * Called by the worker and start-order tests below; the process is killed when it outlives {@link RUN_LIMIT_MS}.
+ * @param nodeOptions - The options a launch puts before the entry (none for the control).
+ * @param scriptPath - The script file Node runs.
+ * @returns How the process ended, with everything it printed:
+ * - `code: 0` after a clean exit;
+ * - `code` the exit code after a failed one, or the signal's name (`SIGKILL`) when the limit ended it.
+ * @example await nodeRunOf(['--require', '/ext/dist/runtimeSupport/baselineTierOff.js'], '/tmp/order/entry.cjs') // => { code: 0, stdout: 'PROMISE SEES READY true\n', stderr: '' }
  */
-function workerOutputWith(nodeOptions: readonly string[]): Promise<string> {
-  const script = [
-    "const { Worker } = require('node:worker_threads')",
-    "console.log('EXEC_ARGV ' + JSON.stringify(process.execArgv))",
-    'try {',
-    "  const worker = new Worker('', { eval: true, execArgv: process.execArgv })",
-    "  worker.once('exit', () => console.log('WORKER STARTED'))",
-    '} catch (error) {',
-    "  console.log('WORKER REFUSED ' + error.code)",
-    '}',
-  ].join('\n')
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [...nodeOptions, '-e', script], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let output = ''
-    const limit = setTimeout(() => {
-      child.kill('SIGKILL')
-      reject(
-        new Error(
-          `The worker script did not end within ${RUN_LIMIT_MS} ms: ${output}`,
-        ),
-      )
-    }, RUN_LIMIT_MS)
-    child.stdout.on('data', (chunk: Buffer) => {
-      output += chunk.toString()
-    })
-    child.once('error', reject)
-    child.once('close', () => {
-      clearTimeout(limit)
-      resolve(output)
-    })
-  })
+function nodeRunOf(
+  nodeOptions: readonly string[],
+  scriptPath: string,
+): Promise<{ code: number | string; stdout: string; stderr: string }> {
+  return new Promise((resolve) =>
+    execFile(
+      process.execPath,
+      [...nodeOptions, scriptPath],
+      {
+        env: environmentWithoutNodeOptions(),
+        timeout: RUN_LIMIT_MS,
+        killSignal: 'SIGKILL',
+      },
+      (error, stdout, stderr) =>
+        resolve({
+          code: error ? (error.code ?? error.signal ?? 'unknown') : 0,
+          stdout,
+          stderr,
+        }),
+    ),
+  )
 }
 
-// Value: protects=code that starts a worker thread with its own process.execArgv keeps running under Codebook, because the baseline switch is an import and puts no V8 option into process.execArgv; fails_when=the switch is passed as the V8 flag on the command line (Node then refuses the worker with ERR_WORKER_INVALID_EXEC_ARGV, the review round's finding on the first form of this fix); no_claim=workers that set their own V8 options; real Node runs here
-test('a worker thread started with the parent’s execArgv still starts when Node runs with the baseline switch', async () => {
-  // Arrange
-  const withTheSwitch = ['--import', BASELINE_TIER_OFF_IMPORT_URL]
-  const withTheFlagItself = [V8_BASELINE_TIER_OFF_FLAG]
-  // Act
-  const switchOutput = await workerOutputWith(withTheSwitch)
-  const flagOutput = await workerOutputWith(withTheFlagItself)
-  // Assert
-  // `-e` puts the script itself into process.execArgv after the options.
-  const switchExecArgv: unknown[] = JSON.parse(
-    /^EXEC_ARGV (.*)$/m.exec(switchOutput)?.[1] ?? '[]',
+/**
+ * Writes a script that starts a worker thread from a file with its own `process.execArgv`, as code that carries a loader into a worker does, and prints what happened; the worker file posts one message.
+ * @param context - The test, for the cleanup of the temporary folder.
+ * @returns The script's path; it prints `EXEC_ARGV <json>` for its own options, then `WORKER SAID <message>` and `WORKER EXITED <code>` when the worker ran, or `WORKER REFUSED <code>` when Node refused its options.
+ * @example await workerScriptIn(context) // => '/tmp/codebook-worker-…/main.cjs'
+ */
+async function workerScriptIn(context: TestContext): Promise<string> {
+  const folder = await mkdtemp(join(tmpdir(), 'codebook-worker-'))
+  context.after(() => removeTestFolder(folder))
+  await writeFile(
+    join(folder, 'worker.cjs'),
+    "require('node:worker_threads').parentPort.postMessage('WORKER BODY RAN')\n",
   )
-  assert.match(switchOutput, /^WORKER STARTED$/m)
-  assert.deepEqual(switchExecArgv.slice(0, 2), [
-    '--import',
-    BASELINE_TIER_OFF_IMPORT_URL,
+  const scriptPath = join(folder, 'main.cjs')
+  await writeFile(
+    scriptPath,
+    [
+      "const { Worker } = require('node:worker_threads')",
+      "console.log('EXEC_ARGV ' + JSON.stringify(process.execArgv))",
+      'try {',
+      "  const worker = new Worker(require('node:path').join(__dirname, 'worker.cjs'), { execArgv: process.execArgv })",
+      "  worker.once('message', (message) => console.log('WORKER SAID ' + message))",
+      "  worker.once('error', (error) => console.log('WORKER FAILED ' + error.message))",
+      "  worker.once('exit', (code) => console.log('WORKER EXITED ' + code))",
+      '} catch (error) {',
+      "  console.log('WORKER REFUSED ' + error.code)",
+      '}',
+    ].join('\n'),
+  )
+  return scriptPath
+}
+
+/**
+ * Reads the options a script of {@link workerScriptIn} printed as its own `process.execArgv`.
+ * @param output - What the script printed.
+ * @returns The options; an empty list when the script printed none.
+ * @example execArgvOf('EXEC_ARGV ["--require","/x.js"]\n') // => ['--require', '/x.js']
+ */
+function execArgvOf(output: string): unknown[] {
+  return JSON.parse(/^EXEC_ARGV (.*)$/m.exec(output)?.[1] ?? '[]')
+}
+
+// Value: protects=code that starts a worker thread from a file with its own process.execArgv keeps running under Codebook with either form of the baseline switch: the node launch's --require of the CommonJS preload and the Next launch's --import of the data URL put no V8 option into process.execArgv, and the worker runs its body; fails_when=the switch is passed as the V8 flag on the command line (Node then refuses the worker with ERR_WORKER_INVALID_EXEC_ARGV, the review round's finding on the first form of this fix), or the worker inherits a preload that throws or stops its body; no_claim=workers that set their own V8 options; real Node runs here
+test('a worker thread started from a file with the parent’s execArgv runs its body under both forms of the baseline switch', async (context) => {
+  // Arrange
+  const scriptPath = await workerScriptIn(context)
+  const nodeLaunchSwitch = nodeLaunchSwitchOptions()
+  const nextLaunchSwitch = ['--import', BASELINE_TIER_OFF_IMPORT_URL]
+  const theFlagItself = [V8_BASELINE_TIER_OFF_FLAG]
+  // Act
+  const nodeLaunchRun = await nodeRunOf(nodeLaunchSwitch, scriptPath)
+  const nextLaunchRun = await nodeRunOf(nextLaunchSwitch, scriptPath)
+  const flagRun = await nodeRunOf(theFlagItself, scriptPath)
+  // Assert
+  assert.deepEqual(nodeLaunchSwitch, [
+    '--require',
+    join(__dirname, '..', 'runtimeSupport', 'baselineTierOff.js'),
   ])
-  assert.equal(switchExecArgv.includes(V8_BASELINE_TIER_OFF_FLAG), false)
-  assert.match(flagOutput, /^WORKER REFUSED ERR_WORKER_INVALID_EXEC_ARGV$/m)
+  assert.deepEqual(execArgvOf(nodeLaunchRun.stdout), nodeLaunchSwitch)
+  assert.match(nodeLaunchRun.stdout, /^WORKER SAID WORKER BODY RAN$/m)
+  assert.match(nodeLaunchRun.stdout, /^WORKER EXITED 0$/m)
+  assert.deepEqual([nodeLaunchRun.code, nodeLaunchRun.stderr], [0, ''])
+  assert.deepEqual(execArgvOf(nextLaunchRun.stdout), nextLaunchSwitch)
+  assert.match(nextLaunchRun.stdout, /^WORKER SAID WORKER BODY RAN$/m)
+  assert.match(nextLaunchRun.stdout, /^WORKER EXITED 0$/m)
+  assert.deepEqual([nextLaunchRun.code, nextLaunchRun.stderr], [0, ''])
+  assert.match(flagRun.stdout, /^WORKER REFUSED ERR_WORKER_INVALID_EXEC_ARGV$/m)
+})
+
+// Value: protects=a plain CommonJS entry of a Node script run or of an app's own API server with the node loader keeps Node's start order under the node launch's baseline switch: a top-level process.nextTick runs before a promise callback, as without the switch; fails_when=the node launch passes the switch with --import (the cycle's earlier form: Node then starts the entry through its asynchronous ESM start and the promise callback runs first, the ship review's High finding); no_claim=a launch that had an --import before this cycle (a node-server run's request-context preload, the tsx loader), whose start the switch does not change; real Node runs here
+test('a plain CommonJS entry keeps Node’s start order when Node starts with the node launch’s baseline switch', async (context) => {
+  // Arrange
+  const folder = await mkdtemp(join(tmpdir(), 'codebook-start-order-'))
+  context.after(() => removeTestFolder(folder))
+  const entryPath = join(folder, 'order-entry.cjs')
+  await writeFile(
+    entryPath,
+    [
+      'let ready = false',
+      'process.nextTick(() => { ready = true })',
+      "Promise.resolve().then(() => console.log('PROMISE SEES READY ' + ready))",
+    ].join('\n'),
+  )
+  // Act
+  const withoutTheSwitch = await nodeRunOf([], entryPath)
+  const withTheSwitch = await nodeRunOf(nodeLaunchSwitchOptions(), entryPath)
+  // Assert
+  assert.deepEqual(withoutTheSwitch, {
+    code: 0,
+    stdout: 'PROMISE SEES READY true\n',
+    stderr: '',
+  })
+  assert.deepEqual(withTheSwitch, {
+    code: 0,
+    stdout: 'PROMISE SEES READY true\n',
+    stderr: '',
+  })
 })

@@ -1,6 +1,9 @@
 import type * as vscode from 'vscode'
 
-import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
+import {
+  CAPTURE_TIMEOUT_MS,
+  V8_BASELINE_TIER_OFF_FLAG,
+} from './runtimeSupport/constants'
 
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
@@ -449,19 +452,17 @@ export const TOKEN_BYTES = 32
 export const PRIVATE_DIRECTORY_MODE = 0o700
 export const PRIVATE_FILE_MODE = 0o600
 /**
- * The V8 flag that turns the baseline compiler (Sparkplug) off; {@link BASELINE_TIER_OFF_IMPORT_URL} sets it in each Node process Codebook starts under the debugger.
- * Why: Node 24 and 26 confirm a breakpoint set inside a function that already runs as baseline code and then skip it when no closure of that function is alive at that moment, which is the normal state of a callback between two calls (Cycle 0168, Issue 423). Without baseline code a function stays in the interpreter, where breakpoints are checked, until an optimizing tier takes it, and those tiers are invalidated when a breakpoint is set.
- * Why it is never an option of the command line itself: Next moves the command line's options into `NODE_OPTIONS` for its forked server, where Node refuses this flag, and a V8 flag in `process.execArgv` breaks code that hands its `execArgv` to a worker thread (`ERR_WORKER_INVALID_EXEC_ARGV`).
- */
-export const V8_BASELINE_TIER_OFF_FLAG = '--no-sparkplug'
-/**
- * The module a Node process imports first when Codebook starts it under the debugger (`node --import <this> …`): one call that turns V8's baseline compiler off before any application code runs ({@link V8_BASELINE_TIER_OFF_FLAG}).
- * Used by a Next launch whose server is debugged ({@link nextLaunchArguments}) and by every node or tsx launch of {@link launchCommandOf} (a Node server run, a Node script run, an app's own API server).
- * Why a `data:` URL: it needs no file, so nothing is written and no private path enters the journal. Why `--import` and not `--require` in a Next launch: Next joins repeated `--require` options into one path for its forked server, so a second one beside a library or identity preload would stop the server from starting, while `--import` beside one `--require` is kept (both observed on next 16.1.4). The text is percent-encoded, so it holds no space and no quote when it travels in `NODE_OPTIONS`.
+ * The module a debugged Next launch imports first (`node --import <this> …`, {@link nextLaunchArguments}): Codebook's baseline switch, one call that turns V8's baseline compiler off before any application code runs ({@link V8_BASELINE_TIER_OFF_FLAG}). A node or tsx launch requires the same switch as a file instead ({@link BASELINE_TIER_OFF_PRELOAD}), because an `--import` would move a plain CommonJS entry onto Node's asynchronous ESM start.
+ * Why a `data:` URL: it needs no file, so nothing is written and no private path enters the journal or `NODE_OPTIONS`. Why `--import` and not `--require`: Next joins repeated `--require` options into one path for its forked server, so a second one beside a library or identity preload would stop the server from starting, while `--import` beside one `--require` is kept (both observed on next 16.1.4).
+ * Why every character of the module is percent-encoded, `!`, `'`, `(`, `)` and `*` included, which `encodeURIComponent` leaves: Next hands the option to its forked server in `NODE_OPTIONS`, and a learner's tool may join `process.execArgv` into one shell line. After `data:text/javascript,` the URL then holds only letters, digits, `%`, `-`, `_`, `.` and `~`: no space, quote, parenthesis, semicolon or other character a shell reads. A `;base64` URL would not do, because its `;` ends a shell command.
  * Every run's Node is 24 or later ({@link MIN_NODE_MAJOR_VERSION}), where `--import` takes a `data:` URL.
  */
 export const BASELINE_TIER_OFF_IMPORT_URL = `data:text/javascript,${encodeURIComponent(
   `import{setFlagsFromString}from"node:v8";setFlagsFromString(${JSON.stringify(V8_BASELINE_TIER_OFF_FLAG)})`,
+).replace(
+  /[!'()*]/g,
+  // The five characters `encodeURIComponent` keeps are written as `%XX` too.
+  (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
 )}`
 /** How long one macOS read or removal of the access control entries of a private folder of Codebook or its files (`/bin/ls -lde`, `/bin/chmod -h -N`) may run before it is ended and the folder is refused: a local folder answers in milliseconds, so the bound only ends a program that hangs, and stays far above the start of a program on a loaded machine. */
 export const ACCESS_CONTROL_QUERY_TIMEOUT_MS = 10_000

@@ -78,12 +78,12 @@ test('a Next launch imports the baseline switch first, before the identity and t
   ])
 })
 
-// Value: protects=the baseline switch's text survives the way Next hands it to its forked server: Next writes each option into NODE_OPTIONS, which Node splits at spaces and reads quotes in, so a space or a quote in the URL would break every debugged Next server; fails_when=the switch's text gains a space, a quote or a backslash, or stops being a data URL of JavaScript; no_claim=that the module turns the compiler off (baselineTierBreakpoint.test.ts runs it)
-test('the baseline switch is a data URL with no character NODE_OPTIONS would split or unquote', () => {
+// Value: protects=the baseline switch's text survives the ways it travels: Next writes each option into NODE_OPTIONS for its forked server, which Node splits at spaces and reads quotes in, and a learner's tool may join process.execArgv into one shell line, where a parenthesis is a syntax error and a semicolon ends the command; fails_when=the switch's text gains whitespace or a shell metacharacter (the parentheses of setFlagsFromString(...) left unencoded, or the ;base64 of a base64 URL), stops being a data URL of JavaScript, or decodes to another module; no_claim=that the module turns the compiler off (baselineTierBreakpoint.test.ts runs it)
+test('the baseline switch is a data URL with no character a shell or NODE_OPTIONS would read', () => {
   // Arrange
   const switchText = BASELINE_TIER_OFF_IMPORT_URL
   // Act
-  const unsafeCharacters = switchText.match(/[\s"'\\]/g) ?? []
+  const unsafeCharacters = switchText.match(/[\s()'"$`\\;&|<>*?!]/g) ?? []
   // Assert
   assert.equal(switchText.startsWith('data:text/javascript,'), true)
   assert.deepEqual(unsafeCharacters, [])

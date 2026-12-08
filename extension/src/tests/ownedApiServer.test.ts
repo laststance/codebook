@@ -219,7 +219,7 @@ test('an owned API launches with the inspector, the stand-in loader and the entr
   const started = journal.find((entry) => entry.type === 'node-server.started')
   assert.deepEqual((started?.detail as { args: string[] }).args, [
     '--inspect-brk=127.0.0.1:0',
-    '--import',
+    '--require',
     '<baseline-tier-off>',
     '--import',
     '<workspace>/node_modules/tsx/dist/loader.js',
