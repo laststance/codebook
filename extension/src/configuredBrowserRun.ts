@@ -552,6 +552,7 @@ import { ViteLibraryRegistry } from './utils/viteLibraryRegistry'
 import { webpackImportPathOf } from './utils/webpackImportPathOf'
 import { withFinalPeriod } from './utils/withFinalPeriod'
 import { withoutInspectorBanner } from './utils/withoutInspectorBanner'
+import { withParsedUrlSpellings } from './utils/withParsedUrlSpellings'
 import {
   withUnannouncedPauses,
   type UnannouncedPausePlace,
@@ -12383,11 +12384,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     await this.assertApiFolderNesting(declaration)
     await this.collectApiServerStops()
     await this.refuseSharedApiPort(declaration)
-    // The API's own env files (its package and the repository root) are masked in its output, journal and tails.
-    this.apiEnvValues = await collectApiEnvFileValues([
-      resolve(this.options.workspace, declaration.packageRoot),
-      this.options.workspace,
-    ])
+    // The API's own env files (its package and the repository root) are masked in its output, journal and tails, and a value that is a URL in the URL parser's spelling too, so a request the page sends to it keeps none of its path.
+    this.apiEnvValues = withParsedUrlSpellings(
+      await collectApiEnvFileValues([
+        resolve(this.options.workspace, declaration.packageRoot),
+        this.options.workspace,
+      ]),
+    )
     try {
       this.checkedApiServer = await OwnedApiServer.check({
         workspace: await realpath(this.options.workspace),

@@ -6,6 +6,7 @@ import type { TextMasker } from '../utils/keptRequestPathOf'
 import { maskEnvValues, maskKnownValues } from '../utils/maskKnownValues'
 import { maskLearnerSecretText } from '../utils/maskLearnerSecretText'
 import { PageRequestLog } from '../utils/pageRequestLog'
+import { withParsedUrlSpellings } from '../utils/withParsedUrlSpellings'
 
 type PageRequestEvent = Parameters<PageRequestLog['start']>[0]
 
@@ -969,6 +970,48 @@ test('a mask that changes only the origin keeps the request path, and any change
   assert.deepEqual(
     kept,
     rows.map((row) => [row.name, row.keptPath]),
+  )
+})
+
+// Value: protects=an env value that is a URL written in a spelling of its own (an upper-case scheme and host, an explicit default port) hides the path of the request the page sends to it, once the mask's values carry the URL parser's spelling too (Cycle 0167 final-range check, D21); a request to another path of the same host keeps its path; fails_when=the mask compares the value only as written in the env file, so `/hooks/plain-words` reaches the journal record and the fact saved with the study; why_new=the path read `/hooks/plain-words` with a stand-in helper that answers the values unchanged; seam=none; no_claim=which launcher loads the value (each source of the run's masked values passes its values through the helper)
+test('an env value that is a URL in a spelling of its own hides the path of the request the page sends to it', () => {
+  // Arrange
+  const log = new PageRequestLog({
+    isApplicationOrigin: (origin) => origin === 'http://app.test',
+    maskers: [
+      (text) =>
+        maskEnvValues(
+          text,
+          withParsedUrlSpellings(['HTTP://APP.TEST:80/hooks/plain-words']),
+        ),
+    ],
+    learnerSecrets: () => [],
+  })
+  log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+  // Act
+  const results = [
+    log.start(
+      requestEvent({
+        requestId: 'r1',
+        url: 'http://app.test/hooks/plain-words',
+      }),
+    ),
+    log.start(
+      requestEvent({
+        requestId: 'r2',
+        url: 'http://app.test/hooks/other-words',
+      }),
+    ),
+  ]
+  const fact = log.factAt({ pausedAtWallMs: 1_004_000, settled: true })
+  // Assert
+  assert.deepEqual(
+    results.map((result) => result.journal?.path),
+    ['/[masked]', '/hooks/other-words'],
+  )
+  assert.deepEqual(
+    fact.available && fact.requests.map((request) => request.path),
+    ['/[masked]', '/hooks/other-words'],
   )
 })
 

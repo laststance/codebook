@@ -444,6 +444,26 @@ test('a launcher that exits in the config masks .env values in the refusal', asy
   assert.equal(error.message.includes('plainsecretvalue1'), false)
 })
 
+// Value: protects=a .env value that is a URL is masked in the URL parser's spelling too, in every text the Vite run's mask serves, request paths among them (Cycle 0167 final-range check, D21): the values the launcher loads pass through the helper as they arrive; fails_when=the Vite launch masks the value only as written in the env file, so `http://app.test/hooks/plain-words`, the spelling the page's request carries, stays in a refusal and in the path of a request to it; why_new=the refusal read `posting to http://app.test/hooks/plain-words now` at 5118f9a84; seam=none; no_claim=the React scripts and Expo launches and the API's env values (each passes its values through the same helper), a value the application rewrites before it sends it
+test('a .env value that is a URL is masked in the URL parser’s spelling in the refusal', async (context) => {
+  // Arrange
+  const port = await freePort()
+  const run = await startVite(context, {
+    behavior: {
+      port,
+      logLines: ['posting to http://app.test/hooks/plain-words now'],
+      exits: 3,
+    },
+    files: { '.env': 'VITE_HOOK_URL=HTTP://APP.TEST:80/hooks/plain-words\n' },
+  })
+  // Act
+  const error = await refusalOf(run.started)
+  // Assert
+  assert.equal(error.code, 'VITE_LAUNCHER_FAILED')
+  assert.match(error.message, /posting to \[masked\] now/)
+  assert.equal(error.message.includes('hooks/plain-words'), false)
+})
+
 // Value: protects=a refusal stays readable: only env-file values are masked, never the launcher's process.env (HOME, PATH); fails_when=the launcher masks everything loadEnv returns with the empty prefix; why_new=loadEnv with prefix '' also returns process.env; seam=none; no_claim=secret shapes
 test('a config error keeps a process.env value readable while masking the .env value in the same line', async (context) => {
   // Arrange
