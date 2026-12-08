@@ -50,7 +50,7 @@ test('the bundled skill states the pageRequests rules for a browser pause, that 
     'compare two requests by their paths only when both are listed, and never say what `/[masked]` held.',
     'From API 1.49 a path is listed exactly as the page sent it, or it reads `/[masked]`; it is never listed in part.',
     // pregate-literal: API_VERSION=1.48 the skill tells a chat what a path reads on a Codebook of API 1.48, the API before the path rule
-    "On API 1.48 a path may hold a `[masked]` segment or be cut at 2,048 characters; follow that Codebook's own help, `codebook://help/repository-browser`.",
+    "On API 1.48 a path may hold a `[masked]` segment or be cut at 2,048 characters, and such a path may be the request in question too; follow that Codebook's own help, `codebook://help/repository-browser`.",
     'When a listed request has the method of the request in question and its path reads `/[masked]`, it may be that request: say that a request with that method was observed whose path Codebook does not show, and never say that the request in question was not observed or that it is not among the listed ones.',
     'Both wordings hold wherever you write about that pause: in the chat, in the explanation you save for it, in your closing answer and in the summary you save.',
     '"Has not sent it yet", "the server has not been reached yet", "has not started talking to the server" and "never sent a request until this line ran" each state an absence as a fact; write that no such request was observed (when `omitted` is above 0, that it is not among the listed ones) instead.',
@@ -410,6 +410,7 @@ test('the README describes the pageRequests fact, what the chat says with it, an
     "its response's status arrived (the response itself may still be arriving), or it failed or was cancelled, and when the browser's own cache or a service worker gave the answer, it says so, because Codebook then did not observe whether the server was asked;",
     'when the window holds more than the eight listed, it says only that the request is not among the listed ones',
     'When a listed request has the method of the request in question and its path reads `/[masked]`, it may be that request, and the chat then says that a request with that method was observed whose path Codebook does not show, never that the request in question was not observed.',
+    'An env-file value that is a URL counts in the spelling the browser sends it in too (a lower-case host, no default port).',
     "The chat says the page sent a request only when the list shows it and relays the fact's sentence as it is",
     'it says that no such request was observed yet, never that none was sent, because a source line alone does not prove a sent request',
     'and it keeps that wording in the explanation it saves, in its closing answer and in the summary it saves, where it never writes that the page has not sent a request or that the server has not been reached;',
