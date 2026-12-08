@@ -2587,10 +2587,8 @@ export const API_SERVER_OUTPUT_JOURNAL_MAX_EVENTS = 500
 export const API_SERVER_OUTPUT_JOURNAL_MAX_BYTES = 262_144
 /** The longest unfinished stderr line the debugger-notice detector keeps; a longer one cannot be the notice and is dropped up to its newline. */
 export const NOTICE_PARTIAL_LINE_LIMIT_CHARS = 512
-/** The longest request path (without query) an `apiRequest` fact may name. */
+/** The longest request path (without query) a request fact (`apiRequest`, `pageRequests`) lists; a longer path reads `/[masked]` ({@link keptRequestPathOf}). */
 export const API_REQUEST_PATH_LIMIT_CHARS = 2_048
-/** The marker that ends an `apiRequest` path cut to {@link API_REQUEST_PATH_LIMIT_CHARS}. */
-export const API_REQUEST_PATH_ELLIPSIS = '…'
 /** The shape of a request path a saved request fact (`apiRequest`, `pageRequests`) keeps: it starts with `/` and holds no `?`, no `#` and no C0 control character or DEL. The saved schema and {@link keptRequestPathOf}, which builds every such path, share it, so the producer never keeps a path the schema refuses. */
 export const REQUEST_PATH_PATTERN = /^\/[^?#\x00-\x1F\x7F]*$/
 /**

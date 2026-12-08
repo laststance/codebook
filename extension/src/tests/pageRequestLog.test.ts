@@ -874,7 +874,7 @@ test('a value one mask hides leaves nothing of the request path, whatever anothe
   )
 })
 
-// Value: protects=only a change that touches the path hides it (Cycle 0167 ship review pass 3, D19): a plain path no mask touches is kept as sent, a mask that changes only the origin (an env value that is the application's origin) or only the query keeps the path as sent, and a change that starts in the path and runs on into the query makes it read `/[masked]`; fails_when=a change wholly in the origin or the query hides the path, so every request of a run whose env file names its own origin reads `/[masked]`, or a change that starts in the path keeps a part of it (`/dashboard/[masked]` at 964be98df); why_new=the row `a change that starts in the path and runs on into the query` read `/dashboard/[masked]` at 964be98df; the other three rows pin behavior that already held there and are shown red by a mutant that answers `/[masked]` for every path; seam=none; no_claim=a value the application rewrites before it sends it
+// Value: protects=only a change that touches the path hides it (Cycle 0167 ship review pass 3, D19): a plain path no mask touches is kept as sent, a mask that changes only the origin (an env value that is the application's origin, with or without its closing slash) or only the query keeps the path as sent, a mask that changes the origin and the path's first segment makes it read `/[masked]`, and a change that starts in the path and runs on into the query makes it read `/[masked]`; fails_when=a change wholly in the origin or the query hides the path, so every request of a run whose env file names its own origin reads `/[masked]`, or a change that starts in the path keeps a part of it (`/dashboard/[masked]` at 964be98df); why_new=the row `a change that starts in the path and runs on into the query` read `/dashboard/[masked]` at 964be98df; the other three rows pin behavior that already held there and are shown red by a mutant that answers `/[masked]` for every path; seam=none; no_claim=a value the application rewrites before it sends it
 test('a mask that changes only the origin or only the query keeps the request path, and a change from the path into the query hides it', () => {
   // Arrange
   const rows: MaskersPathRow[] = [
@@ -889,6 +889,20 @@ test('a mask that changes only the origin or only the query keeps the request pa
       maskers: [(text) => maskEnvValues(text, [APPLICATION_ORIGIN])],
       url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
       keptPath: '/dashboard/invoices',
+    },
+    {
+      name: 'a mask that changes the origin with its closing slash',
+      maskers: [(text) => maskEnvValues(text, [`${APPLICATION_ORIGIN}/`])],
+      url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
+      keptPath: '/dashboard/invoices',
+    },
+    {
+      name: 'a mask that changes the origin and the first segment',
+      maskers: [
+        (text) => maskEnvValues(text, [`${APPLICATION_ORIGIN}/dashboard`]),
+      ],
+      url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
+      keptPath: '/[masked]',
     },
     {
       name: 'a mask that changes only the query',

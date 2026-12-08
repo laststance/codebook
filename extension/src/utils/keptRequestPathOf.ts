@@ -43,11 +43,11 @@ function isSavedShape(path: string): boolean {
 }
 
 /**
- * Lists the three texts of a request each mask is shown, each with the path's stretch in it: the path alone, the path with its query and fragment as sent ({@link pathQueryAndFragmentOf}), and the absolute URL without a user name or a password, where the path starts after the origin.
+ * Lists the three texts of a request each mask is shown, each with the path's stretch in it: the path alone, the path with its query and fragment as sent ({@link pathQueryAndFragmentOf}), and the absolute URL without a user name or a password, where the path's text starts after the origin and the slash that follows it.
  * @param url - The parsed request URL.
  * @returns The three views.
  * @example
- * requestViewsOf(new URL('http://app.test/a?x=1')) // => [{ text: '/a', path: { start: 0, end: 2 } }, { text: '/a?x=1', path: { start: 0, end: 2 } }, { text: 'http://app.test/a?x=1', path: { start: 15, end: 17 } }]
+ * requestViewsOf(new URL('http://app.test/a?x=1')) // => [{ text: '/a', path: { start: 0, end: 2 } }, { text: '/a?x=1', path: { start: 0, end: 2 } }, { text: 'http://app.test/a?x=1', path: { start: 16, end: 17 } }]
  */
 function requestViewsOf(url: URL): RequestView[] {
   const { origin, pathname } = url
@@ -57,7 +57,8 @@ function requestViewsOf(url: URL): RequestView[] {
     { text: sent, path: { start: 0, end: pathname.length } },
     {
       text: `${origin}${sent}`,
-      path: { start: origin.length, end: origin.length + pathname.length },
+      // After the origin, the path's first slash is the URL's own separator and holds nothing of the path: a value that ends with it (an env value that is the origin with its closing slash) touches no path text.
+      path: { start: origin.length + 1, end: origin.length + pathname.length },
     },
   ]
 }
@@ -67,7 +68,7 @@ function requestViewsOf(url: URL): RequestView[] {
  * @param region - Where the mask's answer differs from the text it was shown ({@link changedRegionOf}); an empty one (the mask only inserted text) touches the character on each side of it.
  * @param path - The path's stretch in that text.
  * @returns `true` when they share a character; a change wholly in the origin, or wholly in the query or the fragment, does not touch the path.
- * @example touches({ start: 0, end: 15 }, { start: 15, end: 17 }) // => false; touches({ start: 10, end: 16 }, { start: 15, end: 17 }) // => true
+ * @example touches({ start: 0, end: 16 }, { start: 16, end: 17 }) // => false; touches({ start: 10, end: 17 }, { start: 16, end: 17 }) // => true
  */
 function touches(region: TextRegion, path: TextRegion): boolean {
   const widening = region.start === region.end ? 1 : 0
