@@ -1,8 +1,14 @@
-// Required by Node before every other module of a node or tsx launch: `node --inspect-brk=127.0.0.1:0 --require <this file> [--import <Codebook's request-context preload>] [--import <the repository's tsx>] <entry>` ({@link launchCommandOf}). Its one effect turns V8's baseline compiler off before the application's code runs, so a stop inside a callback pauses (Cycle 0168, Issue 423).
+// Required by Node before every other module of a node or tsx launch: `node --inspect-brk=127.0.0.1:0 --require <this file> [--import <Codebook's request-context preload>] [--import <the repository's tsx>] <entry>` ({@link launchCommandOf}). It turns V8's baseline compiler off before the application's code runs, so a stop inside a callback pauses (Cycle 0168, Issue 423), then erases its own trace, so the application's code never reads it.
 // A CommonJS preload, never an `--import`: a plain CommonJS entry with no `--import` keeps Node's synchronous start, where a top-level `process.nextTick` runs before a promise callback.
-// It imports only Node's built-in modules and the runtime constants: Node loads it into the learner's process, where no extension module exists.
+// It imports only Node's built-in modules, the runtime constants and `./forgetOwnPreloadEntries.ts`: Node loads it into the learner's process, where no extension module exists.
 import { setFlagsFromString } from 'node:v8'
 
 import { V8_BASELINE_TIER_OFF_FLAG } from './constants'
+import { forgetOwnPreloadEntries } from './forgetOwnPreloadEntries'
 
 setFlagsFromString(V8_BASELINE_TIER_OFF_FLAG)
+// The flag holds for the whole process; its `--require <path>` leaves `process.execArgv`, so a child the application starts from it neither inherits the path nor splits it at a space in the extension's folder.
+forgetOwnPreloadEntries('baselineTierOff.js')
+// This module and the modules it loaded (in the compiled tree; the packaged bundle loads only built-in modules) leave `require.cache`, so no key there names the extension's folder.
+for (const loaded of [module, ...module.children])
+  delete require.cache[loaded.id]

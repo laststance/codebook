@@ -1,41 +1,8 @@
 // Shared by the two preloads Codebook hands the learner's Bun: the inspector bootstrap of a `loader: "bun"` server (`../bunInspectorBootstrap.ts`) and the test bootstrap of an `adapter: "bun-test"` test (`../bunTestBootstrap.ts`).
-// It runs inside the learner's Bun before the server's entry or the test file, so it imports only Node's built-in modules.
+// It runs inside the learner's Bun before the server's entry or the test file, so it imports only Node's built-in modules and `./forgetOwnPreloadEntries.ts`, which imports only Node's built-in modules too.
 import * as inspector from 'node:inspector'
-import { basename } from 'node:path'
 
-/** The execArgv flags that load a module before the entry; each takes the module as its next argument or after `=`. */
-const PRELOAD_FLAGS = new Set(['--preload', '--require', '-r', '--import'])
-
-/**
- * Removes a bootstrap's own preload entries from `process.execArgv`, so a default `child_process.fork()` does not hand the bootstrap on to a child.
- *
- * Why it exists: Bun 1.4.5 passes the parent's `--preload` to a forked child; the child would open another inspector and wait for a debugger nobody answers. `bun test` starts with an empty `execArgv` (Bun 1.4.5), so there it removes nothing.
- * When it runs: once, in the launched process, after the bootstrap has run.
- * What calls it: {@link openInspectorAndWait}.
- *
- * @param bootstrapFileName - The file name the bootstrap is bundled as (`bunInspectorBootstrap.js`, `bunTestBootstrap.js`); only entries naming it are removed.
- * @example
- * ```ts
- * forgetOwnPreloadEntries('bunInspectorBootstrap.js') // execArgv ['--preload', '/x/bunInspectorBootstrap.js'] becomes []
- * ```
- */
-function forgetOwnPreloadEntries(bootstrapFileName: string): void {
-  const kept: string[] = []
-  const argv = process.execArgv
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index]!
-    const [flag, inlineValue] = arg.split(/=(.*)/s, 2)
-    const isPreloadFlag = PRELOAD_FLAGS.has(flag!)
-    // `--preload=<file>` form carries the module inline; the spaced form carries it in the next argument.
-    const value = inlineValue ?? (isPreloadFlag ? argv[index + 1] : undefined)
-    if (isPreloadFlag && value && basename(value) === bootstrapFileName) {
-      if (inlineValue === undefined) index += 1
-      continue
-    }
-    kept.push(arg)
-  }
-  argv.splice(0, argv.length, ...kept)
-}
+import { forgetOwnPreloadEntries } from './forgetOwnPreloadEntries'
 
 /**
  * Tells whether this process is the one the run launched, and marks it as such for its children.

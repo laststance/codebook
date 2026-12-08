@@ -380,11 +380,39 @@ test('a VSIX whose baseline switch throws at load fails the isolated load, namin
   // Assert
   assert.equal(
     failure?.message.split('\n')[0],
-    'The packaged baseline switch did not load cleanly in a fresh Node outside the checkout.',
+    'The packaged baseline switch did not load cleanly in a fresh Node outside the checkout, did not set --no-sparkplug, or left its trace in process.execArgv or require.cache.',
   )
   assert.equal(failure?.actual.code, 1)
   assert.equal(failure?.actual.stdout, '')
   assert.match(failure?.actual.stderr ?? '', /^Error: switch broke at load$/m)
+})
+
+// Value: protects=every node or tsx launch of the installed VSIX: the shipped baseline switch must set V8's --no-sparkplug flag and erase its own --require entry and module before the learner's code runs, else a stop inside a callback never pauses on Node 24 and later (Cycle 0167) and the learner's code sees the extension's path; fails_when=the isolated load accepts a switch that loads silently and exits 0 but sets no flag, or no longer reads process.execArgv and require.cache after it (an empty file passed the check of ship fixing cycle 1, the ship review's pass 2 finding); why_new=Cycle 0168 ship fixing cycle 2; seam=loadBuiltExtension on the real VSIX's entries with an empty switch; no_claim=that the flag makes the stop pause (baselineTierBreakpoint.test.ts runs that on the compiler's output)
+test('a VSIX whose baseline switch sets no flag fails the isolated load', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.set(
+    'extension/dist/baselineTierOff.js',
+    Buffer.from('"use strict";\n'),
+  )
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged baseline switch did not load cleanly in a fresh Node outside the checkout, did not set --no-sparkplug, or left its trace in process.execArgv or require.cache.',
+  )
+  assert.deepEqual(failure?.actual, {
+    code: 0,
+    stdout:
+      '{"flags":[],"execArgv":["baselineTierOff.js"],"requireCache":["baselineTierOff.js"]}',
+    stderr: '',
+  })
 })
 
 // Value: protects=the request context of every node or tsx server run of the installed VSIX: the shipped preload must leave `globalThis[Symbol.for('codebook.request')]` defined in the process it loads into, the holder a declared stop's evaluate reads; fails_when=the isolated load accepts a preload that loads cleanly but installs no holder, so a run's declared stops could no longer tell which request's handling started the stopped work; why_new=Cycle 0155 review round; seam=loadBuiltExtension on the real VSIX's entries with an empty preload; no_claim=what the holder records for a request (nodeRequestContextPreload.test.ts covers it on the compiler's output)

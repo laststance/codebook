@@ -16,11 +16,35 @@ const PACKAGED_PROCESS_DEADLINE_MS = 10_000
 const REQUEST_CONTEXT_HOLDER_PROBE =
   "process.stdout.write(typeof globalThis[Symbol.for('codebook.request')])"
 
+/** A preload the isolated load requires before the packaged baseline switch: it wraps `setFlagsFromString` of `node:v8`, which the switch calls, and records each flag it is given under `globalThis[Symbol.for('codebook.package.v8Flags')]`. */
+const V8_FLAG_RECORDER = [
+  "const v8 = require('node:v8')",
+  'const setFlags = v8.setFlagsFromString',
+  "const recordedFlags = (globalThis[Symbol.for('codebook.package.v8Flags')] = [])",
+  'v8.setFlagsFromString = (flags) => {',
+  '  recordedFlags.push(flags)',
+  '  setFlags(flags)',
+  '}',
+].join('\n')
+
+/** The entry the isolated load runs after the packaged baseline switch, as the learner's code would run: it prints the flags {@link V8_FLAG_RECORDER} recorded, then the file names of every `process.execArgv` entry and `require.cache` key that names `baselineTierOff`, both empty once the switch erased its own trace. Its own file name names no switch. */
+const BASELINE_SWITCH_PROBE = [
+  "const { basename } = require('node:path')",
+  "const namesSwitch = (entry) => entry.includes('baselineTierOff')",
+  'process.stdout.write(',
+  '  JSON.stringify({',
+  "    flags: globalThis[Symbol.for('codebook.package.v8Flags')],",
+  '    execArgv: process.execArgv.filter(namesSwitch).map((entry) => basename(entry)),',
+  '    requireCache: Object.keys(require.cache).filter(namesSwitch).map((key) => basename(key)),',
+  '  }),',
+  ')',
+].join('\n')
+
 /**
  * Runs one Node process on a file of the extracted package, in that folder and with an empty environment, and says how it ended.
  * Why it exists: the request-context preload, the baseline switch and the Bun bootstrap run in a learner's server process (`node --import`, `node --require`, `bun --preload`), never in the package build's, so each is checked in a fresh process; the empty environment keeps a caller's `NODE_OPTIONS` from adding output.
  * Called by {@link loadBuiltExtension}.
- * @param nodeArguments - Node's arguments: `--import` with the preload's file URL and `-e` with {@link REQUEST_CONTEXT_HOLDER_PROBE}, `--require` with the baseline switch's path and an empty `-e`, or `--check` with the bootstrap's path.
+ * @param nodeArguments - Node's arguments: `--import` with the preload's file URL and `-e` with {@link REQUEST_CONTEXT_HOLDER_PROBE}, `--require` with {@link V8_FLAG_RECORDER}'s file, `--require` with the baseline switch's path and {@link BASELINE_SWITCH_PROBE}'s file, or `--check` with the bootstrap's path.
  * @param directory - The extracted package outside the checkout, the process's working directory.
  * @returns How the process ended, with everything it printed:
  * - `code: 0` after a clean exit;
@@ -50,7 +74,7 @@ function runPackagedNode(nodeArguments, directory) {
 }
 
 /**
- * Loads this build's byte-verified VSIX entries outside the checkout, as a learner's server and an installed editor would: the node request-context preload and the baseline switch in a fresh Node each, the syntax of the Bun inspector bootstrap and of the Bun test bootstrap, then the extension's bundle and the Wiki page worker, which it runs on one page.
+ * Loads this build's byte-verified VSIX entries outside the checkout, as a learner's server and an installed editor would: the node request-context preload and the baseline switch in a fresh Node each (the switch behind a recorder of the V8 flags it sets, before a probe of the trace it leaves), the syntax of the Bun inspector bootstrap and of the Bun test bootstrap, then the extension's bundle and the Wiki page worker, which it runs on one page.
  * Why it exists: the VSIX ships esbuild bundles that no test imports (the tests import the compiler's output), so a bundle that throws at load would otherwise reach only native QA. Called by {@link buildPackage} once the archive's content is verified; never by the standalone checker, which runs no code of the archive it checks.
  * @param entries - The VSIX entries by archive path (`extension/dist/extension.js`, …), as {@link readVsixEntries} returns them.
  * @returns The receipt's isolated-load fields, each `true`.
@@ -84,16 +108,30 @@ export async function loadBuiltExtension(entries) {
       { code: 0, stdout: 'object', stderr: '' },
       'The packaged node request-context preload did not load cleanly in a fresh Node outside the checkout, or left no request-context holder.',
     )
-    // A node or tsx launch requires the shipped baseline switch into the learner's Node before every other module (`node --require`): it must load in a fresh Node and print nothing.
+    // A node or tsx launch requires the shipped baseline switch into the learner's Node before every other module (`node --require`): in a fresh Node it must set V8's `--no-sparkplug` flag, print nothing and leave no trace the learner's code reads, neither its `--require` in `process.execArgv` nor its module in `require.cache`. The recorder and the probe are files, not `-e` text, which `process.execArgv` would hold, and neither name names the switch.
+    const recorderPath = join(directory, 'v8-flag-recorder.cjs'),
+      probePath = join(directory, 'switch-probe.cjs')
+    await writeFile(recorderPath, V8_FLAG_RECORDER)
+    await writeFile(probePath, BASELINE_SWITCH_PROBE)
     const baselineSwitch = await runPackagedNode(
-      ['--require', join(directory, 'dist/baselineTierOff.js'), '-e', ''],
+      [
+        '--require',
+        recorderPath,
+        '--require',
+        join(directory, 'dist/baselineTierOff.js'),
+        probePath,
+      ],
       directory,
     )
     // The assertion's diff below its sentence shows what the process printed.
     assert.deepEqual(
       baselineSwitch,
-      { code: 0, stdout: '', stderr: '' },
-      'The packaged baseline switch did not load cleanly in a fresh Node outside the checkout.',
+      {
+        code: 0,
+        stdout: '{"flags":["--no-sparkplug"],"execArgv":[],"requireCache":[]}',
+        stderr: '',
+      },
+      'The packaged baseline switch did not load cleanly in a fresh Node outside the checkout, did not set --no-sparkplug, or left its trace in process.execArgv or require.cache.',
     )
     // A `loader: "bun"` server run preloads the shipped bootstrap into the learner's Bun (`bun --preload`); the package job (package.yml) installs no Bun, so the bundle is only parsed here.
     const bootstrap = await runPackagedNode(

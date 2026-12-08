@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { BASELINE_TIER_OFF_IMPORT_URL } from '../constants'
@@ -66,13 +66,14 @@ const EAGER_BASELINE_OPTION = '--no-baseline-batch-compilation'
 const RUN_LIMIT_MS = 20_000
 
 /**
- * The suite's environment without `NODE_OPTIONS`, for every Node this file starts: a V8 flag a developer keeps there (`--jitless`, `--no-sparkplug`) would change the tier the callback runs in, so the control and the switch would no longer show what Node does by itself.
- * @returns A copy of `process.env` without `NODE_OPTIONS`.
- * @example environmentWithoutNodeOptions().NODE_OPTIONS // => undefined
+ * The suite's environment without `NODE_OPTIONS` and `NODE_DEBUG`, for every Node this file starts: a V8 flag a developer keeps in `NODE_OPTIONS` (`--jitless`, `--no-sparkplug`) would change the tier the callback runs in, so the control and the switch would no longer show what Node does by itself, and `NODE_DEBUG` (`module`) writes Node's own diagnostics to the stderr the tests below require empty.
+ * @returns A copy of `process.env` without `NODE_OPTIONS` and `NODE_DEBUG`.
+ * @example environmentWithoutNodeOptionsOrDebug().NODE_DEBUG // => undefined
  */
-function environmentWithoutNodeOptions(): NodeJS.ProcessEnv {
+function environmentWithoutNodeOptionsOrDebug(): NodeJS.ProcessEnv {
   const environment = { ...process.env }
   delete environment.NODE_OPTIONS
+  delete environment.NODE_DEBUG
   return environment
 }
 
@@ -140,7 +141,10 @@ async function runHotCallbackScript(
   const child = spawn(
     process.execPath,
     [...nodeOptions, '--expose-gc', '--inspect-brk=127.0.0.1:0', scriptPath],
-    { env: environmentWithoutNodeOptions(), stdio: ['ignore', 'pipe', 'pipe'] },
+    {
+      env: environmentWithoutNodeOptionsOrDebug(),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
   )
   context.after(() => {
     child.kill('SIGKILL')
@@ -325,8 +329,8 @@ test('a stop inside a hot callback pauses when Node starts with the baseline swi
 })
 
 /**
- * Runs one script file in a real Node (the suite's own) with the given options, without `NODE_OPTIONS`, and says how it ended.
- * Called by the worker and start-order tests below; the process is killed when it outlives {@link RUN_LIMIT_MS}.
+ * Runs one script file in a real Node (the suite's own) with the given options, without `NODE_OPTIONS` and `NODE_DEBUG`, and says how it ended.
+ * Called by the worker, start-order and trace tests below; the process is killed when it outlives {@link RUN_LIMIT_MS}.
  * @param nodeOptions - The options a launch puts before the entry (none for the control).
  * @param scriptPath - The script file Node runs.
  * @returns How the process ended, with everything it printed:
@@ -343,7 +347,7 @@ function nodeRunOf(
       process.execPath,
       [...nodeOptions, scriptPath],
       {
-        env: environmentWithoutNodeOptions(),
+        env: environmentWithoutNodeOptionsOrDebug(),
         timeout: RUN_LIMIT_MS,
         killSignal: 'SIGKILL',
       },
@@ -399,7 +403,7 @@ function execArgvOf(output: string): unknown[] {
   return JSON.parse(/^EXEC_ARGV (.*)$/m.exec(output)?.[1] ?? '[]')
 }
 
-// Value: protects=code that starts a worker thread from a file with its own process.execArgv keeps running under Codebook with either form of the baseline switch: the node launch's --require of the CommonJS preload and the Next launch's --import of the data URL put no V8 option into process.execArgv, and the worker runs its body; fails_when=the switch is passed as the V8 flag on the command line (Node then refuses the worker with ERR_WORKER_INVALID_EXEC_ARGV, the review round's finding on the first form of this fix), or the worker inherits a preload that throws or stops its body; no_claim=workers that set their own V8 options; real Node runs here
+// Value: protects=code that starts a worker thread from a file with its own process.execArgv keeps running under Codebook with either form of the baseline switch: the node launch's --require of the CommonJS preload leaves process.execArgv empty once the switch erased its own entry, the Next launch's --import of the data URL puts no V8 option into it, and the worker runs its body; fails_when=the switch is passed as the V8 flag on the command line (Node then refuses the worker with ERR_WORKER_INVALID_EXEC_ARGV, the review round's finding on the first form of this fix), or the worker inherits a preload that throws or stops its body; no_claim=workers that set their own V8 options; real Node runs here
 test('a worker thread started from a file with the parent’s execArgv runs its body under both forms of the baseline switch', async (context) => {
   // Arrange
   const scriptPath = await workerScriptIn(context)
@@ -415,7 +419,7 @@ test('a worker thread started from a file with the parent’s execArgv runs its 
     '--require',
     join(__dirname, '..', 'runtimeSupport', 'baselineTierOff.js'),
   ])
-  assert.deepEqual(execArgvOf(nodeLaunchRun.stdout), nodeLaunchSwitch)
+  assert.deepEqual(execArgvOf(nodeLaunchRun.stdout), [])
   assert.match(nodeLaunchRun.stdout, /^WORKER SAID WORKER BODY RAN$/m)
   assert.match(nodeLaunchRun.stdout, /^WORKER EXITED 0$/m)
   assert.deepEqual([nodeLaunchRun.code, nodeLaunchRun.stderr], [0, ''])
@@ -452,6 +456,57 @@ test('a plain CommonJS entry keeps Node’s start order when Node starts with th
   assert.deepEqual(withTheSwitch, {
     code: 0,
     stdout: 'PROMISE SEES READY true\n',
+    stderr: '',
+  })
+})
+
+/** The compiled files the node launch's baseline switch loads from `dist/runtimeSupport/`: the switch and the two modules it requires. */
+const SWITCH_MODULE_FILES = [
+  'baselineTierOff.js',
+  'constants.js',
+  'forgetOwnPreloadEntries.js',
+] as const
+
+// Value: protects=a learner's code that starts a child Node with NODE_OPTIONS built from its own process.execArgv (minus the inspector option) keeps running under the node launch's baseline switch when the extension's folder path holds a space, and no require.cache key names the extension's folder, so the switch's absolute path cannot reach the output journal or a saved replay; fails_when=the switch leaves its --require pair in process.execArgv (the child splits the path at the space and stops with MODULE_NOT_FOUND, the ship review's pass 2 finding) or its modules in require.cache (the pass 2 finding on the module cache); no_claim=an inspector option the learner forwards, or the launch's other preloads (the request-context preload is a file URL, which holds no space); real Node runs here with the compiled switch copied into such a folder
+test('the node launch’s baseline switch leaves no trace in the entry’s execArgv or module cache, so a child started from execArgv runs when the extension’s path holds a space', async (context) => {
+  // Arrange
+  // Node names every module in require.cache by its real path (macOS's temporary folder lies behind /var -> /private/var).
+  const folder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-switch-trace-')),
+  )
+  context.after(() => removeTestFolder(folder))
+  const switchFolder = join(folder, 'extension folder with space')
+  await mkdir(switchFolder)
+  for (const file of SWITCH_MODULE_FILES)
+    await copyFile(
+      join(__dirname, '..', 'runtimeSupport', file),
+      join(switchFolder, file),
+    )
+  const entryPath = join(folder, 'trace-entry.cjs')
+  await writeFile(
+    entryPath,
+    [
+      "const { execFileSync } = require('node:child_process')",
+      "console.log('EXEC_ARGV ' + JSON.stringify(process.execArgv))",
+      `console.log('SWITCH_MODULES ' + JSON.stringify(Object.keys(require.cache).filter((key) => key.startsWith(${JSON.stringify(switchFolder + sep)}))))`,
+      // As code that hands its own Node options on to a child does, without the inspector's.
+      "const childOptions = process.execArgv.filter((option) => !option.startsWith('--inspect')).join(' ')",
+      'try {',
+      "  const said = execFileSync(process.execPath, ['-e', \"console.log('CHILD RAN')\"], { env: { ...process.env, NODE_OPTIONS: childOptions }, stdio: 'pipe' })",
+      "  process.stdout.write('CHILD SAID ' + said)",
+      '} catch (error) {',
+      "  console.log('CHILD FAILED ' + error.status + ' ' + String(error.stderr).split('\\n').find((line) => line.startsWith('Error:')))",
+      '}',
+    ].join('\n'),
+  )
+  // The node launch's switch options ({@link nodeLaunchSwitchOptions}), with the switch's copy in the folder whose path holds a space.
+  const switchOptions = ['--require', join(switchFolder, 'baselineTierOff.js')]
+  // Act
+  const run = await nodeRunOf(switchOptions, entryPath)
+  // Assert
+  assert.deepEqual(run, {
+    code: 0,
+    stdout: 'EXEC_ARGV []\nSWITCH_MODULES []\nCHILD SAID CHILD RAN\n',
     stderr: '',
   })
 })
