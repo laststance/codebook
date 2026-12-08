@@ -42,7 +42,7 @@ interface ApiPauseWindow {
   operation: number
   /** The operation's title, worded into the sentence. */
   title: string
-  /** The run's masks, each shown the request's original text on its own: a path any of them touches is not kept ({@link keptRequestPathOf}). */
+  /** The run's masks, each shown the request's original text on its own: a path is not kept when any of them changes anything after the origin ({@link keptRequestPathOf}). */
   maskers: readonly TextMasker[]
   /** The secrets the learner typed so far in any run of the service: a path that holds one is not kept ({@link maskPathFromLearnerSecret}), whatever spelling the page or the URL parser gave it. */
   learnerSecrets: Iterable<string>
@@ -220,7 +220,7 @@ export class ApiRequestTracker {
       isKeepableRequestMethod(method) &&
       !mayHaveLostCandidate
     ) {
-      // Built as the pause's `pageRequests` paths are, so the saved study stays valid: kept as sent, or `/[masked]` when a learner secret or a mask touches it; the sentence names the same path.
+      // Built as the pause's `pageRequests` paths are, so the saved study stays valid: kept as sent, or `/[masked]` when a learner secret is in it or a mask changes anything after the origin; the sentence names the same path.
       const path = keptRequestPathOf(new URL(only.url), pause)
       decision = {
         state: 'attributed',

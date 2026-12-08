@@ -1784,7 +1784,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const configuration = this.definition.configuration
     if (configuration.version === OPERATIONS_CONFIG_VERSION) {
       this.operationsConfiguration = configuration
-      // The same origin test as the route-handler requests, plus the API server's own origin in a run with one; a path any of the run's masks touches, or one that holds a learner secret of any run of the service (read live because the learner can type one during the run), is not kept.
+      // The same origin test as the route-handler requests, plus the API server's own origin in a run with one; a path of a request any of the run's masks changes after the origin, or one that holds a learner secret of any run of the service (read live because the learner can type one during the run), is not kept.
       this.pageRequestLog = new PageRequestLog({
         isApplicationOrigin: (origin) =>
           this.isOwned(origin) ||

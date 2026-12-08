@@ -148,7 +148,7 @@ export class PageRequestLog {
 
   /**
    * @param options.isApplicationOrigin - Says whether an origin (`http://app.test:3000`) is the run's application origin: the run's own origin test, which {@link RouteHandlerRequests} takes too, and for a run with an `apiServer` the API server's origin as well. A request to any other origin is not kept.
-   * @param options.maskers - The run's masks, credential shapes included, each a text in and a text out: each is shown a request's original text on its own, so a path any of them touches is not kept ({@link keptRequestPathOf}), and the refusal of `Network.enable` is masked by all of them in turn.
+   * @param options.maskers - The run's masks, credential shapes included, each a text in and a text out: each is shown a request's original text on its own, so a path is not kept when any of them changes anything after the origin ({@link keptRequestPathOf}), and the refusal of `Network.enable` is masked by all of them in turn.
    * @param options.learnerSecrets - Reads the secrets the learner typed so far in any run of the service, each time a request starts (the learner can type one during the run): a path that holds one is not kept ({@link maskPathFromLearnerSecret}).
    */
   constructor(options: {
@@ -199,7 +199,7 @@ export class PageRequestLog {
   /**
    * Notes a request the page sent, when it is a request of the application.
    *
-   * A request is accepted when its URL's origin is the application's, its resource type is `Document`, `XHR` or `Fetch`, its path is no development tooling path and its method is an HTTP token. It is placed in its window by the wall time the page sent it. The first {@link PAGE_REQUEST_FACT_LIMIT} accepted requests of a window are kept to follow their end; later ones are only counted. One whose loader id belongs to a document load seen before the latest entry request ({@link PageRequestLog.noteEntryRequested}) is the earlier load's: it is counted in the summary and journaled, never kept or counted in a window. Its path is kept exactly as sent, or as `/[masked]` when a learner secret or one of the run's masks touches it, and is always of the shape a saved study accepts, never a query or a fragment ({@link keptRequestPathOf}). A redirect hop is a request of its own, and the redirect's response ends the hop before it.
+   * A request is accepted when its URL's origin is the application's, its resource type is `Document`, `XHR` or `Fetch`, its path is no development tooling path and its method is an HTTP token. It is placed in its window by the wall time the page sent it. The first {@link PAGE_REQUEST_FACT_LIMIT} accepted requests of a window are kept to follow their end; later ones are only counted. One whose loader id belongs to a document load seen before the latest entry request ({@link PageRequestLog.noteEntryRequested}) is the earlier load's: it is counted in the summary and journaled, never kept or counted in a window. Its path is kept exactly as sent, or as `/[masked]` when a learner secret is in it or one of the run's masks changes anything after the origin, and is always of the shape a saved study accepts, never a query or a fragment ({@link keptRequestPathOf}). A redirect hop is a request of its own, and the redirect's response ends the hop before it.
    * @param event - The fields of `Network.requestWillBeSent` the log reads.
    * @returns Whether the request was accepted and, for each of the first {@link PAGE_REQUEST_JOURNAL_LIMIT} accepted requests, the record the caller journals as `page.request-sent`.
    * @example

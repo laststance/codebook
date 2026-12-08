@@ -397,6 +397,61 @@ test('a value one mask hides leaves nothing of the API path in the fact, whateve
   )
 })
 
+test('any change a mask makes after the API origin leaves nothing of the API path in the fact, and a query no mask changes keeps it', () => {
+  // protects=the saved apiRequest fact keeps an API path only when no mask changes anything after the origin (Cycle 0167 final-range check, D21): a query no mask changes keeps the path, while a mask that changes only the query, a value from the path into the query that a longer value lying only in the query is replaced before, and a value from the origin into the path that the longer origin value is replaced before each read `/[masked]`, in the fact and its sentence; fails_when=a change wholly in the query or wholly in the origin keeps the path, so `/dashboard/invoices` is saved with the study although a hidden value ran from it into the query, or from the origin into it; why_new=the rows `a mask that changes only the query`, `a value from the path into the query that a longer value in the query eats` and `a value from the origin into the path that the longer origin value eats` read `/dashboard/invoices` at 5118f9a84; the row `a query no mask changes` pins behavior that already held there and is shown red by a mutant that answers `/[masked]` for every path; no_claim=a value the application rewrites before it sends it, a real API (the tracker is fed by hand)
+  // Arrange
+  const rows: MaskersApiPathRow[] = [
+    {
+      name: 'a query no mask changes',
+      maskers: [(text) => maskEnvValues(text, ['unrelated-value'])],
+      path: '/dashboard/invoices?query=Lee&page=1',
+      keptPath: '/dashboard/invoices',
+    },
+    {
+      name: 'a mask that changes only the query',
+      maskers: [(text) => maskEnvValues(text, ['page=2&view=full'])],
+      path: '/dashboard/invoices?page=2&view=full',
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'a value from the path into the query that a longer value in the query eats',
+      maskers: [
+        (text) =>
+          maskEnvValues(text, ['invoices?page=2', 'page=2&view=full-detail']),
+      ],
+      path: '/dashboard/invoices?page=2&view=full-detail',
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'a value from the origin into the path that the longer origin value eats',
+      maskers: [
+        (text) =>
+          maskEnvValues(text, [
+            `http://localhost:${PORT}`,
+            `host:${PORT}/dashboard`,
+          ]),
+      ],
+      path: '/dashboard/invoices',
+      keptPath: '/[masked]',
+    },
+  ]
+  // Act
+  const facts = rows.map((row) => {
+    const tracker = new ApiRequestTracker(PORT)
+    start(tracker, 'a', 1005, `http://localhost:${PORT}${row.path}`)
+    return judge(tracker, row.maskers)
+  })
+  // Assert
+  assert.deepEqual(
+    facts.map((fact, index) => [
+      rows[index]!.name,
+      fact.state === 'attributed' && fact.path,
+      fact.sentence.includes(`POST ${rows[index]!.keptPath},`),
+    ]),
+    rows.map((row) => [row.name, row.keptPath, true]),
+  )
+})
+
 test('the tracker keeps at most its limit, dropping the oldest finished request first', () => {
   // protects=bounded memory; fails_when=an open request is dropped before a finished one; no_claim=none
   // Arrange

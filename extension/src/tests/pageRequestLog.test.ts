@@ -874,14 +874,20 @@ test('a value one mask hides leaves nothing of the request path, whatever anothe
   )
 })
 
-// Value: protects=only a change that touches the path hides it (Cycle 0167 ship review pass 3, D19): a plain path no mask touches is kept as sent, a mask that changes only the origin (an env value that is the application's origin, with or without its closing slash) or only the query keeps the path as sent, a mask that changes the origin and the path's first segment makes it read `/[masked]`, and a change that starts in the path and runs on into the query makes it read `/[masked]`; fails_when=a change wholly in the origin or the query hides the path, so every request of a run whose env file names its own origin reads `/[masked]`, or a change that starts in the path keeps a part of it (`/dashboard/[masked]` at 964be98df); why_new=the row `a change that starts in the path and runs on into the query` read `/dashboard/[masked]` at 964be98df; the other three rows pin behavior that already held there and are shown red by a mutant that answers `/[masked]` for every path; seam=none; no_claim=a value the application rewrites before it sends it
-test('a mask that changes only the origin or only the query keeps the request path, and a change from the path into the query hides it', () => {
+// Value: protects=only a change wholly inside the origin keeps the request path (Cycle 0167 ship review pass 3, D19; Cycle 0167 final-range check, D21): a plain path no mask touches is kept as sent, a query no mask changes is no reason to hide it, a mask that changes only the origin (an env value that is the application's origin, with or without its closing slash, alone or both in one list) keeps the path as sent, and any change after the origin makes it read `/[masked]`: the origin and the path's first segment, only the query, a value from the path into the query, the same value when a longer value that lies only in the query is replaced before it, and a value from the origin into the path when the longer origin value is replaced before it; fails_when=a change wholly in the query keeps the path, so a value that runs from the path into the query and is eaten by a longer query value leaves `/dashboard/invoices` holding its start, or a change wholly in the origin keeps the path although a value from the origin into the path was eaten by it (`test:4321/dashboard`), or a change wholly in the origin hides the path, so every request of a run whose env file names its own origin reads `/[masked]`; why_new=the rows `a mask that changes only the query` (changed from `/dashboard/invoices`), `a value from the path into the query that a longer value in the query eats` and `a value from the origin into the path that the longer origin value eats` read `/dashboard/invoices` at 5118f9a84; the row `a change that starts in the path and runs on into the query` read `/dashboard/[masked]` at 964be98df; the row `a longer value from the origin into the path beside the origin` already read `/[masked]` at 5118f9a84 (the longer value is replaced first); the other rows pin behavior that already held there and are shown red by a mutant that answers `/[masked]` for every path; seam=none; no_claim=a value the application rewrites before it sends it
+test('a mask that changes only the origin keeps the request path, and any change after the origin hides it', () => {
   // Arrange
   const rows: MaskersPathRow[] = [
     {
       name: 'a plain path no mask touches',
       maskers: [(text) => maskEnvValues(text, ['unrelated-value'])],
       url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
+      keptPath: '/dashboard/invoices',
+    },
+    {
+      name: 'a query no mask changes',
+      maskers: [(text) => maskEnvValues(text, ['unrelated-value'])],
+      url: `${APPLICATION_ORIGIN}/dashboard/invoices?query=Lee&page=1`,
       keptPath: '/dashboard/invoices',
     },
     {
@@ -897,6 +903,15 @@ test('a mask that changes only the origin or only the query keeps the request pa
       keptPath: '/dashboard/invoices',
     },
     {
+      name: 'the origin with and without its closing slash in one list',
+      maskers: [
+        (text) =>
+          maskEnvValues(text, [APPLICATION_ORIGIN, `${APPLICATION_ORIGIN}/`]),
+      ],
+      url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
+      keptPath: '/dashboard/invoices',
+    },
+    {
       name: 'a mask that changes the origin and the first segment',
       maskers: [
         (text) => maskEnvValues(text, [`${APPLICATION_ORIGIN}/dashboard`]),
@@ -908,12 +923,39 @@ test('a mask that changes only the origin or only the query keeps the request pa
       name: 'a mask that changes only the query',
       maskers: [(text) => maskEnvValues(text, ['page=2&view=full'])],
       url: `${APPLICATION_ORIGIN}/dashboard/invoices?page=2&view=full`,
-      keptPath: '/dashboard/invoices',
+      keptPath: '/[masked]',
     },
     {
       name: 'a change that starts in the path and runs on into the query',
       maskers: [(text) => maskEnvValues(text, ['invoices?page=2'])],
       url: `${APPLICATION_ORIGIN}/dashboard/invoices?page=2`,
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'a value from the path into the query that a longer value in the query eats',
+      maskers: [
+        (text) =>
+          maskEnvValues(text, ['invoices?page=2', 'page=2&view=full-detail']),
+      ],
+      url: `${APPLICATION_ORIGIN}/dashboard/invoices?page=2&view=full-detail`,
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'a longer value from the origin into the path beside the origin',
+      maskers: [
+        (text) =>
+          maskEnvValues(text, [APPLICATION_ORIGIN, 'app.test:4321/dashboard']),
+      ],
+      url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'a value from the origin into the path that the longer origin value eats',
+      maskers: [
+        (text) =>
+          maskEnvValues(text, [APPLICATION_ORIGIN, 'test:4321/dashboard']),
+      ],
+      url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
       keptPath: '/[masked]',
     },
   ]
@@ -949,7 +991,7 @@ function urlWithUserInfo(path: string): string {
   return `http://${userInfo}@app.test:4321${path}`
 }
 
-// Value: protects=a learner secret the page puts raw into a request path is found in decoded text, once, and leaves nothing of the path, whatever the spelling the URL parser or the page gave it (Cycle 0166 ship fixing cycle 2, replacing the encoded-spelling search that every review round found a spelling to miss; Cycle 0167 ship review pass 3, D19: any cut hides the whole path); fails_when=a secret spelled with upper- or lower-case escapes, holding `?`, `#`, a space, a tab, a backslash or a literal escape, overlapping another secret, with a trailing space at the URL's end or after a user name reaches the journal record or the fact as text, a segment before or after it, a query or a fragment is kept, a secret made of `.` segments goes unmasked, or a path with no secret is rewritten; why_new=14 of the 21 rows were red at 295e5db38, and the 7 that pin behavior that already held there are `raw in the last segment`, `holding ?`, `holding #`, `with a space before the ?`, `ending with ?`, `wholly in the query` and `wholly in the fragment`; the third fixing cycle added 3 rows: `holding a literal %2F, encoded by the page with lower-case escapes` and `holding a /. before a ? of its own` were red at f17498029 (the kept paths read `/x/caf%c3%a9%252Fhome/more` and `/p/abcd/`), and `after an escape that is no valid UTF-8` is red when the decoder's refusal is not caught; since the Cycle 0167 ship review pass 2 redesign, a row whose parsed path holds an escape (the escape rows, the space the parser escapes, the escape that is no UTF-8) keeps nothing of the path, `/[masked]`, by the plain rule of the tests above; since D19 the rows that kept the segments before the secret (`/users/[masked]`, `/search/[masked]`, `/x/[masked]` at 964be98df) read `/[masked]`; no_claim=a secret of no known spelling, a secret a page encodes twice, a Bearer-prefixed token (the credential redaction owns it), a real page (the URLs are built by hand)
+// Value: protects=a learner secret the page puts raw into a request path is found in decoded text, once, and leaves nothing of the path, whatever the spelling the URL parser or the page gave it (Cycle 0166 ship fixing cycle 2, replacing the encoded-spelling search that every review round found a spelling to miss; Cycle 0167 ship review pass 3, D19: any cut hides the whole path); fails_when=a secret spelled with upper- or lower-case escapes, holding `?`, `#`, a space, a tab, a backslash or a literal escape, overlapping another secret, with a trailing space at the URL's end or after a user name reaches the journal record or the fact as text, a segment before or after it, a query or a fragment is kept, a secret made of `.` segments goes unmasked, or a path with no secret is rewritten; why_new=14 of the 21 rows were red at 295e5db38, and the 7 that pin behavior that already held there are `raw in the last segment`, `holding ?`, `holding #`, `with a space before the ?`, `ending with ?`, `wholly in the query` and `wholly in the fragment`; the third fixing cycle added 3 rows: `holding a literal %2F, encoded by the page with lower-case escapes` and `holding a /. before a ? of its own` were red at f17498029 (the kept paths read `/x/caf%c3%a9%252Fhome/more` and `/p/abcd/`), and `after an escape that is no valid UTF-8` is red when the decoder's refusal is not caught; since the Cycle 0167 ship review pass 2 redesign, a row whose parsed path holds an escape (the escape rows, the space the parser escapes, the escape that is no UTF-8) keeps nothing of the path, `/[masked]`, by the plain rule of the tests above; since D19 the rows that kept the segments before the secret (`/users/[masked]`, `/search/[masked]`, `/x/[masked]` at 964be98df) read `/[masked]`; since D21 (Cycle 0167 final-range check: any change after the origin hides the path) the rows `wholly in the query` and `wholly in the fragment` read `/[masked]`, for the run's mask, which knows the learner's secrets, changes the query or the fragment (they read `/search/results` at 5118f9a84); no_claim=a secret of no known spelling, a secret a page encodes twice, a Bearer-prefixed token (the credential redaction owns it), a real page (the URLs are built by hand)
 test('a learner secret in a request path leaves nothing of the path, and no query, fragment or user name is kept', () => {
   // Arrange
   const rows: SecretPathRow[] = [
@@ -1074,16 +1116,16 @@ test('a learner secret in a request path leaves nothing of the path, and no quer
       keptPath: '/api/x',
     },
     {
-      name: 'wholly in the query: the path is kept whole',
+      name: 'wholly in the query: the run’s mask changes the query, so the path reads /[masked]',
       secrets: ['hunter2'],
       url: `${APPLICATION_ORIGIN}/search/results?q=hunter2`,
-      keptPath: '/search/results',
+      keptPath: '/[masked]',
     },
     {
-      name: 'wholly in the fragment: the path is kept whole',
+      name: 'wholly in the fragment: the run’s mask changes the fragment, so the path reads /[masked]',
       secrets: ['hunter2'],
       url: `${APPLICATION_ORIGIN}/search/results#hunter2`,
-      keptPath: '/search/results',
+      keptPath: '/[masked]',
     },
     {
       name: 'made of a .. segment: every path reads /[masked]',
