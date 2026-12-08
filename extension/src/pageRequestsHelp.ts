@@ -5,6 +5,7 @@ import {
   PAGE_REQUESTS_MINIMUM_API,
   PAGE_REQUESTS_REASON_LIMIT_CHARS,
   PAGE_REQUESTS_STUDY_VERSION,
+  REQUEST_PATH_QUERY_AND_FRAGMENT_LIMIT_CHARS,
 } from './constants'
 
 /**
@@ -64,8 +65,7 @@ export function pageRequestsHelp() {
         requests:
           'Oldest first, the requests of the window that were sent at or before the pause, at most the first eight of the window. Each is { method, path, type, sentAfterMs, state, status?, answeredBy? }.',
         'requests[].method': 'The HTTP method, such as GET or POST.',
-        // 16,384: keptRequestPathOf's bound on the path with its query and fragment, the constant this review pass's path fix adds next to PLAIN_REQUEST_PATH_PATTERN in constants.ts; a literal until that commit lands.
-        'requests[].path': `The URL's path only, never a query, a fragment, a header or a body. A path is listed exactly as the page sent it, or it reads /[masked]; it is never listed in part. It is listed only when each of its segments is written in plain characters (ASCII letters, digits and . _ ~ - , @ : =), the path is at most ${API_REQUEST_PATH_LIMIT_CHARS.toLocaleString('en-US')} characters long (16,384 with its query and fragment), and Codebook finds no learner secret and no value the run's mask hides (an env-file value such as /api/v1) in the path or in a part of the request's URL that touches it. A learner secret typed in an earlier run since this editor window loaded counts too, and while a learner secret holds a . or .. segment every path reads /[masked].`,
+        'requests[].path': `The URL's path only, never a query, a fragment, a header or a body. A path is listed exactly as the page sent it, or it reads /[masked]; it is never listed in part. It is listed only when each of its segments is written in plain characters (ASCII letters, digits and . _ ~ - , @ : =), the path is at most ${API_REQUEST_PATH_LIMIT_CHARS.toLocaleString('en-US')} characters long (${REQUEST_PATH_QUERY_AND_FRAGMENT_LIMIT_CHARS.toLocaleString('en-US')} with its query and fragment), and Codebook finds no learner secret and no value the run's mask hides (an env-file value such as /api/v1) in the path or in a part of the request's URL that touches it. A learner secret typed in an earlier run since this editor window loaded counts too, and while a learner secret holds a . or .. segment every path reads /[masked].`,
         'requests[].type': 'document, xhr or fetch.',
         'requests[].sentAfterMs':
           "Milliseconds between the window's start (the operation's input, or the entry navigation for window 0) and the request.",

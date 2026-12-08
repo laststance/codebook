@@ -145,7 +145,7 @@ const requestMethodSchema = z
     API_REQUEST_METHOD_TOKEN_PATTERN,
     'Use an upper-case HTTP method token.',
   )
-/** A request's pathname as a saved request fact (`apiRequest`, `pageRequests`) keeps it: masked and cut to {@link API_REQUEST_PATH_LIMIT_CHARS}, never a query, a fragment or a control character; the shape {@link keptRequestPathOf} gives every path it builds. */
+/** A request's pathname as a saved request fact (`apiRequest`, `pageRequests`) keeps it: at most {@link API_REQUEST_PATH_LIMIT_CHARS} characters, never a query, a fragment or a control character. {@link keptRequestPathOf} gives every new path this shape (the path as sent, or `/[masked]`); a study saved earlier may hold a path with a `[masked]` segment or one cut at the bound. */
 const requestPathSchema = z
   .string()
   .max(API_REQUEST_PATH_LIMIT_CHARS)
