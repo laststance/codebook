@@ -245,3 +245,90 @@ test('a secret typed in an earlier run of the service hides the request path a l
   )
   assert.equal(JSON.stringify(study).includes(FIRST_RUN_SECRET), false)
 })
+
+/** What the learner types for the password in the first run of the test below: it holds a `..` segment, which the URL parser removes from every path it parses. */
+const DOT_SEGMENT_SECRET = 'plain/../words'
+
+// Value: protects=the documented limit of a learner secret that holds a `.` or `..` segment, pinned as specified behavior (Issue 421 decision D20, finding codex-structured-p2#P1-7): the URL parser removes such segments, so the secret cannot be looked for in a parsed path, and after it was typed in one run of a service every request path a later run of that service keeps reads `/[masked]`, in the later run's fact and in the study saved from it, even a path that holds no part of it; fails_when=a dot-segment secret stops hiding every path (the cut treats it as not found), or a later run stops reading the earlier run's secrets, so `/dashboard/invoices` is kept while the service holds a secret no path can be searched for; why_new=the dot-segment rows of pageRequestLog.test.ts give one log the secret directly, and no test held the limit across runs of one service; seam=forwardingControl stands in for the editor's environment, as in the test above; no_claim=that the limit costs nothing (every path of the service's later runs reads `/[masked]` while the secret is held), and a real page (the harness stands in for it)
+test('after a secret holding a dot segment was typed in one run of the service, a request path of a later run reads /[masked]', async (context) => {
+  // Arrange: two runs of one service; the learner types a password holding a `..` segment in the first, which is then stopped
+  const parts = serviceTeardown(context)
+  const serviceControls: (RuntimeControl | undefined)[] = []
+  const firstRun = await passwordRun(context)
+  const laterRun = await passwordRun(
+    context,
+    forwardingControl(context, serviceControls),
+  )
+  const { service, library } = await serviceOfRuns(
+    parts,
+    firstRun,
+    [firstRun, laterRun],
+    serviceControls,
+  )
+  const first = service.start({
+    instanceId: service.instanceId,
+    profile: 'repository-browser',
+    key: 'first',
+    configuration: firstRun.definition.configuration,
+  })
+  await service.record(first).preparation
+  service.action(
+    { ...first, key: 'one', action: OPERATION_ACTION },
+    { learnerSecret: DOT_SEGMENT_SECRET },
+  )
+  await waitUntil(
+    () => firstRun.run.learnerSecrets.has(DOT_SEGMENT_SECRET),
+    'the first run took the typed secret',
+  )
+  await service.stop(first)
+  const later = service.start({
+    instanceId: service.instanceId,
+    profile: 'repository-browser',
+    key: 'later',
+    configuration: laterRun.definition.configuration,
+  })
+  const laterRecord = service.record(later)
+  await laterRecord.preparation
+  // Act: the learner types another password in the later run, and the page requests a path that holds no part of either secret
+  const releaseRead = laterRun.holdCallFrameEvaluations()
+  service.action(
+    { ...later, key: 'one', action: OPERATION_ACTION },
+    { learnerSecret: LATER_RUN_SECRET },
+  )
+  await waitUntil(
+    () => laterRun.callFrameEvaluations() > 0,
+    'the later run’s browser pause is being read',
+  )
+  const inputDispatched = laterRun.run
+    .view()
+    .events.find((event) => event.type === 'input.dispatched')!
+  laterRun.pageRequest.start(
+    'invoices-1',
+    `${APP_ORIGIN}/dashboard/invoices`,
+    'Fetch',
+    'main',
+    'GET',
+    Date.parse(inputDispatched.wallTime) / 1000,
+  )
+  releaseRead()
+  await waitUntil(
+    () => laterRun.run.view().snapshots.length === 1,
+    'the later run’s committed browser pause',
+  )
+  const study = await captureStudy(service, laterRecord, library.workspaceKey)
+  // Assert: the live fact, then the study saved from it
+  const fact = plain(laterRun.run.view().snapshots[0]!.pageRequests)
+  assert.ok(fact?.available)
+  assert.deepEqual(
+    fact.requests.map((request) => request.path),
+    ['/[masked]'],
+  )
+  assert.ok(study)
+  assert.deepEqual(
+    study.observations.map((observation) => {
+      const saved = plain(observation.pageRequests)
+      return saved?.available && saved.requests.map((request) => request.path)
+    }),
+    [['/[masked]']],
+  )
+})
