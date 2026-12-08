@@ -1,3 +1,6 @@
+import { V8_BASELINE_TIER_OFF_FLAG } from '../constants'
+
+import { needsBaselineTierOff } from './needsBaselineTierOff'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import type { ResolvedNodeServerLaunch } from './resolveNodeServerLaunch'
 
@@ -29,10 +32,22 @@ function journalPath(workspace: string, path: string): string {
 }
 
 /**
+ * Gives the option that turns V8's baseline compiler off for a node or tsx launch on an affected Node, so a stop inside a callback of the server pauses (Cycle 0168, Issue 423); called by {@link launchCommandOf} and {@link journaledLaunchOf}, which must name the same words.
+ * @param nodeVersion - The release of the external Node the launch runs.
+ * @returns `['--no-sparkplug']` on Node 24 and later, else no word.
+ * @example
+ * baselineTierOffArguments('24.22.1') // => ['--no-sparkplug']
+ * baselineTierOffArguments('22.23.5') // => []
+ */
+function baselineTierOffArguments(nodeVersion: string): string[] {
+  return needsBaselineTierOff(nodeVersion) ? [V8_BASELINE_TIER_OFF_FLAG] : []
+}
+
+/**
  * Builds the program and arguments one owned server process runs; called by `launchNodeServer` before the spawn.
  * @param launch - The resolved launch.
  * @returns
- * - node: `node --inspect-brk=127.0.0.1:0 [--import <request-context preload>] [--import <tsx loader>] [<library hook>] <entry>`, paused before its first line
+ * - node: `node --inspect-brk=127.0.0.1:0 [--no-sparkplug] [--import <request-context preload>] [--import <tsx loader>] [<library hook>] <entry>`, paused before its first line; `--no-sparkplug` on Node 24 and later ({@link baselineTierOffArguments})
  * - Bun: `bun --no-install --preload <inspector bootstrap> <entry>`, which waits for the debugger in the bootstrap (Bun has no `--inspect-brk` for the protocol the debugger speaks)
  * @example launchCommandOf({ loader: { kind: 'bun', executable: '/Users/learner/.bun/bin/bun', version: '1.4.5', bootstrap: '/ext/dist/bunInspectorBootstrap.js' }, entry: '/repo/src/index.ts', … }) // => { program: '/Users/learner/.bun/bin/bun', args: ['--no-install', '--preload', '/ext/dist/bunInspectorBootstrap.js', '/repo/src/index.ts'] }
  */
@@ -54,6 +69,7 @@ export function launchCommandOf(launch: NodeServerLaunchCommandInput): {
     program: launch.node.executable,
     args: [
       INSPECTOR_OPTION,
+      ...baselineTierOffArguments(launch.node.version),
       // Codebook's request-context preload loads first, so the repository's own loader and code already run with it.
       ...(launch.requestContextPreload
         ? ['--import', launch.requestContextPreload]
@@ -91,6 +107,7 @@ export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
   return {
     args: [
       INSPECTOR_OPTION,
+      ...baselineTierOffArguments(launch.node.version),
       // The preload lies in the extension's folder, outside the workspace: the journal names it by its role.
       ...(launch.requestContextPreload
         ? ['--import', '<request-context-preload>']

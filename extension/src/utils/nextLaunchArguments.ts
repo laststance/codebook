@@ -6,6 +6,8 @@ export type NextLaunchOptions = {
   preloadPath?: string
   /** The identity preload of a run that declares `reverseProxy` (API 1.40) and the secret it answers the proof with: Node runs the preload with `--require` first, and the launch adds the secret to the server's environment. Absent for every other run. */
   identity?: { preloadPath: string; secret: string }
+  /** The module a debugged server on an affected Node imports first ({@link readNextDebuggerImport}; Cycle 0168): Node runs it with `--import`, never as another `--require`, because Next joins repeated `--require` options into one path for its forked server. `undefined` for every other launch. */
+  debuggerImport?: string | undefined
 }
 
 /**
@@ -15,20 +17,25 @@ export type NextLaunchOptions = {
  * @param nextExecutable - The verified `dist/bin/next` the launch runs.
  * @param port - The project's own port.
  * @param options - {@link NextLaunchOptions}; none for a run with neither `library` nor `reverseProxy`.
- * @returns `[--require, <identity preload>,] [--require, <library preload>,] <executable> dev --webpack --hostname 127.0.0.1 --port <port>` as separate words (the server inspector flag is added by the launcher).
+ * @returns `[--import, <debugger import>,] [--require, <identity preload>,] [--require, <library preload>,] <executable> dev --webpack --hostname 127.0.0.1 --port <port>` as separate words (the server inspector flag is added by the launcher).
  * @example
  * nextLaunchArguments('/app/node_modules/next/dist/bin/next', 3000, { preloadPath: '/tmp/run/preload.cjs' })
  * // => ['--require', '/tmp/run/preload.cjs', '/app/node_modules/next/dist/bin/next', 'dev', '--webpack', '--hostname', '127.0.0.1', '--port', '3000']
  * nextLaunchArguments('/app/node_modules/next/dist/bin/next', 3000, { identity: { preloadPath: '/tmp/run/identity.cjs', secret: 'aa' } })
  * // => ['--require', '/tmp/run/identity.cjs', '/app/node_modules/next/dist/bin/next', 'dev', '--webpack', '--hostname', '127.0.0.1', '--port', '3000']
+ * nextLaunchArguments('/app/node_modules/next/dist/bin/next', 3000, { debuggerImport: 'data:text/javascript,…' })
+ * // => ['--import', 'data:text/javascript,…', '/app/node_modules/next/dist/bin/next', 'dev', '--webpack', '--hostname', '127.0.0.1', '--port', '3000']
  */
 export function nextLaunchArguments(
   nextExecutable: string,
   port: number,
   options: NextLaunchOptions,
 ): string[] {
-  // The identity preload comes first, then the library preload (the two never occur together in this cycle).
+  // The debugger import comes before every preload; then the identity preload, then the library preload (the two never occur together in this cycle).
   return [
+    ...(options.debuggerImport === undefined
+      ? []
+      : ['--import', options.debuggerImport]),
     ...[options.identity?.preloadPath, options.preloadPath].flatMap(
       (preloadPath) =>
         preloadPath === undefined ? [] : ['--require', preloadPath],

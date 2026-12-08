@@ -448,6 +448,21 @@ export const DYNAMIC_PORT = 0
 export const TOKEN_BYTES = 32
 export const PRIVATE_DIRECTORY_MODE = 0o700
 export const PRIVATE_FILE_MODE = 0o600
+/**
+ * The V8 flag a Node process Codebook debugs runs with on the affected Node releases ({@link needsBaselineTierOff}): it turns the baseline compiler (Sparkplug) off.
+ * Why: Node 24 and 26 confirm a breakpoint set inside a function that already runs as baseline code and then skip it when no closure of that function is alive at that moment, which is the normal state of a callback between two calls (Cycle 0168, Issue 423). Without baseline code a function stays in the interpreter, where breakpoints are checked, until an optimizing tier takes it, and those tiers are invalidated when a breakpoint is set.
+ * A Node server launch names it on the command line ({@link launchCommandOf}); a Next launch sets it from an import ({@link BASELINE_TIER_OFF_IMPORT_URL}), because Next moves the command line's options into `NODE_OPTIONS` for its forked server and Node refuses this flag there.
+ */
+export const V8_BASELINE_TIER_OFF_FLAG = '--no-sparkplug'
+/** The first Node major whose V8 skips a breakpoint inside a function that already runs as baseline code (Node 22 pauses, Node 24 and 26 do not; Cycle 0168); {@link needsBaselineTierOff} compares a run's Node with it. `--import` with a `data:` URL exists in every release from here on. */
+export const BASELINE_TIER_BREAKPOINT_DEFECT_FIRST_NODE_MAJOR = 24
+/**
+ * The module a Next launch imports first on an affected Node (`node --import <this> <next> dev …`): one call that turns V8's baseline compiler off before any application code runs.
+ * Why a `data:` URL: it needs no file, so nothing is written and no private path enters the journal; why `--import` and not `--require`: Next joins repeated `--require` options into one path for its forked server, so a second one beside a library or identity preload would stop the server from starting, while `--import` beside one `--require` is kept (both observed on next 16.1.4). The text is percent-encoded, so it holds no space and no quote when Next writes it into `NODE_OPTIONS`.
+ */
+export const BASELINE_TIER_OFF_IMPORT_URL = `data:text/javascript,${encodeURIComponent(
+  `import{setFlagsFromString}from"node:v8";setFlagsFromString(${JSON.stringify(V8_BASELINE_TIER_OFF_FLAG)})`,
+)}`
 /** How long one macOS read or removal of the access control entries of a private folder of Codebook or its files (`/bin/ls -lde`, `/bin/chmod -h -N`) may run before it is ended and the folder is refused: a local folder answers in milliseconds, so the bound only ends a program that hangs, and stays far above the start of a program on a loaded machine. */
 export const ACCESS_CONTROL_QUERY_TIMEOUT_MS = 10_000
 /** The most bytes one such read or removal may print; a folder and two files print a few hundred, so a longer answer is no answer. */

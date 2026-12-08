@@ -42,6 +42,7 @@ test('the library hook is imported after the tsx loader and journaled without it
   assert.ok(typeof started === 'object' && started !== null)
   assert.deepEqual(Reflect.get(started, 'args'), [
     '--inspect-brk=127.0.0.1:0',
+    '--no-sparkplug',
     '--import',
     '<workspace>/tsx-loader.mjs',
     '--import',
