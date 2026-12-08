@@ -272,7 +272,7 @@ test('the DeepWiki reference places the Wiki publisher in the folder above its o
   )
 })
 
-// Value: protects=a chat never meets an unfilled setup marker: the setup fills in only SKILL.md, so the references it does not copy must hold none; fails_when=a reference holds {{ (as the Wiki publisher sentence did before it moved); no_claim=the VSIX (package.test.mjs refuses such a reference there)
+// Value: protects=a chat never meets an unfilled setup marker: the setup fills in only SKILL.md, so the references it does not copy must hold none; fails_when=a reference holds a setup placeholder such as {{CODEBOOK_PUBLISHER_PATH}} (as the Wiki publisher sentence did before it moved); a JSX style object in double braces is no placeholder, as in the package check; no_claim=the VSIX (package.test.mjs refuses such a reference there)
 test('no reference of the bundled skill holds a setup marker', async () => {
   // Arrange
   const referenceFiles: BundledSkillFile[] = [
@@ -285,7 +285,9 @@ test('no reference of the bundled skill holds a setup marker', async () => {
   const markers = await Promise.all(
     referenceFiles.map(async (file) => ({
       file,
-      holdsMarker: (await readBundledSkillFile(file)).includes('{{'),
+      holdsMarker: /\{\{[A-Z][A-Z0-9_]*\}\}/.test(
+        await readBundledSkillFile(file),
+      ),
     })),
   )
 
