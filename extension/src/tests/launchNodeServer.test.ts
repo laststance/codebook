@@ -9,6 +9,7 @@ import { test } from 'node:test'
 
 import { z } from 'zod'
 
+import { BASELINE_TIER_OFF_PRELOAD } from '../runtimeSupport/baselineTierOffPath'
 import { Cdp } from '../runtimeSupport/cdp'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { ProcessOutputEvent } from '../utils/captureProcessOutput'
@@ -129,7 +130,12 @@ test('an owned server announces its loopback inspector, answers after release an
     )
     assert.deepEqual(startFacts, {
       pid: server.pid,
-      args: ['--inspect-brk=127.0.0.1:0', '<workspace>/server.cjs'],
+      args: [
+        '--inspect-brk=127.0.0.1:0',
+        '--require',
+        '<baseline-tier-off>',
+        '<workspace>/server.cjs',
+      ],
       cwd: '<workspace>',
       loader: 'node',
       nodeVersion: process.versions.node,
@@ -337,6 +343,78 @@ test('an owned server that exits before it listens reports its exit code and its
         output.endsWith(fixtureError + trailer),
       ),
       output,
+    )
+  } finally {
+    inspector?.close()
+    await server.close()
+  }
+})
+
+// Value: protects=the absolute path of Codebook's baseline switch never reaches a node launch's output events or tail, the text the run journals and a saved replay keeps: the process's command line still names it after the switch erased it from process.execArgv, and process.report prints that command line; fails_when=the launch's capture no longer masks the switch's path (with an editor whose extensions folder lies outside the home, workspace and storage roots the path was recorded verbatim, the ship review's pass 3 P1 finding); no_claim=another spelling of the path (JSON-escaped on Windows), or a Bun launch, whose command line names no switch; real Node runs the entry through the product's launchNodeServer
+test('a node launch whose code prints its own command line shows the baseline switch’s path as [masked] in every output event and the tail', async (t) => {
+  // Arrange
+  const workspace = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-node-command-line-')),
+  )
+  t.after(() => removeTestFolder(workspace))
+  await writeFile(
+    join(workspace, 'report.cjs'),
+    "for (const word of process.report.getReport().header.commandLine) console.log('COMMAND LINE ' + word)\n",
+  )
+  const launch = await resolveNodeServerLaunch(workspace, {
+    packageRoot: '.',
+    entry: 'report.cjs',
+    loader: 'node',
+  })
+  const outputs: ProcessOutputEvent[] = []
+  const server = await launchNodeServer(
+    {
+      ...launch,
+      workspace,
+      node: { executable: process.execPath, version: process.versions.node },
+    },
+    () => undefined,
+    (event) => {
+      outputs.push(event)
+    },
+  )
+  const printedOutput = (): string =>
+    outputs
+      .filter((event) => event.channel === 'stdout')
+      .map((event) => event.text)
+      .join('')
+  let inspector: Cdp | undefined
+  try {
+    const endpoint = await server.inspectorEndpoint(AbortSignal.timeout(10_000))
+    inspector = await Cdp.connect(endpoint, () => undefined)
+    // Act
+    await inspector.request('Runtime.runIfWaitingForDebugger', undefined)
+    inspector.close()
+    const exit = await server.waitForExit(10_000)
+    // The entry's last line names the entry itself.
+    await waitUntil(
+      () => (printedOutput().includes('report.cjs\n') ? true : undefined),
+      'printed command line',
+      10_000,
+    )
+    // Assert
+    assert.deepEqual(exit, { exitCode: 0, signal: null })
+    assert.equal(
+      printedOutput(),
+      [
+        `COMMAND LINE ${process.execPath}`,
+        'COMMAND LINE --inspect-brk=127.0.0.1:0',
+        'COMMAND LINE --require',
+        'COMMAND LINE [masked]',
+        `COMMAND LINE ${join(workspace, 'report.cjs')}`,
+        '',
+      ].join('\n'),
+    )
+    assert.equal(
+      `${printedOutput()}${server.output()}`.includes(
+        BASELINE_TIER_OFF_PRELOAD,
+      ),
+      false,
     )
   } finally {
     inspector?.close()

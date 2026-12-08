@@ -80,6 +80,7 @@ import {
   NEXT_PAGES_RENDERER_SCRIPT_PATH,
   SERVER_RENDER_CLASSIFICATION_MS,
   SERVER_RENDER_PAUSE_POLL_MS,
+  BASELINE_TIER_OFF_IMPORT_URL,
   BROWSER_STOP_REGISTRATION_ANSWER_MS,
   SERVER_RENDER_RESUMED_HIT_JOURNAL_LIMIT,
   SERVER_RENDER_ROUTE_EXPRESSION,
@@ -660,6 +661,10 @@ const NEXT_DEV_WEBPACK_ADAPTER: DevelopmentServerAdapter = {
       request.outputMask,
       request.nextPackage?.nextExecutable,
       {
+        // A server a debugger attaches to runs with V8's baseline compiler off, so a stop inside a callback pauses (Issue 423); a server nobody debugs starts as before.
+        baselineTierOffImport: request.inspectServer
+          ? BASELINE_TIER_OFF_IMPORT_URL
+          : undefined,
         ...(request.nextLibrary
           ? { preloadPath: request.nextLibrary.preloadPath }
           : {}),

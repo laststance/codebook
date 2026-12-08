@@ -38,9 +38,9 @@ function valueStartLength(text: string, values: ReadonlySet<string>): number {
 
 /**
  * Makes the stateful masker of one output channel for the values a launch handed its process, so each reads [masked] also where a write boundary splits it.
- * Why it exists: a Bun launch's hold token leaves the test's `process.env`, but a `Bun.spawn` or `Bun.spawnSync` child started without `env`, and a `Worker`, still get it from the environment Bun started with (Bun 1.4.5), and either may print it to the test's output.
+ * Why it exists: a Bun launch's hold token leaves the test's `process.env`, but a `Bun.spawn` or `Bun.spawnSync` child started without `env`, and a `Worker`, still get it from the environment Bun started with (Bun 1.4.5), and either may print it to the test's output. Likewise the baseline switch of a node or tsx launch erases its path from `process.execArgv`, but the process's command line keeps it, and `process.report.getReport()` prints it.
  * Only an ending that begins a value without being all of it waits, for the channel's next text or its end, and nothing is released on a timer: any other text is released at once, so output keeps its order and time around a debugger stop. Released text never ends in a value's start, so no later text can complete a value with it.
- * Called by {@link captureProcessOutput} for each channel when its caller names such values ({@link ProcessOutputOptions.fixedValues}): the owned Bun test launch ({@link launchNodeTest}).
+ * Called by {@link captureProcessOutput} for each channel when its caller names such values ({@link ProcessOutputOptions.fixedValues}): the owned Bun test launch ({@link launchNodeTest}) and every node or tsx launch of {@link launchNodeServer}.
  * @param values - The values, each masked exactly.
  * @returns A fresh {@link FixedValueMaskStage}; one per channel, never shared.
  * @example

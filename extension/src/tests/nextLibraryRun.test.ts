@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
+import { BASELINE_TIER_OFF_IMPORT_URL } from '../constants'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
@@ -79,6 +80,8 @@ async function runToCompletion(harness: Harness): Promise<void> {
 }
 
 // Value: protects=a Next library run with browser-only stops still opens the server inspector and has the server debugger attached while the readiness request is open, and the launch carries the preload; fails_when=inspectServer follows the declared server stops only, or the attach waits until after the readiness request; why_new=the server session was attached only for server stops; seam=none; no_claim=real js-debug attach or a real Next start
+// Extended by the Cycle 0168 /gstack-ship coverage audit with the baseline switch assertion.
+// Value: protects=a Next library run with browser stops only starts its debugged server with the baseline switch, so a stop inside a callback pauses (Issue 423); fails_when=the adapter gives the switch only to a run with declared server stops, not to every run whose server it debugs (inspectServer); why_new=nextBaselineTierOffImport.test.ts covers a server-stop run and a browser-only run without library only; seam=none; no_claim=the run harness records the real adapter's launchDevelopmentServer call and no real Next starts (Next handing the import to its server is Task 3's native check)
 test('a Next library run with browser-only stops opens the server inspector and attaches before the readiness request', async (context) => {
   // Arrange
   const library = await libraryDependencies(context)
@@ -101,6 +104,10 @@ test('a Next library run with browser-only stops opens the server inspector and 
   assert.equal(
     Reflect.get(Object(launch[8]), 'preloadPath'),
     join(library.privateFolder, 'preload.cjs'),
+  )
+  assert.equal(
+    Reflect.get(Object(launch[8]), 'baselineTierOffImport'),
+    BASELINE_TIER_OFF_IMPORT_URL,
   )
   assert.equal(attachedWhileRequestIsOpen, 1)
 })

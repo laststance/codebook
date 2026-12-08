@@ -18,6 +18,7 @@ export const REQUIRED_PACKAGE_FILES = [
   'dist/bunInspectorBootstrap.js',
   'dist/bunTestBootstrap.js',
   'dist/nodeRequestContext.js',
+  'dist/baselineTierOff.js',
   'dist/build.json',
   'src/assets/book.svg',
   'src/assets/learning.svg',

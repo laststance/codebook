@@ -1,3 +1,5 @@
+import { BASELINE_TIER_OFF_PRELOAD } from '../runtimeSupport/baselineTierOffPath'
+
 import { repositoryPosixPath } from './repositoryPosixPath'
 import type { ResolvedNodeServerLaunch } from './resolveNodeServerLaunch'
 
@@ -9,6 +11,9 @@ type NodeServerLaunchCommandInput = ResolvedNodeServerLaunch & {
 
 /** The inspector option of a node or tsx launch: a free loopback port, paused before the entry's first line until the debugger releases it. */
 const INSPECTOR_OPTION = '--inspect-brk=127.0.0.1:0'
+
+/** How the start journal names the baseline switch ({@link BASELINE_TIER_OFF_PRELOAD}) of a node or tsx launch: by its role, like Codebook's other preloads, never by its path in the extension's folder. */
+const BASELINE_TIER_OFF_JOURNAL_NAME = '<baseline-tier-off>'
 
 /** The option of a Bun launch that turns off Bun's automatic install of missing packages, so a start in a checkout without `node_modules` fails instead of fetching and running dependencies the learner never installed. */
 const BUN_NO_INSTALL_OPTION = '--no-install'
@@ -32,7 +37,7 @@ function journalPath(workspace: string, path: string): string {
  * Builds the program and arguments one owned server process runs; called by `launchNodeServer` before the spawn.
  * @param launch - The resolved launch.
  * @returns
- * - node: `node --inspect-brk=127.0.0.1:0 [--import <request-context preload>] [--import <tsx loader>] [<library hook>] <entry>`, paused before its first line
+ * - node: `node --inspect-brk=127.0.0.1:0 --require <baseline switch> [--import <request-context preload>] [--import <tsx loader>] [<library hook>] <entry>`, paused before its first line; the baseline switch is {@link BASELINE_TIER_OFF_PRELOAD}, so a stop inside a callback pauses (Cycle 0168, Issue 423); it erases its own trace, so neither the entry's `process.execArgv` nor its `require.cache` nor `Module._pathCache` holds it; the process's command line keeps the path, which `launchNodeServer`'s output capture masks
  * - Bun: `bun --no-install --preload <inspector bootstrap> <entry>`, which waits for the debugger in the bootstrap (Bun has no `--inspect-brk` for the protocol the debugger speaks)
  * @example launchCommandOf({ loader: { kind: 'bun', executable: '/Users/learner/.bun/bin/bun', version: '1.4.5', bootstrap: '/ext/dist/bunInspectorBootstrap.js' }, entry: '/repo/src/index.ts', … }) // => { program: '/Users/learner/.bun/bin/bun', args: ['--no-install', '--preload', '/ext/dist/bunInspectorBootstrap.js', '/repo/src/index.ts'] }
  */
@@ -54,7 +59,10 @@ export function launchCommandOf(launch: NodeServerLaunchCommandInput): {
     program: launch.node.executable,
     args: [
       INSPECTOR_OPTION,
-      // Codebook's request-context preload loads first, so the repository's own loader and code already run with it.
+      // V8's baseline compiler is off before any other module loads: Node runs `--require` preloads before `--import` modules. It is a CommonJS preload and no V8 option of the command line, so a plain CommonJS entry keeps Node's synchronous start, which an `--import` would change; the switch then removes this pair from `process.execArgv`, so the application's code and the children it starts from it never see the extension's path.
+      '--require',
+      BASELINE_TIER_OFF_PRELOAD,
+      // Codebook's request-context preload loads before the repository's own loader and code, so they already run with it.
       ...(launch.requestContextPreload
         ? ['--import', launch.requestContextPreload]
         : []),
@@ -91,6 +99,9 @@ export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
   return {
     args: [
       INSPECTOR_OPTION,
+      // The journal names Codebook's own preloads by their role.
+      '--require',
+      BASELINE_TIER_OFF_JOURNAL_NAME,
       // The preload lies in the extension's folder, outside the workspace: the journal names it by its role.
       ...(launch.requestContextPreload
         ? ['--import', '<request-context-preload>']

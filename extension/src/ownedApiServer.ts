@@ -163,7 +163,7 @@ function buildLiveMask(
 export type CheckedApiServer = {
   /** The real package root and entry the launch will run. */
   resolved: ResolvedNodeServerLaunch
-  /** Spawns `node --inspect-brk=127.0.0.1:0 [--import <loader>] <entry>`; the process stays paused before its first line. */
+  /** Spawns `node --inspect-brk=127.0.0.1:0 --require <Codebook's baseline switch> [--import <loader>] <entry>`; the process stays paused before its first line. */
   launch(): Promise<OwnedApiServer>
 }
 

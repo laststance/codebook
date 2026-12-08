@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import {
@@ -58,11 +59,35 @@ test('node and tsx launches keep node --inspect-brk with the tsx loader first', 
     program: '/usr/local/bin/node',
     args: [
       '--inspect-brk=127.0.0.1:0',
+      '--require',
+      join(__dirname, '..', 'runtimeSupport', 'baselineTierOff.js'),
       '--import',
       'file:///repo/node_modules/tsx/dist/loader.mjs',
       '/repo/apps/api/src/index.ts',
     ],
   })
+})
+
+// Value: protects=every node or tsx launch (a Node server run, a Node script run, an app's own API server) requires the baseline switch first, so a declared stop inside a callback pauses (Cycle 0168, Issue 423), and the start journal names it by its role; fails_when=the switch is missing (the stop is skipped as in Cycle 0167), comes after the repository's own loader, is passed with --import again (a plain CommonJS entry then starts through Node's asynchronous ESM start), or its private path reaches the journal; seam=the pure command builder; no_claim=that the switch makes the runtime pause (baselineTierBreakpoint.test.ts runs real Node for that)
+test('a node launch requires the baseline switch first and the journal names it by its role', () => {
+  // Arrange
+  const nodeLaunch = { ...SHARED, loader: { kind: 'node' } } as const
+  // Act
+  const command = launchCommandOf(nodeLaunch)
+  const journaled = journaledLaunchOf(nodeLaunch)
+  // Assert
+  assert.deepEqual(command.args, [
+    '--inspect-brk=127.0.0.1:0',
+    '--require',
+    join(__dirname, '..', 'runtimeSupport', 'baselineTierOff.js'),
+    '/repo/apps/api/src/index.ts',
+  ])
+  assert.deepEqual(journaled.args, [
+    '--inspect-brk=127.0.0.1:0',
+    '--require',
+    '<baseline-tier-off>',
+    '<workspace>/apps/api/src/index.ts',
+  ])
 })
 
 // Value: protects=a node-server launch with Codebook's request-context preload imports it before the repository's tsx loader, so the loader and the server's code already run with it, and the start journal names the preload by its role, never by its path in the extension's folder; fails_when=the preload is missing, comes after the tsx loader, or its absolute path reaches the journal; why_new=Issue 388 task 1 (O1 step 2); seam=the pure command and journal builders; no_claim=that node loads the preload (the real-process tests run it)
@@ -84,6 +109,8 @@ test('a launch with the request-context preload imports it before the tsx loader
   // Assert
   assert.deepEqual(command.args, [
     '--inspect-brk=127.0.0.1:0',
+    '--require',
+    join(__dirname, '..', 'runtimeSupport', 'baselineTierOff.js'),
     '--import',
     'file:///opt/editor/extensions/laststance.codebook/dist/nodeRequestContext.js',
     '--import',
@@ -92,6 +119,8 @@ test('a launch with the request-context preload imports it before the tsx loader
   ])
   assert.deepEqual(journaled.args, [
     '--inspect-brk=127.0.0.1:0',
+    '--require',
+    '<baseline-tier-off>',
     '--import',
     '<request-context-preload>',
     '--import',

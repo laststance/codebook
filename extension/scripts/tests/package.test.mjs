@@ -91,7 +91,7 @@ function replaceFile(entries, path, content) {
   )
 }
 
-// Value: protects=the packaged VSIX loading outside the checkout (its extension bundle and Wiki page worker in this process, its node request-context preload in a fresh Node, its two Bun bootstraps parsed) with no bundled application, its patch identity and dependency notices; fails_when=the package carries an application fixture, loses its patch identity or its notices, needs the checkout to load, or its build no longer loads the preload or parses a bootstrap it ships, or ships no Bun test bootstrap beside the extension's bundle; why_new=the package contract grew with each release; Cycle 0155 review round (nothing loaded the shipped preload and bootstrap bundles); Cycle 0156 Task 2 (the Bun test bootstrap ships); seam=a real package build; no_claim=an installed editor's behavior, or the bootstraps under Bun
+// Value: protects=the packaged VSIX loading outside the checkout (its extension bundle and Wiki page worker in this process, its node request-context preload and its baseline switch in a fresh Node each, its two Bun bootstraps parsed) with no bundled application, its patch identity and dependency notices; fails_when=the package carries an application fixture, loses its patch identity or its notices, needs the checkout to load, or its build no longer loads a preload or parses a bootstrap it ships, or ships no Bun test bootstrap or no baseline switch beside the extension's bundle; why_new=the package contract grew with each release; Cycle 0155 review round (nothing loaded the shipped preload and bootstrap bundles); Cycle 0156 Task 2 (the Bun test bootstrap ships); Cycle 0168 ship fixing cycle 1 (a node or tsx launch requires the shipped baseline switch); seam=a real package build; no_claim=an installed editor's behavior, or the bootstraps under Bun
 test('a real VSIX loads outside the checkout and excludes bundled applications and preserves patch identity and dependency notices', async () => {
   // Arrange / Act
   const checked = await verifyPackageContent(original)
@@ -99,11 +99,12 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedModuleLoad, true)
   assert.equal(receipt.isolatedWikiPageWorker, true)
   assert.equal(receipt.isolatedNodeRequestContextPreload, true)
+  assert.equal(receipt.isolatedBaselineTierOffPreload, true)
   assert.equal(receipt.bunInspectorBootstrapParses, true)
   assert.equal(receipt.bunTestBootstrapParses, true)
-  assert.equal(checked.extension.version, '0.2.163')
+  assert.equal(checked.extension.version, '0.2.164')
   assert.equal(checked.extension.apiVersion, '1.49')
-  assert.equal(checked.entries, 39)
+  assert.equal(checked.entries, 40)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -121,6 +122,12 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     /\(__dirname, "nodeRequestContext\.js"\)/,
   )
   assert.ok(original.has('extension/dist/nodeRequestContext.js'))
+  // Codebook's baseline switch is found the same way, beside dist/extension.js, and ships as its own bundle there.
+  assert.match(
+    original.get('extension/dist/extension.js').toString('utf8'),
+    /\(__dirname, "baselineTierOff\.js"\)/,
+  )
+  assert.ok(original.has('extension/dist/baselineTierOff.js'))
   assert.equal(receipt.dependencies.length, 16)
   assert.deepEqual(
     original.get('extension/skills/codebook/SKILL.md'),
@@ -353,6 +360,85 @@ test('a VSIX whose node request-context preload throws at load fails the isolate
   assert.equal(failure?.actual.code, 1)
   assert.equal(failure?.actual.stdout, '')
   assert.match(failure?.actual.stderr ?? '', /^Error: preload broke at load$/m)
+})
+
+// Value: protects=every node or tsx launch of the installed VSIX (a Node script run, a node-server run, an app's own API server), which requires dist/baselineTierOff.js into the learner's Node before every other module (`node --require`): a switch bundle that throws at load fails the package build, naming the switch and its error, instead of shipping and stopping each such run before its first line; fails_when=the isolated load no longer requires the shipped switch in a Node process of its own, or accepts a switch whose process exits non-zero or writes to stderr; why_new=Cycle 0168 ship fixing cycle 1 ships the switch as its own bundled entry; seam=loadBuiltExtension on the real VSIX's entries with the switch's bytes replaced; no_claim=that the switch turns the compiler off (baselineTierBreakpoint.test.ts runs it)
+test('a VSIX whose baseline switch throws at load fails the isolated load, naming the switch and its error', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.set(
+    'extension/dist/baselineTierOff.js',
+    Buffer.from('throw new Error("switch broke at load");\n'),
+  )
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged baseline switch did not load cleanly in a fresh Node outside the checkout, did not set --no-sparkplug, or left its trace in process.execArgv, require.cache or Module._pathCache.',
+  )
+  assert.equal(failure?.actual.code, 1)
+  assert.equal(failure?.actual.stdout, '')
+  assert.match(failure?.actual.stderr ?? '', /^Error: switch broke at load$/m)
+})
+
+// Value: protects=every node or tsx launch of the installed VSIX: the shipped baseline switch must set V8's --no-sparkplug flag and erase its own --require entry and module before the learner's code runs, else a stop inside a callback never pauses on Node 24 and later (Cycle 0167) and the learner's code sees the extension's path; fails_when=the isolated load accepts a switch that loads silently and exits 0 but sets no flag, or no longer reads process.execArgv and require.cache after it (an empty file passed the check of ship fixing cycle 1, the ship review's pass 2 finding); why_new=Cycle 0168 ship fixing cycle 2; seam=loadBuiltExtension on the real VSIX's entries with an empty switch; no_claim=that the flag makes the stop pause (baselineTierBreakpoint.test.ts runs that on the compiler's output)
+test('a VSIX whose baseline switch sets no flag fails the isolated load', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.set(
+    'extension/dist/baselineTierOff.js',
+    Buffer.from('"use strict";\n'),
+  )
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged baseline switch did not load cleanly in a fresh Node outside the checkout, did not set --no-sparkplug, or left its trace in process.execArgv, require.cache or Module._pathCache.',
+  )
+  assert.deepEqual(failure?.actual, {
+    code: 0,
+    stdout:
+      '{"flags":[],"execArgv":["baselineTierOff.js"],"requireCache":["baselineTierOff.js"],"resolvedPaths":["baselineTierOff.js"]}',
+    stderr: '',
+  })
+})
+
+// Value: protects=a package build whose temporary folder's name holds the baseline switch's name (TMPDIR=/tmp/baselineTierOff-ci) accepts a good VSIX: the isolated load's probe names the switch by its file name only, so the recorder and probe files it writes there are no trace of the switch; fails_when=the probe matches the switch's name anywhere in a path (the ship review's pass 3 finding: the recorder's and the probe's paths matched and the build rejected a valid VSIX); why_new=Cycle 0168 ship fixing cycle 3; seam=loadBuiltExtension on the real VSIX's entries with TMPDIR set to a folder so named; no_claim=Windows, where the temporary folder comes from TEMP
+test('a good VSIX passes the isolated load when the temporary folder’s name holds the baseline switch’s name', async () => {
+  // Arrange
+  const temporaryFolder = join(directory, 'baselineTierOff-ci')
+  await mkdir(temporaryFolder)
+  const suiteTemporaryFolder = process.env.TMPDIR
+  process.env.TMPDIR = temporaryFolder
+
+  // Act
+  let failure
+  try {
+    failure = await loadBuiltExtension(original).then(
+      () => undefined,
+      (error) => error,
+    )
+  } finally {
+    // The suite's other tests keep its own temporary folder.
+    if (suiteTemporaryFolder === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = suiteTemporaryFolder
+  }
+
+  // Assert
+  assert.deepEqual(failure?.actual, undefined)
+  assert.equal(failure, undefined)
 })
 
 // Value: protects=the request context of every node or tsx server run of the installed VSIX: the shipped preload must leave `globalThis[Symbol.for('codebook.request')]` defined in the process it loads into, the holder a declared stop's evaluate reads; fails_when=the isolated load accepts a preload that loads cleanly but installs no holder, so a run's declared stops could no longer tell which request's handling started the stopped work; why_new=Cycle 0155 review round; seam=loadBuiltExtension on the real VSIX's entries with an empty preload; no_claim=what the holder records for a request (nodeRequestContextPreload.test.ts covers it on the compiler's output)

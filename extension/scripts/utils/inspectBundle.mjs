@@ -8,8 +8,8 @@ import { COMPILED_DIRECTORIES } from './packageConstants.mjs'
 /** Inventories actual emitted inputs, bundled dependency notices and native externals before a VSIX can be staged. @example await inspectBundle(metafile, repository, capturedInputs) */
 export async function inspectBundle(metafile, repository, capturedInputs) {
   const outputs = Object.values(metafile.outputs)
-  // Nine entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun test bootstrap and the node request-context preload.
-  if (outputs.length < 1 || outputs.length > 9)
+  // Ten entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun test bootstrap, the node request-context preload and the baseline switch.
+  if (outputs.length < 1 || outputs.length > 10)
     throw new Error('Unexpected JavaScript bundle count.')
   const imports = outputs.flatMap((output) => output.imports)
   const externals = [...new Set(imports.map((value) => value.path))].sort()
@@ -78,6 +78,13 @@ export async function inspectBundle(metafile, repository, capturedInputs) {
       throw new Error(
         'Node request-context preload contains a non-built-in import.',
       )
+  // The baseline switch runs inside the learner's Node too (`node --require`), before every other module, where only Node's built-in modules exist.
+  for (const [path, output] of Object.entries(metafile.outputs))
+    if (
+      basename(path) === 'baselineTierOff.js' &&
+      output.imports.some((value) => !isBuiltin(value.path))
+    )
+      throw new Error('Baseline switch preload contains a non-built-in import.')
   const root = await realpath(repository),
     packages = new Map(),
     inputs = [],

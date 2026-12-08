@@ -1,6 +1,9 @@
 import type * as vscode from 'vscode'
 
-import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
+import {
+  CAPTURE_TIMEOUT_MS,
+  V8_BASELINE_TIER_OFF_FLAG,
+} from './runtimeSupport/constants'
 
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
@@ -440,7 +443,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.163'
+export const EXTENSION_VERSION = '0.2.164'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -448,6 +451,44 @@ export const DYNAMIC_PORT = 0
 export const TOKEN_BYTES = 32
 export const PRIVATE_DIRECTORY_MODE = 0o700
 export const PRIVATE_FILE_MODE = 0o600
+/**
+ * The text of Codebook's baseline switch for a Next launch, the module {@link BASELINE_TIER_OFF_IMPORT_URL} holds. It turns V8's baseline compiler off ({@link V8_BASELINE_TIER_OFF_FLAG}), then, only in a process whose inspector is open, erases its own `--import` from `process.env.NODE_OPTIONS` and from `process.execArgv`: every form Node reads (`--import=<url>`, `--import <url>`, the URL quoted or not) whose URL is exactly its own (`import.meta.url`); `NODE_OPTIONS` left with nothing else is removed.
+ * Why only there: Codebook starts Next's CLI with the switch and `next dev --inspect`, so the CLI has no inspector and writes the switch into the `NODE_OPTIONS` of the server it forks, where the inspector opens. The CLI keeps the switch for every server it forks, a restart included; the server erases it before Next or the application reads `NODE_OPTIONS`, so no program the server starts inherits it. A CommonJS program that inherited it would start through Node's asynchronous ESM start, where a promise callback runs before a top-level `process.nextTick` (Cycle 0168, Issue 423, decision D10).
+ * The URL is escaped character by character into the pattern: in a pattern without the `u` flag, a backslash before any character other than a letter or digit stands for that character.
+ */
+const BASELINE_TIER_OFF_MODULE = [
+  'import{setFlagsFromString}from"node:v8";',
+  'import{url}from"node:inspector";',
+  `setFlagsFromString(${JSON.stringify(V8_BASELINE_TIER_OFF_FLAG)});`,
+  'if(url()!==undefined){',
+  'const own=import.meta.url;',
+  String.raw`const ownOption=new RegExp("(?<=^|\\s)--import(?:=|\\s+)(\"?)"+own.replace(/\W/g,"\\$&")+"\\1(?:\\s+|$)","g");`,
+  'const options=process.env.NODE_OPTIONS;',
+  'const kept=options?.replace(ownOption,"");',
+  'if(kept!==options){',
+  'if(kept.trim()==="")delete process.env.NODE_OPTIONS;',
+  'else process.env.NODE_OPTIONS=kept.trim()',
+  '}',
+  'const argv=process.execArgv;',
+  'for(let index=argv.length-1;index>=0;index-=1){',
+  'if(argv[index]==="--import="+own)argv.splice(index,1);',
+  'else if(argv[index]===own&&argv[index-1]==="--import"){argv.splice(index-1,2);index-=1}',
+  '}',
+  '}',
+].join('')
+/**
+ * The module a debugged Next launch imports first (`node --import <this> …`, {@link nextLaunchArguments}): Codebook's baseline switch ({@link BASELINE_TIER_OFF_MODULE}), which turns V8's baseline compiler off before any application code runs ({@link V8_BASELINE_TIER_OFF_FLAG}) and leaves the server's `NODE_OPTIONS`, so the programs the server starts do not inherit it. A node or tsx launch requires the same switch as a file instead ({@link BASELINE_TIER_OFF_PRELOAD}), because an `--import` would move a plain CommonJS entry onto Node's asynchronous ESM start.
+ * Why a `data:` URL: it needs no file, so nothing is written and no private path enters the journal or `NODE_OPTIONS`. Why `--import` and not `--require`: Next joins repeated `--require` options into one path for its forked server, so a second one beside a library or identity preload would stop the server from starting, while `--import` beside one `--require` is kept (both observed on next 16.1.4).
+ * Why every character of the module is percent-encoded, `!`, `'`, `(`, `)` and `*` included, which `encodeURIComponent` leaves: Next hands the option to its forked server in `NODE_OPTIONS`, and a learner's tool may join `process.execArgv` into one shell line. After `data:text/javascript,` the URL then holds only letters, digits, `%`, `-`, `_`, `.` and `~`: no space, quote, parenthesis, semicolon or other character a shell reads. A `;base64` URL would not do, because its `;` ends a shell command.
+ * Every run's Node is 24 or later ({@link MIN_NODE_MAJOR_VERSION}), where `--import` takes a `data:` URL.
+ */
+export const BASELINE_TIER_OFF_IMPORT_URL = `data:text/javascript,${encodeURIComponent(
+  BASELINE_TIER_OFF_MODULE,
+).replace(
+  /[!'()*]/g,
+  // The five characters `encodeURIComponent` keeps are written as `%XX` too.
+  (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+)}`
 /** How long one macOS read or removal of the access control entries of a private folder of Codebook or its files (`/bin/ls -lde`, `/bin/chmod -h -N`) may run before it is ended and the folder is refused: a local folder answers in milliseconds, so the bound only ends a program that hangs, and stays far above the start of a program on a loaded machine. */
 export const ACCESS_CONTROL_QUERY_TIMEOUT_MS = 10_000
 /** The most bytes one such read or removal may print; a folder and two files print a few hundred, so a longer answer is no answer. */

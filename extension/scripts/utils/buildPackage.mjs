@@ -98,6 +98,8 @@ export async function buildPackage(
           // A node or tsx server run imports this preload into the learner's Node first (`node --import`), so it sits beside the extension's bundle as well.
           nodeRequestContext:
             'extension/dist/runtimeSupport/nodeRequestContext.js',
+          // A node or tsx launch requires Codebook's baseline switch into the learner's Node before every other module (`node --require`), so it sits beside the extension's bundle as well.
+          baselineTierOff: 'extension/dist/runtimeSupport/baselineTierOff.js',
         },
         outdir: join(stage, 'dist'),
         bundle: true,
@@ -167,6 +169,7 @@ export async function buildPackage(
         'bunInspectorBootstrap',
         'bunTestBootstrap',
         'nodeRequestContext',
+        'baselineTierOff',
       ]) {
         const output = result.outputFiles.find(
           (file) => file.path === join(stage, 'dist', `${name}.js`),

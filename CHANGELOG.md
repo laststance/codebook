@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.164.0] - 2026-12-09 (development candidate)
+
+Cycle 0168 ([Issue #423](https://github.com/laststance/codebook/issues/423)), a bug-fix cycle. **A stop the chat declares inside a callback of your server code now pauses there on Node 24 and later (MCP API 1.49 unchanged).**
+
+### Fixed
+
+- **A stop inside a callback of server code pauses there.** On Node 24 and later such a stop was confirmed and then skipped once the page had loaded a few times, and the run failed with `SERVER_STOP_NOT_REACHED`. When a run attaches the debugger to the Next server (a run with a server stop, and every run that declares `library`), Codebook now starts Next with one more Node option, `--import` with Codebook's baseline switch, a module that turns V8's baseline compiler off before your code runs. The switch then removes itself from the server's `NODE_OPTIONS`, so programs your server starts do not inherit it. A run that attaches no debugger to the server starts Next as before.
+- **Node server, Node script and API server runs use the same switch.** Codebook starts them as `node --require <Codebook's baseline switch> …`; the switch removes itself from `process.execArgv` before your code runs, so a stop inside a callback pauses there too.
+
 ## [0.2.163.0] - 2026-12-08 (development candidate)
 
 Cycle 0167 ([Issue #421](https://github.com/laststance/codebook/issues/421)), a feature cycle. **A saved study keeps the page requests Codebook observed at each pause, and its replay shows them with the selected moment (study format 26, MCP API 1.49).**

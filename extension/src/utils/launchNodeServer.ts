@@ -9,6 +9,7 @@ import {
   NODE_SERVER_STOP_DEADLINE_MS,
   NODE_TEST_ATTACH_TIMEOUT_MS,
 } from '../constants'
+import { BASELINE_TIER_OFF_PRELOAD } from '../runtimeSupport/baselineTierOffPath'
 import { NANOSECONDS_PER_MILLISECOND } from '../runtimeSupport/constants'
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -202,7 +203,7 @@ async function endGroupBySignals(input: {
 }
 
 /**
- * Starts a repository's own server entry as `node --inspect-brk=127.0.0.1:0 [--import <Codebook's request-context preload>] [--import <the repository's tsx loader>] <entry>`, or for `loader: "bun"` as `bun --no-install --preload <Codebook's inspector bootstrap> <entry>` ({@link launchCommandOf}), in its package root, in a process group of its own, with the restricted environment of {@link buildNodeServerEnvironment}; Codebook never sets the port or any other variable, and never reads the server's `.env`.
+ * Starts a repository's own server entry as `node --inspect-brk=127.0.0.1:0 --require <Codebook's baseline switch> [--import <Codebook's request-context preload>] [--import <the repository's tsx loader>] <entry>`, or for `loader: "bun"` as `bun --no-install --preload <Codebook's inspector bootstrap> <entry>` ({@link launchCommandOf}), in its package root, in a process group of its own, with the restricted environment of {@link buildNodeServerEnvironment}; Codebook never sets the port or any other variable, and never reads the server's `.env`.
  * A node server stays paused before its first line until a debugger releases it; a Bun server waits in the bootstrap until a debugger attaches and lets it run. Readiness and listener ownership are the run's checks.
  * Called by the node-server run after {@link resolveNodeServerLaunch} checked the real paths.
  * @param launch - The checked real paths, the repository root and the external Node ({@link NodeServerLaunchRequest}).
@@ -244,6 +245,10 @@ export async function launchNodeServer(
       ...(launch.privateRoots ? { privateRoots: launch.privateRoots } : {}),
       ...(launch.knownValues ? { knownValues: launch.knownValues } : {}),
       ...(launch.onRawText ? { onRawText: launch.onRawText } : {}),
+      // A node or tsx launch's command line names the baseline switch's path, and the process's command line keeps it after the switch erased it from `process.execArgv` (`process.report.getReport().header.commandLine` prints it): every channel masks it, so no event, kept tail, journal entry or saved replay names the extension's folder. A Bun launch names no switch.
+      ...(launch.loader.kind === 'bun'
+        ? {}
+        : { fixedValues: [BASELINE_TIER_OFF_PRELOAD] }),
     })
   const exitOf = (): NodeServerExit => ({
     exitCode: child.exitCode,
