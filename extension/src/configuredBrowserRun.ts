@@ -371,6 +371,7 @@ import { isRecordedStop } from './utils/isRecordedStop'
 import { isRefreshedFrameAtStop } from './utils/isRefreshedFrameAtStop'
 import { isRscScriptUrl } from './utils/isRscScriptUrl'
 import { isSameGeneratedPosition } from './utils/isSameGeneratedPosition'
+import type { TextMasker } from './utils/keptRequestPathOf'
 import { lastSourceUrlOf } from './utils/lastSourceUrlOf'
 import { launchDevelopmentServer } from './utils/launchDevelopmentServer'
 import {
@@ -1744,6 +1745,17 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       ...this.learnerSecretValues,
     ]
   }
+  /**
+   * The masks a kept request path is judged by, as separate entries and never composed: each is shown a request's original text on its own ({@link keptRequestPathOf}), so one mask's replacement never hides text another needed.
+   * They are every mask {@link maskRunText} composes, plus the credential shapes of captured values: the launcher's or app's mask when the run has one, the API's env-file values, every secret the learner typed in any run of the service ({@link requestPathLearnerSecrets}, a superset of this run's own), and {@link redactSecretText}, also on an adapter without a mask of its own (Next). Each reads the run's state when it is called, so a mask set after launch and a secret typed later apply. Passed to the page request log and to the API request attribution.
+   */
+  private readonly requestPathMaskers: readonly TextMasker[] = [
+    (text) => this.maskText?.(text) ?? text,
+    (text) => this.maskApiEnvValues(text),
+    (text) =>
+      maskLearnerSecretText(text, new Set(this.requestPathLearnerSecrets())),
+    redactSecretText,
+  ]
   private snapshot?: ConfiguredRuntimeSnapshot
   private snapshotReady = false
   /** Declared stop indexes recorded without a hold (`hold: "record"`), in recording order; read by {@link view}. A stop is listed once its observation is committed ({@link inspect} pushed the snapshot, as for a held stop) and before its evidence save, so "recorded" means "observation committed", not "saved": the persisted view that save writes already names it, and a run that fails there keeps both the snapshot and this index. */
@@ -1772,12 +1784,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const configuration = this.definition.configuration
     if (configuration.version === OPERATIONS_CONFIG_VERSION) {
       this.operationsConfiguration = configuration
-      // The same origin test as the route-handler requests, plus the API server's own origin in a run with one; paths are masked as every text the run serves, and credential shapes are redacted as in captured values, also on an adapter without a mask of its own (Next); a path is cut at the segment that holds a learner secret of any run of the service, read live because the learner can type one during the run.
+      // The same origin test as the route-handler requests, plus the API server's own origin in a run with one; a path any of the run's masks touches, or one that holds a learner secret of any run of the service (read live because the learner can type one during the run), is not kept.
       this.pageRequestLog = new PageRequestLog({
         isApplicationOrigin: (origin) =>
           this.isOwned(origin) ||
           this.apiRequests?.goesToApiOrigin(origin) === true,
-        maskText: (text) => redactSecretText(this.maskRunText(text)),
+        maskers: this.requestPathMaskers,
         learnerSecrets: () => this.requestPathLearnerSecrets(),
       })
       for (const [index, operation] of declaredOperationsOf(
@@ -13304,7 +13316,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       cutoffWallMs: receivedAtMs,
       operation: entry.operationIndex,
       title: this.operationRecords[entry.operationIndex - 1]!.title,
-      maskText: this.maskRunText,
+      maskers: this.requestPathMaskers,
       learnerSecrets: this.requestPathLearnerSecrets(),
     })
   }

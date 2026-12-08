@@ -7,7 +7,7 @@ export interface TextRegion {
 /**
  * Finds where a rewritten text differs from the text it was rewritten from: the stretch between their common start and their common end, as offsets in the text that was shown.
  *
- * Why it exists: a mask is read as an oracle, a text in and a text out, so where it hid a value is told by where its answer differs, whatever spelling or rule made it hide it. Called by {@link keptRequestPathOf}, which hides every request path segment the region overlaps.
+ * Why it exists: a mask is read as an oracle, a text in and a text out, so where it hid a value is told by where its answer differs, whatever spelling or rule made it hide it. Called by {@link keptRequestPathOf}, which keeps nothing of a request path the region overlaps.
  * @param shown - The text the rewrite was given.
  * @param answer - What the rewrite gave back.
  * @returns

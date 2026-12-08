@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { pageRequestsFactSchema } from '../configuredStudySchemas'
-import { maskKnownValues } from '../utils/maskKnownValues'
+import type { TextMasker } from '../utils/keptRequestPathOf'
+import { maskEnvValues, maskKnownValues } from '../utils/maskKnownValues'
 import { maskLearnerSecretText } from '../utils/maskLearnerSecretText'
 import { PageRequestLog } from '../utils/pageRequestLog'
 
@@ -15,14 +16,14 @@ const ENTRY_REQUESTED_MS = 1_000_000
 const OPERATION_1_DISPATCHED_MS = 1_002_000
 const OPERATION_2_DISPATCHED_MS = 1_010_000
 
-/** Makes a log of the application at `http://app.test:4321` whose mask changes nothing, and which knows no learner secret, unless a test passes them. */
+/** Makes a log of the application at `http://app.test:4321` with no mask, and which knows no learner secret, unless a test passes them. */
 function newLog(
-  maskText: (text: string) => string = (text) => text,
+  maskers: readonly TextMasker[] = [],
   learnerSecrets: readonly string[] = [],
 ) {
   return new PageRequestLog({
     isApplicationOrigin: (origin) => origin === APPLICATION_ORIGIN,
-    maskText,
+    maskers,
     learnerSecrets: () => learnerSecrets,
   })
 }
@@ -170,7 +171,7 @@ test('a request to an https application origin is accepted with its path', () =>
   // Arrange
   const log = new PageRequestLog({
     isApplicationOrigin: (origin) => origin === 'https://app.example.test',
-    maskText: (text) => text,
+    maskers: [],
     learnerSecrets: () => [],
   })
   log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
@@ -362,10 +363,10 @@ test('a URL with a query and a fragment keeps only its path', () => {
   )
 })
 
-// Value: protects=AC2 a learner secret in a path is masked by the mask the run passes, in the journal record and in the fact with its sentence; fails_when=the path is kept as the browser sent it; no_claim=that the run's own mask knows every secret (the test passes a mask that knows one word)
-test('a learner secret in a path is masked in the journal record, the fact and the sentence', () => {
+// Value: protects=AC2 a learner secret in a path that the mask the run passes hides leaves nothing of the path in the journal record and in the fact with its sentence (Cycle 0167 ship review pass 3, D19: a path any mask touches reads `/[masked]` whole); fails_when=the path is kept as the browser sent it, or partly masked as before D19 (`/users/[masked]/settings`); no_claim=that the run's own mask knows every secret (the test passes a mask that knows one word)
+test('a learner secret in a path leaves nothing of the path in the journal record, the fact and the sentence', () => {
   // Arrange
-  const log = newLog((text) => text.replaceAll('hunter2', '[masked]'))
+  const log = newLog([(text) => text.replaceAll('hunter2', '[masked]')])
   log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
   // Act
   const result = log.start(
@@ -376,10 +377,10 @@ test('a learner secret in a path is masked in the journal record, the fact and t
     settled: true,
   })
   // Assert
-  assert.equal(result.journal?.path, '/users/[masked]/settings')
+  assert.equal(result.journal?.path, '/[masked]')
   assert.deepEqual(
     fact.available && fact.requests.map((request) => request.path),
-    ['/users/[masked]/settings'],
+    ['/[masked]'],
   )
   assert.equal(fact.sentence.includes('hunter2'), false)
 })
@@ -406,10 +407,10 @@ test('a path of exactly the bound is kept whole and a path one character longer 
   assert.equal(pastTheBound.journal?.path, '/[masked]')
 })
 
-// Value: protects=AC2 a kept path that its `[masked]` segment makes longer than the bound is cut after the mask ran, so the cut never ends in a fragment of the hidden value; fails_when=the path is cut before it is masked, or not cut after, so the journal record and the fact keep a path of 2049 characters, or the end of `hunter2`; why_new=a path over the bound no longer reaches a mask (the test above), so the earlier straddling path read `/[masked]`; this path fits the bound and grows past it only when its 7-character secret reads `[masked]`; seam=none; no_claim=a secret the run's mask does not know (the test's mask knows one word)
-test('a kept path that its masked segment makes longer than the bound is cut after the mask, never in a fragment of the hidden value', () => {
-  // Arrange: a 2048-character path whose last segment is the 7-character secret, so its masked form has 2049 characters
-  const log = newLog((text) => text.replaceAll('hunter2', '[masked]'))
+// Value: protects=AC2 a path of exactly the bound whose last segment a mask hides keeps nothing of it, so no part of the path and no fragment of the hidden value reaches the journal record or the fact (Cycle 0167 ship review pass 3, D19: a path any mask touches reads `/[masked]` whole); fails_when=the path is kept partly masked and cut to the bound, as before D19 (`/aaa…a/[maske…`), or kept whole; seam=none; no_claim=a secret the run's mask does not know (the test's mask knows one word)
+test('a path of exactly the bound whose last segment a mask hides keeps nothing of it', () => {
+  // Arrange: a 2048-character path whose last segment is the 7-character secret
+  const log = newLog([(text) => text.replaceAll('hunter2', '[masked]')])
   log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
   // Act
   const result = log.start(
@@ -422,19 +423,44 @@ test('a kept path that its masked segment makes longer than the bound is cut aft
     settled: true,
   })
   // Assert
-  assert.equal(result.journal?.path, `/${'a'.repeat(2_039)}/[maske…`)
+  assert.equal(result.journal?.path, '/[masked]')
   assert.deepEqual(
     fact.available && fact.requests.map((request) => request.path),
-    [`/${'a'.repeat(2_039)}/[maske…`],
+    ['/[masked]'],
   )
 })
 
-// Value: protects=a request path that starts with a value the run's mask hides (a Vite `.env` value `VITE_API_BASE=/api/v1`, or a whole path such as `/graphql`) keeps its leading "/", so the pause's fact parses with the saved schema and a study of that run still saves (Cycle 0167 review: every checkpoint of such a run failed with "History not saved"); fails_when=the mask takes the path's leading "/" with the value, so the kept path reads `[masked]/invoices` or `[masked]` in the journal, the fact and its sentence, and pageRequestsFactSchema refuses the fact; why_new=every other log test masks a word inside the path or masks nothing, so no test had a mask whose value starts with "/"; seam=none; no_claim=which values a launcher loads into the run's mask (the test's mask knows two values)
-test('a request path that starts with a masked value keeps its leading slash, so the fact parses with the saved schema', () => {
-  // Arrange
-  const log = newLog((text) =>
-    text.replaceAll('/api/v1', '[masked]').replaceAll('/graphql', '[masked]'),
+// Value: protects=a request is shown to the run's masks only when its text after the origin (path, query and fragment as sent) is at most 16,384 characters long: at exactly that length the path is still judged and kept when no mask touches it, and one character longer keeps nothing of the path, so a page cannot make every mask run over a text as long as it likes (Cycle 0167 ship review pass 3, D19's second bound); fails_when=the second bound is missing, so a plain path with a 16,385-character sent text is kept, or the bound is off by one, so the path of a 16,384-character sent text reads `/[masked]`; why_new=no bound limited the query and the fragment before D19; seam=none; no_claim=how long the masks take on such a text
+test('a request whose text after the origin is one character over the bound keeps nothing of its path, and one of exactly the bound is still judged', () => {
+  // Arrange: `/dashboard/invoices?q=` is 22 characters, so the query value makes the sent text exactly 16,384 or 16,385 characters long
+  const log = logAfterOperation1()
+  // Act
+  const atTheBound = log.start(
+    requestEvent({
+      requestId: 'at',
+      url: `${APPLICATION_ORIGIN}/dashboard/invoices?q=${'a'.repeat(16_362)}`,
+    }),
   )
+  const pastTheBound = log.start(
+    requestEvent({
+      requestId: 'past',
+      url: `${APPLICATION_ORIGIN}/dashboard/invoices?q=${'a'.repeat(16_363)}`,
+    }),
+  )
+  // Assert
+  assert.deepEqual(
+    [atTheBound.journal?.path, pastTheBound.journal?.path],
+    ['/dashboard/invoices', '/[masked]'],
+  )
+})
+
+// Value: protects=a request path that starts with a value the run's mask hides (a Vite `.env` value `VITE_API_BASE=/api/v1`, or a whole path such as `/graphql`) reads `/[masked]` with its leading "/", so the pause's fact parses with the saved schema and a study of that run still saves (Cycle 0167 review: every checkpoint of such a run failed with "History not saved"; ship review pass 3, D19: a path any mask touches reads `/[masked]` whole, the accepted cost of an env value at a path's start); fails_when=the mask takes the path's leading "/" with the value, so the kept path reads `[masked]/invoices` or `[masked]` and pageRequestsFactSchema refuses the fact, or the path is kept partly masked as before D19 (`/[masked]/invoices`); seam=none; no_claim=which values a launcher loads into the run's mask (the test's mask knows two values)
+test('a request path that starts with a masked value reads /[masked] with its leading slash, so the fact parses with the saved schema', () => {
+  // Arrange
+  const log = newLog([
+    (text) =>
+      text.replaceAll('/api/v1', '[masked]').replaceAll('/graphql', '[masked]'),
+  ])
   log.noteEntryRequested(ENTRY_REQUESTED_MS)
   log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
   // Act
@@ -459,32 +485,33 @@ test('a request path that starts with a masked value keeps its leading slash, so
     settled: true,
   })
   // Assert
-  assert.deepEqual(journaledPaths, ['/[masked]/invoices', '/[masked]'])
+  assert.deepEqual(journaledPaths, ['/[masked]', '/[masked]'])
   assert.deepEqual(
     fact.available &&
       fact.requests.map((request) => [request.method, request.path]),
     [
-      ['GET', '/[masked]/invoices'],
+      ['GET', '/[masked]'],
       ['POST', '/[masked]'],
     ],
   )
   assert.equal(
     fact.sentence,
-    "Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: GET /[masked]/invoices (1500 ms after the input, no answer yet); POST /[masked] (1750 ms after the input, no answer yet).",
+    "Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: GET /[masked] (1500 ms after the input, no answer yet); POST /[masked] (1750 ms after the input, no answer yet).",
   )
   assert.equal(pageRequestsFactSchema.safeParse(fact).success, true)
 })
 
-// Value: protects=whatever a run's mask writes into a request path, the log keeps only a path the saved schema accepts and a one-line sentence can name: the mask's answer is read only for where it differs from the path, never kept, so a segment the mask gave a "?", a "#", a control character or a line separator reads `[masked]` and the segments it left are kept as sent (Cycle 0167 ship review pass 2, redesign of the kept path; before it such a path was kept as `/[masked]` whole); fails_when=the log keeps any text of the mask's answer, so the fact fails the saved schema (and with it the save) or its sentence breaks a line in the Study pane; seam=none; no_claim=that the run's own masks write such characters (they write `[masked]`), so this pins the reading with a mask the test writes
-test('a request path segment a mask gives a query mark, a fragment mark, a control character or a line separator reads [masked], and the fact parses', () => {
+// Value: protects=whatever a run's mask writes into a request path, the log keeps only a path the saved schema accepts and a one-line sentence can name: the mask's answer is read only for where it differs from the path, never kept, so a path the mask gave a "?", a "#", a control character or a line separator reads `/[masked]` (Cycle 0167 ship review pass 3, D19: a path any mask touches reads `/[masked]` whole); fails_when=the log keeps any text of the mask's answer, so the fact fails the saved schema (and with it the save) or its sentence breaks a line in the Study pane, or the path is kept partly masked as before D19 (`/dashboard/[masked]`); seam=none; no_claim=that the run's own masks write such characters (they write `[masked]`), so this pins the reading with a mask the test writes
+test('a request path a mask gives a query mark, a fragment mark, a control character or a line separator reads /[masked], and the fact parses', () => {
   // Arrange
-  const log = newLog((text) =>
-    text
-      .replace('invoices', 'in?voices')
-      .replace('customers', 'cus#tomers')
-      .replace('orders', 'or\x07ders')
-      .replace('items', 'it\u{2028}ems'),
-  )
+  const log = newLog([
+    (text) =>
+      text
+        .replace('invoices', 'in?voices')
+        .replace('customers', 'cus#tomers')
+        .replace('orders', 'or\x07ders')
+        .replace('items', 'it\u{2028}ems'),
+  ])
   log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
   // Act
   const journaledPaths = ['invoices', 'customers', 'orders', 'items'].map(
@@ -503,19 +530,14 @@ test('a request path segment a mask gives a query mark, a fragment mark, a contr
   })
   // Assert
   assert.deepEqual(journaledPaths, [
-    '/dashboard/[masked]',
-    '/dashboard/[masked]',
-    '/dashboard/[masked]',
-    '/dashboard/[masked]',
+    '/[masked]',
+    '/[masked]',
+    '/[masked]',
+    '/[masked]',
   ])
   assert.deepEqual(
     fact.available && fact.requests.map((request) => request.path),
-    [
-      '/dashboard/[masked]',
-      '/dashboard/[masked]',
-      '/dashboard/[masked]',
-      '/dashboard/[masked]',
-    ],
+    ['/[masked]', '/[masked]', '/[masked]', '/[masked]'],
   )
   assert.equal(pageRequestsFactSchema.safeParse(fact).success, true)
 })
@@ -526,7 +548,7 @@ const ENV_VALUE = 'plain/words+value=='
 // Value: protects=an env-file value the run's mask hides stays hidden when the page sends it through `encodeURIComponent` (Cycle 0167 ship review pass 1, outside voice and structured P0; pass 2 redesign): a path holding an escape is never kept, so the path, the fact's sentence and the journal read `/[masked]` and hold the value neither encoded nor decoded; fails_when=a path with an escape is judged by its spelling, so `/api/keys/plain%2Fwords%2Bvalue%3D%3D/edit` keeps a part a reader decodes, or is kept and saved with the study; why_new=pass 1 kept `/api/keys/[masked]/edit` after decoding the segment, a reading every later review found another spelling to miss; seam=none; no_claim=which values a launcher loads into the run's mask (the test's mask knows one, as a Vite run's does) and a value the page transforms otherwise than by an encoding
 test('an env value the page sends through encodeURIComponent leaves nothing of the path in the fact or its sentence', () => {
   // Arrange
-  const log = newLog((text) => maskKnownValues(text, [ENV_VALUE]))
+  const log = newLog([(text) => maskKnownValues(text, [ENV_VALUE])])
   log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
   // Act
   const result = log.start(
@@ -616,7 +638,7 @@ test('a request path with any character outside the plain set keeps nothing of i
   ]
   // Act
   const kept = rows.map((row) => {
-    const log = newLog((text) => maskKnownValues(text, [row.envValue]))
+    const log = newLog([(text) => maskKnownValues(text, [row.envValue])])
     log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
     const result = log.start(requestEvent({ url: row.url }))
     const fact = log.factAt({ pausedAtWallMs: 1_004_000, settled: true })
@@ -643,7 +665,7 @@ type HiddenValuePathRow = {
 }
 
 /**
- * Starts each row's request in a log wired as a run wires it, and reads the path from the journal record and from the fact.
+ * Starts each row's request in a log wired as a run wires it (an env-value mask and a mask of the learner's secrets as separate masks, the secrets also read by the cut), and reads the path from the journal record and from the fact.
  * @param rows - The requests.
  * @returns Per row its name, the journaled path and the fact's paths, to compare with the rows' expectations.
  * @example keptPathsOf([{ name: 'plain', envValues: [], earlierRunSecrets: [], url, keptPath: '/a' }]) // => [['plain', '/a', ['/a']]]
@@ -651,7 +673,10 @@ type HiddenValuePathRow = {
 function keptPathsOf(rows: readonly HiddenValuePathRow[]) {
   return rows.map((row) => {
     const log = newLog(
-      (text) => maskKnownValues(text, row.envValues),
+      [
+        (text) => maskKnownValues(text, row.envValues),
+        (text) => maskLearnerSecretText(text, new Set(row.earlierRunSecrets)),
+      ],
       row.earlierRunSecrets,
     )
     log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
@@ -728,8 +753,8 @@ test('a hidden value the page sent in a spelling of its own leaves nothing of th
   )
 })
 
-// Value: protects=a plain request path is compared once, on its original text, and keeps every segment the run hides nothing in (Cycle 0167 ship review pass 2, redesign of the kept path): a plain path is kept as sent, a hidden value hides the whole segment it sits in, two hidden values hide every segment from the first to the last as one `[masked]`, a value spanning two segments hides both, and a value that starts in the path and runs on raw into the query, or a secret typed in an earlier run that does so in its HTML-escaped form, hides from its segment to the path's end; fails_when=a segment keeps the part of it the mask left (`id-[masked]-x`), a plain segment between two hidden ones is kept, or a value continuing into the query is looked for in the path alone, so `/api/plain/words` or `/x/ab` is kept; why_new=at 835583fbc the rows `in the middle of a segment`, `two hidden values`, `runs on raw into the query` and `an earlier run’s secret HTML-escaped into the query` read `/users/id-[masked]-x/settings`, `/a/[masked]/b/[masked]/c`, `/api/plain/words` and `/x/ab`; the rows `plain characters only`, `a hidden value that starts the path` and `a hidden value that spans two segments` pin results that already held there; seam=none; no_claim=a value the application rewrites before it sends it, and a value that continues from a plain path into the query in an encoded spelling (the stated boundary)
-test('a plain request path keeps every segment the run hides nothing in and reads the hidden ones from the first to the last as one [masked]', () => {
+// Value: protects=a plain request path is compared once, on its original text, and is kept exactly as sent or not at all (Cycle 0167 ship review pass 3, D19): a plain path no mask touches is kept as sent, and a hidden value that starts the path, sits in the middle of a segment, appears twice, spans two segments, runs on raw into the query, or is a secret typed in an earlier run that runs into the query in its HTML-escaped form makes the whole path read `/[masked]`; fails_when=any part of such a path is kept, as the segment masking before D19 kept `/[masked]/invoices`, `/users/[masked]/settings`, `/a/[masked]/c`, `/api/[masked]/edit`, `/api/[masked]` and `/x/[masked]`, or a value continuing into the query is looked for in the path alone, so `/api/plain/words` or `/x/ab` is kept; why_new=D19 replaced the segment masking, so every row but `plain characters only` was red at 964be98df; seam=none; no_claim=a value the application rewrites before it sends it (the stated boundary)
+test('a plain request path is kept as sent when no mask touches it, and a hidden value anywhere in it leaves nothing of it', () => {
   // Arrange
   const rows: HiddenValuePathRow[] = [
     {
@@ -744,42 +769,42 @@ test('a plain request path keeps every segment the run hides nothing in and read
       envValues: ['/api/v1'],
       earlierRunSecrets: [],
       url: `${APPLICATION_ORIGIN}/api/v1/invoices`,
-      keptPath: '/[masked]/invoices',
+      keptPath: '/[masked]',
     },
     {
-      name: 'a hidden value in the middle of a segment: the whole segment',
+      name: 'a hidden value in the middle of a segment',
       envValues: ['hiddenvalue'],
       earlierRunSecrets: [],
       url: `${APPLICATION_ORIGIN}/users/id-hiddenvalue-x/settings`,
-      keptPath: '/users/[masked]/settings',
+      keptPath: '/[masked]',
     },
     {
-      name: 'two hidden values: every segment from the first to the last',
+      name: 'two hidden values',
       envValues: ['first-value', 'second-value'],
       earlierRunSecrets: [],
       url: `${APPLICATION_ORIGIN}/a/first-value/b/second-value/c`,
-      keptPath: '/a/[masked]/c',
+      keptPath: '/[masked]',
     },
     {
-      name: 'a hidden value that spans two segments: both',
+      name: 'a hidden value that spans two segments',
       envValues: ['plain/words'],
       earlierRunSecrets: [],
       url: `${APPLICATION_ORIGIN}/api/plain/words/edit`,
-      keptPath: '/api/[masked]/edit',
+      keptPath: '/[masked]',
     },
     {
-      name: 'a hidden value that runs on raw into the query: from its segment to the end',
+      name: 'a hidden value that runs on raw into the query',
       envValues: ['plain/words?page=7'],
       earlierRunSecrets: [],
       url: `${APPLICATION_ORIGIN}/api/plain/words?page=7&view=full`,
-      keptPath: '/api/[masked]',
+      keptPath: '/[masked]',
     },
     {
-      name: 'an earlier run’s secret HTML-escaped into the query: from its segment to the end',
+      name: 'an earlier run’s secret HTML-escaped into the query',
       envValues: [],
       earlierRunSecrets: ['ab?x&y'],
       url: `${APPLICATION_ORIGIN}/x/ab?x&amp;y`,
-      keptPath: '/x/[masked]',
+      keptPath: '/[masked]',
     },
   ]
   // Act
@@ -788,6 +813,106 @@ test('a plain request path keeps every segment the run hides nothing in and read
   assert.deepEqual(
     kept,
     rows.map((row) => [row.name, row.keptPath, [row.keptPath]]),
+  )
+})
+
+/** One request of the tables below: the run's masks, each shown the request's original text on its own, the URL the page sent and the path the log keeps. */
+type MaskersPathRow = {
+  name: string
+  maskers: readonly TextMasker[]
+  url: string
+  keptPath: string
+}
+
+// Value: protects=a value the run hides leaves nothing of a request path however the run's masks overlap (Cycle 0167 ship review pass 3, the confirmed leaks of the outside voice and the structured review, D19): an env value that is the whole same-origin URL of the request, two masks of which the first hides a value inside a longer value of the second, and two overlapping values in one mask whose longer one is replaced first each read `/[masked]`, in the journal record and the fact; fails_when=the masks are composed one after another so one replacement eats text another hidden value needed, or no mask is shown the absolute URL, so `/hooks/plainvalue`, `/[masked]/invite/ticket-words` or `/abc/[masked]` reaches the fact saved with the study; why_new=the three rows read those paths at 964be98df; seam=none; no_claim=a value the application rewrites before it sends it, and a real page (the URLs are built by hand)
+test('a value one mask hides leaves nothing of the request path, whatever another mask hides and whether only the whole URL holds it', () => {
+  // Arrange
+  const rows: MaskersPathRow[] = [
+    {
+      name: 'an env value that is the whole same-origin URL of the request',
+      maskers: [
+        (text) =>
+          maskEnvValues(text, [`${APPLICATION_ORIGIN}/hooks/plainvalue`]),
+      ],
+      url: `${APPLICATION_ORIGIN}/hooks/plainvalue`,
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'two masks of which the first hides a value inside a longer value of the second',
+      maskers: [
+        (text) => maskEnvValues(text, ['/api/v1']),
+        (text) => maskEnvValues(text, ['/api/v1/invite/ticket-words']),
+      ],
+      url: `${APPLICATION_ORIGIN}/api/v1/invite/ticket-words`,
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'two overlapping values in one mask, the longer one replaced first',
+      maskers: [
+        (text) => maskEnvValues(text, ['abc/tenant', 'tenant/private-words']),
+      ],
+      url: `${APPLICATION_ORIGIN}/abc/tenant/private-words`,
+      keptPath: '/[masked]',
+    },
+  ]
+  // Act
+  const kept = rows.map((row) => {
+    const log = newLog(row.maskers)
+    log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+    const result = log.start(requestEvent({ url: row.url }))
+    const fact = log.factAt({ pausedAtWallMs: 1_004_000, settled: true })
+    return [
+      row.name,
+      result.journal?.path,
+      fact.available && fact.requests.map((request) => request.path),
+    ]
+  })
+  // Assert
+  assert.deepEqual(
+    kept,
+    rows.map((row) => [row.name, row.keptPath, [row.keptPath]]),
+  )
+})
+
+// Value: protects=only a change that touches the path hides it (Cycle 0167 ship review pass 3, D19): a plain path no mask touches is kept as sent, a mask that changes only the origin (an env value that is the application's origin) or only the query keeps the path as sent, and a change that starts in the path and runs on into the query makes it read `/[masked]`; fails_when=a change wholly in the origin or the query hides the path, so every request of a run whose env file names its own origin reads `/[masked]`, or a change that starts in the path keeps a part of it (`/dashboard/[masked]` at 964be98df); why_new=the row `a change that starts in the path and runs on into the query` read `/dashboard/[masked]` at 964be98df; the other three rows pin behavior that already held there and are shown red by a mutant that answers `/[masked]` for every path; seam=none; no_claim=a value the application rewrites before it sends it
+test('a mask that changes only the origin or only the query keeps the request path, and a change from the path into the query hides it', () => {
+  // Arrange
+  const rows: MaskersPathRow[] = [
+    {
+      name: 'a plain path no mask touches',
+      maskers: [(text) => maskEnvValues(text, ['unrelated-value'])],
+      url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
+      keptPath: '/dashboard/invoices',
+    },
+    {
+      name: 'a mask that changes only the origin',
+      maskers: [(text) => maskEnvValues(text, [APPLICATION_ORIGIN])],
+      url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
+      keptPath: '/dashboard/invoices',
+    },
+    {
+      name: 'a mask that changes only the query',
+      maskers: [(text) => maskEnvValues(text, ['page=2&view=full'])],
+      url: `${APPLICATION_ORIGIN}/dashboard/invoices?page=2&view=full`,
+      keptPath: '/dashboard/invoices',
+    },
+    {
+      name: 'a change that starts in the path and runs on into the query',
+      maskers: [(text) => maskEnvValues(text, ['invoices?page=2'])],
+      url: `${APPLICATION_ORIGIN}/dashboard/invoices?page=2`,
+      keptPath: '/[masked]',
+    },
+  ]
+  // Act
+  const kept = rows.map((row) => {
+    const log = newLog(row.maskers)
+    log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
+    return [row.name, log.start(requestEvent({ url: row.url })).journal?.path]
+  })
+  // Assert
+  assert.deepEqual(
+    kept,
+    rows.map((row) => [row.name, row.keptPath]),
   )
 })
 
@@ -810,27 +935,27 @@ function urlWithUserInfo(path: string): string {
   return `http://${userInfo}@app.test:4321${path}`
 }
 
-// Value: protects=a learner secret the page puts raw into a request path is found in decoded text, once, and the kept path ends at the segment that holds it, whatever the spelling the URL parser or the page gave it (Cycle 0166 ship fixing cycle 2, replacing the encoded-spelling search that every review round found a spelling to miss); fails_when=a secret spelled with upper- or lower-case escapes, holding `?`, `#`, a space, a tab, a backslash or a literal escape, overlapping another secret, with a trailing space at the URL's end or after a user name reaches the journal record or the fact as text, a later segment, a query or a fragment is kept after it, a secret made of `.` segments goes unmasked, or a path with no secret is rewritten; why_new=14 of the 21 rows were red at 295e5db38, and the 7 that pin behavior that already held there are `raw in the last segment`, `holding ?`, `holding #`, `with a space before the ?`, `ending with ?`, `wholly in the query` and `wholly in the fragment`; the third fixing cycle added 3 rows: `holding a literal %2F, encoded by the page with lower-case escapes` and `holding a /. before a ? of its own` were red at f17498029 (the kept paths read `/x/caf%c3%a9%252Fhome/more` and `/p/abcd/`), and `after an escape that is no valid UTF-8` is red when the decoder's refusal is not caught; since the Cycle 0167 ship review pass 2 redesign, a row whose parsed path holds an escape (the escape rows, the space the parser escapes, the escape that is no UTF-8) keeps nothing of the path, `/[masked]`, by the plain rule of the tests above, and the cut is read on plain paths only; no_claim=a secret of no known spelling, a secret a page encodes twice, a Bearer-prefixed token (the credential redaction owns it), a real page (the URLs are built by hand)
-test('a learner secret in a request path cuts the kept path at its segment, and no query, fragment or user name is kept', () => {
+// Value: protects=a learner secret the page puts raw into a request path is found in decoded text, once, and leaves nothing of the path, whatever the spelling the URL parser or the page gave it (Cycle 0166 ship fixing cycle 2, replacing the encoded-spelling search that every review round found a spelling to miss; Cycle 0167 ship review pass 3, D19: any cut hides the whole path); fails_when=a secret spelled with upper- or lower-case escapes, holding `?`, `#`, a space, a tab, a backslash or a literal escape, overlapping another secret, with a trailing space at the URL's end or after a user name reaches the journal record or the fact as text, a segment before or after it, a query or a fragment is kept, a secret made of `.` segments goes unmasked, or a path with no secret is rewritten; why_new=14 of the 21 rows were red at 295e5db38, and the 7 that pin behavior that already held there are `raw in the last segment`, `holding ?`, `holding #`, `with a space before the ?`, `ending with ?`, `wholly in the query` and `wholly in the fragment`; the third fixing cycle added 3 rows: `holding a literal %2F, encoded by the page with lower-case escapes` and `holding a /. before a ? of its own` were red at f17498029 (the kept paths read `/x/caf%c3%a9%252Fhome/more` and `/p/abcd/`), and `after an escape that is no valid UTF-8` is red when the decoder's refusal is not caught; since the Cycle 0167 ship review pass 2 redesign, a row whose parsed path holds an escape (the escape rows, the space the parser escapes, the escape that is no UTF-8) keeps nothing of the path, `/[masked]`, by the plain rule of the tests above; since D19 the rows that kept the segments before the secret (`/users/[masked]`, `/search/[masked]`, `/x/[masked]` at 964be98df) read `/[masked]`; no_claim=a secret of no known spelling, a secret a page encodes twice, a Bearer-prefixed token (the credential redaction owns it), a real page (the URLs are built by hand)
+test('a learner secret in a request path leaves nothing of the path, and no query, fragment or user name is kept', () => {
   // Arrange
   const rows: SecretPathRow[] = [
     {
       name: 'raw in the last segment',
       secrets: ['hunter2'],
       url: `${APPLICATION_ORIGIN}/users/hunter2`,
-      keptPath: '/users/[masked]',
+      keptPath: '/[masked]',
     },
     {
-      name: 'in a middle segment: the later segments are dropped',
+      name: 'in a middle segment',
       secrets: ['hunter2'],
       url: `${APPLICATION_ORIGIN}/users/hunter2/settings/edit`,
-      keptPath: '/users/[masked]',
+      keptPath: '/[masked]',
     },
     {
-      name: 'inside a segment: the whole segment is masked',
+      name: 'inside a segment',
       secrets: ['hunter2'],
       url: `${APPLICATION_ORIGIN}/users/id-hunter2-x/settings`,
-      keptPath: '/users/[masked]',
+      keptPath: '/[masked]',
     },
     {
       name: 'sent with upper-case escapes: a path with an escape keeps nothing',
@@ -848,13 +973,13 @@ test('a learner secret in a request path cuts the kept path at its segment, and 
       name: 'holding ? before a query',
       secrets: ['correct?staple'],
       url: `${APPLICATION_ORIGIN}/search/correct?staple&page=2`,
-      keptPath: '/search/[masked]',
+      keptPath: '/[masked]',
     },
     {
       name: 'holding # before a fragment',
       secrets: ['correct#horse'],
       url: `${APPLICATION_ORIGIN}/search/correct#horse`,
-      keptPath: '/search/[masked]',
+      keptPath: '/[masked]',
     },
     {
       name: 'with a space before the ?, which the parser escapes: a path with an escape keeps nothing',
@@ -866,25 +991,25 @@ test('a learner secret in a request path cuts the kept path at its segment, and 
       name: 'ending with ? (an empty query)',
       secrets: ['ends?'],
       url: `${APPLICATION_ORIGIN}/search/ends?`,
-      keptPath: '/search/[masked]',
+      keptPath: '/[masked]',
     },
     {
       name: 'with a trailing space at the end of the URL, which the parser trims',
       secrets: ['correct?horse '],
       url: `${APPLICATION_ORIGIN}/search/correct?horse `,
-      keptPath: '/search/[masked]',
+      keptPath: '/[masked]',
     },
     {
       name: 'holding a tab, which the parser drops',
       secrets: ['pass\tword'],
       url: `${APPLICATION_ORIGIN}/x/pass\tword/more`,
-      keptPath: '/x/[masked]',
+      keptPath: '/[masked]',
     },
     {
       name: 'holding a backslash, which the parser reads as a slash',
       secrets: ['back\\slash'],
       url: `${APPLICATION_ORIGIN}/x/back\\slash/more`,
-      keptPath: '/x/[masked]',
+      keptPath: '/[masked]',
     },
     {
       name: 'holding a literal %2f, sent with lower-case escapes: a path with an escape keeps nothing',
@@ -920,13 +1045,13 @@ test('a learner secret in a request path cuts the kept path at its segment, and 
       name: 'two secrets where one is the start of the other, and a query after them',
       secrets: ['alpha', 'alpha?beta'],
       url: `${APPLICATION_ORIGIN}/search/alpha?beta&view=private`,
-      keptPath: '/search/[masked]',
+      keptPath: '/[masked]',
     },
     {
       name: 'after a user name and a password, which are not kept',
       secrets: ['hunter2'],
       url: urlWithUserInfo('/users/hunter2/edit'),
-      keptPath: '/users/[masked]',
+      keptPath: '/[masked]',
     },
     {
       name: 'no secret, after a user name and a password',
@@ -963,7 +1088,7 @@ test('a learner secret in a request path cuts the kept path at its segment, and 
   const kept = rows.map((row) => {
     // The mask is the run's: it knows the learner's secrets too.
     const log = newLog(
-      (text) => maskLearnerSecretText(text, new Set(row.secrets)),
+      [(text) => maskLearnerSecretText(text, new Set(row.secrets))],
       row.secrets,
     )
     log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
@@ -987,7 +1112,7 @@ test('a secret that is one character long without its tabs cuts the request path
   // Arrange
   const secrets = new Set(['a\t\t\t'])
   const log = newLog(
-    (text) => maskLearnerSecretText(text, secrets),
+    [(text) => maskLearnerSecretText(text, secrets)],
     [...secrets],
   )
   log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
@@ -1002,12 +1127,12 @@ test('a secret that is one character long without its tabs cuts the request path
 })
 
 // Value: protects=the log reads the learner's secrets when a request starts, not when the log was made, because the learner types a secret during the run; fails_when=the log copies the secrets at its construction, so a secret typed for operation 1 reaches the journal record and the fact of a request the page sends afterwards; no_claim=how the run keeps its secrets (the run test drives them)
-test('a secret the learner types after the log was made cuts the path of a later request', () => {
+test('a secret the learner types after the log was made hides the path of a later request', () => {
   // Arrange
   const learnerSecrets: string[] = []
   const log = new PageRequestLog({
     isApplicationOrigin: (origin) => origin === APPLICATION_ORIGIN,
-    maskText: (text) => text,
+    maskers: [],
     learnerSecrets: () => learnerSecrets,
   })
   log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
@@ -1028,7 +1153,7 @@ test('a secret the learner types after the log was made cuts the path of a later
   // Assert
   assert.deepEqual(
     [before.journal?.path, after.journal?.path],
-    ['/users/hunter2/edit', '/users/[masked]'],
+    ['/users/hunter2/edit', '/[masked]'],
   )
 })
 
@@ -1820,7 +1945,7 @@ test('an unsettled window says its list may be incomplete', () => {
 // Value: protects=AC6 after the page's requests were marked unobservable, every fact is unavailable with the masked first line of the refusal, however many requests it holds; fails_when=a fact claims that none was observed, shows a later line of the refusal, or leaks an unmasked word; no_claim=the refusal's real text (the test writes one)
 test('an unobservable page gives an unavailable fact with the masked first line of the refusal', () => {
   // Arrange
-  const log = newLog((text) => text.replaceAll('hunter2', '[masked]'))
+  const log = newLog([(text) => text.replaceAll('hunter2', '[masked]')])
   log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
   log.start(requestEvent())
   // Act
@@ -1896,7 +2021,7 @@ test('a refusal of exactly 300 characters is named whole, and one of 301 charact
 // Value: protects=an unavailable fact masks the editor's refusal before it cuts it to 300 characters, so a learner secret that straddles the cut is hidden whole and no fragment of it reaches the saved sentence; fails_when=the refusal is cut first and masked after, so the cut leaves `hun`, a fragment the mask no longer recognizes, in the sentence the study saves; why_new=the long-refusal test above uses no secret, so it cannot tell the two orders apart (Cycle 0167 tests review); seam=none; no_claim=new behavior (it pins the order that held, shown red with a mutant that cuts before it masks) and which refusals real editors give
 test('a learner secret that straddles the 300-character cut of a refusal is masked before the cut', () => {
   // Arrange: the secret starts 4 characters before the 299th, so a refusal cut first would end in "hun"
-  const log = newLog((text) => text.replaceAll('hunter2', '[masked]'))
+  const log = newLog([(text) => text.replaceAll('hunter2', '[masked]')])
   // Act
   log.markUnavailable(`${'x'.repeat(296)}hunter2 refused Network.enable`)
   const fact = log.factAt({

@@ -110,8 +110,8 @@ test('an API pause keeps nothing of a request path that holds a secret the learn
   )
 })
 
-// Value: protects=a secret the learner typed in an earlier run of the same service cuts the request path this run keeps at an API pause, in the apiRequest fact, its sentence and the pause's pageRequests alike (Cycle 0167 ship review pass 1, outside voice): both request facts read the service's secrets of every run through the run's control, as the chat's answers are masked with them; fails_when=the run cuts its request paths only at its own secrets, so `/api/users/typed-in-first-run` is kept in both facts, saved with the study and shown by the replay; why_new=the test above puts the secret into the run's own set; seam=learnerSecretsOfRuns stands in for the service's read, which learnerSecretsOfRunsRequestPath.test.ts drives through a real service; no_claim=a real page and API (the harness sends the events)
-test('an API pause cuts its request path at a secret the learner typed in an earlier run of the service, in apiRequest and pageRequests', async (context) => {
+// Value: protects=a secret the learner typed in an earlier run of the same service leaves nothing of the request path this run keeps at an API pause, in the apiRequest fact, its sentence and the pause's pageRequests alike (Cycle 0167 ship review pass 1, outside voice; pass 3, D19: any cut hides the whole path): both request facts read the service's secrets of every run through the run's control, as the chat's answers are masked with them; fails_when=the run cuts its request paths only at its own secrets, so `/api/users/typed-in-first-run` is kept in both facts, saved with the study and shown by the replay, or a part of the path is kept (`/api/users/[masked]` before D19); why_new=the test above puts the secret into the run's own set; seam=learnerSecretsOfRuns stands in for the service's read, which learnerSecretsOfRunsRequestPath.test.ts drives through a real service; no_claim=a real page and API (the harness sends the events)
+test('an API pause hides its request path for a secret the learner typed in an earlier run of the service, in apiRequest and pageRequests', async (context) => {
   // Arrange: the service holds a secret typed in an earlier run; this run took none
   const harness = await apiServerRunHarness(context, {
     learnerSecretsOfRuns: () => new Set(['typed-in-first-run']),
@@ -140,16 +140,16 @@ test('an API pause cuts its request path at a secret the learner typed in an ear
         pageRequests.sentence.includes('typed-in-first-run'),
     },
     {
-      apiRequestPath: '/api/users/[masked]',
+      apiRequestPath: '/[masked]',
       apiRequestSentenceKeepsSecret: false,
-      pageRequestPaths: ['/api/users/[masked]'],
+      pageRequestPaths: ['/[masked]'],
       pageRequestsSentenceKeepsSecret: false,
     },
   )
 })
 
-// Value: protects=an API pause's request fact, which is saved with the study, is cut at a learner secret that the page put raw into the API path and that runs on into the URL fragment the protocol gives apart (`request.urlFragment`), as the page request log already reads it (Cycle 0167 ship review pass 2, outside voice); fails_when=the run hands the API request tracker `request.url` alone, so the secret's start `correct` stays in the apiRequest path and its sentence, saved with the study; why_new=every earlier API pause test sends a URL without a fragment; seam=none; no_claim=a real browser's split of the URL (the harness sends the two fields by hand), how the secret was typed (it is put into the run's set directly)
-test('an API pause cuts its request path at a learner secret that runs on into the URL fragment', async (context) => {
+// Value: protects=an API pause's request fact, which is saved with the study, keeps nothing of an API path that holds the start of a learner secret the page put raw into it and that runs on into the URL fragment the protocol gives apart (`request.urlFragment`), as the page request log already reads it (Cycle 0167 ship review pass 2, outside voice; pass 3, D19: any cut hides the whole path); fails_when=the run hands the API request tracker `request.url` alone, so the secret's start `correct` stays in the apiRequest path and its sentence, saved with the study, or a part of the path is kept (`/api/search/[masked]` before D19); why_new=every earlier API pause test sends a URL without a fragment; seam=none; no_claim=a real browser's split of the URL (the harness sends the two fields by hand), how the secret was typed (it is put into the run's set directly)
+test('an API pause hides its request path for a learner secret that runs on into the URL fragment', async (context) => {
   // Arrange: the learner's secret holds a #, and the page put it raw into an API path, so its end arrives as the URL's fragment
   const harness = await apiServerRunHarness(context)
   await openOperation(harness)
@@ -168,13 +168,11 @@ test('an API pause cuts its request path at a learner secret that runs on into t
   assert.deepEqual(
     {
       path: fact.path,
-      sentenceNamesCutPath: fact.sentence.includes(
-        'POST /api/search/[masked],',
-      ),
+      sentenceNamesCutPath: fact.sentence.includes('POST /[masked],'),
       sentenceKeepsSecretStart: fact.sentence.includes('correct'),
     },
     {
-      path: '/api/search/[masked]',
+      path: '/[masked]',
       sentenceNamesCutPath: true,
       sentenceKeepsSecretStart: false,
     },

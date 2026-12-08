@@ -10,7 +10,7 @@ import {
 
 import { apiRequestFactOf, type ApiRequestDecision } from './apiRequestFactOf'
 import { isKeepableRequestMethod } from './isKeepableRequestMethod'
-import { keptRequestPathOf } from './keptRequestPathOf'
+import { keptRequestPathOf, type TextMasker } from './keptRequestPathOf'
 import { matchedPrefixOf } from './matchedPrefixOf'
 
 /** The `Network.requestWillBeSent` fields {@link ApiRequestTracker} reads. */
@@ -42,9 +42,9 @@ interface ApiPauseWindow {
   operation: number
   /** The operation's title, worded into the sentence. */
   title: string
-  /** Masks the request path as the run masks text. */
-  maskText: (text: string) => string
-  /** The secrets the learner typed so far in any run of the service: the path is cut at the segment that holds one ({@link maskPathFromLearnerSecret}), whatever spelling the page or the URL parser gave it. */
+  /** The run's masks, each shown the request's original text on its own: a path any of them touches is not kept ({@link keptRequestPathOf}). */
+  maskers: readonly TextMasker[]
+  /** The secrets the learner typed so far in any run of the service: a path that holds one is not kept ({@link maskPathFromLearnerSecret}), whatever spelling the page or the URL parser gave it. */
   learnerSecrets: Iterable<string>
 }
 
@@ -99,7 +99,7 @@ function loopbackHttpUrlOf(text: string): URL | undefined {
  * ```ts
  * const tracker = new ApiRequestTracker(4100)
  * tracker.requestWillBeSent(event)
- * tracker.attribute({ windowStartWallMs, cutoffWallMs, operation: 1, title: 'Press', maskText: (text) => text, learnerSecrets: [] }).state // 'attributed'
+ * tracker.attribute({ windowStartWallMs, cutoffWallMs, operation: 1, title: 'Press', maskers: [], learnerSecrets: [] }).state // 'attributed'
  * ```
  */
 export class ApiRequestTracker {
@@ -220,7 +220,7 @@ export class ApiRequestTracker {
       isKeepableRequestMethod(method) &&
       !mayHaveLostCandidate
     ) {
-      // Built as the pause's `pageRequests` paths are, so the saved study stays valid: cut at a learner secret, masked, of the saved shape and bounded; the sentence names the same path.
+      // Built as the pause's `pageRequests` paths are, so the saved study stays valid: kept as sent, or `/[masked]` when a learner secret or a mask touches it; the sentence names the same path.
       const path = keptRequestPathOf(new URL(only.url), pause)
       decision = {
         state: 'attributed',

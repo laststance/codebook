@@ -3,7 +3,9 @@ import test from 'node:test'
 
 import { configuredObservationSchema } from '../configuredStudySchemas'
 import { ApiRequestTracker } from '../utils/attributeApiRequest'
-import { maskKnownValues } from '../utils/maskKnownValues'
+import type { TextMasker } from '../utils/keptRequestPathOf'
+import { maskEnvValues, maskKnownValues } from '../utils/maskKnownValues'
+import { maskLearnerSecretText } from '../utils/maskLearnerSecretText'
 
 import { createOperationsStudy } from './utils/createOperationsStudy'
 
@@ -11,10 +13,9 @@ const PORT = 4100
 // Wall time (s) and monotonic base: window 1000 s .. 1010 s.
 const WINDOW_START_MS = 1_000_000
 const CUTOFF_MS = 1_010_000
-const identity = (text: string) => text
 const judge = (
   tracker: ApiRequestTracker,
-  maskText = identity,
+  maskers: readonly TextMasker[] = [],
   learnerSecrets: readonly string[] = [],
 ) =>
   tracker.attribute({
@@ -22,7 +23,7 @@ const judge = (
     cutoffWallMs: CUTOFF_MS,
     operation: 2,
     title: 'Press',
-    maskText,
+    maskers,
     learnerSecrets,
   })
 const start = (
@@ -208,16 +209,17 @@ test('127.0.0.1 and [::1] origins are tracked', () => {
   assert.equal(fact.state === 'unattributed' && fact.count, 2)
 })
 
-test('the mask is applied to the path in the fact and the sentence', () => {
-  // protects=redaction; fails_when=a raw path leaks; no_claim=none
+test('a path the mask touches leaves nothing of it in the fact and the sentence', () => {
+  // protects=redaction (Cycle 0167 ship review pass 3, D19: a path any mask touches reads `/[masked]` whole); fails_when=a raw path leaks, or a part of it is kept as before D19 (`/users/[masked]`); no_claim=none
   // Arrange
   const tracker = new ApiRequestTracker(PORT)
   start(tracker, 'a', 1005, `http://localhost:${PORT}/users/secret-id`)
   // Act
-  const fact = judge(tracker, (text) => text.replace('secret-id', '[masked]'))
+  const fact = judge(tracker, [(text) => text.replace('secret-id', '[masked]')])
   // Assert
-  assert.equal(fact.state === 'attributed' && fact.path, '/users/[masked]')
-  assert.match(fact.sentence, /POST \/users\/\[masked\],/)
+  assert.equal(fact.state === 'attributed' && fact.path, '/[masked]')
+  assert.match(fact.sentence, /POST \/\[masked\],/)
+  assert.equal(fact.sentence.includes('users'), false)
 })
 
 test('a learner secret the page spelled with lower-case escapes leaves nothing of the path in the fact and the sentence', () => {
@@ -226,7 +228,7 @@ test('a learner secret the page spelled with lower-case escapes leaves nothing o
   const tracker = new ApiRequestTracker(PORT)
   start(tracker, 'a', 1005, `http://localhost:${PORT}/users/caf%c3%a9/rename`)
   // Act
-  const fact = judge(tracker, identity, ['café'])
+  const fact = judge(tracker, [], ['café'])
   // Assert
   assert.equal(fact.state === 'attributed' && fact.path, '/[masked]')
   assert.match(fact.sentence, /POST \/\[masked\],/)
@@ -245,7 +247,7 @@ test('an env value the page sends to the API through encodeURIComponent leaves n
     `http://localhost:${PORT}/api/keys/${encodeURIComponent(envValue)}/rename`,
   )
   // Act
-  const fact = judge(tracker, (text) => maskKnownValues(text, [envValue]))
+  const fact = judge(tracker, [(text) => maskKnownValues(text, [envValue])])
   // Assert
   assert.equal(fact.state === 'attributed' && fact.path, '/[masked]')
   assert.equal(
@@ -321,9 +323,13 @@ test('a hidden value the page sent to the API in a spelling of its own leaves no
   const kept = rows.map((row) => {
     const tracker = new ApiRequestTracker(PORT)
     start(tracker, 'a', 1005, `http://localhost:${PORT}${row.path}`)
+    // Wired as the run wires it: the env-value mask and the learner-secret mask apart, the secrets also read by the cut.
     const fact = judge(
       tracker,
-      (text) => maskKnownValues(text, row.envValues),
+      [
+        (text) => maskKnownValues(text, row.envValues),
+        (text) => maskLearnerSecretText(text, new Set(row.earlierRunSecrets)),
+      ],
       row.earlierRunSecrets,
     )
     return [row.name, fact.state === 'attributed' && fact.path]
@@ -332,6 +338,62 @@ test('a hidden value the page sent to the API in a spelling of its own leaves no
   assert.deepEqual(
     kept,
     rows.map((row) => [row.name, row.keptPath]),
+  )
+})
+
+/** One API request of the table below: the run's masks, each shown the request's original text on its own, the path the page sent and the path the fact keeps. */
+type MaskersApiPathRow = {
+  name: string
+  maskers: readonly TextMasker[]
+  path: string
+  keptPath: string
+}
+
+test('a value one mask hides leaves nothing of the API path in the fact, whatever another mask hides and whether only the whole URL holds it', () => {
+  // protects=the saved apiRequest fact keeps nothing of an API path that holds a value the run hides however the run's masks overlap (Cycle 0167 ship review pass 3, the confirmed leaks of the outside voice and the structured review, D19): an env value that is the whole same-origin URL of the request, two masks of which the first hides a value inside a longer value of the second, and two overlapping values in one mask whose longer one is replaced first each read `/[masked]`, in the fact and its sentence; fails_when=the masks are composed one after another so one replacement eats text another hidden value needed, or no mask is shown the absolute URL, so `/hooks/plainvalue`, `/[masked]/invite/ticket-words` or `/abc/[masked]` is saved with the study; why_new=the three rows read those paths at 964be98df; no_claim=a value the application rewrites before it sends it, a real API (the tracker is fed by hand)
+  // Arrange
+  const rows: MaskersApiPathRow[] = [
+    {
+      name: 'an env value that is the whole same-origin URL of the request',
+      maskers: [
+        (text) =>
+          maskEnvValues(text, [`http://localhost:${PORT}/hooks/plainvalue`]),
+      ],
+      path: '/hooks/plainvalue',
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'two masks of which the first hides a value inside a longer value of the second',
+      maskers: [
+        (text) => maskEnvValues(text, ['/api/v1']),
+        (text) => maskEnvValues(text, ['/api/v1/invite/ticket-words']),
+      ],
+      path: '/api/v1/invite/ticket-words',
+      keptPath: '/[masked]',
+    },
+    {
+      name: 'two overlapping values in one mask, the longer one replaced first',
+      maskers: [
+        (text) => maskEnvValues(text, ['abc/tenant', 'tenant/private-words']),
+      ],
+      path: '/abc/tenant/private-words',
+      keptPath: '/[masked]',
+    },
+  ]
+  // Act
+  const facts = rows.map((row) => {
+    const tracker = new ApiRequestTracker(PORT)
+    start(tracker, 'a', 1005, `http://localhost:${PORT}${row.path}`)
+    return judge(tracker, row.maskers)
+  })
+  // Assert
+  assert.deepEqual(
+    facts.map((fact, index) => [
+      rows[index]!.name,
+      fact.state === 'attributed' && fact.path,
+      fact.sentence.includes('POST /[masked],'),
+    ]),
+    rows.map((row) => [row.name, row.keptPath, true]),
   )
 })
 
@@ -366,8 +428,8 @@ test('a 2048-character API path is kept whole and a 3000-character one keeps not
   assert.match(facts[1]!.sentence, /POST \/\[masked\],/)
 })
 
-test('an API path that starts with a masked value keeps its leading slash, so the saved apiRequest fact parses', () => {
-  // protects=the saved apiRequest fact of an apiServer run never loses its path's leading "/" to the run's mask (an `.env` value `VITE_API_BASE=/api/v1` of the API or the app, or a whole path such as `/graphql`), so the study of that run still saves (Cycle 0167 review: the same failure as pageRequests, older than that cycle); fails_when=the fact keeps `[masked]/invoices` or `[masked]`, which the saved observation schema refuses, or the sentence names another path than the fact; no_claim=which values a launcher loads into the run's mask (the test's mask knows two values) and the format rules of a saved apiRequest (studyFormat19.test.ts)
+test('an API path that starts with a masked value reads /[masked] with its leading slash, so the saved apiRequest fact parses', () => {
+  // protects=the saved apiRequest fact of an apiServer run never loses its path's leading "/" to the run's mask (an `.env` value `VITE_API_BASE=/api/v1` of the API or the app, or a whole path such as `/graphql`), so the study of that run still saves (Cycle 0167 review: the same failure as pageRequests, older than that cycle; ship review pass 3, D19: a path any mask touches reads `/[masked]` whole); fails_when=the fact keeps `[masked]/invoices` or `[masked]`, which the saved observation schema refuses, keeps a part of the path as before D19 (`/[masked]/invoices`), or the sentence names another path than the fact; no_claim=which values a launcher loads into the run's mask (the test's mask knows two values) and the format rules of a saved apiRequest (studyFormat19.test.ts)
   // Arrange
   const mask = (text: string) =>
     text.replaceAll('/api/v1', '[masked]').replaceAll('/graphql', '[masked]')
@@ -377,13 +439,13 @@ test('an API path that starts with a masked value keeps its leading slash, so th
   start(graphql, 'b', 1005, `http://localhost:${PORT}/graphql`)
   const observation = createOperationsStudy().observations[0]!
   // Act
-  const facts = [judge(invoices, mask), judge(graphql, mask)]
+  const facts = [judge(invoices, [mask]), judge(graphql, [mask])]
   // Assert
   assert.deepEqual(
     facts.map((fact) => fact.state === 'attributed' && fact.path),
-    ['/[masked]/invoices', '/[masked]'],
+    ['/[masked]', '/[masked]'],
   )
-  assert.match(facts[0]!.sentence, /POST \/\[masked\]\/invoices,/)
+  assert.match(facts[0]!.sentence, /POST \/\[masked\],/)
   assert.match(facts[1]!.sentence, /POST \/\[masked\],/)
   assert.deepEqual(
     facts.map(

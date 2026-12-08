@@ -426,7 +426,7 @@ test('accepts the capped long path and refuses an oversized count or a control c
     cutoffWallMs: 1_010_000,
     operation: 4,
     title: 'Press',
-    maskText: (text) => text,
+    maskers: [],
     learnerSecrets: [],
   })
   const tooMany: ApiRequestFact = {
@@ -462,7 +462,7 @@ test('a custom-token or over-long API method produces a fact that saves and reop
       cutoffWallMs: 1_010_000,
       operation: 4,
       title: 'Press',
-      maskText: (text) => text,
+      maskers: [],
       learnerSecrets: [],
     })
   }

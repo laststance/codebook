@@ -2,18 +2,22 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { ApiRequestTracker } from '../utils/attributeApiRequest'
+import type { TextMasker } from '../utils/keptRequestPathOf'
 
 const PORT = 4100
 const DEV_PORT = 5173
 const WINDOW_START_MS = 1_000_000
 const CUTOFF_MS = 1_010_000
-const judge = (tracker: ApiRequestTracker, maskText = (text: string) => text) =>
+const judge = (
+  tracker: ApiRequestTracker,
+  maskers: readonly TextMasker[] = [],
+) =>
   tracker.attribute({
     windowStartWallMs: WINDOW_START_MS,
     cutoffWallMs: CUTOFF_MS,
     operation: 2,
     title: 'Press',
-    maskText,
+    maskers,
     learnerSecrets: [],
   })
 const start = (
@@ -248,14 +252,14 @@ test('the proxied attributed sentence says declared relation, matched by time, f
   )
 })
 
-// Value: protects=masked path: the segment a prefix-equal env value fills reads `[masked]` whatever text the mask writes (Cycle 0167 ship review pass 2 redesign: the mask's answer only says where it hid a value, and the kept path never takes its text); fails_when=masking a prefix-equal env value stops the attribution, or the kept path keeps the segment or the mask's own text; no_claim=format 20 storage
+// Value: protects=masked path: a path a prefix-equal env value starts reads `/[masked]` whatever text the mask writes (Cycle 0167 ship review pass 2 redesign: the mask's answer only says where it hid a value, and the kept path never takes its text; pass 3, D19: a path any mask touches reads `/[masked]` whole); fails_when=masking a prefix-equal env value stops the attribution, or the kept path keeps a part of the path (`/[masked]/x` before D19) or the mask's own text; no_claim=format 20 storage
 test('a prefix equal to a masked env value still attributes and stores the masked path', () => {
   // Arrange
   const tracker = proxyTracker(['/secretprefix'])
   start(tracker, 'a', 1005, devUrl('/secretprefix/x'))
   // Act
-  const fact = judge(tracker, (text) => text.replace('secretprefix', '***'))
+  const fact = judge(tracker, [(text) => text.replace('secretprefix', '***')])
   // Assert
-  assert.equal(fact.state === 'attributed' && fact.path, '/[masked]/x')
+  assert.equal(fact.state === 'attributed' && fact.path, '/[masked]')
   assert.equal(fact.state === 'attributed' && fact.proxyPath, '/secretprefix')
 })

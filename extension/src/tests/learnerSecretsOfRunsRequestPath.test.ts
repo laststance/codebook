@@ -160,8 +160,8 @@ async function serviceOfRuns(
   return { service, library }
 }
 
-// Value: protects=a secret the learner typed in an earlier run of the same service never stays in a request path a later run keeps (Cycle 0167 ship review pass 1, outside voice): the later run's pageRequests fact, its sentence and the study saved from it cut the path at that secret, as the service's chat answers already mask it; fails_when=a run cuts its request paths only at its own secrets, so `/search/typed-in-first-run/results` is kept in the later run's fact and, since facts are not masked again at save (Issue 421 decision D8), in the saved study the replay shows; why_new=every earlier request path test runs one run; seam=forwardingControl stands in for the editor's environment, which makes the run with the control the service passes to createRuntime; no_claim=a real page (the harness stands in for it) and the apiRequest fact (apiServerRunPauses.test.ts drives it from the same control)
-test('a secret typed in an earlier run of the service cuts the request path a later run keeps, in its fact and in the saved study', async (context) => {
+// Value: protects=a secret the learner typed in an earlier run of the same service never stays in a request path a later run keeps (Cycle 0167 ship review pass 1, outside voice; pass 3, D19: any cut hides the whole path): the later run's pageRequests fact, its sentence and the study saved from it read such a path as `/[masked]`, as the service's chat answers already mask the secret; fails_when=a run cuts its request paths only at its own secrets, so `/search/typed-in-first-run/results` is kept in the later run's fact and, since facts are not masked again at save (Issue 421 decision D8), in the saved study the replay shows, or a part of the path is kept (`/search/[masked]` before D19); why_new=every earlier request path test runs one run; seam=forwardingControl stands in for the editor's environment, which makes the run with the control the service passes to createRuntime; no_claim=a real page (the harness stands in for it) and the apiRequest fact (apiServerRunPauses.test.ts drives it from the same control)
+test('a secret typed in an earlier run of the service hides the request path a later run keeps, in its fact and in the saved study', async (context) => {
   // Arrange: two runs of one service; the learner types a password in the first, which is then stopped
   const parts = serviceTeardown(context)
   const serviceControls: (RuntimeControl | undefined)[] = []
@@ -232,7 +232,7 @@ test('a secret typed in an earlier run of the service cuts the request path a la
   assert.ok(fact?.available)
   assert.deepEqual(
     fact.requests.map((request) => request.path),
-    ['/search/[masked]'],
+    ['/[masked]'],
   )
   assert.equal(fact.sentence.includes(FIRST_RUN_SECRET), false)
   assert.ok(study)
@@ -241,7 +241,7 @@ test('a secret typed in an earlier run of the service cuts the request path a la
       const saved = plain(observation.pageRequests)
       return saved?.available && saved.requests.map((request) => request.path)
     }),
-    [['/search/[masked]']],
+    [['/[masked]']],
   )
   assert.equal(JSON.stringify(study).includes(FIRST_RUN_SECRET), false)
 })

@@ -164,7 +164,7 @@ async function pausedRunWithSearchRequest(
   return { service, record, library, harness }
 }
 
-// Value: protects=AC 7 the agent finds the same pageRequests fact on all three surfaces it reads a pause by (the snapshot resource, the inspection resource and the run resource's observations[] that codebook_continue returns), with the learner's secret in a request path masked on each; fails_when=a surface lacks the fact, carries another copy of it, or shows the typed secret; no_claim=the MCP transport (the resources are read through the service, as codebook_read_resource does) and a real page (the harness stands in for it)
+// Value: protects=AC 7 the agent finds the same pageRequests fact on all three surfaces it reads a pause by (the snapshot resource, the inspection resource and the run resource's observations[] that codebook_continue returns), with a request path that holds the learner's secret read as `/[masked]` on each (Cycle 0167 ship review pass 3, D19); fails_when=a surface lacks the fact, carries another copy of it, shows the typed secret, or keeps a part of the path (`/search/[masked]` before D19); no_claim=the MCP transport (the resources are read through the service, as codebook_read_resource does) and a real page (the harness stands in for it)
 test('the snapshot, inspection and run resources carry the same pageRequests fact with the typed secret masked in its path', async (context) => {
   // Arrange
   const { service, record, harness } = await pausedRunWithSearchRequest(context)
@@ -193,11 +193,11 @@ test('the snapshot, inspection and run resources carry the same pageRequests fac
       request.path,
       request.state,
     ]),
-    [['GET', '/search/[masked]', 'unanswered']],
+    [['GET', '/[masked]', 'unanswered']],
   )
   assert.match(
     fact.sentence,
-    /^Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET \/search\/\[masked\] \(\d+ ms after the input, no answer yet\)\.$/,
+    /^Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET \/\[masked\] \(\d+ ms after the input, no answer yet\)\.$/,
   )
   for (const [surface, text] of [
     ['snapshot resource', snapshotText],
@@ -243,7 +243,7 @@ test('a study saved from a pause with pageRequests is format 26 and keeps the pa
   assert.deepEqual(listed, ['v26'])
 })
 
-// Value: protects=a study of a real Vite run whose mask hides an env-file value that starts a request path (`VITE_API_BASE=/api/v1`) saves, as format 26 with the pause's fact, its path keeping the leading "/" (Cycle 0167 review: captureStudy threw a ZodError at that checkpoint and at every later one, "History not saved"); fails_when=the run keeps the path as `[masked]/invoices`, so the save throws, drops the fact or keeps the study at its base format; why_new=the service test above runs with no env value in the run's mask; seam=maskedValues stands in for the launcher's env-file values; no_claim=a real Vite launcher and page (the harness stands in for both)
+// Value: protects=a study of a real Vite run whose mask hides an env-file value that starts a request path (`VITE_API_BASE=/api/v1`) saves, as format 26 with the pause's fact, its path reading `/[masked]` with the leading "/" (Cycle 0167 review: captureStudy threw a ZodError at that checkpoint and at every later one, "History not saved"; ship review pass 3, D19: a path any mask touches reads `/[masked]` whole); fails_when=the run keeps the path as `[masked]/invoices`, so the save throws, drops the fact or keeps the study at its base format, or keeps a part of the path (`/[masked]/invoices` before D19); why_new=the service test above runs with no env value in the run's mask; seam=maskedValues stands in for the launcher's env-file values; no_claim=a real Vite launcher and page (the harness stands in for both)
 test('a study of a Vite run whose mask hides the start of a request path saves as format 26 with the fact', async (context) => {
   // Arrange
   const { service, record, library, harness } =
@@ -266,11 +266,11 @@ test('a study of a Vite run whose mask hides the start of a request path saves a
   assert.ok(fact?.available)
   assert.deepEqual(
     fact.requests.map((request) => [request.method, request.path]),
-    [['GET', '/[masked]/invoices']],
+    [['GET', '/[masked]']],
   )
   assert.match(
     fact.sentence,
-    /^Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET \/\[masked\]\/invoices \(\d+ ms after the input, no answer yet\)\.$/,
+    /^Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET \/\[masked\] \(\d+ ms after the input, no answer yet\)\.$/,
   )
   assert.deepEqual(listed, ['v26'])
 })
