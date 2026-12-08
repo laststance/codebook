@@ -1609,6 +1609,146 @@ async function check(page, options, collected) {
     ),
   })
 
+  // Cycle 0167 ship review (p3/red-team#1): the block keeps its line breaks so the page request line stands on a row of its own; a line break saved inside the line that names the moment (the operation title the API request note quotes, the route a pause name holds) must not draw a row of its own.
+  const lineSeparators = {
+    'line feed': '\n',
+    'carriage return and line feed': '\r\n',
+    'carriage return': '\r',
+    'next line': '\u0085',
+    'line separator': '\u{2028}',
+    'paragraph separator': '\u{2029}',
+    'line tabulation': '\v',
+    'form feed': '\f',
+  }
+  /** The saved sentence of the API request note, quoting the title of operation 4 with `separator` inside it. */
+  const titledApiSentence = (separator) =>
+    `While the API paused here, the page's POST /api/orders, sent after operation 4 "Add${separator}invoice", was the only request waiting for it; Codebook matched it by time and did not read it inside the API.`
+  /** The moments of `requestMoments` with the page's POST observed, whose selected moment also carries the given API request sentence. */
+  const apiNoteMoments = (apiRequestSentence) =>
+    requestMoments(postObserved).map((moment) => ({
+      ...moment,
+      apiRequestSentence,
+    }))
+  /** Reads the selected-observation block as the learner sees it: its text lines, its rendered lines (`innerText`), whether the last character of `from` and the first of `to` share a row, whether the page request line starts below the line before it, and whether it holds markup; `whiteSpaceNormalOneRow` reads the same row with the block's white-space set back to normal (its style before Cycle 0167), for comparison only. */
+  const readMomentRow = (from, to) =>
+    page.evaluate(
+      ({ from, to }) => {
+        const block = document.getElementById('observation')
+        const text = block.textContent
+        const box = (offset) => {
+          const range = document.createRange()
+          range.setStart(block.firstChild, offset)
+          range.setEnd(block.firstChild, offset + 1)
+          return range.getBoundingClientRect()
+        }
+        const fromAt = text.indexOf(from) + from.length - 1,
+          toAt = text.indexOf(to),
+          requestBreakAt = text.lastIndexOf('\nPage requests: ')
+        const oneRow = () => Math.abs(box(toAt).top - box(fromAt).top) < 0.5
+        const reading = {
+          lines: text.split('\n'),
+          renderedLines: block.innerText.split('\n').length,
+          oneRow: oneRow(),
+          requestLineBelow:
+            requestBreakAt > 0 &&
+            box(requestBreakAt + 1).top >= box(requestBreakAt - 1).bottom - 0.5,
+          markupElements: block.childElementCount,
+        }
+        block.style.whiteSpace = 'normal'
+        reading.whiteSpaceNormalOneRow = oneRow()
+        block.style.whiteSpace = ''
+        return reading
+      },
+      { from, to },
+    )
+  await page.setViewportSize({ width: 960, height: 640 })
+  const noteRows = []
+  for (const [separator, character] of Object.entries(lineSeparators)) {
+    await render({
+      ...requestReplay(0, postObserved),
+      moments: apiNoteMoments(titledApiSentence(character)),
+    })
+    if (separator === 'line feed')
+      await page.screenshot({
+        path: `${options.output}/api-request-note-one-line.png`,
+      })
+    noteRows.push({
+      separator,
+      branch: 'replay',
+      ...(await readMomentRow('"Add', 'invoice"')),
+    })
+  }
+  await render({
+    ...requestHistory(0, postObserved),
+    moments: apiNoteMoments(titledApiSentence('\n')),
+  })
+  noteRows.push({
+    separator: 'line feed',
+    branch: 'history',
+    ...(await readMomentRow('"Add', 'invoice"')),
+  })
+  // protects=a learner who selects an API server stop whose saved note quotes an operation title holding a line break reads the note on the line that names the stop, the title's break shown as one space, and the page request line still on a row of its own under it, in the replay and read as history; fails_when=a line feed, carriage return, next line, line or paragraph separator, line tabulation or form feed in the title starts a row of its own, or the page request line joins the line above; no_claim=native webview fonts and theme (stand-ins: the Study message the host posts)
+  cases.push({
+    name: 'an API request note quoting a title with a line break stays on the line that names the moment, with the page request line under it',
+    actual: noteRows,
+    passed: noteRows.every(
+      (row) =>
+        row.lines.length === 2 &&
+        (row.branch === 'replay'
+          ? row.lines[0] ===
+            `After operation 4 · Server action · app/lib/actions.ts:12 · Recorded observation · 2.00 s · ${titledApiSentence(' ')}`
+          : row.lines[0].startsWith('Captured observation — history · ') &&
+            row.lines[0].endsWith(` · ${titledApiSentence(' ')}`)) &&
+        row.lines[1] === `Page requests: ${postObserved}` &&
+        row.renderedLines === 2 &&
+        row.oneRow &&
+        row.requestLineBelow &&
+        row.markupElements === 0,
+    ),
+  })
+  // A route saved with a line break: a study file holds any character there, and a run's own path may hold a line separator.
+  const nameRows = []
+  for (const separator of ['line feed', 'line separator']) {
+    const character = lineSeparators[separator]
+    const name = `After operation 4 · Route handler POST /api/new${character}invoices · app/api/new${character}invoices/route.ts:3`
+    const [moment] = requestMoments(postObserved)
+    await render({
+      ...requestReplay(0, postObserved),
+      moments: [
+        {
+          ...moment,
+          title: name,
+          pauseName: {
+            state: 'After operation 4',
+            kind: `Route handler POST /api/new${character}invoices`,
+            path: `app/api/new${character}invoices/route.ts`,
+            line: 3,
+            text: name,
+          },
+        },
+      ],
+    })
+    nameRows.push({
+      separator,
+      ...(await readMomentRow('/api/new', 'invoices')),
+    })
+  }
+  // protects=a learner who selects a stop whose saved pause name holds a line break (a route handler's route) reads the name on one line in the selected-observation text, with the page request line under it; fails_when=the route's line feed or line separator starts a row of its own in the block; no_claim=the selected-stop label, the announcement and the Observed moments list, other elements whose style keeps no line break; native webview fonts and theme
+  cases.push({
+    name: 'a pause name holding a line break stays on one line in the selected-observation text, with the page request line under it',
+    actual: nameRows,
+    passed: nameRows.every(
+      (row) =>
+        row.lines.length === 2 &&
+        row.lines[0] ===
+          'After operation 4 · Route handler POST /api/new invoices · app/api/new invoices/route.ts:3 · Recorded observation · 2.00 s' &&
+        row.lines[1] === `Page requests: ${postObserved}` &&
+        row.renderedLines === 2 &&
+        row.oneRow &&
+        row.requestLineBelow,
+    ),
+  })
+
   // Cycle 0138 T1: the timeline's width follows the position label's width, so it must not change when the presented time gains a digit.
   // protects=a learner's click aimed at a stop's tick on the timeline lands on that tick while a replay plays past 10 s and 100 s, because the timeline keeps its width; fails_when=the slider is narrower or wider at 10.00 s than at 9.99 s, or at 100.00 s than at 99.99 s, by more than 0.5 px, in either pane at either width, the slider is hidden or under 40 px at any time, or a label's text changes; no_claim=native webview fonts and zoom (stand-ins: Chromium with the product's own styles and a simulated host message)
   const longReplay = (step, presentedMs) =>
