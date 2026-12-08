@@ -57,6 +57,7 @@ async function servedHelp() {
     )
     assert.ok('text' in resource)
     return JSON.parse(resource.text) as {
+      entry: string
       samples: Record<string, unknown>
       codes: { code: string; anchor: string; recovery: string }[]
       walkthrough: string[]
@@ -368,6 +369,17 @@ test('the node-script help walks from status to save and states its limits', asy
   )
   assert.ok(help.limits[2]?.endsWith('and 16 captured pauses per run.'))
   assert.ok(help.limits[0]?.includes('no node_modules'))
+})
+
+// Value: protects=codebook://help/node-script tells the chat the exact command a script run starts, with Codebook's baseline switch imported first (Issue 423); fails_when=the help's start sentence drops the switch or names an older command than the one launchCommandOf builds; why_new=only the node-server help's start sentence is pinned (nodeServerHelp.test.ts), and the node-script one changed in acaa1c3e0 with no test; seam=none; no_claim=the command the run starts (nodeServerLaunchCommand.test.ts pins it) or that a chat follows the help
+test('the node-script help names the command a script run starts, with the baseline switch imported first', async () => {
+  // Arrange / Act
+  const help = await servedHelp()
+  // Assert
+  assert.match(
+    help.entry,
+    /Codebook starts only `node --import <Codebook's baseline switch> \[--import <the repository's tsx>\] <entry>` in packageRoot:/,
+  )
 })
 
 // protects=the help names the end fields, the precedence rule, the nonzero-exit rule, the script selection rule and the secrets statement; fails_when=an end field, the precedence or the selection rule leaves the help; no_claim=the end the run reports (the run tests)
