@@ -27,15 +27,16 @@ const V8_FLAG_RECORDER = [
   '}',
 ].join('\n')
 
-/** The entry the isolated load runs after the packaged baseline switch, as the learner's code would run: it prints the flags {@link V8_FLAG_RECORDER} recorded, then the file names of every `process.execArgv` entry and `require.cache` key that names `baselineTierOff`, both empty once the switch erased its own trace. Its own file name names no switch. */
+/** The entry the isolated load runs after the packaged baseline switch, as the learner's code would run: it prints the flags {@link V8_FLAG_RECORDER} recorded, then the file names of every `process.execArgv` entry, `require.cache` key and resolved path in `Module._pathCache` whose last path segment is the switch's file, `baselineTierOff.js`, all empty once the switch erased its own trace. Only the last segment counts, so a temporary folder whose name holds the word (`TMPDIR=/tmp/baselineTierOff-ci`) puts no recorder or probe path on the list; their own file names name no switch. */
 const BASELINE_SWITCH_PROBE = [
   "const { basename } = require('node:path')",
-  "const namesSwitch = (entry) => entry.includes('baselineTierOff')",
+  "const namesSwitch = (entry) => basename(entry) === 'baselineTierOff.js'",
   'process.stdout.write(',
   '  JSON.stringify({',
   "    flags: globalThis[Symbol.for('codebook.package.v8Flags')],",
   '    execArgv: process.execArgv.filter(namesSwitch).map((entry) => basename(entry)),',
   '    requireCache: Object.keys(require.cache).filter(namesSwitch).map((key) => basename(key)),',
+  "    resolvedPaths: Object.values(require('node:module')._pathCache).filter(namesSwitch).map((file) => basename(file)),",
   '  }),',
   ')',
 ].join('\n')
@@ -108,7 +109,7 @@ export async function loadBuiltExtension(entries) {
       { code: 0, stdout: 'object', stderr: '' },
       'The packaged node request-context preload did not load cleanly in a fresh Node outside the checkout, or left no request-context holder.',
     )
-    // A node or tsx launch requires the shipped baseline switch into the learner's Node before every other module (`node --require`): in a fresh Node it must set V8's `--no-sparkplug` flag, print nothing and leave no trace the learner's code reads, neither its `--require` in `process.execArgv` nor its module in `require.cache`. The recorder and the probe are files, not `-e` text, which `process.execArgv` would hold, and neither name names the switch.
+    // A node or tsx launch requires the shipped baseline switch into the learner's Node before every other module (`node --require`): in a fresh Node it must set V8's `--no-sparkplug` flag, print nothing and leave no trace the learner's code reads: no `--require` in `process.execArgv`, no module in `require.cache`, no resolution in `Module._pathCache`. The recorder and the probe are files, not `-e` text, which `process.execArgv` would hold, and neither name names the switch.
     const recorderPath = join(directory, 'v8-flag-recorder.cjs'),
       probePath = join(directory, 'switch-probe.cjs')
     await writeFile(recorderPath, V8_FLAG_RECORDER)
@@ -128,10 +129,11 @@ export async function loadBuiltExtension(entries) {
       baselineSwitch,
       {
         code: 0,
-        stdout: '{"flags":["--no-sparkplug"],"execArgv":[],"requireCache":[]}',
+        stdout:
+          '{"flags":["--no-sparkplug"],"execArgv":[],"requireCache":[],"resolvedPaths":[]}',
         stderr: '',
       },
-      'The packaged baseline switch did not load cleanly in a fresh Node outside the checkout, did not set --no-sparkplug, or left its trace in process.execArgv or require.cache.',
+      'The packaged baseline switch did not load cleanly in a fresh Node outside the checkout, did not set --no-sparkplug, or left its trace in process.execArgv, require.cache or Module._pathCache.',
     )
     // A `loader: "bun"` server run preloads the shipped bootstrap into the learner's Bun (`bun --preload`); the package job (package.yml) installs no Bun, so the bundle is only parsed here.
     const bootstrap = await runPackagedNode(

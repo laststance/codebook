@@ -78,7 +78,7 @@ test('a Next launch imports the baseline switch first, before the identity and t
   ])
 })
 
-// Value: protects=the baseline switch's text survives the ways it travels: Next writes each option into NODE_OPTIONS for its forked server, which Node splits at spaces and reads quotes in, and a learner's tool may join process.execArgv into one shell line, where a parenthesis is a syntax error and a semicolon ends the command; fails_when=the switch's text gains whitespace or a shell metacharacter (the parentheses of setFlagsFromString(...) left unencoded, or the ;base64 of a base64 URL), stops being a data URL of JavaScript, or decodes to another module; no_claim=that the module turns the compiler off (baselineTierBreakpoint.test.ts runs it)
+// Value: protects=the baseline switch's text survives the ways it travels: Next writes each option into NODE_OPTIONS for its forked server, which Node splits at spaces and reads quotes in, and a learner's tool may join process.execArgv into one shell line, where a parenthesis is a syntax error and a semicolon ends the command; fails_when=the switch's text gains whitespace or a shell metacharacter (the parentheses of setFlagsFromString(...) left unencoded, or the ;base64 of a base64 URL), stops being a data URL of JavaScript, or decodes to another module (the module also erases its own --import in a process whose inspector is open, Cycle 0168 ship fixing cycle 3); no_claim=that the module turns the compiler off or erases itself (baselineTierBreakpoint.test.ts runs it)
 test('the baseline switch is a data URL with no character a shell or NODE_OPTIONS would read', () => {
   // Arrange
   const switchText = BASELINE_TIER_OFF_IMPORT_URL
@@ -89,7 +89,26 @@ test('the baseline switch is a data URL with no character a shell or NODE_OPTION
   assert.deepEqual(unsafeCharacters, [])
   assert.equal(
     decodeURIComponent(switchText.slice('data:text/javascript,'.length)),
-    'import{setFlagsFromString}from"node:v8";setFlagsFromString("--no-sparkplug")',
+    [
+      'import{setFlagsFromString}from"node:v8";',
+      'import{url}from"node:inspector";',
+      'setFlagsFromString("--no-sparkplug");',
+      'if(url()!==undefined){',
+      'const own=import.meta.url;',
+      String.raw`const ownOption=new RegExp("(?<=^|\\s)--import(?:=|\\s+)(\"?)"+own.replace(/\W/g,"\\$&")+"\\1(?:\\s+|$)","g");`,
+      'const options=process.env.NODE_OPTIONS;',
+      'const kept=options?.replace(ownOption,"");',
+      'if(kept!==options){',
+      'if(kept.trim()==="")delete process.env.NODE_OPTIONS;',
+      'else process.env.NODE_OPTIONS=kept.trim()',
+      '}',
+      'const argv=process.execArgv;',
+      'for(let index=argv.length-1;index>=0;index-=1){',
+      'if(argv[index]==="--import="+own)argv.splice(index,1);',
+      'else if(argv[index]===own&&argv[index-1]==="--import"){argv.splice(index-1,2);index-=1}',
+      '}',
+      '}',
+    ].join(''),
   )
 })
 

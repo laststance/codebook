@@ -9,6 +9,7 @@ import {
   NODE_SERVER_STOP_DEADLINE_MS,
   NODE_TEST_ATTACH_TIMEOUT_MS,
 } from '../constants'
+import { BASELINE_TIER_OFF_PRELOAD } from '../runtimeSupport/baselineTierOffPath'
 import { NANOSECONDS_PER_MILLISECOND } from '../runtimeSupport/constants'
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -244,6 +245,10 @@ export async function launchNodeServer(
       ...(launch.privateRoots ? { privateRoots: launch.privateRoots } : {}),
       ...(launch.knownValues ? { knownValues: launch.knownValues } : {}),
       ...(launch.onRawText ? { onRawText: launch.onRawText } : {}),
+      // A node or tsx launch's command line names the baseline switch's path, and the process's command line keeps it after the switch erased it from `process.execArgv` (`process.report.getReport().header.commandLine` prints it): every channel masks it, so no event, kept tail, journal entry or saved replay names the extension's folder. A Bun launch names no switch.
+      ...(launch.loader.kind === 'bun'
+        ? {}
+        : { fixedValues: [BASELINE_TIER_OFF_PRELOAD] }),
     })
   const exitOf = (): NodeServerExit => ({
     exitCode: child.exitCode,

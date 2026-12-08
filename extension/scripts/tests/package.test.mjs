@@ -380,7 +380,7 @@ test('a VSIX whose baseline switch throws at load fails the isolated load, namin
   // Assert
   assert.equal(
     failure?.message.split('\n')[0],
-    'The packaged baseline switch did not load cleanly in a fresh Node outside the checkout, did not set --no-sparkplug, or left its trace in process.execArgv or require.cache.',
+    'The packaged baseline switch did not load cleanly in a fresh Node outside the checkout, did not set --no-sparkplug, or left its trace in process.execArgv, require.cache or Module._pathCache.',
   )
   assert.equal(failure?.actual.code, 1)
   assert.equal(failure?.actual.stdout, '')
@@ -405,14 +405,40 @@ test('a VSIX whose baseline switch sets no flag fails the isolated load', async 
   // Assert
   assert.equal(
     failure?.message.split('\n')[0],
-    'The packaged baseline switch did not load cleanly in a fresh Node outside the checkout, did not set --no-sparkplug, or left its trace in process.execArgv or require.cache.',
+    'The packaged baseline switch did not load cleanly in a fresh Node outside the checkout, did not set --no-sparkplug, or left its trace in process.execArgv, require.cache or Module._pathCache.',
   )
   assert.deepEqual(failure?.actual, {
     code: 0,
     stdout:
-      '{"flags":[],"execArgv":["baselineTierOff.js"],"requireCache":["baselineTierOff.js"]}',
+      '{"flags":[],"execArgv":["baselineTierOff.js"],"requireCache":["baselineTierOff.js"],"resolvedPaths":["baselineTierOff.js"]}',
     stderr: '',
   })
+})
+
+// Value: protects=a package build whose temporary folder's name holds the baseline switch's name (TMPDIR=/tmp/baselineTierOff-ci) accepts a good VSIX: the isolated load's probe names the switch by its file name only, so the recorder and probe files it writes there are no trace of the switch; fails_when=the probe matches the switch's name anywhere in a path (the ship review's pass 3 finding: the recorder's and the probe's paths matched and the build rejected a valid VSIX); why_new=Cycle 0168 ship fixing cycle 3; seam=loadBuiltExtension on the real VSIX's entries with TMPDIR set to a folder so named; no_claim=Windows, where the temporary folder comes from TEMP
+test('a good VSIX passes the isolated load when the temporary folder’s name holds the baseline switch’s name', async () => {
+  // Arrange
+  const temporaryFolder = join(directory, 'baselineTierOff-ci')
+  await mkdir(temporaryFolder)
+  const suiteTemporaryFolder = process.env.TMPDIR
+  process.env.TMPDIR = temporaryFolder
+
+  // Act
+  let failure
+  try {
+    failure = await loadBuiltExtension(original).then(
+      () => undefined,
+      (error) => error,
+    )
+  } finally {
+    // The suite's other tests keep its own temporary folder.
+    if (suiteTemporaryFolder === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = suiteTemporaryFolder
+  }
+
+  // Assert
+  assert.deepEqual(failure?.actual, undefined)
+  assert.equal(failure, undefined)
 })
 
 // Value: protects=the request context of every node or tsx server run of the installed VSIX: the shipped preload must leave `globalThis[Symbol.for('codebook.request')]` defined in the process it loads into, the holder a declared stop's evaluate reads; fails_when=the isolated load accepts a preload that loads cleanly but installs no holder, so a run's declared stops could no longer tell which request's handling started the stopped work; why_new=Cycle 0155 review round; seam=loadBuiltExtension on the real VSIX's entries with an empty preload; no_claim=what the holder records for a request (nodeRequestContextPreload.test.ts covers it on the compiler's output)

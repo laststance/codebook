@@ -37,7 +37,7 @@ function journalPath(workspace: string, path: string): string {
  * Builds the program and arguments one owned server process runs; called by `launchNodeServer` before the spawn.
  * @param launch - The resolved launch.
  * @returns
- * - node: `node --inspect-brk=127.0.0.1:0 --require <baseline switch> [--import <request-context preload>] [--import <tsx loader>] [<library hook>] <entry>`, paused before its first line; the baseline switch is {@link BASELINE_TIER_OFF_PRELOAD}, so a stop inside a callback pauses (Cycle 0168, Issue 423); it erases its own trace, so neither the entry's `process.execArgv` nor its `require.cache` holds it
+ * - node: `node --inspect-brk=127.0.0.1:0 --require <baseline switch> [--import <request-context preload>] [--import <tsx loader>] [<library hook>] <entry>`, paused before its first line; the baseline switch is {@link BASELINE_TIER_OFF_PRELOAD}, so a stop inside a callback pauses (Cycle 0168, Issue 423); it erases its own trace, so neither the entry's `process.execArgv` nor its `require.cache` nor `Module._pathCache` holds it; the process's command line keeps the path, which `launchNodeServer`'s output capture masks
  * - Bun: `bun --no-install --preload <inspector bootstrap> <entry>`, which waits for the debugger in the bootstrap (Bun has no `--inspect-brk` for the protocol the debugger speaks)
  * @example launchCommandOf({ loader: { kind: 'bun', executable: '/Users/learner/.bun/bin/bun', version: '1.4.5', bootstrap: '/ext/dist/bunInspectorBootstrap.js' }, entry: '/repo/src/index.ts', … }) // => { program: '/Users/learner/.bun/bin/bun', args: ['--no-install', '--preload', '/ext/dist/bunInspectorBootstrap.js', '/repo/src/index.ts'] }
  */
