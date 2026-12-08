@@ -449,16 +449,16 @@ export const TOKEN_BYTES = 32
 export const PRIVATE_DIRECTORY_MODE = 0o700
 export const PRIVATE_FILE_MODE = 0o600
 /**
- * The V8 flag a Node process Codebook debugs runs with on the affected Node releases ({@link needsBaselineTierOff}): it turns the baseline compiler (Sparkplug) off.
+ * The V8 flag that turns the baseline compiler (Sparkplug) off; {@link BASELINE_TIER_OFF_IMPORT_URL} sets it in each Node process Codebook starts under the debugger.
  * Why: Node 24 and 26 confirm a breakpoint set inside a function that already runs as baseline code and then skip it when no closure of that function is alive at that moment, which is the normal state of a callback between two calls (Cycle 0168, Issue 423). Without baseline code a function stays in the interpreter, where breakpoints are checked, until an optimizing tier takes it, and those tiers are invalidated when a breakpoint is set.
- * A Node server launch names it on the command line ({@link launchCommandOf}); a Next launch sets it from an import ({@link BASELINE_TIER_OFF_IMPORT_URL}), because Next moves the command line's options into `NODE_OPTIONS` for its forked server and Node refuses this flag there.
+ * Why it is never an option of the command line itself: Next moves the command line's options into `NODE_OPTIONS` for its forked server, where Node refuses this flag, and a V8 flag in `process.execArgv` breaks code that hands its `execArgv` to a worker thread (`ERR_WORKER_INVALID_EXEC_ARGV`).
  */
 export const V8_BASELINE_TIER_OFF_FLAG = '--no-sparkplug'
-/** The first Node major whose V8 skips a breakpoint inside a function that already runs as baseline code (Node 22 pauses, Node 24 and 26 do not; Cycle 0168); {@link needsBaselineTierOff} compares a run's Node with it. `--import` with a `data:` URL exists in every release from here on. */
-export const BASELINE_TIER_BREAKPOINT_DEFECT_FIRST_NODE_MAJOR = 24
 /**
- * The module a Next launch imports first on an affected Node (`node --import <this> <next> dev …`): one call that turns V8's baseline compiler off before any application code runs.
- * Why a `data:` URL: it needs no file, so nothing is written and no private path enters the journal; why `--import` and not `--require`: Next joins repeated `--require` options into one path for its forked server, so a second one beside a library or identity preload would stop the server from starting, while `--import` beside one `--require` is kept (both observed on next 16.1.4). The text is percent-encoded, so it holds no space and no quote when Next writes it into `NODE_OPTIONS`.
+ * The module a Node process imports first when Codebook starts it under the debugger (`node --import <this> …`): one call that turns V8's baseline compiler off before any application code runs ({@link V8_BASELINE_TIER_OFF_FLAG}).
+ * Used by a Next launch whose server is debugged ({@link nextLaunchArguments}) and by every node or tsx launch of {@link launchCommandOf} (a Node server run, a Node script run, an app's own API server).
+ * Why a `data:` URL: it needs no file, so nothing is written and no private path enters the journal. Why `--import` and not `--require` in a Next launch: Next joins repeated `--require` options into one path for its forked server, so a second one beside a library or identity preload would stop the server from starting, while `--import` beside one `--require` is kept (both observed on next 16.1.4). The text is percent-encoded, so it holds no space and no quote when it travels in `NODE_OPTIONS`.
+ * Every run's Node is 24 or later ({@link MIN_NODE_MAJOR_VERSION}), where `--import` takes a `data:` URL.
  */
 export const BASELINE_TIER_OFF_IMPORT_URL = `data:text/javascript,${encodeURIComponent(
   `import{setFlagsFromString}from"node:v8";setFlagsFromString(${JSON.stringify(V8_BASELINE_TIER_OFF_FLAG)})`,

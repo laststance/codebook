@@ -131,7 +131,8 @@ test('an owned server announces its loopback inspector, answers after release an
       pid: server.pid,
       args: [
         '--inspect-brk=127.0.0.1:0',
-        '--no-sparkplug',
+        '--import',
+        '<baseline-tier-off>',
         '<workspace>/server.cjs',
       ],
       cwd: '<workspace>',

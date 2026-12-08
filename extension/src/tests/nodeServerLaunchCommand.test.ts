@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { BASELINE_TIER_OFF_IMPORT_URL } from '../constants'
 import {
   journaledLaunchOf,
   launchCommandOf,
@@ -58,7 +59,8 @@ test('node and tsx launches keep node --inspect-brk with the tsx loader first', 
     program: '/usr/local/bin/node',
     args: [
       '--inspect-brk=127.0.0.1:0',
-      '--no-sparkplug',
+      '--import',
+      BASELINE_TIER_OFF_IMPORT_URL,
       '--import',
       'file:///repo/node_modules/tsx/dist/loader.mjs',
       '/repo/apps/api/src/index.ts',
@@ -66,36 +68,24 @@ test('node and tsx launches keep node --inspect-brk with the tsx loader first', 
   })
 })
 
-// Value: protects=a node or tsx server run on Node 24 and later starts with V8's baseline compiler off, so a declared stop inside a callback pauses (Cycle 0168, Issue 423), and the start journal names the same words; fails_when=the flag is missing on an affected Node (the stop is skipped as in Cycle 0167), or it is passed to an older Node that never needed it; seam=the pure command builder; no_claim=that the flag makes the runtime pause (baselineTierBreakpoint.test.ts runs real Node for that)
-test('a node launch names the baseline switch on Node 24 and later, and not on Node 22', () => {
+// Value: protects=every node or tsx launch (a Node server run, a Node script run, an app's own API server) imports the baseline switch first, so a declared stop inside a callback pauses (Cycle 0168, Issue 423), and the start journal names it by its role; fails_when=the switch is missing (the stop is skipped as in Cycle 0167), comes after the repository's own loader, or its data URL reaches the journal; seam=the pure command builder; no_claim=that the switch makes the runtime pause (baselineTierBreakpoint.test.ts runs real Node for that)
+test('a node launch imports the baseline switch first and the journal names it by its role', () => {
   // Arrange
   const nodeLaunch = { ...SHARED, loader: { kind: 'node' } } as const
-  const olderNodeLaunch = {
-    ...nodeLaunch,
-    node: { executable: '/usr/local/bin/node', version: '22.23.5' },
-  } as const
   // Act
   const command = launchCommandOf(nodeLaunch)
   const journaled = journaledLaunchOf(nodeLaunch)
-  const olderCommand = launchCommandOf(olderNodeLaunch)
-  const olderJournaled = journaledLaunchOf(olderNodeLaunch)
   // Assert
   assert.deepEqual(command.args, [
     '--inspect-brk=127.0.0.1:0',
-    '--no-sparkplug',
+    '--import',
+    BASELINE_TIER_OFF_IMPORT_URL,
     '/repo/apps/api/src/index.ts',
   ])
   assert.deepEqual(journaled.args, [
     '--inspect-brk=127.0.0.1:0',
-    '--no-sparkplug',
-    '<workspace>/apps/api/src/index.ts',
-  ])
-  assert.deepEqual(olderCommand.args, [
-    '--inspect-brk=127.0.0.1:0',
-    '/repo/apps/api/src/index.ts',
-  ])
-  assert.deepEqual(olderJournaled.args, [
-    '--inspect-brk=127.0.0.1:0',
+    '--import',
+    '<baseline-tier-off>',
     '<workspace>/apps/api/src/index.ts',
   ])
 })
@@ -119,7 +109,8 @@ test('a launch with the request-context preload imports it before the tsx loader
   // Assert
   assert.deepEqual(command.args, [
     '--inspect-brk=127.0.0.1:0',
-    '--no-sparkplug',
+    '--import',
+    BASELINE_TIER_OFF_IMPORT_URL,
     '--import',
     'file:///opt/editor/extensions/laststance.codebook/dist/nodeRequestContext.js',
     '--import',
@@ -128,7 +119,8 @@ test('a launch with the request-context preload imports it before the tsx loader
   ])
   assert.deepEqual(journaled.args, [
     '--inspect-brk=127.0.0.1:0',
-    '--no-sparkplug',
+    '--import',
+    '<baseline-tier-off>',
     '--import',
     '<request-context-preload>',
     '--import',

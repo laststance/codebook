@@ -216,7 +216,7 @@ export function nodeScriptHelp() {
     minimumApi: NODE_SCRIPT_MINIMUM_API,
     minimumExtension: NODE_SCRIPT_MINIMUM_EXTENSION_VERSION,
     entry:
-      "Use codebook_start with profile node-script and one stable key to run the repository's own Node script once and stop in its own source. Select the exact retained book revision/node that cites every stop and the script's entry file. Codebook starts only `node [--import <the repository's tsx>] <entry>` in packageRoot: no port, request, command, environment, node option or script argument can be declared. The script performs its real effects (files, databases, network); the learner confirms each run in the editor before anything is spawned.",
+      "Use codebook_start with profile node-script and one stable key to run the repository's own Node script once and stop in its own source. Select the exact retained book revision/node that cites every stop and the script's entry file. Codebook starts only `node --import <Codebook's baseline switch> [--import <the repository's tsx>] <entry>` in packageRoot: no port, request, command, environment, node option or script argument can be declared. The script performs its real effects (files, databases, network); the learner confirms each run in the editor before anything is spawned.",
     configurationSchema: z.toJSONSchema(nodeScriptConfigSchema, {
       io: 'input',
     }),

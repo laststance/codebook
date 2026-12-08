@@ -1,6 +1,5 @@
-import { V8_BASELINE_TIER_OFF_FLAG } from '../constants'
+import { BASELINE_TIER_OFF_IMPORT_URL } from '../constants'
 
-import { needsBaselineTierOff } from './needsBaselineTierOff'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import type { ResolvedNodeServerLaunch } from './resolveNodeServerLaunch'
 
@@ -12,6 +11,9 @@ type NodeServerLaunchCommandInput = ResolvedNodeServerLaunch & {
 
 /** The inspector option of a node or tsx launch: a free loopback port, paused before the entry's first line until the debugger releases it. */
 const INSPECTOR_OPTION = '--inspect-brk=127.0.0.1:0'
+
+/** How the start journal names the baseline switch's import ({@link BASELINE_TIER_OFF_IMPORT_URL}) of a node or tsx launch: by its role, like Codebook's other imports. */
+const BASELINE_TIER_OFF_JOURNAL_NAME = '<baseline-tier-off>'
 
 /** The option of a Bun launch that turns off Bun's automatic install of missing packages, so a start in a checkout without `node_modules` fails instead of fetching and running dependencies the learner never installed. */
 const BUN_NO_INSTALL_OPTION = '--no-install'
@@ -32,22 +34,10 @@ function journalPath(workspace: string, path: string): string {
 }
 
 /**
- * Gives the option that turns V8's baseline compiler off for a node or tsx launch on an affected Node, so a stop inside a callback of the server pauses (Cycle 0168, Issue 423); called by {@link launchCommandOf} and {@link journaledLaunchOf}, which must name the same words.
- * @param nodeVersion - The release of the external Node the launch runs.
- * @returns `['--no-sparkplug']` on Node 24 and later, else no word.
- * @example
- * baselineTierOffArguments('24.22.1') // => ['--no-sparkplug']
- * baselineTierOffArguments('22.23.5') // => []
- */
-function baselineTierOffArguments(nodeVersion: string): string[] {
-  return needsBaselineTierOff(nodeVersion) ? [V8_BASELINE_TIER_OFF_FLAG] : []
-}
-
-/**
  * Builds the program and arguments one owned server process runs; called by `launchNodeServer` before the spawn.
  * @param launch - The resolved launch.
  * @returns
- * - node: `node --inspect-brk=127.0.0.1:0 [--no-sparkplug] [--import <request-context preload>] [--import <tsx loader>] [<library hook>] <entry>`, paused before its first line; `--no-sparkplug` on Node 24 and later ({@link baselineTierOffArguments})
+ * - node: `node --inspect-brk=127.0.0.1:0 --import <baseline switch> [--import <request-context preload>] [--import <tsx loader>] [<library hook>] <entry>`, paused before its first line; the baseline switch is {@link BASELINE_TIER_OFF_IMPORT_URL}, so a stop inside a callback pauses (Cycle 0168, Issue 423)
  * - Bun: `bun --no-install --preload <inspector bootstrap> <entry>`, which waits for the debugger in the bootstrap (Bun has no `--inspect-brk` for the protocol the debugger speaks)
  * @example launchCommandOf({ loader: { kind: 'bun', executable: '/Users/learner/.bun/bin/bun', version: '1.4.5', bootstrap: '/ext/dist/bunInspectorBootstrap.js' }, entry: '/repo/src/index.ts', … }) // => { program: '/Users/learner/.bun/bin/bun', args: ['--no-install', '--preload', '/ext/dist/bunInspectorBootstrap.js', '/repo/src/index.ts'] }
  */
@@ -69,8 +59,10 @@ export function launchCommandOf(launch: NodeServerLaunchCommandInput): {
     program: launch.node.executable,
     args: [
       INSPECTOR_OPTION,
-      ...baselineTierOffArguments(launch.node.version),
-      // Codebook's request-context preload loads first, so the repository's own loader and code already run with it.
+      // V8's baseline compiler is off before any other module loads. It is an import and no V8 option of the command line, so `process.execArgv` holds nothing a worker thread or `NODE_OPTIONS` refuses.
+      '--import',
+      BASELINE_TIER_OFF_IMPORT_URL,
+      // Codebook's request-context preload loads before the repository's own loader and code, so they already run with it.
       ...(launch.requestContextPreload
         ? ['--import', launch.requestContextPreload]
         : []),
@@ -107,7 +99,9 @@ export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
   return {
     args: [
       INSPECTOR_OPTION,
-      ...baselineTierOffArguments(launch.node.version),
+      // The journal names Codebook's own imports by their role.
+      '--import',
+      BASELINE_TIER_OFF_JOURNAL_NAME,
       // The preload lies in the extension's folder, outside the workspace: the journal names it by its role.
       ...(launch.requestContextPreload
         ? ['--import', '<request-context-preload>']

@@ -9,6 +9,7 @@ import {
   BASELINE_TIER_OFF_IMPORT_URL,
   V8_BASELINE_TIER_OFF_FLAG,
 } from '../constants'
+import { readNodeInspectorEndpoint } from '../utils/readNodeInspectorEndpoint'
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -118,6 +119,7 @@ async function runHotCallbackScript(
     child.kill('SIGKILL')
   })
   try {
+    let inspectorOutput = ''
     return await new Promise<HotCallbackRun>((resolve, reject) => {
       const run: HotCallbackRun = {
         confirmedLines: [],
@@ -129,7 +131,7 @@ async function runHotCallbackScript(
         () =>
           reject(
             new Error(
-              `The script did not finish within ${RUN_LIMIT_MS} ms; pauses so far: ${JSON.stringify(run.pauses)}`,
+              `The script did not finish within ${RUN_LIMIT_MS} ms; pauses so far: ${JSON.stringify(run.pauses)}; Node's error output: ${JSON.stringify(inspectorOutput.slice(-2_000))}`,
             ),
           ),
         RUN_LIMIT_MS,
@@ -141,17 +143,17 @@ async function runHotCallbackScript(
       child.once('error', fail)
       child.stdout.on('data', (chunk: Buffer) => {
         run.output += chunk.toString()
-        // The script's last statement printed: every pause it could make has been answered.
-        if (run.output.includes('ROWS ')) {
+        // The script's last statement printed its whole line: every pause it could make has been answered.
+        if (/^ROWS .*\n/m.test(run.output)) {
           clearTimeout(limit)
           resolve(run)
         }
       })
-      let inspectorOutput = ''
       let isConnected = false
       child.stderr.on('data', (chunk: Buffer) => {
         inspectorOutput += chunk.toString()
-        const endpoint = /ws:\/\/\S+/.exec(inspectorOutput)?.[0]
+        // Only a whole announcement line names an endpoint; a chunk may end inside the URL.
+        const endpoint = readNodeInspectorEndpoint(inspectorOutput)
         if (!endpoint || isConnected) return
         isConnected = true
         const socket = new WebSocket(endpoint)
@@ -243,7 +245,7 @@ async function runHotCallbackScript(
   }
 }
 
-// Value: protects=the two launch tests below mean something: on the pinned Node the script reaches the state in which the runtime confirms the callback's breakpoint and skips it; fails_when=a Node release pauses there by itself (then the baseline switch can be removed: Issue 423, decision D7) or the script no longer makes the callback run as baseline code; no_claim=nothing about Codebook's code; this is the runtime's own behavior, observed natively in Cycle 0167's runs 2a045cf9 and 7c0c1648
+// Value: protects=the two launch tests below mean something: on the pinned Node the script reaches the state in which the runtime confirms the callback's breakpoint and skips it; fails_when=the suite's Node release pauses there by itself or the script no longer makes the callback run as baseline code (the message says why the switch stays); no_claim=nothing about Codebook's code; this is the runtime's own behavior, observed natively in Cycle 0167's runs 2a045cf9 and 7c0c1648
 test('without the baseline switch the pinned Node confirms a stop inside a hot callback and never pauses there', async (context) => {
   // Arrange
   const nodeOptions = [EAGER_BASELINE_OPTION]
@@ -254,7 +256,7 @@ test('without the baseline switch the pinned Node confirms a stop inside a hot c
   assert.deepEqual(
     run.pauses.map((pause) => pause.line),
     [1, 6],
-    'The suite’s Node paused the stop inside the callback without the baseline switch. Either this Node release no longer skips such a stop (then the switch can be removed: Issue 423, decision D7) or the script no longer makes the callback run as baseline code.',
+    'The suite’s Node paused the stop inside the callback without the baseline switch. Either this Node release no longer skips such a stop, or the script no longer makes the callback run as baseline code. Keep the switch either way while learners can run an affected release (24.21 to 24.23 and 26.14 were observed, Issue 423); move this control to a Node that still skips the stop.',
   )
   assert.equal(run.output.trim(), 'ROWS [{"total":"3"}]')
 })
@@ -279,18 +281,65 @@ test('a stop inside a hot callback pauses when Node starts with the import of a 
   assert.equal(run.output.trim(), 'ROWS [{"total":"3"}]')
 })
 
-// Value: protects=a declared server stop on a line inside a callback pauses in a node or tsx server run on Node 24 and later, because the launch names the flag; fails_when=the flag's name is wrong or no longer keeps the callback out of baseline code; no_claim=that launchCommandOf adds the flag (its own test) and that a tsx loader keeps it; real Node and the real inspector run here
-test('a stop inside a hot callback pauses when Node starts with the flag of a Node server launch', async (context) => {
+/**
+ * Runs a script in a real Node with the given options and reports what its worker thread said: the script starts a worker with its own `process.execArgv`, as code that carries a loader into a worker does.
+ * @param nodeOptions - The options a launch adds before the script.
+ * @returns The script's whole output: `WORKER STARTED` when the worker ran, `WORKER REFUSED <code>` when Node refused its options, and `EXEC_ARGV <json>` for the parent's options.
+ * @example await workerOutputWith(['--import', BASELINE_TIER_OFF_IMPORT_URL]) // => 'EXEC_ARGV [...]\nWORKER STARTED\n'
+ */
+function workerOutputWith(nodeOptions: readonly string[]): Promise<string> {
+  const script = [
+    "const { Worker } = require('node:worker_threads')",
+    "console.log('EXEC_ARGV ' + JSON.stringify(process.execArgv))",
+    'try {',
+    "  const worker = new Worker('', { eval: true, execArgv: process.execArgv })",
+    "  worker.once('exit', () => console.log('WORKER STARTED'))",
+    '} catch (error) {',
+    "  console.log('WORKER REFUSED ' + error.code)",
+    '}',
+  ].join('\n')
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [...nodeOptions, '-e', script], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let output = ''
+    const limit = setTimeout(() => {
+      child.kill('SIGKILL')
+      reject(
+        new Error(
+          `The worker script did not end within ${RUN_LIMIT_MS} ms: ${output}`,
+        ),
+      )
+    }, RUN_LIMIT_MS)
+    child.stdout.on('data', (chunk: Buffer) => {
+      output += chunk.toString()
+    })
+    child.once('error', reject)
+    child.once('close', () => {
+      clearTimeout(limit)
+      resolve(output)
+    })
+  })
+}
+
+// Value: protects=code that starts a worker thread with its own process.execArgv keeps running under Codebook, because the baseline switch is an import and puts no V8 option into process.execArgv; fails_when=the switch is passed as the V8 flag on the command line (Node then refuses the worker with ERR_WORKER_INVALID_EXEC_ARGV, the review round's finding on the first form of this fix); no_claim=workers that set their own V8 options; real Node runs here
+test('a worker thread started with the parent’s execArgv still starts when Node runs with the baseline switch', async () => {
   // Arrange
-  const nodeOptions = [EAGER_BASELINE_OPTION, V8_BASELINE_TIER_OFF_FLAG]
+  const withTheSwitch = ['--import', BASELINE_TIER_OFF_IMPORT_URL]
+  const withTheFlagItself = [V8_BASELINE_TIER_OFF_FLAG]
   // Act
-  const run = await runHotCallbackScript(context, HEAT, nodeOptions)
+  const switchOutput = await workerOutputWith(withTheSwitch)
+  const flagOutput = await workerOutputWith(withTheFlagItself)
   // Assert
-  assert.deepEqual(run.confirmedLines, [1, 4, 6])
-  assert.deepEqual(
-    run.pauses.map((pause) => pause.line),
-    [1, 4, 6],
+  // `-e` puts the script itself into process.execArgv after the options.
+  const switchExecArgv: unknown[] = JSON.parse(
+    /^EXEC_ARGV (.*)$/m.exec(switchOutput)?.[1] ?? '[]',
   )
-  assert.deepEqual(run.pauses[1]?.hitBreakpoints, [run.callbackBreakpointId])
-  assert.equal(run.output.trim(), 'ROWS [{"total":"3"}]')
+  assert.match(switchOutput, /^WORKER STARTED$/m)
+  assert.deepEqual(switchExecArgv.slice(0, 2), [
+    '--import',
+    BASELINE_TIER_OFF_IMPORT_URL,
+  ])
+  assert.equal(switchExecArgv.includes(V8_BASELINE_TIER_OFF_FLAG), false)
+  assert.match(flagOutput, /^WORKER REFUSED ERR_WORKER_INVALID_EXEC_ARGV$/m)
 })

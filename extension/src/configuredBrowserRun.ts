@@ -80,6 +80,7 @@ import {
   NEXT_PAGES_RENDERER_SCRIPT_PATH,
   SERVER_RENDER_CLASSIFICATION_MS,
   SERVER_RENDER_PAUSE_POLL_MS,
+  BASELINE_TIER_OFF_IMPORT_URL,
   BROWSER_STOP_REGISTRATION_ANSWER_MS,
   SERVER_RENDER_RESUMED_HIT_JOURNAL_LIMIT,
   SERVER_RENDER_ROUTE_EXPRESSION,
@@ -444,7 +445,6 @@ import {
 } from './utils/readDevelopmentBundle'
 import { ReadinessEntryRecord } from './utils/readinessEntryRecord'
 import { readLibraryPackageName } from './utils/readLibraryPackageName'
-import { readNextDebuggerImport } from './utils/readNextDebuggerImport'
 import {
   readNextPagesState,
   type NextPagesState,
@@ -650,8 +650,6 @@ const NEXT_DEV_WEBPACK_ADAPTER: DevelopmentServerAdapter = {
       : await readDeclaredDevelopmentPort(request.workspace)
     request.onDeclaredPort(declaredPort)
     await request.assertPortFree(declaredPort)
-    // Read before the last liveness check, so nothing is awaited between that check and the launch.
-    const debuggerImport = await readNextDebuggerImport(request)
     request.alive()
     const app = launchDevelopmentServer(
       request.workspace,
@@ -663,8 +661,10 @@ const NEXT_DEV_WEBPACK_ADAPTER: DevelopmentServerAdapter = {
       request.outputMask,
       request.nextPackage?.nextExecutable,
       {
-        // A debugged server on an affected Node runs with V8's baseline compiler off, so a stop inside a callback pauses (Issue 423).
-        debuggerImport,
+        // A server a debugger attaches to runs with V8's baseline compiler off, so a stop inside a callback pauses (Issue 423); a server nobody debugs starts as before.
+        baselineTierOffImport: request.inspectServer
+          ? BASELINE_TIER_OFF_IMPORT_URL
+          : undefined,
         ...(request.nextLibrary
           ? { preloadPath: request.nextLibrary.preloadPath }
           : {}),

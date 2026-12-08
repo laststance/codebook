@@ -6,24 +6,24 @@ export type NextLaunchOptions = {
   preloadPath?: string
   /** The identity preload of a run that declares `reverseProxy` (API 1.40) and the secret it answers the proof with: Node runs the preload with `--require` first, and the launch adds the secret to the server's environment. Absent for every other run. */
   identity?: { preloadPath: string; secret: string }
-  /** The module a debugged server on an affected Node imports first ({@link readNextDebuggerImport}; Cycle 0168): Node runs it with `--import`, never as another `--require`, because Next joins repeated `--require` options into one path for its forked server. `undefined` for every other launch. */
-  debuggerImport?: string | undefined
+  /** {@link BASELINE_TIER_OFF_IMPORT_URL} for a launch whose server a debugger attaches to (Cycle 0168): Node takes it with `--import`, never as another `--require`, because Next joins repeated `--require` options into one path for its forked server. `undefined` for a launch nobody debugs. */
+  baselineTierOffImport?: string | undefined
 }
 
 /**
- * The Node arguments of a Next launch: an optional preload, the verified Next executable, then Next's own arguments.
+ * The Node arguments of a Next launch: the baseline switch's import and the preloads the launch has, the verified Next executable, then Next's own arguments.
  *
  * Why it exists: the preload is a Node option and must come before the executable, or Next would receive it as its own argument. Called by {@link launchDevelopmentServer} for a launch with no launcher spec.
  * @param nextExecutable - The verified `dist/bin/next` the launch runs.
  * @param port - The project's own port.
- * @param options - {@link NextLaunchOptions}; none for a run with neither `library` nor `reverseProxy`.
- * @returns `[--import, <debugger import>,] [--require, <identity preload>,] [--require, <library preload>,] <executable> dev --webpack --hostname 127.0.0.1 --port <port>` as separate words (the server inspector flag is added by the launcher).
+ * @param options - {@link NextLaunchOptions}; none for a run that debugs no server and declares neither `library` nor `reverseProxy`.
+ * @returns `[--import, <baseline switch>,] [--require, <identity preload>,] [--require, <library preload>,] <executable> dev --webpack --hostname 127.0.0.1 --port <port>` as separate words (the server inspector flag is added by the launcher).
  * @example
  * nextLaunchArguments('/app/node_modules/next/dist/bin/next', 3000, { preloadPath: '/tmp/run/preload.cjs' })
  * // => ['--require', '/tmp/run/preload.cjs', '/app/node_modules/next/dist/bin/next', 'dev', '--webpack', '--hostname', '127.0.0.1', '--port', '3000']
  * nextLaunchArguments('/app/node_modules/next/dist/bin/next', 3000, { identity: { preloadPath: '/tmp/run/identity.cjs', secret: 'aa' } })
  * // => ['--require', '/tmp/run/identity.cjs', '/app/node_modules/next/dist/bin/next', 'dev', '--webpack', '--hostname', '127.0.0.1', '--port', '3000']
- * nextLaunchArguments('/app/node_modules/next/dist/bin/next', 3000, { debuggerImport: 'data:text/javascript,…' })
+ * nextLaunchArguments('/app/node_modules/next/dist/bin/next', 3000, { baselineTierOffImport: 'data:text/javascript,…' })
  * // => ['--import', 'data:text/javascript,…', '/app/node_modules/next/dist/bin/next', 'dev', '--webpack', '--hostname', '127.0.0.1', '--port', '3000']
  */
 export function nextLaunchArguments(
@@ -31,11 +31,11 @@ export function nextLaunchArguments(
   port: number,
   options: NextLaunchOptions,
 ): string[] {
-  // The debugger import comes before every preload; then the identity preload, then the library preload (the two never occur together in this cycle).
+  // In the argument list the baseline switch's import comes first, then the identity preload, then the library preload (the two never occur together in this cycle). Node runs `--require` preloads before `--import` modules whatever their order here; the switch only has to be set before the application's own code runs, and it is.
   return [
-    ...(options.debuggerImport === undefined
+    ...(options.baselineTierOffImport === undefined
       ? []
-      : ['--import', options.debuggerImport]),
+      : ['--import', options.baselineTierOffImport]),
     ...[options.identity?.preloadPath, options.preloadPath].flatMap(
       (preloadPath) =>
         preloadPath === undefined ? [] : ['--require', preloadPath],
