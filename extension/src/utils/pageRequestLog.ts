@@ -1,16 +1,18 @@
 import {
+  LINE_BREAK_OR_CONTROL_CHARACTER_PATTERN,
   MILLISECONDS_PER_SECOND,
   PAGE_REQUEST_FACT_LIMIT,
   PAGE_REQUEST_HOT_UPDATE_MARKER,
   PAGE_REQUEST_IGNORED_PATH_PREFIXES,
   PAGE_REQUEST_IGNORED_PATHS,
   PAGE_REQUEST_JOURNAL_LIMIT,
+  PAGE_REQUESTS_REASON_LIMIT_CHARS,
 } from '../constants'
 
-import { capRequestPath } from './capRequestPath'
 import { describePageRequests } from './describePageRequests'
 import { isKeepableRequestMethod } from './isKeepableRequestMethod'
-import { maskPathFromLearnerSecret } from './maskPathFromLearnerSecret'
+import { isListableResponseStatus } from './isListableResponseStatus'
+import { keptRequestPathOf, type TextMasker } from './keptRequestPathOf'
 import { matchedPrefixOf } from './matchedPrefixOf'
 import { operationWindowOf } from './operationWindowOf'
 import type {
@@ -116,7 +118,7 @@ function isIgnoredPagePath(pathname: string): boolean {
  * Why it exists: at a browser pause the source line alone does not prove a sent request. Created once per run that has an operations configuration, fed by the browser participant's `Network.requestWillBeSent`, `Network.requestServedFromCache`, `Network.responseReceived` and `Network.loadingFailed` events and by the run's dispatch times, and asked for a fact ({@link PageRequestLog.factAt}) whenever a pause is committed. It keeps a method and a path per request, never a query, a fragment, a header or a body, and it keeps at most {@link PAGE_REQUEST_FACT_LIMIT} records for each operation window and the entry load: later requests of the window are only counted, so nothing is ever evicted. Pure: it reads no clock, sends no CDP and starts no timer.
  * @example
  * ```ts
- * const log = new PageRequestLog({ isApplicationOrigin: (origin) => origin === 'http://app.test:3000', maskText: (text) => text, learnerSecrets: () => [] })
+ * const log = new PageRequestLog({ isApplicationOrigin: (origin) => origin === 'http://app.test:3000', maskers: [], learnerSecrets: () => [] })
  * log.noteEntryRequested(1_000)
  * log.noteDispatch(1, 2_000)
  * log.start({ requestId: '7', method: 'GET', url: 'http://app.test:3000/dashboard/invoices?query=a', type: 'Fetch', wallTime: 2.312 })
@@ -126,7 +128,7 @@ function isIgnoredPagePath(pathname: string): boolean {
  */
 export class PageRequestLog {
   private readonly isApplicationOrigin: (origin: string) => boolean
-  private readonly maskText: (text: string) => string
+  private readonly maskers: readonly TextMasker[]
   private readonly learnerSecrets: () => Iterable<string>
   /** The wall time, in epoch milliseconds, at which Codebook sent each operation's input, by operation order (index 0 is operation 1). */
   private readonly dispatchedAtMs: number[] = []
@@ -146,16 +148,16 @@ export class PageRequestLog {
 
   /**
    * @param options.isApplicationOrigin - Says whether an origin (`http://app.test:3000`) is the run's application origin: the run's own origin test, which {@link RouteHandlerRequests} takes too, and for a run with an `apiServer` the API server's origin as well. A request to any other origin is not kept.
-   * @param options.maskText - Masks a request path as the run masks the text it serves, credential shapes included, so a token in a path never reaches a fact or the journal.
-   * @param options.learnerSecrets - Reads the secrets the learner typed so far, each time a request starts (the learner can type one during the run): a path is cut at the segment that holds one ({@link maskPathFromLearnerSecret}).
+   * @param options.maskers - The run's masks, credential shapes included, each a text in and a text out: each is shown a request's original text on its own, so a path is not kept when any of them changes anything after the origin ({@link keptRequestPathOf}), and the refusal of `Network.enable` is masked by all of them in turn.
+   * @param options.learnerSecrets - Reads the secrets the learner typed so far in any run of the service, each time a request starts (the learner can type one during the run): a path that holds one is not kept ({@link maskPathFromLearnerSecret}).
    */
   constructor(options: {
     isApplicationOrigin: (origin: string) => boolean
-    maskText: (text: string) => string
+    maskers: readonly TextMasker[]
     learnerSecrets: () => Iterable<string>
   }) {
     this.isApplicationOrigin = options.isApplicationOrigin
-    this.maskText = options.maskText
+    this.maskers = options.maskers
     this.learnerSecrets = options.learnerSecrets
   }
 
@@ -197,7 +199,7 @@ export class PageRequestLog {
   /**
    * Notes a request the page sent, when it is a request of the application.
    *
-   * A request is accepted when its URL's origin is the application's, its resource type is `Document`, `XHR` or `Fetch`, its path is no development tooling path and its method is an HTTP token. It is placed in its window by the wall time the page sent it. The first {@link PAGE_REQUEST_FACT_LIMIT} accepted requests of a window are kept to follow their end; later ones are only counted. One whose loader id belongs to a document load seen before the latest entry request ({@link PageRequestLog.noteEntryRequested}) is the earlier load's: it is counted in the summary and journaled, never kept or counted in a window. Its path is cut at the segment that holds a learner secret, and never holds a query or a fragment ({@link maskPathFromLearnerSecret}). A redirect hop is a request of its own, and the redirect's response ends the hop before it.
+   * A request is accepted when its URL's origin is the application's, its resource type is `Document`, `XHR` or `Fetch`, its path is no development tooling path and its method is an HTTP token. It is placed in its window by the wall time the page sent it. The first {@link PAGE_REQUEST_FACT_LIMIT} accepted requests of a window are kept to follow their end; later ones are only counted. One whose loader id belongs to a document load seen before the latest entry request ({@link PageRequestLog.noteEntryRequested}) is the earlier load's: it is counted in the summary and journaled, never kept or counted in a window. Its path is kept exactly as sent, or as `/[masked]` when a learner secret is in it or one of the run's masks changes anything after the origin, and is always of the shape a saved study accepts, never a query or a fragment ({@link keptRequestPathOf}). A redirect hop is a request of its own, and the redirect's response ends the hop before it.
    * @param event - The fields of `Network.requestWillBeSent` the log reads.
    * @returns Whether the request was accepted and, for each of the first {@link PAGE_REQUEST_JOURNAL_LIMIT} accepted requests, the record the caller journals as `page.request-sent`.
    * @example
@@ -239,9 +241,10 @@ export class PageRequestLog {
       0,
       Math.round(wallTimeMs - (windowStartMs ?? wallTimeMs)),
     )
-    const path = capRequestPath(
-      this.maskText(maskPathFromLearnerSecret(url, this.learnerSecrets())),
-    )
+    const path = keptRequestPathOf(url, {
+      maskers: this.maskers,
+      learnerSecrets: this.learnerSecrets(),
+    })
     // A request of an earlier load (the saved-session warm-up) whose event came late is counted and journaled, never kept, listed or counted as omitted.
     if (!isEarlierLoad)
       this.keep(event.requestId, window, {
@@ -278,7 +281,8 @@ export class PageRequestLog {
     const request = this.keptById.get(requestId)
     if (request?.state !== 'unanswered') return
     request.state = 'answered'
-    request.status = status
+    // A status outside what a browser delivers is not named: the request still reads answered, and the saved fact stays within its schema.
+    if (isListableResponseStatus(status)) request.status = status
     // The memory cache is told before the response, by `Network.requestServedFromCache`, and its response names no source of its own.
     if (answeredBy !== undefined) request.answeredBy = answeredBy
   }
@@ -307,15 +311,23 @@ export class PageRequestLog {
 
   /**
    * Marks the page's requests as unobservable, after `Network.enable` was refused: every later fact reads `available: false`.
-   * @param refusal - The refusal's message; only its first line is kept, masked.
+   * @param refusal - The refusal's message; it is masked whole, and only its first line is kept: the text before its first line break or other control character ({@link LINE_BREAK_OR_CONTROL_CHARACTER_PATTERN}), so the saved sentence stays on one line.
    * @returns The masked first line the facts name, which the run journals once as `page.requests-unavailable`.
    * @example log.markUnavailable('Network domain is not available\nat …') // => 'Network domain is not available'
    */
   markUnavailable(refusal: string): string {
-    const firstLine = refusal.split(/\r?\n/, 1)[0]?.trim() ?? ''
-    this.unavailableReason = this.maskText(
-      firstLine === '' ? 'no reason was given' : firstLine,
-    )
+    // Masked before any cut, so a secret across a line break or the length bound is hidden whole.
+    const firstLine =
+      this.maskers
+        .reduce((text, mask) => mask(text), refusal)
+        .split(LINE_BREAK_OR_CONTROL_CHARACTER_PATTERN, 1)[0]
+        ?.trim() ?? ''
+    const maskedReason = firstLine === '' ? 'no reason was given' : firstLine
+    // The fact is saved with the study, so its sentence stays bounded whatever the editor's message holds.
+    this.unavailableReason =
+      maskedReason.length <= PAGE_REQUESTS_REASON_LIMIT_CHARS
+        ? maskedReason
+        : `${maskedReason.slice(0, PAGE_REQUESTS_REASON_LIMIT_CHARS - 1)}…`
     return this.unavailableReason
   }
 

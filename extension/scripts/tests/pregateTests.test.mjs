@@ -279,6 +279,8 @@ test('the pre-gate policy declares the script test that reads each repository fi
     gitignore: declared('.gitignore'),
     policy: declared('.gstack/pregate.json'),
     agents: declared('AGENTS.md'),
+    agentRules: declared('CLAUDE.md'),
+    deadCodeBaseline: declared('extension/fallow-dead-code-baseline.json'),
     claudeSettings: declared('.claude/settings.json'),
     healthChecker: declared('extension/scripts/checkHealth.mjs'),
     shardScript: declared('extension/scripts/test-shard.mjs'),
@@ -317,6 +319,8 @@ test('the pre-gate policy declares the script test that reads each repository fi
     ],
     policy: [`${scriptTests}pregateTests.test.mjs`],
     agents: ['.claude/restore-product-context.test.mjs'],
+    agentRules: ['.claude/restore-product-context.test.mjs'],
+    deadCodeBaseline: [`${scriptTests}workflowPins.test.mjs`],
     claudeSettings: [
       '.claude/restore-product-context.test.mjs',
       `${scriptTests}sessionWatch.test.mjs`,

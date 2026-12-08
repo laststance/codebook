@@ -4,6 +4,7 @@ import {
   ROUTE_HANDLER_REQUEST_WAIT_MS,
 } from './constants'
 import { packageRootAnchor } from './nextHelp'
+import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
 
 /** What each reused node-server code means for an `apiServer` run, what the chat does and what started; one anchor per code (`#api-server-<CODE>`, from {@link apiServerHelpAnchor}). */
 const API_SERVER_REFUSAL_TEXTS = {
@@ -109,7 +110,7 @@ export function apiServerHelp<Configuration extends object>(
       'Then send each declared operation with codebook_action repository-operation as for any version 3 run; at a held server pause explain the values and the attribution below, then codebook_continue. When the request is bounded by the app\'s own deadline or timeout (read its client wrapper, server middleware or transaction helper), declare hold: "record" on its server stops (API 1.43 or later, see operationsQuickStart.recordedStops): Codebook records the values and continues at once, and you explain the recorded stops after the operation\'s result, because a long explanation at a held stop ends the request. A held stop stays the default for code without a deadline.',
     ],
     attribution: [
-      'Every server pause carries apiRequest: state attributed (method, path without its query, operation, basis), or unattributed with reason none or several (and count).',
+      'Every server pause carries apiRequest: state attributed (method, path without its query, operation, basis), or unattributed with reason none or several (and count). The path is kept exactly as the page sent it or reads /[masked], by the rule of pageRequests (its field requests[].path); it is never kept in part.',
       'Relay apiRequest.sentence as it is. It says the request was matched by time and not read inside the API; word nothing stronger.',
       'Never name a request for an unattributed pause: for none, Codebook cannot say what made the API reach the line; for several, it does not say which request did.',
       `The pause is published about ${ROUTE_HANDLER_REQUEST_WAIT_MS / MILLISECONDS_PER_SECOND} s after the debugger reports it, so the attribution can settle; for a held stop, poll the run resource and do not continue before its state reads paused-server, then codebook_continue with the continueArguments it carries. A recorded stop (hold: "record") is never held: do not wait for paused-server and never call codebook_continue for it; after the operation's result read the run resource's recordedStops and the recorded observations, then explain them.`,
@@ -136,6 +137,6 @@ export function apiServerHelp<Configuration extends object>(
         },
       ]),
     ),
-    studies: `${input.runLabel} that declares apiServer is saved as study format ${input.studyVersion} (.study.v${input.studyVersion}.json), whose server observations carry apiRequest. An older Codebook lists a format ${input.studyVersion} study as saved by a newer Codebook; update Codebook to open it.`,
+    studies: `${input.runLabel} that declares apiServer is saved as study format ${input.studyVersion} (.study.v${input.studyVersion}.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}; its server observations carry apiRequest. An older Codebook lists a format ${input.studyVersion} study as saved by a newer Codebook; update Codebook to open it.`,
   }
 }

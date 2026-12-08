@@ -16,8 +16,8 @@ type PauseLabel = Pick<
 >
 
 /**
- * Picks the pause-label fields a snapshot carries, so the run resource's observations and the inspection resource report them like the snapshot resource does; the live `pageRequests` fact rides with them.
- * Absent fields stay absent (no `undefined` keys), so versions 1 and 2 serialize exactly as before, and a format 7 or browser-only run of version 3 gains only its live `pageRequests`.
+ * Picks the pause-label fields a snapshot carries, so the run resource's observations and the inspection resource report them like the snapshot resource does; the `pageRequests` fact rides with them.
+ * Absent fields stay absent (no `undefined` keys), so versions 1 and 2 serialize exactly as before, and a format 7 or browser-only run of version 3 gains only its `pageRequests`.
  * @param snapshot - A runtime snapshot of the run.
  * @returns An object holding only the label fields present on the snapshot.
  * @example
@@ -43,7 +43,7 @@ export function pauseLabelOf(snapshot: PauseLabel): PauseLabel {
     label.declaredIndex = snapshot.declaredIndex
   if (snapshot.executionIndex !== undefined)
     label.executionIndex = snapshot.executionIndex
-  // Live only: the saved study keeps no page request fact.
+  // The same fact a format 26 study saves with this pause's observation.
   if (snapshot.pageRequests !== undefined)
     label.pageRequests = snapshot.pageRequests
   return label

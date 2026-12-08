@@ -371,6 +371,7 @@ import { isRecordedStop } from './utils/isRecordedStop'
 import { isRefreshedFrameAtStop } from './utils/isRefreshedFrameAtStop'
 import { isRscScriptUrl } from './utils/isRscScriptUrl'
 import { isSameGeneratedPosition } from './utils/isSameGeneratedPosition'
+import type { TextMasker } from './utils/keptRequestPathOf'
 import { lastSourceUrlOf } from './utils/lastSourceUrlOf'
 import { launchDevelopmentServer } from './utils/launchDevelopmentServer'
 import {
@@ -551,6 +552,7 @@ import { ViteLibraryRegistry } from './utils/viteLibraryRegistry'
 import { webpackImportPathOf } from './utils/webpackImportPathOf'
 import { withFinalPeriod } from './utils/withFinalPeriod'
 import { withoutInspectorBanner } from './utils/withoutInspectorBanner'
+import { withParsedUrlSpellings } from './utils/withParsedUrlSpellings'
 import {
   withUnannouncedPauses,
   type UnannouncedPausePlace,
@@ -1731,6 +1733,30 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   get learnerSecrets(): ReadonlySet<string> {
     return this.learnerSecretValues
   }
+
+  /**
+   * Gives the secrets a kept request path is cut at: this run's own and those of every run of the service, as they stand now ({@link RuntimeControl.learnerSecretsOfRuns}).
+   * Read by the page request log when each request starts and by the API request attribution at each API pause, so a secret the learner typed in an earlier run of the service never stays in a path this run keeps ({@link keptRequestPathOf}). The run only reads the service's set.
+   * @returns The secrets; this run's own alone for a run no service started.
+   * @example this.requestPathLearnerSecrets() // => ['typed-in-earlier-run', 'typed-now']
+   */
+  private requestPathLearnerSecrets(): string[] {
+    return [
+      ...(this.options.control?.learnerSecretsOfRuns?.() ?? []),
+      ...this.learnerSecretValues,
+    ]
+  }
+  /**
+   * The masks a kept request path is judged by, as separate entries and never composed: each is shown a request's original text on its own ({@link keptRequestPathOf}), so one mask's replacement never hides text another needed.
+   * They are every mask {@link maskRunText} composes, plus the credential shapes of captured values: the launcher's or app's mask when the run has one, the API's env-file values, every secret the learner typed in any run of the service ({@link requestPathLearnerSecrets}, a superset of this run's own), and {@link redactSecretText}, also on an adapter without a mask of its own (Next). Each reads the run's state when it is called, so a mask set after launch and a secret typed later apply. Passed to the page request log and to the API request attribution.
+   */
+  private readonly requestPathMaskers: readonly TextMasker[] = [
+    (text) => this.maskText?.(text) ?? text,
+    (text) => this.maskApiEnvValues(text),
+    (text) =>
+      maskLearnerSecretText(text, new Set(this.requestPathLearnerSecrets())),
+    redactSecretText,
+  ]
   private snapshot?: ConfiguredRuntimeSnapshot
   private snapshotReady = false
   /** Declared stop indexes recorded without a hold (`hold: "record"`), in recording order; read by {@link view}. A stop is listed once its observation is committed ({@link inspect} pushed the snapshot, as for a held stop) and before its evidence save, so "recorded" means "observation committed", not "saved": the persisted view that save writes already names it, and a run that fails there keeps both the snapshot and this index. */
@@ -1759,13 +1785,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const configuration = this.definition.configuration
     if (configuration.version === OPERATIONS_CONFIG_VERSION) {
       this.operationsConfiguration = configuration
-      // The same origin test as the route-handler requests, plus the API server's own origin in a run with one; paths are masked as every text the run serves, and credential shapes are redacted as in captured values, also on an adapter without a mask of its own (Next); a path is cut at the segment that holds a learner secret, read live because the learner can type one during the run.
+      // The same origin test as the route-handler requests, plus the API server's own origin in a run with one; a path of a request any of the run's masks changes after the origin, or one that holds a learner secret of any run of the service (read live because the learner can type one during the run), is not kept.
       this.pageRequestLog = new PageRequestLog({
         isApplicationOrigin: (origin) =>
           this.isOwned(origin) ||
           this.apiRequests?.goesToApiOrigin(origin) === true,
-        maskText: (text) => redactSecretText(this.maskRunText(text)),
-        learnerSecrets: () => this.learnerSecretValues,
+        maskers: this.requestPathMaskers,
+        learnerSecrets: () => this.requestPathLearnerSecrets(),
       })
       for (const [index, operation] of declaredOperationsOf(
         configuration,
@@ -12358,11 +12384,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     await this.assertApiFolderNesting(declaration)
     await this.collectApiServerStops()
     await this.refuseSharedApiPort(declaration)
-    // The API's own env files (its package and the repository root) are masked in its output, journal and tails.
-    this.apiEnvValues = await collectApiEnvFileValues([
-      resolve(this.options.workspace, declaration.packageRoot),
-      this.options.workspace,
-    ])
+    // The API's own env files (its package and the repository root) are masked in its output, journal and tails, and a value that is a URL in the URL parser's spelling too, so a request the page sends to it keeps none of its path.
+    this.apiEnvValues = withParsedUrlSpellings(
+      await collectApiEnvFileValues([
+        resolve(this.options.workspace, declaration.packageRoot),
+        this.options.workspace,
+      ]),
+    )
     try {
       this.checkedApiServer = await OwnedApiServer.check({
         workspace: await realpath(this.options.workspace),
@@ -13179,7 +13207,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         requestId: event.requestId,
         timestamp: event.timestamp,
         wallTime: event.wallTime,
-        request: { method: event.request.method, url: event.request.url },
+        request: {
+          method: event.request.method,
+          // The fragment comes apart from the URL; a secret the page put raw into a path may run on into it, so the attribution reads them together, as the page request log does.
+          url: `${event.request.url}${event.request.urlFragment ?? ''}`,
+        },
         redirectResponse: event.redirectResponse,
       }),
     )
@@ -13287,8 +13319,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       cutoffWallMs: receivedAtMs,
       operation: entry.operationIndex,
       title: this.operationRecords[entry.operationIndex - 1]!.title,
-      maskText: this.maskRunText,
-      learnerSecrets: this.learnerSecretValues,
+      maskers: this.requestPathMaskers,
+      learnerSecrets: this.requestPathLearnerSecrets(),
     })
   }
 

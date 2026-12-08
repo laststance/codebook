@@ -9,9 +9,8 @@ import {
 } from '../constants'
 
 import { apiRequestFactOf, type ApiRequestDecision } from './apiRequestFactOf'
-import { capRequestPath } from './capRequestPath'
 import { isKeepableRequestMethod } from './isKeepableRequestMethod'
-import { maskPathFromLearnerSecret } from './maskPathFromLearnerSecret'
+import { keptRequestPathOf, type TextMasker } from './keptRequestPathOf'
 import { matchedPrefixOf } from './matchedPrefixOf'
 
 /** The `Network.requestWillBeSent` fields {@link ApiRequestTracker} reads. */
@@ -21,6 +20,7 @@ interface ApiRequestWillBeSent {
   timestamp: number
   /** Wall-clock seconds. */
   wallTime: number
+  /** The request's method, and its URL with its fragment: the protocol gives the fragment apart (`request.urlFragment`), and a secret the page put raw into a path may run on into it. */
   request: { method: string; url: string }
   redirectResponse?: unknown
 }
@@ -42,9 +42,9 @@ interface ApiPauseWindow {
   operation: number
   /** The operation's title, worded into the sentence. */
   title: string
-  /** Masks the request path as the run masks text. */
-  maskText: (text: string) => string
-  /** The secrets the learner typed so far: the path is cut at the segment that holds one ({@link maskPathFromLearnerSecret}), whatever spelling the page or the URL parser gave it. */
+  /** The run's masks, each shown the request's original text on its own: a path is not kept when any of them changes anything after the origin ({@link keptRequestPathOf}). */
+  maskers: readonly TextMasker[]
+  /** The secrets the learner typed so far in any run of the service: a path that holds one is not kept ({@link maskPathFromLearnerSecret}), whatever spelling the page or the URL parser gave it. */
   learnerSecrets: Iterable<string>
 }
 
@@ -99,7 +99,7 @@ function loopbackHttpUrlOf(text: string): URL | undefined {
  * ```ts
  * const tracker = new ApiRequestTracker(4100)
  * tracker.requestWillBeSent(event)
- * tracker.attribute({ windowStartWallMs, cutoffWallMs, operation: 1, title: 'Press', maskText: (text) => text, learnerSecrets: [] }).state // 'attributed'
+ * tracker.attribute({ windowStartWallMs, cutoffWallMs, operation: 1, title: 'Press', maskers: [], learnerSecrets: [] }).state // 'attributed'
  * ```
  */
 export class ApiRequestTracker {
@@ -220,12 +220,8 @@ export class ApiRequestTracker {
       isKeepableRequestMethod(method) &&
       !mayHaveLostCandidate
     ) {
-      // Cut at the producer so the saved study stays valid; the sentence names the same path. A learner secret in the path cuts it at that segment first, as in the pause's `pageRequests`, because this fact is saved with the study.
-      const path = capRequestPath(
-        pause.maskText(
-          maskPathFromLearnerSecret(new URL(only.url), pause.learnerSecrets),
-        ),
-      )
+      // Built as the pause's `pageRequests` paths are, so the saved study stays valid: kept as sent, or `/[masked]` when a learner secret is in it or a mask changes anything after the origin; the sentence names the same path.
+      const path = keptRequestPathOf(new URL(only.url), pause)
       decision = {
         state: 'attributed',
         method,

@@ -2421,8 +2421,9 @@ test('the saved study of a getServerSideProps pause holds none of the request co
   const library = new LearningLibrary(directory, '0'.repeat(64))
   await library.saveStudy(saved!)
   // Assert
+  // Format 26: the pause carries its pageRequests fact (Cycle 0167).
   const files = (await readdir(directory)).filter((name) =>
-    name.endsWith('.study.v8.json'),
+    name.endsWith('.study.v26.json'),
   )
   assert.equal(files.length, 1)
   const studyText = await readFile(join(directory, files[0]!), 'utf8')

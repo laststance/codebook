@@ -8,6 +8,7 @@ import {
   OPERATIONS_CONFIG_VERSION,
   ENTRY_BROWSER_STUDY_VERSION,
   HOLD_STUDY_VERSION,
+  PAGE_REQUESTS_STUDY_VERSION,
   PRESS_STUDY_VERSION,
   REVERSE_PROXY_STUDY_VERSION,
   ROUTE_HANDLER_STUDY_VERSION,
@@ -17,6 +18,7 @@ import { afterOperationOf } from './afterOperationOf'
 import type { configuredStops } from './configuredStops'
 import { isRepositoryPathInFolder } from './isRepositoryPathInFolder'
 import {
+  baseStudyFormatOf,
   isApiRouteObservation,
   isApiServerStudyFormat,
   isModuleEvaluationObservation,
@@ -361,17 +363,40 @@ function assertFormat20Observation(
 }
 
 /**
- * Checks the fields that exist in one study format only: format 8 observations carry `execution`, `declaredIndex` and `executionIndex` (and the study may say `firstExecutionObserved: false`), format 7 and earlier carry none of them, so a format 7 study stays the strict 0.2.72.0 shape.
+ * Pairs format 26 with the `pageRequests` fact: only a format 26 study keeps the fact, and a format 26 study is written only for a study in which at least one observation holds it.
+ * Called by {@link assertObservationFormatFields}, before the rules of the study's base format, which format 26 keeps.
+ * @param study - The saved study, without its images.
+ * @throws When an observation of another format holds `pageRequests`, or a format 26 study holds none.
+ * @example assertPageRequestsFormat({ ...study, version: 25, observations: [{ ...observation, pageRequests: fact }] }) // throws 'Only a study of format 26 keeps pageRequests.'
+ */
+function assertPageRequestsFormat(
+  study: Omit<ConfiguredStudy, 'captures'>,
+): void {
+  const holdsPageRequests = study.observations.some(
+    (observation) => observation.pageRequests !== undefined,
+  )
+  if (holdsPageRequests === (study.version === PAGE_REQUESTS_STUDY_VERSION))
+    return
+  throw new Error(
+    holdsPageRequests
+      ? 'Only a study of format 26 keeps pageRequests.'
+      : 'A study of format 26 holds a pageRequests fact.',
+  )
+}
+
+/**
+ * Checks the fields that exist in one study format only: format 8 observations carry `execution`, `declaredIndex` and `executionIndex` (and the study may say `firstExecutionObserved: false`), format 7 and earlier carry none of them, so a format 7 study stays the strict 0.2.72.0 shape; `pageRequests` exists in format 26 only, which keeps the rules of its base format.
  * Called by {@link validateConfiguredStudyEvidence} before it matches observations to stops.
  * @param study - The saved study, without its images.
  * @param stops - The declared stops as {@link configuredStops} gives them.
- * @throws When format 7 or earlier carries a format 8 field, or a format 8 observation breaks the rules of {@link assertFormat8Observation}.
+ * @throws When format 7 or earlier carries a format 8 field, a format 8 observation breaks the rules of {@link assertFormat8Observation}, or `pageRequests` and format 26 do not go together.
  * @example assertObservationFormatFields(study, configuredStops(study.configuration))
  */
 export function assertObservationFormatFields(
   study: Omit<ConfiguredStudy, 'captures'>,
   stops: ReturnType<typeof configuredStops>,
 ): void {
+  assertPageRequestsFormat(study)
   if (!usesServerRenderEvidence(study)) {
     const hasNewField =
       study.firstExecutionObserved !== undefined ||
@@ -400,8 +425,8 @@ export function assertObservationFormatFields(
 
 /**
  * Says whether a format holds the fields of formats 12 to 14 itself, so the observation fields move it to no other format.
- * Called by {@link assertFormatHoldsItsFields}.
- * @param version - The study's saved format.
+ * Called by {@link assertFormatHoldsItsFields} with the study's base format ({@link baseStudyFormatOf}), so a format 26 study holds those fields exactly as its base format does.
+ * @param version - The study's base format: its saved format, or a format 26 study's base format.
  * @returns `true` for formats 18 to 20 and the compatibility formats 21, 22, 24 and 25.
  * @example holdsEveryFieldItself(25) // => true
  */
@@ -417,7 +442,7 @@ function holdsEveryFieldItself(version: number): boolean {
 }
 
 /**
- * Pairs a format 12, 13 or 14 study with the fields only it keeps (a format 18, 19 or 20 study, which may hold any of them, is exempt): format 12 is written only for a study that holds a module-evaluation or preparation observation, format 13 only for one that holds a route-handler observation (and keeps format 12's fields too), format 14 only for one that holds an API-route observation (and keeps the fields of 12 and 13).
+ * Pairs a format 12, 13 or 14 study with the fields only it keeps (a format 18, 19 or 20 study, which may hold any of them, is exempt): format 12 is written only for a study that holds a module-evaluation or preparation observation, format 13 only for one that holds a route-handler observation (and keeps format 12's fields too), format 14 only for one that holds an API-route observation (and keeps the fields of 12 and 13). A format 26 study is paired by its base format.
  * Called by {@link assertObservationFormatFields}.
  * @param study - The saved study, without its images; it follows the format 8 rules.
  * @throws When a field sits in a format that does not keep it, or a format holds none of its fields.
@@ -426,6 +451,8 @@ function holdsEveryFieldItself(version: number): boolean {
 function assertFormatHoldsItsFields(
   study: Omit<ConfiguredStudy, 'captures'>,
 ): void {
+  // Format 26 keeps the fields of its base format, which its observations decide.
+  const version = baseStudyFormatOf(study)
   const holdsModuleEvaluation = study.observations.some(
     isModuleEvaluationObservation,
   )
@@ -433,26 +460,23 @@ function assertFormatHoldsItsFields(
   const holdsApiRoute = study.observations.some(isApiRouteObservation)
   // Format 18 (`next-dev-webpack` with `library`) holds the fields of formats 12 to 14 itself and moves to none of them, so it may hold any of them or none.
   // Formats 21 (a press) and 22 (a reverse proxy) hold those fields themselves, like formats 18 to 20: the observation fields do not move them to another format.
-  if (holdsEveryFieldItself(study.version)) return
+  if (holdsEveryFieldItself(version)) return
   // The scope and the preparation attribution belong to formats 12 to 14.
   if (
     holdsModuleEvaluation &&
-    study.version !== MODULE_EVALUATION_STUDY_VERSION &&
-    study.version !== ROUTE_HANDLER_STUDY_VERSION &&
-    study.version !== API_ROUTE_STUDY_VERSION
+    version !== MODULE_EVALUATION_STUDY_VERSION &&
+    version !== ROUTE_HANDLER_STUDY_VERSION &&
+    version !== API_ROUTE_STUDY_VERSION
   )
     throw new Error(
       'Only a study of format 12 keeps a module scope or a preparation attribution.',
     )
-  if (
-    study.version === MODULE_EVALUATION_STUDY_VERSION &&
-    !holdsModuleEvaluation
-  )
+  if (version === MODULE_EVALUATION_STUDY_VERSION && !holdsModuleEvaluation)
     throw new Error(
       'A study of format 12 holds a module-evaluation or preparation observation.',
     )
   // An API-route observation makes the study format 14, and format 14 is written only for one that holds it.
-  if (holdsApiRoute !== (study.version === API_ROUTE_STUDY_VERSION))
+  if (holdsApiRoute !== (version === API_ROUTE_STUDY_VERSION))
     throw new Error(
       holdsApiRoute
         ? 'Only a study of format 14 keeps an API-route observation.'
@@ -461,14 +485,14 @@ function assertFormatHoldsItsFields(
   // A route-handler observation makes the study format 13 (or 14 beside an API-route one); format 13 is written only for a study that holds one and none of the API route.
   if (
     holdsRouteHandler &&
-    study.version !== ROUTE_HANDLER_STUDY_VERSION &&
-    study.version !== API_ROUTE_STUDY_VERSION
+    version !== ROUTE_HANDLER_STUDY_VERSION &&
+    version !== API_ROUTE_STUDY_VERSION
   )
     throw new Error(
       'Only a study of format 13 keeps a route-handler observation.',
     )
   if (
-    study.version === ROUTE_HANDLER_STUDY_VERSION &&
+    version === ROUTE_HANDLER_STUDY_VERSION &&
     (!holdsRouteHandler || holdsApiRoute)
   )
     throw new Error('A study of format 13 holds a route-handler observation.')

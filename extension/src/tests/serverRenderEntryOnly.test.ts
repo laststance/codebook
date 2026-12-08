@@ -10,6 +10,7 @@ import { readResource } from '../resources'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { captureStudy } from '../utils/captureStudy'
 import { snapshotSourceHashes } from '../utils/snapshotSourceHashes'
+import { baseStudyFormatOf } from '../utils/studyFormatOfConfiguration'
 
 import {
   armedEntry,
@@ -67,8 +68,9 @@ test('a completed run with no operation is saved and reopened with its entry pau
   const library = new LearningLibrary(directory, WORKSPACE_KEY)
   await library.saveStudy(saved!)
   const reopened = await library.readStudy(saved!.id)
-  // Assert
-  assert.equal(reopened.version, 8)
+  // Assert: format 26 over the format 8 rules, since the entry pause carries its pageRequests fact (Cycle 0167)
+  assert.equal(reopened.version, 26)
+  assert.equal(baseStudyFormatOf(reopened), 8)
   assert.equal(reopened.operation?.key, 'entry-load')
   assert.deepEqual(
     reopened.observations.map((observation) => [

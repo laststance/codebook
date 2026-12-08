@@ -37,6 +37,7 @@ import {
   removeNewViteTimestampFiles,
 } from './viteConfigTimestampFiles'
 import { vitePortRefusal } from './vitePortRefusal'
+import { withParsedUrlSpellings } from './withParsedUrlSpellings'
 
 /** The environment variables of the Next launch that mean nothing to Vite and are left out of its process. */
 const NEXT_ONLY_ENVIRONMENT = [
@@ -351,9 +352,15 @@ export async function launchViteDevelopmentServer(
 }> {
   const { script, installation } = workspaceInfo
   // Every value the launcher is given or loads is masked by value in what leaves this module; a mode name is no secret, and masking it would blank "development" as the launcher's own list avoids.
-  const maskedValues = Object.entries(script.assignments)
-    .filter(([name]) => !VITE_MODE_ENV_NAMES.includes(name))
-    .map(([, value]) => value)
+  // A value that is a URL is masked in the URL parser's spelling too, here and in each value the launcher loads later, so a request the page sends to it keeps none of its path.
+  const maskedValues = withParsedUrlSpellings(
+    Object.entries(script.assignments)
+      .filter(([name]) => !VITE_MODE_ENV_NAMES.includes(name))
+      .map(([, value]) => value),
+  )
+  const addMaskedValues = (values: readonly string[]): void => {
+    maskedValues.push(...withParsedUrlSpellings(values))
+  }
   const mask = (text: string): string => maskKnownValues(text, maskedValues)
   // Only a nested app leaves a shared ancestor node_modules alone (decision D8); a root run cleans as before.
   const isNestedApp = isNestedViteRun(request.vitePackage)
@@ -415,11 +422,11 @@ export async function launchViteDevelopmentServer(
   let first = await receive(factsTimeoutMs)
   // The launcher sends its env values before any project code runs, so a later death still leaves them masked.
   if (first.type === VITE_LAUNCHER_MESSAGES.env) {
-    maskedValues.push(...first.envValues)
+    addMaskedValues(first.envValues)
     first = await receive(factsTimeoutMs)
   }
   if (first.type === VITE_LAUNCHER_MESSAGES.failed) {
-    maskedValues.push(...first.envValues)
+    addMaskedValues(first.envValues)
     throw viteRefusal(
       'VITE_LAUNCHER_FAILED',
       mask(
@@ -432,7 +439,7 @@ export async function launchViteDevelopmentServer(
       'VITE_LAUNCHER_FAILED',
       'The Vite launcher answered out of order before reporting the project settings.',
     )
-  maskedValues.push(...first.envValues)
+  addMaskedValues(first.envValues)
   const { facts } = first
   const unsupported = await assessViteSettings(
     facts,
@@ -478,7 +485,7 @@ export async function launchViteDevelopmentServer(
   sendListen(app, mask)
   const listening = await receive(REPOSITORY_SETUP_TIMEOUT_MS)
   if (listening.type === VITE_LAUNCHER_MESSAGES.failed) {
-    maskedValues.push(...listening.envValues)
+    addMaskedValues(listening.envValues)
     throw listenFailureRefusal(listening, declared, mask)
   }
   if (

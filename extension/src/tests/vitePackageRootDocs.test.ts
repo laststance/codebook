@@ -146,7 +146,7 @@ test('API_VERSION is 1.25 and its note and the MCP instructions name the Vite pa
       .split('\n')
       .find((line) => line.startsWith(' * 1.20 is additive')) ?? ''
   // Assert
-  assert.equal(API_VERSION, '1.48')
+  assert.equal(API_VERSION, '1.49')
   for (const phrase of [
     '`packageRoot`',
     '`rootIsApp`',
@@ -165,7 +165,7 @@ test('the bundled skill 1.0.73 chooses an app below the root from the readiness 
   // Arrange
   const skill = await readPackaged('skills/codebook/SKILL.md')
   // Act / Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.107"\n'))
+  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
   for (const phrase of [
     'choose the app from the readiness `packages` of the adapter that lists it',
     'declare it as `packageRoot`',
@@ -212,7 +212,7 @@ test('the Vite help states the library-stop rule and lists the four library reas
     'Codebook never builds the library and you never run its build',
     'sourcesContent',
     'a root run (packageRoot absent or ".") stays refused as outside-package',
-    'study format 10 with no new field',
+    'study format 10, or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study); a library stop adds no field to either',
   ])
     assert.ok(libraryStops.rule.includes(phrase), phrase)
   assert.deepEqual(libraryStops.reasons, [
@@ -291,7 +291,7 @@ test('API_VERSION is 1.25 and its note names the Vite library stops, reasons and
       .split('\n')
       .find((line) => line.startsWith(' * 1.21 is additive')) ?? ''
   // Assert
-  assert.equal(API_VERSION, '1.48')
+  assert.equal(API_VERSION, '1.49')
   for (const phrase of [
     '`vite-dev`',
     'nested `packageRoot`',
@@ -314,7 +314,7 @@ test('the bundled skill 1.0.71 allows a library browser stop under a nested Vite
   // Arrange
   const skill = await readPackaged('skills/codebook/SKILL.md')
   // Act / Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.107"\n'))
+  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
   for (const phrase of [
     'Under `vite-dev` with a nested `packageRoot` (API 1.21 or later), a browser stop may lie in a workspace library the app imports',
     'when the run is refused as `library-build-stale`, tell the learner to build the library themselves and never build it yourself',
@@ -341,12 +341,12 @@ test('the README documents Vite library stops, their refusals and replay with AP
     '`prebundled` means Vite serves the library as an optimized dependency',
     '`lazy-import`',
     '`library-build-changed`',
-    'saved as study format 10 with no new field',
+    'saved as study format 10, or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study); the library stop adds no field to either',
     "also after the library's build is removed",
   ])
     assert.ok(section.includes(phrase), phrase)
-  assert.ok(readme.includes('with **MCP API 1.48**'))
+  assert.ok(readme.includes('with **MCP API 1.49**'))
   assert.ok(readme.includes('API 1.21 is additive: it adds browser stops'))
   assert.ok(readme.includes('(1.0.70).**'))
-  assert.ok(readme.includes('updates to **1.0.107**'))
+  assert.ok(readme.includes('updates to **1.0.108**'))
 })

@@ -6,6 +6,7 @@ import { mock, test } from 'node:test'
 
 import type { RetainedStudy } from '../retainedStudySchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { baseStudyFormatOf } from '../utils/studyFormatOfConfiguration'
 
 import { capturePagesServerStudy } from './utils/capturePagesServerStudy'
 import {
@@ -24,7 +25,8 @@ function expectPagesServerStopShown(replayed: ReplayedStop): void {
   const recorded = replayed.study.observations.find(
     (observation) => observation.participant === 'server',
   )
-  assert.equal(replayed.study.version, 8)
+  // The format 8 rules: the saved file of 0.2.74.0 is format 8, a run of this build saves format 26 over them with its pause's pageRequests fact.
+  assert.equal(baseStudyFormatOf(replayed.study), 8)
   assert.equal(recorded?.execution, 'server-render')
   assert.equal(recorded?.attribution, 'entry-load')
   assert.equal(replayed.observationId, recorded?.id)
@@ -37,7 +39,7 @@ function expectPagesServerStopShown(replayed: ReplayedStop): void {
   assert.equal(sha256(replayed.shownSourceText ?? ''), recorded?.source.hash)
 }
 
-// Value: protects=AC 5 a saved Pages server run reopens from the library and replays: the recorded frame's count (3) and its top stack frame (getServerSideProps) appear in the replay debug session at the recorded moment, the source shown is the hashed version that ran, the study is saved as format 8 with the unchanged validator, and replaying starts no server and sends no request; fails_when=the saved study is refused on reopening, the replay shows another frame or value, shows source text that does not hash to the recorded hash, or the replay spawns a process or sends a request; no_claim=the Study pane's presentation (workspace tests), a real js-debug (the adapter is driven by protocol messages), and the playback timeline of a recording (a recording index with no frames stands in)
+// Value: protects=AC 5 a saved Pages server run reopens from the library and replays: the recorded frame's count (3) and its top stack frame (getServerSideProps) appear in the replay debug session at the recorded moment, the source shown is the hashed version that ran, the study is saved by the format 8 rules (as format 26, with the pause's pageRequests fact) with the unchanged validator, and replaying starts no server and sends no request; fails_when=the saved study is refused on reopening, the replay shows another frame or value, shows source text that does not hash to the recorded hash, or the replay spawns a process or sends a request; no_claim=the Study pane's presentation (workspace tests), a real js-debug (the adapter is driven by protocol messages), and the playback timeline of a recording (a recording index with no frames stands in)
 test('a saved Pages server run reopens from the library and replays its count and top frame with no server and no request', async (context) => {
   // Arrange
   const study = await capturePagesServerStudy(context)
@@ -55,6 +57,7 @@ test('a saved Pages server run reopens from the library and replays its count an
   const replayed = await replaySavedServerStop(context, study)
   // Assert
   expectPagesServerStopShown(replayed)
+  assert.equal(study.version, 26)
   assert.equal(fetchCalls.mock.callCount(), 0)
   assert.equal(spawnCalls.mock.callCount(), 0)
 })

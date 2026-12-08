@@ -92,11 +92,16 @@ Driving agent owns state, cycle selection, completion claims; GStack supplies wo
 - One round only: after fixes go straight to `/gstack-ship`; no second round to recheck (`/gstack-ship` review catches what they break).
 - Parallel reviews: start every review reading no other review's result at once, never sequentially; review waits only for result or tree it reads (`/autoplan` phases stay in order, each reviewing previous phase's amendments; fix-check waits for its fix).
   - Examples: round's 4 CodeRabbit CLI passes (one worktree each, within included hourly reviews, never `--use-credits`) with its 4 OCR delegates (split by review lens when few files qualify); `/gstack-ship` pass 1's reviews (Codex structured review, red team, specialists); plan-review phase's native and outside voices (outside one in background shell, then native agent).
-- Parallel fixers: pick fixer count and item split finishing soonest, cost no object. Independent items needing no knowledge of each other → one subagent each (100 items → 100 subagents, each own worktree from branch head); only items sharing file region or depending on another's result share subagent or run in order. Integrate by cherry-pick, then one full suite.
+- Parallel fixers: pick fixer count and item split finishing soonest, cost no object. Independent items needing no knowledge of each other → one subagent each (100 items → 100 subagents, each own worktree from branch head); only items sharing file region or depending on another's result share subagent or run in order. Integrate by cherry-pick, then one full suite. At most three or four build-running fixers at once on development Mac (fewer when session watch says so); further ones wait their turn.
 - Large cycle may use up to three PRs (`cycle100-pt1`, `cycle100-pt2`, …), each passing reviews, CI, gate alone, merged in order; Issue closes after last.
 - Codex automatic review off (no Codex cloud step).
 - Hosted CodeRabbit off from Cycle 0057: `.coderabbit.yaml` keeps `reviews.auto_review.enabled: false` (CodeRabbit reads PR branch's file); never post `@coderabbitai review`, no `@coderabbitai ignore` in PR bodies. Merge waits for no hosted review or approval; hosted review still appearing → report in PR, findings follow cycle rule like local review's.
-- Final-range CLI pass: once `/gstack-ship`'s last fixing cycle's fixes are integrated, before release commit, one local CodeRabbit CLI pass on PR's final range (covers commits added after review round). It is no review round and reopens no loop: its findings follow defect rule inside that still-open fixing cycle, within `/gstack-ship`'s limit of three. Each later head merge may use (hosted-review fix, docs-only included) gets own pass (own worktree, beside CI) before merge; head needing own exact-HEAD gate starts it only once its pass reports no Critical/Major.
+- Final-range CLI pass: once `/gstack-ship`'s last fixing cycle's fixes are integrated, before release commit, no further full read-only review (no `/gstack-ship` rerun for one): one local CodeRabbit CLI pass on PR's final range (covers commits added after review round) beside one focused Codex structured check on fix range (`codex review --base <last reviewed head>`). It is no review round and reopens no loop: findings follow defect rule inside that still-open fixing cycle, within `/gstack-ship`'s limit of three.
+  - Bound: Critical and Major findings of that pass and check get one fix round. Head those fixes make gets one more CLI pass: fix its Critical, and only Majors trivial and clearly correct; remaining Major follows [ship review limit](#delivery) (next cycle's task, PR merges `converged:false`). Critical never merges open.
+  - Static CRAP listing: once final-range fixes are integrated, before QA build and native checks, run `cd extension && pnpm exec fallow health --complexity --max-crap 30 --top 400`. Function of changed file at or above static CRAP 30 that baseline lacks = defect: split it before native checks (`health:static` checks no CRAP; unmatched callback reaches 30 from cyclomatic 10).
+  - Range over CLI's 300-file limit (`too_many_files`): pass runs from first commit after mechanical change that tsc and Fallow verify (e.g. dependency step's export removal); PR names excluded commits as coverage limit.
+  - Later heads: each later head merge may use (hosted-review fix, docs-only included) gets own pass (own worktree, beside CI) before merge; head needing own exact-HEAD gate starts it only once its pass reports no Critical/Major it must fix (Majors ship review limit records, and findings disproved by evidence, do not hold gate).
+  - After three passes on heads following release commit: remaining Major in code added after release commit follows ship review limit (fixed when cheap, else next cycle's task); head's gate then runs.
 - Outside review early: `/gstack-ship` Step 9 pass 1 also runs Step 11's Codex structured review (`codex review --base main`) on whole diff, findings part of pass 1; plan changing process signalling, process identity or stop/kill path also gets Codex review before implementation. Fix-range pass (pass 2 on) under 300 changed lines dispatches red team and specialists whose area range changes.
 - Step 11 FIXABLE promotion only for findings marked `Blocks: yes` or High and above. FIXABLE Low/Medium with `Blocks: no` follow defect rule (fixed when cheap in same fixing cycle, else named once in PR); never reopen loop after pass 1.
 - Before first push, fix every cheap Low/Medium finding (note included) touching file reads, paths or secrets: hosted review escalates them, and post-push repair loop costs another exact-HEAD gate and CI run.
@@ -144,13 +149,24 @@ Driving agent owns state, cycle selection, completion claims; GStack supplies wo
   - fix every last-round Critical/Major finding and cheap in-scope lower ones; Critical never merges open (one PR cannot close holds merge until fixed); answer rest Skip, named once in PR;
   - record only still-open Critical/Major defects in GitHub Issue (next cycle's tasks): defects of `/gstack-ship` rounds PR cannot close (e.g. Major finding whose fix/proof needs unknown root cause or native check); overrides no-carry for those only;
   - merge after required CI + exact-HEAD gate, reporting `converged:false` in PR.
+- After third cycle's fixes: deliver with no further full read-only review; final-range CLI pass and its focused Codex check replace it (Critical from either fixed).
+
+**Ship-round fixes** (fixes inside `/gstack-ship`'s fixing cycles and after them).
+
+- No new ownership or precedence rule for shared resource (Application pane, playback controller, debug session, view lease). Finding seeming to need one → conservative outcome: existing owner keeps resource, learner gets truthful notice or refusal. Redesign → later-candidate list or next cycle's plan, with Codex review before implementation.
+- Fixer briefs for ship rounds say: "prefer report-and-keep over a new precedence rule".
+- Outside voice marks finding High in path that behaved same before cycle → before fixing, record in cycle Issue whether fix changes who owns shared resource; if so, rule above applies.
+- Two Major findings in a row in one function → stop patching: name findings' class in cycle Issue, change design so class cannot recur.
+- Privacy-critical classification code fails closed by structure, not syntax heuristics: copy only scope-chain prefix ending at stopped function's own scopes, over-approximate names belonging to enclosing code, or use real parser.
+- Finding about what browser draws → probe browser first (few lines: same nodes, `innerText` or measured box); probe output goes in commit message.
+- QA build for native reruns installed only after review round preceding it has no open Critical.
 
 **Skills** (read each installed SKILL.md at invocation; map guides, copies no workflow):
 
 - Premise/final behavior → `/office-hours` or `/plan-ceo-review` (owner decision).
 - Lasting API, MCP or integration change → `/plan-devex-review` (capability, error, lifecycle contract).
 - Flow, layout, hierarchy, interaction → `/plan-design-review` (UX and state decisions).
-- Architecture, concurrency, storage, meaningful code → `/spec`'s own review (interrogation, Codex quality gate) when `/autoplan` does not run; gstack has no standalone engineering review (its methodology runs only as `/autoplan`'s Eng phase, never alone).
+- Architecture, concurrency, storage, meaningful code → `/plan-eng-review` after UX/API amendments (its review sections alone, without `/autoplan` chain); `/spec`'s own review (interrogation, Codex quality gate) stays for what it covers.
 - Combined review on owner request → `/autoplan` (CEO → conditional Design → conditional DX → Eng).
 - Unexplained failure → bounded experiment recorded in cycle Issue (question, separating observation, budget).
 - Working browser/webview flow → `/qa` or `/qa-only` (observed behavior, fixes).
@@ -321,6 +337,9 @@ Formatting: `pnpm --dir extension format` / `format:check` and lint-staged hook 
 - CI failures: `node extension/scripts/ci-failures.mjs <PR>` (or `--run <id>`) prints each failed job's failing tests + first error line, also mid-run.
 - Test file ≤ 60 s recorded (`extension/test-timings.json`; full run ends no earlier than slowest file): longer → split by topic into `<base><Topic>.test.ts`, test statements moved unchanged, fixtures several partitions share in one `tests/utils/<base>Harness.ts`, then `test:shard --record`.
 - Load-sensitive test (fails only under load: gate's `15-health`, CI, neighbour's workload): reproduce with `node extension/scripts/stress-tests.mjs --runs <n> --concurrency <c> [--name <pattern>] [--timeout <s>] [--failures <empty dir>] <dist test files>`; fix cause, in order: product awaits work it started → test awaits that promise → test holds racing step or waits on state (`waitUntil`, reader's `stopOwnTimer()`). Never widen production deadline, never rerun away; not reproduced in 200 runs and no cause found by reading → later candidate.
+  - Failure only CI shows, not reproduced by local stress run: before it becomes later candidate, run it under `.github/workflows/stress-ci.yml` (push to `stress/**` branch, inputs from `stress-ci.json` committed there): 200 runs per mode, plain and c8.
+  - Experiment's own commit (with `stress-ci.json`) goes on top of commit under test, never as PR's head: `merge-pr.mjs` counts every workflow run of head commit.
+  - Download cited artifacts into `artifacts/<cycle>/` with SHA-256 before their 7-day expiry.
 - Focused replay/workspace work: `pnpm --dir extension build` once, then `node --test extension/dist/tests/studyWorkspace*.test.js extension/dist/tests/playbackController.test.js` (every partition; `studyWorkspace.test.js` alone is one); reuse current build.
 - `studyWorkspaceHarness.ts` = fixtures only; each harness makes own temp repo. Related race steps in one test; await each observable result before next action. Keep real timeouts, production deadlines, assertions.
 
@@ -361,7 +380,7 @@ Formatting: `pnpm --dir extension format` / `format:check` and lint-staged hook 
 **Fallow.**
 
 - **Lower the scores actively**, any cycle. Finding behaviour-neutral refactor can remove = refactored: tests unchanged and green, native path rechecked when natively verified. Fixed findings then dropped from baseline. Prefer hotspots and targets `fallow health --hotspots --targets` ranks, and `fallow fix --dry-run` for dead code.
-- `pnpm --dir extension dupes` / `dead-code` fail on clones or dead code beyond `fallow-dupes-baseline.json` / `fallow-dead-code-baseline.json` (Fallow 3.53.0). `.fallowrc.json` also keeps excluded tests and scripts as entry points (`ignoreFindings`), so code they call counts as used.
+- `pnpm --dir extension dupes` / `dead-code` fail on clones or dead code beyond `fallow-dupes-baseline.json` / `fallow-dead-code-baseline.json` (Fallow 3.54.0). `.fallowrc.json` also keeps excluded tests and scripts as entry points (`ignoreFindings`), so code they call counts as used.
 - `pnpm --dir extension health` (`scripts/checkHealth.mjs`, 20-min job; header: exit codes, options `--format json` + sharded form below, never writes baseline) scores health with this run's coverage against `fallow-health-measured-baseline.json` (cyclomatic 20, cognitive 15, CRAP 30). Exit 2 = refused/no verdict (e.g. pins differing from `fallow-health-reference.json`, runner option in `NODE_OPTIONS`).
   - Baselines = current codebase at retake, not one fixed old revision: fix findings above committed baseline in source.
   - Changing pinned producer or one of three settings → retake on current code in separate worktree with new pins, record revision and hashes in reference (`health.test.mjs` pins it), state in PR.
@@ -387,6 +406,11 @@ Formatting: `pnpm --dir extension format` / `format:check` and lint-staged hook 
 - Native checks part of `/gstack-ship`, not own phase: VS Code and Cursor checks cycle owes run as `/gstack-ship` Step 9.2.1's required plan checks (QA step), beside smoke probes.
 - Build and evidence: build VSIX with `qa-build.mjs` from clean commit `/gstack-ship` reviews, install in each host; build gets no own review. Critical/Major finding of check fixed in that `/gstack-ship` pass (new commit, new build, check repeated). Post each run's log with `post-trial-evidence.mjs --manifest`, quoting exit line.
 - After every VSIX install: reload each host window, then confirm loaded build (run's `header.json` `sourceBuild.revision` or that window's Output header; installed `dist/build.json` proves installation only) before counting run.
+- Loaded skill identity, recorded beside loaded build before run counts:
+  - VS Code Copilot Chat: skill comes from loaded build (`contributes.chatSkills`), so build check covers it.
+  - Cursor, Devin Desktop, Antigravity, Claude Code extension: user skill file equals VSIX's bundled `SKILL.md`, publisher-path substitution being only allowed difference (`unzip -p <vsix> extension/skills/codebook/SKILL.md | diff - <user skill file>`).
+  - Devin Desktop also: session's injected skill text (Devin's local session store) equals that file.
+  - Mismatch = observer failure, no pass: reload, verify reload (new extension-host log folder or new Codebook instance id), rerun live step.
 - Host updated before native check → run live step once on baseline build first; judge candidate against that same-day baseline, never earlier cycles' runs. Failure of unknown origin → scan Space's run journals for its signature's first build and date before blaming candidate.
 - Guidance text native check exercises (`SKILL.md`, renderer's refusal sentences): cycle's review round reviews that text before QA build check installs, also for trials before `/gstack-ship`; its notes fixed, then one build. Build itself still gets no own review.
 - QA VMs by what else runs (owner, 2026-12-05; driving agent decides within it):
@@ -525,6 +549,7 @@ ffmpeg -hide_banner -loglevel error -i "$QA_ORIGINAL_VIDEO" -map 0:v:0 -c copy -
 
 - Japanese chat with owner only; English code, comments, documents (except quoted user requests). Review tools `/gstack-ship` runs (Codex outside voice, `codex review --base`, subagent readers) answer in English with exact markers (`NO FINDINGS`, `[P0]`–`[P3]`, `Recommendation:`): Japanese reply without markers = unverified coverage (Discussion 243).
 - Context7 for third-party library/API docs; Serena symbols for substantial code understanding or refactoring when available.
+- Commit messages hold no numeric HTML entity (`&#38;lt;`): gstack reads it as Issue reference, and ship receipt then demands that false reference in PR body. Write such characters in words.
 - Before TypeScript work read `/Users/ryotamurakami/.claude/rules/ts-rules.md`; for React also `/Users/ryotamurakami/.claude/rules/react-rules.md`.
 - Check for existing utilities, hooks, components, types before adding one. Reusable functions and classes: short purpose, trigger and caller docs with example; workspace symbols as JSDoc links; brief notes on non-obvious branches and loops.
 - DAMP behavior tests, hard-coded expectations, Arrange/Act/Assert, `test`; `toBeVisible` for displayed UI.

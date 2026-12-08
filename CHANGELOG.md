@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.2.163.0] - 2026-12-08 (development candidate)
+
+Cycle 0167 ([Issue #421](https://github.com/laststance/codebook/issues/421)), a feature cycle. **A saved study keeps the page requests Codebook observed at each pause, and its replay shows them with the selected moment (study format 26, MCP API 1.49).**
+
+### Added
+
+- **A study saved from a browser run with operations keeps each pause's `pageRequests` fact as the pause carried it, and its replay, also after a window reload, shows the fact's sentence in the Study pane on its own line, starting `Page requests:`, under the line that names the selected moment.**
+- **A moment whose pause carried no fact reads `Page requests were not recorded at this moment.` there, and a study saved by Codebook 0.2.162.0 or older shows no such line.**
+- **A study in which a pause holds `pageRequests` is saved as format 26 (`.study.v26.json`) and keeps every fact of the format the run would otherwise take;** Codebook 0.2.162.0 and older list it as saved by a newer Codebook, so update Codebook to open it. A study none of whose pauses holds the fact keeps its older format, and a Codebook that opens that format opens it as before.
+- **A secret the learner types in a later operation does not change a fact saved at an earlier pause:** its paths stay as they were masked when each request was sent.
+
+### Changed
+
+- **A request path, in `pageRequests` and in `apiRequest`, is listed exactly as the page sent it, or it reads `/[masked]`; it is never listed in part.** It is listed only when each of its segments is written in plain characters (ASCII letters, digits and `.` `_` `~` `-` `,` `@` `:` `=`), the path is at most 2,048 characters long (16,384 with its query and fragment), and Codebook finds no learner secret and no value the run's mask hides (an env-file value such as `/api/v1`) in the request's URL after its origin: in its path, its query or its fragment. An env-file value that is a URL counts in the spelling the browser sends it in too (a lower-case host, no default port). Before, a path was cut at a learner secret and at 2,048 characters, and a path with an escaped segment was listed.
+- **A learner secret typed in an earlier run since this editor window loaded counts too, and while a learner secret holds a `.` or `..` segment every path reads `/[masked]`.**
+- **`/[masked]` does not say what it hides, so compare two requests by their paths only when both are listed.**
+- **When a listed request has the method of the request in question and its path reads `/[masked]`, it may be that request, and the chat then says that a request with that method was observed whose path Codebook does not show, never that the request in question was not observed.**
+
+### Fixed
+
+- **A pause whose fact a saved study cannot keep is saved without it.** Before, a run whose env file held a value that starts a request path (such as `/api/v1`) could not save its study when an API request's path began with it.
+
 ## [0.2.162.0] - 2026-12-08 (development candidate)
 
 Cycle 0166 ([Issue #419](https://github.com/laststance/codebook/issues/419)), a feature cycle. **At each pause of a browser run with operations, the chat can tell a stop before the page sends its request from a request Codebook observed (MCP API 1.48).**

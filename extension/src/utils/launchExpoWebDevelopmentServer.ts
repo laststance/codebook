@@ -28,6 +28,7 @@ import {
   maskEnvValues,
   maskKnownValues,
 } from './maskKnownValues'
+import { withParsedUrlSpellings } from './withParsedUrlSpellings'
 
 /** The names Expo inlines into the bundle: it selects client env with the `EXPO_PUBLIC_` prefix. */
 const EXPO_INLINED_NAME = /^EXPO_PUBLIC_/i
@@ -153,10 +154,9 @@ export async function launchExpoWebDevelopmentServer(
   )
   request.alive()
   request.onStep(VITE_SETUP_STEPS.startingExpo)
-  // Secret-named values (script assignments, the child environment and .env files) and every EXPO_PUBLIC_* value are masked: Expo inlines the latter into the bundle the run archives. The shared redaction covers secret shapes.
-  const maskedValues = inlinedEnvironmentValues(
-    workspace.environment,
-    EXPO_INLINED_NAME,
+  // Secret-named values (script assignments, the child environment and .env files) and every EXPO_PUBLIC_* value are masked: Expo inlines the latter into the bundle the run archives. The shared redaction covers secret shapes. A value that is a URL is masked in the URL parser's spelling too, so a request the page sends to it keeps none of its path.
+  const maskedValues = withParsedUrlSpellings(
+    inlinedEnvironmentValues(workspace.environment, EXPO_INLINED_NAME),
   )
   const maskText = (text: string): string => maskKnownValues(text, maskedValues)
   const app = launchDevelopmentServer(

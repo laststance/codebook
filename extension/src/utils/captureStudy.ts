@@ -17,6 +17,7 @@ import { maskLearningSummaryText } from './maskLearningSummaryText'
 import { observationOfFormat } from './observationOfFormat'
 import { projectSavedOperations } from './projectSavedOperations'
 import { redactPreparedConfiguration } from './redactPreparedConfiguration'
+import { savedPageRequestsOf } from './savedPageRequestsOf'
 import {
   studyFormatOfEvidence,
   studyRulesVersionOf,
@@ -114,8 +115,8 @@ export async function captureStudy(
         throw new Error(
           'Configured snapshot differs from its committed source/receipt.',
         )
-      // The format 8 pause fields are kept or dropped once, by observationOfFormat, when the study is assembled below.
-      // `preparationRequest` and `pageRequests` are live fields of the run resource; they are never saved, so the strict observation schema never sees them.
+      // The format 8 pause fields and `pageRequests` are kept or dropped once, by observationOfFormat, when the study is assembled below; `pageRequests` is the pause's own fact, key for key (format 26), kept only when the saved schema accepts it, so one fact never fails the whole save.
+      // `preparationRequest` is a live field of the run resource; it is never saved, so the strict observation schema never sees it.
       const {
         preparationRequest: _preparationRequest,
         pageRequests: _pageRequests,
@@ -124,6 +125,7 @@ export async function captureStudy(
       observations.push(
         configuredObservationSchema.parse({
           ...saved,
+          ...savedPageRequestsOf(snapshot, record.runtime),
           snapshotUri,
           interpretations,
         }),
@@ -237,7 +239,7 @@ export async function captureStudy(
     redactedConfiguration,
     runtime?.nextPackageRoot,
   )
-  // Fixed by the sealed configuration, except that a Next study takes format 12 from its first module-evaluation or preparation observation on; the runtime's format 8 pause fields are written only in format 8 rules.
+  // Fixed by the sealed configuration, except that a Next study takes format 12 from its first module-evaluation or preparation observation on, and a version 3 study takes format 26 from its first pause with a pageRequests fact on; the runtime's format 8 pause fields are written only in format 8 rules.
   const studyVersion = studyFormatOfEvidence(
     canonicalConfiguration,
     observations,
@@ -251,7 +253,7 @@ export async function captureStudy(
     record.profile === REPOSITORY_BROWSER_PROFILE
       ? {
           // A study of ordered operations has its own format, so an older Codebook lists it as saved by a newer one instead of failing on its schema.
-          // The format follows the sealed configuration, except that a Next study moves once from format 8 or 9 to 12 at its first module-evaluation or preparation observation (assertStudyCheckpoint allows only that move).
+          // The format follows the sealed configuration, except that a Next study moves from format 8 or 9 to 12, 13 or 14 at its first observation that needs one, and any version 3 study to 26 at its first pageRequests fact (assertStudyCheckpoint allows only those moves).
           version: studyVersion,
           configuration: canonicalConfiguration,
           configurationHash: sha256(JSON.stringify(canonicalConfiguration)),

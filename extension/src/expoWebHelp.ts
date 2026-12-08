@@ -18,6 +18,7 @@ import {
   type EXPO_WEB_REFUSAL_REASONS,
 } from './expoWebRefusals'
 import { packageRootAnchor } from './nextHelp'
+import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
 import { VITE_NESTED_CONFIGURATION } from './viteHelp'
 
 /**
@@ -202,7 +203,7 @@ export function expoWebHelp() {
         'A saved-session setup does not start Expo. When only an Expo app is ready and a root run without session "fresh" lands on a sign-in path (SIGN_IN_REQUIRED), the usual saved-session recovery cannot run for it. This does not make a screen behind sign-in unreachable: with apiServer, sign in within the run (apiServer.signInInRun) and no saved session is needed; otherwise tell the learner, and either declare initialStorage or explain from the source instead.',
       ],
       apiServer: expoWebApiServerHelp(),
-      studies: `An expo-web-dev run is saved as study format ${EXPO_WEB_STUDY_VERSION} (.study.v${EXPO_WEB_STUDY_VERSION}.json) with its retained configuration and expoVersion, whether packageRoot is absent, "." or a nested folder. An older Codebook lists a format ${EXPO_WEB_STUDY_VERSION} study as saved by a newer Codebook; update Codebook to open it. It replays from recorded evidence after the app has stopped.`,
+      studies: `An expo-web-dev run is saved as study format ${EXPO_WEB_STUDY_VERSION} (.study.v${EXPO_WEB_STUDY_VERSION}.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with its retained configuration and expoVersion, whether packageRoot is absent, "." or a nested folder. An older Codebook lists a format ${EXPO_WEB_STUDY_VERSION} study as saved by a newer Codebook; update Codebook to open it. It replays from recorded evidence after the app has stopped.`,
     },
   }
 }

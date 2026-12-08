@@ -10,6 +10,7 @@ import {
   NEXT_LIBRARY_STUDY_VERSION,
   OPERATIONS_STUDY_VERSION,
   PACKAGE_ROOT_STUDY_VERSION,
+  PAGE_REQUESTS_STUDY_VERSION,
   PRESS_STUDY_VERSION,
   REACT_SCRIPTS_LIBRARY_STUDY_VERSION,
   REACT_SCRIPTS_STUDY_VERSION,
@@ -39,6 +40,19 @@ import { declaresStopHold } from './declaresStopHold'
 
 /** What the helpers here read of a saved study: its format number and its sealed configuration. */
 type StudyFormatSubject = Pick<ConfiguredStudy, 'version' | 'configuration'>
+
+/** The fields of an observation the evidence rules read: the format 12 to 14 fields and the format 26 fact. */
+type FormatEvidence = {
+  scope?: string
+  attribution?: string
+  execution?: string
+  pageRequests?: unknown
+}
+
+/** What the helpers that read observations take of a saved study: its format number, its sealed configuration and its observations. */
+type StudyEvidenceSubject = StudyFormatSubject & {
+  observations: readonly FormatEvidence[]
+}
 
 /**
  * Reads the package folder a configuration declares, whatever shape holds it.
@@ -239,19 +253,21 @@ export function studyFormatOfConfiguration(
 }
 
 /**
- * Gives the format whose configuration-derived rules a saved study follows: its own version, except that a format 21, 22, 24 or 25 study follows the rules of the format its configuration takes without the press.
- * Why it exists: formats 21 and 22 keep every fact the underlying run's format keeps (`apiRequest`, library facts, evidence rules); the sites that compare a study version with a specific format for such a rule ask here instead of reading `study.version`. Called by {@link evidenceFormatOfStudy}, {@link assertObservationFormatFields}, {@link observationOfFormat}, {@link captureStudy} and {@link validateConfiguredStudyEvidence}.
+ * Gives the format whose configuration-derived rules a saved study follows: its own version, except that a format 21, 22, 24, 25 or 26 study follows the rules of the format its configuration takes without the press.
+ * Why it exists: formats 21 and 22 keep every fact the underlying run's format keeps (`apiRequest`, library facts, evidence rules); the sites that compare a study version with a specific format for such a rule ask here instead of reading `study.version`. Format 26 keeps the rules of its base format, whose configuration-derived rules are these too (formats 12 to 14 follow the rules of the Next format 8 or 9 they move from). Called by {@link evidenceFormatOfStudy}, {@link assertObservationFormatFields}, {@link observationOfFormat}, {@link captureStudy} and {@link validateConfiguredStudyEvidence}.
  * @param study - The saved study, or anything with its `version` and `configuration`.
- * @returns `study.version`, or for format 21 and 22 the format {@link studyFormatWithoutPress} gives its configuration.
+ * @returns `study.version`, or for formats 21, 22, 24, 25 and 26 the format {@link studyFormatWithoutPress} gives its configuration.
  * @example
  * studyRulesVersionOf({ version: 21, configuration: viteApiServerPressConfiguration }) // => 20
+ * studyRulesVersionOf({ version: 26, configuration: expoApiServerConfiguration }) // => 19
  * studyRulesVersionOf({ version: 8, configuration }) // => 8
  */
 export function studyRulesVersionOf(study: StudyFormatSubject): number {
   return study.version === PRESS_STUDY_VERSION ||
     study.version === REVERSE_PROXY_STUDY_VERSION ||
     study.version === HOLD_STUDY_VERSION ||
-    study.version === ENTRY_BROWSER_STUDY_VERSION
+    study.version === ENTRY_BROWSER_STUDY_VERSION ||
+    study.version === PAGE_REQUESTS_STUDY_VERSION
     ? studyFormatWithoutPress(study.configuration)
     : study.version
 }
@@ -299,23 +315,19 @@ export function isApiRouteObservation(observation: {
 }
 
 /**
- * Gives the format a save takes once its observations are known: the configuration's format ({@link studyFormatOfConfiguration}), except that a Next study (format 8 or 9) holding an API-route observation takes {@link API_ROUTE_STUDY_VERSION}, one holding a route-handler observation takes {@link ROUTE_HANDLER_STUDY_VERSION} and one holding a module-evaluation or preparation observation takes {@link MODULE_EVALUATION_STUDY_VERSION}.
- * Called by {@link captureStudy} at every checkpoint. A study moves from 8 or 9 to 12, 13 or 14 at the first such observation, from 12 to 13 or 14 and from 13 to 14 at the first route-handler or API-route one, and never back, because observations are never removed; every other study keeps the format of its configuration byte for byte.
+ * Gives the format a save takes without its `pageRequests` facts: the configuration's format ({@link studyFormatOfConfiguration}), except that a Next study (format 8 or 9) holding an API-route observation takes {@link API_ROUTE_STUDY_VERSION}, one holding a route-handler observation takes {@link ROUTE_HANDLER_STUDY_VERSION} and one holding a module-evaluation or preparation observation takes {@link MODULE_EVALUATION_STUDY_VERSION}.
+ * Why it exists: it is the format a study takes without the fact, and so the base format whose rules a format 26 study keeps. Called by {@link studyFormatOfEvidence} and {@link baseStudyFormatOf}.
  * @param configuration - The sealed configuration of the run.
  * @param observations - The observations saved so far.
- * @returns The study format to write.
+ * @returns A format from 6 to 25.
  * @example
- * studyFormatOfEvidence(rootServerStopConfiguration, [{ scope: 'module' }]) // => 12
- * studyFormatOfEvidence(rootServerStopConfiguration, [{ scope: 'module' }, { execution: 'route-handler' }]) // => 13
- * studyFormatOfEvidence(rootServerStopConfiguration, [{ execution: 'route-handler' }, { execution: 'api-route' }]) // => 14
+ * baseFormatOfEvidence(rootServerStopConfiguration, [{ scope: 'module' }]) // => 12
+ * baseFormatOfEvidence(rootServerStopConfiguration, [{ scope: 'module' }, { execution: 'route-handler' }]) // => 13
+ * baseFormatOfEvidence(rootServerStopConfiguration, [{ execution: 'route-handler' }, { execution: 'api-route' }]) // => 14
  */
-export function studyFormatOfEvidence(
+function baseFormatOfEvidence(
   configuration: ConfiguredStudy['configuration'],
-  observations: readonly {
-    scope?: string
-    attribution?: string
-    execution?: string
-  }[],
+  observations: readonly FormatEvidence[],
 ): ConfiguredStudy['version'] {
   const format = studyFormatOfConfiguration(configuration)
   const isNextServerFormat =
@@ -333,21 +345,79 @@ export function studyFormatOfEvidence(
 }
 
 /**
- * Says whether a later checkpoint may carry a different format than the one before it: the move of a Next study from format 8 or 9 to format 12 ({@link studyFormatOfEvidence} makes it at the first module-evaluation or preparation observation), with the first route-handler observation the move from 8, 9 or 12 to format 13, and with the first API-route observation the move from 8, 9, 12 or 13 to format 14.
- * Called by {@link assertStudyCheckpoint}; every other format change of a saved study is refused.
+ * Gives the format a save takes once its observations are known: {@link PAGE_REQUESTS_STUDY_VERSION} for a version 3 study in which any observation holds `pageRequests`, else the format the study takes without the fact ({@link baseFormatOfEvidence}).
+ * Called by {@link captureStudy} at every checkpoint. A study moves from 8 or 9 to 12, 13 or 14 at the first such observation, from 12 to 13 or 14 and from 13 to 14 at the first route-handler or API-route one, and from any format 7 to 25 to 26 at the first observation that holds a `pageRequests` fact; never back, because observations are never removed. Every other study keeps the format of its configuration byte for byte.
+ * @param configuration - The sealed configuration of the run.
+ * @param observations - The observations saved so far.
+ * @returns The study format to write.
+ * @example
+ * studyFormatOfEvidence(rootServerStopConfiguration, [{ scope: 'module' }]) // => 12
+ * studyFormatOfEvidence(rootServerStopConfiguration, [{ execution: 'route-handler' }, { execution: 'api-route' }]) // => 14
+ * studyFormatOfEvidence(browserOnlyConfiguration, [{ pageRequests: fact }]) // => 26
+ */
+export function studyFormatOfEvidence(
+  configuration: ConfiguredStudy['configuration'],
+  observations: readonly FormatEvidence[],
+): ConfiguredStudy['version'] {
+  // Only a version 3 run observes the page's requests; its first fact makes the study format 26, which keeps the rules of the format below.
+  if (
+    configuration.version === OPERATIONS_CONFIG_VERSION &&
+    observations.some((observation) => observation.pageRequests !== undefined)
+  )
+    return PAGE_REQUESTS_STUDY_VERSION
+  return baseFormatOfEvidence(configuration, observations)
+}
+
+/**
+ * Gives a saved study's base format: its own format, except that a format 26 study's is the format the same study takes without its `pageRequests` facts.
+ * Why it exists: format 26 keeps every field and rule of its base format, which its configuration and its observations decide (formats 12 to 14 included), so the readers of those rules ask here instead of reading `study.version`. Called by {@link validateConfiguredStudyEvidence}, {@link assertObservationFormatFields} and {@link isCheckpointFormatKept}.
+ * @param study - The saved study, or anything with its `version`, `configuration` and `observations`.
+ * @returns `study.version`, or for format 26 a format from 7 to 25.
+ * @example
+ * baseStudyFormatOf({ version: 26, configuration: rootServerStopConfiguration, observations: [{ execution: 'route-handler', pageRequests: fact }] }) // => 13
+ * baseStudyFormatOf({ version: 8, configuration: rootServerStopConfiguration, observations: [] }) // => 8
+ */
+export function baseStudyFormatOf(study: StudyEvidenceSubject): number {
+  return study.version === PAGE_REQUESTS_STUDY_VERSION
+    ? baseFormatOfEvidence(study.configuration, study.observations)
+    : study.version
+}
+
+/**
+ * Says whether a later checkpoint may carry a different format than the one before it, because an observation moved it ({@link studyFormatOfEvidence}): the move of a Next study from format 8 or 9 to format 12 at the first module-evaluation or preparation observation, with the first route-handler observation the move from 8, 9 or 12 to format 13, with the first API-route observation the move from 8, 9, 12 or 13 to format 14, and with the first `pageRequests` fact the move from any version 3 format 7 to 25 to format 26.
+ * Called by {@link isCheckpointFormatKept} for a study's format and for its base format; every other format change of a saved study is refused.
  * @param prior - The format of the kept checkpoint.
  * @param next - The format of the checkpoint being saved.
- * @returns `true` for 8 or 9 followed by 12, for 8, 9 or 12 followed by 13, and for 8, 9, 12 or 13 followed by 14.
+ * @returns `true` for 8 or 9 followed by 12, for 8, 9 or 12 followed by 13, for 8, 9, 12 or 13 followed by 14, and for 7 to 25 followed by 26.
  * @example
- * isModuleEvaluationUpgrade(9, 12) // => true
- * isModuleEvaluationUpgrade(12, 13) // => true
- * isModuleEvaluationUpgrade(13, 14) // => true
- * isModuleEvaluationUpgrade(13, 12) // => false
+ * isEvidenceFormatMove(9, 12) // => true
+ * isEvidenceFormatMove(13, 14) // => true
+ * isEvidenceFormatMove(21, 26) // => true
+ * isEvidenceFormatMove(13, 12) // => false
+ * isEvidenceFormatMove(26, 25) // => false
  */
-export function isModuleEvaluationUpgrade(
-  prior: number,
-  next: number,
-): boolean {
+export function isEvidenceFormatMove(prior: number, next: number): boolean {
+  // Every version 3 format below 26 moves to 26 at the checkpoint that holds the run's first pageRequests fact.
+  if (next === PAGE_REQUESTS_STUDY_VERSION)
+    return (
+      prior >= OPERATIONS_STUDY_VERSION && prior < PAGE_REQUESTS_STUDY_VERSION
+    )
+  return isNextEvidenceFormatMove(prior, next)
+}
+
+/**
+ * Says whether a Next study may move between two of its evidence formats from one checkpoint of a run to the next: to module evaluation (12), route handler (13) or API route (14).
+ * Why it exists: such a study takes its format from the first observation that holds the matching field, so a later checkpoint may name a later format; called by {@link isEvidenceFormatMove} for every move that does not end at {@link PAGE_REQUESTS_STUDY_VERSION}.
+ * @param prior - The format of the earlier checkpoint.
+ * @param next - The format of the later checkpoint.
+ * @returns
+ * - `true` for a move to 14 from 8, 9, 12 or 13, to 13 from 8, 9 or 12, and to 12 from 8 or 9
+ * - `false` for every other pair
+ * @example
+ * isNextEvidenceFormatMove(8, 13) // => true
+ * isNextEvidenceFormatMove(13, 8) // => false
+ */
+function isNextEvidenceFormatMove(prior: number, next: number): boolean {
   const isFromNextFormat =
     prior === SERVER_RENDER_STUDY_VERSION ||
     prior === PACKAGE_ROOT_STUDY_VERSION
@@ -360,6 +430,28 @@ export function isModuleEvaluationUpgrade(
   if (next === ROUTE_HANDLER_STUDY_VERSION)
     return isFromNextFormat || prior === MODULE_EVALUATION_STUDY_VERSION
   return next === MODULE_EVALUATION_STUDY_VERSION && isFromNextFormat
+}
+
+/**
+ * Says whether a later checkpoint of a run keeps the format rule of the kept one: its format and its base format ({@link baseStudyFormatOf}) each stay the same or make a move {@link isEvidenceFormatMove} allows.
+ * Why it exists: a format 26 study keeps its number while its base format may still move (8 to 13 at a later route-handler observation), and that base move follows the rule a study without the fact follows. Called by {@link assertStudyCheckpoint}.
+ * @param prior - The kept checkpoint.
+ * @param next - The checkpoint being saved.
+ * @returns `true` when the format and the base format are each kept or moved by an allowed move.
+ * @example
+ * isCheckpointFormatKept({ version: 8, configuration, observations: [] }, { version: 26, configuration, observations: [{ pageRequests: fact }] }) // => true
+ * isCheckpointFormatKept({ version: 26, configuration, observations: [routeHandlerPause] }, { version: 26, configuration, observations: [browserPause] }) // => false (base 13 to 8)
+ */
+export function isCheckpointFormatKept(
+  prior: StudyEvidenceSubject,
+  next: StudyEvidenceSubject,
+): boolean {
+  const isKeptOrMoved = (from: number, to: number): boolean =>
+    from === to || isEvidenceFormatMove(from, to)
+  return (
+    isKeptOrMoved(prior.version, next.version) &&
+    isKeptOrMoved(baseStudyFormatOf(prior), baseStudyFormatOf(next))
+  )
 }
 
 /**
@@ -416,21 +508,21 @@ export function usesServerRenderEvidence(study: StudyFormatSubject): boolean {
 }
 
 /**
- * Says whether a saved format number is written only from a version 3 configuration (formats 7 to 25), which no study of version 1 or 2 may carry.
+ * Says whether a saved format number is written only from a version 3 configuration (formats 7 to 26), which no study of version 1 or 2 may carry.
  * Called by {@link validateConfiguredStudyEvidence} for the version 1 and 2 configurations.
  * @param version - The study's saved format.
  * @returns `true` for the formats written only from a version 3 configuration.
- * @example isOperationsStudyFormat(8) // => true
+ * @example isOperationsStudyFormat(26) // => true
  */
 export function isOperationsStudyFormat(version: number): boolean {
   return (
     version >= OPERATIONS_STUDY_VERSION &&
-    version <= ENTRY_BROWSER_STUDY_VERSION
+    version <= PAGE_REQUESTS_STUDY_VERSION
   )
 }
 
 /**
- * Gives the one format a version 3 configuration is readable in when a feature of its own decides it: 25 for a browser stop at the entry load, 24 for a stop `hold`, 23 for the static-page adapter, in that order of precedence.
+ * Gives the one format a version 3 configuration is readable in when a feature of its own decides it: 25 for a browser stop at the entry load, 24 for a stop `hold`, 23 for the static-page adapter, in that order of precedence. A format 26 study of such a configuration has this format as its base format, which is what is judged.
  * Called by {@link isReadableStudyFormatOfConfiguration}.
  * @param configuration - A version 3 configuration.
  * @returns The only readable format; `undefined` when none of those features is declared.
@@ -448,7 +540,7 @@ function onlyReadableFormatOf(
 }
 
 /**
- * Says whether a saved format number is one of the compatibility formats (21 press, 22 reverse proxy, 23 static page, 24 hold, 25 entry-load browser stop), which hold a configuration only when its own feature is declared.
+ * Says whether a saved format number is one of the compatibility formats (21 press, 22 reverse proxy, 23 static page, 24 hold, 25 entry-load browser stop), which hold a configuration only when its own feature is declared. Format 26 is none of them: it holds every version 3 configuration, over its base format.
  * Called by {@link isReadableStudyFormatOfConfiguration}.
  * @param version - The study's saved format.
  * @returns `true` for 21 to 25.
@@ -482,9 +574,9 @@ function declaresFormatKeyOfItsOwn(
 
 /**
  * Says whether a saved version 3 study's format is one a reader accepts for its configuration.
- * Why it exists: 0.2.72.0 saved every version 3 study, server stops included, as format 7, so a reader accepts format 7 for any configuration format 7 can express (`operations` present, no stop with `afterOperation: 0`); {@link studyFormatOfConfiguration} fixes only the format a new save takes. A configuration with a package folder other than `"."` is readable in format 9 (Next) or 10 (Vite) only, and each of those formats only for its own adapter's configuration.
+ * Why it exists: 0.2.72.0 saved every version 3 study, server stops included, as format 7, so a reader accepts format 7 for any configuration format 7 can express (`operations` present, no stop with `afterOperation: 0`); {@link studyFormatOfConfiguration} fixes only the format a new save takes. A configuration with a package folder other than `"."` is readable in format 9 (Next) or 10 (Vite) only, and each of those formats only for its own adapter's configuration. Format 26 holds every version 3 configuration and is judged by its base format, which its observations decide, so the caller passes {@link baseStudyFormatOf}'s answer.
  * Called by {@link validateConfiguredStudyEvidence}.
- * @param version - The study's saved format.
+ * @param version - The study's saved format, or a format 26 study's base format.
  * @param configuration - The study's version 3 configuration.
  * @returns `true` when the format is the one a new save takes, or format 7 for a configuration format 7 can express.
  * @example isReadableStudyFormatOfConfiguration(7, configurationWithServerActionStop) // => true

@@ -1,6 +1,7 @@
 import { REDACTION_MASK, URL_PARSER_TRIMMED_MAX_CODE_UNIT } from '../constants'
 
 import { canonicalUrlText } from './canonicalUrlText'
+import { pathQueryAndFragmentOf } from './pathQueryAndFragmentOf'
 
 /** Where a part of a URL's text ends: a `/` between path segments, the `?` that starts the query or the `#` that starts the fragment. */
 const URL_PART_BOUNDARY = /[/?#]/
@@ -96,7 +97,7 @@ function pathBeforeOffset(pathname: string, secretStart: number): string {
 /**
  * Gives the path of a request as the page request log keeps it, cut at the first learner secret: the whole segments before the segment that holds a secret, then one `[masked]` segment, and nothing of the query or the fragment.
  *
- * Why it exists: a page that puts a learner secret raw into a request path may spell it differently once the URL parser has run (escapes in either case, a `?` that starts the query, a trailing space cut off), and masking each spelling in the text missed one in every review round. The sent URL and each secret are compared in one canonical form ({@link canonicalUrlText}), once, and a secret found in the path fails closed by path segment. Called by {@link PageRequestLog.start} for each accepted request, with the secrets the learner typed so far.
+ * Why it exists: a page that puts a learner secret raw into a request path may spell it differently once the URL parser has run (escapes in either case, a `?` that starts the query, a trailing space cut off), and masking each spelling in the text missed one in every review round. The sent URL and each secret are compared in one canonical form ({@link canonicalUrlText}), once, and a secret found in the path fails closed by path segment. Called by {@link keptRequestPathOf} for each request a fact keeps (the page request log's and the API request attribution's), with the secrets the learner typed so far.
  *
  * The sent URL is read without its user name and password, so no credential reaches the path. A secret that holds a `.` or `..` segment (also right before a `?` or `#` of its own, which ends its path part) cannot be found in a parsed path, because the parser removes such segments: while the run holds one, every path reads `/[masked]`.
  * @param url - The parsed request URL (its user name and password are ignored).
@@ -123,12 +124,10 @@ export function maskPathFromLearnerSecret(
         .some((part) => part === '.' || part === '..')
     )
       return `/${REDACTION_MASK}`
-  // The URL as it was sent after its origin, without user name and password: the path, the query and the fragment, an empty query's `?` and an empty fragment's `#` included.
-  const withoutCredentials = new URL(url.href)
-  withoutCredentials.username = ''
-  withoutCredentials.password = ''
-  const sent = withoutCredentials.href.slice(withoutCredentials.origin.length)
-  const secretStart = earliestSecretStart(canonicalUrlText(sent), spellings)
+  const secretStart = earliestSecretStart(
+    canonicalUrlText(pathQueryAndFragmentOf(url)),
+    spellings,
+  )
   // A secret wholly in the query or the fragment leaves the path as it is.
   if (
     secretStart === undefined ||

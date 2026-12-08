@@ -1,7 +1,7 @@
 import type { RetainedStudy } from '../retainedStudySchemas'
 
 import { assertOperationRecordsAdvance } from './assertOperationRecordsAdvance'
-import { isModuleEvaluationUpgrade } from './studyFormatOfConfiguration'
+import { isCheckpointFormatKept } from './studyFormatOfConfiguration'
 
 /** Preserves accepted identity/evidence when {@link LearningLibrary} advances a checkpoint under its writer lock. @example assertStudyCheckpoint(previous, next) // throws if captured facts changed */
 export function assertStudyCheckpoint(
@@ -15,9 +15,8 @@ export function assertStudyCheckpoint(
   // Configured intent, copied sources and admitted operation become immutable once acquired.
   {
     if (
-      // A Next study moves from format 8 or 9 to 12 at its first module-evaluation or preparation observation, and from 8, 9 or 12 to 13 at its first route-handler observation, with the configuration unchanged.
-      (study.version !== prior.version &&
-        !isModuleEvaluationUpgrade(prior.version, study.version)) ||
+      // A Next study moves from format 8 or 9 to 12 at its first module-evaluation or preparation observation, and from 8, 9 or 12 to 13 at its first route-handler observation; any version 3 study moves to 26 at its first pageRequests fact, and a format 26 study's base format moves by the same rule; all with the configuration unchanged.
+      !isCheckpointFormatKept(prior, study) ||
       prior.configurationHash !== study.configurationHash ||
       JSON.stringify(prior.configuration) !==
         JSON.stringify(study.configuration)

@@ -13,6 +13,7 @@ import {
   REPOSITORY_SETUP_TIMEOUT_MS,
 } from './constants'
 import { LIBRARY_STOP_REASONS, packageRootAnchor } from './nextHelp'
+import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
 import {
   REACT_SCRIPTS_REFUSAL_CODES,
   reactScriptsHelpAnchor,
@@ -183,8 +184,7 @@ function reactScriptsLibraryHelp() {
       'A react-scripts installation whose webpack configuration the preload cannot wrap is refused after the first compile (library-redirect-not-applied) before the browser opens, so nothing ran on the installed copy; a new run without library then uses the installed copy.',
       'Yarn and Bun repositories are refused (package-manager-unsupported); the Example runs its installed copy.',
     ],
-    studies:
-      'A react-scripts-dev run that declares library is saved as study format 17 (.study.v17.json) with its retained configuration and the library facts; a run without library keeps the format it takes today. An older Codebook lists a format 17 study as saved by a newer Codebook; update Codebook to open it. The replay reads only the saved facts and recorded evidence.',
+    studies: `A react-scripts-dev run that declares library is saved as study format 17 (.study.v17.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with its retained configuration and the library facts; a run without library keeps the format it takes today. An older Codebook lists a format 17 study as saved by a newer Codebook; update Codebook to open it. The replay reads only the saved facts and recorded evidence.`,
     sample: REACT_SCRIPTS_LIBRARY_CONFIGURATION,
   }
 }
@@ -298,8 +298,7 @@ export function reactScriptsHelp() {
         "Codebook sets CI=true, HOST, PORT and BROWSER for a react-scripts start, overriding the start script's assignments of the same names (PORT is set to the value the script declares, else 3000); a CI, HOST or BROWSER assignment of the script has no effect.",
         'Browser stops only: participant "server" is refused with react-scripts-dev.',
       ],
-      studies:
-        'A react-scripts-dev run is saved as study format 11 (.study.v11.json) with its retained configuration, whether packageRoot is absent, "." or a nested folder. An older Codebook lists a format 11 study as saved by a newer Codebook; update Codebook to open it. It replays from recorded evidence after the app has stopped.',
+      studies: `A react-scripts-dev run is saved as study format 11 (.study.v11.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with its retained configuration, whether packageRoot is absent, "." or a nested folder. An older Codebook lists a format 11 study as saved by a newer Codebook; update Codebook to open it. It replays from recorded evidence after the app has stopped.`,
     },
   }
 }

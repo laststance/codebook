@@ -17,6 +17,7 @@ import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { decodeConfiguredStudy } from '../utils/decodeConfiguredStudy'
+import { baseStudyFormatOf } from '../utils/studyFormatOfConfiguration'
 
 import { capturePagesServerRun } from './utils/capturePagesServerStudy'
 import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
@@ -77,7 +78,7 @@ function plain<Value>(value: Value): Value {
  * @param context - The test, which removes the folder.
  * @param study - The study to save.
  * @returns The file names in the library folder.
- * @example await savedFileNames(context, study) // => ['<id>.study.v9.json', …]
+ * @example await savedFileNames(context, study) // => ['<id>.study.v26.json', …]
  */
 async function savedFileNames(
   context: TestContext,
@@ -89,8 +90,8 @@ async function savedFileNames(
   return readdir(directory)
 }
 
-// protects=AC 1/E12: a Pages server stop in getStaticProps of an app below a decoy root runs, saves as format 9 with packageRoot, and the saved study replays its recorded values, also after the package folder is removed; fails_when=the entry/route/seal read the decoy root (the run fails or pauses elsewhere), the study is saved without packageRoot or as another format, or the replay needs the folder; no_claim=a real Next server or editor (scripted inspector, stand-in launcher)
-test('a getStaticProps stop of a Pages app below the repository root saves as format 9 and replays after the app folder is removed', async (context) => {
+// protects=AC 1/E12: a Pages server stop in getStaticProps of an app below a decoy root runs, saves as format 26 over the format 9 rules (its pause carries its pageRequests fact) with packageRoot, and the saved study replays its recorded values, also after the package folder is removed; fails_when=the entry/route/seal read the decoy root (the run fails or pauses elsewhere), the study is saved without packageRoot or as another format, or the replay needs the folder; no_claim=a real Next server or editor (scripted inspector, stand-in launcher)
+test('a getStaticProps stop of a Pages app below the repository root saves as format 26 over the format 9 rules and replays after the app folder is removed', async (context) => {
   // Arrange
   const { study, run } = await capturePagesServerRun(
     context,
@@ -104,14 +105,15 @@ test('a getStaticProps stop of a Pages app below the repository root saves as fo
   // not cleanup: deletes a path the code under test must find missing
   await rm(packageDirectory, { recursive: true, force: true })
   const replayedAfter = await replaySavedServerStop(context, study)
-  // Assert
-  assert.equal(study.version, 9)
+  // Assert: format 26 over the format 9 rules, since the pause carries its pageRequests fact (Cycle 0167)
+  assert.equal(study.version, 26)
+  assert.equal(baseStudyFormatOf(study), 9)
   assert.equal(
     'packageRoot' in study.configuration && study.configuration.packageRoot,
     'examples/react/nextjs',
   )
   assert.equal(
-    files.some((file) => file.endsWith('.study.v9.json')),
+    files.some((file) => file.endsWith('.study.v26.json')),
     true,
   )
   assert.equal(
@@ -119,7 +121,7 @@ test('a getStaticProps stop of a Pages app below the repository root saves as fo
     `${PACKAGE_ROOT}/${PAGES_SERVER_PAGE_PATH}`,
   )
   for (const replayed of [replayedBefore, replayedAfter]) {
-    assert.equal(replayed.study.version, 9)
+    assert.equal(baseStudyFormatOf(replayed.study), 9)
     assert.equal(replayed.topFrameName, 'getStaticProps')
     assert.equal(replayed.topFrameLine, 6)
     assert.deepEqual(replayed.variables, [{ name: 'count', value: '3' }])
@@ -180,8 +182,8 @@ test('a packageRoot that links to the repository root serves no packageRoot, so 
   assert.equal(sha256(JSON.stringify(manifestBody)), manifestHash)
 })
 
-// protects=AC 3/E10: a packageRoot that is a symlinked alias inside the repository runs and the study saves the target's canonical path; fails_when=the alias is refused, the stop is judged outside the package, or the alias is saved; no_claim=an alias that leaves the repository (resolver tests)
-test('a symlinked alias packageRoot runs the target app and saves the target path in format 9', async (context) => {
+// protects=AC 3/E10: a packageRoot that is a symlinked alias inside the repository runs and the study, format 26 over the format 9 rules (its pause carries its pageRequests fact), saves the target's canonical path; fails_when=the alias is refused, the stop is judged outside the package, the study is saved as another format, or the alias is saved; no_claim=an alias that leaves the repository (resolver tests)
+test('a symlinked alias packageRoot runs the target app and saves the target path in format 26 over the format 9 rules', async (context) => {
   // Arrange
   const options = nestedPagesOptions({
     decoyRoot: true,
@@ -193,8 +195,9 @@ test('a symlinked alias packageRoot runs the target app and saves the target pat
     options,
     'getStaticProps',
   )
-  // Assert
-  assert.equal(study.version, 9)
+  // Assert: format 26 over the format 9 rules, since the pause carries its pageRequests fact (Cycle 0167)
+  assert.equal(study.version, 26)
+  assert.equal(baseStudyFormatOf(study), 9)
   assert.equal(
     'packageRoot' in study.configuration && study.configuration.packageRoot,
     'examples/react/nextjs',
@@ -219,8 +222,9 @@ test('a symlinked alias packageRoot run with an observed terminal learning step 
     JSON.parse(JSON.stringify(study)),
     study.workspaceKey,
   )
-  // Assert
-  assert.equal(study.version, 9)
+  // Assert: format 26 over the format 9 rules, since the pause carries its pageRequests fact (Cycle 0167)
+  assert.equal(study.version, 26)
+  assert.equal(baseStudyFormatOf(study), 9)
   assert.equal(
     run.state().configurationHash,
     sha256(JSON.stringify(study.configuration)),
@@ -247,8 +251,9 @@ test('a packageRoot that links to the repository root with an observed terminal 
     JSON.parse(JSON.stringify(study)),
     study.workspaceKey,
   )
-  // Assert
-  assert.equal(study.version, 8)
+  // Assert: format 26 over the root run's format 8 rules, since the pause carries its pageRequests fact (Cycle 0167)
+  assert.equal(study.version, 26)
+  assert.equal(baseStudyFormatOf(study), 8)
   assert.equal(
     run.state().configurationHash,
     sha256(JSON.stringify(study.configuration)),
@@ -267,8 +272,9 @@ test('a packageRoot that links to the repository root saves the root run format 
   }
   // Act
   const { study } = await capturePagesServerRun(context, options)
-  // Assert
-  assert.equal(study.version, 8)
+  // Assert: format 26 over the root run's format 8 rules, since the pause carries its pageRequests fact (Cycle 0167)
+  assert.equal(study.version, 26)
+  assert.equal(baseStudyFormatOf(study), 8)
   assert.equal('packageRoot' in study.configuration, false)
 })
 

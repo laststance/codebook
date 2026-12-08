@@ -2,6 +2,7 @@ import type {
   ConfiguredObservation,
   ConfiguredStudy,
 } from '../configuredStudySchemas'
+import { PAGE_REQUESTS_STUDY_VERSION } from '../constants'
 
 import {
   isApiServerStudyFormat,
@@ -10,14 +11,14 @@ import {
 } from './studyFormatOfConfiguration'
 
 /**
- * Shapes a pause snapshot's observation for the study format being written: format 8 keeps `execution`, `attribution`, `operationIndex`, `declaredIndex` and `executionIndex`, every earlier format drops them so a browser-only study stays the 0.2.72.0 shape.
- * Called by {@link captureStudy} for every observation, because the runtime puts those fields on every pause of every run.
+ * Shapes an observation by the evidence rules of its study: format 8 rules keep the observation (without `apiRequest` outside formats 19 and 20), format 7 rules drop the nine format 8 fields.
+ * Called by {@link observationOfFormat}.
  * @param observation - The observation built from a pause snapshot.
- * @param study - The study being written: its `version` from {@link studyFormatOfConfiguration} and its sealed `configuration`.
- * @returns The observation itself for format 8 rules (format 8, or format 9 or 10 with a server stop), else a copy without the format 8 fields.
- * @example observationOfFormat({ ...observation, declaredIndex: 0 }, { version: 7, configuration }).declaredIndex // => undefined
+ * @param study - The study being written.
+ * @returns The observation itself, or a copy without the fields its rules do not keep.
+ * @example observationOfRules({ ...observation, declaredIndex: 0 }, { version: 7, configuration }).declaredIndex // => undefined
  */
-export function observationOfFormat(
+function observationOfRules(
   observation: ConfiguredObservation,
   study: Pick<ConfiguredStudy, 'version' | 'configuration'>,
 ): ConfiguredObservation {
@@ -44,4 +45,29 @@ export function observationOfFormat(
     ...earlier
   } = observation
   return earlier
+}
+
+/**
+ * Shapes a pause snapshot's observation for the study format being written: format 8 keeps `execution`, `attribution`, `operationIndex`, `declaredIndex` and `executionIndex`, every earlier format drops them so a browser-only study stays the 0.2.72.0 shape; format 26 keeps the fields of its base format plus `pageRequests`, which every other format drops.
+ * Called by {@link captureStudy} for every observation, because the runtime puts those fields on every pause of every run.
+ * @param observation - The observation built from a pause snapshot.
+ * @param study - The study being written: its `version` from {@link studyFormatOfEvidence} and its sealed `configuration`.
+ * @returns The observation itself for format 8 rules (format 8, or format 9 or 10 with a server stop), else a copy without the format 8 fields; without `pageRequests` outside format 26.
+ * @example
+ * observationOfFormat({ ...observation, declaredIndex: 0 }, { version: 7, configuration }).declaredIndex // => undefined
+ * observationOfFormat({ ...observation, pageRequests: fact }, { version: 26, configuration }).pageRequests // => fact
+ */
+export function observationOfFormat(
+  observation: ConfiguredObservation,
+  study: Pick<ConfiguredStudy, 'version' | 'configuration'>,
+): ConfiguredObservation {
+  const shaped = observationOfRules(observation, study)
+  // `pageRequests` exists in format 26 only, beside the fields of its base format.
+  if (
+    study.version === PAGE_REQUESTS_STUDY_VERSION ||
+    shaped.pageRequests === undefined
+  )
+    return shaped
+  const { pageRequests: _pageRequests, ...withoutPageRequests } = shaped
+  return withoutPageRequests
 }

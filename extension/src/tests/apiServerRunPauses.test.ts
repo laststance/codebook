@@ -80,8 +80,8 @@ test('an API pause is tied to the one open page request and names its method and
   )
 })
 
-// Value: protects=an API pause's request fact, which is saved with the study, is cut at the segment that holds a secret the learner typed for the run, also when the page spelled it with lower-case escapes that the run's text mask does not know (Cycle 0166 ship review pass 3, structured P0); fails_when=the run does not hand its live learner secrets to the attribution, or the escaped path goes to the text mask as it is, so the fact and its sentence keep `caf%c3%a9`; no_claim=a real page's spelling of a secret, a secret a page encodes twice, how the secret was typed (it is put into the run's set directly)
-test('an API pause names its request path cut at the segment that holds a secret the learner typed, whatever escapes the page spelled', async (context) => {
+// Value: protects=an API pause's request fact, which is saved with the study, keeps nothing of a request path that holds a secret the learner typed for the run in a spelling with escapes the run's text mask does not know (Cycle 0166 ship review pass 3, structured P0; Cycle 0167 ship review pass 2 redesign: a path with an escape is kept as `/[masked]` whole); fails_when=the escaped path is kept, whole or cut at the secret's segment, so the fact and its sentence keep `caf%c3%a9` or `/api/users`; no_claim=a real page's spelling of a secret, a secret a page encodes twice, how the secret was typed (it is put into the run's set directly; the earlier-run test below drives the live secrets on a plain path)
+test('an API pause keeps nothing of a request path that holds a secret the learner typed in escapes', async (context) => {
   // Arrange: the learner's secret is known to the run, and the page sends it in an API path with lower-case escapes
   const harness = await apiServerRunHarness(context)
   await openOperation(harness)
@@ -99,15 +99,82 @@ test('an API pause names its request path cut at the segment that holds a secret
   assert.deepEqual(
     {
       path: fact.path,
-      sentenceNamesMaskedPath: fact.sentence.includes(
-        'POST /api/users/[masked]',
-      ),
+      sentenceNamesMaskedPath: fact.sentence.includes('POST /[masked],'),
       sentenceKeepsSecret: fact.sentence.includes('caf'),
     },
     {
-      path: '/api/users/[masked]',
+      path: '/[masked]',
       sentenceNamesMaskedPath: true,
       sentenceKeepsSecret: false,
+    },
+  )
+})
+
+// Value: protects=a secret the learner typed in an earlier run of the same service leaves nothing of the request path this run keeps at an API pause, in the apiRequest fact, its sentence and the pause's pageRequests alike (Cycle 0167 ship review pass 1, outside voice; pass 3, D19: any cut hides the whole path): both request facts read the service's secrets of every run through the run's control, as the chat's answers are masked with them; fails_when=the run cuts its request paths only at its own secrets, so `/api/users/typed-in-first-run` is kept in both facts, saved with the study and shown by the replay, or a part of the path is kept (`/api/users/[masked]` before D19); why_new=the test above puts the secret into the run's own set; seam=learnerSecretsOfRuns stands in for the service's read, which learnerSecretsOfRunsRequestPath.test.ts drives through a real service; no_claim=a real page and API (the harness sends the events)
+test('an API pause hides its request path for a secret the learner typed in an earlier run of the service, in apiRequest and pageRequests', async (context) => {
+  // Arrange: the service holds a secret typed in an earlier run; this run took none
+  const harness = await apiServerRunHarness(context, {
+    learnerSecretsOfRuns: () => new Set(['typed-in-first-run']),
+  })
+  await openOperation(harness)
+  sendApiRequest(harness, {
+    id: '7',
+    method: 'POST',
+    path: '/api/users/typed-in-first-run/rename?step=1',
+    type: 'Fetch',
+  })
+  // Act
+  await apiServerHit(harness)
+  const snapshot = await publishedPause(harness)
+  // Assert
+  const fact = factOf(snapshot) as { path?: string; sentence: string }
+  const pageRequests = snapshot.pageRequests
+  assert.ok(pageRequests?.available)
+  assert.deepEqual(
+    {
+      apiRequestPath: fact.path,
+      apiRequestSentenceKeepsSecret:
+        fact.sentence.includes('typed-in-first-run'),
+      pageRequestPaths: pageRequests.requests.map((request) => request.path),
+      pageRequestsSentenceKeepsSecret:
+        pageRequests.sentence.includes('typed-in-first-run'),
+    },
+    {
+      apiRequestPath: '/[masked]',
+      apiRequestSentenceKeepsSecret: false,
+      pageRequestPaths: ['/[masked]'],
+      pageRequestsSentenceKeepsSecret: false,
+    },
+  )
+})
+
+// Value: protects=an API pause's request fact, which is saved with the study, keeps nothing of an API path that holds the start of a learner secret the page put raw into it and that runs on into the URL fragment the protocol gives apart (`request.urlFragment`), as the page request log already reads it (Cycle 0167 ship review pass 2, outside voice; pass 3, D19: any cut hides the whole path); fails_when=the run hands the API request tracker `request.url` alone, so the secret's start `correct` stays in the apiRequest path and its sentence, saved with the study, or a part of the path is kept (`/api/search/[masked]` before D19); why_new=every earlier API pause test sends a URL without a fragment; seam=none; no_claim=a real browser's split of the URL (the harness sends the two fields by hand), how the secret was typed (it is put into the run's set directly)
+test('an API pause hides its request path for a learner secret that runs on into the URL fragment', async (context) => {
+  // Arrange: the learner's secret holds a #, and the page put it raw into an API path, so its end arrives as the URL's fragment
+  const harness = await apiServerRunHarness(context)
+  await openOperation(harness)
+  harness.run['learnerSecretValues'].add('correct#horse')
+  sendApiRequest(harness, {
+    id: '7',
+    method: 'POST',
+    path: '/api/search/correct',
+    urlFragment: '#horse',
+  })
+  // Act
+  await apiServerHit(harness)
+  const snapshot = await publishedPause(harness)
+  // Assert
+  const fact = factOf(snapshot) as { path?: string; sentence: string }
+  assert.deepEqual(
+    {
+      path: fact.path,
+      sentenceNamesCutPath: fact.sentence.includes('POST /[masked],'),
+      sentenceKeepsSecretStart: fact.sentence.includes('correct'),
+    },
+    {
+      path: '/[masked]',
+      sentenceNamesCutPath: true,
+      sentenceKeepsSecretStart: false,
     },
   )
 })

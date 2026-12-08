@@ -12,6 +12,7 @@ import { StudyService } from '../service'
 import { captureStudy } from '../utils/captureStudy'
 import { decodeConfiguredStudy } from '../utils/decodeConfiguredStudy'
 import { describeStudyLibraryLine } from '../utils/describeStudyLibraryLine'
+import { baseStudyFormatOf } from '../utils/studyFormatOfConfiguration'
 
 import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -171,12 +172,13 @@ async function savedLibraryStudy(
   return captureStudy(service, record, library.workspaceKey)
 }
 
-// protects=a Vite library run is saved as format 16 with the library facts of its final state, and the replay line reads the correspondence sentence from them; fails_when=the study keeps format 10, loses the facts, or saves them before the observation was finalized; no_claim=reload from disk (studyFormat16 covers the stored form) and the webview paint
-test('a library run is saved as format 16 with its final facts and the replay sentence', async (context) => {
+// protects=a Vite library run whose pause carries its pageRequests fact is saved as format 26 over the format 16 rules with the library facts of its final state, and the replay line reads the correspondence sentence from them; fails_when=the study is saved as another format or over the format 10 rules, loses the facts, or saves them before the observation was finalized; no_claim=reload from disk (studyFormat16 covers the stored form) and the webview paint
+test('a library run is saved as format 26 over the format 16 rules with its final facts and the replay sentence', async (context) => {
   // Arrange / Act
   const study = await savedLibraryStudy(context, 'packed')
-  // Assert
-  assert.equal(study?.version, 16)
+  // Assert: format 26 over the format 16 rules, since the pause carries its pageRequests fact (Cycle 0167)
+  assert.equal(study?.version, 26)
+  assert.equal(study && baseStudyFormatOf(study), 16)
   const facts: LibraryRunFacts | undefined =
     study && 'library' in study ? study.library : undefined
   assert.equal(facts?.observation, 'complete')

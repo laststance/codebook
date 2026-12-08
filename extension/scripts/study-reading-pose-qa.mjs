@@ -7,6 +7,7 @@ import { resolve } from 'node:path'
 
 import { projectStudy } from '../dist/studyModel.js'
 import { createConfiguredStudy } from '../dist/tests/utils/createConfiguredStudy.js'
+import { longestPageRequestsFact } from '../dist/tests/utils/longestPageRequestsFact.js'
 import { studyHtml } from '../dist/ui/studyHtml.js'
 import { decodeLearnerProgress } from '../dist/utils/decodeLearnerProgress.js'
 import { selectStudy } from '../dist/utils/selectStudy.js'
@@ -1410,6 +1411,344 @@ async function check(page, options, collected) {
         'Selected stop: Page load · Server render · app/lib/data.ts:23',
   })
 
+  // Cycle 0167 (Issue 421, Task 2): a format 26 replay names the page requests observed by the selected moment on a line of its own under the line that names the moment.
+  const postObserved =
+    "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet)."
+  /** The Observed moments of a replay whose selected moment is the server stop after operation 4, with the given page request sentence. */
+  const requestMoments = (pageRequestsSentence) => [
+    {
+      id: selectedId,
+      itemId: 'repository/book/node',
+      title: 'After operation 4 · Server action · app/lib/actions.ts:12',
+      pauseName: {
+        state: 'After operation 4',
+        kind: 'Server action',
+        path: 'app/lib/actions.ts',
+        line: 12,
+        text: 'After operation 4 · Server action · app/lib/actions.ts:12',
+      },
+      pageRequestsSentence,
+      at: '2026-11-02T00:00:00.000Z',
+      elapsedMs: 1000,
+    },
+  ]
+  /** A browser replay message presenting the server stop after operation 4, whose moment carries the given sentence; `step` is its distance from the first message. */
+  const requestReplay = (step, pageRequestsSentence) => ({
+    ...operationReplay(step, { operations: [], presentedMs: 1000 }),
+    moments: requestMoments(pageRequestsSentence),
+  })
+  /** A message of the same study read as history, with no recording open, whose selected moment carries the given sentence. */
+  const requestHistory = (step, pageRequestsSentence) => ({
+    ...options.message,
+    revision: revisionAt(step),
+    moments: requestMoments(pageRequestsSentence),
+  })
+  /** Reads the selected-observation block as the learner sees it: its lines, whether the page request line starts below the last character of the line before it, whether the block holds markup, and the stop announcement. */
+  const readRequestLine = () =>
+    page.evaluate(() => {
+      const block = document.getElementById('observation')
+      const text = block.textContent
+      const breakAt = text.indexOf('\n')
+      const box = (offset) => {
+        const range = document.createRange()
+        range.setStart(block.firstChild, offset)
+        range.setEnd(block.firstChild, offset + 1)
+        return range.getBoundingClientRect()
+      }
+      return {
+        lines: text.split('\n'),
+        ownLineBelow:
+          breakAt > 0 && box(breakAt + 1).top >= box(breakAt - 1).bottom - 0.5,
+        wrapsInside: block.scrollWidth <= block.clientWidth,
+        visible: block.checkVisibility(),
+        markupElements: block.childElementCount,
+        announcement: document.getElementById('pause-announcement').textContent,
+      }
+    })
+  const requestLineCases = []
+  for (const width of [960, 461]) {
+    await page.setViewportSize({ width, height: 640 })
+    await render(requestReplay(0, postObserved))
+    const line = await readRequestLine()
+    if (width === 960)
+      await page.screenshot({
+        path: `${options.output}/page-requests-line.png`,
+      })
+    requestLineCases.push({ width, line })
+  }
+  // protects=a learner who selects the server stop after operation 4 in a reopened replay reads, on its own line under the line that names that stop, the page's POST the run observed by then, wrapped inside the pane at the desktop layout's wide pane and its side column, while the stop announcement stays the stop's name; fails_when=the line is missing, joins the moment's line, lacks its "Page requests: " label, overflows the pane, or enters the stop announcement; no_claim=native webview fonts and theme (stand-ins: the Study message the host posts)
+  cases.push({
+    name: 'the selected moment of a replay shows its page request sentence on its own line under the line that names it, at 960 and 461 px',
+    actual: requestLineCases,
+    passed: requestLineCases.every(
+      ({ line }) =>
+        line.visible &&
+        line.lines.length === 2 &&
+        line.lines[0] ===
+          'After operation 4 · Server action · app/lib/actions.ts:12 · Recorded observation · 2.00 s' &&
+        line.lines[1] ===
+          "Page requests: Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet)." &&
+        line.ownLineBelow &&
+        line.wrapsInside &&
+        line.announcement ===
+          'Selected stop: After operation 4 · Server action · app/lib/actions.ts:12',
+    ),
+  })
+  // The history branch: the same study read without its recording, at a moment whose pause recorded no fact.
+  await page.setViewportSize({ width: 960, height: 640 })
+  await render(
+    requestHistory(0, 'Page requests were not recorded at this moment.'),
+  )
+  const historyLine = await readRequestLine()
+  // protects=a learner reading a saved moment as history, without its recording, still reads the page request line, and a moment whose pause recorded no fact says so without the "Page requests: " label; fails_when=the history branch drops the line, or the not-recorded sentence carries the label; no_claim=native webview fonts and theme (stand-ins: the Study message the host posts)
+  cases.push({
+    name: 'a moment read as history shows its page request line, and a moment without a recorded fact says so without the label',
+    actual: historyLine,
+    passed:
+      historyLine.visible &&
+      historyLine.lines.length === 2 &&
+      historyLine.lines[0].startsWith('Captured observation — history · ') &&
+      historyLine.lines[1] ===
+        'Page requests were not recorded at this moment.' &&
+      historyLine.ownLineBelow,
+  })
+  // A saved sentence is the page's own text: markup in a request path is shown as written.
+  await render(
+    requestReplay(
+      0,
+      "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /<b>bold</b> (40 ms after the input, no answer yet).",
+    ),
+  )
+  const markupLine = await readRequestLine()
+  // protects=a saved sentence whose request path holds markup reaches the learner as the characters the run saved, never as markup the pane runs or draws; fails_when=the pane parses the sentence as HTML, so a <b> element appears in the block or the tags disappear from the line; no_claim=every injection shape (the line is written as text only)
+  cases.push({
+    name: 'a page request sentence holding <b> is shown literally as text',
+    actual: markupLine,
+    passed:
+      markupLine.markupElements === 0 &&
+      markupLine.lines[1] ===
+        "Page requests: Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /<b>bold</b> (40 ms after the input, no answer yet).",
+  })
+  // The playhead moves before the first recorded stop: no observation is selected.
+  await render(requestReplay(0, postObserved))
+  const lineBeforeLeaving = await readRequestLine()
+  await publish({
+    ...requestReplay(1, postObserved),
+    model: { ...options.message.model, observation: undefined },
+  })
+  await waitUntilRendered(revisionAt(1))
+  const lineWithoutSelection = await readRequestLine()
+  // protects=with the playhead before the first recorded stop no page request line shows, also right after one showed, so no moment's requests read as the present state; fails_when=the line stays after the selection is gone, or the block keeps a second line; no_claim=the host's choice of the selected observation (studyWorkspacePageRequests.test.ts)
+  cases.push({
+    name: 'the page request line shown at a selected moment is gone when no observation is selected',
+    actual: { lineBeforeLeaving, lineWithoutSelection },
+    passed:
+      lineBeforeLeaving.lines.length === 2 &&
+      lineWithoutSelection.lines.length === 1 &&
+      lineWithoutSelection.lines[0] ===
+        'No source or values were observed by this recorded position.',
+  })
+  // A study saved before format 26 never kept the fact, so the host sends its moment without a page request sentence.
+  const [olderMoment] = requestMoments('').map(
+    ({ pageRequestsSentence: _none, ...moment }) => moment,
+  )
+  await render({ ...requestReplay(0, ''), moments: [olderMoment] })
+  const olderReplayLine = await readRequestLine()
+  await render({ ...requestHistory(0, ''), moments: [olderMoment] })
+  const olderHistoryLine = await readRequestLine()
+  // protects=a learner who reopens a study saved before format 26 reads the selected moment's line alone, in the replay and as history, with no page request line, no empty second line and no claim that requests were not recorded; fails_when=the pane writes a line for a moment without a sentence ("Page requests: undefined", the not-recorded sentence or a stray line break); no_claim=the host's choice to send no sentence for an older study (studyWorkspacePageRequests.test.ts), native webview fonts and theme (stand-ins: the Study message the host posts)
+  cases.push({
+    name: 'a moment of a study saved before format 26 shows no page request line, in the replay and read as history',
+    actual: { olderReplayLine, olderHistoryLine },
+    passed:
+      olderReplayLine.visible &&
+      olderReplayLine.lines.length === 1 &&
+      olderReplayLine.lines[0] ===
+        'After operation 4 · Server action · app/lib/actions.ts:12 · Recorded observation · 2.00 s' &&
+      olderHistoryLine.visible &&
+      olderHistoryLine.lines.length === 1 &&
+      olderHistoryLine.lines[0].startsWith('Captured observation — history · '),
+  })
+  // The longest sentence a run can save: eight 2,048-character paths with no space to break at.
+  const longestLineCases = []
+  for (const width of [960, 461]) {
+    await page.setViewportSize({ width, height: 640 })
+    await render(requestReplay(0, options.longestPageRequestsSentence))
+    const line = await readRequestLine()
+    const pageOverflows = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    )
+    if (width === 461)
+      await page.screenshot({
+        path: `${options.output}/page-requests-longest-line.png`,
+      })
+    longestLineCases.push({
+      width,
+      lineCount: line.lines.length,
+      labelled:
+        line.lines[1] ===
+        `Page requests: ${options.longestPageRequestsSentence}`,
+      ownLineBelow: line.ownLineBelow,
+      wrapsInside: line.wrapsInside,
+      pageOverflows,
+    })
+  }
+  // protects=a learner who selects a moment whose pause saved the longest sentence a run can keep (the entry-load window, eight 2,048-character paths without a space) reads it whole on its own line, wrapped inside the pane at the desktop layout's wide pane and its side column, with no horizontal scrolling; fails_when=a path without a break point runs past the pane's edge (the block or the page scrolls sideways), or the line is cut or loses its label; no_claim=native webview fonts and theme, and how far the pane scrolls down (stand-ins: the Study message the host posts, the sentence from the product's own wording)
+  cases.push({
+    name: 'the longest page request sentence a run can save wraps inside the pane without horizontal overflow, at 960 and 461 px',
+    actual: longestLineCases,
+    passed: longestLineCases.every(
+      (entry) =>
+        entry.lineCount === 2 &&
+        entry.labelled &&
+        entry.ownLineBelow &&
+        entry.wrapsInside &&
+        !entry.pageOverflows,
+    ),
+  })
+
+  // Cycle 0167 ship review (p3/red-team#1): the block keeps its line breaks so the page request line stands on a row of its own; a line break saved inside the line that names the moment (the operation title the API request note quotes, the route a pause name holds) must not draw a row of its own.
+  const lineSeparators = {
+    'line feed': '\n',
+    'carriage return and line feed': '\r\n',
+    'carriage return': '\r',
+    'next line': '\u0085',
+    'line separator': '\u{2028}',
+    'paragraph separator': '\u{2029}',
+    'line tabulation': '\v',
+    'form feed': '\f',
+  }
+  /** The saved sentence of the API request note, quoting the title of operation 4 with `separator` inside it. */
+  const titledApiSentence = (separator) =>
+    `While the API paused here, the page's POST /api/orders, sent after operation 4 "Add${separator}invoice", was the only request waiting for it; Codebook matched it by time and did not read it inside the API.`
+  /** The moments of `requestMoments` with the page's POST observed, whose selected moment also carries the given API request sentence. */
+  const apiNoteMoments = (apiRequestSentence) =>
+    requestMoments(postObserved).map((moment) => ({
+      ...moment,
+      apiRequestSentence,
+    }))
+  /** Reads the selected-observation block as the learner sees it: its text lines, its rendered lines (`innerText`), whether the last character of `from` and the first of `to` share a row, whether the page request line starts below the line before it, and whether it holds markup; `whiteSpaceNormalOneRow` reads the same row with the block's white-space set back to normal (its style before Cycle 0167), for comparison only. */
+  const readMomentRow = (from, to) =>
+    page.evaluate(
+      ({ from, to }) => {
+        const block = document.getElementById('observation')
+        const text = block.textContent
+        const box = (offset) => {
+          const range = document.createRange()
+          range.setStart(block.firstChild, offset)
+          range.setEnd(block.firstChild, offset + 1)
+          return range.getBoundingClientRect()
+        }
+        const fromAt = text.indexOf(from) + from.length - 1,
+          toAt = text.indexOf(to),
+          requestBreakAt = text.lastIndexOf('\nPage requests: ')
+        const oneRow = () => Math.abs(box(toAt).top - box(fromAt).top) < 0.5
+        const reading = {
+          lines: text.split('\n'),
+          renderedLines: block.innerText.split('\n').length,
+          oneRow: oneRow(),
+          requestLineBelow:
+            requestBreakAt > 0 &&
+            box(requestBreakAt + 1).top >= box(requestBreakAt - 1).bottom - 0.5,
+          markupElements: block.childElementCount,
+        }
+        block.style.whiteSpace = 'normal'
+        reading.whiteSpaceNormalOneRow = oneRow()
+        block.style.whiteSpace = ''
+        return reading
+      },
+      { from, to },
+    )
+  await page.setViewportSize({ width: 960, height: 640 })
+  const noteRows = []
+  for (const [separator, character] of Object.entries(lineSeparators)) {
+    await render({
+      ...requestReplay(0, postObserved),
+      moments: apiNoteMoments(titledApiSentence(character)),
+    })
+    if (separator === 'line feed')
+      await page.screenshot({
+        path: `${options.output}/api-request-note-one-line.png`,
+      })
+    noteRows.push({
+      separator,
+      branch: 'replay',
+      ...(await readMomentRow('"Add', 'invoice"')),
+    })
+  }
+  await render({
+    ...requestHistory(0, postObserved),
+    moments: apiNoteMoments(titledApiSentence('\n')),
+  })
+  noteRows.push({
+    separator: 'line feed',
+    branch: 'history',
+    ...(await readMomentRow('"Add', 'invoice"')),
+  })
+  // protects=a learner who selects an API server stop whose saved note quotes an operation title holding a line break reads the note on the line that names the stop, the title's break shown as one space, and the page request line still on a row of its own under it, in the replay and read as history; fails_when=a line feed, carriage return, next line, line or paragraph separator, line tabulation or form feed in the title starts a row of its own, or the page request line joins the line above; no_claim=native webview fonts and theme (stand-ins: the Study message the host posts)
+  cases.push({
+    name: 'an API request note quoting a title with a line break stays on the line that names the moment, with the page request line under it',
+    actual: noteRows,
+    passed: noteRows.every(
+      (row) =>
+        row.lines.length === 2 &&
+        (row.branch === 'replay'
+          ? row.lines[0] ===
+            `After operation 4 · Server action · app/lib/actions.ts:12 · Recorded observation · 2.00 s · ${titledApiSentence(' ')}`
+          : row.lines[0].startsWith('Captured observation — history · ') &&
+            row.lines[0].endsWith(` · ${titledApiSentence(' ')}`)) &&
+        row.lines[1] === `Page requests: ${postObserved}` &&
+        row.renderedLines === 2 &&
+        row.oneRow &&
+        row.requestLineBelow &&
+        row.markupElements === 0,
+    ),
+  })
+  // A route saved with a line break: a study file holds any character there, and a run's own path may hold a line separator.
+  const nameRows = []
+  for (const separator of ['line feed', 'line separator']) {
+    const character = lineSeparators[separator]
+    const name = `After operation 4 · Route handler POST /api/new${character}invoices · app/api/new${character}invoices/route.ts:3`
+    const [moment] = requestMoments(postObserved)
+    await render({
+      ...requestReplay(0, postObserved),
+      moments: [
+        {
+          ...moment,
+          title: name,
+          pauseName: {
+            state: 'After operation 4',
+            kind: `Route handler POST /api/new${character}invoices`,
+            path: `app/api/new${character}invoices/route.ts`,
+            line: 3,
+            text: name,
+          },
+        },
+      ],
+    })
+    nameRows.push({
+      separator,
+      ...(await readMomentRow('/api/new', 'invoices')),
+    })
+  }
+  // protects=a learner who selects a stop whose saved pause name holds a line break (a route handler's route) reads the name on one line in the selected-observation text, with the page request line under it; fails_when=the route's line feed or line separator starts a row of its own in the block; no_claim=the selected-stop label, the announcement and the Observed moments list, other elements whose style keeps no line break; native webview fonts and theme
+  cases.push({
+    name: 'a pause name holding a line break stays on one line in the selected-observation text, with the page request line under it',
+    actual: nameRows,
+    passed: nameRows.every(
+      (row) =>
+        row.lines.length === 2 &&
+        row.lines[0] ===
+          'After operation 4 · Route handler POST /api/new invoices · app/api/new invoices/route.ts:3 · Recorded observation · 2.00 s' &&
+        row.lines[1] === `Page requests: ${postObserved}` &&
+        row.renderedLines === 2 &&
+        row.oneRow &&
+        row.requestLineBelow,
+    ),
+  })
+
   // Cycle 0138 T1: the timeline's width follows the position label's width, so it must not change when the presented time gains a digit.
   // protects=a learner's click aimed at a stop's tick on the timeline lands on that tick while a replay plays past 10 s and 100 s, because the timeline keeps its width; fails_when=the slider is narrower or wider at 10.00 s than at 9.99 s, or at 100.00 s than at 99.99 s, by more than 0.5 px, in either pane at either width, the slider is hidden or under 40 px at any time, or a label's text changes; no_claim=native webview fonts and zoom (stand-ins: Chromium with the product's own styles and a simulated host message)
   const longReplay = (step, presentedMs) =>
@@ -1499,7 +1838,15 @@ let recording = false
 try {
   await writeFile(
     flowPath,
-    readerDomFlowText(check, { html, momentsHtml, message, output, url }),
+    readerDomFlowText(check, {
+      html,
+      momentsHtml,
+      message,
+      output,
+      url,
+      // The longest sentence a run can save, built by the product's own wording outside the page.
+      longestPageRequestsSentence: longestPageRequestsFact().sentence,
+    }),
   )
   await command(['open', 'about:blank'], 'open')
   await command(

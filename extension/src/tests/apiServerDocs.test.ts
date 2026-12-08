@@ -336,7 +336,7 @@ test('the skill and the README describe the Expo apiServer run, its gate and its
     assert.ok(section.includes(phrase), phrase)
   assert.ok(
     readme.includes(
-      'with **MCP API 1.48** (`codebook_status` reports the installed build). API 1.48 is additive:',
+      'with **MCP API 1.49** (`codebook_status` reports the installed build). API 1.49 is additive:',
     ),
   )
   assert.ok(
@@ -617,6 +617,21 @@ test('the Expo and Vite apiServer help both tell the chat to read apiOutputTail 
   assert.deepEqual(viteSentences, [expected])
 })
 
+// Value: protects=the apiRequest help of both apiServer adapters tells the chat that an attributed request's path is kept exactly as the page sent it or reads /[masked], never in part, by the rule of the pageRequests section's requests[].path (Cycle 0167 ship review, third pass, decision D19; the help said only "path without its query", so a chat met /[masked] in apiRequest.path with no rule for it); fails_when=either adapter's first attribution sentence loses the path rule or the pointer to requests[].path; no_claim=that the attribution builds the path by this rule (the attribution tests own that)
+test('the Expo and Vite apiServer help both say an apiRequest path is kept exactly as sent or reads /[masked], never in part', async (context) => {
+  // Arrange
+  const expo = await readApiServerHelp(context)
+  const vite = await readViteApiServerHelp(context)
+  const expected =
+    'Every server pause carries apiRequest: state attributed (method, path without its query, operation, basis), or unattributed with reason none or several (and count). The path is kept exactly as the page sent it or reads /[masked], by the rule of pageRequests (its field requests[].path); it is never kept in part.'
+  // Act
+  const expoSentence = expo.section.attribution[0]
+  const viteSentence = vite.section.attribution[0]
+  // Assert
+  assert.equal(expoSentence, expected)
+  assert.equal(viteSentence, expected)
+})
+
 // Value: protects=a learner and a chat find one README sentence and one skill route for each user-visible behavior of the Vite apiServer run, and no trial value leaks into README, SKILL or the help JSON; fails_when=a behavior sentence (run and pause together, proxyPaths, declared-not-observed, format 20, apiOutputTail, the three refusals, fresh-session sign-in) or the skill route disappears, or a trial value appears; why_new=AGENTS.md needs a README sentence per CHANGELOG behavior; seam=none; no_claim=that port 4000 is absent from the other adapters README and help text (it is their documented placeholder), that the CHANGELOG holds the same sentences (written by the ship step, so not asserted here) or how a chat follows the skill
 test('README, SKILL and CHANGELOG hold one sentence per behavior and no trial value', async (context) => {
   // Arrange
@@ -673,7 +688,9 @@ test('README, SKILL and CHANGELOG hold one sentence per behavior and no trial va
   ])
     assert.ok(section.includes(phrase), phrase)
   assert.ok(
-    readme.includes('format 20 (`.study.v20.json`) with the `apiRequest` fact'),
+    readme.includes(
+      'format 20 (`.study.v20.json`), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), with the `apiRequest` fact',
+    ),
   )
   assert.ok(
     skill.includes(

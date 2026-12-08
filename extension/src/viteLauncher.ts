@@ -26,6 +26,7 @@ import {
   walkViteLibraryModules,
   type ViteWalkEnvironment,
 } from './utils/walkViteLibraryModules'
+import { withParsedUrlSpellings } from './utils/withParsedUrlSpellings'
 import type {
   ViteLauncherCommand,
   ViteLauncherLibraryOptions,
@@ -190,11 +191,11 @@ function quotedErrorLine(
   configUnresolved: boolean,
 ): { firstLine: string } {
   if (configUnresolved) return { firstLine: VITE_ERROR_LINE_WITHHELD_SENTENCE }
-  // The line is masked before it is cut: a value that crosses the cut would leave a fragment the extension's exact-value mask cannot match.
+  // The line is masked before it is cut: a value that crosses the cut would leave a fragment the extension's exact-value mask cannot match. A value that is a URL is masked in the URL parser's spelling too, as the extension's mask does.
   return {
     firstLine: maskKnownValues(
       failure.message.split(/\r?\n/)[0] ?? '',
-      envValues,
+      withParsedUrlSpellings(envValues),
     ).slice(0, VITE_ERROR_LINE_LIMIT_CHARS),
   }
 }

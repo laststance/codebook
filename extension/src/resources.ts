@@ -47,7 +47,10 @@ import { nodeServerHelp } from './nodeServerHelp'
 import { nodeTestBunHelp } from './nodeTestBunHelp'
 import { nodeTestConfigSchema } from './nodeTestConfigSchemas'
 import { operationsHelp } from './operationsHelp'
-import { pageRequestsHelp } from './pageRequestsHelp'
+import {
+  PAGE_REQUESTS_FORMAT_CLAUSE,
+  pageRequestsHelp,
+} from './pageRequestsHelp'
 import { reactScriptsHelp } from './reactScriptsHelp'
 import { liveRepositoryConfigSchema } from './repositoryConfigSchemas'
 import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
@@ -304,7 +307,7 @@ export async function readResource(
       ...serverRenderHelp(),
       // The saved-session section: what it keeps, where it lives, how to remove it and how the chat waits (API 1.15).
       ...savedSessionHelp(),
-      // The page-requests section: the live fact each pause of a browser run with operations carries and the rules for what the chat says with it (API 1.48).
+      // The page-requests section: the fact each pause of a browser run with operations carries (API 1.48), that a saved study keeps it (API 1.49) and the rules for what the chat says with it.
       ...pageRequestsHelp(),
       profile: CONFIGURED_PROFILE,
       configurationSchema: z.toJSONSchema(liveRepositoryConfigSchema, {
@@ -325,8 +328,7 @@ export async function readResource(
         "Publish a new complete article revision containing the exact saved studyId/observationId/sourceHash link. Copy studyId from the terminal run resource and observationId from that resource's observations[].id; a debugger runtimeRunId is not a saved Study identity. Its default learning identity and full citation context stay the same. Open the linked observation or recording; replay after shutdown through the discovered recordingUri and playbackUri.",
       ],
       recovery: `Source drift, an existing Next lock, ambiguous target or missing source-map binding reject the attempt. Keep its partial evidence. ${OPEN_CITED_SOURCE_HELP} If the reader is showing saved history or Recording while the new run needs its live app, use codebook_return_current with the current presentation reader revision; saved evidence remains. Correct the prerequisite and explicitly start a new run only when you intend another execution. Cancellation releases owned resources and preserves raw tabs, drafts and user breakpoints. Never rerun application input to repair saved history or recording. Only the learner removes a saved study, in the Study workspace; an agent reports a full library and never deletes files.`,
-      retainedFormats:
-        'Configured Study v3-v6 (every new save is v6), books v1/v2, progress v1-v4, recordings v1/v2/v3. Version 2 intent saves recording v3 with per-stop source and participant identity. Corrupt or unsupported preferred formats fail without fallback or deletion. A study saved in a newer format is refused as saved by a newer Codebook and is kept. Direct entry offers Open article; Return to Wiki requires a saved actual origin.',
+      retainedFormats: `Configured Study v3-v26 (a new save of a version 1 or 2 run is v6; of a version 3 run its base format, v7 to v25, ${PAGE_REQUESTS_FORMAT_CLAUSE}), books v1/v2, progress v1-v4, recordings v1/v2/v3. Version 2 intent saves recording v3 with per-stop source and participant identity. Corrupt or unsupported preferred formats fail without fallback or deletion. A study saved in a newer format is refused as saved by a newer Codebook and is kept. Direct entry offers Open article; Return to Wiki requires a saved actual origin.`,
     })
   if (uri === 'codebook://help/node-server') return json(nodeServerHelp())
   if (uri === 'codebook://help/node-script') return json(nodeScriptHelp())

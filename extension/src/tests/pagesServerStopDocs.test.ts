@@ -498,7 +498,7 @@ test('the client-component recovery reads the same in the help, the static recov
   assert.ok(message.includes('only after a client navigation'))
 })
 
-// Value: protects=the migration table separates saved-study compatibility (format 8 unchanged, no new field, 0.2.73.2 the rollback target) from the live feature's minimums (0.2.74.0 and API 1.17); fails_when=a row leaves, or the live minimum is worded as a saved-study requirement; no_claim=that an older Codebook refuses a Pages stop (the run tests)
+// Value: protects=the migration table separates saved-study compatibility (format 8, or format 26 when a pause holds pageRequests, no field from the Pages stop, 0.2.73.2 the rollback target of a format 8 study) from the live feature's minimums (0.2.74.0 and API 1.17); fails_when=a row leaves, or the live minimum is worded as a saved-study requirement; no_claim=that an older Codebook refuses a Pages stop (the run tests)
 test('the migration table separates the saved Pages run (format 8 unchanged) from the live minimums', () => {
   // Arrange
   const { table } = serverRenderHelp().serverRenderMigration
@@ -530,10 +530,14 @@ test('the migration table separates the saved Pages run (format 8 unchanged) fro
   )
   assert.ok(
     saved?.change.startsWith(
-      'format 8, unchanged and with no new field: Codebook 0.2.73.2 or later opens and replays it',
+      'format 8, or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study); a Pages server stop adds no field to either. Codebook 0.2.73.2 or later opens and replays a format 8 study',
     ),
   )
-  assert.ok(saved?.change.includes('0.2.73.2 is the supported rollback target'))
+  assert.ok(
+    saved?.change.includes(
+      '0.2.73.2 is the supported rollback target for a format 8 study',
+    ),
+  )
   assert.ok(
     saved?.change.includes(
       'Only starting such a run needs 0.2.74.0 and API 1.17',
@@ -551,7 +555,7 @@ test('API_VERSION is 1.25 and its 1.17 note names the Pages data-function fields
       .split('\n')
       .find((line) => line.startsWith(' * 1.17 is additive')) ?? ''
   // Assert
-  assert.equal(API_VERSION, '1.48')
+  assert.equal(API_VERSION, '1.49')
   for (const phrase of [
     'Pages Router data-function server stops (configuration version 3)',
     '`nextVersion` and `attributionSummary`',
@@ -575,7 +579,7 @@ test('the bundled skill 1.0.71 states the Pages data-function stops, the readine
   const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
   const paragraph = await readServerRendersSkillParagraph()
   // Act / Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.107"\n'))
+  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
   assert.ok(
     paragraph.startsWith(
       '**Server renders (API 1.16; Pages Router data functions API 1.17).**',
@@ -640,7 +644,7 @@ test('the README Server renders section describes the Pages data-function stops,
     '`getStaticPaths`',
     "`runtime: 'experimental-edge'`",
     '`_app`',
-    'Codebook 0.2.73.2 or later opens and replays it',
+    'Codebook 0.2.73.2 or later opens and replays a format 8 study',
     'an older Codebook refuses it with `NEXT_SERVER_ONLY_STOP`',
   ])
     assert.ok(section.includes(phrase), phrase)
@@ -652,7 +656,7 @@ test('the README names the Pages server-stop refusals, the API 1.17 note and ski
   const readme = await readPackaged('README.md')
   // Act / Assert
   for (const phrase of [
-    'with **MCP API 1.48** (`codebook_status` reports the installed build).',
+    'with **MCP API 1.49** (`codebook_status` reports the installed build).',
     'API 1.38 is additive:',
     'API 1.17 is additive: it adds Pages Router data-function server stops in configuration version 3',
     'A saved Pages server run stays study format 8 with no new field.',
@@ -660,7 +664,7 @@ test('the README names the Pages server-stop refusals, the API 1.17 note and ski
     'A server stop in a version 2 Pages run is refused with this code too, naming configuration version 3 and the Pages quick start (`details.requiredVersion` is `3`)',
     'Every refusal of a stop in a Pages run carries `details.router: "pages"`.',
     "(`details.reason` is `client-component`: the page component and `getInitialProps` lines also run in the page's server render and in the browser",
-    "so Cursor's managed skill updates to **1.0.107**",
+    "so Cursor's managed skill updates to **1.0.108**",
     '**What the chat asks first (1.0.66).**',
   ])
     assert.ok(readme.includes(phrase), phrase)

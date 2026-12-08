@@ -62,10 +62,10 @@ test('the README states MCP API 1.42 and saves a static-page run as study format
   const readme = await readPackaged('README.md')
   // Act
   const missing = [
-    'with **MCP API 1.48** (`codebook_status` reports the installed build). API 1.48 is additive:',
-    'A static-page run is saved as study format 23; an older Codebook lists it as saved by a newer Codebook',
+    'with **MCP API 1.49** (`codebook_status` reports the installed build). API 1.49 is additive:',
+    'A static-page run is saved as study format 23, or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study); an older Codebook lists it as saved by a newer Codebook',
     'A run of the `static-page` adapter (MCP API 1.42) is saved as format 23 (`.study.v23.json`)',
-    'updates to **1.0.107**',
+    'updates to **1.0.108**',
   ].filter((phrase) => !readme.includes(phrase))
   // Assert
   assert.deepEqual(missing, [])
@@ -88,7 +88,7 @@ test('the bundled skill routes a plain HTML page to static-page behind API 1.42 
     'without `library` the page loads the published copy, which is not the checked-out library',
   ].filter((phrase) => !paragraph.includes(phrase))
   // Assert
-  assert.match(skill, /metadata:\r?\n {2}version: "1\.0\.107"\r?\n/)
+  assert.match(skill, /metadata:\r?\n {2}version: "1\.0\.108"\r?\n/)
   assert.deepEqual(missing, [])
 })
 

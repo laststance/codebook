@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { refusalFailureOf } from '../utils/refusalFailureOf'
+import { baseStudyFormatOf } from '../utils/studyFormatOfConfiguration'
 
 import { armedEntry } from './utils/entryRenderHarness'
 import {
@@ -25,15 +26,17 @@ function detailsOf(failure: unknown): Record<string, unknown> {
   return JSON.parse(JSON.stringify(Reflect.get(Object(failure), 'details')))
 }
 
-// protects=AC 1 a server stop on `return doubled` in a workspace library the nested Pages app links pauses with doubled = 6, records the library source (path, text, hash, line) as the top frame and the observation, saves as format 9 and replays with that source and value; fails_when=the stop is refused outside-package, the record keeps the built file's text or line, or the saved study fails validation; no_claim=a real Next compile or js-debug (the server compile and the debugger are scripted; the maps are real TypeScript output)
-test('a server stop in a linked workspace library pauses, saves in format 9 and replays with the library source and doubled = 6', async (context) => {
+// protects=AC 1 a server stop on `return doubled` in a workspace library the nested Pages app links pauses with doubled = 6, records the library source (path, text, hash, line) as the top frame and the observation, saves as format 26 over the format 9 rules (its pause carries its pageRequests fact) and replays with that source and value; fails_when=the stop is refused outside-package, the record keeps the built file's text or line, the study is saved as another format, or the saved study fails validation; no_claim=a real Next compile or js-debug (the server compile and the debugger are scripted; the maps are real TypeScript output)
+test('a server stop in a linked workspace library pauses, saves in format 26 over the format 9 rules and replays with the library source and doubled = 6', async (context) => {
   // Arrange
   const { study } = await captureLibraryRun(context)
   // Act
   const replayed = await replaySavedServerStop(context, study)
   // Assert
   const recorded = replayed.study.observations[0]!
-  assert.equal(replayed.study.version, 9)
+  // Format 26 over the format 9 rules, since the pause carries its pageRequests fact (Cycle 0167).
+  assert.equal(replayed.study.version, 26)
+  assert.equal(baseStudyFormatOf(replayed.study), 9)
   assert.equal(recorded.source.line, LIBRARY_RETURN_LINE)
   assert.equal(recorded.source.hash, sha256(LIBRARY_SOURCE))
   assert.equal(recorded.source.text, LIBRARY_SOURCE)

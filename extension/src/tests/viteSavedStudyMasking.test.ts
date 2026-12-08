@@ -9,6 +9,7 @@ import { EvidenceIntegrityError } from '../errors'
 import { readResource } from '../resources'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { captureStudy } from '../utils/captureStudy'
+import { baseStudyFormatOf } from '../utils/studyFormatOfConfiguration'
 
 import { pausedViteRun } from './utils/pausedViteRun'
 
@@ -31,8 +32,8 @@ test('a .env value the debugger captured at a Vite pause is masked in the saved 
   )
 })
 
-// protects=a VITE_ value of a Vite app below the repository root never reaches its saved study, which is format 10 and names the app folder; fails_when=the nested run's study keeps the captured env value, or saves without packageRoot or as another format; no_claim=a real Vite reading the app folder's .env (the controlled runtime reports the secret as the debugger value; the launcher's own test masks a real .env from the app folder)
-test('a .env value captured at a pause of a Vite app below the repository root is masked in its format 10 saved study', async (context) => {
+// protects=a VITE_ value of a Vite app below the repository root never reaches its saved study, which is format 26 over the format 10 rules (its pause carries its pageRequests fact) and names the app folder; fails_when=the nested run's study keeps the captured env value, or saves without packageRoot or as another format; no_claim=a real Vite reading the app folder's .env (the controlled runtime reports the secret as the debugger value; the launcher's own test masks a real .env from the app folder)
+test('a .env value captured at a pause of a Vite app below the repository root is masked in its saved study, format 26 over the format 10 rules', async (context) => {
   // Arrange
   const { service, record, library } = await pausedViteRun(
     context,
@@ -52,7 +53,9 @@ test('a .env value captured at a pause of a Vite app below the repository root i
   // Assert
   assert.ok(archive)
   assert.equal(JSON.stringify(archive).includes(SECRET), false)
-  assert.equal(archive.version, 10)
+  // Format 26 over the format 10 rules, since the pause carries its pageRequests fact (Cycle 0167).
+  assert.equal(archive.version, 26)
+  assert.equal(baseStudyFormatOf(archive), 10)
   assert.equal(
     'packageRoot' in archive.configuration && archive.configuration.packageRoot,
     'examples/react/basic',

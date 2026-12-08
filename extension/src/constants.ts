@@ -5,7 +5,8 @@ import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
- * 1.48 is additive: each pause of a browser run with operations (`repository-browser`, configuration version 3) carries `pageRequests`, a live fact of the requests Codebook observed the page send to the application since the last operation's input (since the entry load was requested, before the first operation): `{ available, sinceOperation, requests[], omitted, settled, basis, sentence }`, where a request is `{ method, path, type, sentAfterMs, state, status?, answeredBy? }` with no query, header or body (`answeredBy` is present only when the browser's cache or a service worker gave the answer), and `sentence` is the wording the chat relays as it is. It lists the window's first eight requests sent at or before the pause's own time, and says that none was observed, never that none was sent; `available: false` means Codebook could not observe the page's requests in that editor. The fact is in the run resource's `observations[]`, the inspection resource and the snapshot resource; it is never saved with the study, so a replay does not show it. `codebook://help/repository-browser` documents it as `pageRequests`.
+ * 1.49 is additive: a study saved from a browser run with operations (`repository-browser`, configuration version 3) keeps each pause's `pageRequests` on its observation, key for key, as study format 26 ({@link PAGE_REQUESTS_STUDY_VERSION}), and its replay shows the fact's sentence with the selected Observed moment; in a format 26 study a moment whose pause carried no fact reads "Page requests were not recorded at this moment.", and a study saved by an older Codebook holds none and shows no such line. A study none of whose observations holds the fact keeps its earlier format, and a Codebook older than API 1.49 lists a format 26 study as saved by a newer Codebook. The live fact's own minimum stays {@link PAGE_REQUESTS_MINIMUM_API}. From 1.49 both request facts, `pageRequests.requests[].path` and `apiRequest.path`, keep a path only exactly as the page sent it in plain characters and read `/[masked]` otherwise, never a path in part, by the rule of the repository-browser help's `pageRequests` section; `apiRequest` reads the request's URL with its fragment, so a learner secret that runs on into the fragment is found.
+ * 1.48 is additive: each pause of a browser run with operations (`repository-browser`, configuration version 3) carries `pageRequests`, a live fact of the requests Codebook observed the page send to the application since the last operation's input (since the entry load was requested, before the first operation): `{ available, sinceOperation, requests[], omitted, settled, basis, sentence }`, where a request is `{ method, path, type, sentAfterMs, state, status?, answeredBy? }` with no query, header or body (`answeredBy` is present only when the browser's cache or a service worker gave the answer), and `sentence` is the wording the chat relays as it is. It lists the window's first eight requests sent at or before the pause's own time, and says that none was observed, never that none was sent; `available: false` means Codebook could not observe the page's requests in that editor. The fact is in the run resource's `observations[]`, the inspection resource and the snapshot resource; API 1.48 does not save it with the study, so a replay of a study it saved does not show it. `codebook://help/repository-browser` documents it as `pageRequests`.
  * 1.47 is additive: a `node-test` configuration accepts `adapter: "bun-test"`, which runs the cited test with Bun's test runner (`bun test`, on the Bun a `loader: "bun"` server run finds, 1.4.4 or later): Codebook preloads a test bootstrap that opens Bun's `node:inspector` endpoint and holds the test until its stops are armed, reads the test's result from Bun's JUnit report, and saves the Test replay with history header version 3, which an older Codebook skips and keeps on disk. A run whose stops Codebook cannot attribute to the cited test (its report cannot confirm that exactly the cited test ran, or the run withdrew the attribution at a pause) seals its history partial with its stops attributed to no test: the seal holds `unattributedStops { reason }`, `nodeTest.captureMissing` lists `{ kind: "stop-attribution", reason }`, the learning asks no step for those stops, and `codebook_explain_node_history` refuses a step that cites one with `INVALID_REFERENCE`. `codebook://help/node-test` documents the adapter, its working folder, its refusals and its limits.
  * 1.46 is additive: a `node-server` configuration accepts `loader: "bun"`, which runs the entry on the Bun runtime (Bun 1.4.4 or later, the first `bun` on the PATH or `~/.bun/bin/bun`): Codebook preloads a bootstrap that opens Bun's `node:inspector` endpoint, attaches the native JavaScript debugger with the package root mapped for Bun's source maps, and arms the stops once the declared port listens, before any request. A missing or older Bun is refused with `NODE_SERVER_SOURCE_REFUSED` before anything is launched, and `codebook://help/node-server` documents the loader, its prerequisite and the module-scope limit (a stop in code that runs only while a module loads is not reached on Bun).
  * 1.45 is additive: a browser stop of a `next-dev-webpack` run (configuration version 3) may declare `afterOperation: 0`, a line of the app's own client code that runs while the entry page loads. Codebook arms it before the first navigation, accepts the pause with no input sent and labels it `attribution: "entry-load"`; a server stop of the entry load is declared before its browser stops, and a pause in the server's copy of a client component that holds such a stop is resumed (`breakpoint.server-copy-resumed`) and never recorded. A stop the page never reaches fails the run 20 s after the page finished loading with an uncoded sentence that names the declared browser stop (never `SERVER_STOP_NOT_REACHED`); other adapters still refuse `afterOperation: 0` on a browser stop. A run that declares such a stop is saved as format 25 ({@link ENTRY_BROWSER_STUDY_VERSION}), whatever else it declares, and a Codebook older than API 1.45 lists it as saved by a newer Codebook.
@@ -50,7 +51,7 @@ import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.48'
+export const API_VERSION = '1.49'
 
 /** The API that first accepts `loader: "bun"` in a node-server configuration (Cycle 0152). */
 export const BUN_LOADER_API = '1.46'
@@ -439,7 +440,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.162'
+export const EXTENSION_VERSION = '0.2.163'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -2572,6 +2573,8 @@ export const STATIC_PAGE_STUDY_VERSION = 23
 export const HOLD_STUDY_VERSION = 24
 /** The format of a study saved from a version 3 `next-dev-webpack` configuration in which any stop (the top-level stop or an `additionalStops` entry) is a browser stop with `afterOperation: 0` (API 1.45): a compatibility format that keeps every fact of the underlying run's format, because the sealed configuration holds a stop an older strict reader refuses; it wins over every other format, a `hold` format 24 included. Its observation of that stop reads `execution: "browser"` and `attribution: "entry-load"` with no `operationIndex`; a configuration without such a stop keeps its earlier format; the suffix `.study.v25.json` makes Codebook 0.2.128 and older list such a study as saved by a newer Codebook and keep it. */
 export const ENTRY_BROWSER_STUDY_VERSION = 25
+/** The format of a version 3 study in which at least one observation holds the `pageRequests` fact its pause carried: the requests Codebook observed the page send to the application, saved key for key. It keeps every field and rule of its base format, the format the same study takes without the fact (formats 7 to 25, as {@link studyFormatOfEvidence} gives it), plus `pageRequests`; a study none of whose observations holds the fact keeps its base format and its bytes. A run moves to it at the checkpoint that holds its first fact; the suffix `.study.v26.json` makes Codebook 0.2.162.0 and older list such a study as saved by a newer Codebook and keep it. */
+export const PAGE_REQUESTS_STUDY_VERSION = 26
 /** The longest HTTP method token an `apiRequest` fact may name. */
 export const API_REQUEST_METHOD_LIMIT_CHARS = 16
 /** The characters of an upper-cased HTTP method token an `apiRequest` fact may name: RFC 9110 `tchar` without lower-case letters (the producer upper-cases first). */
@@ -2584,14 +2587,22 @@ export const API_SERVER_OUTPUT_JOURNAL_MAX_EVENTS = 500
 export const API_SERVER_OUTPUT_JOURNAL_MAX_BYTES = 262_144
 /** The longest unfinished stderr line the debugger-notice detector keeps; a longer one cannot be the notice and is dropped up to its newline. */
 export const NOTICE_PARTIAL_LINE_LIMIT_CHARS = 512
-/** The longest request path (without query) an `apiRequest` fact may name. */
+/** The longest request path (without query) a request fact (`apiRequest`, `pageRequests`) lists; a longer path reads `/[masked]` ({@link keptRequestPathOf}). */
 export const API_REQUEST_PATH_LIMIT_CHARS = 2_048
-/** The marker that ends an `apiRequest` path cut to {@link API_REQUEST_PATH_LIMIT_CHARS}. */
-export const API_REQUEST_PATH_ELLIPSIS = '…'
+/** The shape of a request path a saved request fact (`apiRequest`, `pageRequests`) keeps: it starts with `/` and holds no `?`, no `#` and no C0 control character or DEL. The saved schema and {@link keptRequestPathOf}, which builds every such path, share it, so the producer never keeps a path the schema refuses. */
+export const REQUEST_PATH_PATTERN = /^\/[^?#\x00-\x1F\x7F]*$/
+/**
+ * A request path written in plain characters: `/`-led segments of ASCII letters, digits and `.` `_` `~` `-` `,` `@` `:` `=` only. Such a path has one spelling, the one it was sent in, so a mask shown it once has seen every reading of it; {@link keptRequestPathOf} keeps nothing of any other path (`/[masked]`) and decodes none.
+ *
+ * Every other character a parsed path can hold is out, each for a reason: `%` starts a percent escape (`%2F`, the legacy `%u2713`) that a reader decodes to another text; `+` reads as a space in a form-encoded value; `&` and `;` spell an HTML entity (`&amp;`) and `&` joins form fields; `[` and `]` write the mask's own marker `[masked]`, so a mask's answer and the path it was shown share no character where the answer starts to differ; `!` `$` `'` `(` `)` `*` `|` `^` mark no encoding Codebook knows, but a path seldom needs them, and a character the set does not take costs only a path kept as `/[masked]`, while one it takes wrongly would keep a hidden value. A non-ASCII character, a space and a quote never stand raw in a parsed path: the URL parser escapes them with `%`.
+ */
+export const PLAIN_REQUEST_PATH_PATTERN = /^(?:\/[A-Za-z0-9._~,@:=-]*)+$/
+/** The longest text a request sent after its origin (its path, query and fragment) that {@link keptRequestPathOf} shows the run's masks; a request whose text is longer keeps nothing of its path (`/[masked]`), so no mask runs on a text a page made as long as it liked. */
+export const REQUEST_PATH_QUERY_AND_FRAGMENT_LIMIT_CHARS = 16_384
 /** The fewest candidate requests an `unattributed` `several` fact may count. */
 export const API_REQUEST_SEVERAL_MIN_COUNT = 2
 /** The highest study format this Codebook reads; a saved study above it is listed as saved by a newer Codebook. */
-export const READABLE_STUDY_VERSION = ENTRY_BROWSER_STUDY_VERSION
+export const READABLE_STUDY_VERSION = PAGE_REQUESTS_STUDY_VERSION
 /** The replay's operation marks closer than this many pixels stack vertically instead of overlapping. */
 export const OPERATION_MARK_STACK_PX = 24
 /** Below this webview width in pixels the operation marks show their numbers only. */
@@ -2603,6 +2614,12 @@ export const CONFIGURED_STUDY_METADATA_SUFFIX = '.study.meta.v3.json'
 // Highest existing version owns a logical study, including when its bytes are corrupt.
 // A change of the saved study format that an older Codebook cannot read takes the next format number and its own `.study.v<n>.json` suffix in this table; an older Codebook then lists such a study as saved by a newer one and keeps it, instead of failing on its schema.
 export const STUDY_STORAGE_FORMATS = [
+  {
+    version: PAGE_REQUESTS_STUDY_VERSION,
+    format: 'v26',
+    archiveSuffix: '.study.v26.json',
+    metadataSuffix: '.study.meta.v26.json',
+  },
   {
     version: ENTRY_BROWSER_STUDY_VERSION,
     format: 'v25',
@@ -4204,6 +4221,20 @@ export const ROUTE_HANDLER_REQUEST_LIMIT = 256
 export const API_REQUEST_COUNT_LIMIT = ROUTE_HANDLER_REQUEST_LIMIT
 /** The most requests one operation window of a pause's `pageRequests` fact lists, and the most the page request log keeps for it: the first eight accepted requests are enough to tell what the page sent after an operation's input, and the rest are only counted, so the fact and the log's memory stay small however many requests the page makes. */
 export const PAGE_REQUEST_FACT_LIMIT = 8
+/** The longest `sentence` a saved `pageRequests` fact may hold: the sentence repeats every listed path, so eight requests with {@link API_REQUEST_PATH_LIMIT_CHARS} paths (up to about 17,500 characters) exceed the {@link MAX_UI_TEXT_CHARS} of other saved texts. */
+export const PAGE_REQUESTS_SENTENCE_LIMIT_CHARS = 20_000
+/** The most characters of a refusal's first line an unavailable `pageRequests` fact names: the message is the editor's own text of any length, and the fact is saved with the study, so its sentence stays far below {@link PAGE_REQUESTS_SENTENCE_LIMIT_CHARS}. */
+export const PAGE_REQUESTS_REASON_LIMIT_CHARS = 300
+/** A character a saved `pageRequests` sentence never holds: a control character (a line feed, a carriage return, a next line U+0085 and a tab among them) or a line or paragraph separator (U+2028, U+2029). The Study pane keeps line breaks in the selected-observation text, so one would show a line Codebook did not write. The saved schema refuses it; {@link PageRequestLog.markUnavailable} and {@link keptRequestPathOf} keep it out of what the sentence names. */
+export const LINE_BREAK_OR_CONTROL_CHARACTER_PATTERN =
+  /[\p{Cc}\u{2028}\u{2029}]/u
+/** What the replay of a format 26 study shows with an Observed moment whose pause carried no `pageRequests` fact (a pause before the entry load was requested), so an absent fact never reads as "no request was observed". */
+export const PAGE_REQUESTS_NOT_RECORDED_SENTENCE =
+  'Page requests were not recorded at this moment.'
+/** The lowest response status a listed page request names: a browser delivers three-digit status codes only. */
+export const PAGE_REQUEST_STATUS_MIN = 100
+/** The highest response status a listed page request names: a server may answer outside the registered classes, up to 999. */
+export const PAGE_REQUEST_STATUS_MAX = 999
 /** The most page requests one run journals as `page.request-sent`; the later ones are only counted in the `page.requests-summary` at cleanup, so a page that polls cannot fill the run's journal. */
 export const PAGE_REQUEST_JOURNAL_LIMIT = 40
 /** The longest the pause waits for the page's connection to answer the flush that comes before a `pageRequests` fact is read: a request event and a pause travel on different connections, so one quiet request on the page's own connection (`Performance.getMetrics`, which the page answers also while a navigation waits for its response) proves the events sent before its answer have arrived. A later answer makes the fact `settled: false` and never fails the pause. */

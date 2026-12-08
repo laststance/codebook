@@ -126,7 +126,7 @@ test('a configuration with a browser stop at the entry load is saved as format 2
 })
 
 // Value: protects=this Codebook reads format 25 stored in .study.v25.json, and a Codebook that reads up to 24 (simulated by its readable version; no older build is run) lists that file as saved by a newer Codebook and keeps it; fails_when=the storage table lacks v25, the readable limit stays 24, or the file name rule stops recognising v25; no_claim=the 0.2.128 binary
-test('format 25 is stored and readable, 26 is saved by a newer Codebook and a reader limited to 24 lists v25 as newer', async () => {
+test('format 25 is stored and readable, 27 is saved by a newer Codebook and a reader limited to 24 lists v25 as newer', async () => {
   // Arrange
   const frozenConstants = { READABLE_STUDY_VERSION: 24 }
   const newerStudyArchive = await loadModule<typeof NewerStudyArchiveModule>(
@@ -146,11 +146,11 @@ test('format 25 is stored and readable, 26 is saved by a newer Codebook and a re
   })
   assert.deepEqual({ ...archive }, { id: 'a_b', version: 25 })
   assert.equal(sidecar, undefined)
-  assert.equal(READABLE_STUDY_VERSION, 25)
+  assert.equal(READABLE_STUDY_VERSION, 26)
   assert.doesNotThrow(() => assertReadableStudyFormat({ version: 25 }))
   assert.throws(
-    () => assertReadableStudyFormat({ version: 26 }),
-    /saved in format 26 by a newer Codebook; this Codebook reads formats up to 25/,
+    () => assertReadableStudyFormat({ version: 27 }),
+    /saved in format 27 by a newer Codebook; this Codebook reads formats up to 26/,
   )
 })
 

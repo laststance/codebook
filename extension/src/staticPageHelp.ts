@@ -7,6 +7,7 @@ import {
   STATIC_PAGE_SCRIPT_READS_MAX,
 } from './constants'
 import { packageRootAnchor } from './nextHelp'
+import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
 import {
   STATIC_PAGE_REFUSAL_CODES,
   staticPageHelpAnchor,
@@ -174,8 +175,7 @@ export function staticPageHelp() {
         'With library, the CDN imports to redirect are found in the entry page (inline scripts, <script src> values and import map targets) and in the same-origin .js files the run reads one level deep; from each packed file the run follows relative imports inside the packed folder, at most 3 levels and 16 files, so code-split chunks are covered.',
         'Browser stops only: participant "server" is refused with static-page.',
       ],
-      studies:
-        'A static-page run is saved as study format 23 (.study.v23.json) with its retained configuration; a run that declares library keeps its library facts in that format. An older Codebook lists a format 23 study as saved by a newer Codebook; update Codebook to open it. It replays from recorded evidence after the server has stopped.',
+      studies: `A static-page run is saved as study format 23 (.study.v23.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with its retained configuration; a run that declares library keeps its library facts in that format. An older Codebook lists a format 23 study as saved by a newer Codebook; update Codebook to open it. It replays from recorded evidence after the server has stopped.`,
     },
   }
 }

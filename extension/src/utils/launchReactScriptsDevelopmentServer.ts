@@ -36,6 +36,7 @@ import {
   buildReactScriptsEnvironment,
   declaredReactScriptsPort,
 } from './reactScriptsChildEnvironment'
+import { withParsedUrlSpellings } from './withParsedUrlSpellings'
 
 /** The names react-scripts inlines into the bundle: it selects client env with `/^REACT_APP_/i`, so the prefix is matched case-insensitively. */
 const REACT_SCRIPTS_INLINED_NAME = /^REACT_APP_/i
@@ -181,10 +182,9 @@ export async function launchReactScriptsDevelopmentServer(
   )
   request.alive()
   request.onStep(VITE_SETUP_STEPS.startingReactScripts)
-  // Secret-named values (script assignments, the child environment and .env files, settled as react-scripts settles them) and every REACT_APP_* value are masked: react-scripts inlines the latter into the bundle the run archives, as the Vite path masks the values it inlines. The shared redaction covers secret shapes.
-  const maskedValues = inlinedEnvironmentValues(
-    workspace.environment,
-    REACT_SCRIPTS_INLINED_NAME,
+  // Secret-named values (script assignments, the child environment and .env files, settled as react-scripts settles them) and every REACT_APP_* value are masked: react-scripts inlines the latter into the bundle the run archives, as the Vite path masks the values it inlines. The shared redaction covers secret shapes. A value that is a URL is masked in the URL parser's spelling too, so a request the page sends to it keeps none of its path.
+  const maskedValues = withParsedUrlSpellings(
+    inlinedEnvironmentValues(workspace.environment, REACT_SCRIPTS_INLINED_NAME),
   )
   const maskText = (text: string): string => maskKnownValues(text, maskedValues)
   const app = launchDevelopmentServer(

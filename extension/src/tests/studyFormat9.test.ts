@@ -211,7 +211,7 @@ test('storage names, readable version and schema include format 9', () => {
   const row = STUDY_STORAGE_FORMATS.find((format) => format.version === 9)
   const schemaVersion = configuredStudySchema.shape.version
   // Act
-  const acceptsTwentySix = schemaVersion.safeParse(26).success
+  const acceptsTwentySeven = schemaVersion.safeParse(27).success
   // Assert
   assert.deepEqual(row, {
     version: 9,
@@ -221,7 +221,7 @@ test('storage names, readable version and schema include format 9', () => {
   })
   assert.equal(PACKAGE_ROOT_STUDY_VERSION, 9)
   assert.equal(schemaVersion.safeParse(9).success, true)
-  assert.equal(acceptsTwentySix, false)
+  assert.equal(acceptsTwentySeven, false)
 })
 
 /**
@@ -290,7 +290,7 @@ test('a browser-only run is saved as the same format 7 file 09859e5d saved', asy
   )
 })
 
-// protects=AC 6/T17: a format 8 save of the Pages server run has the same keys in the same order and the same values (run ids, times and generated-code hashes masked) as 09859e5d saved; fails_when=the writer changes a field, its order or the file name of a package-root-free format 8 study; no_claim=a real run; the fixture was recorded once at 09859e5d
+// protects=AC 6/T17: a format 8 save of the Pages server run has the same keys in the same order and the same values (run ids, times and generated-code hashes masked) as 09859e5d saved; Cycle 0167 AC 4: its pause carries no pageRequests fact (as one before the entry load was requested), since a pause with the fact makes the study format 26; fails_when=the writer changes a field, its order or the file name of a package-root-free format 8 study; no_claim=a real run; the fixture was recorded once at 09859e5d
 test('a server-render run is saved as the same format 8 file 09859e5d saved', async (context) => {
   // Arrange
   const recorded = await readFile(
@@ -300,7 +300,7 @@ test('a server-render run is saved as the same format 8 file 09859e5d saved', as
   // Act
   const saved = await savedStudyFileWithoutRunIds(
     context,
-    await capturePagesServerStudy(context),
+    await capturePagesServerStudy(context, { withoutPageRequests: true }),
   )
   // Assert
   assert.equal(saved.fileName, '<run-specific>.study.v8.json')

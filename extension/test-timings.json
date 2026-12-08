@@ -5350,7 +5350,7 @@
       "tests": {
         "Stop during an entry-render pause resumes the server, ends the run and keeps a secret-named value out of every sink": 371,
         "a React copy hit at the entry stop while the run waits for operation 1 is resumed and operation 1 still pauses": 1454,
-        "a declined confirmation after an entry pause leaves a partial format 8 study that holds the pause and sends no input": 984,
+        "a declined confirmation after an entry pause leaves a partial study, format 26 over the format 8 rules, that holds the pause and sends no input": 984,
         "a mixed run asks the saved-session confirmation after the entry pause was continued and before operation 1 is sent": 1465,
         "a plain server pause while the run waits for operation 1 is not resumed as a React copy": 1100,
         "a saved edit of the module paused in an entry render ends the run with SOURCE_CHANGED and sends no resume": 364,

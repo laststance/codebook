@@ -386,7 +386,7 @@ test('format 20 refuses a watched proxy prefix that holds a control character', 
   assert.match(refusal, /Use a prefix without control characters/)
 })
 
-// Value: protects=D48 a prefix that equals a masked env value attributes, saves and reopens with the masked stored path; fails_when=format 20 demands the stored path continue the unmasked prefix; no_claim=the real masking of an environment value
+// Value: protects=D48 a prefix that equals a masked env value attributes, saves and reopens with the masked stored path (Cycle 0167 ship review pass 3, D19: a path any mask touches is stored as `/[masked]` whole, before it `/[masked]/items`); fails_when=format 20 demands the stored path continue the unmasked prefix; no_claim=the real masking of an environment value
 test('a prefix equal to a masked env value attributes, saves and reopens with the masked path', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-format-20-mask-'))
@@ -408,7 +408,7 @@ test('a prefix equal to a masked env value attributes, saves and reopens with th
     cutoffWallMs: 1_010_000,
     operation: 3,
     title: 'Press',
-    maskText: (text) => text.replace('hidden-prefix', '[masked]'),
+    maskers: [(text) => text.replace('hidden-prefix', '[masked]')],
     learnerSecrets: [],
   })
   const study = viteApiServerStudy({
@@ -421,7 +421,7 @@ test('a prefix equal to a masked env value attributes, saves and reopens with th
   const reopened = await library.readStudy(study.id)
   // Assert
   const saved = reopened.observations[2]!.apiRequest
-  assert.equal(saved?.state === 'attributed' && saved.path, '/[masked]/items')
+  assert.equal(saved?.state === 'attributed' && saved.path, '/[masked]')
   assert.equal(
     saved?.state === 'attributed' && saved.proxyPath,
     '/hidden-prefix',
@@ -508,11 +508,11 @@ test('Codebook 0.2.101 lists a .study.v20.json archive as saved by a newer Codeb
     metadataSuffix: '.study.meta.v20.json',
   })
   assert.equal(VITE_API_SERVER_STUDY_VERSION, 20)
-  assert.equal(READABLE_STUDY_VERSION, 25)
+  assert.equal(READABLE_STUDY_VERSION, 26)
   assert.doesNotThrow(() => assertReadableStudyFormat({ version: 20 }))
   assert.throws(
-    () => assertReadableStudyFormat({ version: 26 }),
-    /saved in format 26 by a newer Codebook; this Codebook reads formats up to 25/,
+    () => assertReadableStudyFormat({ version: 27 }),
+    /saved in format 27 by a newer Codebook; this Codebook reads formats up to 26/,
   )
   assert.deepEqual({ ...archive }, { id: 'a_b', version: 20 })
   assert.equal(sidecar, undefined)
