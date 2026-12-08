@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { deployCursorSkill } from '../cursorSkillDeployment'
 
 import {
+  BUNDLED_SKILL_FILES,
   type BundledSkillFile,
   readBundledSkillFile,
 } from './utils/readBundledSkillFile'
@@ -92,13 +93,35 @@ test('the references SKILL.md names are exactly the files of its references fold
   ])
 })
 
-// Value: protects=the chat reads the reference of the run kind its question needs before the run's first codebook_start: a web app or server question reads the browser and server runs, a test, extension or script question the test, extension and script runs; fails_when=the Run kinds table loses a row, gains one, or sends a row to another file; no_claim=that a chat picks the right row (native checks)
-test('the run-kinds table of SKILL.md sends its first row to the browser and server runs and its other three rows to the test, extension and script runs', async () => {
+// Value: protects=every docs test that checks an absence in all files of the skill reads every file a chat can be sent to; fails_when=a file is added to or removed from references/ and BUNDLED_SKILL_FILES in readBundledSkillFile.ts does not follow, so those absence checks skip a file or read a missing one; no_claim=which docs tests read the list
+test('the docs tests’ list of skill files is SKILL.md plus every file of the references folder', async () => {
+  // Arrange
+  const referenceNames = await readdir(join(SKILL_FOLDER, 'references'))
+
+  // Act
+  const skillFiles = [
+    'SKILL.md',
+    ...referenceNames.map((name) => `references/${name}`),
+  ].sort()
+
+  // Assert
+  assert.deepEqual([...BUNDLED_SKILL_FILES].sort(), skillFiles)
+  assert.deepEqual(skillFiles, [
+    'SKILL.md',
+    'references/browser-and-server-runs.md',
+    'references/deepwiki.md',
+    'references/test-extension-script-runs.md',
+  ])
+})
+
+// Value: protects=the chat reads the reference of the run kind its question needs before the run's first codebook_start, before saving or replaying a run of that kind and before answering such a question without a run: a web app or server question reads the browser and server runs; an Example app of a library run on the checked-out library reads both references (its pack-route rules sit in the script runs); a test, extension or script question reads the test, extension and script runs; a question that spans two kinds reads both; fails_when=the Run kinds paragraph loses a read trigger or the spans-two-kinds sentence, or the table loses or gains a row, swaps a question cell, or sends a row to another profile or file; no_claim=that a chat picks the right row or reads at those steps (native checks)
+test('the run kinds of SKILL.md send each of five kinds of question to its profile and reference, read before the first start, a save or replay, or an answer without a run', async () => {
   // Arrange
   const lines = (await readBundledSkillFile('SKILL.md')).split('\n')
   const runKinds = lines.findIndex((line) => line.startsWith('**Run kinds.**'))
 
   // Act
+  const paragraph = lines[runKinds]
   const afterParagraph = lines.slice(runKinds + 1)
   const tableStart = afterParagraph.findIndex((line) => line.startsWith('|'))
   const tableEnd = afterParagraph.findIndex(
@@ -113,18 +136,83 @@ test('the run-kinds table of SKILL.md sends its first row to the browser and ser
 
   // Assert
   assert.ok(runKinds >= 0, 'SKILL.md has a Run kinds paragraph')
-  assert.deepEqual(
-    rows.map(([, profile, reference]) => [profile, reference]),
-    [
-      [
-        '`repository-browser`, or `node-server` for a server with no screen',
-        '`references/browser-and-server-runs.md`',
-      ],
-      ['`node-test`', '`references/test-extension-script-runs.md`'],
-      ['`chrome-extension`', '`references/test-extension-script-runs.md`'],
-      ['`node-script`', '`references/test-extension-script-runs.md`'],
-    ],
+  assert.equal(
+    paragraph,
+    "**Run kinds.** Choose the run's profile from the question and `codebook_status`, then read its reference before the run's first `codebook_start`, before saving or replaying a run of that kind, and before answering such a question without a run. When a question spans two kinds, read both.",
   )
+  assert.deepEqual(rows, [
+    [
+      "The repository's own web app (a page, a screen, signing in, a form, a button) or what its server does for it, or a Node HTTP server or API route asked on its own",
+      '`repository-browser`, or `node-server` for a server with no screen',
+      '`references/browser-and-server-runs.md`',
+    ],
+    [
+      'An Example app in a library repository, run on the checked-out library (an Example of a bundler with `library.packageRoot`)',
+      '`repository-browser`',
+      '`references/browser-and-server-runs.md` and `references/test-extension-script-runs.md`',
+    ],
+    [
+      'A test, or library behavior a test exercises',
+      '`node-test`',
+      '`references/test-extension-script-runs.md`',
+    ],
+    [
+      "The repository's own Chrome extension",
+      '`chrome-extension`',
+      '`references/test-extension-script-runs.md`',
+    ],
+    [
+      "What a repository's own Node script does when it runs",
+      '`node-script`',
+      '`references/test-extension-script-runs.md`',
+    ],
+  ])
+})
+
+// Value: protects=a chat that opens a reference is sent to SKILL.md first and told that SKILL.md's rules for this kind of request hold there too, so the live-run rules of SKILL.md do not bind a Wiki request; fails_when=a reference's opening loses its title or the read-after sentence, or again says every rule of SKILL.md holds there; no_claim=that a chat reads SKILL.md first (native checks)
+test('each reference of the bundled skill opens by sending the chat to SKILL.md first, whose rules for that kind of request hold there too', async () => {
+  // Arrange
+  const referenceFiles: BundledSkillFile[] = [
+    'references/browser-and-server-runs.md',
+    'references/test-extension-script-runs.md',
+    'references/deepwiki.md',
+  ]
+
+  // Act
+  const openings = await Promise.all(
+    referenceFiles.map(async (file) => ({
+      file,
+      opening: (await readBundledSkillFile(file)).split('\n').slice(0, 3),
+    })),
+  )
+
+  // Assert
+  assert.deepEqual(openings, [
+    {
+      file: 'references/browser-and-server-runs.md',
+      opening: [
+        '# Codebook: browser and server runs',
+        '',
+        "Read this after Codebook's `SKILL.md`; its rules for this kind of request hold here too.",
+      ],
+    },
+    {
+      file: 'references/test-extension-script-runs.md',
+      opening: [
+        '# Codebook: test, extension and script runs',
+        '',
+        "Read this after Codebook's `SKILL.md`; its rules for this kind of request hold here too.",
+      ],
+    },
+    {
+      file: 'references/deepwiki.md',
+      opening: [
+        '# Codebook: DeepWiki generation and update',
+        '',
+        "Read this after Codebook's `SKILL.md`; its rules for this kind of request hold here too.",
+      ],
+    },
+  ])
 })
 
 // Value: protects=a Wiki request reaches the DeepWiki reference both from the routing bullet and from the DeepWiki heading, and reads it whole before any Wiki step; fails_when=either place stops naming references/deepwiki.md or loses its read-it-whole sentence; no_claim=that a chat reads it (native check N3)
@@ -152,6 +240,35 @@ test('the DeepWiki routing bullet and the DeepWiki pointer of SKILL.md both send
   assert.equal(
     pointer,
     "Read `references/deepwiki.md` in Codebook's skill folder, whole, before any Wiki step. Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.",
+  )
+})
+
+// Value: protects=every chat finds the references: a setup copy reads them beside the publisher path the setup wrote, the packaged file (Copilot Chat) beside itself, chosen by the file's own text and not by the host, so a Copilot Chat that loads a setup copy from ~/.claude/skills still finds them; the learner hears before the first read outside the workspace that the editor may ask to allow it; a reference that cannot be read stops that branch with the step to run Set Up AI Chat again; fails_when=the paragraph chooses the folder by host again, loses the outside-workspace sentence or the Set Up AI Chat step, or changes any other word; no_claim=that a chat reads the files or that an editor asks (native checks)
+test('the skill-folder paragraph of SKILL.md picks the folder by whether the publisher placeholder was filled, warns before the first read outside the workspace, and sends the learner to Set Up AI Chat when a reference cannot be read', async () => {
+  // Arrange
+  const lines = (await readBundledSkillFile('SKILL.md')).split('\n')
+
+  // Act
+  const paragraph =
+    lines.find((line) => line.startsWith("**Codebook's skill folder.**")) ?? ''
+
+  // Assert
+  assert.equal(
+    paragraph,
+    "**Codebook's skill folder.** This file holds the routing and the rules shared across requests. The detail of each kind of request is in reference files in Codebook's skill folder: the folder that holds `{{CODEBOOK_PUBLISHER_PATH}}` when that is an absolute path (a copy that **Codebook: Set Up AI Chat** wrote for a chat), or the folder of this `SKILL.md` while it still reads as a placeholder in double braces (the file VS Code's Copilot Chat reads from the extension). That folder is outside the workspace: before your first read there, tell the learner that you read Codebook's guidance from it and that the editor may ask them to allow the read. Read the reference a step needs whole, with your normal file tool, before that step, and again when its text is no longer in the conversation. If a reference cannot be read, name the file, ask the learner to run **Codebook: Set Up AI Chat** again, and stop that branch; do not guess its rules.",
+  )
+})
+
+// Value: protects=a Wiki chat finds the publisher in Codebook's skill folder, the folder above the references folder that holds deepwiki.md, in the packaged skill and beside a setup copy alike; fails_when=references/deepwiki.md loses the sentence that places the publisher, or places it by a folder name SKILL.md does not give; no_claim=that the chat runs that publisher (publishWiki.test.mjs and native check N3)
+test('the DeepWiki reference places the Wiki publisher in the folder above its own references folder', async () => {
+  // Arrange / Act
+  const deepwiki = await readBundledSkillFile('references/deepwiki.md')
+
+  // Assert
+  assert.ok(
+    deepwiki.includes(
+      "Before writing Wiki content, locate the installed extension's `skills/codebook/publish-wiki.mjs`, not the copied Cursor user-skill directory. It is in Codebook's skill folder, the folder above this file's `references` folder.",
+    ),
   )
 })
 

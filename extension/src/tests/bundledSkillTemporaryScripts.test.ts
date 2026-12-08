@@ -6,14 +6,15 @@ import {
   readBundledSkillFile,
 } from './utils/readBundledSkillFile'
 
-test('the bundled skill puts a Wiki run’s temporary scripts into the hidden .codebook/scratch folder inside the workspace, so the editor chat asks for no approval of a path outside it', async () => {
+// Value: protects=a Wiki run's temporary scripts stay in the hidden .codebook/scratch/ folder inside the workspace, so the editor asks for no approval of a path outside it, and once the Wiki is published the chat removes only the files it wrote there, and the folder only when it created it and it is then empty, so files a learner keeps there survive; fails_when=references/deepwiki.md loses the hidden-folder rule, or again tells the chat to remove that whole folder once the Wiki is published; no_claim=what a chat actually writes or removes (native checks)
+test('the bundled skill puts a Wiki run’s temporary scripts into the hidden .codebook/scratch folder inside the workspace, so the editor chat asks for no approval of a path outside it, and after publishing removes only what it wrote there', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('references/deepwiki.md')
 
   // Assert
   assert.ok(
     skill.includes(
-      "write a temporary script into the project's hidden `.codebook/scratch/` folder (inside the workspace, never indexed by the Wiki, so the editor asks for no approval of a path outside it), invoke its interpreter explicitly, including read-only scans, and remove that folder once the Wiki is published. Never write a temporary script into project source or outside the workspace.",
+      "write a temporary script into the project's hidden `.codebook/scratch/` folder (inside the workspace, never indexed by the Wiki, so the editor asks for no approval of a path outside it), invoke its interpreter explicitly, including read-only scans, and once the Wiki is published remove the files you wrote there, and the folder only when you created it and it is then empty. Never write a temporary script into project source or outside the workspace.",
     ),
   )
 })

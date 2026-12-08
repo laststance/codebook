@@ -14,11 +14,13 @@ const NAMED_REFERENCE = /\breferences\/([A-Za-z0-9_.-]+\.md)\b/g
 /** Material no file of the skill may hold: a credential, a loopback address or a 64-hex identity that belongs to one session. */
 const CONNECTION_LIKE_MATERIAL =
   /\b(?:Authorization\s*:|Bearer\s+\S+|https?:\/\/(?:127\.0\.0\.1|localhost)\b|[a-f0-9]{64}\b)/i
-/** The marker the setup replaces with this installation's publisher path; only the entry is copied and filled in, so a reference that holds one would reach the chat unfilled. */
-const SETUP_MARKER = '{{'
+/** The placeholder the setup replaces with this installation's publisher path, whose folder holds the references; a copy of an entry without it names no folder. */
+const PUBLISHER_PLACEHOLDER = '{{CODEBOOK_PUBLISHER_PATH}}'
+/** Any setup placeholder (upper-case name in double braces); only the entry is copied and filled in, so one in a reference would reach the chat unfilled. Other double braces, such as JSX's `style={{ … }}`, are text. */
+const SETUP_PLACEHOLDER = /\{\{[A-Z][A-Z0-9_]*\}\}/
 
 /**
- * Checks the bundled Codebook skill of a VSIX: a short entry plus the reference files it names, each within its size limit, none holding connection-like material, and only the entry holding the setup's marker.
+ * Checks the bundled Codebook skill of a VSIX: a short entry holding the setup's publisher placeholder plus the reference files it names, each within its size limit, none holding connection-like material or a setup placeholder.
  *
  * Why: every `/codebook` chat loads `SKILL.md` and reads a reference only when a request needs it, so a reference the entry does not name is never read, a name with no file sends the chat to a missing file, and a file over its limit is read only in part. Called by {@link verifyPackageContent} before its closed-inventory check, so a refusal names the skill file instead of only "extra entries".
  * @param entries - The archive's entries by name (`extension/...`), as {@link readVsixEntries} returns them.
@@ -38,6 +40,11 @@ export function verifyBundledSkillFiles(entries) {
   assert.ok(
     entryBytes.length <= SKILL_ENTRY_MAX_BYTES,
     `Bundled skill entry is over ${SKILL_ENTRY_MAX_BYTES} bytes: ${SKILL_ENTRY} holds ${entryBytes.length}.`,
+  )
+  // Without the placeholder, every setup copy (Cursor, Devin Desktop, Claude Code, Antigravity) names no folder that holds the references.
+  assert.ok(
+    entry.includes(PUBLISHER_PLACEHOLDER),
+    `Bundled skill entry holds no setup placeholder ${PUBLISHER_PLACEHOLDER}, so a setup copy would name no skill folder: ${SKILL_ENTRY}`,
   )
   assert.doesNotMatch(
     entry,
@@ -70,10 +77,11 @@ export function verifyBundledSkillFiles(entries) {
       `Bundled skill reference is over ${SKILL_REFERENCE_MAX_BYTES} bytes: ${path} holds ${content.length}.`,
     )
     const text = content.toString('utf8')
+    const placeholder = SETUP_PLACEHOLDER.exec(text)?.[0]
     assert.equal(
-      text.includes(SETUP_MARKER),
-      false,
-      `Bundled skill reference holds a setup marker (${SETUP_MARKER}), which only SKILL.md may hold: ${path}`,
+      placeholder,
+      undefined,
+      `Bundled skill reference holds a setup placeholder (${placeholder}), which only SKILL.md may hold: ${path}`,
     )
     assert.doesNotMatch(
       text,

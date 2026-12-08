@@ -970,8 +970,8 @@ test('a VSIX whose SKILL.md is over 16,384 bytes is rejected, naming the entry a
   )
 })
 
-// Value: protects=a chat never meets an unfilled setup marker: the setup copies and fills in only SKILL.md, so a reference must hold none; fails_when=a VSIX whose references/browser-and-server-runs.md holds {{CODEBOOK_PUBLISHER_PATH}} (hash consistent) passes the package check, or the refusal does not name the file; no_claim=the setup's replacement itself (skillStructure.test.ts and the deployment tests)
-test('a VSIX with a reference holding a setup marker is rejected, naming the reference', async () => {
+// Value: protects=a chat never meets an unfilled setup placeholder: the setup copies and fills in only SKILL.md, so a reference must hold none; fails_when=a VSIX whose references/browser-and-server-runs.md holds {{CODEBOOK_PUBLISHER_PATH}} (hash consistent) passes the package check, or the refusal does not name the placeholder and the file; no_claim=the setup's replacement itself (skillStructure.test.ts and the deployment tests)
+test('a VSIX with a reference holding a setup placeholder is rejected, naming the placeholder and the reference', async () => {
   // Arrange
   const entries = new Map(original)
   const reference = entries
@@ -988,7 +988,48 @@ test('a VSIX with a reference holding a setup marker is rejected, naming the ref
   // Act / Assert
   await assert.rejects(
     verifyPackageContent(await readVsixEntries(path)),
-    /Bundled skill reference holds a setup marker \(\{\{\), which only SKILL\.md may hold: skills\/codebook\/references\/browser-and-server-runs\.md/,
+    /Bundled skill reference holds a setup placeholder \(\{\{CODEBOOK_PUBLISHER_PATH\}\}\), which only SKILL\.md may hold: skills\/codebook\/references\/browser-and-server-runs\.md/,
+  )
+})
+
+// Value: protects=a reference may quote code with double braces that is no setup placeholder, such as JSX's style={{ … }}; fails_when=the package check refuses any {{ in a reference, so a reference that quotes a React style object cannot ship; no_claim=placeholders the setup does not fill (any upper-case {{NAME}} stays refused, the test above)
+test('a VSIX with a reference quoting a JSX style object in double braces passes the package check', async () => {
+  // Arrange
+  const entries = new Map(original)
+  const reference = entries
+    .get('extension/skills/codebook/references/browser-and-server-runs.md')
+    .toString('utf8')
+  replaceFile(
+    entries,
+    'skills/codebook/references/browser-and-server-runs.md',
+    Buffer.from(
+      `${reference}\nA heading may read <h1 style={{ color: 'red' }}>.\n`,
+    ),
+  )
+  const path = await writeArchive(entries, 'reference-jsx-style')
+  // Act / Assert
+  await assert.doesNotReject(verifyPackageContent(await readVsixEntries(path)))
+})
+
+// Value: protects=every setup copy (Cursor, Devin Desktop, Claude Code, Antigravity) names the installed skill folder that holds the references, which it can only do when SKILL.md holds {{CODEBOOK_PUBLISHER_PATH}}; fails_when=a VSIX whose SKILL.md (hash consistent) lost the placeholder passes the package check, or the refusal does not name the placeholder and the entry; no_claim=the setup's replacement itself (skillStructure.test.ts and the deployment tests)
+test('a VSIX whose SKILL.md holds no publisher placeholder is rejected, naming the placeholder and the entry', async () => {
+  // Arrange
+  const entries = new Map(original)
+  const skill = entries
+    .get('extension/skills/codebook/SKILL.md')
+    .toString('utf8')
+  replaceFile(
+    entries,
+    'skills/codebook/SKILL.md',
+    Buffer.from(
+      skill.replaceAll('{{CODEBOOK_PUBLISHER_PATH}}', 'publish-wiki.mjs'),
+    ),
+  )
+  const path = await writeArchive(entries, 'entry-without-placeholder')
+  // Act / Assert
+  await assert.rejects(
+    verifyPackageContent(await readVsixEntries(path)),
+    /Bundled skill entry holds no setup placeholder \{\{CODEBOOK_PUBLISHER_PATH\}\}, so a setup copy would name no skill folder: skills\/codebook\/SKILL\.md/,
   )
 })
 

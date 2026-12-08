@@ -12,7 +12,10 @@ import {
   WIKI_CONTEXT_WINDOW_TRAIL_LINES,
 } from '../constants'
 
-import { readBundledSkillFile } from './utils/readBundledSkillFile'
+import {
+  BUNDLED_SKILL_FILES,
+  readBundledSkillFile,
+} from './utils/readBundledSkillFile'
 
 /**
  * Reads the packaged `README.md`, the learner's documentation, so a test can pin the sentence that describes a Wiki rule.
@@ -139,11 +142,16 @@ test('the bundled skill 1.0.105 tells the Wiki of a large repository to cite its
   )
 })
 
-// Value: protects=the chapter tree a learner navigates: a child page details part of its parent, and peers (packages, adapters, example families) sit side by side in one section; fails_when=the skill (from 1.0.91) loses the parent sentence, and a section's first page again becomes the parent of unrelated peers (C114-W4: Solid, Svelte, Angular, Preact and Lit Query under "Vue Query"); why_new=Cycle 0115 (C114-W4 nominal parents); Cycle 0116 adds the shared library (VS Code's P07 Wiki put the root lib/ utilities under the frontend state page); seam=none; no_claim=that a chat model follows the sentence, which the native tree check covers
+// Value: protects=the chapter tree a learner navigates: a child page details part of its parent, and peers (packages, adapters, example families) sit side by side in one section; fails_when=the skill (from 1.0.91) loses the parent sentence, and a section's first page again becomes the parent of unrelated peers (C114-W4: Solid, Svelte, Angular, Preact and Lit Query under "Vue Query"), or any file of the skill (SKILL.md or a reference) again makes a child page "a child page in a chapter of closely related packages"; why_new=Cycle 0115 (C114-W4 nominal parents); Cycle 0116 adds the shared library (VS Code's P07 Wiki put the root lib/ utilities under the frontend state page); seam=none; no_claim=that a chat model follows the sentence, which the native tree check covers
 test('the bundled skill 1.0.105 gives a page a parent only when it details part of that parent, and keeps peers, a shared library among them, side by side in one section', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('references/deepwiki.md')
   const skillEntry = await readBundledSkillFile('SKILL.md')
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
 
   // Assert
   assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
@@ -153,7 +161,9 @@ test('the bundled skill 1.0.105 gives a page a parent only when it details part 
     ),
   )
   assert.ok(
-    !skill.includes('a child page in a chapter of closely related packages'),
+    !wholeSkill.includes(
+      'a child page in a chapter of closely related packages',
+    ),
   )
 })
 

@@ -14,7 +14,7 @@ Use this skill for the user's request in the current editor workspace. First rou
 
 If a request spans both branches, complete each independently and label its source/version and evidence. A Wiki article documents source; a replay describes captured execution.
 
-**Codebook's skill folder.** This file holds the rules every request follows. The detail of each kind of request is in reference files in Codebook's skill folder: in VS Code's Copilot Chat, the folder of this `SKILL.md`; in a copy that **Codebook: Set Up AI Chat** wrote for another chat, the folder that holds `{{CODEBOOK_PUBLISHER_PATH}}`. Before the step a reference governs, read it whole with your normal file tool, again in each new chat. If a reference cannot be read, name the file and stop that branch; do not guess its rules.
+**Codebook's skill folder.** This file holds the routing and the rules shared across requests. The detail of each kind of request is in reference files in Codebook's skill folder: the folder that holds `{{CODEBOOK_PUBLISHER_PATH}}` when that is an absolute path (a copy that **Codebook: Set Up AI Chat** wrote for a chat), or the folder of this `SKILL.md` while it still reads as a placeholder in double braces (the file VS Code's Copilot Chat reads from the extension). That folder is outside the workspace: before your first read there, tell the learner that you read Codebook's guidance from it and that the editor may ask them to allow the read. Read the reference a step needs whole, with your normal file tool, before that step, and again when its text is no longer in the conversation. If a reference cannot be read, name the file, ask the learner to run **Codebook: Set Up AI Chat** again, and stop that branch; do not guess its rules.
 
 ## Live explanation and learning replay
 
@@ -22,11 +22,12 @@ If a request spans both branches, complete each independently and label its sour
 
 Follow the public Codebook help/resources and the returned current state to select only the tools needed for the request. If this chat cannot open a returned MCP resource URI, use `codebook_read_resource` with that exact URI. When relevant, inspect source, operate the application, pause execution, read actual values, explain the relationship, continue from the **current** run state using its returned arguments, and save or replay a recording. Do not invent stop locations, values or repository-specific steps.
 
-**Run kinds.** Choose the run's profile from the question and `codebook_status`, then read its reference before the run's first `codebook_start`. When a question spans two kinds, read both.
+**Run kinds.** Choose the run's profile from the question and `codebook_status`, then read its reference before the run's first `codebook_start`, before saving or replaying a run of that kind, and before answering such a question without a run. When a question spans two kinds, read both.
 
 | The question is about | Profile | Reference |
 | --- | --- | --- |
 | The repository's own web app (a page, a screen, signing in, a form, a button) or what its server does for it, or a Node HTTP server or API route asked on its own | `repository-browser`, or `node-server` for a server with no screen | `references/browser-and-server-runs.md` |
+| An Example app in a library repository, run on the checked-out library (an Example of a bundler with `library.packageRoot`) | `repository-browser` | `references/browser-and-server-runs.md` and `references/test-extension-script-runs.md` |
 | A test, or library behavior a test exercises | `node-test` | `references/test-extension-script-runs.md` |
 | The repository's own Chrome extension | `chrome-extension` | `references/test-extension-script-runs.md` |
 | What a repository's own Node script does when it runs | `node-script` | `references/test-extension-script-runs.md` |

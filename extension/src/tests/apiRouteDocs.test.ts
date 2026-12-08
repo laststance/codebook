@@ -11,7 +11,10 @@ import { operationsRepositoryConfigSchema } from '../repositoryConfigSchemas'
 import { API_ROUTE_CONFIGURATION, serverRenderHelp } from '../serverRenderHelp'
 import { pagesServerStopRefusal } from '../utils/pagesServerStopRefusal'
 
-import { readBundledSkillFile } from './utils/readBundledSkillFile'
+import {
+  BUNDLED_SKILL_FILES,
+  readBundledSkillFile,
+} from './utils/readBundledSkillFile'
 
 /**
  * Reads a packaged file relative to the extension folder.
@@ -192,13 +195,18 @@ test('the README documents API-route stops under API 1.29 and no longer lists Pa
   assert.equal(readme.includes('Stops in a Pages API route'), false)
 })
 
-// Value: protects=the bundled skill gives Pages API routes their minimum API 1.29 and afterOperation rule, tells the chat to offer the partial replay and never start again after an API route was not reached, and no longer lists them as unsupported; fails_when=the gate, the rule, the no-restart line or the version leaves the skill; no_claim=chat behavior
+// Value: protects=the bundled skill gives Pages API routes their minimum API 1.29 and afterOperation rule, tells the chat to offer the partial replay and never start again after an API route was not reached, and no file of the skill (SKILL.md or a reference) lists them as unsupported; fails_when=the gate, the rule, the no-restart line or the version leaves the skill, or any file of it says Pages API routes and `_document` are unsupported; no_claim=chat behavior
 test('the bundled skill gates Pages API-route stops by API 1.29 and afterOperation 1 or more', async () => {
   // Arrange
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
   const skillEntry = await readBundledSkillFile('SKILL.md')
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
   // Act / Assert
   assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
@@ -214,5 +222,5 @@ test('the bundled skill gates Pages API-route stops by API 1.29 and afterOperati
       'for `SERVER_STOP_NOT_REACHED` give `details.apiRoute` and the possibilities, never one as the cause; the inputs were already sent, so offer the partial replay and never start again unasked',
     ),
   )
-  assert.equal(skill.includes('Pages API routes and `_document`'), false)
+  assert.equal(wholeSkill.includes('Pages API routes and `_document`'), false)
 })
