@@ -1053,6 +1053,149 @@ test('a VSIX cannot ship a credential in a reference of its bundled skill even w
   )
 })
 
+// Value: protects=a refused skill file never reaches the CI log: the standalone checker prints the file and the kind of refusal, never the file's text; fails_when=the checker's printed error for a skill file holding a dummy bearer credential (at the start of a reference, right after the entry's front matter, or in place of the entry's front matter) carries the credential, or does not name the file; why_new=Cycle 0169 /gstack-ship pass 1 (Codex P0: a failed assert.doesNotMatch or assert.match put the whole text on the error, and the CLI printed it); seam=the real check-package.mjs process on a real ZIP; no_claim=errors of other package checks
+for (const [label, file, plant, refusal] of [
+  [
+    'at the start of a reference',
+    'skills/codebook/references/deepwiki.md',
+    (text) => `# Notes\nBearer dummy-credential-for-the-leak-test\n${text}`,
+    /Bundled skill contains connection-like or temporary identity material: skills\/codebook\/references\/deepwiki\.md/,
+  ],
+  [
+    'right after the entry front matter',
+    'skills/codebook/SKILL.md',
+    (text) =>
+      text.replace(
+        '\n---\n',
+        '\n---\nBearer dummy-credential-for-the-leak-test\n',
+      ),
+    /Bundled skill contains connection-like or temporary identity material: skills\/codebook\/SKILL\.md/,
+  ],
+  [
+    'in place of the entry front matter',
+    'skills/codebook/SKILL.md',
+    (text) => `Bearer dummy-credential-for-the-leak-test\n${text}`,
+    /Missing canonical versioned codebook skill: skills\/codebook\/SKILL\.md/,
+  ],
+]) {
+  test(`the standalone checker refuses a dummy credential ${label} without printing it`, async () => {
+    // Arrange
+    const entries = new Map(original)
+    replaceFile(
+      entries,
+      file,
+      Buffer.from(plant(entries.get(`extension/${file}`).toString('utf8'))),
+    )
+    const path = await writeArchive(entries, `credential-not-printed ${label}`)
+    // Act
+    const result = await new Promise((resolve) =>
+      execFile(
+        process.execPath,
+        [join(repository, 'extension/scripts/check-package.mjs'), path],
+        { cwd: directory, timeout: 60_000 },
+        (error, stdout, stderr) => resolve({ error, stdout, stderr }),
+      ),
+    )
+    // Assert
+    assert.equal(result.error?.code, 1)
+    assert.match(result.stderr, refusal)
+    assert.doesNotMatch(result.stderr, /dummy-credential-for-the-leak-test/)
+  })
+}
+
+// Value: protects=a chat sent to a reference finds rules there, not an empty file; fails_when=a VSIX whose references/deepwiki.md (hash consistent) holds zero bytes or whitespace alone passes the package check, or the refusal does not name the file; why_new=Cycle 0169 /gstack-ship pass 1 (outside voice 4: a zero-byte reference passed); seam=a real ZIP read by readVsixEntries; no_claim=whether a reference that holds text holds the right rules (the docs tests)
+for (const [label, content] of [
+  ['zero bytes', ''],
+  ['whitespace alone', ' \n\t\n'],
+]) {
+  test(`a VSIX whose reference holds ${label} is rejected, naming the reference`, async () => {
+    // Arrange
+    const entries = new Map(original)
+    replaceFile(
+      entries,
+      'skills/codebook/references/deepwiki.md',
+      Buffer.from(content),
+    )
+    const path = await writeArchive(entries, `empty-reference ${label}`)
+    // Act / Assert
+    await assert.rejects(
+      verifyPackageContent(await readVsixEntries(path)),
+      /Bundled skill reference is empty: skills\/codebook\/references\/deepwiki\.md/,
+    )
+  })
+}
+
+// Value: protects=the path a chat opens is the packaged file itself, not a longer name that only starts with it; fails_when=a VSIX whose SKILL.md (hash consistent) names only references/deepwiki.md.bak or references/deepwiki.mdx passes the package check, or the refusal does not name that whole path; why_new=Cycle 0169 /gstack-ship pass 1 (Codex P2: the name pattern counted deepwiki.md inside deepwiki.md.bak); seam=a real ZIP read by readVsixEntries; no_claim=which request a name routes (skillStructure.test.ts)
+for (const [named, archiveName, missing] of [
+  [
+    'references/deepwiki.md.bak',
+    'named-deepwiki-md-bak',
+    /SKILL\.md names a reference the package lacks: skills\/codebook\/references\/deepwiki\.md\.bak/,
+  ],
+  [
+    'references/deepwiki.mdx',
+    'named-deepwiki-mdx',
+    /SKILL\.md names a reference the package lacks: skills\/codebook\/references\/deepwiki\.mdx/,
+  ],
+]) {
+  test(`a VSIX whose SKILL.md names only ${named} is rejected, naming that whole path`, async () => {
+    // Arrange
+    const entries = new Map(original)
+    const skill = entries
+      .get('extension/skills/codebook/SKILL.md')
+      .toString('utf8')
+    replaceFile(
+      entries,
+      'skills/codebook/SKILL.md',
+      Buffer.from(skill.replaceAll('references/deepwiki.md', named)),
+    )
+    const path = await writeArchive(entries, archiveName)
+    // Act / Assert
+    await assert.rejects(
+      verifyPackageContent(await readVsixEntries(path)),
+      missing,
+    )
+  })
+}
+
+// Value: protects=no file of the bundled skill carries a session's endpoint in the forms Codebook itself meets: an IPv6 loopback host or a WebSocket URL (a debugger's or dev server's); fails_when=a VSIX whose references/browser-and-server-runs.md (hash consistent) holds http://[::1]:5173/, ws://127.0.0.1:9229/… or wss://… passes the package check, or the refusal does not name the file; why_new=Cycle 0169 /gstack-ship pass 1 (Codex P2: these forms passed the scan); seam=a real ZIP read by readVsixEntries; no_claim=endpoint forms the pattern does not describe
+for (const [label, archiveName, line] of [
+  [
+    'an IPv6 loopback host',
+    'reference-ipv6-loopback',
+    'Open http://[::1]:5173/ to see the page.',
+  ],
+  [
+    'a ws:// URL',
+    'reference-ws-url',
+    'Attach to ws://127.0.0.1:9229/dummy-inspector-session first.',
+  ],
+  [
+    'a wss:// URL',
+    'reference-wss-url',
+    'Connect to wss://devtools.example.test/session first.',
+  ],
+]) {
+  test(`a VSIX whose reference holds ${label} is rejected, naming the reference`, async () => {
+    // Arrange
+    const entries = new Map(original)
+    const reference = entries
+      .get('extension/skills/codebook/references/browser-and-server-runs.md')
+      .toString('utf8')
+    replaceFile(
+      entries,
+      'skills/codebook/references/browser-and-server-runs.md',
+      Buffer.from(`${reference}\n${line}\n`),
+    )
+    const path = await writeArchive(entries, archiveName)
+    // Act / Assert
+    await assert.rejects(
+      verifyPackageContent(await readVsixEntries(path)),
+      /Bundled skill contains connection-like or temporary identity material: skills\/codebook\/references\/browser-and-server-runs\.md/,
+    )
+  })
+}
+
 test('an archive whose chat contribution points outside its bundled skill is rejected', async () => {
   // Arrange
   const entries = new Map(original),
