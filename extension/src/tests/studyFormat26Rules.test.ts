@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { z } from 'zod'
+
 import type { ConfiguredStudy } from '../configuredStudySchemas'
 import { operationsRepositoryConfigSchema } from '../repositoryConfigSchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
@@ -209,6 +211,31 @@ function refusalOf(study: ConfiguredStudy): string {
     return 'accepted'
   } catch (error) {
     return error instanceof Error ? error.message : String(error)
+  }
+}
+
+/** The issue list of a schema refusal, as far as {@link refusedFieldOf} reads it. */
+const refusalIssuesSchema = z.array(
+  z.object({ path: z.array(z.union([z.string(), z.number()])) }),
+)
+
+/**
+ * Names the field a schema refusal points at.
+ * @param refusal - A refusal sentence of {@link refusalOf}: the schema's list of issues as JSON, or a plain sentence.
+ * @returns The first issue's path joined with dots; the sentence itself when it is no list of issues.
+ * @example refusedFieldOf('[{"path":["observations",0,"pageRequests","sentence"]}]') // => 'observations.0.pageRequests.sentence'
+ */
+function refusedFieldOf(refusal: string): string {
+  const issues = refusalIssuesSchema.safeParse(parsedJsonOrUndefined(refusal))
+  return issues.success ? (issues.data[0]?.path.join('.') ?? refusal) : refusal
+}
+
+/** Reads a text as JSON, or answers `undefined` when it is none. @example parsedJsonOrUndefined('[1]') // => [1] */
+function parsedJsonOrUndefined(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
   }
 }
 
@@ -457,7 +484,7 @@ test('a format 26 study over the format 7 rules and over the format 8 rules is r
   assert.deepEqual(facts, [NOTHING_OBSERVED, POST_OBSERVED, POST_OBSERVED])
 })
 
-// Value: protects=AC 5 the reader refuses a study below format 26 that holds pageRequests (formats 7, 8 and 25), a format 26 study whose observations hold none, and a format 26 fact that breaks a bound (nine requests, a path with a query, a status beside unanswered, a sentence above 20,000 characters); fails_when=one of them is read; no_claim=every bound (pageRequestsFactSchema.test.ts holds the rest)
+// Value: protects=AC 5 the reader refuses a study below format 26 that holds pageRequests (formats 7, 8 and 25), a format 26 study whose observations hold none, and a format 26 fact that breaks a bound (nine requests, a path with a query, a status beside unanswered, a sentence above 20,000 characters), each at the field that breaks it, while the same study with the fact in bounds is read; fails_when=one of them is read, or a fact out of bounds is refused for another reason than its bound (the refusal names another field); no_claim=every bound (pageRequestsFactSchema.test.ts holds the rest)
 test('a study below format 26 with pageRequests, a format 26 study without one and a fact out of bounds are refused', () => {
   // Arrange
   const outOfBounds = [
@@ -483,9 +510,12 @@ test('a study below format 26 with pageRequests, a format 26 study without one a
     },
     operationsStudyWithFacts(26, []),
   ].map(refusalOf)
+  const inBoundsVerdict = refusalOf(
+    operationsStudyWithFacts(26, [POST_OBSERVED]),
+  )
   const boundRefusals = outOfBounds
     .map((fact) => operationsStudyWithFacts(26, [fact]))
-    .map((study) => refusalOf(study) !== 'accepted')
+    .map((study) => refusedFieldOf(refusalOf(study)))
   // Assert
   assert.deepEqual(formatRefusals, [
     'Only a study of format 26 keeps pageRequests.',
@@ -493,5 +523,11 @@ test('a study below format 26 with pageRequests, a format 26 study without one a
     'Only a study of format 26 keeps pageRequests.',
     'A study of format 26 holds a pageRequests fact.',
   ])
-  assert.deepEqual(boundRefusals, [true, true, true, true])
+  assert.equal(inBoundsVerdict, 'accepted')
+  assert.deepEqual(boundRefusals, [
+    'observations.0.pageRequests.requests',
+    'observations.0.pageRequests.requests.0.path',
+    'observations.0.pageRequests.requests.0',
+    'observations.0.pageRequests.sentence',
+  ])
 })
