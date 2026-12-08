@@ -9,7 +9,10 @@ import { readResource } from '../resources'
 import { VITE_NESTED_CONFIGURATION } from '../viteHelp'
 
 import { createHarness } from './helpers'
-import { readBundledSkillFile } from './utils/readBundledSkillFile'
+import {
+  BUNDLED_SKILL_FILES,
+  readBundledSkillFile,
+} from './utils/readBundledSkillFile'
 
 /** The refusal reasons of a Vite `packageRoot` the help must give a fix for, one anchor each. */
 const VITE_REASONS = [
@@ -161,9 +164,14 @@ test('API_VERSION is 1.25 and its note and the MCP instructions name the Vite pa
   assert.ok(protocol.includes('${VITE_APP_SELECTION_RULE}'))
 })
 
-// protects=skill 1.0.74 carries one rule that chooses an app below the root from the readiness packages of its adapter and declares it as packageRoot, without repository-specific content; fails_when=the rule or the version leaves the skill or a repository name enters it; no_claim=how a chat follows it
+// Value: protects=skill 1.0.74 carries one rule that chooses an app below the root from the readiness packages of its adapter and declares it as packageRoot, without repository-specific content; fails_when=the rule or the version leaves the skill or a repository name enters any file of the skill (SKILL.md or a reference); no_claim=how a chat follows it
 test('the bundled skill 1.0.73 chooses an app below the root from the readiness packages and declares packageRoot', async () => {
   // Arrange
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
@@ -177,7 +185,7 @@ test('the bundled skill 1.0.73 chooses an app below the root from the readiness 
     '`vitePackageRoot`',
   ])
     assert.ok(skill.includes(phrase), phrase)
-  assert.equal(/tanstack/i.test(skill), false)
+  assert.equal(/tanstack/i.test(wholeSkill), false)
 })
 
 // protects=the README states the Vite app below the repository root behaviors (selection, refusals, fresh profile, format 10); fails_when=a sentence leaves the README; no_claim=native behavior
@@ -313,9 +321,14 @@ test('API_VERSION is 1.25 and its note names the Vite library stops, reasons and
   assert.ok(protocol.includes('since API 1.21 a browser stop in that Vite run'))
 })
 
-// protects=skill 1.0.71 tells the chat that a browser stop under a nested Vite app may lie in a workspace library, to have the learner build a stale library and never build it, and names no repository; fails_when=the sentence or version leaves the skill or a repository name enters it; no_claim=how a chat follows it
+// Value: protects=skill 1.0.71 tells the chat that a browser stop under a nested Vite app may lie in a workspace library, to have the learner build a stale library and never build it, and names no repository; fails_when=the sentence or version leaves the skill or a repository name enters any file of the skill (SKILL.md or a reference); no_claim=how a chat follows it
 test('the bundled skill 1.0.71 allows a library browser stop under a nested Vite app and never builds the library', async () => {
   // Arrange
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
@@ -327,7 +340,7 @@ test('the bundled skill 1.0.71 allows a library browser stop under a nested Vite
     'when the run is refused as `library-build-stale`, tell the learner to build the library themselves and never build it yourself',
   ])
     assert.ok(skill.includes(phrase), phrase)
-  assert.equal(/tanstack|query-core/i.test(skill), false)
+  assert.equal(/tanstack|query-core/i.test(wholeSkill), false)
 })
 
 // protects=the README states the three Vite library behaviors (browser stop in a workspace library, the stale / pre-bundled / lazy refusals, the replay) and the API 1.21 and skill 1.0.70 mentions; fails_when=a sentence or version leaves the README; no_claim=native behavior

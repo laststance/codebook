@@ -146,9 +146,14 @@ test('API_VERSION is 1.25 and its note names the five library-stop reasons', asy
   assert.ok(note.includes('`details.cause`'))
 })
 
-// protects=skill 1.0.74 carries the library-stop sentence (declare a library server stop, tell the learner which build to run on library-build-stale, never run it) and names no sample app or function; fails_when=the sentence changes or a sample name enters the skill; no_claim=how a chat follows it
+// Value: protects=skill 1.0.74 carries the library-stop sentence (declare a library server stop, tell the learner which build to run on library-build-stale, never run it) and names no sample app or function; fails_when=the sentence changes or a sample name enters any file of the skill (SKILL.md or a reference); no_claim=how a chat follows it
 test('the bundled skill 1.0.74 tells the chat to name the build and never run it', async () => {
   // Arrange
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
@@ -167,7 +172,7 @@ test('the bundled skill 1.0.74 tells the chat to name the build and never run it
     'prefetchQuery',
   ])
     assert.equal(
-      skill.toLowerCase().includes(sample.toLowerCase()),
+      wholeSkill.toLowerCase().includes(sample.toLowerCase()),
       false,
       sample,
     )
@@ -311,14 +316,19 @@ test('the README and the skill state browser library stops of a nested Next Page
   )
 })
 
-// protects=the skill no longer says every stop file must lie inside packageRoot, and names the supported library exception inside the repository; fails_when=the old sentence returns or the exception drops out; no_claim=what a run does
+// Value: protects=the skill no longer says every stop file must lie inside packageRoot, and names the supported library exception inside the repository; fails_when=the old sentence returns in any file of the skill (SKILL.md or a reference) or the exception drops out; no_claim=what a run does
 test('the skill lets a supported workspace-library stop lie outside packageRoot but inside the repository', async () => {
   // Arrange
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
   // Act / Assert
-  assert.equal(skill.includes('and must lie inside it)'), false)
+  assert.equal(wholeSkill.includes('and must lie inside it)'), false)
   assert.ok(
     skill.includes(
       'app-local files lie inside `packageRoot`, and only a supported workspace-library stop',

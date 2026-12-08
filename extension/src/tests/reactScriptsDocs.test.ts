@@ -10,7 +10,10 @@ import { liveRepositoryConfigSchema } from '../repositoryConfigSchemas'
 import { readResource } from '../resources'
 
 import { createHarness } from './helpers'
-import { readBundledSkillFile } from './utils/readBundledSkillFile'
+import {
+  BUNDLED_SKILL_FILES,
+  readBundledSkillFile,
+} from './utils/readBundledSkillFile'
 
 type ReactScriptsQuickStart = {
   selectionRule: string
@@ -147,9 +150,14 @@ test('the MCP instructions name react-scripts-dev, its selection rule and the AP
     assert.ok(note.includes(phrase), phrase)
 })
 
-// Value: protects=the bundled skill routes a Create React App app to react-scripts-dev, points at reactScriptsQuickStart, gates it on API 1.25 and names no repository; fails_when=the routing or gate sentence or the version leaves the skill, or a repository name enters it; no_claim=how a chat follows it
+// Value: protects=the bundled skill routes a Create React App app to react-scripts-dev, points at reactScriptsQuickStart, gates it on API 1.25 and names no repository; fails_when=the routing or gate sentence or the version leaves the skill, or a repository name enters any file of the skill (SKILL.md or a reference); no_claim=how a chat follows it
 test('the bundled skill routes a Create React App app to react-scripts-dev behind the API 1.25 gate', async () => {
   // Arrange
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
@@ -163,7 +171,7 @@ test('the bundled skill routes a Create React App app to react-scripts-dev behin
     'tell the learner to update Codebook',
   ])
     assert.ok(skill.includes(phrase), phrase)
-  assert.equal(/redux/i.test(skill), false)
+  assert.equal(/redux/i.test(wholeSkill), false)
 })
 
 // Value: protects=the README tells a learner that a Create React App app (react-scripts 4 or 5) runs at or below the repository root, pauses in its own source, and that react-scripts 3 or older and node_modules stops are unsupported; fails_when=the sentence or the API 1.25 mention leaves the README; no_claim=native behavior

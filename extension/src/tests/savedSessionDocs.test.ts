@@ -6,7 +6,10 @@ import { test } from 'node:test'
 import { OPERATIONS_ERROR_CODES, operationsHelp } from '../operationsHelp'
 import { savedSessionHelp } from '../savedSessionHelp'
 
-import { readBundledSkillFile } from './utils/readBundledSkillFile'
+import {
+  BUNDLED_SKILL_FILES,
+  readBundledSkillFile,
+} from './utils/readBundledSkillFile'
 
 const readPackaged = (...parts: string[]): Promise<string> =>
   readFile(resolve(__dirname, '../..', ...parts), 'utf8')
@@ -89,7 +92,7 @@ test('the saved-session help is one section holding setup and run rules, linking
   assert.equal(new Set(sentences).size, sentences.length)
 })
 
-// protects=DX-9 and DES-1 vocabulary, G1/G2; fails_when=the README or skill lacks the commands, the password rule or the status-field rule, or a packaged text says "signed in for runs"; no_claim=translations
+// Value: protects=DX-9 and DES-1 vocabulary, G1/G2; fails_when=the README or skill lacks the commands, the password rule or the status-field rule, or a packaged text (the README, any file of the skill or the manifest) says "signed in for runs"; no_claim=translations
 test('the README and the bundled skill name both commands, forbid typing a password, tie the skill to codebook_status.savedSession, and never say signed in for runs', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -98,6 +101,11 @@ test('the README and the bundled skill name both commands, forbid typing a passw
   )
   const skillEntry = await readBundledSkillFile('SKILL.md')
   const manifest = await readPackaged('package.json')
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
   // Act / Assert
   for (const text of [
     'Set Up Saved Session',
@@ -113,7 +121,7 @@ test('the README and the bundled skill name both commands, forbid typing a passw
   assert.ok(
     skill.includes('only when `codebook_status` reports `savedSession`'),
   )
-  for (const packaged of [readme, skill, manifest])
+  for (const packaged of [readme, wholeSkill, manifest])
     assert.equal(/signed in for runs/i.test(packaged), false)
 })
 

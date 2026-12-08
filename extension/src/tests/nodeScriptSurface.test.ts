@@ -18,7 +18,10 @@ import { nodeServerMachineGaps } from '../utils/nodeServerMachineGaps'
 
 import { createHarness } from './helpers'
 import { createEnvironmentWith } from './utils/nodeServerEnvironment'
-import { readBundledSkillFile } from './utils/readBundledSkillFile'
+import {
+  BUNDLED_SKILL_FILES,
+  readBundledSkillFile,
+} from './utils/readBundledSkillFile'
 
 /** A book selection and a value-inspected stop every accepted configuration shares. */
 const BASE_CONFIGURATION = {
@@ -497,9 +500,14 @@ test('the MCP instructions name node-script, its confirmation and the API 1.26 g
     assert.ok(protocol.includes(phrase), phrase)
 })
 
-// protects=skill 1.0.78 routes a question about a repository's own Node script to node-script behind the API 1.26 gate, tells the learner about the confirmation and side effects first, treats a nonzero exit as the script failing, stops after two same-code failures and saves a Script replay only on complete coverage; fails_when=one of these sentences or the version leaves the skill, or a repository name enters it; no_claim=how a chat follows it
+// Value: protects=skill 1.0.78 routes a question about a repository's own Node script to node-script behind the API 1.26 gate, tells the learner about the confirmation and side effects first, treats a nonzero exit as the script failing, stops after two same-code failures and saves a Script replay only on complete coverage; fails_when=one of these sentences or the version leaves the skill, or a repository name enters any file of the skill (SKILL.md or a reference); no_claim=how a chat follows it
 test('the bundled skill 1.0.78 routes a Node script question to node-script with its confirmation and save rules', async () => {
   // Arrange
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
   const skill = await readBundledSkillFile(
     'references/test-extension-script-runs.md',
   )
@@ -524,7 +532,7 @@ test('the bundled skill 1.0.78 routes a Node script question to node-script with
     'First check that `codebook_status` reports API 1.26 or later (compare the number after the dot as a whole number: 1.30 is later than 1.26)',
   ])
     assert.ok(skill.includes(phrase), phrase)
-  assert.equal(/redux|toolkit/i.test(skill), false)
+  assert.equal(/redux|toolkit/i.test(wholeSkill), false)
 })
 
 // protects=the README tells a learner that one run of the repository's own script needs their confirmation, pauses in the package's own source, reports its end and saves as a Script replay; fails_when=a sentence for the CHANGELOG entry leaves the README; no_claim=native behavior
