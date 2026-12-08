@@ -9,6 +9,7 @@ import { readResource } from '../resources'
 import { VITE_NESTED_CONFIGURATION } from '../viteHelp'
 
 import { createHarness } from './helpers'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 /** The refusal reasons of a Vite `packageRoot` the help must give a fix for, one anchor each. */
 const VITE_REASONS = [
@@ -163,9 +164,12 @@ test('API_VERSION is 1.25 and its note and the MCP instructions name the Vite pa
 // protects=skill 1.0.74 carries one rule that chooses an app below the root from the readiness packages of its adapter and declares it as packageRoot, without repository-specific content; fails_when=the rule or the version leaves the skill or a repository name enters it; no_claim=how a chat follows it
 test('the bundled skill 1.0.73 chooses an app below the root from the readiness packages and declares packageRoot', async () => {
   // Arrange
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   for (const phrase of [
     'choose the app from the readiness `packages` of the adapter that lists it',
     'declare it as `packageRoot`',
@@ -312,9 +316,12 @@ test('API_VERSION is 1.25 and its note names the Vite library stops, reasons and
 // protects=skill 1.0.71 tells the chat that a browser stop under a nested Vite app may lie in a workspace library, to have the learner build a stale library and never build it, and names no repository; fails_when=the sentence or version leaves the skill or a repository name enters it; no_claim=how a chat follows it
 test('the bundled skill 1.0.71 allows a library browser stop under a nested Vite app and never builds the library', async () => {
   // Arrange
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   for (const phrase of [
     'Under `vite-dev` with a nested `packageRoot` (API 1.21 or later), a browser stop may lie in a workspace library the app imports',
     'when the run is refused as `library-build-stale`, tell the learner to build the library themselves and never build it yourself',
@@ -348,5 +355,5 @@ test('the README documents Vite library stops, their refusals and replay with AP
   assert.ok(readme.includes('with **MCP API 1.49**'))
   assert.ok(readme.includes('API 1.21 is additive: it adds browser stops'))
   assert.ok(readme.includes('(1.0.70).**'))
-  assert.ok(readme.includes('updates to **1.0.108**'))
+  assert.ok(readme.includes('updates to **1.1.0**'))
 })

@@ -17,6 +17,7 @@ import {
 import { readResource } from '../resources'
 
 import { createHarness } from './helpers'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 /** The parts of the repository-browser help these tests read. */
 type OperationsHelp = {
@@ -212,7 +213,10 @@ test('the Error codes table has one anchored row per version 3 code with the aud
 // protects=DX-11: the packaged skill carries each pt1 safety rule, and (CodeRabbit 2 of pt2) its two answers to OPERATIONS_NOT_CONFIRMED name the details.question each is for; fails_when=a sentence leaves the skill, its version is not 1.0.66, or an answer to OPERATIONS_NOT_CONFIRMED applies to both questions; no_claim=how a chat follows the rules
 test('the bundled skill declares flows as operations, keeps secrets with the learner, claims only shown progress and never repeats unasked', async () => {
   // Arrange
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act
   const paragraph =
     skill
@@ -221,7 +225,7 @@ test('the bundled skill declares flows as operations, keeps secrets with the lea
         part.startsWith('**Operations (configuration version 3).**'),
       ) ?? ''
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(paragraph.includes('ordered v3 `operations`'))
   assert.ok(paragraph.includes('`afterOperation`'))
   assert.ok(paragraph.includes('always `secret: "ask-learner"`'))
@@ -304,7 +308,9 @@ test('OPERATIONS_NOT_CONFIRMED names the learner, both questions, Review again a
 test('the README and the skill name the saved-session confirmation and keep its setting with the learner', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   // Act, Assert
   assert.ok(readme.includes('**A run with your saved session asks first.**'))
   assert.ok(readme.includes('`codebook.confirmSavedSessionOperations`'))
@@ -451,7 +457,9 @@ test('the press help gates on API 1.39 by whole number and names the older Codeb
 test('the press help, skill paragraph and README sentences contain no trial value', async (context) => {
   // Arrange
   const help = await readHelp(context)
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const readme = await readPackaged('README.md')
   const skillStart = skill.indexOf('**Operations (configuration version 3).**')
   const readmeStart = readme.indexOf('- **Press a key')
@@ -491,7 +499,9 @@ test('the press help, skill paragraph and README sentences contain no trial valu
 // Value: protects=the skill and README tell a chat and a learner about press, its API gate and the required after; fails_when=a sentence leaves them; no_claim=the behavior itself
 test('the skill and README state the press API gate, reading the handler, after on a non-last press and format 21', async () => {
   // Arrange
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const readme = await readPackaged('README.md')
   // Act / Assert
   for (const phrase of [

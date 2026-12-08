@@ -7,6 +7,7 @@ import { liveRepositoryConfigSchema } from '../repositoryConfigSchemas'
 import { readResource } from '../resources'
 
 import { createHarness } from './helpers'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 type NextLibraryHelp = {
   minimumApi: string
@@ -145,7 +146,9 @@ test('the Next library sample parses with the live configuration schema', async 
 // Value: protects=the bundled skill names next-dev-webpack with API 1.36 beside the other bundlers and warns that library stops are refused; fails_when=the sentence loses the adapter, the API or the stop limit; no_claim=how a chat follows it
 test('the skill names next-dev-webpack at API 1.36 in its library sentence', async () => {
   // Arrange
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
   // Act / Assert
   for (const phrase of [
     '`vite-dev` when `codebook_status` reports API 1.34 or later',

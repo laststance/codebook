@@ -5,6 +5,8 @@ import { test } from 'node:test'
 
 import { staticPageHelp } from '../staticPageHelp'
 
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
+
 /**
  * Reads a file the extension package ships; tests run from `dist/tests`.
  * @param segments - The path below the package root.
@@ -65,7 +67,7 @@ test('the README states MCP API 1.42 and saves a static-page run as study format
     'with **MCP API 1.49** (`codebook_status` reports the installed build). API 1.49 is additive:',
     'A static-page run is saved as study format 23, or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study); an older Codebook lists it as saved by a newer Codebook',
     'A run of the `static-page` adapter (MCP API 1.42) is saved as format 23 (`.study.v23.json`)',
-    'updates to **1.0.108**',
+    'updates to **1.1.0**',
   ].filter((phrase) => !readme.includes(phrase))
   // Assert
   assert.deepEqual(missing, [])
@@ -75,7 +77,10 @@ test('the README states MCP API 1.42 and saves a static-page run as study format
 // Value: protects=the bundled skill 1.0.105 routes a plain HTML page to static-page only behind API 1.42, points at staticPageQuickStart, and declares library for a CDN-imported repository library; fails_when=the version, the API gate, the help pointer or the library rule is dropped; no_claim=that a chat follows the rule
 test('the bundled skill routes a plain HTML page to static-page behind API 1.42 and declares library for a CDN library', async () => {
   // Arrange
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act
   const paragraph =
     skill.split('\n').find((line) => line.startsWith('**A plain HTML page')) ??
@@ -88,7 +93,7 @@ test('the bundled skill routes a plain HTML page to static-page behind API 1.42 
     'without `library` the page loads the published copy, which is not the checked-out library',
   ].filter((phrase) => !paragraph.includes(phrase))
   // Assert
-  assert.match(skill, /metadata:\r?\n {2}version: "1\.0\.108"\r?\n/)
+  assert.match(skillEntry, /metadata:\r?\n {2}version: "1\.1\.0"\r?\n/)
   assert.deepEqual(missing, [])
 })
 
@@ -132,7 +137,9 @@ test('the README lists static-page among the five repository-browser adapters', 
 test('README, skill and help state page discovery and the contents rules of a static page', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const help = JSON.stringify(staticPageHelp())
   // Act
   const missingFromReadme = [

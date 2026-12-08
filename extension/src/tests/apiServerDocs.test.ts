@@ -22,6 +22,10 @@ import type { viteHelp } from '../viteHelp'
 import { VITE_NESTED_CONFIGURATION } from '../viteHelp'
 
 import { createHarness } from './helpers'
+import {
+  BUNDLED_SKILL_FILES,
+  readBundledSkillFile,
+} from './utils/readBundledSkillFile'
 
 type ApiServerHelp = ReturnType<
   typeof expoWebHelp
@@ -297,7 +301,9 @@ test('the Expo help words api-port-conflict, source-drift and source-unverifiabl
 // Value: protects=the skill sends a chat to expoWebQuickStart.apiServer behind the API 1.37 gate and forbids starting the API; the README states the learner-visible behavior and limits; fails_when=the skill sentence, the gate, the never-start rule or a README sentence disappears; why_new=AGENTS.md needs a README sentence per CHANGELOG behavior; seam=none; no_claim=how a chat follows the skill
 test('the skill and the README describe the Expo apiServer run, its gate and its limits', async () => {
   // Arrange
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const readme = await readPackaged('README.md')
   // Act
   const start = readme.indexOf('**Run the app with its own Node API')
@@ -347,11 +353,15 @@ test('the skill and the README describe the Expo apiServer run, its gate and its
   assert.ok(readme.includes('format 19 (`.study.v19.json`)'))
 })
 
-// Value: protects=no value of the trial project that motivated the cycle appears in the help, the skill or the README (no answer key); fails_when=a project folder, file or port is copied into the docs; why_new=examples must stay neutral placeholders; seam=none; no_claim=that the placeholders match any repository
+// Value: protects=no value of the trial project that motivated the cycle appears in the help, any file of the skill (SKILL.md and its references) or the README (no answer key); fails_when=a project folder, file or port is copied into the docs; why_new=examples must stay neutral placeholders; seam=none; no_claim=that the placeholders match any repository
 test('the help, skill and README contain no value of the validation project', async (context) => {
   // Arrange
   const { text } = await readApiServerHelp(context)
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
   const readme = await readPackaged('README.md')
   const denylist = ['switch-time', 'switches.ts', '4100', '4101']
   // Act
@@ -386,7 +396,9 @@ test('the Expo help, skill and README say a signed-in screen is reached by signi
   }
   const steps = help.expoWebQuickStart.apiServer.signInInRun.join('\n')
   const limits = help.expoWebQuickStart.limits.join('\n')
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const readme = await readPackaged('README.md')
   // Act
   const hasEveryStep = [
@@ -632,11 +644,18 @@ test('the Expo and Vite apiServer help both say an apiRequest path is kept exact
   assert.equal(viteSentence, expected)
 })
 
-// Value: protects=a learner and a chat find one README sentence and one skill route for each user-visible behavior of the Vite apiServer run, and no trial value leaks into README, SKILL or the help JSON; fails_when=a behavior sentence (run and pause together, proxyPaths, declared-not-observed, format 20, apiOutputTail, the three refusals, fresh-session sign-in) or the skill route disappears, or a trial value appears; why_new=AGENTS.md needs a README sentence per CHANGELOG behavior; seam=none; no_claim=that port 4000 is absent from the other adapters README and help text (it is their documented placeholder), that the CHANGELOG holds the same sentences (written by the ship step, so not asserted here) or how a chat follows the skill
+// Value: protects=a learner and a chat find one README sentence and one skill route for each user-visible behavior of the Vite apiServer run, and no trial value leaks into README, any file of the skill (SKILL.md and its references) or the help JSON; fails_when=a behavior sentence (run and pause together, proxyPaths, declared-not-observed, format 20, apiOutputTail, the three refusals, fresh-session sign-in) or the skill route disappears, or a trial value appears; why_new=AGENTS.md needs a README sentence per CHANGELOG behavior; seam=none; no_claim=that port 4000 is absent from the other adapters README and help text (it is their documented placeholder), that the CHANGELOG holds the same sentences (written by the ship step, so not asserted here) or how a chat follows the skill
 test('README, SKILL and CHANGELOG hold one sentence per behavior and no trial value', async (context) => {
   // Arrange
   const { text: help } = await readApiServerHelp(context)
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
   const readme = await readPackaged('README.md')
   const start = readme.indexOf('**Run a Vite app with its own Node API')
   const section = readme.slice(start, readme.indexOf('\n', start))
@@ -653,7 +672,7 @@ test('README, SKILL and CHANGELOG hold one sentence per behavior and no trial va
   ]
   const bodies: Array<[string, string]> = [
     ['help', help],
-    ['skill', skill],
+    ['skill', wholeSkill],
     ['readme', readme],
   ]
   // Act
@@ -666,7 +685,7 @@ test('README, SKILL and CHANGELOG hold one sentence per behavior and no trial va
   const portBodies: Array<[string, string]> = [
     ['viteApiServer', viteSection],
     ['readme-vite-paragraph', section],
-    ['skill', skill],
+    ['skill', wholeSkill],
   ]
   const portHits = portBodies.filter(([, body]) => body.includes('4000'))
   // Assert

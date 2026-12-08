@@ -11,11 +11,13 @@ import {
   serverRenderHelp,
 } from '../serverRenderHelp'
 
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
+
 /**
  * Reads a packaged file relative to the extension folder.
  * @param segments - Path segments below `extension/`.
  * @returns The file text.
- * @example await readPackaged('skills', 'codebook', 'SKILL.md')
+ * @example await readPackaged('README.md')
  */
 function readPackaged(...segments: string[]): Promise<string> {
   return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
@@ -102,9 +104,12 @@ test('the error recovery texts name the three route-handler refusals and the rou
 // Value: protects=the bundled skill allows route handlers only on API 1.28 or later with afterOperation >= 1 and keeps middleware and proxy unsupported; fails_when=the gate, the afterOperation rule or the remaining limits leave line 44; no_claim=chat behavior
 test('the bundled skill gates route-handler stops by API 1.28 and afterOperation 1 or more', async () => {
   // Arrange
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     skill.includes(
       'A route handler (`route.ts` under `app/`) takes a `participant: "server"` stop only when `codebook_status` reports API 1.28 or later',
@@ -189,7 +194,9 @@ test('the help, README and skill say the request getters are never inspections a
   // Arrange
   const values = serverRenderHelp().routeHandlerStops.values
   const readme = await readPackaged('README.md')
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   // Act
   const texts = [values, readme, skill]
   // Assert

@@ -25,13 +25,17 @@ import { readPagesRenderedPage } from '../utils/readPagesRenderedPage'
 
 import { createHarness } from './helpers'
 import { manualVerdictBudget } from './utils/manualVerdictBudget'
+import {
+  BUNDLED_SKILL_FILES,
+  readBundledSkillFile,
+} from './utils/readBundledSkillFile'
 import { scriptedPagesReader } from './utils/scriptedPagesReader'
 
 /**
  * Reads a packaged file relative to the extension folder.
  * @param segments - Path segments below the extension folder.
  * @returns The file's text.
- * @example await readPackaged('skills', 'codebook', 'SKILL.md')
+ * @example await readPackaged('README.md')
  */
 function readPackaged(...segments: string[]): Promise<string> {
   return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
@@ -51,12 +55,14 @@ async function readServerRendersReadmeSection(): Promise<string> {
 }
 
 /**
- * Reads the bundled skill's "Server renders" paragraph.
+ * Reads the "Server renders" paragraph of the bundled skill's `references/browser-and-server-runs.md`.
  * @returns The paragraph, or an empty text when it is missing.
  * @example await readServerRendersSkillParagraph() // => '**Server renders (API 1.16; Pages Router data functions API 1.17).** A question …'
  */
 async function readServerRendersSkillParagraph(): Promise<string> {
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   return (
     skill.split('\n\n').find((part) => part.startsWith('**Server renders')) ??
     ''
@@ -573,13 +579,18 @@ test('API_VERSION is 1.25 and its 1.17 note names the Pages data-function fields
     assert.ok(note.includes(phrase), phrase)
 })
 
-// Value: protects=the bundled skill carries one Pages sentence (data functions take server stops in configuration version 3, the readiness request is mentioned when a value can depend on it) and the consent sentence, copies no configuration, and no longer calls Pages server-side code unsupported; fails_when=a sentence leaves the skill, the version is not 1.0.66, or the skill embeds the quick start's configuration; no_claim=how a chat follows the rules
+// Value: protects=the bundled skill carries one Pages sentence (data functions take server stops in configuration version 3, the readiness request is mentioned when a value can depend on it) and the consent sentence in the Server renders paragraph of references/browser-and-server-runs.md, copies no configuration, and no file of it still calls Pages server-side code unsupported; fails_when=a sentence leaves that paragraph, SKILL.md's version is not 1.1.0, or the skill embeds the quick start's configuration; no_claim=how a chat follows the rules
 test('the bundled skill 1.0.71 states the Pages data-function stops, the readiness request and the consent rule without copying the contract', async () => {
   // Arrange
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile('SKILL.md')
   const paragraph = await readServerRendersSkillParagraph()
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
   // Act / Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skill.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     paragraph.startsWith(
       '**Server renders (API 1.16; Pages Router data functions API 1.17).**',
@@ -601,7 +612,7 @@ test('the bundled skill 1.0.71 states the Pages data-function stops, the readine
     ),
   )
   assert.ok(paragraph.includes('API 1.16 or later'))
-  assert.doesNotMatch(skill, /Pages server-side code/)
+  assert.doesNotMatch(wholeSkill, /Pages server-side code/)
   assert.equal(paragraph.includes('pages/products/[id].tsx'), false)
   assert.equal(paragraph.includes('"afterOperation": 0'), false)
 })
@@ -664,7 +675,7 @@ test('the README names the Pages server-stop refusals, the API 1.17 note and ski
     'A server stop in a version 2 Pages run is refused with this code too, naming configuration version 3 and the Pages quick start (`details.requiredVersion` is `3`)',
     'Every refusal of a stop in a Pages run carries `details.router: "pages"`.',
     "(`details.reason` is `client-component`: the page component and `getInitialProps` lines also run in the page's server render and in the browser",
-    "so Cursor's managed skill updates to **1.0.108**",
+    "so Cursor's managed skill updates to **1.1.0**",
     '**What the chat asks first (1.0.66).**',
   ])
     assert.ok(readme.includes(phrase), phrase)

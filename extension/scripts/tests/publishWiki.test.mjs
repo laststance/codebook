@@ -5291,7 +5291,7 @@ test('a Wiki published into an output folder outside the project is prepared, pu
 test('the bundled skill tells the agent the publisher’s refusals of event attributes, of addresses of other schemes and of a link on the output’s path inside the project', async () => {
   // Arrange / Act
   const skill = await readFile(
-    new URL('../../skills/codebook/SKILL.md', import.meta.url),
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
     'utf8',
   )
 
@@ -5313,7 +5313,7 @@ test('the bundled skill tells the agent the publisher’s refusals of event attr
 test('the bundled skill tells the agent that an asset is a PNG, JPEG, GIF, WebP or AVIF image and that the publisher refuses any other', async () => {
   // Arrange / Act
   const skill = await readFile(
-    new URL('../../skills/codebook/SKILL.md', import.meta.url),
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
     'utf8',
   )
 
@@ -5333,7 +5333,7 @@ test('the bundled skill tells the agent that an asset is a PNG, JPEG, GIF, WebP 
 test('the bundled skill tells the agent to recover a publish of a place that cannot come back with --gone-host and --gone-space, one pair for each such place, only after the learner confirms that no publisher runs there, and never on its own', async () => {
   // Arrange / Act
   const skill = await readFile(
-    new URL('../../skills/codebook/SKILL.md', import.meta.url),
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
     'utf8',
   )
 
@@ -13852,7 +13852,7 @@ test('a publish on macOS records in its journal the digest of the Mac’s hardwa
 test('the bundled skill tells the agent to ask the learner about a publish on this computer or another computer with the same host name before it recovers a publish it cannot prove was this computer’s with --gone-host and --gone-space', async () => {
   // Arrange / Act
   const skill = await readFile(
-    new URL('../../skills/codebook/SKILL.md', import.meta.url),
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
     'utf8',
   )
 
@@ -15307,7 +15307,7 @@ for (const volume of [
 test('the bundled skill tells the agent to wait for the publish that holds the Wiki’s publish lock, to run --recover once a stopped one’s process exits, and never to delete the lock', async () => {
   // Arrange / Act
   const skill = await readFile(
-    new URL('../../skills/codebook/SKILL.md', import.meta.url),
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
     'utf8',
   )
 
@@ -16858,7 +16858,7 @@ test('a --recover of a publish stopped after its journal whose publish lock cann
 test('the bundled skill tells the agent what the recovery of a publish stopped after its journal answers for its publish lock', async () => {
   // Arrange / Act
   const skill = await readFile(
-    new URL('../../skills/codebook/SKILL.md', import.meta.url),
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
     'utf8',
   )
 
@@ -16987,7 +16987,7 @@ test('a publish whose journal cannot be removed for good after the swap answers 
 test('the bundled skill tells the agent that a publish answering publishJournalKept succeeded and that one --recover ends that journal', async () => {
   // Arrange / Act
   const skill = await readFile(
-    new URL('../../skills/codebook/SKILL.md', import.meta.url),
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
     'utf8',
   )
 
@@ -19263,7 +19263,7 @@ test('a --recover beside a journal that a power cut left empty once the publish 
 test('the bundled skill tells the agent to keep an empty journal beside a missing Wiki folder and to move the kept prior Wiki the refusal names back only once the learner agrees', async () => {
   // Arrange / Act
   const skill = await readFile(
-    new URL('../../skills/codebook/SKILL.md', import.meta.url),
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
     'utf8',
   )
 
@@ -19389,7 +19389,7 @@ for (const { platform, system, environment, start } of [
 test('the bundled skill tells the agent to recover on the other computer, or with --gone-host and --gone-space once the learner confirms, when recovery refuses a publish of another computer with the same host name', async () => {
   // Arrange / Act
   const skill = await readFile(
-    new URL('../../skills/codebook/SKILL.md', import.meta.url),
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
     'utf8',
   )
 
@@ -20085,7 +20085,7 @@ test('a publish whose publish lock cannot be removed for good answers its result
 test('the bundled skill tells the agent that a publish answering publishLockKept succeeded and that one --recover ends that lock', async () => {
   // Arrange / Act
   const skill = await readFile(
-    new URL('../../skills/codebook/SKILL.md', import.meta.url),
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
     'utf8',
   )
 
@@ -20782,7 +20782,7 @@ for (const { step, run } of [
 test('the bundled skill tells the agent, after a refusal of CRLF line ends, to mark the Wiki folder -text and check it out again with the learner’s agreement, and not to work around the refusal', async () => {
   // Arrange / Act
   const skill = await readFile(
-    new URL('../../skills/codebook/SKILL.md', import.meta.url),
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
     'utf8',
   )
 
@@ -22553,7 +22553,7 @@ test('a publish of a candidate that holds a copy of a learner’s file outside i
 test('the bundled skill documents changedFilesKept, unwrittenJournalRemoved and that the learner chooses among several folders to move back, and tells the agent not to delete a kept copy', async () => {
   // Arrange / Act
   const skill = await readFile(
-    new URL('../../skills/codebook/SKILL.md', import.meta.url),
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
     'utf8',
   )
 
@@ -23155,7 +23155,7 @@ for (const conflict of [
 test('the bundled skill says that the file of the same name in the Wiki folder is the learner’s own, so the kept text goes in with their agreement and not against the read-only rule', async () => {
   // Arrange / Act
   const skill = await readFile(
-    new URL('../../skills/codebook/SKILL.md', import.meta.url),
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
     'utf8',
   )
 

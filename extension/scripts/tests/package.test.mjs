@@ -91,7 +91,7 @@ function replaceFile(entries, path, content) {
   )
 }
 
-// Value: protects=the packaged VSIX loading outside the checkout (its extension bundle and Wiki page worker in this process, its node request-context preload and its baseline switch in a fresh Node each, its two Bun bootstraps parsed) with no bundled application, its patch identity and dependency notices; fails_when=the package carries an application fixture, loses its patch identity or its notices, needs the checkout to load, or its build no longer loads a preload or parses a bootstrap it ships, or ships no Bun test bootstrap or no baseline switch beside the extension's bundle; why_new=the package contract grew with each release; Cycle 0155 review round (nothing loaded the shipped preload and bootstrap bundles); Cycle 0156 Task 2 (the Bun test bootstrap ships); Cycle 0168 ship fixing cycle 1 (a node or tsx launch requires the shipped baseline switch); seam=a real package build; no_claim=an installed editor's behavior, or the bootstraps under Bun
+// Value: protects=the packaged VSIX loading outside the checkout (its extension bundle and Wiki page worker in this process, its node request-context preload and its baseline switch in a fresh Node each, its two Bun bootstraps parsed) with no bundled application, its patch identity and dependency notices, and its bundled skill's SKILL.md and three reference files byte for byte (43 entries); fails_when=the package carries an application fixture, loses its patch identity or its notices, ships a skill file that differs from its source or lacks a reference, needs the checkout to load, or its build no longer loads a preload or parses a bootstrap it ships, or ships no Bun test bootstrap or no baseline switch beside the extension's bundle; why_new=the package contract grew with each release; Cycle 0155 review round (nothing loaded the shipped preload and bootstrap bundles); Cycle 0156 Task 2 (the Bun test bootstrap ships); Cycle 0168 ship fixing cycle 1 (a node or tsx launch requires the shipped baseline switch); Cycle 0169 Task 2 (the skill's references ship); seam=a real package build; no_claim=an installed editor's behavior, or the bootstraps under Bun
 test('a real VSIX loads outside the checkout and excludes bundled applications and preserves patch identity and dependency notices', async () => {
   // Arrange / Act
   const checked = await verifyPackageContent(original)
@@ -104,7 +104,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.bunTestBootstrapParses, true)
   assert.equal(checked.extension.version, '0.2.164')
   assert.equal(checked.extension.apiVersion, '1.49')
-  assert.equal(checked.entries, 40)
+  assert.equal(checked.entries, 43)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -133,6 +133,19 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     original.get('extension/skills/codebook/SKILL.md'),
     await readFile(join(repository, 'extension/skills/codebook/SKILL.md')),
   )
+  // The skill's three reference files ship beside SKILL.md, byte for byte, where the chat reads them.
+  for (const reference of [
+    'browser-and-server-runs.md',
+    'test-extension-script-runs.md',
+    'deepwiki.md',
+  ])
+    assert.deepEqual(
+      original.get(`extension/skills/codebook/references/${reference}`),
+      await readFile(
+        join(repository, 'extension/skills/codebook/references', reference),
+      ),
+      reference,
+    )
   assert.deepEqual(
     original.get('extension/skills/codebook/publish-wiki.mjs'),
     await readFile(
@@ -880,6 +893,122 @@ test('a VSIX cannot ship a credential in its bundled skill even when its self-de
   await assert.rejects(
     verifyPackageContent(await readVsixEntries(path)),
     /connection-like or temporary identity material/,
+  )
+})
+
+// Value: protects=a chat that follows SKILL.md to a reference finds that file in the installed extension; fails_when=a VSIX whose SKILL.md names references/deepwiki.md but lacks that file passes the package check, or its refusal does not name the missing file; no_claim=that a chat reads the file (native checks)
+test('a VSIX without a reference its SKILL.md names is rejected, naming that reference', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.delete('extension/skills/codebook/references/deepwiki.md')
+  const path = await writeArchive(entries, 'missing-named-reference')
+  // Act / Assert
+  await assert.rejects(
+    verifyPackageContent(await readVsixEntries(path)),
+    /SKILL\.md names a reference the package lacks: skills\/codebook\/references\/deepwiki\.md/,
+  )
+})
+
+// Value: protects=every shipped reference is one that SKILL.md routes a chat to; fails_when=a VSIX ships references/deepwiki.md while its SKILL.md (hash consistent with the inventory) no longer names it, and the package check passes or does not name the file; no_claim=which request a name routes (skillStructure.test.ts pins the routing on the source tree)
+test('a VSIX with a packaged reference its SKILL.md does not name is rejected, naming that reference', async () => {
+  // Arrange
+  const entries = new Map(original)
+  const skill = entries
+    .get('extension/skills/codebook/SKILL.md')
+    .toString('utf8')
+  replaceFile(
+    entries,
+    'skills/codebook/SKILL.md',
+    Buffer.from(skill.replaceAll('references/deepwiki.md', 'the Wiki file')),
+  )
+  const path = await writeArchive(entries, 'unnamed-reference')
+  // Act / Assert
+  await assert.rejects(
+    verifyPackageContent(await readVsixEntries(path)),
+    /Bundled skill reference that SKILL\.md does not name: skills\/codebook\/references\/deepwiki\.md/,
+  )
+})
+
+// Value: protects=Antigravity's agent, which reads 46,080 bytes of a file and stops, reads each reference whole; fails_when=a VSIX whose references/deepwiki.md holds 46,081 bytes (hash consistent) passes the package check, or the refusal does not name the file and the limit; no_claim=how other chats read a file
+test('a VSIX with a reference over 46,080 bytes is rejected, naming the reference and the limit', async () => {
+  // Arrange
+  const entries = new Map(original)
+  const reference = entries.get(
+    'extension/skills/codebook/references/deepwiki.md',
+  )
+  replaceFile(
+    entries,
+    'skills/codebook/references/deepwiki.md',
+    Buffer.concat([
+      reference,
+      Buffer.from('x'.repeat(46_081 - reference.length)),
+    ]),
+  )
+  const path = await writeArchive(entries, 'oversized-reference')
+  // Act / Assert
+  await assert.rejects(
+    verifyPackageContent(await readVsixEntries(path)),
+    /Bundled skill reference is over 46080 bytes: skills\/codebook\/references\/deepwiki\.md holds 46081\./,
+  )
+})
+
+// Value: protects=every /codebook chat loads a short SKILL.md (at most 16,384 bytes) and reads the detail from references; fails_when=a VSIX whose SKILL.md holds 16,385 bytes (hash consistent) passes the package check, or the refusal does not name the file and the limit; no_claim=the token count a chat spends on it
+test('a VSIX whose SKILL.md is over 16,384 bytes is rejected, naming the entry and the limit', async () => {
+  // Arrange
+  const entries = new Map(original)
+  const skill = entries.get('extension/skills/codebook/SKILL.md')
+  replaceFile(
+    entries,
+    'skills/codebook/SKILL.md',
+    Buffer.concat([skill, Buffer.from('x'.repeat(16_385 - skill.length))]),
+  )
+  const path = await writeArchive(entries, 'oversized-skill-entry')
+  // Act / Assert
+  await assert.rejects(
+    verifyPackageContent(await readVsixEntries(path)),
+    /Bundled skill entry is over 16384 bytes: skills\/codebook\/SKILL\.md holds 16385\./,
+  )
+})
+
+// Value: protects=a chat never meets an unfilled setup marker: the setup copies and fills in only SKILL.md, so a reference must hold none; fails_when=a VSIX whose references/browser-and-server-runs.md holds {{CODEBOOK_PUBLISHER_PATH}} (hash consistent) passes the package check, or the refusal does not name the file; no_claim=the setup's replacement itself (skillStructure.test.ts and the deployment tests)
+test('a VSIX with a reference holding a setup marker is rejected, naming the reference', async () => {
+  // Arrange
+  const entries = new Map(original)
+  const reference = entries
+    .get('extension/skills/codebook/references/browser-and-server-runs.md')
+    .toString('utf8')
+  replaceFile(
+    entries,
+    'skills/codebook/references/browser-and-server-runs.md',
+    Buffer.from(
+      `${reference}\nPublish with node {{CODEBOOK_PUBLISHER_PATH}}.\n`,
+    ),
+  )
+  const path = await writeArchive(entries, 'reference-setup-marker')
+  // Act / Assert
+  await assert.rejects(
+    verifyPackageContent(await readVsixEntries(path)),
+    /Bundled skill reference holds a setup marker \(\{\{\), which only SKILL\.md may hold: skills\/codebook\/references\/browser-and-server-runs\.md/,
+  )
+})
+
+// Value: protects=no file of the bundled skill carries a credential, a loopback address or a session identity, references included; fails_when=a VSIX whose references/test-extension-script-runs.md holds an Authorization header (hash consistent) passes the package check, or the refusal does not name the file; no_claim=material the pattern does not describe
+test('a VSIX cannot ship a credential in a reference of its bundled skill even when its self-declared hash matches', async () => {
+  // Arrange
+  const entries = new Map(original)
+  const reference = entries
+    .get('extension/skills/codebook/references/test-extension-script-runs.md')
+    .toString('utf8')
+  replaceFile(
+    entries,
+    'skills/codebook/references/test-extension-script-runs.md',
+    Buffer.from(`${reference}\nAuthorization: Bearer private-token\n`),
+  )
+  const path = await writeArchive(entries, 'reference-credential')
+  // Act / Assert
+  await assert.rejects(
+    verifyPackageContent(await readVsixEntries(path)),
+    /connection-like or temporary identity material: skills\/codebook\/references\/test-extension-script-runs\.md/,
   )
 })
 

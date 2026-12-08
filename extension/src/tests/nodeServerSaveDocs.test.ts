@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import { NODE_SERVER_HISTORY_REASON_CODES } from '../constants'
 import { nodeServerSaveHelp } from '../nodeServerSaveHelp'
 
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
+
 /** Reads a file of the extension package; tests run from `dist/tests`. */
 const readPackageFile = (...path: string[]): Promise<string> =>
   readFile(join(__dirname, '..', '..', ...path), 'utf8')
@@ -13,7 +15,10 @@ const readPackageFile = (...path: string[]): Promise<string> =>
 // protects=the skill saves a server explanation only on API 1.9 or later (1.10 read as later than 1.9, CodeRabbit pt2 round 3), through codebook_explain_node_history, citing request, stops, output and response, claims saved only on complete coverage and an empty captureMissing, and links the canonical help; fails_when=any of those rules leaves the skill; no_claim=how a chat follows it
 test('the bundled skill saves a server explanation only on API 1.9, claims saved on complete coverage, and links the canonical help', async () => {
   // Arrange / Act
-  const skill = await readPackageFile('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   const paragraph = skill
     .split('\n')
     .find((line) => line.startsWith('**Saving a server run.**'))
@@ -31,7 +36,7 @@ test('the bundled skill saves a server explanation only on API 1.9, claims saved
     /only when the run resource reads `nodeServer\.learningCoverage` `complete` and an empty `nodeServer\.captureMissing`/,
   )
   assert.match(paragraph, /codebook:\/\/help\/node-server/)
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
 })
 
 // protects=the canonical save help keeps the version check true at API 1.10: an agent comparing 1.10 and 1.9 as decimals would refuse every server save; fails_when=the help's requires line drops the whole-number comparison; no_claim=how a model compares versions
@@ -49,7 +54,7 @@ test('the node-server save help says that API 1.10 is later than 1.9', () => {
 // protects=the skill tells the chat to save every deciding value it named and to save source-read claims as their own source-derived step, with an observed step stating only its cited entry, and to check its chat answer's deciding values against what it saves before saving; fails_when=any of those rules leaves the skill; no_claim=how a chat follows it
 test('the bundled skill has saved steps keep every named deciding value and keep source-derived claims out of observed steps', async () => {
   // Arrange / Act
-  const skill = await readPackageFile('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile('SKILL.md')
   const paragraph = skill
     .split('\n')
     .find((line) => line.startsWith('**Saved steps stand alone.**'))

@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import { OPERATIONS_ERROR_CODES, operationsHelp } from '../operationsHelp'
 import { savedSessionHelp } from '../savedSessionHelp'
 
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
+
 const readPackaged = (...parts: string[]): Promise<string> =>
   readFile(resolve(__dirname, '../..', ...parts), 'utf8')
 
@@ -91,7 +93,10 @@ test('the saved-session help is one section holding setup and run rules, linking
 test('the README and the bundled skill name both commands, forbid typing a password, tie the skill to codebook_status.savedSession, and never say signed in for runs', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   const manifest = await readPackaged('package.json')
   // Act / Assert
   for (const text of [
@@ -103,7 +108,7 @@ test('the README and the bundled skill name both commands, forbid typing a passw
     'Saved session needed',
   ])
     assert.ok(readme.includes(text), text)
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(skill.includes('never type, ask for or accept a password'))
   assert.ok(
     skill.includes('only when `codebook_status` reports `savedSession`'),
@@ -116,7 +121,9 @@ test('the README and the bundled skill name both commands, forbid typing a passw
 test('the packaged help and the bundled skill name the saved session, its command, its codes, Review again, the waiting bound and the password rule', async () => {
   // Arrange
   const help = JSON.stringify({ ...operationsHelp(), ...savedSessionHelp() })
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   // Act / Assert
   for (const [name, text] of [
     ['help', help],
@@ -143,7 +150,9 @@ test('the packaged help and the bundled skill name the saved session, its comman
 test('the skill, the help and the README let the chat run the sign-in itself with a fresh session and the password typed into the masked box', async () => {
   // Arrange
   const { savedSession } = savedSessionHelp()
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const readme = await readPackaged('README.md')
   // Act / Assert
   for (const phrase of [

@@ -8,6 +8,11 @@ import { chromeExtensionLearningMaterialSchema } from '../chromeExtensionLearnin
 import { chromeExtensionSaveHelp } from '../chromeExtensionSaveHelp'
 import { EXTENSION_HISTORY_REASON_CODES } from '../constants'
 
+import {
+  BUNDLED_SKILL_FILES,
+  readBundledSkillFile,
+} from './utils/readBundledSkillFile'
+
 /** Reads a file of the extension package; tests run from `dist/tests`. */
 const readPackageFile = (...path: string[]): string =>
   readFileSync(join(__dirname, '..', '..', ...path), 'utf8')
@@ -107,8 +112,8 @@ test('the chrome-extension help publishes the save section', () => {
   assert.equal(help.save.route.length, 5)
 })
 
-// protects=AC3: the packaged help, skill and MCP instruction text carry none of the old refusal phrases and do carry the new save route; fails_when=an old phrase returns or the route text leaves the help or the skill; no_claim=README, CHANGELOG and the live label (checked elsewhere)
-test('the help, skill and MCP instructions carry no refusal phrase and name the save route', () => {
+// Value: protects=AC3: the packaged help, every file of the skill (SKILL.md and its references) and the MCP instruction text carry none of the old refusal phrases, and the help and the skill's references/test-extension-script-runs.md carry the new save route; fails_when=an old phrase returns in any of them or the route text leaves the help or that reference; no_claim=README, CHANGELOG and the live label (checked elsewhere)
+test('the help, skill and MCP instructions carry no refusal phrase and name the save route', async () => {
   // Arrange
   const refusalPhrases = [
     'Saving an extension run is not available in this version',
@@ -119,7 +124,14 @@ test('the help, skill and MCP instructions carry no refusal phrase and name the 
     'the run is live only, with no learning replay',
   ]
   const help = JSON.stringify(chromeExtensionHelp())
-  const skill = readPackageFile('skills', 'codebook', 'SKILL.md')
+  const skill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
+  const extensionRuns = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
   const protocol = readPackageFile('src', 'protocol.ts')
 
   // Act
@@ -134,17 +146,21 @@ test('the help, skill and MCP instructions carry no refusal phrase and name the 
   assert.deepEqual(offenders, [])
   assert.equal(help.includes('chromeExtension.historyUri'), true)
   assert.equal(help.includes('codebook_explain_node_history'), true)
-  assert.equal(skill.includes('**Saving an extension run.**'), true)
-  assert.equal(skill.includes('`chromeExtension.historyUri`'), true)
+  assert.equal(extensionRuns.includes('**Saving an extension run.**'), true)
+  assert.equal(extensionRuns.includes('`chromeExtension.historyUri`'), true)
 })
 
-// protects=AC3: the live Application view no longer labels an extension run as live only, and the help, skill and MCP text do not either; fails_when=the old provenance label returns to the view's words or to any packaged text; no_claim=the header the view actually paints (viewport tests) and README text
-test('no packaged text or view word still labels an extension run live only with replay unavailable', () => {
+// Value: protects=AC3: the live Application view no longer labels an extension run as live only, and the help, any file of the skill (SKILL.md and its references) and MCP text do not either; fails_when=the old provenance label returns to the view's words or to any packaged text; no_claim=the header the view actually paints (viewport tests) and README text
+test('no packaged text or view word still labels an extension run live only with replay unavailable', async () => {
   // Arrange
   const oldLabel = 'Live only · replay unavailable'
   const packagedTexts = {
     help: JSON.stringify(chromeExtensionHelp()),
-    skill: readPackageFile('skills', 'codebook', 'SKILL.md'),
+    skill: (
+      await Promise.all(
+        BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+      )
+    ).join('\n'),
     protocol: readPackageFile('src', 'protocol.ts'),
     constants: readPackageFile('src', 'constants.ts'),
     contracts: readPackageFile('src', 'chromeExtensionContracts.ts'),

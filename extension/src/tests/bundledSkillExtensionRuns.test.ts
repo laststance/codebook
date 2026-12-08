@@ -1,25 +1,20 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { test } from 'node:test'
 
-/** The skill the extension ships and Cursor's setup copies; tests run from `dist/tests`. */
-const readBundledSkill = (): Promise<string> =>
-  readFile(
-    join(__dirname, '..', '..', 'skills', 'codebook', 'SKILL.md'),
-    'utf8',
-  )
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 /**
- * Reads the **Extension runs.** paragraph of the bundled skill, so each rule of the chrome-extension route is pinned where the chat reads it.
+ * Reads the **Extension runs.** paragraph of the bundled skill's `references/test-extension-script-runs.md`, so each rule of the chrome-extension route is pinned where the chat reads it.
  * Why: skill 1.0.55 keeps the extension route in one paragraph (Cycle 0061 task 7), and 1.0.56 adds the missing-view rule (Cycle 0062 task 4); every test below asserts on it. Called by each test in this file.
  * @returns The paragraph's single line, starting with `**Extension runs.**`.
- * @throws When the skill has no such paragraph (skill 1.0.54 and earlier).
+ * @throws When the reference has no such paragraph (skill 1.0.54 and earlier had none anywhere).
  * @example
  * const paragraph = await readExtensionRuns() // => '**Extension runs.** A request about the opened repository\'s own Chrome extension ...'
  */
 async function readExtensionRuns(): Promise<string> {
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
   const paragraph = skill
     .split('\n')
     .find((line) => line.startsWith('**Extension runs.**'))
@@ -149,7 +144,9 @@ test('the bundled skill sends an extension run to its save paragraph and no long
 // protects=DX-6: the skill saves an extension explanation only on API 1.13 or later (compared as a whole number), after codebook_stop, reading history and historyIssue, citing every stop with sourceHash and context, claiming a replay only on complete coverage and an empty captureMissing; fails_when=any of those rules leaves the paragraph; no_claim=how a chat follows it
 test('the bundled skill saves an extension run only on API 1.13, reads history first and claims a replay only on complete coverage', async () => {
   // Arrange
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
 
   // Act
   const paragraph = skill
@@ -184,7 +181,7 @@ test('the bundled skill saves an extension run only on API 1.13, reads history f
 // protects=DX-8: saved steps of an extension run stand alone like those of a test or server run; fails_when=the rule names only test and server runs; no_claim=the rule's other sentences
 test('the bundled skill extends the saved-steps-stand-alone rule to extension runs', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('SKILL.md')
 
   // Assert
   assert.match(
@@ -196,7 +193,7 @@ test('the bundled skill extends the saved-steps-stand-alone rule to extension ru
 // protects=the extension route opens no Study presentation: an extension run shows its own Application view, and the browser and test rule of confirming the Study layout first would block the start (found in the Cycle 0061 pt2 dry run, where the chat stopped at the layout check and never started); fails_when=the skill leaves the chat applying the presentation rule to an extension run; no_claim=the run's own Application view (workspace tests)
 test('the bundled skill opens no Study presentation for an extension run', async () => {
   // Arrange
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('SKILL.md')
   // Act
   const paragraph = await readExtensionRuns()
   // Assert

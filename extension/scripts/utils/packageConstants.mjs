@@ -8,6 +8,10 @@ export const BUNDLE_NODE_TARGET = 'node20.19'
 export const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 export const MAX_ARCHIVE_ENTRIES = 2048
 export const PACKAGE_MANIFEST_PATH = 'package-manifest.json'
+/** The most bytes the bundled skill's entry, `skills/codebook/SKILL.md`, may hold: every `/codebook` chat loads it whole, so it keeps the routing and the shared rules (about 4,000 tokens) and leaves the detail to its references. {@link verifyBundledSkillFiles} refuses a larger one, and `skillStructure.test.ts` holds the source tree to the same limit. */
+export const SKILL_ENTRY_MAX_BYTES = 16_384
+/** The most bytes one reference file of the bundled skill (`skills/codebook/references/*.md`) may hold: Antigravity's agent reads a file 46,080 bytes at a time and stops after its first read (Issue 419), so a larger reference would be read only in part. {@link verifyBundledSkillFiles} refuses a larger one, and `skillStructure.test.ts` holds the source tree to the same limit. */
+export const SKILL_REFERENCE_MAX_BYTES = 46_080
 export const PACKAGE_COMMAND_TIMEOUT_MS = 180_000
 export const PACKAGE_COMMAND_OUTPUT_BYTES = 8 * 1024 * 1024
 export const PACKAGE_COMMAND_EXIT_TIMEOUT_MS = 5_000

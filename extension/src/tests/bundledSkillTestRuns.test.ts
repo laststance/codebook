@@ -1,19 +1,17 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { test } from 'node:test'
 
-/** The skill the extension ships and Cursor's setup copies; tests run from `dist/tests`. */
-const readBundledSkill = (): Promise<string> =>
-  readFile(
-    join(__dirname, '..', '..', 'skills', 'codebook', 'SKILL.md'),
-    'utf8',
-  )
+import {
+  BUNDLED_SKILL_FILES,
+  readBundledSkillFile,
+} from './utils/readBundledSkillFile'
 
 // Value: protects=the chat's route for a question about a test: the node-test profile and its public help; fails_when=the skill names no test route and the chat drives a browser run, or none, for a question a test answers; why_new=skill 1.0.45 never named the test flow (C49-7, AC9); seam=none; no_claim=what the chat model does with the sentence (pilot C49-11)
 test('the bundled skill routes a question about a test, or about library behavior a test exercises, to the node-test profile and its help', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
 
   // Assert
   assert.match(skill, /\*\*Test runs\.\*\*[^\n]*uses the `node-test` profile/)
@@ -26,7 +24,9 @@ test('the bundled skill routes a question about a test, or about library behavio
 // Value: protects=a test on Bun's test runner declared as adapter bun-test, only with API 1.47 or later and Bun ready, and a test on neither runner told as not run instead of answered from source; fails_when=the skill names no runner and the chat declares vitest-node for a bun:test file (refused) or answers a Bun test from source as if it were observed; why_new=Cycle 0156 Task 4 (Issue #392); seam=none; no_claim=which runner a given chat model declares (the native checks show that)
 test("the bundled skill declares bun-test for a test on Bun's test runner only with API 1.47 or later and Bun ready", async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
 
   // Assert
   assert.match(
@@ -42,7 +42,9 @@ test("the bundled skill declares bun-test for a test on Bun's test runner only w
 // Value: protects=a question about library behavior answered with at least one stop in the library source the test calls, so the run and its replay hold the library's own values; fails_when=the skill leaves the stop's place open and the chat stops only in the test file, explaining the library from source alone (Cycle 0127 E1 run 1: four stops, all in `test/createStore.spec.ts`); why_new=Cycle 0127 F2 (Issue #323); seam=none; no_claim=where a given chat model actually stops (the native rerun checks that)
 test('the bundled skill puts a stop in the library source a test calls when the question is about library behavior', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
 
   // Assert
   assert.match(
@@ -54,20 +56,28 @@ test('the bundled skill puts a stop in the library source a test calls when the 
 // Value: protects=the skill's version being the one the release names, in one place; fails_when=the skill text changes without its version moving, or the version moves without this pin; why_new=F86 (the version was pinned inside the routing test); seam=none; no_claim=the wording of the skill
 test('the bundled skill declares the release version in its metadata', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skill.includes('metadata:\n  version: "1.1.0"\n'))
 })
 
 // Value: protects=a test stop explained in chat, never through codebook_explain, which belongs to the browser profile; fails_when=the skill tells the chat to save every committed pause with codebook_explain, which refuses a test stop; why_new=1.0.45 said codebook_explain at every pause of any run (C49-7, AC9); seam=none; no_claim=the refusal codebook_explain gives a test stop (service tests)
 test('the bundled skill has the chat explain a test stop in chat and keeps codebook_explain for the browser profile', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('SKILL.md')
+  const testRuns = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
 
   // Assert
   assert.match(
-    skill,
+    testRuns,
     /At each test stop, explain in chat[^\n]*do not call `codebook_explain`[^\n]*belongs to the browser profile and refuses a test stop/,
   )
   assert.match(
@@ -80,7 +90,9 @@ test('the bundled skill has the chat explain a test stop in chat and keeps codeb
     ),
   )
   assert.equal(
-    skill.includes('For each committed pause in a runtime explanation request'),
+    wholeSkill.includes(
+      'For each committed pause in a runtime explanation request',
+    ),
     false,
   )
 })
@@ -88,7 +100,9 @@ test('the bundled skill has the chat explain a test stop in chat and keeps codeb
 // Value: protects=the chat recovering a node-test run that ended with an error before its first stop only by the published recovery of the error's code, with a new key, and never by instructions an error quotes; fails_when=the skill tells the chat to follow an error's own text, so up to 2 KiB of a repository's Vitest output becomes instructions for an agent with the learner's environment, or a learner's stop (RUNTIME_FAILED) is restarted; why_new=/ship Step 11 Claude adversarial review, finding 1 (a trust-boundary bypass), revising C49-7's sentence; seam=none; no_claim=the recovery texts per code (errors.ts) and the codes the refusals carry (service tests)
 test('the bundled skill recovers a run that ended before its first stop only as the error code’s published recovery allows, never by text the error quotes', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
 
   // Assert
   assert.match(
@@ -113,7 +127,9 @@ test('the bundled skill recovers a run that ended before its first stop only as 
 // Value: protects=the claim of saved learning for a test replay: only with studyOutcome demonstrated, nodeTest.learningCoverage complete and nodeTest.captureMissing empty, and none from a run resource without those fields (D8); fails_when=the chat claims saved learning for a demonstrated run whose material misses a stop or whose capture missed a part, or trusts an older extension that has none of the fields; why_new=V9 and X20 (C49-7, AC9) and Cycle 0050 D8 (F72, captureMissing); seam=none; no_claim=how the coverage and captureMissing are computed (listMissingNodeLearning tests)
 test('the bundled skill claims saved learning of a test run only with a demonstrated study, complete learning coverage and no missing capture part', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
 
   // Assert
   assert.match(
@@ -133,7 +149,9 @@ test('the bundled skill claims saved learning of a test run only with a demonstr
 // Value: protects=the learner told that a failing test did not pass, with its exit code or signal, and that the replay holds the failing run; fails_when=the chat calls a failed test's replay a successful explanation or names no exit code or signal; why_new=X16 (C49-7, AC9); seam=none; no_claim=the verdict words in the Study workspace (describeNodeTestResult tests)
 test('the bundled skill has the chat say that a failing test did not pass, with its exit code or signal, and that its replay holds the failing run', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
 
   // Assert
   assert.match(
@@ -147,7 +165,9 @@ test('the bundled skill has the chat say that a failing test did not pass, with 
 // Value: protects=the learner pointed to Save learning replay and Open replay in the status bar, and the chat not driving a test replay through codebook_playback; fails_when=the chat promises to open the replay itself or sends codebook_playback a test replay; why_new=C49-2's controls and X2's refusal (C49-7); seam=none; no_claim=the status bar item's states (NodeLearningSave tests)
 test('the bundled skill points the learner to Save learning replay and Open replay in the status bar and leaves the test replay to the learner', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
 
   // Assert
   assert.match(
@@ -163,7 +183,7 @@ test('the bundled skill points the learner to Save learning replay and Open repl
 // Value: protects=a learner whose new chat opened in the Copilot harness (VS Code 1.143's default), where Codebook's MCP server asks for authentication and no tool is reachable: the skill sends them to a Local chat session, as Set Up AI Chat's message does (F94, D11); fails_when=the missing-connection rule names only Set Up AI Chat and leaves the learner in a chat that cannot reach Codebook; why_new=pilot C49-11 attempt 1a; seam=none; no_claim=what the chat model does with the sentence, and the harness settings (aiChatReadyMessage tests)
 test('the bundled skill sends a learner in a Copilot-harness chat to a Local chat session when the connection is unavailable', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('SKILL.md')
 
   // Assert
   assert.match(
@@ -179,7 +199,9 @@ test('the bundled skill sends a learner in a Copilot-harness chat to a Local cha
 // Value: protects=a chat summary or table of a test run labelling a value observed only when the run recorded it (a stop's captured facts or the test result), a value derived from test or source code staying source reasoning even inside a table of observed values; fails_when=the Test runs paragraph drops the rule, so a chat tabulates a mock's return value or an assertion's expected value as observed (Cycle 0067 F2, Cursor Agent Grok 4.6 High); why_new=skill 1.0.62 separated observed facts from source reasoning only in general, not for summaries and tables; seam=none; no_claim=model behavior (text pin only)
 test('the bundled skill labels a value observed in a test summary or table only when the run recorded it and derived values source reasoning', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
 
   // Assert
   assert.ok(
@@ -192,7 +214,13 @@ test('the bundled skill labels a value observed in a test summary or table only 
 // Value: protects=the owner's rule that the skill carries no repository-specific answer, stop, value or example question: questions vary and learning fits each question; fails_when=a sample flow, the development target or one of its functions enters the skill and steers every chat toward one prompt; why_new=the owner's direction of 2026-10-21 (AGENTS.md, varied questions; C49-7); seam=none; no_claim=other repositories' names, which no list can exhaust
 test('the bundled skill names no development-target function, sample flow or example question', async () => {
   // Arrange
-  const skill = (await readBundledSkill()).toLowerCase()
+  const skill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  )
+    .join('\n')
+    .toLowerCase()
 
   // Act
   const named = [

@@ -13,6 +13,7 @@ import { startSchema } from '../schemas'
 
 import { createHarness } from './helpers'
 import { loadModule } from './utils/loadModule'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 /** Reads the served node-server help as its JSON body. */
 async function servedHelp() {
@@ -466,10 +467,12 @@ test('the signIn details.phase and details.question sentences stay in the recove
   assert.deepEqual(missing, [])
 })
 
-// protects=the packaged skill, README and API note state the signIn contract (password typed only in Codebook's box, API 1.31 gate, request-failed run, 8-character password, additive API 1.31 note); fails_when=one of these sentences leaves SKILL.md, the README or constants.ts; no_claim=that the README sentences describe every behavior (the runtime tests do)
+// protects=the packaged skill, README and API note state the signIn contract (password typed only in Codebook's box, API 1.31 gate, request-failed run, 8-character password, additive API 1.31 note); fails_when=one of these sentences leaves the skill's references/browser-and-server-runs.md, the README or constants.ts; no_claim=that the README sentences describe every behavior (the runtime tests do)
 test('the skill, README and constants state the node-server signIn contract', async () => {
   // Arrange
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const readme = await readPackaged('README.md')
   const constantsText = await readPackaged('src', 'constants.ts')
   // Act

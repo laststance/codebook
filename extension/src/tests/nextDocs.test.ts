@@ -14,6 +14,7 @@ import { readResource } from '../resources'
 
 import { createHarness } from './helpers'
 import { DEV_SCRIPT_WEBPACK_FORMS } from './utils/devScriptWebpackForms'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 /** The compatibility-mode sentence of Issue 166, word for word; the help and the README must both carry it. */
 const COMPATIBILITY_SENTENCE =
@@ -417,9 +418,8 @@ test('the README Next section states the redirect rule, the stop limits, the sta
 // protects=skill 1.0.58 routes Pages Router pages to next-dev-webpack, re-reads the help when the nextRouters marker changes, relays a refusal's code and recovery without an unrelated stop, and says saved only after the save; fails_when=any of these rules leaves the browser paragraph; no_claim=how a chat follows it
 test('the bundled skill routes Pages Router pages to the Next adapter and re-reads the help when nextRouters changes', async () => {
   // Arrange
-  const skill = await readFile(
-    join(__dirname, '..', '..', 'skills', 'codebook', 'SKILL.md'),
-    'utf8',
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
   )
   // Act
   const paragraph =
@@ -456,9 +456,8 @@ test('the bundled skill routes Pages Router pages to the Next adapter and re-rea
 // protects=the browser route forbidding edits of the learner's project to make a run reach its stops, not only to make it start; fails_when=the rule goes back to "to make a run start", which a chat read as allowing edits of page code and API constants once the run had started; why_new=N65 Cursor trial (Cycle 0065): Grok 4.6 High edited the page's padding and the API's page size so a declared click would land; no_claim=how a chat follows it
 test('the bundled skill forbids editing the project to make a browser run start or reach its stops', async () => {
   // Arrange
-  const skill = await readFile(
-    join(__dirname, '..', '..', 'skills', 'codebook', 'SKILL.md'),
-    'utf8',
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
   )
   // Act
   const paragraph =
@@ -553,12 +552,11 @@ test('the help and the README say a Next run in a workspace with a Pages folder 
   )
 })
 
-// Value: protects=a chat whose Pages run hit the setup deadline tells the learner the recovery the run gave for the step it reached (a retry, a corrected entryPath, the input selector, or reading the history first), as the help's NEXT_SETUP_DEADLINE meaning says, not the section's general retry; fails_when=skill 1.0.59's browser paragraph or the README's skill bullet stops naming the run's own recovery for NEXT_SETUP_DEADLINE; why_new=Cycle 0066 task 8 (Cycle 0065 review: the skill worded the deadline recovery differently from the help's per-step recovery); seam=SKILL.md, help resource and README text; no_claim=how a chat follows it
+// Value: protects=a chat whose Pages run hit the setup deadline tells the learner the recovery the run gave for the step it reached (a retry, a corrected entryPath, the input selector, or reading the history first), as the help's NEXT_SETUP_DEADLINE meaning says, not the section's general retry; fails_when=skill 1.0.59's browser paragraph or the README's skill bullet stops naming the run's own recovery for NEXT_SETUP_DEADLINE; why_new=Cycle 0066 task 8 (Cycle 0065 review: the skill worded the deadline recovery differently from the help's per-step recovery); seam=the skill's references/browser-and-server-runs.md, help resource and README text; no_claim=how a chat follows it
 test('the bundled skill relays the recovery the run gives for NEXT_SETUP_DEADLINE, the per-step recovery the help names', async (context) => {
   // Arrange
-  const skill = await readFile(
-    join(__dirname, '..', '..', 'skills', 'codebook', 'SKILL.md'),
-    'utf8',
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
   )
   const help = await readRepositoryBrowserHelp(context)
   const section = await readNextReadmeSection()
@@ -657,9 +655,8 @@ test('the help says a Pages server stop is refused as server-only and that a pre
 // Value: protects=a chat whose run the page itself blocks (an automatic load racing the click) never edits a project file, not temporarily and not after the learner says continue, and offers only choices that change no project file; fails_when=the skill or the README keeps the 1.0.59 wording that a Cursor agent read as allowing a temporary edit; why_new=Cycle 0066 task 35 (N66: Grok 4.6 High disabled the page's auto-load in src/pages/index.tsx after 「はい、続けて」); seam=skill and README text; no_claim=that a chat obeys it (the N66 Cursor retest)
 test('the bundled skill and the README forbid temporary project edits, also after the learner agrees to continue', async () => {
   // Arrange
-  const skill = await readFile(
-    join(__dirname, '..', '..', 'skills', 'codebook', 'SKILL.md'),
-    'utf8',
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
   )
   const section = await readNextReadmeSection()
   // Act
