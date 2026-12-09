@@ -40,8 +40,10 @@ import {
   createFakeFileWatching,
   FakeRelativePattern,
 } from './utils/fakeFileWatching'
+import { installBundledSkill } from './utils/installBundledSkill'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { writeSkillReferences } from './utils/writeSkillReferences'
 
 // Value: protects=normal installed breakpoints keeping keyboard input while native frame/value inspection commits; fails_when=the native focus default contribution is omitted or enabled; seam=normal extension manifest, not native keyboard proof.
 test('ordinary installations let native breakpoints preserve keyboard input by default', async () => {
@@ -4307,13 +4309,9 @@ test('a reconnect that finds the Cursor skill edited says once what happened and
   const extensionPath = join(directory, 'extension'),
     storageRoot = join(directory, 'storage'),
     homeRoot = join(directory, 'home')
-  await mkdir(join(extensionPath, 'skills', 'codebook'), { recursive: true })
+  await installBundledSkill(extensionPath)
   await mkdir(storageRoot)
   await mkdir(homeRoot)
-  await writeFile(
-    join(extensionPath, 'skills', 'codebook', 'SKILL.md'),
-    '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nUse codebook_status first.\n',
-  )
   await cursorSkillDeployment.deployCursorSkill(
     extensionPath,
     storageRoot,
@@ -4475,13 +4473,9 @@ test('a Cursor chat registration that finds the skill edited says once what happ
   const extensionPath = join(directory, 'extension'),
     storageRoot = join(directory, 'storage'),
     homeRoot = join(directory, 'home')
-  await mkdir(join(extensionPath, 'skills', 'codebook'), { recursive: true })
+  await installBundledSkill(extensionPath)
   await mkdir(storageRoot)
   await mkdir(homeRoot)
-  await writeFile(
-    join(extensionPath, 'skills', 'codebook', 'SKILL.md'),
-    '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nUse codebook_status first.\n',
-  )
   await cursorSkillDeployment.deployCursorSkill(
     extensionPath,
     storageRoot,
@@ -4598,9 +4592,9 @@ test('a Cursor chat registration that finds the skill edited says once what happ
   }
 })
 
-/** The bundled skill of the removal command's tests, in the form the setup accepts. */
+/** The bundled skill of the removal command's tests, in the form the setup accepts: it names the Wiki publisher, as every shipped entry does. */
 const REMOVAL_TEST_SKILL =
-  '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nUse codebook_status first.\n'
+  '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nUse codebook_status first. Publish with node {{CODEBOOK_PUBLISHER_PATH}}.\n'
 
 /**
  * Simulates the catalog's locked-storage refusal when {@link removalCommandOverATemporaryHome} first runs cleanup.
@@ -4619,7 +4613,7 @@ async function refuseAsLockedStorage(): Promise<void> {
  * Prepares the real skill and catalog in a temporary home when command regression tests need a removal with an interrupted first cleanup.
  * @param beforeFirstCleanup - What happens once, right before the command's first cleanup of the MCP config reaches the real catalog, given the path of the catalog's receipt: nothing, a refusal thrown in the cleanup's place ({@link refuseAsLockedStorage}), or a change another Cursor window made in the meantime.
  * @param isCursorChatSetUp - Whether Cursor chat was set up in that home before the command is loaded; without it the home holds nothing, not even a `.cursor` folder.
- * @returns The command, the notifications it showed, the paths of the skill, of its receipt, of the config and of the catalog's receipt, and the cleanup of the temporary folders.
+ * @returns The command, the notifications it showed, the paths of the skill, of the installation's Wiki publisher, of the skill's receipt, of the config and of the catalog's receipt, and the cleanup of the temporary folders.
  * @example
  * const removal = await removalCommandOverATemporaryHome(refuseAsLockedStorage)
  * await removal.runRemoval() // => the skill is removed and the locked catalog is reported
@@ -4633,6 +4627,7 @@ async function removalCommandOverATemporaryHome(
   informations: string[]
   warnings: string[]
   skillPath: string
+  publisherPath: string
   skillReceiptPath: string
   configPath: string
   catalogReceiptPath: string
@@ -4652,6 +4647,11 @@ async function removalCommandOverATemporaryHome(
     join(extensionPath, 'skills', 'codebook', 'SKILL.md'),
     REMOVAL_TEST_SKILL,
   )
+  await writeFile(
+    join(extensionPath, 'skills', 'codebook', 'publish-wiki.mjs'),
+    '// publisher\n',
+  )
+  await writeSkillReferences(join(extensionPath, 'skills', 'codebook'))
   if (isCursorChatSetUp) {
     await cursorSkillDeployment.deployCursorSkill(
       extensionPath,
@@ -4758,6 +4758,12 @@ async function removalCommandOverATemporaryHome(
     informations,
     warnings,
     skillPath: join(cursorDirectory, 'skills', 'codebook', 'SKILL.md'),
+    publisherPath: join(
+      extensionPath,
+      'skills',
+      'codebook',
+      'publish-wiki.mjs',
+    ),
     skillReceiptPath: join(storageRoot, 'cursor-skill', 'receipt.json'),
     configPath: join(cursorDirectory, 'mcp.json'),
     catalogReceiptPath,
@@ -4967,7 +4973,7 @@ test('a Remove Managed Cursor Skill that meets a link at the skill’s path says
           'Managed Cursor skill removed; Codebook-owned empty MCP catalog config retired. Codebook: Restore Managed Cursor Skill can reinstall the bundled version.',
         ],
         warnings: [],
-        movedSkill: REMOVAL_TEST_SKILL,
+        movedSkill: `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nUse codebook_status first. Publish with node ${cursor.publisherPath}.\n`,
       },
     )
   } finally {

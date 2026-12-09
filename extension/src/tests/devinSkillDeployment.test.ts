@@ -26,8 +26,7 @@ import { writeSkillReferences } from './utils/writeSkillReferences'
 
 const PUBLISHER_MARKER = '{{CODEBOOK_PUBLISHER_PATH}}'
 const INITIAL_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nPublish with node ${PUBLISHER_MARKER}.\n`
-const NEXT_SKILL =
-  '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first.\n'
+const NEXT_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first. Publish with node ${PUBLISHER_MARKER}.\n`
 
 /** Creates an isolated package with its publisher, a private storage folder and a user home for the Devin skill deployment. @example await fixture(t) // { extensionPath, storageRoot, homeRoot, skillFolder, targetPath, sourcePath, publisherPath } */
 async function fixture(context: {
@@ -137,7 +136,10 @@ test('Devin setup updates an outdated receipted skill to the new packaged bytes'
   // Assert
   assert.equal(updated.status, 'updated')
   assert.equal(updated.version, '1.0.1')
-  assert.equal(await readFile(paths.targetPath, 'utf8'), NEXT_SKILL)
+  assert.equal(
+    await readFile(paths.targetPath, 'utf8'),
+    NEXT_SKILL.replaceAll(PUBLISHER_MARKER, paths.publisherPath),
+  )
 })
 
 // Value: protects=Remove Devin Desktop Setup deletes only Codebook's receipted skill and keeps the learner's other skills beside it; fails_when=a neighbouring skill is deleted, the codebook skill remains, or the skills folder is removed; no_claim=removal of the MCP entry (separate module)

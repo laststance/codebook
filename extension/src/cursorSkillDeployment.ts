@@ -1407,7 +1407,7 @@ async function recoverRemoval(
   return { owner: pending.owner, completed: !target }
 }
 
-/** Binds the installed publisher path into the owned skill when {@link deploySkill} or {@link reconnectManagedSkill} starts, once {@link checkInstalledSkill} found the installation's skill whole. @param extensionPath - Installed VSIX root. @returns Deployable bytes, version and digest, and in `recorded` the publisher path those bytes name (`{}` for a skill that names none), which the receipt keeps. @throws What {@link checkInstalledSkill} throws, before anything is written. @example await packageSkill('/extensions/laststance.codebook-0.2.3') // => { bytes, version, sha256, recorded: { publisherPath: '/extensions/laststance.codebook-0.2.3/skills/codebook/publish-wiki.mjs' } } */
+/** Binds the installed publisher path into the owned skill when {@link deploySkill} or {@link reconnectManagedSkill} starts, once {@link checkInstalledSkill} found the installation's skill whole. @param extensionPath - Installed VSIX root. @returns Deployable bytes, version and digest, and in `recorded` the publisher path those bytes name, which the receipt keeps. @throws What {@link checkInstalledSkill} throws, before anything is written. @example await packageSkill('/extensions/laststance.codebook-0.2.3') // => { bytes, version, sha256, recorded: { publisherPath: '/extensions/laststance.codebook-0.2.3/skills/codebook/publish-wiki.mjs' } } */
 async function packageSkill(extensionPath: string): Promise<{
   bytes: Buffer
   version: string
@@ -1425,7 +1425,8 @@ async function packageSkill(extensionPath: string): Promise<{
     bytes,
     version,
     sha256: sha256(bytes),
-    recorded: publisherNamedBy(canonicalText, publisherPath),
+    // The receipt keeps the publisher path, so a window of another extension version can tell whether this installation still exists ({@link isRecordedPublisherGone}).
+    recorded: { publisherPath },
   }
 }
 
@@ -1436,12 +1437,12 @@ type InstalledSkillEntry = { text: string; version: string }
 const INSTALLATION_FILE_SUBJECT = 'A file of the Codebook installation'
 
 /**
- * Checks the installed skill's files and writes nothing: the entry, and, when the entry names the publisher path, the Wiki publisher and each reference file ({@link SKILL_REFERENCE_RELATIVE_PATHS}), since such an entry sends its chat to the folder that holds them.
+ * Checks the installed skill's files and writes nothing: the entry, which names the publisher path as every shipped entry does, then the Wiki publisher and each reference file ({@link SKILL_REFERENCE_RELATIVE_PATHS}), since the entry sends its chat to the folder that holds them.
  *
  * Why it exists: the skill tells a chat whose reference cannot be read to run **Codebook: Set Up AI Chat**, which names the missing file and how to restore it; that holds on every host only when every setup runs this one check before it reports ready. Called by {@link packageSkill}, which the setup and the reconnect of Cursor, Devin Desktop, Claude Code and Antigravity run before they write, and by VS Code's Set Up AI Chat in `activate` before it starts the agent server, since Copilot Chat reads the bundled skill where it is installed.
  * @param extensionPath - Installed VSIX root.
  * @returns The entry's text and version.
- * @throws With the file's path and the step to install the VSIX again: an entry that is missing or has no version, a missing publisher, and a reference that is missing, holds no text or is larger than {@link SKILL_REFERENCE_MAX_BYTES} ({@link assertUsableReference}); for a link or a path that is no regular file, with the sentence for it ({@link UNREAD_INSTALLED_FILE_SENTENCES}); for a file that could not be opened at that moment, with the sentence that names it and the setup ({@link wordingUnopenedFiles}).
+ * @throws With the file's path and the step to install the VSIX again: an entry that is missing, has no version or does not name the publisher path (one cut short after its front matter, for instance), a missing publisher, and a reference that is missing, holds no text or is larger than {@link SKILL_REFERENCE_MAX_BYTES} ({@link assertUsableReference}); for a link or a path that is no regular file, with the sentence for it ({@link UNREAD_INSTALLED_FILE_SENTENCES}); for a file that could not be opened at that moment, with the sentence that names it and the setup ({@link wordingUnopenedFiles}).
  * @example await checkInstalledSkill('/extensions/laststance.codebook-0.2.31') // throws "This Codebook installation is missing its skill reference: …/references/deepwiki.md. …" when that file is gone
  */
 export function checkInstalledSkill(
@@ -1475,18 +1476,17 @@ async function readInstalledSkill(
     /^---\nname: codebook\ndescription: [^\n]+\nmetadata:\n  version: "(\d+\.\d+\.\d+)"\n---\n/.exec(
       text,
     )?.[1]
-  if (!version)
+  // Every shipped entry names the publisher (the package check's rule), so an entry without it was cut short or changed.
+  if (!version || !text.includes(WIKI_PUBLISHER_PATH_MARKER))
     throw new Error(
       `This Codebook installation has an invalid bundled skill: ${path}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`,
     )
-  // Only an entry that names the publisher sends its chat to the installation's skill folder.
-  if (text.includes(WIKI_PUBLISHER_PATH_MARKER))
-    await assertFilesTheEntryNames(extensionPath)
+  await assertFilesTheEntryNames(extensionPath)
   return { text, version }
 }
 
 /**
- * Refuses an installation that lacks a file the skill's entry sends its chat to, for {@link readInstalledSkill} when the entry names the publisher path: the Wiki publisher, and each reference file in the folder that holds it ({@link SKILL_REFERENCE_RELATIVE_PATHS}).
+ * Refuses an installation that lacks a file the skill's entry sends its chat to, for {@link readInstalledSkill} once the entry names the publisher path: the Wiki publisher, and each reference file in the folder that holds it ({@link SKILL_REFERENCE_RELATIVE_PATHS}).
  * @param extensionPath - Installed VSIX root.
  * @throws With the first unusable file's path and the step to install the VSIX again ({@link assertUsableReference}); for a link or a path that is no regular file, with the sentence for it ({@link UNREAD_INSTALLED_FILE_SENTENCES}).
  * @example await assertFilesTheEntryNames('/extensions/laststance.codebook-0.2.31') // throws "This Codebook installation is missing its skill reference: …/references/deepwiki.md. …" when that file is gone
@@ -1528,22 +1528,6 @@ function assertUsableReference(path: string, bytes: Buffer | undefined): void {
     throw new Error(
       `This Codebook installation has an empty skill reference: ${path}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`,
     )
-}
-
-/**
- * Says which publisher path the receipt of a packaged skill records, so a window of another extension version can tell whether the installation that deployed the skill still exists ({@link isRecordedPublisherGone}); called by {@link packageSkill}.
- * @param canonicalText - The bundled skill text, before the publisher path is bound into it.
- * @param publisherPath - This installation's publisher.
- * @returns `{ publisherPath }` for a skill that names the publisher, `{}` for one that does not.
- * @example publisherNamedBy('Publish with node {{CODEBOOK_PUBLISHER_PATH}}.', '/extensions/laststance.codebook-0.2.29/skills/codebook/publish-wiki.mjs') // => { publisherPath: '/extensions/…/publish-wiki.mjs' }
- */
-function publisherNamedBy(
-  canonicalText: string,
-  publisherPath: string,
-): RecordedPublisher {
-  return canonicalText.includes(WIKI_PUBLISHER_PATH_MARKER)
-    ? { publisherPath }
-    : {}
 }
 
 /**

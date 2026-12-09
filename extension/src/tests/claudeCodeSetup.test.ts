@@ -52,7 +52,7 @@ const POSIX_ONLY = { skip: process.platform === 'win32' }
 // The entry's command is a file that exists on every machine that runs these tests: the window-load refresh checks that the recorded Node can still be started.
 const NODE = process.execPath
 const SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nPublish with node {{CODEBOOK_PUBLISHER_PATH}}.\n`
-const NEXT_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first.\n`
+const NEXT_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first. Publish with node {{CODEBOOK_PUBLISHER_PATH}}.\n`
 const BUSY_SENTENCE =
   'Another Codebook window is changing the Claude Code setup right now. Wait a moment, then run the command again.'
 
@@ -305,7 +305,10 @@ test(
     })
     // Assert
     assert.equal(result, 'refreshed')
-    assert.equal(await readFile(paths.skillPath, 'utf8'), NEXT_SKILL)
+    assert.equal(
+      await readFile(paths.skillPath, 'utf8'),
+      `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first. Publish with node ${join(updatedExtension, 'skills', 'codebook', 'publish-wiki.mjs')}.\n`,
+    )
     assert.deepEqual(JSON.parse(await readFile(paths.pointerPath, 'utf8')), {
       bridge: join(updatedExtension, 'dist', 'claudeMcpBridge.js'),
     })
@@ -414,7 +417,10 @@ test(
     // Assert
     assert.equal(result, 'refreshed')
     assert.equal(nodeLookups, 0)
-    assert.equal(await readFile(paths.skillPath, 'utf8'), NEXT_SKILL)
+    assert.equal(
+      await readFile(paths.skillPath, 'utf8'),
+      `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first. Publish with node ${join(updatedExtension, 'skills', 'codebook', 'publish-wiki.mjs')}.\n`,
+    )
     assert.deepEqual(JSON.parse(await readFile(paths.pointerPath, 'utf8')), {
       bridge: join(updatedExtension, 'dist', 'claudeMcpBridge.js'),
     })
@@ -715,7 +721,10 @@ test(
     })
     // Assert
     assert.equal(result, 'refreshed')
-    assert.equal(await readFile(paths.skillPath, 'utf8'), NEXT_SKILL)
+    assert.equal(
+      await readFile(paths.skillPath, 'utf8'),
+      `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first. Publish with node ${join(updatedExtension, 'skills', 'codebook', 'publish-wiki.mjs')}.\n`,
+    )
     assert.deepEqual(JSON.parse(await readFile(paths.pointerPath, 'utf8')), {
       bridge: join(updatedExtension, 'dist', 'claudeMcpBridge.js'),
     })
@@ -766,7 +775,10 @@ test(
     assert.deepEqual(JSON.parse(await readFile(paths.pointerPath, 'utf8')), {
       bridge: join(updatedExtension, 'dist', 'claudeMcpBridge.js'),
     })
-    assert.equal(await readFile(paths.skillPath, 'utf8'), NEXT_SKILL)
+    assert.equal(
+      await readFile(paths.skillPath, 'utf8'),
+      `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first. Publish with node ${join(updatedExtension, 'skills', 'codebook', 'publish-wiki.mjs')}.\n`,
+    )
   },
 )
 

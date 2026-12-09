@@ -28,8 +28,7 @@ import { writeSkillReferences } from './utils/writeSkillReferences'
 
 const PUBLISHER_MARKER = '{{CODEBOOK_PUBLISHER_PATH}}'
 const INITIAL_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nPublish with node ${PUBLISHER_MARKER}.\n`
-const NEXT_SKILL =
-  '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first.\n'
+const NEXT_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first. Publish with node ${PUBLISHER_MARKER}.\n`
 
 /** Creates an isolated package with its publisher, a private storage folder and a user home for the Antigravity skill deployment. @example await fixture(t) // { extensionPath, storageRoot, homeRoot, skillFolder, targetPath, sourcePath, publisherPath } */
 async function fixture(context: {
@@ -153,11 +152,14 @@ test('Antigravity setup and the window-load check update an outdated receipted s
   assert.equal(checked.version, '1.0.1')
   assert.equal(
     await readFile(checkedAtWindowLoad.targetPath, 'utf8'),
-    NEXT_SKILL,
+    NEXT_SKILL.replaceAll(PUBLISHER_MARKER, checkedAtWindowLoad.publisherPath),
   )
   assert.equal(setUp.status, 'updated')
   assert.equal(setUp.version, '1.0.1')
-  assert.equal(await readFile(setUpAgain.targetPath, 'utf8'), NEXT_SKILL)
+  assert.equal(
+    await readFile(setUpAgain.targetPath, 'utf8'),
+    NEXT_SKILL.replaceAll(PUBLISHER_MARKER, setUpAgain.publisherPath),
+  )
 })
 
 // Value: protects=a skill folder the learner keeps under the name codebook in Antigravity's skills (another installation's, or their own) and that Codebook never receipted: the removal reports not-installed and leaves every file of the folder byte for byte, so Remove Antigravity Setup never deletes what it did not place; fails_when=the removal deletes or changes any file of the foreign folder; no_claim=a folder Codebook did receipt (the removal test above)
