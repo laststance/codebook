@@ -313,8 +313,6 @@ test('two preparations started in the same second each get a new scratch folder 
         firstScratch: first.scratch,
         secondScratch: second.scratch,
         scratchFolders: (await readdir(join(root, '.codebook/scratch'))).sort(),
-        firstMode: (await lstat(first.scratch)).mode & 0o777,
-        secondMode: (await lstat(second.scratch)).mode & 0o777,
         firstFiles: await readdir(first.scratch),
         secondFiles: await readdir(second.scratch),
       },
@@ -322,12 +320,19 @@ test('two preparations started in the same second each get a new scratch folder 
         firstScratch: join(root, '.codebook/scratch', basename(first.stage)),
         secondScratch: join(root, '.codebook/scratch', basename(second.stage)),
         scratchFolders: [basename(first.stage), basename(second.stage)].sort(),
-        firstMode: 0o700,
-        secondMode: 0o700,
         firstFiles: [],
         secondFiles: [],
       },
     )
+    // The mode bits are POSIX's: a folder on Windows keeps none of them, so they are checked on POSIX alone.
+    if (process.platform !== 'win32')
+      assert.deepEqual(
+        {
+          firstMode: (await lstat(first.scratch)).mode & 0o777,
+          secondMode: (await lstat(second.scratch)).mode & 0o777,
+        },
+        { firstMode: 0o700, secondMode: 0o700 },
+      )
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -800,6 +805,269 @@ test('--discard refuses a candidate whose scratch folder is now a link to a fold
   } finally {
     await rm(root, { recursive: true, force: true })
     await rm(outside, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a learner's own .codebook/scratch/<name> folder that shares its name with a Wiki candidate prepared before the publisher made scratch folders (a stage named next with --stage), whose files that candidate's publish deleted as its scratch folder; fails_when=a publish removes a scratch folder that its candidate's record does not name, or names one as kept; why_new=Cycle 0169 /gstack-ship pass 3 (Codex P0-1, outside voice 3, specialist 2); seam=a candidate record written as the publisher wrote one before scratch folders, with no scratch entry; no_claim=a record copied from another candidate
+test('a publish of a candidate whose record names no scratch folder, as one prepared before the publisher made them, keeps the learner’s .codebook/scratch folder of the same name', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-older-')),
+  )
+  const output = join(root, '.codebook/wiki')
+  const stage = join(root, '.codebook/next')
+  const learnerFolder = join(root, '.codebook/scratch/next')
+  try {
+    await mkdir(stage, { recursive: true })
+    await writeFile(
+      join(stage, 'codebook-publication.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'candidate',
+        repositoryRoot: root,
+        output,
+        baseline: null,
+      }),
+    )
+    await writeStage(stage, root, '<h1>Guide</h1>')
+    await mkdir(learnerFolder, { recursive: true })
+    await writeFile(join(learnerFolder, 'learner.txt'), 'learner notes\n')
+
+    // Act
+    const published = await publishWiki({
+      projectRoot: root,
+      outputDirectory: output,
+      stageDirectory: stage,
+    })
+
+    // Assert
+    assert.deepEqual(
+      {
+        scratchKept: published.scratchKept,
+        inScratch: await readdir(join(root, '.codebook/scratch')),
+        learnerNotes: await readFile(
+          join(learnerFolder, 'learner.txt'),
+          'utf8',
+        ),
+      },
+      {
+        scratchKept: undefined,
+        inScratch: ['next'],
+        learnerNotes: 'learner notes\n',
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a folder made at a run's scratch folder path after its preparation (the learner's, or one put back by hand), which is not the folder the preparation made; fails_when=a publish removes a folder at the scratch path whose device and file id are not those the candidate's record keeps, or does not name it as kept; why_new=Cycle 0169 /gstack-ship pass 3 (Codex P0-1, outside voice 3, specialist 2); seam=none (a real preparation and publish; the folder made elsewhere first, so it cannot reuse the removed folder's file id, and moved to the path); no_claim=a folder swapped in during the removal
+test('a publish keeps a folder made again at its scratch folder’s path after the preparation, and names it as kept', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-made-again-')),
+  )
+  const output = join(root, '.codebook/wiki')
+  try {
+    const prepared = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: output,
+    })
+    await writeStage(prepared.stage, root, '<h1>Guide</h1>')
+    const madeAgain = join(root, '.codebook/scratch/made-again')
+    await mkdir(madeAgain)
+    await writeFile(join(madeAgain, 'learner.txt'), 'learner notes\n')
+    await rm(prepared.scratch, { recursive: true })
+    await rename(madeAgain, prepared.scratch)
+
+    // Act
+    const published = await publishWiki({
+      projectRoot: root,
+      outputDirectory: output,
+      stageDirectory: prepared.stage,
+    })
+
+    // Assert
+    assert.deepEqual(
+      {
+        scratchKept: published.scratchKept,
+        learnerNotes: await readFile(
+          join(prepared.scratch, 'learner.txt'),
+          'utf8',
+        ),
+      },
+      {
+        scratchKept: prepared.scratch,
+        learnerNotes: 'learner notes\n',
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a learner whose clone carries .codebook as a link, for whom the publisher's refusals and the README give a Wiki output outside the project as the remedy, which the scratch folder broke (the preparation was refused for the link again); fails_when=a preparation for an output outside the project is refused for a .codebook link, makes anything behind the link, or answers a scratch folder; why_new=Cycle 0169 /gstack-ship pass 3 (Codex P1-5, outside voice 5, native 1, Red Team 1; probe case A, which c69f0ddf4's publisher prepared); seam=none (a real preparation); no_claim=a project the learner cannot write
+test('a preparation for a Wiki outside the project whose .codebook is a link prepares the candidate as before, makes no scratch folder and answers scratch null', async () => {
+  // Arrange
+  const directory = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-outside-output-')),
+  )
+  const root = join(directory, 'project')
+  const elsewhere = join(directory, 'elsewhere')
+  const output = join(directory, 'out', 'wiki')
+  try {
+    await mkdir(root)
+    await mkdir(elsewhere)
+    await symlink(elsewhere, join(root, '.codebook'), 'junction')
+
+    // Act
+    const prepared = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: output,
+    })
+
+    // Assert
+    assert.match(
+      basename(prepared.stage),
+      /^wiki\.stage-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    )
+    assert.deepEqual(
+      {
+        stageBeside: dirname(prepared.stage),
+        manifest: prepared.manifest,
+        output: prepared.output,
+        legacyAdopted: prepared.legacyAdopted,
+        scratch: prepared.scratch,
+        inCandidate: await readdir(prepared.stage),
+        behindTheLink: await readdir(elsewhere),
+      },
+      {
+        stageBeside: join(directory, 'out'),
+        manifest: join(prepared.stage, 'codebook-wiki.json'),
+        output,
+        legacyAdopted: false,
+        scratch: null,
+        inCandidate: ['codebook-publication.json'],
+        behindTheLink: [],
+      },
+    )
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a learner's file that a --recover kept in the candidate because the learner changed it after the recovery's check (changedFilesKept), which may be the only copy of what they saved, and which a discard deleted with the candidate; fails_when=--discard removes the candidate or its scratch folder while the candidate holds a file its manifest does not list, or is refused without naming that file and telling the agent to leave the candidate; why_new=Cycle 0169 /gstack-ship pass 3 (Codex P0-2, outside voice 1); seam=a file the test puts in a prepared candidate, as a recovery keeps one; no_claim=the recovery that keeps the file
+test('--discard refuses a candidate that holds a file outside its manifest, names it, and removes nothing', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-discard-outside-manifest-')),
+  )
+  const scope = ['--project', root, '--output', join(root, '.codebook/wiki')]
+  try {
+    const prepared = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [SCRATCH_TEST_PUBLISHER, '--prepare', ...scope],
+        { encoding: 'utf8' },
+      ),
+    )
+    await writeStage(prepared.stage, root, '<h1>Unpublished</h1>')
+    await writeFile(join(prepared.stage, 'notes.md'), 'saved by the learner\n')
+
+    // Act
+    const discarded = commandLineRun([
+      SCRATCH_TEST_PUBLISHER,
+      '--discard',
+      ...scope,
+      '--stage',
+      prepared.stage,
+    ])
+
+    // Assert
+    assert.deepEqual(
+      {
+        code: discarded.code,
+        stdout: discarded.stdout,
+        stderr: discarded.stderr,
+        candidateFiles: (await readdir(prepared.stage)).sort(),
+        scratchFolders: await readdir(join(root, '.codebook/scratch')),
+      },
+      {
+        code: 1,
+        stdout: '',
+        stderr:
+          'Error: The Wiki candidate ' +
+          prepared.stage +
+          ' holds files outside its manifest: notes.md. Nothing was removed: one may be a learner’s file that a recovery kept (its answer lists it in changedFilesKept). Leave the candidate as it is and tell the learner which files it holds.\n',
+        candidateFiles: [
+          'codebook-publication.json',
+          'codebook-wiki.json',
+          'index.html',
+          'notes.md',
+        ],
+        scratchFolders: [basename(prepared.stage)],
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a folder made at a run's scratch folder path after its preparation, which a discard deleted as the run's own; fails_when=--discard removes a folder at the scratch path whose device and file id are not those the candidate's record keeps, does not name it as kept, or keeps the candidate it may remove; why_new=Cycle 0169 /gstack-ship pass 3 (Codex P0-4, outside voice 4: --discard removes the scratch folder under the publish's identity rule); seam=none (the real command line; the folder made elsewhere first, so it cannot reuse the removed folder's file id, and moved to the path); no_claim=a folder swapped in during the removal
+test('--discard keeps a folder made again at its candidate’s scratch folder path, names it as kept, and removes the candidate', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-discard-scratch-made-again-')),
+  )
+  const scope = ['--project', root, '--output', join(root, '.codebook/wiki')]
+  try {
+    const prepared = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [SCRATCH_TEST_PUBLISHER, '--prepare', ...scope],
+        { encoding: 'utf8' },
+      ),
+    )
+    const madeAgain = join(root, '.codebook/scratch/made-again')
+    await mkdir(madeAgain)
+    await writeFile(join(madeAgain, 'learner.txt'), 'learner notes\n')
+    await rm(prepared.scratch, { recursive: true })
+    await rename(madeAgain, prepared.scratch)
+
+    // Act
+    const discarded = commandLineRun([
+      SCRATCH_TEST_PUBLISHER,
+      '--discard',
+      ...scope,
+      '--stage',
+      prepared.stage,
+    ])
+
+    // Assert
+    assert.deepEqual(
+      {
+        code: discarded.code,
+        answer: JSON.parse(discarded.stdout || '{}'),
+        stderr: discarded.stderr,
+        inCodebook: await readdir(join(root, '.codebook')),
+        learnerNotes: await readFile(
+          join(prepared.scratch, 'learner.txt'),
+          'utf8',
+        ),
+      },
+      {
+        code: 0,
+        answer: {
+          removedStage: prepared.stage,
+          scratchKept: prepared.scratch,
+        },
+        stderr: '',
+        inCodebook: ['scratch'],
+        learnerNotes: 'learner notes\n',
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })
 
@@ -16155,6 +16423,135 @@ test('a --render-only preview whose candidate another publish published and the 
       async () => undefined,
     )
     await rm(wiki.directory, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a candidate whose record changed while a --discard waited for the Wiki's publish lock (as a publish stopped once it finalized the record leaves it), which the discard removed on the record it read before the lock; fails_when=the discard removes the candidate or its scratch folder although the record under the lock is not the one it read, or keeps its lock; why_new=Cycle 0169 /gstack-ship pass 3 (Codex P0-4, outside voice 4); seam=a copy of the shipped publisher whose `node:fs/promises` writes the record again with other bytes just before the discard writes the file through which its lock gets its name (scripts/tests/utils/markedCopyHooks.mjs, `?swapped-folder`); no_claim=a real publish that finalized the record
+test('a --discard whose candidate record changed while it waited to take the publish lock is refused and removes nothing', async () => {
+  // Arrange: just before the discard writes the file that gives its lock its name, the candidate's record is written again with other bytes.
+  const { discardWikiStage: discardAfterTheChange } = await loadMarkedCopy(
+    'publish-wiki.mjs',
+    '?swapped-folder',
+  )
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-discard-record-changed-')),
+  )
+  const output = join(root, '.codebook/wiki')
+  try {
+    const prepared = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: output,
+    })
+    const record = join(prepared.stage, 'codebook-publication.json')
+    const changedRecord = JSON.stringify(
+      JSON.parse(await readFile(record, 'utf8')),
+      null,
+      2,
+    )
+    swapBeforeWriting(
+      (path) => path.startsWith(`${output}.publish-lock.json.pending-`),
+      () => writeFile(record, changedRecord),
+    )
+
+    // Act
+    const discard = await discardAfterTheChange({
+      projectRoot: root,
+      outputDirectory: output,
+      stageDirectory: prepared.stage,
+    }).then(
+      (result) => JSON.stringify(result),
+      (error) => error.message,
+    )
+
+    // Assert
+    assert.deepEqual(
+      {
+        discard,
+        record: await readFile(record, 'utf8'),
+        scratchFolders: await readdir(join(root, '.codebook/scratch')),
+        besideTheWiki: await publisherFilesBeside(output),
+      },
+      {
+        discard: `The folder ${prepared.stage} is not a Wiki candidate this publisher prepared for this Wiki: a folder of its own beside the Wiki folder, named after it with .stage- and a random id, that holds the candidate record of this project and Wiki. Nothing was removed.`,
+        record: changedRecord,
+        scratchFolders: [basename(prepared.stage)],
+        besideTheWiki: [],
+      },
+    )
+  } finally {
+    swapBeforeWriting(
+      () => false,
+      async () => undefined,
+    )
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a folder put at a candidate's path while a --discard waited for the Wiki's publish lock, holding a copy of the candidate's record, and the candidate moved aside, which the discard took for the candidate it read and removed; fails_when=the discard removes a folder at the stage's path whose device and file id are not those it looked at before reading the record, removes the moved candidate or the scratch folder, or keeps its lock; why_new=Cycle 0169 /gstack-ship pass 3 (Codex P0-4, outside voice 4: bind the record to the stage's identity); seam=a copy of the shipped publisher whose `node:fs/promises` moves the candidate aside and puts the folder in its place just before the discard writes the file through which its lock gets its name (scripts/tests/utils/markedCopyHooks.mjs, `?swapped-folder`); no_claim=a second agent that moves the candidate
+test('a --discard whose candidate was replaced by another folder holding the same record while it waited to take the publish lock is refused and removes neither folder', async () => {
+  // Arrange: just before the discard writes the file that gives its lock its name, the candidate moves aside and a folder with a copy of its record takes its place.
+  const { discardWikiStage: discardAfterTheSwap } = await loadMarkedCopy(
+    'publish-wiki.mjs',
+    '?swapped-folder',
+  )
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-discard-stage-replaced-')),
+  )
+  const output = join(root, '.codebook/wiki')
+  const moved = join(root, '.codebook/moved')
+  try {
+    const prepared = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: output,
+    })
+    const recordBytes = await readFile(
+      join(prepared.stage, 'codebook-publication.json'),
+    )
+    swapBeforeWriting(
+      (path) => path.startsWith(`${output}.publish-lock.json.pending-`),
+      async () => {
+        await rename(prepared.stage, moved)
+        await mkdir(prepared.stage)
+        await writeFile(
+          join(prepared.stage, 'codebook-publication.json'),
+          recordBytes,
+        )
+      },
+    )
+
+    // Act
+    const discard = await discardAfterTheSwap({
+      projectRoot: root,
+      outputDirectory: output,
+      stageDirectory: prepared.stage,
+    }).then(
+      (result) => JSON.stringify(result),
+      (error) => error.message,
+    )
+
+    // Assert
+    assert.deepEqual(
+      {
+        discard,
+        inReplacement: await readdir(prepared.stage),
+        inMoved: await readdir(moved),
+        scratchFolders: await readdir(join(root, '.codebook/scratch')),
+        besideTheWiki: await publisherFilesBeside(output),
+      },
+      {
+        discard: `The folder ${prepared.stage} is not a Wiki candidate this publisher prepared for this Wiki: a folder of its own beside the Wiki folder, named after it with .stage- and a random id, that holds the candidate record of this project and Wiki. Nothing was removed.`,
+        inReplacement: ['codebook-publication.json'],
+        inMoved: ['codebook-publication.json'],
+        scratchFolders: [basename(prepared.stage)],
+        besideTheWiki: [],
+      },
+    )
+  } finally {
+    swapBeforeWriting(
+      () => false,
+      async () => undefined,
+    )
+    await rm(root, { recursive: true, force: true })
   }
 })
 
