@@ -552,6 +552,8 @@ export const CURSOR_MCP_CATALOG_LOCK_RETRY_JITTER_MS = 100
 export const CURSOR_MCP_STAGED_CONFIG_GRACE_MS = 60_000
 export const CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS = 120_000
 export const CURSOR_SKILL_RECEIPT_LIMIT_BYTES = 16_384
+/** The most bytes of one reference file that a reconnect reads when it judges a newer Codebook's skill copy, whatever size limit that copy's receipt records (`isRecordedInstallationUnusable` in `cursorSkillDeployment.ts` takes the smaller of the two): a damaged receipt cannot make a reconnect hold a huge file in memory. 1 MiB: no bound in the code fits better, since this version's own limit (46,080 bytes, `SKILL_REFERENCE_MAX_BYTES`) is what a later version may raise, and 1 MiB leaves it more than twenty times that room while a reconnect, which reads one reference at a time, holds at most 1 MiB and one byte of it. */
+export const SKILL_REFERENCE_RECORDED_LIMIT_CAP_BYTES = 1_048_576
 /** The largest receipt or pending record of the Devin Desktop MCP entry ({@link writeManagedDevinMcpEntry}) that is written. */
 export const DEVIN_MCP_RECORD_LIMIT_BYTES = 16_384
 /** The largest Devin Desktop MCP config (`~/.config/devin/mcp_config.json`) that Codebook reads; a larger file is refused before it is read, because a real config of a few servers is a few kilobytes. */

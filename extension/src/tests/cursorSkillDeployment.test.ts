@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { constants as fileSystemConstants, type StatOptions } from 'node:fs'
 import * as fileSystem from 'node:fs/promises'
 import {
+  cp,
   lstat,
   mkdtemp,
   mkdir,
@@ -494,18 +495,12 @@ test('setup completes an interrupted owned upgrade only when the published inode
 })
 
 // Added by Cycle 0170 ship Step 7 (test coverage audit).
-// Value: protects=the receipt setup adopts from an interrupted update: it names the installation's Wiki publisher and its three reference files with their size as the recovery record names them, so a window of an older version judges that copy by those files, as it does a copy whose receipt setup wrote whole; fails_when=the adoption keeps the publisher and drops referencePaths or referenceMaxBytes (Cycle 0170 added both to the receipt), so an older window judges that copy by its publisher alone and keeps it while a reference is missing; why_new=the interrupted-update tests write a recovery record without these keys, and the reconnect tests read a receipt that setup wrote whole; seam=none; no_claim=the older window's verdict on the adopted receipt (the reconnect tests cover it); the test writes the recovery record as a stopped setup leaves it
+// Value: protects=the receipt setup adopts from an interrupted update: it names the installation's Wiki publisher and its three reference files, by their paths inside the skill folder, with their size as the recovery record names them, so a window of an older version judges that copy by those files, as it does a copy whose receipt setup wrote whole; fails_when=the adoption keeps the publisher and drops referencePaths or referenceMaxBytes (Cycle 0170 added both to the receipt), so an older window judges that copy by its publisher alone and keeps it while a reference is missing; why_new=the interrupted-update tests write a recovery record without these keys, and the reconnect tests read a receipt that setup wrote whole; seam=none; no_claim=the older window's verdict on the adopted receipt (the reconnect tests cover it); the test writes the recovery record as a stopped setup leaves it
 test('setup that completes an interrupted owned update keeps in its receipt the Wiki publisher, the three reference files and their size that the recovery record names', async (context) => {
   // Arrange: the new body reached Cursor and its recovery record names the installation's publisher and references, as setup writes it, but the previous process stopped before replacing its receipt.
   const paths = await fixture(context),
     parent = join(paths.homeRoot, '.cursor', 'skills'),
-    receiptDirectory = join(paths.storageRoot, 'cursor-skill'),
-    referencesFolder = join(
-      paths.extensionPath,
-      'skills',
-      'codebook',
-      'references',
-    )
+    receiptDirectory = join(paths.storageRoot, 'cursor-skill')
   await deployCursorSkill(
     paths.extensionPath,
     paths.storageRoot,
@@ -531,9 +526,9 @@ test('setup that completes an interrupted owned update keeps in its receipt the 
       inode: staged.ino,
       publisherPath: paths.publisherPath,
       referencePaths: [
-        join(referencesFolder, 'browser-and-server-runs.md'),
-        join(referencesFolder, 'test-extension-script-runs.md'),
-        join(referencesFolder, 'deepwiki.md'),
+        'references/browser-and-server-runs.md',
+        'references/test-extension-script-runs.md',
+        'references/deepwiki.md',
       ],
       referenceMaxBytes: 46_080,
     }),
@@ -562,27 +557,46 @@ test('setup that completes an interrupted owned update keeps in its receipt the 
         'publish-wiki.mjs',
       ),
       referencePaths: [
-        join(
-          paths.extensionPath,
-          'skills',
-          'codebook',
-          'references',
-          'browser-and-server-runs.md',
-        ),
-        join(
-          paths.extensionPath,
-          'skills',
-          'codebook',
-          'references',
-          'test-extension-script-runs.md',
-        ),
-        join(
-          paths.extensionPath,
-          'skills',
-          'codebook',
-          'references',
-          'deepwiki.md',
-        ),
+        'references/browser-and-server-runs.md',
+        'references/test-extension-script-runs.md',
+        'references/deepwiki.md',
+      ],
+      referenceMaxBytes: 46_080,
+    },
+  )
+})
+
+// Value: protects=the receipt a first setup writes: it names the installation's Wiki publisher by its full path and each reference file by its path inside the skill folder, so the installation's path is in it once and a window of an older version reads each reference inside that folder; fails_when=setup records the references by their full paths (Cycle 0170 /gstack-ship pass 1: the receipt then held the installation path four times and could outgrow its limit, and an older window read a path the receipt named as given); why_new=the receipt tests before named the references by full paths or not at all; seam=none; no_claim=the older window's verdict on such a receipt (the reconnect tests cover it), a home folder with a very long path (the test at the end of this file)
+test('a first setup’s receipt names the Wiki publisher by its full path and each reference file by its path inside the skill folder, with their size', async (context) => {
+  // Arrange
+  const paths = await fixture(context)
+
+  // Act
+  const setup = await statusOrRefusalOf(
+    deployCursorSkill(paths.extensionPath, paths.storageRoot, paths.homeRoot),
+  )
+
+  // Assert
+  const { publisherPath, referencePaths, referenceMaxBytes } = JSON.parse(
+    await readFile(
+      join(paths.storageRoot, 'cursor-skill', 'receipt.json'),
+      'utf8',
+    ),
+  )
+  assert.deepEqual(
+    { setup, publisherPath, referencePaths, referenceMaxBytes },
+    {
+      setup: 'installed',
+      publisherPath: join(
+        paths.extensionPath,
+        'skills',
+        'codebook',
+        'publish-wiki.mjs',
+      ),
+      referencePaths: [
+        'references/browser-and-server-runs.md',
+        'references/test-extension-script-runs.md',
+        'references/deepwiki.md',
       ],
       referenceMaxBytes: 46_080,
     },
@@ -1302,10 +1316,7 @@ test('a window of the previous extension judges a newer window’s copy by the r
       receiptPath,
       JSON.stringify({
         ...JSON.parse(await readFile(receiptPath, 'utf8')),
-        referencePaths: [
-          join(skillFolder, 'guides', 'runs.md'),
-          join(skillFolder, 'guides', 'wiki.md'),
-        ],
+        referencePaths: ['guides/runs.md', 'guides/wiki.md'],
         referenceMaxBytes: 46_080,
       }),
     )
@@ -1438,41 +1449,34 @@ test('a window of the previous extension judges a newer window’s copy whose re
   // Arrange: per case, the 0.2.29 window deployed the skill, its receipt's two reference keys were rewritten in another form, and the newer installation lost its DeepWiki reference or its publisher.
   const cases: Record<
     string,
-    {
-      referenceKeysOf: (referencesFolder: string) => Record<string, unknown>
-      lostFile: string
-    }
+    { referenceKeys: Record<string, unknown>; lostFile: string }
   > = {
     pathsAsRecordsWithAReferenceMissing: {
-      referenceKeysOf: (referencesFolder) => ({
-        referencePaths: [
-          { path: join(referencesFolder, 'deepwiki.md'), maxBytes: 46_080 },
-        ],
+      referenceKeys: {
+        referencePaths: [{ path: 'references/deepwiki.md', maxBytes: 46_080 }],
         referenceMaxBytes: 46_080,
-      }),
+      },
       lostFile: join('references', 'deepwiki.md'),
     },
     sizeAsTextWithAReferenceMissing: {
-      referenceKeysOf: (referencesFolder) => ({
-        referencePaths: [join(referencesFolder, 'deepwiki.md')],
+      referenceKeys: {
+        referencePaths: ['references/deepwiki.md'],
         referenceMaxBytes: '46080',
-      }),
+      },
       lostFile: join('references', 'deepwiki.md'),
     },
     sizeOfNoBytesWithAReferenceMissing: {
-      referenceKeysOf: (referencesFolder) => ({
-        referencePaths: [join(referencesFolder, 'deepwiki.md')],
+      referenceKeys: {
+        referencePaths: ['references/deepwiki.md'],
         referenceMaxBytes: 0,
-      }),
+      },
       lostFile: join('references', 'deepwiki.md'),
     },
     pathsAsRecordsWithThePublisherGone: {
-      referenceKeysOf: (referencesFolder) => ({
-        referencePaths: [
-          { path: join(referencesFolder, 'deepwiki.md'), maxBytes: 46_080 },
-        ],
+      referenceKeys: {
+        referencePaths: [{ path: 'references/deepwiki.md', maxBytes: 46_080 }],
         referenceMaxBytes: 46_080,
-      }),
+      },
       lostFile: 'publish-wiki.mjs',
     },
   }
@@ -1484,7 +1488,7 @@ test('a window of the previous extension judges a newer window’s copy whose re
     directory: string
     previousExtension: string
   }[] = []
-  for (const [name, { referenceKeysOf, lostFile }] of Object.entries(cases)) {
+  for (const [name, { referenceKeys, lostFile }] of Object.entries(cases)) {
     const paths = await fixture(context)
     const directory = join(paths.homeRoot, '..')
     const previousExtension = await installExtension(
@@ -1506,7 +1510,7 @@ test('a window of the previous extension judges a newer window’s copy whose re
       receiptPath,
       JSON.stringify({
         ...JSON.parse(await readFile(receiptPath, 'utf8')),
-        ...referenceKeysOf(join(skillFolder, 'references')),
+        ...referenceKeys,
       }),
     )
     await rm(join(skillFolder, lostFile))
@@ -1565,6 +1569,182 @@ test('a window of the previous extension judges a newer window’s copy whose re
       },
     },
   )
+})
+
+// Value: protects=the older window's reconnect and every file outside a newer installation's skill folder, when that installation's receipt names a reference as a full path, through `..`, with a `\`, a drive letter, an empty or a `.` name, or names its publisher outside a `skills/codebook` folder (a damaged receipt, or one of a development build); fails_when=the older window opens the path the receipt names as given (Cycle 0170 /gstack-ship pass 1, findings 4a and Codex P2-5), so a damaged receipt sends its reads to files that are not in the installation and the copy is overwritten because such a file is missing; why_new=the receipt tests named references in this version's form, in another type, or not at all; seam=the module loaded with another EXTENSION_VERSION, the newer window's receipt rewritten per case, and the opener of the older window's loaded deployment, which notes every path it opens; no_claim=a link at a folder inside the skill folder (the tests of linked folders), which form a later version will write
+test('a window of the previous extension judges a newer window’s copy whose receipt names a reference outside that installation’s skill folder by its publisher alone and opens no path that receipt names: a full path, a path through `..`, one with a `\\`, a drive letter, an empty or a `.` name, and a publisher outside a skills/codebook folder', async (context) => {
+  // Arrange: per case, the 0.2.29 window deployed the skill and its receipt was rewritten; no file the rewritten receipt names exists, so a look at one would find it missing.
+  const receiptChanges: Record<
+    string,
+    (newerExtension: string, outside: string) => Record<string, unknown>
+  > = {
+    fullPath: (_newerExtension, outside) => ({
+      referencePaths: ['references/deepwiki.md', join(outside, 'deepwiki.md')],
+    }),
+    throughParent: () => ({
+      referencePaths: [
+        'references/deepwiki.md',
+        '../../../outside/deepwiki.md',
+      ],
+    }),
+    backslash: () => ({
+      referencePaths: ['references\\..\\..\\..\\outside\\deepwiki.md'],
+    }),
+    driveLetter: () => ({ referencePaths: ['C:/outside/deepwiki.md'] }),
+    emptyName: () => ({ referencePaths: ['references//missing.md'] }),
+    dotName: () => ({ referencePaths: ['./references/missing.md'] }),
+    publisherOutsideSkillFolder: (newerExtension) => ({
+      publisherPath: join(newerExtension, 'publish-wiki.mjs'),
+      referencePaths: ['references/missing.md'],
+    }),
+  }
+  const opened: string[] = []
+  const newerWindow = await skillWindow('0.2.29'),
+    previousWindow = await skillWindow('0.2.28', {
+      './utils/openWithoutFollowing': {
+        openWithoutFollowing: (path: string) => {
+          opened.push(path)
+          return openWithoutFollowing(path)
+        },
+      },
+    })
+  const homes: {
+    name: string
+    paths: Awaited<ReturnType<typeof fixture>>
+    directory: string
+    previousExtension: string
+  }[] = []
+  for (const [name, receiptChange] of Object.entries(receiptChanges)) {
+    const paths = await fixture(context)
+    const directory = join(paths.homeRoot, '..')
+    const previousExtension = await installExtension(
+        directory,
+        'laststance.codebook-0.2.28',
+      ),
+      newerExtension = await installExtension(
+        directory,
+        'laststance.codebook-0.2.29',
+      )
+    await newerWindow.deployCursorSkill(
+      newerExtension,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    // A publisher file outside the skill folder, for the case whose receipt names one there.
+    await writeFile(join(newerExtension, 'publish-wiki.mjs'), '// publisher\n')
+    const receiptPath = join(paths.storageRoot, 'cursor-skill', 'receipt.json')
+    await writeFile(
+      receiptPath,
+      JSON.stringify({
+        ...JSON.parse(await readFile(receiptPath, 'utf8')),
+        ...receiptChange(newerExtension, join(directory, 'outside')),
+      }),
+    )
+    homes.push({ name, paths, directory, previousExtension })
+  }
+
+  // Act
+  const reconnects: Record<string, string> = {},
+    pathsOpenedOutsideTheOlderWindowsOwnFiles: Record<string, string[]> = {}
+  for (const { name, paths, previousExtension } of homes) {
+    opened.length = 0
+    reconnects[name] = await statusOrRefusalOf(
+      previousWindow.verifyManagedCursorSkill(
+        previousExtension,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+    )
+    // The older window opens its own installation, its receipt and the skill copy; nothing else.
+    pathsOpenedOutsideTheOlderWindowsOwnFiles[name] = opened.filter(
+      (path) =>
+        ![previousExtension, paths.storageRoot, paths.homeRoot].some((folder) =>
+          path.startsWith(`${folder}${sep}`),
+        ),
+    )
+  }
+
+  // Assert
+  assert.deepEqual(
+    { reconnects, pathsOpenedOutsideTheOlderWindowsOwnFiles },
+    {
+      reconnects: {
+        fullPath: 'current',
+        throughParent: 'current',
+        backslash: 'current',
+        driveLetter: 'current',
+        emptyName: 'current',
+        dotName: 'current',
+        publisherOutsideSkillFolder: 'current',
+      },
+      pathsOpenedOutsideTheOlderWindowsOwnFiles: {
+        fullPath: [],
+        throughParent: [],
+        backslash: [],
+        driveLetter: [],
+        emptyName: [],
+        dotName: [],
+        publisherOutsideSkillFolder: [],
+      },
+    },
+  )
+})
+
+// Value: protects=the memory of the older window's editor when a newer installation's receipt names a huge size limit for its references (a damaged receipt); fails_when=the older window takes the receipt's limit as given (Cycle 0170 /gstack-ship pass 1, finding 4a), so it reads a reference of any size into memory and keeps a copy whose reference is over the local cap; why_new=the receipt tests named this version's limit or one of another type; seam=the module loaded with another EXTENSION_VERSION, and the newer window's receipt, rewritten with the largest safe integer as its limit; no_claim=the bytes read (the size check before the read has its own test), a later version's limit below the cap
+test('a window of the previous extension reads a reference a newer window’s receipt names up to 1 MiB whatever limit that receipt names: it writes its own skill over a copy whose DeepWiki reference holds one byte more, and leaves a copy whose reference holds exactly 1 MiB', async (context) => {
+  // Arrange: per case, the 0.2.29 window deployed the skill, its receipt names the largest safe integer as the references' limit, and its DeepWiki reference holds 1 MiB and one byte, or 1 MiB.
+  const deepWikiSizes = { overTheCap: 1_048_577, atTheCap: 1_048_576 }
+  const newerWindow = await skillWindow('0.2.29'),
+    previousWindow = await skillWindow('0.2.28')
+  const homes: {
+    name: string
+    paths: Awaited<ReturnType<typeof fixture>>
+    previousExtension: string
+  }[] = []
+  for (const [name, size] of Object.entries(deepWikiSizes)) {
+    const paths = await fixture(context)
+    const directory = join(paths.homeRoot, '..')
+    const previousExtension = await installExtension(
+        directory,
+        'laststance.codebook-0.2.28',
+      ),
+      newerExtension = await installExtension(
+        directory,
+        'laststance.codebook-0.2.29',
+      )
+    await newerWindow.deployCursorSkill(
+      newerExtension,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    await writeFile(
+      join(newerExtension, 'skills', 'codebook', 'references', 'deepwiki.md'),
+      'x'.repeat(size),
+    )
+    const receiptPath = join(paths.storageRoot, 'cursor-skill', 'receipt.json')
+    await writeFile(
+      receiptPath,
+      JSON.stringify({
+        ...JSON.parse(await readFile(receiptPath, 'utf8')),
+        referenceMaxBytes: Number.MAX_SAFE_INTEGER,
+      }),
+    )
+    homes.push({ name, paths, previousExtension })
+  }
+
+  // Act
+  const reconnects: Record<string, string> = {}
+  for (const { name, paths, previousExtension } of homes)
+    reconnects[name] = await statusOrRefusalOf(
+      previousWindow.verifyManagedCursorSkill(
+        previousExtension,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+    )
+
+  // Assert
+  assert.deepEqual(reconnects, { overTheCap: 'updated', atTheCap: 'current' })
 })
 
 // Value: protects=the chat of the older window when one reference of a newer installation cannot be opened at that moment and another is missing; fails_when=the first reference that cannot be opened ends the look at the installation, which then decides nothing, so the older window keeps a copy whose chat is sent to a missing reference (Cycle 0170 review); no_claim=an installation in which nothing is confirmed missing (the EACCES test above keeps the copy); seam=the opener of the older window's loaded deployment, which refuses the newer installation's first reference with EACCES, and the newer installation's DeepWiki reference, which the test removes
@@ -1854,6 +2034,94 @@ test('a window of the previous extension writes its own skill over a newer windo
         skills: previousPublisher,
         skillFolder: previousPublisher,
       },
+    },
+  )
+})
+
+// Value: protects=a newer window's skill copy while that installation's references folder is replaced by a link during the older window's look at it; fails_when=the older window looks at the folders only before it reads the references and then reads by path (Cycle 0170 /gstack-ship pass 1, finding 3), so it judges the installation by files read through a link that took the folder's place after the look, here a DeepWiki reference missing there, and writes its own skill over the copy at once; why_new=the reconnect tests put every link in place before the reconnect starts; seam=the module loaded with another EXTENSION_VERSION, and the opener of the older window's loaded deployment, which swaps the newer installation's references folder for a link to a copy without its DeepWiki reference when the older window opens that installation's first reference; no_claim=a swap and a swap back between the looks before and after the reads
+test('a window of the previous extension leaves a newer window’s copy as it is when that installation’s references folder became a link while it looked at the references, and the next reconnect, which finds the link, writes its own skill', async (context) => {
+  // Arrange: the 0.2.29 window deployed the skill; when the 0.2.28 window opens 0.2.29's first reference, the references folder is moved out, loses its DeepWiki reference and a link to it takes its place.
+  const paths = await fixture(context)
+  const directory = join(paths.homeRoot, '..')
+  const previousExtension = await installExtension(
+      directory,
+      'laststance.codebook-0.2.28',
+    ),
+    newerExtension = await installExtension(
+      directory,
+      'laststance.codebook-0.2.29',
+    )
+  const references = join(newerExtension, 'skills', 'codebook', 'references'),
+    elsewhere = join(directory, 'references-elsewhere')
+  let isSwapDone = false
+  const newerWindow = await skillWindow('0.2.29'),
+    previousWindow = await skillWindow('0.2.28', {
+      './utils/openWithoutFollowing': {
+        openWithoutFollowing: async (
+          path: string,
+        ): Promise<fileSystem.FileHandle> => {
+          // Once, after the older window looked at the folders.
+          if (
+            !isSwapDone &&
+            path === join(references, 'browser-and-server-runs.md')
+          ) {
+            isSwapDone = true
+            await rename(references, elsewhere)
+            await unlink(join(elsewhere, 'deepwiki.md'))
+            await symlink(elsewhere, references, 'junction')
+          }
+          return openWithoutFollowing(path)
+        },
+      },
+    })
+  await newerWindow.deployCursorSkill(
+    newerExtension,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  const reconnect = (): Promise<string> =>
+    statusOrRefusalOf(
+      previousWindow.verifyManagedCursorSkill(
+        previousExtension,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+    )
+
+  // Act
+  const reconnectDuringTheSwap = await reconnect()
+  const publisherNamedAfterTheSwap = await publisherNamedBy(
+    paths.targetPath,
+    directory,
+  )
+  const nextReconnect = await reconnect()
+
+  // Assert
+  assert.deepEqual(
+    {
+      reconnectDuringTheSwap,
+      publisherNamedAfterTheSwap,
+      nextReconnect,
+      publisherNamedAtTheEnd: await publisherNamedBy(
+        paths.targetPath,
+        directory,
+      ),
+    },
+    {
+      reconnectDuringTheSwap: 'current',
+      publisherNamedAfterTheSwap: join(
+        'laststance.codebook-0.2.29',
+        'skills',
+        'codebook',
+        'publish-wiki.mjs',
+      ),
+      nextReconnect: 'updated',
+      publisherNamedAtTheEnd: join(
+        'laststance.codebook-0.2.28',
+        'skills',
+        'codebook',
+        'publish-wiki.mjs',
+      ),
     },
   )
 })
@@ -7389,6 +7657,100 @@ test('setup and VS Code’s check refuse an installation whose skills, skills/co
   )
 })
 
+// Value: protects=a learner whose installation's `skills/codebook` or `skills/codebook/references` folder another folder or a link replaces while setup reads the skill's files (a sync tool, an update or another program of this user), and the skill copy setup would write; fails_when=setup looks at the folders only before its reads and then reads by path (Cycle 0170 /gstack-ship pass 1, finding 3), so it deploys bytes read through a link that took a folder's place after the look, from outside the installation; why_new=the linked-folder tests put the link in place before setup starts; seam=the opener of the loaded deployment, which swaps the folder when setup opens the first reference file, after the look at the folders; no_claim=a swap and a swap back between the look before the reads and the look after them (the gap the deployment's doc names)
+test('setup refuses an installation whose skills/codebook or skills/codebook/references folder another folder or a link replaced while setup read the skill’s files, naming that folder and the setup to run again, writes nothing, and the setup run again answers for the folder as it then stands', async (context) => {
+  // Arrange: per case, a whole installation; when setup opens its first reference file, the references folder is moved out and a link to it takes its place, or the skill folder is moved out and a copy of it takes its place.
+  const swaps: Record<string, (skillFolder: string) => Promise<void>> = {
+    referencesBecomeALink: async (skillFolder) => {
+      const references = join(skillFolder, 'references')
+      await rename(references, `${skillFolder}-references-elsewhere`)
+      await symlink(
+        `${skillFolder}-references-elsewhere`,
+        references,
+        'junction',
+      )
+    },
+    skillFolderReplacedByACopy: async (skillFolder) => {
+      await rename(skillFolder, `${skillFolder}-moved`)
+      await cp(`${skillFolder}-moved`, skillFolder, { recursive: true })
+    },
+  }
+  const swapAtTheOpenOf = new Map<string, () => Promise<void>>()
+  const window = await skillWindow(constants.EXTENSION_VERSION, {
+    './utils/openWithoutFollowing': {
+      openWithoutFollowing: async (
+        path: string,
+      ): Promise<fileSystem.FileHandle> => {
+        const swap = swapAtTheOpenOf.get(path)
+        // Once: the setup run again finds the folder as the swap left it.
+        swapAtTheOpenOf.delete(path)
+        await swap?.()
+        return openWithoutFollowing(path)
+      },
+    },
+  })
+  const installations: {
+    name: string
+    paths: Awaited<ReturnType<typeof fixture>>
+    extensionPath: string
+  }[] = []
+  for (const [name, swap] of Object.entries(swaps)) {
+    const paths = await fixture(context)
+    const extensionPath = await installExtension(
+      join(paths.homeRoot, '..'),
+      'laststance.codebook-0.2.31',
+    )
+    const skillFolder = join(extensionPath, 'skills', 'codebook')
+    swapAtTheOpenOf.set(
+      join(skillFolder, 'references', 'browser-and-server-runs.md'),
+      () => swap(skillFolder),
+    )
+    installations.push({ name, paths, extensionPath })
+  }
+
+  // Act
+  const setups: Record<string, string> = {},
+    writtenByTheRefusals: Record<string, string[][]> = {},
+    setupsRunAgain: Record<string, string> = {}
+  for (const { name, paths, extensionPath } of installations) {
+    const setUp = async (): Promise<string> =>
+      (
+        await statusOrRefusalOf(
+          window.deployCursorSkill(
+            extensionPath,
+            paths.storageRoot,
+            paths.homeRoot,
+          ),
+        )
+      ).replace(extensionPath, '<installation>')
+    setups[name] = await setUp()
+    writtenByTheRefusals[name] = [
+      await readdir(paths.homeRoot),
+      await readdir(paths.storageRoot),
+    ]
+    setupsRunAgain[name] = await setUp()
+  }
+
+  // Assert
+  assert.deepEqual(
+    { setups, writtenByTheRefusals, setupsRunAgain },
+    {
+      setups: {
+        referencesBecomeALink: `The folder ${join('<installation>', 'skills', 'codebook', 'references')} of the Codebook installation changed while Codebook read the skill's files in it, so they were not used. Run Codebook: Set Up AI Chat again.`,
+        skillFolderReplacedByACopy: `The folder ${join('<installation>', 'skills', 'codebook')} of the Codebook installation changed while Codebook read the skill's files in it, so they were not used. Run Codebook: Set Up AI Chat again.`,
+      },
+      writtenByTheRefusals: {
+        referencesBecomeALink: [[], []],
+        skillFolderReplacedByACopy: [[], []],
+      },
+      setupsRunAgain: {
+        referencesBecomeALink: `Codebook will not follow a missing or redirected skill directory: ${join('<installation>', 'skills', 'codebook', 'references')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        skillFolderReplacedByACopy: 'installed',
+      },
+    },
+  )
+})
+
 // Value: protects=a learner whose installation holds a huge file at a reference's path (a damaged disk or download), and the one whose reference holds exactly the most the package check allows; fails_when=the check reads the whole file into memory before it refuses it, which for a file over 2 GiB ends with Node's own "File size (…) is greater than 2 GiB" and names neither the file's problem nor a step (Cycle 0169 carried finding), or a reference of exactly 46,080 bytes is refused; no_claim=memory use itself (the next test counts the bytes read); skipped on Windows, because NTFS does not keep a file sparse when `truncate` grows it, so the file would take 3 GiB of the runner's disk; seam=none, a real sparse file
 test(
   'setup and VS Code’s check refuse a sparse 3 GiB DeepWiki reference with the oversized-reference sentence and write nothing, and install from one of exactly 46,080 bytes',
@@ -8181,6 +8543,68 @@ test('an update of the Cursor skill in a home folder whose path is so long that 
       removal: 'removed',
       setupAfterTheRemoval: 'restored',
       skill: paths.nextCopy,
+    },
+  )
+})
+
+// Value: protects=a learner whose home folder has a long path (2,800 bytes, as a Linux system allows) and whose editor keeps its extensions in that home folder, as Cursor does; fails_when=the first setup's record names each reference file by its full path (Cycle 0170 /gstack-ship pass 1, finding 4b), so it holds the home folder path six times, outgrows the 16,384 bytes Codebook writes, and setup ends with "Storage limit exceeded", as does every setup after a removal; why_new=the long-home test above keeps the extension outside the home folder and checks an update; seam=none, a real home folder with a path of 2,800 bytes and the extension installed beneath it (the test skips where the system allows no such path); no_claim=an update in such a home folder (its record names the home folder path six times and stays refused, with the step the test above checks)
+test('a first setup of the Cursor skill in a home folder whose path is 2,800 bytes long, with the extension installed beneath it, installs the skill and writes a receipt within 16,384 bytes that names all three reference files', async (context) => {
+  // Arrange: a home folder whose path is 2,800 bytes long, and an installed extension in its `.cursor/extensions` folder.
+  const paths = await fixture(context)
+  let homeRoot = join(paths.homeRoot, 'long')
+  // Each step adds 255 bytes, a separator and a name of 254, and the steps end while 2 to 256 bytes are missing: a separator and a last name of 1 to 255 bytes, the longest name a file system takes.
+  while (2_800 - Buffer.byteLength(homeRoot) > 256)
+    homeRoot = join(homeRoot, 'd'.repeat(254))
+  homeRoot = join(homeRoot, 'e'.repeat(2_800 - Buffer.byteLength(homeRoot) - 1))
+  // The path is the one the title names before anything is made of it: 2,800 bytes, and no name in it longer than a file system takes.
+  assert.deepEqual(
+    {
+      homePathBytes: Buffer.byteLength(homeRoot),
+      namesLongerThan255Bytes: homeRoot
+        .split(sep)
+        .filter((name) => Buffer.byteLength(name) > 255).length,
+    },
+    { homePathBytes: 2_800, namesLongerThan255Bytes: 0 },
+  )
+  const isHomeMade = await mkdir(join(homeRoot, '.cursor', 'extensions'), {
+    recursive: true,
+  }).then(
+    () => true,
+    () => false,
+  )
+  if (!isHomeMade)
+    return context.skip(
+      'this system allows no folder with a path of 2,800 bytes, so no record of the Cursor setup comes near its limit here',
+    )
+  const extensionPath = await installExtension(
+    join(homeRoot, '.cursor', 'extensions'),
+    'laststance.codebook-0.2.31',
+  )
+
+  // Act
+  const setup = await statusOrRefusalOf(
+    deployCursorSkill(extensionPath, paths.storageRoot, homeRoot),
+  )
+
+  // Assert
+  const receipt = await readFile(
+    join(paths.storageRoot, 'cursor-skill', 'receipt.json'),
+  ).catch(() => Buffer.alloc(0))
+  const { referencePaths } = JSON.parse(receipt.toString('utf8') || '{}')
+  assert.deepEqual(
+    {
+      setup,
+      receiptWithinTheLimit: receipt.length > 0 && receipt.length <= 16_384,
+      referencePaths,
+    },
+    {
+      setup: 'installed',
+      receiptWithinTheLimit: true,
+      referencePaths: [
+        'references/browser-and-server-runs.md',
+        'references/test-extension-script-runs.md',
+        'references/deepwiki.md',
+      ],
     },
   )
 })

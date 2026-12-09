@@ -132,8 +132,8 @@ test('every place of the Cursor setup that opens a file that exists goes through
   assert.deepEqual(places, {
     skill: {
       opensAFile: ['lookAtSkillFile'],
-      // The look at a folder of the installation asks too, so a folder this user may not look into gets the sentence and not the system's text (Cycle 0170).
-      asksTheOwnerOfTheCodes: ['lookAtSkillFile', 'refusalOfSkillFolder'],
+      // The look at a folder of the installation asks too, so a folder this user may not look into gets the sentence and not the system's text (Cycle 0170; the look before and after the reads is one function since the /gstack-ship pass 1 fix).
+      asksTheOwnerOfTheCodes: ['lookAtSkillFile', 'lookAtSkillFolder'],
       createsAFile: ['writeStagedBytes'],
     },
     catalog: {

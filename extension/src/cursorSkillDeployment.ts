@@ -12,7 +12,7 @@ import {
   type FileHandle,
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import {
@@ -22,6 +22,7 @@ import {
   EXTENSION_VERSION,
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
+  SKILL_REFERENCE_RECORDED_LIMIT_CAP_BYTES,
 } from './constants'
 import { atomicPrivateWrite } from './utils/atomicPrivateWrite'
 import { describeRefusedLinkBack } from './utils/describeRefusedLinkBack'
@@ -73,12 +74,12 @@ const WIKI_PUBLISHER_RELATIVE_PATH = join(
 /** The skill folder of an installation, the folder that holds the entry, the Wiki publisher and the `references` folder, by its path inside the installation. */
 const SKILL_FOLDER_RELATIVE_PATH = join('skills', 'codebook')
 const WIKI_PUBLISHER_PATH_MARKER = '{{CODEBOOK_PUBLISHER_PATH}}'
-/** The reference files of the bundled skill, by their path inside the skill folder that holds the publisher: the entry routes each kind of request to one and sends the chat to that folder, so setup and reconnect refuse an installation that lacks one ({@link refusalOfSkillReferences}), and the receipt names them ({@link installationFilesOf}), so an older window leaves a newer window's copy only while the files that copy's receipt names are usable ({@link isRecordedInstallationUnusable}). */
+/** The reference files of the bundled skill, by their path inside the skill folder that holds the publisher, written with `/` on every system ({@link referencePathIn}): the entry routes each kind of request to one and sends the chat to that folder, so setup and reconnect refuse an installation that lacks one ({@link refusalOfSkillReferences}), and the receipt names them in this form, never as full paths ({@link packageSkill}), so an older window leaves a newer window's copy only while the files that copy's receipt names are usable ({@link isRecordedInstallationUnusable}). */
 const SKILL_REFERENCE_RELATIVE_PATHS = [
   'browser-and-server-runs.md',
   'test-extension-script-runs.md',
   'deepwiki.md',
-].map((name) => join('references', name))
+].map((name) => `references/${name}`)
 /** The most bytes one reference file of the skill may hold: Antigravity's agent reads a file 46,080 bytes at a time and stops after its first read, so a larger reference would be read only in part. The package check refuses the same size (`SKILL_REFERENCE_MAX_BYTES` in `scripts/utils/packageConstants.mjs`); the extension cannot import that file, which the VSIX does not ship, so a test holds the two equal. */
 export const SKILL_REFERENCE_MAX_BYTES = 46_080
 /** What a reconnect answers for a skill it will not touch; {@link verifyManagedCursorSkill} decides it under the storage lock. */
@@ -152,7 +153,7 @@ const STAGED_NAME_PATTERN = /^\.codebook-stage-[a-f0-9-]+\.tmp$/
 /** The publisher a deployed skill names, as its receipt records it: the deploying installation's `publish-wiki.mjs`. Absent for a skill that names no publisher and in a record written before the path was recorded. */
 type RecordedPublisher = { publisherPath?: string }
 
-/** The reference files a deployed skill sends its chat to, as its receipt records them: their absolute paths in the deploying installation, and the most bytes each may hold there. Absent in a record of 0.2.165 or earlier, which recorded neither; an older window judges such a copy by its publisher alone ({@link isRecordedInstallationUnusable}). */
+/** The reference files a deployed skill sends its chat to, as its receipt records them: their paths inside the deploying installation's skill folder, the folder that holds its publisher (`references/deepwiki.md`, never a full path, so the record stays small and names no file outside that folder: {@link isReferencePathInSkillFolder}), and the most bytes each may hold there. Absent in a record of 0.2.165 or earlier, which recorded neither, and in one whose paths this version does not accept; an older window judges such a copy by its publisher alone ({@link isRecordedInstallationUnusable}). */
 type RecordedReferences = {
   referencePaths?: readonly string[]
   referenceMaxBytes?: number
@@ -703,9 +704,10 @@ function recordedPublisher(record: object): RecordedPublisher {
 /**
  * Reads the reference files a receipt or a pending record names, for {@link parseReceipt} and for the receipt {@link deploySkill} adopts from an interrupted setup. A record of 0.2.165 or earlier names none, and a window of that version reads a newer record without these keys, since its parser takes only the keys it knows.
  * @param record - The parsed record.
- * @returns `{ referencePaths, referenceMaxBytes }` for a record that names a list of paths as text and a whole number of bytes above zero; otherwise `{}`, so the receipt built from it is judged by its publisher alone ({@link isRecordedInstallationUnusable}).
+ * @returns `{ referencePaths, referenceMaxBytes }` for a record that names a list of paths inside the skill folder ({@link isReferencePathInSkillFolder}) and a whole number of bytes above zero; otherwise `{}`, also when one path is a full path, goes up with `..` or holds a `\` or a drive letter: the receipt built from it is judged by its publisher alone ({@link isRecordedInstallationUnusable}), and no path it names is ever read.
  * @example
- * recordedReferences({ referencePaths: ['/extensions/laststance.codebook-0.2.166/skills/codebook/references/deepwiki.md'], referenceMaxBytes: 46_080 }) // => the same two keys
+ * recordedReferences({ referencePaths: ['references/deepwiki.md'], referenceMaxBytes: 46_080 }) // => the same two keys
+ * recordedReferences({ referencePaths: ['/extensions/laststance.codebook-0.2.166/skills/codebook/references/deepwiki.md'], referenceMaxBytes: 46_080 }) // => {}
  * recordedReferences({ publisherPath: '/extensions/laststance.codebook-0.2.165/skills/codebook/publish-wiki.mjs' }) // => {}
  */
 function recordedReferences(record: object): RecordedReferences {
@@ -714,7 +716,9 @@ function recordedReferences(record: object): RecordedReferences {
   const { referencePaths, referenceMaxBytes } = record
   const isListOfPaths =
     Array.isArray(referencePaths) &&
-    referencePaths.every((path) => typeof path === 'string')
+    referencePaths.every(
+      (path) => typeof path === 'string' && isReferencePathInSkillFolder(path),
+    )
   const isByteCount =
     typeof referenceMaxBytes === 'number' &&
     Number.isSafeInteger(referenceMaxBytes) &&
@@ -723,6 +727,35 @@ function recordedReferences(record: object): RecordedReferences {
     ? // Each item is text already; the copy gives the list its type.
       { referencePaths: referencePaths.map(String), referenceMaxBytes }
     : {}
+}
+
+/** One name on a reference path a record holds: it begins with a letter, a digit or `_` and holds only those, `.` and `-`. So it is never empty, `.` or `..`, and holds no `\`, no `:` (a drive letter or a Windows stream) and no space, which Windows drops from the end of a name. */
+const REFERENCE_PATH_NAME_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/
+
+/**
+ * Says whether a reference path a receipt or a pending record holds is one this version reads, for {@link recordedReferences}: a path inside the skill folder, written with `/`, each of whose names fits {@link REFERENCE_PATH_NAME_PATTERN}. Such a path is relative, holds no empty name, no `.` and no `..`, no `\` and no drive letter, so {@link referencePathIn} keeps it inside the skill folder on every system. The rule is stricter than those cases alone: a name it refuses makes the receipt one that names no reference, which is judged by its publisher alone, as 0.2.165 and earlier were.
+ * @param relativePath - The path as the record holds it.
+ * @returns `true` for a path inside the skill folder in the form this version writes; `false` for a full path, one that goes up, and one with an empty, `.` or `..` name, a `\` or a `:`.
+ * @example
+ * isReferencePathInSkillFolder('references/deepwiki.md') // => true
+ * isReferencePathInSkillFolder('/extensions/laststance.codebook-0.2.166/skills/codebook/references/deepwiki.md') // => false
+ * isReferencePathInSkillFolder('../../guides/wiki.md') // => false
+ */
+function isReferencePathInSkillFolder(relativePath: string): boolean {
+  return relativePath
+    .split('/')
+    .every((name) => REFERENCE_PATH_NAME_PATTERN.test(name))
+}
+
+/**
+ * Turns a reference path inside the skill folder into the file's path, for setup's own references ({@link installationFilesOf}) and for those a newer copy's receipt names ({@link isRecordedInstallationUnusable}).
+ * @param skillFolder - The installation's skill folder, the folder that holds its publisher.
+ * @param relativePath - A path inside it, written with `/` ({@link isReferencePathInSkillFolder}).
+ * @returns The path with this system's separators.
+ * @example referencePathIn('/ext/skills/codebook', 'references/deepwiki.md') // => '/ext/skills/codebook/references/deepwiki.md'
+ */
+function referencePathIn(skillFolder: string, relativePath: string): string {
+  return join(skillFolder, ...relativePath.split('/'))
 }
 
 /** Loads an optional private receipt for {@link deployCursorSkill} without treating missing as corruption. @param path - Receipt path. @param targetPath - Expected skill path. @param commandToRunAgain - The command the learner ran, which a refusal of the receipt names as the one to run again. @returns A validated receipt, or undefined. @example await readReceipt('/private/receipt.json', '/home/user/.cursor/skills/codebook/SKILL.md', 'Codebook: Set Up AI Chat') // => undefined when absent */
@@ -976,7 +1009,7 @@ async function removeUnrecordedStages(
   }
 }
 
-/** What setup answers when the record of an update would be larger than Codebook writes: it names the installed skill as the previous owner and four more paths, and for the new and the previous installation the publisher and three reference files, thirteen paths in all. It reaches {@link CURSOR_SKILL_RECEIPT_LIMIT_BYTES} only where those paths are very long: about 3,850 bytes of home folder path where the extensions are kept elsewhere, about 1,100 where they are kept in the home folder, as Cursor keeps them (Linux allows 4,096; no path of macOS, and none of Windows without long paths, is that long). A first installation writes a record without a previous owner, which holds six paths, and a removal's is smaller too: so the way on is to remove the skill and to set it up anew. */
+/** What setup answers when the record of an update would be larger than Codebook writes: it names the installed skill as the previous owner and four more paths, and the publisher of the new and of the previous installation, seven full paths in all (each installation's three reference files are named by their short paths inside its skill folder). It reaches {@link CURSOR_SKILL_RECEIPT_LIMIT_BYTES} only where those paths are very long: about 2,100 bytes of home folder path where the extensions and the editor's storage are kept in the home folder, as Cursor keeps them, about 3,700 where both are kept elsewhere (Linux allows 4,096; no path of macOS, and none of Windows without long paths, is that long). A first installation writes a record without a previous owner, which holds three full paths and stays within the limit for every home folder path Linux allows (it would take about 5,200 bytes), and a removal's is smaller too: so the way on is to remove the skill and to set it up anew. */
 const UPDATE_RECORD_TOO_LARGE = (): string =>
   `${hostLabel()} skill could not be updated: the record Codebook keeps of an update would be larger than it writes (${CURSOR_SKILL_RECEIPT_LIMIT_BYTES} bytes), because the paths of this home folder, of the editor's storage and of the installed extension are very long. No skill file was changed. Run ${removalCommand()}, then ${SET_UP_AI_CHAT_COMMAND}: the skill is installed anew then, which needs no such record.`
 
@@ -1480,7 +1513,7 @@ async function recoverRemoval(
   return { owner: pending.owner, completed: !target }
 }
 
-/** Binds the installed publisher path into the owned skill when {@link deploySkill} or {@link reconnectManagedSkill} starts, once {@link checkInstalledSkill} found the installation's skill whole. @param extensionPath - Installed VSIX root. @returns Deployable bytes, version and digest, and in `recorded` the publisher path those bytes name and the reference files and size the entry sends its chat to, which the receipt keeps. @throws What {@link checkInstalledSkill} throws, before anything is written. @example await packageSkill('/extensions/laststance.codebook-0.2.3') // => { bytes, version, sha256, recorded: { publisherPath: '/extensions/laststance.codebook-0.2.3/skills/codebook/publish-wiki.mjs', referencePaths: ['/extensions/laststance.codebook-0.2.3/skills/codebook/references/browser-and-server-runs.md', …], referenceMaxBytes: 46080 } } */
+/** Binds the installed publisher path into the owned skill when {@link deploySkill} or {@link reconnectManagedSkill} starts, once {@link checkInstalledSkill} found the installation's skill whole. @param extensionPath - Installed VSIX root. @returns Deployable bytes, version and digest, and in `recorded` the publisher path those bytes name and the reference files, by their paths inside the skill folder, and size the entry sends its chat to, which the receipt keeps. @throws What {@link checkInstalledSkill} throws, before anything is written. @example await packageSkill('/extensions/laststance.codebook-0.2.3') // => { bytes, version, sha256, recorded: { publisherPath: '/extensions/laststance.codebook-0.2.3/skills/codebook/publish-wiki.mjs', referencePaths: ['references/browser-and-server-runs.md', 'references/test-extension-script-runs.md', 'references/deepwiki.md'], referenceMaxBytes: 46080 } } */
 async function packageSkill(extensionPath: string): Promise<{
   bytes: Buffer
   version: string
@@ -1489,7 +1522,7 @@ async function packageSkill(extensionPath: string): Promise<{
 }> {
   const { text: canonicalText, version } =
     await checkInstalledSkill(extensionPath)
-  const { publisherPath, referencePaths } = installationFilesOf(extensionPath)
+  const { publisherPath } = installationFilesOf(extensionPath)
   const bytes = Buffer.from(
     // A function replacement keeps `$&`, `$$` and the like in the installation path as they are.
     canonicalText.replaceAll(WIKI_PUBLISHER_PATH_MARKER, () => publisherPath),
@@ -1498,10 +1531,10 @@ async function packageSkill(extensionPath: string): Promise<{
     bytes,
     version,
     sha256: sha256(bytes),
-    // The receipt names the publisher and the references with their size, so a window of an older extension version judges this installation by what it holds, not by its own layout ({@link isRecordedInstallationUnusable}).
+    // The receipt names the publisher and the references with their size, so a window of an older extension version judges this installation by what it holds, not by its own layout ({@link isRecordedInstallationUnusable}); the references by their paths inside the skill folder, so a long installation path is in the record once, in the publisher's path, and not once more per reference.
     recorded: {
       publisherPath,
-      referencePaths,
+      referencePaths: SKILL_REFERENCE_RELATIVE_PATHS,
       referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
     },
   }
@@ -1514,12 +1547,12 @@ type InstalledSkillEntry = { text: string; version: string }
 const INSTALLATION_FILE_SUBJECT = 'A file of the Codebook installation'
 
 /**
- * Checks the installed skill's files and writes nothing: first that the folders that hold them are real folders ({@link refusalOfSkillFolders}), then the entry, which names the publisher path as every shipped entry does, then the Wiki publisher and each reference file ({@link SKILL_REFERENCE_RELATIVE_PATHS}), since the entry sends its chat to the folder that holds them.
+ * Checks the installed skill's files and writes nothing: first that the folders that hold them are real folders ({@link lookAtInstallationFolders}), then the entry, which names the publisher path as every shipped entry does, then the Wiki publisher and each reference file ({@link SKILL_REFERENCE_RELATIVE_PATHS}), since the entry sends its chat to the folder that holds them.
  *
  * Why it exists: the skill tells a chat whose reference cannot be read to run **Codebook: Set Up AI Chat**, which names the missing file and how to restore it; that holds on every host only when every setup runs this one check before it reports ready. Called by {@link packageSkill}, which the setup and the reconnect of Cursor, Devin Desktop, Claude Code and Antigravity run before they write, and by VS Code's Set Up AI Chat in `activate` before it starts the agent server, since Copilot Chat reads the bundled skill where it is installed.
  * @param extensionPath - Installed VSIX root.
  * @returns The entry's text and version.
- * @throws With the path and the step to install the VSIX again: `skills`, `skills/codebook` or `skills/codebook/references` that is a link or no folder ({@link refusalOfSkillFolders}), an entry that is missing, has no version or does not name the publisher path (one cut short after its front matter, for instance), a missing publisher, and a reference that is missing, holds no text or is larger than {@link SKILL_REFERENCE_MAX_BYTES} ({@link refusalOfReference}); for a link or a path that is no regular file, with the sentence for it ({@link UNREAD_INSTALLED_FILE_SENTENCES}); for a file that could not be opened at that moment, with the sentence that names it and the setup ({@link wordingUnopenedFiles}).
+ * @throws With the path and the step to install the VSIX again: `skills`, `skills/codebook` or `skills/codebook/references` that is a link or no folder ({@link lookAtInstallationFolders}), an entry that is missing, has no version or does not name the publisher path (one cut short after its front matter, for instance), a missing publisher, and a reference that is missing, holds no text or is larger than {@link SKILL_REFERENCE_MAX_BYTES} ({@link refusalOfReference}); for a link or a path that is no regular file, with the sentence for it ({@link UNREAD_INSTALLED_FILE_SENTENCES}); for a file that could not be opened at that moment, with the sentence that names it and the setup ({@link wordingUnopenedFiles}); for one of those folders that another folder or a link replaced while the files were read, with the sentence that names it and the setup ({@link SKILL_FOLDER_CHANGED_WHILE_READ}).
  * @example await checkInstalledSkill('/extensions/laststance.codebook-0.2.31') // throws "This Codebook installation is missing its skill reference: …/references/deepwiki.md. …" when that file is gone
  */
 export function checkInstalledSkill(
@@ -1534,21 +1567,23 @@ export function checkInstalledSkill(
 
 /**
  * Does the reads of {@link checkInstalledSkill}, which words a file they could not open.
+ *
+ * The folders that hold the files (`skills`, `skills/codebook` and `skills/codebook/references`) are looked at before any read and again after the last one ({@link lookAtInstallationFolders}, {@link firstChangedSkillFolder}): Node opens a file by its path and has no `openat` to open it inside a folder already looked at, so a link that took a folder's place after the first look would send the reads outside the installation, and the second look refuses what was read then. Each file is read through one open file, its size checked on that file ({@link lookAtSkillFile}). The gap that remains: a folder swapped for a link and back again between the two looks goes unseen. That is no trust boundary: the installation is in the learner's own home folder (the editor's extensions folder), and a process that can swap its folders can as well write the skill's files in them, or the skill copy (`~/.cursor/skills/codebook/SKILL.md`), directly.
  * @param extensionPath - Installed VSIX root.
  * @returns The entry's text and version.
- * @throws As {@link checkInstalledSkill}, and {@link UnopenedSkillFile} for a file that could not be opened.
+ * @throws As {@link checkInstalledSkill}, with {@link SKILL_FOLDER_CHANGED_WHILE_READ} for a folder that changed during the reads, and {@link UnopenedSkillFile} for a file that could not be opened.
  * @example await readInstalledSkill('/extensions/laststance.codebook-0.2.31') // => { text: '---\nname: codebook\n…', version: '1.1.0' }
  */
 async function readInstalledSkill(
   extensionPath: string,
 ): Promise<InstalledSkillEntry> {
-  const { publisherPath, referencePaths } = installationFilesOf(extensionPath)
   // Before any read below them: a link at one of these folders would send every read there outside the installation.
-  const folderRefusal = await refusalOfSkillFolders(
-    skillsFolderOf(publisherPath),
-    [publisherPath, ...referencePaths],
+  const folderLooks = await lookAtInstallationFolders(
+    foldersOnTheWay(
+      join(extensionPath, SKILL_FOLDER_RELATIVE_PATH),
+      SKILL_REFERENCE_RELATIVE_PATHS,
+    ),
   )
-  if (folderRefusal) throw new Error(folderRefusal)
   const path = join(extensionPath, SKILL_RELATIVE_PATH),
     bytes = await regularFile(path, UNREAD_INSTALLED_FILE_SENTENCES)
   if (!bytes)
@@ -1566,6 +1601,10 @@ async function readInstalledSkill(
       `This Codebook installation has an invalid bundled skill: ${path}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`,
     )
   await assertFilesTheEntryNames(extensionPath)
+  // After the last read: what was read through a folder that another folder or a link replaced meanwhile is not used.
+  const changedFolder = await firstChangedSkillFolder(folderLooks)
+  if (changedFolder)
+    throw new Error(SKILL_FOLDER_CHANGED_WHILE_READ(changedFolder))
   return { text, version }
 }
 
@@ -1586,7 +1625,7 @@ async function assertFilesTheEntryNames(extensionPath: string): Promise<void> {
 }
 
 /**
- * Names the files of an installation that the skill's entry sends its chat to, for setup's checks ({@link readInstalledSkill}, {@link assertFilesTheEntryNames}) and for the receipt ({@link packageSkill}), which keeps them so a window of another version checks these files and no others.
+ * Names the files of an installation that the skill's entry sends its chat to, for setup's checks ({@link assertFilesTheEntryNames}) and for the publisher path the skill copy and the receipt name ({@link packageSkill}).
  * @param extensionPath - Installed VSIX root.
  * @returns The absolute paths of the Wiki publisher and of each reference file ({@link SKILL_REFERENCE_RELATIVE_PATHS}), in list order.
  * @example installationFilesOf('/ext') // => { publisherPath: '/ext/skills/codebook/publish-wiki.mjs', referencePaths: ['/ext/skills/codebook/references/browser-and-server-runs.md', '/ext/skills/codebook/references/test-extension-script-runs.md', '/ext/skills/codebook/references/deepwiki.md'] }
@@ -1595,44 +1634,49 @@ function installationFilesOf(extensionPath: string): {
   publisherPath: string
   referencePaths: string[]
 } {
+  const skillFolder = join(extensionPath, SKILL_FOLDER_RELATIVE_PATH)
   return {
     publisherPath: join(extensionPath, WIKI_PUBLISHER_RELATIVE_PATH),
     referencePaths: SKILL_REFERENCE_RELATIVE_PATHS.map((relativePath) =>
-      join(extensionPath, SKILL_FOLDER_RELATIVE_PATH, relativePath),
+      referencePathIn(skillFolder, relativePath),
     ),
   }
 }
 
 /**
- * The `skills` folder of an installation, two folders above its Wiki publisher (`skills/codebook/publish-wiki.mjs`), where the folder checks of {@link refusalOfSkillFolders} and {@link isRecordedInstallationUnusable} begin.
- * @param publisherPath - The installation's Wiki publisher.
- * @returns The folder's path.
- * @example skillsFolderOf('/ext/skills/codebook/publish-wiki.mjs') // => '/ext/skills'
+ * Finds the skill folder of the installation a receipt's publisher path names, for {@link isRecordedInstallationUnusable}: the reference paths of that receipt count only inside such a folder.
+ * @param publisherPath - The publisher path the receipt records.
+ * @returns The folder that holds the publisher, when the path is a full path with no `.` or `..` in it that ends in `skills/codebook/publish-wiki.mjs`, as every version writes it; otherwise `undefined`, and the receipt is judged by its publisher alone.
+ * @example
+ * skillFolderOfRecordedPublisher('/ext/skills/codebook/publish-wiki.mjs') // => '/ext/skills/codebook'
+ * skillFolderOfRecordedPublisher('/ext/publish-wiki.mjs') // => undefined
  */
-function skillsFolderOf(publisherPath: string): string {
-  return dirname(dirname(publisherPath))
+function skillFolderOfRecordedPublisher(
+  publisherPath: string,
+): string | undefined {
+  const isInSkillFolder =
+    isAbsolute(publisherPath) &&
+    normalize(publisherPath) === publisherPath &&
+    publisherPath.endsWith(`${sep}${WIKI_PUBLISHER_RELATIVE_PATH}`)
+  return isInSkillFolder ? dirname(publisherPath) : undefined
 }
 
 /**
- * Lists the folders on the way from an installation's `skills` folder to each of its files, for {@link refusalOfSkillFolders} and {@link isRecordedInstallationUnusable}: a link or a file in the place of one of them sends every look below it elsewhere, or makes it fail.
- * @param skillsFolder - The installation's `skills` folder ({@link skillsFolderOf}).
- * @param filePaths - The files whose folders are listed.
- * @returns The `skills` folder and every folder below it that holds one of the files, each once, a folder before the folders inside it; none for a file outside the `skills` folder (a layout this version does not know), which only its own look judges.
- * @example foldersOnTheWay('/ext/skills', ['/ext/skills/codebook/publish-wiki.mjs', '/ext/skills/codebook/references/deepwiki.md']) // => ['/ext/skills', '/ext/skills/codebook', '/ext/skills/codebook/references']
+ * Lists the folders on the way from an installation's `skills` folder to each of its files, for {@link readInstalledSkill} and {@link isRecordedInstallationUnusable}: a link or a file in the place of one of them sends every look below it elsewhere, or makes it fail.
+ * @param skillFolder - The installation's skill folder, the folder that holds its publisher.
+ * @param referencePaths - The reference files' paths inside it ({@link isReferencePathInSkillFolder}).
+ * @returns The `skills` folder, the skill folder and every folder below it that holds a reference, each once, a folder before the folders inside it.
+ * @example foldersOnTheWay('/ext/skills/codebook', ['references/deepwiki.md']) // => ['/ext/skills', '/ext/skills/codebook', '/ext/skills/codebook/references']
  */
 function foldersOnTheWay(
-  skillsFolder: string,
-  filePaths: readonly string[],
+  skillFolder: string,
+  referencePaths: readonly string[],
 ): string[] {
-  const folders = new Set<string>()
-  for (const filePath of filePaths) {
-    const way = relative(skillsFolder, dirname(filePath))
-    // A file outside the `skills` folder: no folder on its way belongs to the installation as this version knows it.
-    if (way === '..' || way.startsWith(`..${sep}`) || isAbsolute(way)) continue
-    let folder = skillsFolder
-    folders.add(folder)
-    // Each name on the way, `skills` excluded; a file right in `skills` has none.
-    for (const name of way.split(sep).filter(Boolean)) {
+  const folders = new Set([dirname(skillFolder), skillFolder])
+  for (const referencePath of referencePaths) {
+    let folder = skillFolder
+    // Each name on the way but the last, which is the file's.
+    for (const name of referencePath.split('/').slice(0, -1)) {
       folder = join(folder, name)
       folders.add(folder)
     }
@@ -1640,48 +1684,89 @@ function foldersOnTheWay(
   return [...folders]
 }
 
+/** A folder that holds an installation's skill files as one look without following a link found it: its status, or none when nothing stands there ({@link lookAtSkillFolder}). */
+type SkillFolderLook = { path: string; status: BigIntStats | undefined }
+
+/** What setup, a reconnect and VS Code's check answer when a folder that holds the running installation's skill files is no longer the folder they looked at before their reads: another folder or a link took its place meanwhile, so what was read may come from elsewhere and nothing of it is used ({@link readInstalledSkill}); the same command looks again. */
+const SKILL_FOLDER_CHANGED_WHILE_READ = (folder: string): string =>
+  `The folder ${folder} of the Codebook installation changed while Codebook read the skill's files in it, so they were not used. Run ${SET_UP_AI_CHAT_COMMAND} again.`
+
 /**
- * Says which folder that holds an installation's skill files is a link or no folder, for {@link readInstalledSkill} before it reads any of them: a link at one of them sends every read below it to files that are not in the installation.
- * @param skillsFolder - The installation's `skills` folder ({@link skillsFolderOf}).
- * @param filePaths - The files the check is for: the publisher and each reference file ({@link installationFilesOf}).
- * @returns
- * - The refusal for the first folder on the way to them ({@link foldersOnTheWay}: `skills`, `skills/codebook` and `skills/codebook/references`) that is a link or no folder ({@link refusalOfSkillFolder})
- * - `undefined` when each is a real folder or is not there: a missing folder is told by the read of the first file below it, which names that file as missing
- * @throws {@link UnopenedSkillFile} for a folder this user may not look at that moment, and what `lstat` throws for another reason than a path that is not there.
- * @example await refusalOfSkillFolders('/ext/skills', ['/ext/skills/codebook/publish-wiki.mjs', '/ext/skills/codebook/references/deepwiki.md']) // => 'Codebook will not follow a missing or redirected skill directory: /ext/skills/codebook/references. …' when that folder is a link
+ * Looks at the folders that hold an installation's skill files before {@link readInstalledSkill} reads any of them, and refuses the first that is a link or no folder: a link at one of them sends every read below it to files that are not in the installation.
+ * @param folders - The folders, a folder before the folders inside it ({@link foldersOnTheWay}).
+ * @returns Each folder's look, which {@link firstChangedSkillFolder} compares after the reads. A folder that is not there is no refusal: the read of the first file below it names that file as missing.
+ * @throws The refusal for the first folder that is a link or no folder ({@link refusalOfSkillFolder}), before any folder inside it is looked at; {@link UnopenedSkillFile} for a folder this user may not look at that moment, and what `lstat` throws for another reason than a path that is not there.
+ * @example await lookAtInstallationFolders(['/ext/skills', '/ext/skills/codebook', '/ext/skills/codebook/references']) // throws 'Codebook will not follow a missing or redirected skill directory: /ext/skills/codebook/references. …' when that folder is a link
  */
-async function refusalOfSkillFolders(
-  skillsFolder: string,
-  filePaths: readonly string[],
-): Promise<string | undefined> {
-  // In path order, so the sentence names the first folder that is not one, and no folder below a file is looked at.
-  for (const folder of foldersOnTheWay(skillsFolder, filePaths)) {
-    const refusal = await refusalOfSkillFolder(folder)
-    if (refusal) return refusal
+async function lookAtInstallationFolders(
+  folders: readonly string[],
+): Promise<SkillFolderLook[]> {
+  const looks: SkillFolderLook[] = []
+  // In path order, so the sentence names the first folder that is not one, and no folder below it is looked at.
+  for (const folder of folders) {
+    const look = await lookAtSkillFolder(folder)
+    const refusal = refusalOfSkillFolder(look)
+    if (refusal) throw new Error(refusal)
+    looks.push(look)
   }
-  return undefined
+  return looks
 }
 
 /**
- * Says whether one folder of an installation's skill files is a link or no folder, for {@link refusalOfSkillFolders} and {@link isRecordedInstallationUnusable}.
+ * Looks at one folder of an installation's skill files without following a link, for {@link lookAtInstallationFolders}, {@link firstChangedSkillFolder} and {@link isRecordedInstallationUnusable}.
  * @param folder - The folder's path.
- * @returns The refusal for a link ({@link MISSING_OR_REDIRECTED_REFUSAL}) or for something that is no folder ({@link NOT_A_FOLDER_REFUSAL}), with its path and the step to install the VSIX again; `undefined` for a real folder and for a path that holds nothing.
+ * @returns Its look: the status with exact numbers, or none for a path that holds nothing.
  * @throws {@link UnopenedSkillFile} for a folder this user may not look at that moment (`EACCES` or `EPERM` from its `lstat`), which setup words with the step to allow this user to read it ({@link wordingUnopenedFiles}); what `lstat` throws for every other reason as it is.
- * @example await refusalOfSkillFolder('/ext/skills/codebook') // => 'Codebook will not follow a non-directory skill path: /ext/skills/codebook. …' when a file stands there
+ * @example await lookAtSkillFolder('/ext/skills/codebook') // => { path: '/ext/skills/codebook', status }
  */
-async function refusalOfSkillFolder(
-  folder: string,
-): Promise<string | undefined> {
+async function lookAtSkillFolder(folder: string): Promise<SkillFolderLook> {
   const status = await inspectedPath(folder).catch((error: unknown) => {
     // A folder this user may not look into is worded as a file that could not be opened ({@link wordingUnopenedFiles}), not with the system's own text.
     const code = unopenedFileCode(error)
     throw code ? new UnopenedSkillFile(folder, code, error) : error
   })
+  return { path: folder, status }
+}
+
+/**
+ * Says whether one folder of an installation's skill files is a link or no folder, for {@link lookAtInstallationFolders} and {@link isRecordedInstallationUnusable}.
+ * @param look - What a look at the folder found ({@link lookAtSkillFolder}).
+ * @returns The refusal for a link ({@link MISSING_OR_REDIRECTED_REFUSAL}) or for something that is no folder ({@link NOT_A_FOLDER_REFUSAL}), with its path and the step to install the VSIX again; `undefined` for a real folder and for a path that holds nothing.
+ * @example refusalOfSkillFolder({ path: '/ext/skills/codebook', status: statusOfAFile }) // => 'Codebook will not follow a non-directory skill path: /ext/skills/codebook. …'
+ */
+function refusalOfSkillFolder({
+  path,
+  status,
+}: SkillFolderLook): string | undefined {
   // A link is told first: looked at without following, it is never a folder.
   if (status?.isSymbolicLink())
-    return `${MISSING_OR_REDIRECTED_REFUSAL}: ${folder}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`
+    return `${MISSING_OR_REDIRECTED_REFUSAL}: ${path}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`
   if (status && !status.isDirectory())
-    return `${NOT_A_FOLDER_REFUSAL}: ${folder}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`
+    return `${NOT_A_FOLDER_REFUSAL}: ${path}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`
+  return undefined
+}
+
+/**
+ * Looks at the folders of an installation's skill files again after the reads below them, for {@link readInstalledSkill} and {@link isRecordedInstallationUnusable}: a folder that another folder or a link replaced since its first look ({@link lookAtSkillFolder}) means the reads may have gone elsewhere.
+ * @param looksBefore - The looks taken before the reads, a folder before the folders inside it.
+ * @returns The path of the first folder that is now a link, no folder, gone, there where nothing stood, or a folder with another device or inode number; `undefined` when each is as it was.
+ * @throws What {@link lookAtSkillFolder} throws.
+ * @example await firstChangedSkillFolder(looks) // => '/ext/skills/codebook/references' after a link took that folder's place
+ */
+async function firstChangedSkillFolder(
+  looksBefore: readonly SkillFolderLook[],
+): Promise<string | undefined> {
+  // In path order: once a folder changed, the folders inside it are not looked at.
+  for (const before of looksBefore) {
+    const { status } = await lookAtSkillFolder(before.path)
+    const isSameFolder =
+      before.status && status
+        ? status.isDirectory() &&
+          status.dev === before.status.dev &&
+          status.ino === before.status.ino
+        : before.status === status
+    if (!isSameFolder) return before.path
+  }
   return undefined
 }
 
@@ -1764,36 +1849,85 @@ async function inspectManagedSkill(
 
 /**
  * Says whether the installation a deployed skill names can no longer serve its chat, judged by what the copy's receipt names and not by this version's layout: so a skill of a later extension version is left alone only while its installation is still there and whole. Called by {@link receiptedSkillState} for the receipted, unedited copy of a later version, at each of a reconnect's looks.
- * The looks are setup's ({@link refusalOfSkillFolder}, {@link refusalOfReference}); this adds no owner of the skill file, it extends the test of a removed installation to the files the copy sends its chat to.
+ * The looks are setup's ({@link refusalOfSkillFolder}, {@link refusalOfReference}); this adds no owner of the skill file, it extends the test of a removed installation to the files the copy sends its chat to. What the receipt names is read only inside that installation's skill folder ({@link skillFolderOfRecordedPublisher}, {@link recordedReferences}) and never past {@link SKILL_REFERENCE_RECORDED_LIMIT_CAP_BYTES}, whatever size the receipt names.
  * @param receipt - The installed receipt of the deployed skill.
  * @returns
- * - `true` when one look confirms that the installation cannot serve the chat: a folder on the way from its `skills` folder to the publisher or to a reference the receipt names is a link or no folder; nothing, or no file, is at the publisher's path (the installation that deployed the skill was removed); or a named reference is missing, a link, no regular file, empty, only whitespace or larger than the size the receipt names. A look that could not be made does not stop the others
- * - `false` when every look found the installation usable, or none confirmed a damage and some could not be made (a folder this user may not look at, a reference that cannot be opened at that moment, one another file took while it was opened): nothing proves that the installation is gone or damaged. Also `false` when the receipt records no publisher path; a receipt that names no reference files (0.2.165 and earlier wrote none) is judged by its publisher alone, as before
- * @example await isRecordedInstallationUnusable({ ...receipt, publisherPath: '/extensions/laststance.codebook-0.2.29/skills/codebook/publish-wiki.mjs', referencePaths: ['/extensions/laststance.codebook-0.2.29/skills/codebook/references/deepwiki.md'], referenceMaxBytes: 46_080 }) // => true after 0.2.29 was uninstalled, or lost its references/deepwiki.md
+ * - `true` when one look confirms that the installation cannot serve the chat ({@link isInstallationOfReferencesUnusable}), or, for a receipt judged by its publisher alone, when nothing, or no file, is at the publisher's path (the installation that deployed the skill was removed)
+ * - `false` when no look confirmed a damage ({@link isInstallationOfReferencesUnusable}), and when the receipt records no publisher path. A receipt that names no reference files (0.2.165 and earlier wrote none), one whose reference paths are not inside the skill folder and one whose publisher is in no `skills/codebook` folder are judged by the publisher alone, as before
+ * @example await isRecordedInstallationUnusable({ ...receipt, publisherPath: '/extensions/laststance.codebook-0.2.29/skills/codebook/publish-wiki.mjs', referencePaths: ['references/deepwiki.md'], referenceMaxBytes: 46_080 }) // => true after 0.2.29 was uninstalled, or lost its references/deepwiki.md
  */
 async function isRecordedInstallationUnusable(
   receipt: SkillReceipt,
 ): Promise<boolean> {
   const { publisherPath, referencePaths, referenceMaxBytes } = receipt
   if (publisherPath === undefined) return false
-  // A receipt of 0.2.165 or earlier names no reference: the publisher alone decides, as it did then.
-  if (referencePaths === undefined || referenceMaxBytes === undefined)
+  const skillFolder = skillFolderOfRecordedPublisher(publisherPath)
+  // A receipt of 0.2.165 or earlier names no reference, and a publisher outside a `skills/codebook` folder leaves no folder for the references to be in: the publisher alone decides, as it did then.
+  if (
+    referencePaths === undefined ||
+    referenceMaxBytes === undefined ||
+    skillFolder === undefined
+  )
     return isConfirmedUnusable(() => isPublisherGone(publisherPath))
-  const looks = [
-    // The folders first: a file or a link in a folder's place makes each look below it fail or read elsewhere.
-    ...foldersOnTheWay(skillsFolderOf(publisherPath), [
-      publisherPath,
-      ...referencePaths,
-    ]).map(
-      (folder) => async () =>
-        (await refusalOfSkillFolder(folder)) !== undefined,
-    ),
+  return isInstallationOfReferencesUnusable(
+    publisherPath,
+    referencePaths,
+    // A receipt's limit counts up to the local cap: no reconnect holds more of a reference in memory.
+    Math.min(referenceMaxBytes, SKILL_REFERENCE_RECORDED_LIMIT_CAP_BYTES),
+  )
+}
+
+/**
+ * Makes the looks of {@link isRecordedInstallationUnusable} for a receipt that names its reference files: first each folder on the way to them, then the publisher and each reference, then each folder again.
+ * @param publisherPath - The publisher the receipt names, in a skill folder ({@link skillFolderOfRecordedPublisher}).
+ * @param referencePaths - The references' paths inside that folder ({@link recordedReferences}).
+ * @param maxBytes - The most bytes a reference may hold, already capped.
+ * @returns
+ * - `true` when one look confirms a damage: a folder on the way from the `skills` folder to the publisher or to a reference is a link or no folder; nothing, or no file, is at the publisher's path; or a reference is missing, a link, no regular file, empty, only whitespace or larger than `maxBytes`. A look that could not be made does not stop the others
+ * - `false` when every look found the installation usable, or none confirmed a damage and some could not be made (a folder this user may not look at, a reference that cannot be opened at that moment, one another file took while it was opened): nothing proves that the installation is gone or damaged. Also `false` when a folder changed between the first looks and the last ({@link firstChangedSkillFolder}) or cannot be looked at again: what was read may come from elsewhere, so nothing is known
+ * @example await isInstallationOfReferencesUnusable('/extensions/laststance.codebook-0.2.29/skills/codebook/publish-wiki.mjs', ['references/deepwiki.md'], 46_080) // => true when that reference is gone
+ */
+async function isInstallationOfReferencesUnusable(
+  publisherPath: string,
+  referencePaths: readonly string[],
+  maxBytes: number,
+): Promise<boolean> {
+  const skillFolder = dirname(publisherPath)
+  const folderLooks: SkillFolderLook[] = []
+  // The folders first: a file or a link in a folder's place makes each look below it fail or read elsewhere.
+  for (const folder of foldersOnTheWay(skillFolder, referencePaths)) {
+    // A folder that cannot be looked at is passed over.
+    const look = await lookAtSkillFolder(folder).catch(() => undefined)
+    if (look && refusalOfSkillFolder(look)) return true
+    if (look) folderLooks.push(look)
+  }
+  const fileLooks = [
     () => isPublisherGone(publisherPath),
     ...referencePaths.map(
       (referencePath) => () =>
-        isRecordedReferenceUnusable(referencePath, referenceMaxBytes),
+        isRecordedReferenceUnusable(
+          referencePathIn(skillFolder, referencePath),
+          maxBytes,
+        ),
     ),
   ]
+  if (!(await isAnyDamageConfirmed(fileLooks))) return false
+  // A folder that changed while the files were looked at, or that cannot be looked at again, leaves the damage unproven.
+  return firstChangedSkillFolder(folderLooks).then(
+    (changedFolder) => changedFolder === undefined,
+    () => false,
+  )
+}
+
+/**
+ * Makes the looks at an installation's files one after the other until one confirms a damage, for {@link isInstallationOfReferencesUnusable}.
+ * @param looks - The looks, in the order they are made.
+ * @returns `true` at the first look that confirms a damage ({@link isConfirmedUnusable}); `false` when none does, a look that could not be made passed over.
+ * @example await isAnyDamageConfirmed([() => isPublisherGone('/missing/publish-wiki.mjs')]) // => true
+ */
+async function isAnyDamageConfirmed(
+  looks: readonly (() => Promise<boolean>)[],
+): Promise<boolean> {
   // One confirmed damage decides; a look that could not be made is passed over.
   for (const look of looks) if (await isConfirmedUnusable(look)) return true
   return false
