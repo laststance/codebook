@@ -89,6 +89,7 @@ import { recordingPhases } from './utils/recordingPhases'
 import { savedStudyLimit } from './utils/savedStudyLimit'
 import { systemErrorCode } from './utils/systemErrorCode'
 import { validateRecordingContext } from './utils/validateRecordingContext'
+import { withSavedImageReasons } from './utils/withSavedImageReasons'
 import { withStorageLock } from './utils/withStorageLock'
 
 /** The name of a temporary file an atomic write of a recording's header, context or seal makes beside its file before it renames it into place ({@link atomicPrivateWrite}): the file's name, a lowercase `randomUUID()` (version 4 with the RFC variant: its third group starts with `4`, its fourth with `8`, `9`, `a` or `b`), and `.tmp`. */
@@ -770,7 +771,11 @@ export class RecordingStore {
     return pending
   }
 
-  /** Pins the latest context by content hash; an old URI fails explicitly instead of returning new bytes under it. @example await store.readContext(studyId, expectedHash) */
+  /**
+   * Pins the latest context by content hash; an old URI fails explicitly instead of returning new bytes under it.
+   * The answer adds the saved study's reason to each stop whose image is missing and whose stored phase has none ({@link withSavedImageReasons}), as a context of 0.2.165 or older lacks it; the stored file and the returned `hash` (its bytes' hash) stay as they are.
+   * @example await store.readContext(studyId, expectedHash)
+   */
   async readContext(
     studyId: string,
     expectedHash?: string,
@@ -780,7 +785,7 @@ export class RecordingStore {
       this.learningDirectory,
       this.workspaceKey,
     ).readCheckpoint(studyId)
-    const { captures: _captures, ...compact } = checkpoint.study
+    const { captures, ...compact } = checkpoint.study
     if (
       checkpoint.status !== 'saved' ||
       saved.context.studyHash !== sha256(JSON.stringify(checkpoint.study)) ||
@@ -789,7 +794,10 @@ export class RecordingStore {
       throw new Error(
         'Recording context differs from the saved study checkpoint. Reload after its matching context is saved.',
       )
-    return saved
+    return {
+      hash: saved.hash,
+      context: withSavedImageReasons(saved.context, captures),
+    }
   }
 
   /** Reads context structure for public verification or append-only upgrades after the archive advances; callers qualify checkpoint equality separately. @example await this.readContextFile(studyId) */
