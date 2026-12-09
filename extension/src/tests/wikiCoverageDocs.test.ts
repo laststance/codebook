@@ -51,6 +51,25 @@ test('the bundled skill 1.0.105 asks the Wiki generator to cite every included c
   )
 })
 
+// Value: protects=the learner's README says a Wiki run's scratch folder and an unpublished candidate stay where they are: Codebook never removes the folder, the chat deletes nothing in it, and 0.2.165's --discard is withdrawn, so a learner knows the scripts are theirs to delete after looking at them; fails_when=the README loses that sentence, or still says that publishing or --discard removes the scratch folder; no_claim=what a chat removes (native checks N3 and N4), or what the publisher does (publishWiki.test.mjs)
+test('the README says Codebook never removes a Wiki run’s scratch folder, the chat deletes nothing in it, and --discard is withdrawn', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      'Codebook never removes that folder and the chat deletes nothing in it',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      "0.2.165's `--discard` is withdrawn, and the publisher answers it with its usage text and changes nothing.",
+    ),
+  )
+  assert.equal(readme.includes('publishing removes that folder'), false)
+})
+
 // Value: protects=the learner's README names the coverage rule the generator enforces; fails_when=the README says nothing about a refused Wiki that leaves code unexplained (C113-W1); why_new=the renderer gained the refusal in Cycle 0113; seam=none; no_claim=the refusal's exact wording
 test('the README says the generator refuses a Wiki that leaves an included code file unexplained', async () => {
   // Arrange / Act
