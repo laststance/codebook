@@ -11,7 +11,7 @@ import { validateConfiguredStudyEvidence } from './validateConfiguredStudyEviden
 
 /**
  * Refuses a phase's pause time (`pausedMs`) that the run could not have written: one beside the phase's pixels, on a phase of no stop, or later than the stop's commit or its image request.
- * Why it exists: the replay shows a frame recorded from that time on at a stop without an image ({@link projectRecording}), so a pause time on a phase with pixels, or after the moment the run asked for the image, would let a frame from another moment pass as the stop's page (Cycle 0171, Task 2). Called by {@link validateRecordingContext} for each phase.
+ * Why it exists: the run notes a stop's pause time before it asks for the stop's image and before it commits the stop, and writes it only on a phase without pixels (Cycle 0171, Task 2), so these refusals reject what the run cannot write. A pause time later than the request or the commit could only hide frames: the replay shows a frame recorded from that time on at a stop without an image ({@link projectRecording}). A pause time that is too early cannot be refused: a queued pause can be received before an earlier stop's commit, so no earlier bound holds for every run. Called by {@link validateRecordingContext} for each phase.
  * @param phase - One phase entry of the context.
  * @param observation - The observation the phase's `snapshotId` names; `undefined` for a phase of no stop.
  * @throws When `pausedMs` sits beside a `hash`, on a phase without a `snapshotId`, later than the observation's `elapsedMs`, or later than the phase's `requestedMs`.

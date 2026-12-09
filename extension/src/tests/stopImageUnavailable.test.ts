@@ -197,7 +197,7 @@ test('a server stop whose page draws no image in time keeps its committed values
   )
 })
 
-/** Runs the Pages server stop whose screenshot times out, on a page that answers its paint entries and keeps or replaces its document as `page` says, continues it and stops the run; the same steps as the test above. */
+/** Runs the Pages server stop whose screenshot times out, on a page that answers its paint entries and keeps or replaces its document as `page` says, continues it and stops the run; the same steps as the test above. Also gives how many entries the run's journal held right before the server hit (`journaledBeforeHit`). */
 async function serverStopImageTimedOut(
   context: TestContext,
   page: Pick<PagesServerRunOptions, 'pagePaints' | 'paintReadDocument'>,
@@ -208,6 +208,7 @@ async function serverStopImageTimedOut(
   })
   const prepared = harness.run.prepare()
   await armedEntry(harness)
+  const journaledBeforeHit = harness.run.view().events.length
   harness.server!.hit(
     hitOnLine(PAGES_SERVER_RETURN_LINE, {
       fixture: 'get-server-side-props-before-await',
@@ -225,7 +226,7 @@ async function serverStopImageTimedOut(
     'the run went on to its end',
   )
   await harness.run.stop()
-  return { harness, stop, view: harness.run.view() }
+  return { harness, stop, view: harness.run.view(), journaledBeforeHit }
 }
 
 // protects=Cycle 0170 Task 11 (Cursor runs 84c4ee7d and c890714a): a server stop whose screenshot times out on a page that has drawn nothing yet (its paint entries read []) owes no image, so its capture reads absent with the not-drawn sentence, its snapshot carries pageDrawn false, and the run ends complete and demonstrated; fails_when=the capture reads failed, the snapshot lacks pageDrawn, or the outcome is incomplete or partial; no_claim=Chrome's own frame scheduling (E1 in .gstack/tmp/c170/e1-paint shows the empty list and the timeout together)
@@ -253,13 +254,15 @@ test('a server stop that paused before the page drew anything owes no image, and
   )
 })
 
-// Value: protects=Issue 429 Task 2 (criterion 3): a server stop whose image is not drawn journals, in its snapshot.committed entry, the time the run first received its pause (pausedMs) on the journal clock: no later than the run's dap.stopped entry of that pause and no later than the stop's capture.requested entry, so the replay can show a frame recorded during the inspection; fails_when=the entry names no pausedMs (Cycle 0170), or names a time taken after the pause was accepted or after the image was requested; no_claim=the replay's use of it (studyFormat27.test.ts) and Chrome's or Next's own timing (the stand-in page and server pause on command)
-test('a server stop that paused before the page drew anything journals its pause time at its commit, no later than its image request', async (context) => {
+// Value: protects=Issue 429 Task 2 (criterion 3): a server stop whose image is not drawn journals, in its snapshot.committed entry, the time the run first received its pause (pausedMs) on the journal clock: no earlier than the last journal entry written before the server was hit, no later than the run's dap.stopped entry of that pause and no later than the stop's capture.requested entry, so the replay can show a frame recorded during the inspection; fails_when=the entry names no pausedMs (Cycle 0170), names a time taken after the pause was accepted or after the image was requested, or names a number that is not a time of this pause on the journal clock (0, the receipt's order count, a time noted before the server was hit: the review round's lower bound, ocr4); no_claim=the replay's use of it (studyFormat27.test.ts) and Chrome's or Next's own timing (the stand-in page and server pause on command)
+test('a server stop that paused before the page drew anything journals its pause time at its commit, after the server hit and no later than its image request', async (context) => {
   // Arrange and Act
-  const { stop, view } = await serverStopImageTimedOut(context, {
-    pagePaints: [],
-  })
+  const { stop, view, journaledBeforeHit } = await serverStopImageTimedOut(
+    context,
+    { pagePaints: [] },
+  )
   // Assert
+  const lastBeforeHit = view.events[journaledBeforeHit - 1]
   const committed = view.events.find(
       (event) =>
         event.type === 'snapshot.committed' &&
@@ -277,8 +280,12 @@ test('a server stop that paused before the page drew anything journals its pause
     )
   const pausedMs: unknown = Reflect.get(Object(committed?.detail), 'pausedMs')
   assert.equal(stop.pageDrawn, false)
-  assert.ok(committed && stopped && requested)
+  assert.ok(committed && stopped && requested && lastBeforeHit)
   assert.equal(typeof pausedMs, 'number')
+  assert.ok(
+    Number(pausedMs) >= lastBeforeHit.elapsedMs,
+    `pausedMs ${String(pausedMs)} is earlier than ${lastBeforeHit.type} at ${lastBeforeHit.elapsedMs}, journaled before the server hit`,
+  )
   assert.ok(
     Number(pausedMs) <= stopped.elapsedMs,
     `pausedMs ${String(pausedMs)} is later than dap.stopped at ${stopped.elapsedMs}`,

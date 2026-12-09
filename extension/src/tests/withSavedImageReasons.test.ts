@@ -89,8 +89,8 @@ const journal = (
   }))
 
 /**
- * Builds the shared cross-runtime study (a browser stop, the server stop, a browser stop) saved as a partial run whose server stop's image entry is `serverImage` (none when `undefined`), with the replay context 0.2.165 stored for it.
- * In that context the run asked for the server stop's image at 1,500 ms, and no phase holds a `reason`: 0.2.165 took one only from a `capture.failed` entry. The context is read back from its JSON as the store reads its file.
+ * Builds the shared cross-runtime study (a browser stop, the server stop, a browser stop) saved as a partial run whose server stop's image entry is `serverImage` (none when `undefined`), with a replay context in the form 0.2.165 stored for it.
+ * In that context the run asked for the server stop's image at 1,500 ms, and no phase holds a `reason`: 0.2.165 took one only from a `capture.failed` entry. The context is not the one 0.2.165 stored: today's builder makes it from a journal without the `capture.unavailable` entry a real timed-out image writes (today's builder would turn that entry into a reason). It is read back from its JSON as the store reads its file.
  * @param serverImage - The server stop's image entry in the saved study.
  * @param serverJournal - Further journal entries of the server stop's image, after its request.
  * @returns The saved study and the stored context.
@@ -128,7 +128,7 @@ function olderCrossRuntimeRecording(
   return { study, stored }
 }
 
-// Value: protects=Issue 429 Task 3: at a stop whose image timed out in a recording of 0.2.165 or older (a failed image entry with its sentence, a phase without hash and reason) the read context carries that sentence as the phase's reason, and nothing else changes; fails_when=the phase stays without a reason (the replay then shows a frame from before the pause), another phase or field changes, or the stored context object is altered; no_claim=the store's read path (recordingContextSavedImageReasons.test.ts) and the replay's drawing
+// Value: protects=Issue 429 Task 3: at a stop whose image timed out in a recording of 0.2.165 or older (a failed image entry with its sentence, a phase without hash and reason) the read context carries that sentence as the phase's reason, and nothing else changes; fails_when=the phase stays without a reason (the replay then shows a frame from before the pause), another phase or field changes, or the stored context object is altered; no_claim=the store's read path (recordingContextSavedImageReasons.test.ts), the replay's drawing, and a context written by the 0.2.165 build itself (today's builder makes the same shape from a journal without the capture.unavailable entry)
 test('a stop whose saved image failed takes the saved sentence as its reason, and every other phase and field stays as stored', () => {
   // Arrange
   const { study, stored } = olderCrossRuntimeRecording({
@@ -465,7 +465,7 @@ test('a stop whose image the recording holds and the result phase take no saved 
   assert.deepEqual(read.phases[4], { phase: 'after' })
 })
 
-// Value: protects=Issue 429 Task 3, criterion 4: the replay of a recording 0.2.165 saved, at a stop whose image timed out, shows the saved study's sentence and no frame, as the Study pane does there, because the read context now carries the reason and the cutoff is the image request the context already holds (1,500 ms); fails_when=the frame recorded at 500 ms, before the request and the pause, shows beside the stop's values (the projection of the stored context as it is); no_claim=the store's read path, the replay's drawing, and a frame recorded between the pause and the request (Task 2)
+// Value: protects=Issue 429 Task 3, criterion 4: the replay of a recording 0.2.165 saved, at a stop whose image timed out, shows the saved study's sentence and no frame, as the Study pane does there, because the read context now carries the reason and the cutoff is the image request the context already holds (1,500 ms); fails_when=the frame recorded at 500 ms, before the request and the pause, shows beside the stop's values (the projection of the stored context as it is); no_claim=the store's read path, the replay's drawing, a frame recorded between the pause and the request (Task 2), and a context written by the 0.2.165 build itself (today's builder makes the same shape from a journal without the capture.unavailable entry)
 test('the replay of an older recording at a stop whose saved image failed shows the saved sentence and not a frame from before the image request', () => {
   // Arrange
   const { study, stored } = olderCrossRuntimeRecording({
