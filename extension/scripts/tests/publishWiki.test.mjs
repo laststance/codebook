@@ -773,6 +773,95 @@ test('--prepare refuses an output inside .codebook/scratch whose folders are mis
   }
 })
 
+for (const { when, retargetTo, output, stage, refusalOf, inProject } of [
+  {
+    when: 'an output inside .codebook/scratch',
+    retargetTo: '.codebook/scratch',
+    output: 'wiki',
+    stage: undefined,
+    refusalOf: (root) =>
+      'The Wiki output ' +
+      join(root, '.codebook/scratch/wiki') +
+      ' lies inside ' +
+      join(root, '.codebook/scratch') +
+      ',' +
+      SCRATCH_OVERLAP_OUTPUT_TAIL,
+    inProject: {
+      '.codebook/': 'folder',
+      '.codebook/scratch/': 'folder',
+      'source.ts': 'export const value = 1;\n',
+    },
+  },
+  {
+    when: 'a stage at .codebook/scratch',
+    retargetTo: '.codebook',
+    output: 'wiki',
+    stage: 'scratch',
+    refusalOf: (root) =>
+      'The Wiki stage ' +
+      join(root, '.codebook/scratch') +
+      ' is' +
+      SCRATCH_OVERLAP_STAGE_TAIL,
+    inProject: {
+      '.codebook/': 'folder',
+      'source.ts': 'export const value = 1;\n',
+    },
+  },
+]) {
+  // Value: protects=the Wiki output contract (the publisher writes only to the folder it identified) when a link above the Wiki folder that led out of the project is retargeted into the project between the first scratch check and the names the preparation goes on to use; fails_when=--prepare answers or writes a candidate inside .codebook/scratch or at it, where the run's scratch folder is then made and whose publish is refused (Cycle 0170 final-range Codex check, P2 at publish-wiki.mjs:333: locations() read the names again for use after the check); why_new=Cycle 0170 final-range Codex check (the names locations() answers are checked against .codebook/scratch too); seam=a copy of the shipped publisher whose `node:fs/promises` retargets the link just before the preparation makes the output's parent (scripts/tests/utils/markedCopyHooks.mjs, `?swapped-folder`, swapBeforeMaking); no_claim=a publish, whose window between the two reads holds no make for the seam to run at; folders the preparation made before the late refusal, which it leaves
+  test(`--prepare refuses ${when} that a link above the Wiki folder names once another process retargets it from outside the project after the first check, and leaves no candidate there`, async () => {
+    // Arrange: the link leads out of the project at the first check; just before the preparation makes the output's parent, another process points it into the project.
+    const { prepareWikiStage: prepareThroughTheRetargetedLink } =
+      await loadMarkedCopy('publish-wiki.mjs', '?swapped-folder')
+    const directory = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-overlap-retarget-')),
+    )
+    const root = join(directory, 'project')
+    const outside = join(directory, 'outside')
+    const wikiLink = join(directory, 'wiki-link')
+    try {
+      // The folder the link is retargeted to stands before the run, so the retargeted link names a folder.
+      await mkdir(join(root, retargetTo), { recursive: true })
+      await writeFile(join(root, 'source.ts'), 'export const value = 1;\n')
+      await mkdir(outside)
+      await symlink(outside, wikiLink, 'junction')
+      swapBeforeMaking(
+        (path) => path === wikiLink,
+        async () => {
+          await symlink(join(root, retargetTo), wikiLink + '.next', 'junction')
+          await rename(wikiLink + '.next', wikiLink)
+        },
+      )
+
+      // Act
+      const refusal = await prepareThroughTheRetargetedLink({
+        projectRoot: root,
+        outputDirectory: join(wikiLink, output),
+        stageDirectory: stage === undefined ? undefined : join(wikiLink, stage),
+      }).then(
+        () => 'prepared',
+        (error) => error.message,
+      )
+
+      // Assert
+      assert.deepEqual(
+        {
+          refusal,
+          inProject: await folderTreeOf(root),
+          behindTheFirstTarget: await readdir(outside),
+        },
+        { refusal: refusalOf(root), inProject, behindTheFirstTarget: [] },
+      )
+    } finally {
+      swapBeforeMaking(
+        () => false,
+        async () => undefined,
+      )
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+}
+
 for (const { when, output, stage, refusalOf, inProject } of [
   {
     when: 'an output at .codebook/scratch',
