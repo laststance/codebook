@@ -12,6 +12,8 @@ const CANONICAL_FRONT_MATTER =
   /^---\nname: codebook\ndescription: [^\n]+\nmetadata:\n  version: "\d+\.\d+\.\d+"\n---\n/
 /** The folder of the skill's reference files, as the entry writes it before a reference's name. */
 const REFERENCE_FOLDER = 'references/'
+/** Every `references/` the entry writes as a folder name of its own: not the end of a longer word (`preferences/`, `~/Library/Preferences/`) and not a folder deeper in a path (`docs/references/`). */
+const WRITTEN_REFERENCE_FOLDER = /(?<![\w/])references\//g
 /** A packaged reference file of the skill, by its archive name; group 1 is its path as the entry names it (`references/deepwiki.md`). */
 const PACKAGED_REFERENCE = /^extension\/skills\/codebook\/(references\/.+)$/
 /** A Markdown code span: a run of backticks, its text, then a run of the same length; group 2 is the text between them, whole, so `references/deepwiki.md.` and `references/deepwiki.md/notes.md` stay what they are. */
@@ -65,16 +67,17 @@ function requireSkillFile(holds, file, kind) {
  * @param entry - The text of `SKILL.md`.
  * @returns
  * - `names`: the tokens, in order, repeats kept
- * - `allBackticked`: whether every `references/` in the entry starts one of them
+ * - `allBackticked`: whether every `references/` the entry writes as a folder name of its own ({@link WRITTEN_REFERENCE_FOLDER}) starts one of them
  * @example
  * readNamedReferences('Read `references/deepwiki.md`, then `references/deepwiki.md`.') // => { names: ['references/deepwiki.md', 'references/deepwiki.md'], allBackticked: true }
  * readNamedReferences('Read references/deepwiki.md.') // => { names: [], allBackticked: false }
+ * readNamedReferences('Settings sit in ~/Library/Preferences/.') // => { names: [], allBackticked: true }
  */
 function readNamedReferences(entry) {
   const names = [...entry.matchAll(CODE_SPAN)]
     .map((span) => span[2])
     .filter((token) => token.startsWith(REFERENCE_FOLDER))
-  const written = entry.split(REFERENCE_FOLDER).length - 1
+  const written = entry.match(WRITTEN_REFERENCE_FOLDER)?.length ?? 0
   return { names, allBackticked: names.length === written }
 }
 

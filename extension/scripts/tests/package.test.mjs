@@ -1256,6 +1256,45 @@ for (const [label, written, archiveName] of [
   })
 }
 
+// Value: protects=a SKILL.md sentence may name a path that holds references/ inside a longer word or deeper in a path, and the package check still ships it; fails_when=a VSIX whose SKILL.md (hash consistent) writes `src/preferences/theme.ts`, ~/Library/Preferences/ or `docs/references/api.md` is refused as an entry that writes references/ outside a backticked name; why_new=Cycle 0169 /gstack-ship pass 3 (Codex P2-10, specialist 1: every substring references/ was counted, so preferences/ refused the package); seam=a real ZIP read by readVsixEntries; no_claim=that the plain references/deepwiki.md is still refused (the test above holds that)
+for (const [label, written, archiveName] of [
+  [
+    'a longer word inside backticks',
+    '`src/preferences/theme.ts`',
+    'entry-preferences-backticked',
+  ],
+  [
+    'a longer word outside backticks',
+    '~/Library/Preferences/',
+    'entry-preferences-plain',
+  ],
+  [
+    'a folder deeper in a path',
+    '`docs/references/api.md`',
+    'entry-references-deeper',
+  ],
+]) {
+  test(`a VSIX whose SKILL.md writes ${written} (${label}) passes the package check`, async () => {
+    // Arrange
+    const entries = new Map(original)
+    const skill = entries
+      .get('extension/skills/codebook/SKILL.md')
+      .toString('utf8')
+    replaceFile(
+      entries,
+      'skills/codebook/SKILL.md',
+      Buffer.from(
+        `${skill}\nA learner's settings may sit in ${written}; that is project text.\n`,
+      ),
+    )
+    const path = await writeArchive(entries, archiveName)
+    // Act / Assert
+    await assert.doesNotReject(
+      verifyPackageContent(await readVsixEntries(path)),
+    )
+  })
+}
+
 // Value: protects=no file of the bundled skill carries a session's endpoint in the forms Codebook itself meets: an IPv6 loopback host or a WebSocket URL (a debugger's or dev server's); fails_when=a VSIX whose references/browser-and-server-runs.md (hash consistent) holds http://[::1]:5173/, ws://127.0.0.1:9229/… or wss://… passes the package check, or the refusal does not name the file; why_new=Cycle 0169 /gstack-ship pass 1 (Codex P2: these forms passed the scan); seam=a real ZIP read by readVsixEntries; no_claim=endpoint forms the pattern does not describe
 for (const [label, archiveName, line] of [
   [
