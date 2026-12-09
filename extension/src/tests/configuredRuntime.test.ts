@@ -3519,8 +3519,8 @@ test('a required inspection the debugger refuses as a possible side effect fails
 })
 
 // Value: protects=a required inspection whose read throws V8's undeclared-name error (`ReferenceError: nextTheme is not defined`, not a side-effect refusal) is never told it is a getter and keeps the plain unavailability text, followed since Issue 429 (criterion 2, narrowed by the review round's ocr1 finding to a name the paused frame does not define) by the sentence on what a stop inside a callback reads; fails_when=every throw is worded as a refused getter, misleading an agent whose path is simply wrong, or the plain text loses the callback sentence for a name the frame does not define; no_claim=the real V8 refusal and its real ReferenceError, which the native check observes: the stand-in debugger answers the getter's ReferenceError with its class and message as V8 does; an in-scope failure (a TypeError, an unbounded value) keeps the plain text, which requiredInspectionFailureMessage.test.ts covers
-test('a required inspection that throws without a side-effect refusal keeps the plain unavailability wording', async (context) => {
-  // Arrange: reading nextTheme throws a plain error, as an expression with a name not in scope does.
+test('a required inspection whose name the paused frame does not define is not told it is a getter, and its plain unavailability wording is followed by the callback sentence', async (context) => {
+  // Arrange: reading nextTheme throws V8's undeclared-name error (ReferenceError: nextTheme is not defined), as a name the paused frame does not define does, and no side-effect refusal.
   const { run } = await configuredRuntimeHarness(context, undefined, [], {
     mappings: 'AAAA',
     fixture: { source: 'setTheme(nextTheme);\n', citationEndLine: 2 },

@@ -152,7 +152,7 @@ test('every inspections field of codebook_start describes once what a stop insid
   }
 })
 
-// Value: protects=a learner reading the packaged README learning what a stop inside a callback reads and that a run requiring an outer value the callback does not use ends with a failure that says so (Issue 429, Task 6 clause (a)); fails_when=the README's paragraph on what a stop reads loses either sentence; no_claim=the README's other clauses of Task 6, which the replay workers pin
+// Value: protects=a learner reading the packaged README learning what a stop inside a callback reads and that a run requiring an outer value the callback does not use ends with a failure that says so (Issue 429, Task 6 clause (a)); fails_when=the README's paragraph on what a stop reads loses either sentence; no_claim=the README's other clauses of Task 6, which serverRenderDocs.test.ts pins
 test('the packaged README says what a stop inside a callback reads and that a run requiring an outer value it does not use fails saying so', async () => {
   // Arrange
   const readmePath = join(__dirname, '..', '..', 'README.md')
