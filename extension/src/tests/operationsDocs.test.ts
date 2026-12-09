@@ -335,7 +335,7 @@ test('the frames help tells a chat that a browser stop image the paused page cou
   )
 })
 
-// protects=native C94-L3 and Cycle 0170 Task 11: the chat learns that a server stop's image can be unavailable while the stop keeps its source and values and the run goes on, and that a page that had drawn nothing yet makes the image absent and owed by no one; earlier wording: unavailable in Cursor while the stop keeps its source and values and the run goes on, so it does not tell the learner the run failed; fails_when=the frames help omits the server stop's unavailable image or its reason; no_claim=the behaviour itself (stopImageUnavailable tests)
+// protects=native C94-L3 and Cycle 0170 Task 11: the chat learns that a server stop's image can be unavailable while the stop keeps its source and values and the run goes on, that a page whose document committed and had drawn nothing yet makes the image absent and owed by no one, and that a stop before the document commits stays failed (Cycle 0170 /gstack-ship pass 1: the help named that stop, "the page's first bytes", as the absent case); earlier wording: unavailable in Cursor while the stop keeps its source and values and the run goes on, so it does not tell the learner the run failed; fails_when=the frames help omits the server stop's unavailable image or its reason; no_claim=the behaviour itself (stopImageUnavailable tests)
 test('the frames help tells a chat that a server stop whose page draws no image keeps its values and leaves the run going', async (context) => {
   // Arrange
   const help = await readHelp(context)
@@ -350,9 +350,16 @@ test('the frames help tells a chat that a server stop whose page draws no image 
   // Cycle 0170 Task 11: a page that had drawn nothing yet makes the image absent, owed by no one.
   assert.ok(
     frames.includes(
-      'when the page had drawn nothing yet (a server stop that pauses the requested page\'s first bytes, in the entry load or after an operation that loads a page), the capture reads captures[].status absent with the reason "The browser had not drawn the requested page yet: the server paused at this stop before the page had anything to draw. The stop keeps its source and values, and no image is taken or borrowed from another moment.", the observation carries pageDrawn: false, the stop owes no image',
+      'when that document had drawn nothing yet (a server stop that pauses after the requested page\'s document committed and before the browser drew anything of it, such as a server that sent the headers or the head and then paused, in the entry load or after an operation that loads a page), the capture reads captures[].status absent with the reason "The browser had not drawn the requested page yet: the server paused at this stop before the page had anything to draw. The stop keeps its source and values, and no image is taken or borrowed from another moment.", the observation carries pageDrawn: false, the stop owes no image',
     ),
   )
+  // Cycle 0170 /gstack-ship pass 1: a stop before the document commits gets no answer, so the help names it as failed and no longer as the absent case.
+  assert.ok(
+    frames.includes(
+      "A stop that holds the page's response before its document commits gets no answer to that read, because Chrome holds it until the commit, so its image stays failed, as it does when the page had drawn, the read fails or another document committed meanwhile.",
+    ),
+  )
+  assert.equal(frames.includes('first bytes'), false)
 })
 
 // protects=the help and the packaged README tell a chat and a learner that a recorded snapshot skips a function's members and prototype chains and what such an entry reads, so neither presents them as observed; fails_when=the sentence leaves the Secrets and masking help or the README's Codebook · Recorded learning paragraph, or names a different label than the capture saves; no_claim=the capture itself (captureReplayDebugSnapshotInternals.test.ts)
