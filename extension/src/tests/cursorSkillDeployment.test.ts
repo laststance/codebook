@@ -1167,6 +1167,7 @@ test('a window of the previous extension judges a newer window’s copy by the r
     bothNamedFilesUsable: async (skillFolder) => {
       await writeFile(join(skillFolder, 'guides', 'runs.md'), '# runs\n')
       await writeFile(join(skillFolder, 'guides', 'wiki.md'), '# wiki\n')
+      // not cleanup: the Arrange takes this version's own references folder away, so only the files the receipt names stand.
       await rm(join(skillFolder, 'references'), { recursive: true })
     },
     secondNamedFileMissing: async (skillFolder) => {
