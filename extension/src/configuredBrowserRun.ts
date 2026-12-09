@@ -855,6 +855,8 @@ type EventReceipt = {
   order: number
   /** The wall time, in epoch milliseconds: the cut-off of a pause's `pageRequests` fact, whose requests carry wall times. */
   wallMs: number
+  /** The run's journal clock then ({@link Evidence.elapsedMs}), the clock the recording's frames carry: a pause's `snapshot.committed` entry names it as `pausedMs`, from which the replay shows a frame at a stop without an image (Cycle 0171). */
+  elapsedMs: number
   /** The main frame's committed document the run knew then; `undefined` before any commit since the entry was requested. */
   mainFrameDocument: FrameDocument | undefined
   /** The real entry load when the run had seen no commit since it requested it; `undefined` otherwise. */
@@ -15978,7 +15980,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Gives what the run noted when it first received an event, noting it on that first receipt: its place in the order of receipts, the wall time, the main frame's committed document the run knew then and, before any commit since the entry was requested, the real entry load; an adapter event in {@link onEvent}, or an inspector `Debugger.paused`.
+   * Gives what the run noted when it first received an event, noting it on that first receipt: its place in the order of receipts, the wall time, the journal clock, the main frame's committed document the run knew then and, before any commit since the entry was requested, the real entry load; an adapter event in {@link onEvent}, or an inspector `Debugger.paused`.
    * Why it exists: a pause's `pageRequests` fact lists no request sent after the run first observed the pause (Cycle 0166), and a `stopped` event can wait before it is accepted while the page keeps running: a server stop is classified first ({@link settleServerStop}), a stop can wait behind a continuation or a route-handler judgement ({@link replayQueuedStops}) or for the page's registration answer ({@link releaseHeldBrowserStop}). Each of them hands the same event object back to {@link onEvent}, so the receipt noted first stays the pause's own. The same pause can also reach the run first as the inspector's `Debugger.paused`, held as the same object until {@link inspect} binds it to the stop, which then takes the earlier of the two receipts ({@link pauseReceiptOf}). Called by {@link onEvent} on every entry and where it accepts a stop, by the inspector's `Debugger.paused` listener of {@link observeParticipant}, and by {@link pauseReceiptOf}.
    * @param event - The adapter's event, as {@link onEvent} received it, or the inspector's paused event.
    * @returns The receipt noted on the event's first receipt, the same on every re-entry of the event.
@@ -15991,6 +15993,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const receipt = this.eventReceipts.get(event) ?? {
       order: ++this.receiptCount,
       wallMs: Date.now(),
+      elapsedMs: this.evidence.elapsedMs(),
       mainFrameDocument: this.committedMainFrameDocument,
       entryNavigation: this.entryNavigation,
     }
@@ -17853,7 +17856,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Seals actual configured values and renderer pixels only while the exact source-bound pause remains current, called by {@link onEvent} for an accepted debugger stop.
    * When the observation is committed it publishes, in one synchronous step, the snapshot, the status `paused-<participant>` and the ready snapshot that offers the continuation; until then the run's status is the one before the stop, so a read of the run never finds a paused state without its observation.
    * @param pause - The identity the pause gate gave the accepted stop.
-   * @param stoppedEvent - The adapter's `stopped` event of the pause. Its first receipt ({@link firstReceiptOf}) and the first receipt of the inspector's pause the stop is bound to give the pause's own receipt, the earlier of the two in the order the run received them ({@link pauseReceiptOf}), whose wall time cuts off the pause's `pageRequests` fact; a server stop's paint read is bound to the main frame's document noted then ({@link documentAtPauseOf}).
+   * @param stoppedEvent - The adapter's `stopped` event of the pause. Its first receipt ({@link firstReceiptOf}) and the first receipt of the inspector's pause the stop is bound to give the pause's own receipt, the earlier of the two in the order the run received them ({@link pauseReceiptOf}), whose wall time cuts off the pause's `pageRequests` fact and whose journal time the stop's `snapshot.committed` entry names as `pausedMs`; a server stop's paint read is bound to the main frame's document noted then ({@link documentAtPauseOf}).
    * @throws The failure that ends the run when the pause changed, its binding or frame is refused, or the evidence cannot be saved; a failed image or required inspection is thrown after the snapshot was committed, so its facts stay readable. A stop's image the page drew nothing for in time is not thrown: the stop commits and stays paused, its capture reads `failed` with {@link STOP_IMAGE_UNAVAILABLE_TEXT} (a server stop's with {@link SERVER_STOP_IMAGE_UNAVAILABLE_TEXT}), and the run goes on ({@link screenshotOrUnavailable}).
    * @example
    * ```ts
@@ -18071,6 +18074,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     const receipt = this.evidence.record('snapshot.committed', {
       snapshotId: `${pause.sessionId}:${pause.generation}`,
+      // The pause's own time, before its inspection and its image request: the replay shows a frame recorded from then on at a stop without an image (Cycle 0171).
+      pausedMs: pauseReceipt.elapsedMs,
     })
     const snapshot: ConfiguredRuntimeSnapshot = {
       id: `${pause.sessionId}:${pause.generation}`,

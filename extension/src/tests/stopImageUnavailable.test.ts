@@ -253,6 +253,42 @@ test('a server stop that paused before the page drew anything owes no image, and
   )
 })
 
+// Value: protects=Issue 429 Task 2 (criterion 3): a server stop whose image is not drawn journals, in its snapshot.committed entry, the time the run first received its pause (pausedMs) on the journal clock: no later than the run's dap.stopped entry of that pause and no later than the stop's capture.requested entry, so the replay can show a frame recorded during the inspection; fails_when=the entry names no pausedMs (Cycle 0170), or names a time taken after the pause was accepted or after the image was requested; no_claim=the replay's use of it (studyFormat27.test.ts) and Chrome's or Next's own timing (the stand-in page and server pause on command)
+test('a server stop that paused before the page drew anything journals its pause time at its commit, no later than its image request', async (context) => {
+  // Arrange and Act
+  const { stop, view } = await serverStopImageTimedOut(context, {
+    pagePaints: [],
+  })
+  // Assert
+  const committed = view.events.find(
+      (event) =>
+        event.type === 'snapshot.committed' &&
+        Reflect.get(Object(event.detail), 'snapshotId') === stop.id,
+    ),
+    stopped = view.events.find(
+      (event) =>
+        event.type === 'dap.stopped' &&
+        Reflect.get(Object(event.detail), 'participant') === 'server',
+    ),
+    requested = view.events.find(
+      (event) =>
+        event.type === 'capture.requested' &&
+        Reflect.get(Object(event.detail), 'phase') === 'paused-server',
+    )
+  const pausedMs: unknown = Reflect.get(Object(committed?.detail), 'pausedMs')
+  assert.equal(stop.pageDrawn, false)
+  assert.ok(committed && stopped && requested)
+  assert.equal(typeof pausedMs, 'number')
+  assert.ok(
+    Number(pausedMs) <= stopped.elapsedMs,
+    `pausedMs ${String(pausedMs)} is later than dap.stopped at ${stopped.elapsedMs}`,
+  )
+  assert.ok(
+    Number(pausedMs) <= requested.elapsedMs,
+    `pausedMs ${String(pausedMs)} is later than capture.requested at ${requested.elapsedMs}`,
+  )
+})
+
 // Value: protects=Cycle 0170 /gstack-ship pass 1 (Codex P1, outside voice): the paint read that excuses a server stop's image is bound to the document the image was requested for: before the stop's screenshot (the first one) the run makes an isolated world named codebook-paint-read in the main frame, and the read asks that world's context with the 1 s bound, so page code cannot answer it and a later document cannot; fails_when=the world is made after the screenshot or not at all, the read goes to the page's own world (contextId undefined), or its bound is not 1 s; no_claim=Chrome's isolated worlds themselves (the stand-in page numbers its worlds from 1)
 test('the paint read of a server stop runs in an isolated world made in the main frame before the stop’s screenshot', async (context) => {
   // Arrange and Act

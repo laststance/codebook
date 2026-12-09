@@ -208,6 +208,8 @@ export const recordingContextSchema = z.strictObject({
     .array(
       z.strictObject({
         phase: capturePhaseSchema,
+        // When the run first received the stop's pause; kept only on a stop's phase without an image, because Codebook 0.2.166 and older refuse the key (Cycle 0171, decision D2).
+        pausedMs: elapsed.optional(),
         requestedMs: elapsed.optional(),
         pixelsMs: elapsed.optional(),
         hash: recordingHashSchema.optional(),

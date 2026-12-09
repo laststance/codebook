@@ -9,6 +9,32 @@ import { isCrossRuntimeStudy } from './isCrossRuntimeStudy'
 import { recordingOperationOf } from './recordingOperationOf'
 import { validateConfiguredStudyEvidence } from './validateConfiguredStudyEvidence'
 
+/**
+ * Refuses a phase's pause time (`pausedMs`) that the run could not have written: one beside the phase's pixels, on a phase of no stop, or later than the stop's commit or its image request.
+ * Why it exists: the replay shows a frame recorded from that time on at a stop without an image ({@link projectRecording}), so a pause time on a phase with pixels, or after the moment the run asked for the image, would let a frame from another moment pass as the stop's page (Cycle 0171, Task 2). Called by {@link validateRecordingContext} for each phase.
+ * @param phase - One phase entry of the context.
+ * @param observation - The observation the phase's `snapshotId` names; `undefined` for a phase of no stop.
+ * @throws When `pausedMs` sits beside a `hash`, on a phase without a `snapshotId`, later than the observation's `elapsedMs`, or later than the phase's `requestedMs`.
+ * @example assertPauseTimeFits({ phase: 'paused-server', snapshotId: 'server-session:1', pausedMs: 1000, requestedMs: 1500 }, { elapsedMs: 4600 }) // returns; with pausedMs 1600 it throws
+ */
+function assertPauseTimeFits(
+  phase: RecordingContext['phases'][number],
+  observation: { elapsedMs: number } | undefined,
+): void {
+  const pausedMs = phase.pausedMs
+  // A phase without a pause time is as every context before Cycle 0171 wrote it.
+  if (pausedMs === undefined) return
+  if (phase.hash !== undefined)
+    throw new Error('Recording pause time sits beside its pixels.')
+  if (phase.snapshotId === undefined || !observation)
+    throw new Error('Recording pause time lacks its observation.')
+  if (pausedMs > observation.elapsedMs)
+    throw new Error('Recording pause time follows its observation.')
+  // A stop whose image was never requested (a required value failed before it) has no request to precede.
+  if (phase.requestedMs !== undefined && pausedMs > phase.requestedMs)
+    throw new Error('Recording pause time follows its image request.')
+}
+
 /** Rejects mismatched identities, source hashes and impossible availability before recording context reaches playback. @example validateRecordingContext(value, key).studyId */
 export function validateRecordingContext(
   value: unknown,
@@ -126,6 +152,7 @@ export function validateRecordingContext(
         phase.rendererConfirmedMs < phase.pixelsMs)
     )
       throw new Error('Renderer confirmation precedes its pixels.')
+    assertPauseTimeFits(phase, observation)
   }
   for (const step of study.learningSummary?.content.steps ?? []) {
     const reference = step.reference

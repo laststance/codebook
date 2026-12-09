@@ -12,6 +12,7 @@ import {
 } from '../constants'
 import { LearningLibrary } from '../learningLibrary'
 import type { RecordingIndex } from '../recordingSchemas'
+import { RecordingStore } from '../recordingStore'
 import type { RecordedEvent } from '../runtimeSupport/evidence'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { assertReadableStudyFormat } from '../utils/assertReadableStudyFormat'
@@ -26,6 +27,7 @@ import {
   isCheckpointFormatKept,
   studyFormatOfEvidence,
 } from '../utils/studyFormatOfConfiguration'
+import { validateRecordingContext } from '../utils/validateRecordingContext'
 
 import { createOperationsStudy } from './utils/createOperationsStudy'
 import { loadModule } from './utils/loadModule'
@@ -473,7 +475,7 @@ test('the replay at a stop without an image keeps a frame recorded after its ima
   assert.equal(insidePause.missing, undefined)
 })
 
-// Value: protects=Cycle 0170 /gstack-ship pass 3: a frame recorded before the run asked for a stop's image is replaced at the stop by the not-drawn sentence, also one recorded after the pause began and before that request (the stop's inspection: 900 ms, between the pause at 700 ms and the request at 1,000 ms), because the saved study keeps no earlier moment of the pause; fails_when=the projection shows a frame from before the image's request at a stop that has none; no_claim=the residual window between the pause and the request, which the README names
+// Value: protects=Cycle 0170 /gstack-ship pass 3: a frame recorded before the run asked for a stop's image is replaced at the stop by the not-drawn sentence, also one recorded after the pause began and before that request (the stop's inspection: 900 ms, between the pause at 700 ms and the request at 1,000 ms), when the journal keeps no earlier moment of the pause (its snapshot.committed entry names no pausedMs, as in a run of Codebook 0.2.166 or older; here it holds no such entry); fails_when=the projection shows a frame from before the image's request at a stop that has none and no pause time; no_claim=the residual window between the pause and the request of such an older recording, which the README names; a journal that names the pause time (Cycle 0171) is the next tests'
 test('the replay at a stop without an image replaces a frame recorded before its image was requested with the not-drawn sentence', () => {
   // Arrange
   const { server, context, index } = imageRequestedBeforeCommit([900])
@@ -488,6 +490,338 @@ test('the replay at a stop without an image replaces a frame recorded before its
   assert.equal(insidePause.frame, undefined)
   assert.equal(insidePause.missing, NOT_DRAWN_SENTENCE)
   assert.equal(afterPause.frame?.elapsedMs, 900)
+})
+
+/**
+ * Builds the replay of Issue 429's Task 2 case: the run first received the server stop's pause at 1,000 ms, asked for its image at 1,500 ms after reading its values, missed it because the page had drawn nothing, committed the observation at 4,600 ms and continued it at 5,500 ms; the film holds the frames given.
+ * @param frames - The stream frames the film recorded, by their recorded times.
+ * @param journalNamesPause - Whether the stop's `snapshot.committed` entry names `pausedMs: 1000`, as a run of Codebook 0.2.167 or later writes it; `false` gives the entry of an older run, with the snapshot id only.
+ * @returns The saved study, its server observation, the replay context built from the journal and the film's index.
+ * @example pausedBeforeImageRequest([500, 1200]).context.phases // the server phase has pausedMs 1000 and requestedMs 1500
+ */
+function pausedBeforeImageRequest(frames: number[], journalNamesPause = true) {
+  const marked = pageNotDrawnStudy()
+  const study = {
+    ...marked,
+    observations: marked.observations.map((observation) =>
+      observation.participant === 'server'
+        ? { ...observation, elapsedMs: 4600 }
+        : observation,
+    ),
+  }
+  const server = study.observations.find(
+    (observation) => observation.participant === 'server',
+  )!
+  const events: RecordedEvent[] = [
+    {
+      sequence: 1,
+      type: 'dap.stopped',
+      elapsedMs: 1000,
+      wallTime: '2026-12-10T00:00:01.000Z',
+      detail: { participant: 'server', ...server.pause },
+    },
+    {
+      sequence: 2,
+      type: 'capture.requested',
+      elapsedMs: 1500,
+      wallTime: '2026-12-10T00:00:01.500Z',
+      detail: { phase: 'paused-server', pause: server.pause },
+    },
+    {
+      sequence: 3,
+      type: 'capture.unavailable',
+      elapsedMs: 4500,
+      wallTime: '2026-12-10T00:00:04.500Z',
+      detail: {
+        phase: 'paused-server',
+        pause: server.pause,
+        timeoutMs: 3000,
+        reason: 'page-not-drawn',
+      },
+    },
+    {
+      sequence: 4,
+      type: 'snapshot.committed',
+      elapsedMs: 4600,
+      wallTime: '2026-12-10T00:00:04.600Z',
+      detail: journalNamesPause
+        ? { snapshotId: server.id, pausedMs: 1000 }
+        : { snapshotId: server.id },
+    },
+    {
+      sequence: 5,
+      type: 'continue.accepted',
+      elapsedMs: 5500,
+      wallTime: '2026-12-10T00:00:05.500Z',
+      detail: {},
+    },
+  ]
+  const context = buildRecordingContext(study, events, 1)
+  const index: RecordingIndex = {
+    header: {
+      version: context.version,
+      workspaceKey: study.workspaceKey,
+      studyId: study.id,
+      instanceId: study.instanceId,
+      runId: study.runId,
+      runtimeId: study.runId,
+      profile: study.profile,
+      sourceBuild: {
+        revision: 'test',
+        dirty: false,
+        sourceHash: sha256('test source'),
+      },
+      createdAt: study.createdAt,
+      startedMs: 0,
+      clock: 'runtime-receipt-ms',
+      sampleIntervalMs: 50,
+      owner: { pid: 1, hostname: 'test', sessionId: study.instanceId },
+    },
+    entries: frames.map((elapsedMs, order) => ({
+      type: 'frame' as const,
+      sequence: order + 1,
+      elapsedMs,
+      hash: sha256(`frame at ${elapsedMs} ms`),
+      byteLength: 68,
+      width: 1,
+      height: 1,
+      kind: 'stream' as const,
+    })),
+    status: 'finalized',
+    endMs: 8000,
+    lastVerifiedMs: 8000,
+  }
+  return { study, server, context, index }
+}
+
+// Value: protects=Issue 429 Task 2 (criterion 3): at a stop without an image, a frame the browser drew while the stop was already paused and before the run asked for its image (frame B at 1,200 ms; the pause first received at 1,000 ms, the request at 1,500 ms) is the page at that time, so the replay shows it at the stop's commit (4,600 ms) and inside its pause (5,000 ms), with no reason; fails_when=the cutoff is still the image request (Cycle 0170: the not-drawn sentence replaced frame B at both positions); no_claim=that a real run journals the pause time (the run-level test in stopImageUnavailable.test.ts) and the Study pane's drawing; the journal and the film are written by hand
+test('the replay at a stop without an image shows a frame recorded during its pause before its image was requested', () => {
+  // Arrange
+  const { server, context, index } = pausedBeforeImageRequest([500, 1200])
+  // Act
+  const atCommit = projectRecording(index, context, 4600)
+  const insidePause = projectRecording(index, context, 5000)
+  // Assert
+  assert.equal(atCommit.observation?.id, server.id)
+  assert.equal(atCommit.frame?.elapsedMs, 1200)
+  assert.equal(atCommit.missing, undefined)
+  assert.equal(insidePause.observation?.id, server.id)
+  assert.equal(insidePause.frame?.elapsedMs, 1200)
+  assert.equal(insidePause.missing, undefined)
+})
+
+// Value: protects=Issue 429 Task 2 (criterion 3, regression check): at a stop without an image whose film holds only a frame from before the pause (frame A at 500 ms; the pause at 1,000 ms), the replay still shows the not-drawn sentence and no frame at the commit (4,600 ms) and inside the pause (5,000 ms); fails_when=the pause time lets a frame from before the pause show beside the stop's values; no_claim=the Study pane's drawing; the journal and the film are written by hand
+test('the replay at a stop without an image replaces a frame recorded before its pause with the not-drawn sentence', () => {
+  // Arrange
+  const { server, context, index } = pausedBeforeImageRequest([500])
+  // Act
+  const atCommit = projectRecording(index, context, 4600)
+  const insidePause = projectRecording(index, context, 5000)
+  // Assert
+  assert.equal(atCommit.observation?.id, server.id)
+  assert.equal(atCommit.frame, undefined)
+  assert.equal(atCommit.missing, NOT_DRAWN_SENTENCE)
+  assert.equal(insidePause.frame, undefined)
+  assert.equal(insidePause.missing, NOT_DRAWN_SENTENCE)
+})
+
+// Value: protects=Issue 429 Task 2 (criterion 3): the replay context gives a stop's phase without an image the time the run first received its pause (pausedMs 1000) from the stop's snapshot.committed journal entry, beside its image request (1500), and validateRecordingContext accepts it; fails_when=the context keeps no pause time (Cycle 0170), takes another time, or its own validation refuses the key; no_claim=a real run's journal (the run-level test in stopImageUnavailable.test.ts)
+test('the replay context gives a stop without an image the time its pause was first received, from the journal', () => {
+  // Arrange
+  const { study, server, context } = pausedBeforeImageRequest([])
+  // Act
+  const validated = validateRecordingContext(context, study.workspaceKey)
+  // Assert
+  const serverPhase = validated.phases.find(
+    (phase) => phase.snapshotId === server.id,
+  )
+  assert.equal(serverPhase?.pausedMs, 1000)
+  assert.equal(serverPhase?.requestedMs, 1500)
+  assert.equal(serverPhase?.reason, NOT_DRAWN_SENTENCE)
+})
+
+// Value: protects=Issue 429 Task 2 (criterion 3, decision D2): a stop whose image arrived keeps no pause time in the replay context, although its snapshot.committed entry names one, because Codebook 0.2.166 and older refuse the key; nor does a phase of no stop (before, after); fails_when=the context writes pausedMs on a phase with pixels or on a phase of no stop; no_claim=a real run's journal; the browser stop's entries are written by hand
+test('the replay context gives no pause time to a stop whose image arrived, nor to a phase of no stop', () => {
+  // Arrange: the browser stop paused at 1,800 ms, its image arrived at 1,900 ms and it was committed at 2,000 ms.
+  const study = pageNotDrawnStudy()
+  const browser = study.observations.find(
+    (observation) => observation.participant === 'browser',
+  )!
+  const events: RecordedEvent[] = [
+    {
+      sequence: 1,
+      type: 'capture.requested',
+      elapsedMs: 1850,
+      wallTime: '2026-12-10T00:00:01.850Z',
+      detail: { phase: 'paused-browser', pause: browser.pause },
+    },
+    {
+      sequence: 2,
+      type: 'capture.response-received',
+      elapsedMs: 1900,
+      wallTime: '2026-12-10T00:00:01.900Z',
+      detail: {
+        phase: 'paused-browser',
+        pause: browser.pause,
+        hash: sha256('paused'),
+      },
+    },
+    {
+      sequence: 3,
+      type: 'snapshot.committed',
+      elapsedMs: 2000,
+      wallTime: '2026-12-10T00:00:02.000Z',
+      detail: { snapshotId: browser.id, pausedMs: 1800 },
+    },
+  ]
+  // Act
+  const context = buildRecordingContext(study, events, 1)
+  // Assert
+  const browserPhase = context.phases.find(
+    (phase) => phase.snapshotId === browser.id,
+  )
+  assert.equal(browserPhase?.hash, sha256('paused'))
+  assert.equal(browserPhase?.pausedMs, undefined)
+  assert.deepEqual(
+    context.phases
+      .filter((phase) => phase.snapshotId === undefined)
+      .map((phase) => [phase.phase, phase.pausedMs]),
+    [
+      ['before', undefined],
+      ['after', undefined],
+    ],
+  )
+})
+
+// Value: protects=Issue 429 Task 2 (criterion 3): a journal whose snapshot.committed entry names no pausedMs (a run of Codebook 0.2.166 or older) gives the stop's phase no pause time, and the replay then cuts off at the image request as in Cycle 0170: frame B at 1,200 ms, before the request at 1,500 ms, is replaced by the not-drawn sentence at the commit; fails_when=the context invents a pause time for an older journal, or the projection drops the request cutoff when no pause time is kept; no_claim=a real older run's journal; the journal is written by hand
+test('a journal without the pause time gives no pause time, and the replay cuts off at the image request', () => {
+  // Arrange
+  const { server, context, index } = pausedBeforeImageRequest(
+    [500, 1200],
+    false,
+  )
+  // Act
+  const atCommit = projectRecording(index, context, 4600)
+  // Assert
+  const serverPhase = context.phases.find(
+    (phase) => phase.snapshotId === server.id,
+  )
+  assert.equal(serverPhase?.pausedMs, undefined)
+  assert.equal(serverPhase?.requestedMs, 1500)
+  assert.equal(atCommit.frame, undefined)
+  assert.equal(atCommit.missing, NOT_DRAWN_SENTENCE)
+})
+
+// Value: protects=Issue 429 Task 2 (criterion 3): a replay context whose stop phase holds a pause time beside its pixels' hash is refused, because the run writes a pause time only on a phase without an image; fails_when=validateRecordingContext accepts the pair, so a frame from the pause could show beside a stop that has its own image; no_claim=how such a context could be written (the build never writes it)
+test('a replay context with a pause time beside the phase’s pixels is refused', () => {
+  // Arrange
+  const { study, server, context } = pausedBeforeImageRequest([])
+  const edited = {
+    ...context,
+    phases: context.phases.map((phase) =>
+      phase.snapshotId === server.id
+        ? { ...phase, pausedMs: 1000, hash: sha256('server stop pixels') }
+        : phase,
+    ),
+  }
+  // Act and Assert
+  assert.throws(() => validateRecordingContext(edited, study.workspaceKey), {
+    message: 'Recording pause time sits beside its pixels.',
+  })
+})
+
+// Value: protects=Issue 429 Task 2 (criterion 3): a replay context whose phase holds a pause time and names no stop (no snapshotId) is refused; fails_when=validateRecordingContext accepts a pause time no observation owns; no_claim=how such a context could be written (the build never writes it)
+test('a replay context with a pause time on a phase without a snapshotId is refused', () => {
+  // Arrange
+  const { study, server, context } = pausedBeforeImageRequest([])
+  const edited = {
+    ...context,
+    phases: context.phases.map((phase) => {
+      if (phase.snapshotId !== server.id) return phase
+      const { snapshotId: _snapshotId, ...withoutStop } = phase
+      return { ...withoutStop, pausedMs: 1000 }
+    }),
+  }
+  // Act and Assert
+  assert.throws(() => validateRecordingContext(edited, study.workspaceKey), {
+    message: 'Recording pause time lacks its observation.',
+  })
+})
+
+// Value: protects=Issue 429 Task 2 (criterion 3): a replay context whose stop phase holds a pause time (4,700 ms) later than its observation's commit (4,600 ms) is refused; fails_when=validateRecordingContext accepts a pause after the commit, which would let a frame from after the stop show as its paused page; no_claim=how such a context could be written (the build never writes it)
+test('a replay context with a pause time later than its observation is refused', () => {
+  // Arrange
+  const { study, server, context } = pausedBeforeImageRequest([])
+  const edited = {
+    ...context,
+    phases: context.phases.map((phase) =>
+      phase.snapshotId === server.id ? { ...phase, pausedMs: 4700 } : phase,
+    ),
+  }
+  // Act and Assert
+  assert.throws(() => validateRecordingContext(edited, study.workspaceKey), {
+    message: 'Recording pause time follows its observation.',
+  })
+})
+
+// Value: protects=Issue 429 Task 2 (criterion 3): a replay context whose stop phase holds a pause time (1,600 ms) later than its image request (1,500 ms) is refused; fails_when=validateRecordingContext accepts a pause after the request, which would move the replay's cutoff past the request a context of Codebook 0.2.166 keeps; no_claim=how such a context could be written (the build never writes it)
+test('a replay context with a pause time later than its image request is refused', () => {
+  // Arrange
+  const { study, server, context } = pausedBeforeImageRequest([])
+  const edited = {
+    ...context,
+    phases: context.phases.map((phase) =>
+      phase.snapshotId === server.id ? { ...phase, pausedMs: 1600 } : phase,
+    ),
+  }
+  // Act and Assert
+  assert.throws(() => validateRecordingContext(edited, study.workspaceKey), {
+    message: 'Recording pause time follows its image request.',
+  })
+})
+
+// Value: protects=Issue 429 Task 2: a stored replay context whose stop phase has no pause time may be replaced by a later revision whose same phase adds pausedMs, because saveContext compares only the values the stored phase holds; the read context then holds the pause time; fails_when=saveContext refuses the added key as "Recorded phase availability changed", or the stored file keeps the earlier context; no_claim=that a real run saves such a pair of revisions (the two contexts are built from hand-written journals; the library and the recording store are real files in a temp folder)
+test('a saved replay context without a pause time is replaced by a later revision that adds it', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-pause-time-'))
+  context.after(() => removeTestFolder(directory))
+  const older = pausedBeforeImageRequest([], false),
+    newer = pausedBeforeImageRequest([], true)
+  const library = new LearningLibrary(directory, older.study.workspaceKey)
+  await library.saveStudy(older.study)
+  const store = new RecordingStore(directory, older.study.workspaceKey)
+  const writer = await store.start(
+    {
+      workspaceKey: older.study.workspaceKey,
+      studyId: older.study.id,
+      instanceId: older.study.instanceId,
+      runId: older.study.runId,
+      runtimeId: older.study.runId,
+      profile: older.study.profile,
+      sourceBuild: {
+        revision: 'mechanism-test',
+        dirty: false,
+        sourceHash: sha256('test source'),
+      },
+    },
+    0,
+    3,
+  )
+  await writer.finish(8000)
+  await store.saveContext(older.context)
+  // Act
+  await store.saveContext({ ...newer.context, historyRevision: 2 })
+  const saved = await new RecordingStore(
+    directory,
+    older.study.workspaceKey,
+  ).readContext(older.study.id)
+  // Assert
+  assert.equal(saved.context.historyRevision, 2)
+  assert.equal(
+    saved.context.phases.find((phase) => phase.snapshotId === older.server.id)
+      ?.pausedMs,
+    1000,
+  )
 })
 
 // Value: protects=Cycle 0170 /gstack-ship pass 3 (outside voice, verified read-only): a learner secret such as "drawn" masks the journal's reason code to page-not-[masked], so the replay takes the not-drawn sentence from the saved observation's pageDrawn: false, and a demonstrated run's stop never reads that the run "ends partial"; fails_when=the replay context words the reason from the journal text alone, which falls back to the timed-out sentence; no_claim=the masker itself (it masks every journal string that holds a learner secret)
