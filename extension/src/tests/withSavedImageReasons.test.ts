@@ -19,6 +19,9 @@ const FAILED_SENTENCE =
 /** The sentence the saved study keeps for a stop image the run did not owe. */
 const ABSENT_SENTENCE =
   'The application was not yet available when the server paused at this stop.'
+/** The sentence the saved study keeps for a stop image the secret frame gate withheld (describeWithheldImage, a frame from another origin). */
+const WITHHELD_SENTENCE =
+  'An image was withheld while a frame from another origin, whose content Codebook cannot read, was on screen after a secret was typed.'
 /** The sentence a stop's image entry keeps when its required inspection failed before the run asked for its image. */
 const INSPECTION_FAILURE_SENTENCE =
   'Required inspection value:mode is unavailable; captured facts remain readable.'
@@ -517,4 +520,82 @@ test('the replay of an older recording at a stop whose saved image failed shows 
   assert.equal(atStop.observation?.id, SERVER_STOP_ID)
   assert.equal(atStop.frame, undefined)
   assert.equal(atStop.missing, FAILED_SENTENCE)
+})
+
+// Value: protects=review round of Cycle 0171 (ocr4, Medium), kept by one rule: a stop whose image the run asked for and the secret frame gate withheld (journal capture.requested, then capture.withheld; the study saves the image absent with the gate's sentence; the phase holds requestedMs and pausedMs, as this version writes it, and no reason) takes the gate's sentence at read time, so the replay at the stop shows it in place of a frame recorded before the pause (500 ms; the pause at 1,000 ms) and shows a frame recorded during the pause (1,200 ms); fails_when=the withheld stop takes no reason (the frame from before its pause shows beside its values), the helper is limited to contexts without a pause time, or the sentence also replaces the frame recorded after pausedMs; no_claim=the store's read path, the film's own withheld gap (the recorder writes it when the screenshot is answered, after the request, so at the commit a real film usually shows that gap, which these films leave out), and a real run: the journal and the films are written by hand and the study is saved as partial
+test('a stop whose image was withheld after its request takes the withheld sentence, shown at the stop for a frame from before its pause and not for one from during it', () => {
+  // Arrange
+  const crossRuntime = createCrossRuntimeStudy()
+  const study: ConfiguredStudy = {
+    ...crossRuntime,
+    finalOutcome: 'partial',
+    captures: crossRuntime.captures.map((capture) =>
+      capture.snapshotId === SERVER_STOP_ID
+        ? {
+            phase: 'paused-server',
+            snapshotId: SERVER_STOP_ID,
+            status: 'absent',
+            reason: WITHHELD_SENTENCE,
+          }
+        : capture,
+    ),
+  }
+  const stored = validateRecordingContext(
+    JSON.parse(
+      JSON.stringify(
+        buildRecordingContext(
+          study,
+          journal(
+            {
+              type: 'capture.requested',
+              elapsedMs: 1500,
+              detail: { phase: 'paused-server', pause: SERVER_PAUSE },
+            },
+            {
+              type: 'capture.withheld',
+              elapsedMs: 1600,
+              detail: {
+                phase: 'paused-server',
+                pause: SERVER_PAUSE,
+                reason: 'cross-origin-frame',
+              },
+            },
+            {
+              type: 'snapshot.committed',
+              elapsedMs: 4000,
+              detail: { snapshotId: SERVER_STOP_ID, pausedMs: 1000 },
+            },
+          ),
+          1,
+        ),
+      ),
+    ),
+    study.workspaceKey,
+  )
+  // Act
+  const read = withSavedImageReasons(stored, study.captures)
+  const beforePauseOnly = projectRecording(
+    filmOf(study, stored.version, [500]),
+    read,
+    4000,
+  )
+  const duringPause = projectRecording(
+    filmOf(study, stored.version, [500, 1200]),
+    read,
+    4000,
+  )
+  // Assert
+  assert.deepEqual(read.phases[3], {
+    phase: 'paused-server',
+    pausedMs: 1000,
+    requestedMs: 1500,
+    snapshotId: SERVER_STOP_ID,
+    reason: WITHHELD_SENTENCE,
+  })
+  assert.equal(beforePauseOnly.observation?.id, SERVER_STOP_ID)
+  assert.equal(beforePauseOnly.frame, undefined)
+  assert.equal(beforePauseOnly.missing, WITHHELD_SENTENCE)
+  assert.equal(duringPause.observation?.id, SERVER_STOP_ID)
+  assert.equal(duringPause.frame?.elapsedMs, 1200)
+  assert.equal(duringPause.missing, undefined)
 })
