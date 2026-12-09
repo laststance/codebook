@@ -9,7 +9,7 @@
         "count": 1
       },
       "crap_moderate": {
-        "count": 5
+        "count": 4
       }
     },
     "skills/codebook/render-wiki-diagrams.mjs": {
@@ -504,29 +504,29 @@
   "runtime_coverage_findings": [],
   "target_keys": [
     "src/studyModel.ts:dead code",
-    "src/utils/validateRecordingContext.ts:high impact",
     "src/utils/validateConfiguredStudyEvidence.ts:high impact",
+    "src/utils/assertStudyCheckpoint.ts:high impact",
     "src/service.ts:complexity",
     "src/utils/captureStudy.ts:complexity",
     "src/ui/studyHtml.ts:complexity",
     "src/resources.ts:complexity",
-    "src/utils/assertStudyCheckpoint.ts:high impact",
+    "src/utils/validateRecordingContext.ts:high impact",
     "src/utils/projectConfiguredStudy.ts:complexity",
     "src/recordingStore.ts:complexity",
     "src/utils/decodeConfiguredStudy.ts:high impact",
     "src/learningLibrary.ts:hidden coupling",
     "src/studyWorkspace.ts:complexity",
     "src/recordingSchemas.ts:dead code",
+    "src/cursorSkillDeployment.ts:complexity",
     "skills/codebook/render-wiki.mjs:high impact",
-    "src/utils/projectRecording.ts:high impact",
     "src/playbackController.ts:complexity",
+    "src/utils/projectRecording.ts:high impact",
     "src/extension.ts:complexity",
     "src/server.ts:complexity",
     "src/utils/configuredDomExpression.ts:complexity",
     "src/configuredBrowserRun.ts:complexity",
     "src/runtimeSupport/utils/installWebviewFocus.ts:high impact",
     "src/ownedRepositoryBreakpoint.ts:complexity",
-    "src/cursorSkillDeployment.ts:complexity",
     "src/utils/readRecordingResource.ts:complexity",
     "src/repositoryReader.ts:complexity",
     "skills/codebook/publish-wiki.mjs:high impact",
