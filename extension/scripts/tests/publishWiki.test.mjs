@@ -813,41 +813,27 @@ for (const { when, output, stage, refusalOf, inProject } of [
   })
 }
 
-for (const { when, output, refusalOf } of [
+for (const { when, output, answer } of [
   {
     when: 'an output at .codebook/scratch',
     output: '.codebook/scratch',
-    refusalOf: (root) =>
-      'The Wiki output ' +
-      join(root, '.codebook/scratch') +
-      ' is' +
-      SCRATCH_OVERLAP_OUTPUT_TAIL,
+    answer: () =>
+      'The prior Wiki has no publication record. Inspect it, then use --prepare with --adopt-existing.',
   },
   {
     when: 'an output inside .codebook/scratch',
     output: '.codebook/scratch/wiki',
-    refusalOf: (root) =>
-      'The Wiki output ' +
-      join(root, '.codebook/scratch/wiki') +
-      ' lies inside ' +
-      join(root, '.codebook/scratch') +
-      ',' +
-      SCRATCH_OVERLAP_OUTPUT_TAIL,
+    answer: () => 'no-prior-wiki',
   },
   {
     when: 'an output of .codebook, which holds .codebook/scratch',
     output: '.codebook',
-    refusalOf: (root) =>
-      'The Wiki output ' +
-      join(root, '.codebook') +
-      ' holds ' +
-      join(root, '.codebook/scratch') +
-      ',' +
-      SCRATCH_OVERLAP_OUTPUT_TAIL,
+    answer: () =>
+      'The prior Wiki has no publication record. Inspect it, then use --prepare with --adopt-existing.',
   },
 ]) {
-  // Value: protects=an earlier run's scratch folder and its script when a recovery is asked for a Wiki folder that meets .codebook/scratch, which the recovery read as a Wiki (no publication record) or as no Wiki at all; fails_when=such a --recover answers a status, words its refusal otherwise, or changes .codebook/scratch; why_new=Cycle 0170 /gstack-ship pass 1 (Codex structured P2, outside voice 5: the refusal holds for --prepare, publish and --recover alike); seam=a scratch folder written by the test as an earlier run's --prepare made one; no_claim=a stopped publish an older version left at such a folder, whose journal this refusal keeps
-  test(`--recover refuses ${when} and leaves an earlier run’s scratch folder as it was`, async () => {
+  // Value: protects=an earlier run's scratch folder and its script when a recovery is asked for a Wiki folder that meets .codebook/scratch, which the recovery reads as a folder without a publication record or as no Wiki at all, as it reads any such folder; fails_when=such a --recover changes .codebook/scratch, or refuses with the scratch sentence, which would also refuse the recovery of a publish an earlier version stopped there; why_new=Cycle 0170 /gstack-ship pass 1 (Codex structured P2, outside voice 5); pass 2 (outside voice 1, High: --prepare and the publish refuse such a folder, --recover does not); seam=a scratch folder written by the test as an earlier run's --prepare made one; no_claim=a stopped publish an older version left at such a folder (the next test)
+  test(`--recover at ${when} answers as for any folder that holds no Wiki and leaves an earlier run’s scratch folder as it was`, async () => {
     // Arrange
     const root = await realpath(
       await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-overlap-recover-')),
@@ -864,19 +850,19 @@ for (const { when, output, refusalOf } of [
       )
 
       // Act
-      const refusal = await recoverWikiPublication({
+      const recovered = await recoverWikiPublication({
         projectRoot: root,
         outputDirectory: join(root, output),
       }).then(
-        (answer) => answer.status,
+        (result) => result.status,
         (error) => error.message,
       )
 
       // Assert
       assert.deepEqual(
-        { refusal, inProject: await folderTreeOf(root) },
+        { recovered, inProject: await folderTreeOf(root) },
         {
-          refusal: refusalOf(root),
+          recovered: answer(),
           inProject: {
             '.codebook/': 'folder',
             '.codebook/scratch/': 'folder',
@@ -891,6 +877,242 @@ for (const { when, output, refusalOf } of [
     }
   })
 }
+
+for (const { when, output } of [
+  { when: 'inside .codebook/scratch', output: '.codebook/scratch/site' },
+  { when: 'at .codebook/scratch', output: '.codebook/scratch' },
+]) {
+  // Value: protects=the learner whose Wiki an earlier version published to a folder that meets .codebook/scratch, which that version allowed, and whose next publish stopped after it moved that Wiki aside; fails_when=the recovery refuses such a folder as the preparation and the publish do (Cycle 0170 /gstack-ship pass 2, outside voice 1, High), so the documented --recover can no longer move the published Wiki back, and choosing another output names another journal; why_new=Cycle 0170 /gstack-ship pass 2 (outside voice 1, Codex structured P2-4 and P2-5); seam=the state a stopped publish leaves, written by the test as an earlier version left it, since this version publishes to no such folder; no_claim=a candidate an earlier version prepared there, which the publish refuses (the publish tests above)
+  test(`--recover moves back the Wiki an earlier version published ${when} once its next publish stopped after moving it aside`, async () => {
+    // Arrange
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-overlap-restore-')),
+    )
+    try {
+      await interruptedSwapOf(root, join(root, output))
+
+      // Act
+      const recovered = await recoverWikiPublication({
+        projectRoot: root,
+        outputDirectory: join(root, output),
+      }).then(
+        (result) => result.status,
+        (error) => error.message,
+      )
+
+      // Assert
+      assert.deepEqual(
+        {
+          recovered,
+          page: await readFile(join(root, output, 'index.html'), 'utf8').catch(
+            () => 'no page',
+          ),
+        },
+        { recovered: 'previous-restored', page: '<h1>Prior</h1>' },
+      )
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
+
+// Value: protects=a learner whose project holds .codebook/scratch and who names it by another name of the same folder as the Wiki folder: its short name on Windows (`SCRATC~1`), which a volume with short names gives every long name; fails_when=the preparation compares the name as given while it goes on with the folder's real name (Cycle 0170 /gstack-ship pass 2, Codex structured P2 and outside voice 3), so it prepares a Wiki whose folder is .codebook/scratch; why_new=Cycle 0170 /gstack-ship pass 2 (the check reads the folder's real name, as the step does); seam=a copy of the shipped publisher whose `node:fs/promises` lets .codebook/scratch answer to `SCRATC~1` too (scripts/tests/utils/aliasedFolderFileSystem.mjs, `?aliased-folder`), as NTFS does with short names on; no_claim=a real NTFS volume, whose realpath gives a folder's long name (the stand-in's realpath stands in for it)
+test('--prepare refuses an output named by the short name of .codebook/scratch, naming the folder by its real name, and leaves an earlier run’s scratch folder as it was', async () => {
+  // Arrange
+  const { prepareWikiStage: prepareThroughTheOtherName } = await loadMarkedCopy(
+    'publish-wiki.mjs',
+    '?aliased-folder',
+  )
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-short-name-prepare-')),
+  )
+  try {
+    const runFolder = join(
+      root,
+      '.codebook/scratch/run-0123456789abcdef0123456789abcdef',
+    )
+    await mkdir(runFolder, { recursive: true })
+    await writeFile(join(runFolder, 'list-sources.mjs'), "console.log('run')\n")
+    nameFolderAlso(
+      join(root, '.codebook/SCRATC~1'),
+      join(root, '.codebook/scratch'),
+    )
+
+    // Act
+    const refusal = await prepareThroughTheOtherName({
+      projectRoot: root,
+      outputDirectory: join(root, '.codebook/SCRATC~1'),
+    }).then(
+      () => 'prepared',
+      (error) => error.message,
+    )
+
+    // Assert
+    assert.deepEqual(
+      { refusal, inProject: await folderTreeOf(root) },
+      {
+        refusal:
+          'The Wiki output ' +
+          join(root, '.codebook/scratch') +
+          ' is' +
+          SCRATCH_OVERLAP_OUTPUT_TAIL,
+        inProject: {
+          '.codebook/': 'folder',
+          '.codebook/scratch/': 'folder',
+          '.codebook/scratch/run-0123456789abcdef0123456789abcdef/': 'folder',
+          '.codebook/scratch/run-0123456789abcdef0123456789abcdef/list-sources.mjs':
+            "console.log('run')\n",
+        },
+      },
+    )
+  } finally {
+    nameFolderAlso(undefined)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=the scripts in .codebook/scratch when a candidate an older version prepared there is published by another name of that folder, its short name on Windows (`SCRATC~1`); fails_when=the publish compares the stage's name as given while it goes on with the folder's real name (Cycle 0170 /gstack-ship pass 2, Codex structured P2 and outside voice 3), so it moves .codebook/scratch into the Wiki's place; why_new=Cycle 0170 /gstack-ship pass 2 (the check reads the folder's real name, as the step does); seam=a candidate record written by the test, as the publisher wrote one, and a copy of the shipped publisher whose `node:fs/promises` lets .codebook/scratch answer to `SCRATC~1` too (scripts/tests/utils/aliasedFolderFileSystem.mjs, `?aliased-folder`); no_claim=a real NTFS volume, whose realpath gives a folder's long name (the stand-in's realpath stands in for it)
+test('a publish refuses a stage named by the short name of .codebook/scratch, naming the folder by its real name, and writes nothing', async () => {
+  // Arrange
+  const { publishWiki: publishThroughTheOtherName } = await loadMarkedCopy(
+    'publish-wiki.mjs',
+    '?aliased-folder',
+  )
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-short-name-publish-')),
+  )
+  try {
+    await writeCandidateFor(
+      root,
+      join(root, '.codebook/wiki'),
+      join(root, '.codebook/scratch'),
+    )
+    nameFolderAlso(
+      join(root, '.codebook/SCRATC~1'),
+      join(root, '.codebook/scratch'),
+    )
+
+    // Act
+    const refusal = await publishThroughTheOtherName({
+      projectRoot: root,
+      outputDirectory: join(root, '.codebook/wiki'),
+      stageDirectory: join(root, '.codebook/SCRATC~1'),
+    }).then(
+      () => 'published',
+      (error) => error.message,
+    )
+
+    // Assert
+    assert.deepEqual(
+      { refusal, inProject: Object.keys(await folderTreeOf(root)).sort() },
+      {
+        refusal:
+          'The Wiki stage ' +
+          join(root, '.codebook/scratch') +
+          ' is' +
+          SCRATCH_OVERLAP_STAGE_TAIL,
+        inProject: [
+          '.codebook/',
+          '.codebook/scratch/',
+          '.codebook/scratch/codebook-publication.json',
+          '.codebook/scratch/codebook-wiki.json',
+          '.codebook/scratch/index.html',
+          'source.ts',
+        ],
+      },
+    )
+  } finally {
+    nameFolderAlso(undefined)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=the whole project when a candidate record an older version wrote names an output outside the project and the project folder itself as its stage, a sibling of that output; fails_when=the publisher compares a stage with .codebook/scratch only below the project root (Cycle 0170 /gstack-ship pass 2, Codex structured P2-5), so the publish reads the project folder as a candidate and is refused only by a later check, whose sentence calls a project file a stray file of the candidate; why_new=Cycle 0170 /gstack-ship pass 2 (the folder and the project root are compared in both directions); seam=a candidate record written by the test into the project folder, as the publisher wrote one; no_claim=a folder above the project folder, which holds it as the project folder does
+test('a publish refuses the project folder as the stage beside an output outside the project, naming it as the folder that holds .codebook/scratch, and moves nothing', async () => {
+  // Arrange
+  const directory = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-project-stage-')),
+  )
+  const root = join(directory, 'project'),
+    output = join(directory, 'wiki')
+  try {
+    await mkdir(root)
+    await writeCandidateFor(root, output, root)
+
+    // Act
+    const refusal = await publishWiki({
+      projectRoot: root,
+      outputDirectory: output,
+      stageDirectory: root,
+    }).then(
+      () => 'published',
+      (error) => error.message,
+    )
+
+    // Assert
+    assert.deepEqual(
+      { refusal, besideTheProject: await readdir(directory) },
+      {
+        refusal:
+          'The Wiki stage ' +
+          root +
+          ' holds ' +
+          join(root, '.codebook/scratch') +
+          ',' +
+          SCRATCH_OVERLAP_STAGE_TAIL,
+        besideTheProject: ['project'],
+      },
+    )
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=the learner's project folder when the chat names it as the stage beside a Wiki folder outside the project; fails_when=the preparation compares a stage with .codebook/scratch only below the project root (Cycle 0170 /gstack-ship pass 2, Codex structured P2-5), so it goes on and is refused only by the make of the stage, with the system's EEXIST; why_new=Cycle 0170 /gstack-ship pass 2 (the folder and the project root are compared in both directions); seam=none (a real preparation); no_claim=a folder above the project folder, which holds it as the project folder does
+test('--prepare refuses the project folder as the stage beside an output outside the project, naming it as the folder that holds .codebook/scratch, and writes nothing', async () => {
+  // Arrange
+  const directory = await realpath(
+    await mkdtemp(
+      join(tmpdir(), 'codebook-wiki-scratch-project-stage-prepare-'),
+    ),
+  )
+  const root = join(directory, 'project')
+  try {
+    await mkdir(root)
+
+    // Act
+    const refusal = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: join(directory, 'wiki'),
+      stageDirectory: root,
+    }).then(
+      () => 'prepared',
+      (error) => error.message,
+    )
+
+    // Assert
+    assert.deepEqual(
+      {
+        refusal,
+        besideTheProject: await readdir(directory),
+        inProject: await readdir(root),
+      },
+      {
+        refusal:
+          'The Wiki stage ' +
+          root +
+          ' holds ' +
+          join(root, '.codebook/scratch') +
+          ',' +
+          SCRATCH_OVERLAP_STAGE_TAIL,
+        besideTheProject: ['project'],
+        inProject: [],
+      },
+    )
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
 
 for (const output of ['.codebook/wiki', '.codebook/scratch-wiki']) {
   // Value: protects=the default Wiki folder and a folder beside .codebook/scratch whose name only starts with scratch, which must still prepare and publish while an earlier run's scratch folder stands; fails_when=the refusal of a folder that meets .codebook/scratch also takes such a folder, or the publish removes the run's scratch folder; why_new=Cycle 0170 /gstack-ship pass 1 (the refusal compares whole names, not their starts); seam=none (a real preparation and a real publish); no_claim=other names, which compare as whole names the same way

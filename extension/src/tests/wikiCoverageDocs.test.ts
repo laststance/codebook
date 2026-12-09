@@ -88,15 +88,15 @@ test('the README says Codebook never removes a Wiki run’s scratch folder, the 
   assert.equal(readme.split('--discard').length - 1, 1)
 })
 
-// Value: protects=the learner's README, in the scratch-folder paragraph, says the publisher refuses a Wiki folder or a candidate folder that is .codebook/scratch, lies inside it or holds it, names that folder and writes nothing, so a learner who names .codebook or .codebook/scratch as the Wiki folder knows why the run stops; fails_when=the README loses the refusal sentence; why_new=Cycle 0170 /gstack-ship pass 1 (Codex structured P2 and outside voice 5: a Wiki at .codebook/scratch was prepared and then refused at its publish); seam=none; no_claim=what the publisher refuses (publishWiki.test.mjs)
-test('the README says the publisher refuses a Wiki folder or a candidate folder that meets .codebook/scratch', async () => {
+// Value: protects=the learner's README, in the scratch-folder paragraph, says --prepare and the publish refuse a Wiki folder or a candidate folder that is .codebook/scratch, lies inside it or holds it, name that folder and write nothing, and that --recover refuses none of them, so a learner who names .codebook or .codebook/scratch as the Wiki folder knows why the run stops, and one whose earlier publish stopped there knows that --recover still ends it; fails_when=the README loses the refusal sentence or the --recover sentence; why_new=Cycle 0170 /gstack-ship pass 1 (Codex structured P2 and outside voice 5: a Wiki at .codebook/scratch was prepared and then refused at its publish); pass 2 (outside voice 1: --recover refuses none of them); seam=none; no_claim=what the publisher refuses (publishWiki.test.mjs)
+test('the README says --prepare and the publish refuse a Wiki folder or a candidate folder that meets .codebook/scratch, and --recover still ends a publish stopped there', async () => {
   // Arrange / Act
   const readme = await readPackagedReadme()
 
   // Assert
   assert.ok(
     readme.includes(
-      'So that the Wiki never shares a folder with those scripts, the publisher refuses a Wiki folder or a candidate folder that is `.codebook/scratch`, lies inside it or holds it (such as `.codebook`), names that folder and writes nothing.',
+      'So that the Wiki never shares a folder with those scripts, `--prepare` and the publish refuse a Wiki folder or a candidate folder that is `.codebook/scratch`, lies inside it or holds it (such as `.codebook`), name that folder and write nothing. `--recover` refuses none of them, so it still ends a publish that an earlier version stopped in such a folder.',
     ),
   )
 })
