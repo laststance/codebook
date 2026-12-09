@@ -353,10 +353,10 @@ test('the frames help tells a chat that a server stop whose page draws no image 
       'when that document had drawn nothing yet (a server stop that pauses after the requested page\'s document committed and before the browser drew anything of it, such as a server that sent the headers or the head and then paused, in the entry load or after an operation that loads a page), the capture reads captures[].status absent with the reason "The browser had not drawn the requested page yet: the server paused at this stop before the page had anything to draw. The stop keeps its source and values, and no image is taken or borrowed from another moment.", the observation carries pageDrawn: false, the stop owes no image',
     ),
   )
-  // Cycle 0170 /gstack-ship pass 1: a stop before the document commits gets no answer, so the help names it as failed and no longer as the absent case.
+  // Cycle 0170 /gstack-ship passes 1 and 2: a stop before the document commits has no document to read, and the read answers only for the document when the server paused, so the help names that stop as failed and no longer as the absent case.
   assert.ok(
     frames.includes(
-      "A stop that holds the page's response before its document commits gets no answer to that read, because Chrome holds it until the commit, so its image stays failed, as it does when the page had drawn, the read fails or another document committed meanwhile.",
+      "A stop that holds the page's response before its document commits has no document of the requested page to read when the server pauses, so its image stays failed, as it does when the page had drawn, the read fails or another document committed after the server paused.",
     ),
   )
   assert.equal(frames.includes('first bytes'), false)

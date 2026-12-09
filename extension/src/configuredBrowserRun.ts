@@ -91,6 +91,7 @@ import {
   REPOSITORY_SCRIPT_DIAGNOSTIC_LIMIT,
   SECRET_FRAME_SOURCE_URL,
   STOP_IMAGE_APPLICATION_NOT_YET_AVAILABLE_TEXT,
+  PAGE_DOCUMENT_READ_TIMEOUT_MS,
   PAGE_PAINT_ENTRIES_EXPRESSION,
   PAGE_PAINT_READ_TIMEOUT_MS,
   PAGE_PAINT_WORLD_NAME,
@@ -347,6 +348,7 @@ import { findCdnAddresses } from './utils/findCdnPackageImports'
 import { findNextRouteFolder } from './utils/findNextRouteFolder'
 import { findUnmappedDeclaredStop } from './utils/findUnmappedDeclaredStop'
 import { formatRefusalFailure } from './utils/formatRefusalFailure'
+import { frameDocumentOf } from './utils/frameDocumentOf'
 import { holdsNextPagesRendererPatterns } from './utils/holdsNextPagesRendererPatterns'
 import {
   inspectConfiguredValues,
@@ -375,6 +377,10 @@ import { isReactServerCopyUrl } from './utils/isReactServerCopyUrl'
 import { isRecordedStop } from './utils/isRecordedStop'
 import { isRefreshedFrameAtStop } from './utils/isRefreshedFrameAtStop'
 import { isRscScriptUrl } from './utils/isRscScriptUrl'
+import {
+  type FrameDocument,
+  isSameFrameDocument,
+} from './utils/isSameFrameDocument'
 import { isSameGeneratedPosition } from './utils/isSameGeneratedPosition'
 import { isUndrawnPaintRead } from './utils/isUndrawnPaintRead'
 import type { TextMasker } from './utils/keptRequestPathOf'
@@ -840,12 +846,10 @@ type EntryLoadState = {
   /** The poll that reads the document state. */
   timer?: ReturnType<typeof setInterval>
 }
-/** The main frame's document as `Page.getFrameTree` names it: the frame and the loader of its committed document. */
-type MainFrameDocument = { frameId: string; loaderId: string }
-/** Where a server stop's paint read runs ({@link ConfiguredBrowserRun.openPaintReadWorld}): the document the stop's image was requested for, and an isolated world made in it before the request. */
+/** Where a server stop's paint read runs ({@link ConfiguredBrowserRun.openPaintReadWorld}): the main frame's document when the server paused, and an isolated world made in it before the stop's image was requested. */
 type PaintReadWorld = {
-  /** The main frame's document when the image was requested. */
-  document: MainFrameDocument
+  /** The main frame's document when the server paused ({@link ConfiguredBrowserRun.documentAtPauseOf}). */
+  document: FrameDocument
   /** The isolated world's execution context: page code cannot answer in it, and a new document ends it. */
   contextId: number
 }
@@ -1479,8 +1483,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly retiredServerCopyIds = new Map<string, Set<number>>()
   /** The `stopped` events whose pause kind the run already settled, so a deferred event is handled once ({@link settleServerStop}). */
   private readonly settledStops = new WeakSet<object>()
-  /** The wall time, in epoch milliseconds, at which the run first received each adapter event in {@link onEvent}, and each inspector `Debugger.paused`, kept across the event's re-entries ({@link firstReceiptOf}). */
-  private readonly eventReceivedAtMs = new WeakMap<object, number>()
+  /** When the run first received each adapter event in {@link onEvent}, and each inspector `Debugger.paused` (wall time, in epoch milliseconds), and the main frame's committed document it knew then, kept across the event's re-entries ({@link firstReceiptOf}). */
+  private readonly eventReceipts = new WeakMap<
+    object,
+    { atMs: number; mainFrameDocument: FrameDocument | undefined }
+  >()
   /** Each page `stopped` held for registration answers, with the declared server stops whose page answer it awaits and its judgment ({@link holdsBrowserStopForRegistration}); a retirement of one of those stops' breakpoints waits for that judgment ({@link judgeHeldBrowserStopsOf}). */
   private readonly heldBrowserStops = new Set<{
     awaiting: readonly PreparedStop[]
@@ -1738,6 +1745,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private signInNoticeSent = false
   /** The id of the page's main frame, read from its first navigation, so a client-side navigation of a child frame is not taken for the page's. */
   private mainFrameId?: string
+  /** The main frame's document as its last commit the run observed named it (`Page.frameNavigated` after the entry was requested); `undefined` before that commit or when the commit named no loader. A pause notes it at its first receipt ({@link firstReceiptOf}). */
+  private committedMainFrameDocument?: FrameDocument
   /** Whether {@link launchOwnedBrowser} ran: a saved run that warms its entry opens the browser before the seal, every other run after it. */
   private browserLaunched = false
   /** The secrets the learner typed for `secret: "ask-learner"` operations: in memory only, never persisted or served; the sinks that mask exact occurrences read it through {@link learnerSecrets}. */
@@ -5317,8 +5326,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.warmingEntry = false
     }
     this.evidence.record('application.entry-warmed-with-saved-session')
-    // The real entry load is the first navigation of the run again.
+    // The real entry load is the first navigation of the run again; until it commits, the main frame holds no document of the requested page.
     this.navigationRequested = false
+    this.committedMainFrameDocument = undefined
     this.firstNavigationSeen = false
     this.lastNavigationAtMs = Number.NEGATIVE_INFINITY
   }
@@ -8000,6 +8010,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.lastNavigationAtMs = performance.now()
     this.mainFrameId ??= event.frame.id
     this.mainFrameUrl = event.frame.url
+    // A commit that names no loader leaves the document unknown, so no pause can be bound to it.
+    this.committedMainFrameDocument = frameDocumentOf(event.frame)
     // The entry load counts only the document the main frame commits for this navigation (X17).
     if (this.entryLoad) this.entryLoad.loaderId = event.frame.loaderId
     // A landing on a declared sign-in path is judged before any navigation rule, so it is never reported as another refusal (E4).
@@ -15937,7 +15949,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Gives the wall time at which the run first received an event, noting it on that first receipt: an adapter event in {@link onEvent}, or an inspector `Debugger.paused`.
+   * Gives the wall time at which the run first received an event, noting it on that first receipt with the main frame's committed document the run knew then: an adapter event in {@link onEvent}, or an inspector `Debugger.paused`.
    * Why it exists: a pause's `pageRequests` fact lists no request sent after the run first observed the pause (Cycle 0166), and a `stopped` event can wait before it is accepted while the page keeps running: a server stop is classified first ({@link settleServerStop}), a stop can wait behind a continuation or a route-handler judgement ({@link replayQueuedStops}) or for the page's registration answer ({@link releaseHeldBrowserStop}). Each of them hands the same event object back to {@link onEvent}, so the time noted on its first receipt stays the pause's own time. The same pause can also reach the run first as the inspector's `Debugger.paused`, held as the same object until {@link inspect} binds it to the stop, which then takes the earlier of the two receipts. Called by {@link onEvent} on every entry and where it accepts a stop, by the inspector's `Debugger.paused` listener of {@link observeParticipant}, and by {@link inspect}.
    * @param event - The adapter's event, as {@link onEvent} received it, or the inspector's paused event.
    * @returns The wall time, in epoch milliseconds, of the event's first receipt.
@@ -15946,9 +15958,42 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private firstReceiptOf(
     event: DebugProtocol.Event | Protocol.Debugger.PausedEvent,
   ): number {
-    const receivedAtMs = this.eventReceivedAtMs.get(event) ?? Date.now()
-    this.eventReceivedAtMs.set(event, receivedAtMs)
-    return receivedAtMs
+    // The document is noted with the time: a server stop's paint read answers only for the document current when the server paused (Cycle 0170, `/gstack-ship` pass 2).
+    const receipt = this.eventReceipts.get(event) ?? {
+      atMs: Date.now(),
+      mainFrameDocument: this.committedMainFrameDocument,
+    }
+    this.eventReceipts.set(event, receipt)
+    return receipt.atMs
+  }
+
+  /**
+   * Gives the main frame's committed document as the run knew it when it first observed a pause: the one noted at the earlier receipt of the adapter's `stopped` and the inspector's `Debugger.paused` ({@link firstReceiptOf}).
+   * Why it exists: a server stop's paint read may excuse the stop's image only for the document that was current when the server paused; a document that commits during the inspection, or while a later read waits, is another page (Cycle 0170, `/gstack-ship` pass 2, Codex structured P1). Called by {@link inspect} for every stop; only a server stop's capture uses it ({@link openPaintReadWorld}).
+   * @param adapterEvent - The adapter's `stopped` event of the pause.
+   * @param inspectorEvent - The inspector's `Debugger.paused` event the stop is bound to.
+   * @returns
+   * - The document noted at the earlier receipt
+   * - `undefined` when that receipt knew no document (none committed since the entry was requested), or when both receipts came in the same millisecond and name different documents
+   * @example this.documentAtPauseOf(event, stopped.event) // => { frameId: 'main', loaderId: 'loader-1' }
+   */
+  private documentAtPauseOf(
+    adapterEvent: DebugProtocol.Event,
+    inspectorEvent: Protocol.Debugger.PausedEvent,
+  ): FrameDocument | undefined {
+    const adapter = this.eventReceipts.get(adapterEvent),
+      inspector = this.eventReceipts.get(inspectorEvent)
+    if (!adapter || !inspector) return (adapter ?? inspector)?.mainFrameDocument
+    if (adapter.atMs !== inspector.atMs)
+      return (adapter.atMs < inspector.atMs ? adapter : inspector)
+        .mainFrameDocument
+    // Receipts in the same millisecond tell no order: they count only when they agree.
+    return isSameFrameDocument(
+      adapter.mainFrameDocument,
+      inspector.mainFrameDocument,
+    )
+      ? adapter.mainFrameDocument
+      : undefined
   }
 
   /** Reserves stops in declared order, retaining per-session generations across participant transitions. An accepted stop starts the pause hold and its inspection; the status becomes `paused-<participant>` only when {@link inspect} commits the observation. @example run.onEvent(selected, stopped) */
@@ -16087,7 +16132,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         reason: body.reason,
       })
       // The pause's own time: the page requests its fact lists were sent no later than this (Cycle 0166).
-      this.track(this.inspect(pause, this.firstReceiptOf(event)))
+      this.track(this.inspect(pause, event))
     } else if (
       event.event === 'continued' &&
       (this.operation || this.entryLoad || this.preparationWindow)
@@ -17770,16 +17815,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Seals actual configured values and renderer pixels only while the exact source-bound pause remains current, called by {@link onEvent} for an accepted debugger stop.
    * When the observation is committed it publishes, in one synchronous step, the snapshot, the status `paused-<participant>` and the ready snapshot that offers the continuation; until then the run's status is the one before the stop, so a read of the run never finds a paused state without its observation.
    * @param pause - The identity the pause gate gave the accepted stop.
-   * @param pausedAtWallMs - The wall time, in epoch milliseconds, at which the run first received the pause's `stopped` event ({@link firstReceiptOf}); the cut-off of the pause's `pageRequests` fact is the earlier of it and the first receipt of the inspector's pause the stop is bound to.
+   * @param stoppedEvent - The adapter's `stopped` event of the pause. Its first receipt ({@link firstReceiptOf}) and the first receipt of the inspector's pause the stop is bound to give the pause's own time, the earlier of the two, which cuts off the pause's `pageRequests` fact; a server stop's paint read is bound to the main frame's document noted then ({@link documentAtPauseOf}).
    * @throws The failure that ends the run when the pause changed, its binding or frame is refused, or the evidence cannot be saved; a failed image or required inspection is thrown after the snapshot was committed, so its facts stay readable. A stop's image the page drew nothing for in time is not thrown: the stop commits and stays paused, its capture reads `failed` with {@link STOP_IMAGE_UNAVAILABLE_TEXT} (a server stop's with {@link SERVER_STOP_IMAGE_UNAVAILABLE_TEXT}), and the run goes on ({@link screenshotOrUnavailable}).
    * @example
    * ```ts
-   * this.track(this.inspect(pause, this.firstReceiptOf(event)))
+   * this.track(this.inspect(pause, event))
    * ```
    */
   private async inspect(
     pause: PauseIdentity,
-    pausedAtWallMs: number,
+    stoppedEvent: DebugProtocol.Event,
   ): Promise<void> {
     // A pause held in an instance whose text is still being read is matched to the set's stops once the instance is accepted, before the stop to inspect is chosen.
     // A stop that is alone in its set has no other member the pause could belong to, so it waits as before.
@@ -17929,7 +17974,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     current()
     // The pause's own time is the earlier receipt of its two channels: the inspector's pause can come before the adapter's `stopped`.
     const pageRequests = await this.pageRequestsAt(
-      Math.min(pausedAtWallMs, this.firstReceiptOf(stopped.event)),
+      Math.min(
+        this.firstReceiptOf(stoppedEvent),
+        this.firstReceiptOf(stopped.event),
+      ),
     )
     current()
     let inspectionFailure: Error | undefined
@@ -17955,7 +18003,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
             ),
           ),
         )
-      await this.capture(phase, current, pause)
+      await this.capture(
+        phase,
+        current,
+        pause,
+        // A server stop's paint read answers only for the document current when the server paused; a browser stop's image reads no paint entries.
+        this.documentAtPauseOf(stoppedEvent, stopped.event),
+      )
       current()
       // Retire this position before authorizing continuation; the next declared position is armed separately.
       // A page pause held for this stop's page answer is judged before the retirement forgets the breakpoint's ids.
@@ -18896,11 +18950,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       vscode.workspace.textDocuments,
     )
   }
-  /** Retains exact pixels only after the source generation and native renderer both acknowledge the phase. @example await this.capture('paused-browser', current) */
+  /** Retains exact pixels only after the source generation and native renderer both acknowledge the phase; a server stop's `documentAtPause` ({@link documentAtPauseOf}) is the only document its paint read may answer for. @example await this.capture('paused-browser', current) */
   private async capture(
     phase: (typeof CONFIGURED_CAPTURE_PHASES)[number] | 'paused-server',
     current = (): void => this.alive(),
     pause?: PauseIdentity,
+    documentAtPause?: FrameDocument,
   ): Promise<void> {
     this.captures[phase] = { status: 'pending' }
     this.evidence.record('capture.requested', { phase, pause })
@@ -18922,8 +18977,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       return
     }
     try {
-      // A server stop's paint read is bound to the document its image is requested for before the request is sent.
-      const paintReadWorld = await this.openPaintReadWorld(phase)
+      // A server stop's paint read is bound to the document current when the server paused before its image is requested.
+      const paintReadWorld = await this.openPaintReadWorld(
+        phase,
+        documentAtPause,
+      )
       current()
       const requestedAtMs = Date.now()
       const data = await this.screenshotOrUnavailable(phase)
@@ -19035,43 +19093,50 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Binds a server stop's paint read to the document its image is requested for, before the request: reads the main frame's document and makes an isolated world in it.
-   * Why it exists: a new document that commits while the screenshot waits answers an empty list of paint entries too, which would excuse the earlier stop's image (Cycle 0170, `/gstack-ship` pass 1). A read in this world answers only for this document: page code cannot answer it, and a new document ends the world. Only a version 3 run reads paint entries, whose study format can keep the answer. Called by {@link capture} before `Page.captureScreenshot`; each request is quiet and bounded by {@link PAGE_PAINT_READ_TIMEOUT_MS}.
+   * Binds a server stop's paint read to the main frame's document when the server paused, before the stop's image is requested: makes an isolated world in that document and reads that the main frame still holds it.
+   * Why it exists: an empty list of paint entries excuses the stop's image only for the document that was current when the server paused; a document that commits during the inspection or while the screenshot waits answers an empty list too (Cycle 0170, `/gstack-ship` passes 1 and 2). A read in this world answers only for its document: page code cannot answer it, and a new document ends the world. Only a version 3 run reads paint entries, whose study format can keep the answer. Called by {@link capture} before `Page.captureScreenshot`; both requests are quiet and bounded by {@link PAGE_DOCUMENT_READ_TIMEOUT_MS}, and they run at once, so a page that holds them delays the screenshot by that bound once.
    * @param phase - The capture phase of the image; only `paused-server` gets a world.
+   * @param documentAtPause - The main frame's document when the server paused ({@link documentAtPauseOf}).
    * @returns
-   * - The document and the world's execution context
-   * - `undefined` for another phase, an older configuration, a page without its channel, or a frame tree or world that could not be read in time, so a timed-out image stays failed
-   * @example await this.openPaintReadWorld('paused-server') // => { document: { frameId: 'main', loaderId: 'loader-1' }, contextId: 7 }
+   * - That document and the world's execution context
+   * - `undefined` for another phase, an older configuration, a page without its channel, no document at the pause, a main frame that holds another document or could not be read in time, or a world answer without an integer execution context id, so a timed-out image stays failed
+   * @example await this.openPaintReadWorld('paused-server', { frameId: 'main', loaderId: 'loader-1' }) // => { document: { frameId: 'main', loaderId: 'loader-1' }, contextId: 7 }
    */
   private async openPaintReadWorld(
     phase: (typeof CONFIGURED_CAPTURE_PHASES)[number] | 'paused-server',
+    documentAtPause: FrameDocument | undefined,
   ): Promise<PaintReadWorld | undefined> {
     const cdp = this.participants.browser.cdp
     if (
       phase !== 'paused-server' ||
       !cdp ||
+      !documentAtPause ||
       this.definition.configuration.version !== OPERATIONS_CONFIG_VERSION
     )
       return undefined
-    const requestedDocument = await this.mainFrameDocument(cdp)
-    if (!requestedDocument) return undefined
-    const world = await cdp
-      .requestQuietly(
-        'Page.createIsolatedWorld',
-        {
-          frameId: requestedDocument.frameId,
-          worldName: PAGE_PAINT_WORLD_NAME,
-        },
-        PAGE_PAINT_READ_TIMEOUT_MS,
-      )
-      // Without its own world the read could be answered by the page's code or by a later document.
-      .catch(() => undefined)
-    return (
-      world && {
-        document: requestedDocument,
-        contextId: world.executionContextId,
-      }
+    // The world is asked for before the frame tree: a frame tree that still names the pause's document shows the world was made in it.
+    const [world, requestedDocument] = await Promise.all([
+      cdp
+        .requestQuietly(
+          'Page.createIsolatedWorld',
+          {
+            frameId: documentAtPause.frameId,
+            worldName: PAGE_PAINT_WORLD_NAME,
+          },
+          PAGE_DOCUMENT_READ_TIMEOUT_MS,
+        )
+        // Without its own world the read could be answered by the page's code or by a later document.
+        .catch(() => undefined),
+      this.readMainFrameDocument(cdp),
+    ])
+    // Only an integer id names the world: without it the read would run in the page's own world.
+    if (
+      !world ||
+      !Number.isInteger(world.executionContextId) ||
+      !isSameFrameDocument(requestedDocument, documentAtPause)
     )
+      return undefined
+    return { document: documentAtPause, contextId: world.executionContextId }
   }
 
   /**
@@ -19079,31 +19144,27 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param cdp - The page's channel.
    * @returns
    * - The main frame's id and the loader of its committed document
-   * - `undefined` when the frame tree could not be read in time or names no loader
-   * @example await this.mainFrameDocument(cdp) // => { frameId: 'main', loaderId: 'loader-1' }
+   * - `undefined` when the frame tree could not be read within {@link PAGE_DOCUMENT_READ_TIMEOUT_MS} or names no loader
+   * @example await this.readMainFrameDocument(cdp) // => { frameId: 'main', loaderId: 'loader-1' }
    */
-  private async mainFrameDocument(
+  private async readMainFrameDocument(
     cdp: Cdp,
-  ): Promise<MainFrameDocument | undefined> {
+  ): Promise<FrameDocument | undefined> {
     const tree = await cdp
       .requestQuietly(
         'Page.getFrameTree',
         undefined,
-        PAGE_PAINT_READ_TIMEOUT_MS,
+        PAGE_DOCUMENT_READ_TIMEOUT_MS,
       )
       .catch(() => undefined)
-    const frame = tree?.frameTree.frame
-    // A missing identity proves nothing about which document a read answered for.
-    return frame?.id && frame.loaderId
-      ? { frameId: frame.id, loaderId: frame.loaderId }
-      : undefined
+    return frameDocumentOf(tree?.frameTree.frame)
   }
 
   /**
-   * Says whether the page had drawn nothing yet, read from its paint entries in the isolated world of the document the stop's image was requested for, after that image timed out.
-   * Why it exists: a server stop that pauses after the requested page's document committed and before the browser drew anything of it (a server that sent the headers or the head, then paused) leaves the browser nothing to draw, so it makes no frame and the screenshot times out although no image was there to take (Cycle 0170, Task 11: Cursor runs 84c4ee7d and c890714a, and E1 in Chrome). A stop that holds the response before the document commits gets no answer, because Chrome holds the read until the commit. Called by {@link capture}.
-   * @param world - The document and isolated world {@link openPaintReadWorld} made before the image was requested.
-   * @returns `true` only when the read in that world answers an empty list of paint entries and the main frame still holds that same document afterwards; `false` for a page that painted, a world that is gone, an error, a timeout, another document or any other answer, which keeps the image failed.
+   * Says whether the page had drawn nothing yet, read from its paint entries in the isolated world of the main frame's document when the server paused, after the stop's image timed out.
+   * Why it exists: a server stop that pauses after the requested page's document committed and before the browser drew anything of it (a server that sent the headers or the head, then paused) leaves the browser nothing to draw, so it makes no frame and the screenshot times out although no image was there to take (Cycle 0170, Task 11: Cursor runs 84c4ee7d and c890714a, and E1 in Chrome). A stop that pauses before the document commits gets no answer: the main frame held no document of the requested page when the server paused. Called by {@link capture}.
+   * @param world - The pause's document and the isolated world {@link openPaintReadWorld} made in it before the image was requested.
+   * @returns `true` only when the read in that world answers an empty list of paint entries and the main frame still holds the pause's document afterwards; `false` for a page that painted, a world that is gone, an error, a timeout, another document or any other answer, which keeps the image failed.
    * @example await this.isPageUndrawn(world) // => true while the server holds the page after its document committed and before the browser drew anything of it
    */
   private async isPageUndrawn(world: PaintReadWorld): Promise<boolean> {
@@ -19121,11 +19182,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       // A read that fails says nothing about the page: the image stays failed.
       .catch(() => undefined)
     if (!isUndrawnPaintRead(read)) return false
-    // The answer counts only for the document the image was requested for: a document committed since is another page.
-    const after = await this.mainFrameDocument(cdp)
-    return (
-      after?.frameId === world.document.frameId &&
-      after.loaderId === world.document.loaderId
+    // The answer counts only for the document current when the server paused: a document committed since is another page.
+    return isSameFrameDocument(
+      await this.readMainFrameDocument(cdp),
+      world.document,
     )
   }
 

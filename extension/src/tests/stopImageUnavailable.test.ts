@@ -6,7 +6,11 @@ import { readResource } from '../resources'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
-import { armedEntry } from './utils/entryRenderHarness'
+import {
+  armedServerThenBrowser,
+  serverThenBrowserHarness,
+} from './utils/entryBrowserStopHarness'
+import { armedEntry, entryControl } from './utils/entryRenderHarness'
 import {
   hitOnLine,
   PAGES_SERVER_RETURN_LINE,
@@ -291,6 +295,112 @@ for (const paintReadDocument of [
     assert.equal(view.captureOutcome, 'incomplete')
     assert.equal(view.finalOutcome, 'partial')
   })
+
+// Value: protects=Cycle 0170 /gstack-ship pass 2 (Codex structured P1): the paint read counts only for the main frame's document when the server paused, noted at the pause's first receipt before the inspection; a document that commits after the pause and before the run's first read of the main frame (its response headers were in transit) is another page, so the run makes no paint read, the image stays failed with the server sentence, no pageDrawn, and the run ends partial; fails_when=the first read of the main frame is taken as the stop's document (both later reads then name the new document, and the image reads absent and the run demonstrated, as in pass 1); no_claim=how often Chrome commits a document during the inspection
+test('a server stop image that timed out stays failed and partial when a document commits between the pause and the first read of the main frame', async (context) => {
+  // Arrange and Act
+  const { harness, stop, view } = await serverStopImageTimedOut(context, {
+    pagePaints: [],
+    paintReadDocument: 'committed-before-first-read',
+  })
+  // Assert
+  assert.deepEqual(plain(harness.paintReads), [])
+  assert.equal(stop.pageDrawn, undefined)
+  assert.deepEqual(plain(view.captures['paused-server']), {
+    status: 'failed',
+    error: SERVER_UNAVAILABLE_SENTENCE,
+  })
+  assert.equal(view.captureOutcome, 'incomplete')
+  assert.equal(view.finalOutcome, 'partial')
+})
+
+// Value: protects=Cycle 0170 /gstack-ship pass 2 (outside voice, Codex structured): the paint read runs only in a world whose answer named an integer executionContextId; an answer without one keeps the image failed with the server sentence and the run partial, and no Runtime.evaluate of the paint entries is sent, so none can run in the page's own world; fails_when=any truthy world answer is used (the read is then sent with contextId undefined, the page's world answers [], and the image reads absent, as in pass 1); no_claim=which proxies answer this way
+test('a server stop image that timed out stays failed and partial, with no paint read, when the isolated world answers without an integer context id', async (context) => {
+  // Arrange and Act
+  const { harness, stop, view } = await serverStopImageTimedOut(context, {
+    pagePaints: [],
+    paintReadDocument: 'world-without-id',
+  })
+  // Assert
+  assert.deepEqual(plain(harness.paintReads), [])
+  assert.equal(stop.pageDrawn, undefined)
+  assert.deepEqual(plain(view.captures['paused-server']), {
+    status: 'failed',
+    error: SERVER_UNAVAILABLE_SENTENCE,
+  })
+  assert.equal(view.captureOutcome, 'incomplete')
+  assert.equal(view.finalOutcome, 'partial')
+})
+
+// Value: protects=Cycle 0170 /gstack-ship pass 2 (specialist testing finding): while the page holds a committed document and its next document navigation waits for the paused server's response, Chrome holds the reads that bind the paint read to the pause's document; they run at once, each ends at its own 250 ms bound (PAGE_DOCUMENT_READ_TIMEOUT_MS), and the stop's screenshot is asked for well before the 1 s the paint-read bound took; fails_when=the reads use the 1 s bound or run one after the other, so the screenshot waits 1 s or more; no_claim=Chrome's own scheduling (the stand-in page holds the commands as navigationHoldsRendererCommands describes) and the exact milliseconds under load
+test('reads of the main frame that a held navigation holds delay a server stop’s screenshot by their 250 ms bound, not 1 s', async (context) => {
+  // Arrange: the page holds a committed document, then its next navigation waits for the server's response and holds the renderer's commands
+  const harness = await serverThenBrowserHarness(
+    context,
+    entryControl(context),
+    { holdNavigation: true, navigationHoldsRendererCommands: true },
+  )
+  const prepared = harness.run.prepare().catch((error: unknown) => error)
+  await armedServerThenBrowser(harness)
+  harness.commitMainFrame('/dashboard')
+  // Act
+  harness.server!.hit({ route: '/dashboard' })
+  await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the published server pause',
+  )
+  await harness.run.stop()
+  await prepared
+  // Assert
+  const [worldRequest, frameTreeRead] = harness.documentReads
+  const screenshotSentAtMs = harness.screenshotsSentAtMs.find(
+    (sentAtMs) => sentAtMs >= worldRequest!.sentAtMs,
+  )
+  assert.deepEqual(
+    harness.documentReads.map((read) => [read.method, read.timeoutMs]),
+    [
+      ['Page.createIsolatedWorld', 250],
+      ['Page.getFrameTree', 250],
+    ],
+  )
+  assert.ok(
+    frameTreeRead!.sentAtMs - worldRequest!.sentAtMs < 250,
+    'both reads were sent at once',
+  )
+  assert.ok(
+    screenshotSentAtMs !== undefined,
+    'the stop asked for its screenshot',
+  )
+  assert.ok(
+    screenshotSentAtMs - worldRequest!.sentAtMs < 1_000,
+    `the screenshot waited ${screenshotSentAtMs - worldRequest!.sentAtMs} ms`,
+  )
+})
+
+// Value: protects=Cycle 0170 /gstack-ship pass 2 (specialist testing finding, Codex structured P1): a server stop of the entry render that pauses before the page's first document of the entry commits has no main-frame document noted at its pause, so the run sends no read to bind a paint read (Chrome would hold each one until the commit) and asks for the stop's screenshot at once; fails_when=the run reads the frame tree or makes a world without a document at the pause (pass 1 read the frame tree first and waited its 1 s bound); no_claim=the image of such a stop when it times out (it stays failed: no world, no paint read)
+test('a server stop that pauses before the entry document commits sends no document read before its screenshot', async (context) => {
+  // Arrange: the page's navigation waits for the server's response, and the page holds its renderer's commands meanwhile
+  const harness = await serverThenBrowserHarness(
+    context,
+    entryControl(context),
+    { holdNavigation: true, navigationHoldsRendererCommands: true },
+  )
+  const prepared = harness.run.prepare().catch((error: unknown) => error)
+  await armedServerThenBrowser(harness)
+  const screenshotsBeforeHit = harness.screenshotRequests()
+  // Act
+  harness.server!.hit({ route: '/dashboard' })
+  await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the published server pause',
+  )
+  const screenshotsAtPause = harness.screenshotRequests()
+  await harness.run.stop()
+  await prepared
+  // Assert
+  assert.deepEqual(harness.documentReads, [])
+  assert.equal(screenshotsAtPause, screenshotsBeforeHit + 1)
+})
 
 // protects=Cycle 0170 Task 11: only a page that answers an empty list of paint entries makes a timed-out server stop image absent; a page that painted, or a read that fails, keeps the image failed and the run partial; fails_when=either case reads absent, carries pageDrawn or ends complete; no_claim=a real page
 for (const pagePaints of [['first-paint'], 'refused'] as const)
