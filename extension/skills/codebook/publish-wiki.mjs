@@ -231,7 +231,7 @@ const isRealPathInProject = (path, root) => realpath(path).then(real => isInProj
 /** Looks at one entry without following it; called by {@link enteredProjectAt}, {@link requireRegularFolder}, {@link restoreFinalized}, {@link restoreStoppedCandidate}, {@link finalizingFilesIn} and {@link removeFileOfRun}. @returns The entry's status, or undefined when nothing stands there. @example await lookAt('/repo/.codebook') // => undefined in a project without it */
 const lookAt = path => lstat(path).catch(error => { if (isMissing(error)) return undefined; throw error; });
 
-/** Whether an entry is a directory as a look without following answers it: no link and no file. Called by {@link isOwnFolder}. @example isRegularFolder(await lstat('/repo/.codebook/wiki')) // => true for a folder */
+/** Whether an entry is a directory as a look without following answers it: no link and no file. Called by {@link isOwnFolder} and {@link makeScratchFolder}. @example isRegularFolder(await lstat('/repo/.codebook/wiki')) // => true for a folder */
 const isRegularFolder = stat => stat.isDirectory() && !stat.isSymbolicLink();
 
 /** Whether an entry is a folder of the project's own: a directory as a look without following answers it and, where `mustStayInProject` holds, one whose real path stays in the project, so a junction on Windows to another volume, which lstat calls a directory, is none. Called by {@link requireOwnFolder}, {@link requireRegularFolder} and {@link restoreStoppedCandidate}. @example await isOwnFolder('/repo/.codebook', stat, '/repo', true) // => false while `.codebook` leads out of the project */
@@ -654,6 +654,9 @@ const scratchPathRefusalOf = path => 'The Wiki scratch folder lies in the projec
 /** The refusal of a preparation whose new scratch folder name holds an entry already (a link, a file or another folder), for {@link makeScratchFolder}: the entry is never shared or removed. @example takenScratchRefusalOf('/repo/.codebook/scratch/run-3f6c…') // => 'The Wiki scratch folder /repo/.codebook/scratch/run-3f6c… already stands as a link, a file or a folder, so nothing was written. …' */
 const takenScratchRefusalOf = path => 'The Wiki scratch folder ' + path + ' already stands as a link, a file or a folder, so nothing was written. Leave it as it is and prepare the Wiki again, which names a new scratch folder.';
 
+/** The refusal of a preparation whose new scratch folder no longer stands as a folder once it was made (another process moved or removed it, or put a link or a file in its place), for {@link makeScratchFolder}: its path is never answered, and nothing there is removed. @example lostScratchRefusalOf('/repo/.codebook/scratch/run-3f6c…') // => 'The Wiki scratch folder /repo/.codebook/scratch/run-3f6c… that this preparation made no longer stands there as a folder, so nothing was written. …' */
+const lostScratchRefusalOf = path => 'The Wiki scratch folder ' + path + ' that this preparation made no longer stands there as a folder, so nothing was written. The publisher removed nothing there. Prepare the Wiki again, which names a new scratch folder.';
+
 /** Refuses a scratch folder, or the folder of scratch folders, whose path below the project root passes through an entry that is no folder of the project's own ({@link isOwnFolder}): a link, a file, or a folder whose real path leaves the project (a junction on Windows that lstat calls a directory), the rule the folders on the output's path are held to ({@link requireOwnFoldersToOutput}); a missing folder ends the walk, since nothing below it exists yet. Called by {@link makeScratchFolder} before and after each make. @throws The refusal that names the entry ({@link scratchPathRefusalOf}). @example await requireOwnScratchFolders('/repo/.codebook/scratch', '/repo') // throws while .codebook is a link */
 async function requireOwnScratchFolders(folder, root) {
   let path = root;
@@ -666,7 +669,7 @@ async function requireOwnScratchFolders(folder, root) {
   }
 }
 
-/** Makes a run's scratch folder for the editor agent's temporary scripts, new and its own, at a name no earlier run has ({@link newScratchPathOf}): the folder of scratch folders first where it is missing, then the scratch folder itself without `recursive`, so an entry at its name refuses the preparation instead of being shared, with its owner's permissions alone ({@link SCRATCH_FOLDER_MODE}); the path is held to the project's own folders before and after each make ({@link requireOwnScratchFolders}). Nothing removes a folder it made, not even its own refusal: an entry at a path the publisher made may be the learner's by then, and the publisher cannot tell, so what stands stays for the learner to look at. Called by {@link scratchFolderFor} once the candidate's stage is made. @returns The scratch folder's path. @throws The refusal of a taken name (marked `isTakenScratch`) or of a path through a link, and what a make rejects with. @example await makeScratchFolder('/repo') // => '/repo/.codebook/scratch/run-3f6c0d2a9b8e4f7a1c5d6e0b2a4f8c91' */
+/** Makes a run's scratch folder for the editor agent's temporary scripts, new and its own, at a name no earlier run has ({@link newScratchPathOf}): the folder of scratch folders first where it is missing, then the scratch folder itself without `recursive`, so an entry at its name refuses the preparation instead of being shared, with its owner's permissions alone ({@link SCRATCH_FOLDER_MODE}); the path is held to the project's own folders before and after each make ({@link requireOwnScratchFolders}), and the new folder must then stand as a folder, no link, before its path is answered. Nothing removes a folder it made, not even its own refusal: an entry at a path the publisher made may be the learner's by then, and the publisher cannot tell, so what stands stays for the learner to look at. Called by {@link scratchFolderFor} once the candidate is written and checked. @returns The scratch folder's path. @throws The refusal of a taken name (marked `isTakenScratch`), of a path through a link, or of a new folder that no longer stands as one ({@link lostScratchRefusalOf}), and what a make rejects with. @example await makeScratchFolder('/repo') // => '/repo/.codebook/scratch/run-3f6c0d2a9b8e4f7a1c5d6e0b2a4f8c91' */
 async function makeScratchFolder(root) {
   const scratchRoot = scratchRootOf(root), scratch = newScratchPathOf(root);
   // Checked before anything is made: a missing folder behind a link would otherwise be made outside the project.
@@ -676,17 +679,20 @@ async function makeScratchFolder(root) {
   await mkdir(scratch, { mode: SCRATCH_FOLDER_MODE }).catch(error => { throw error.code === 'EEXIST' ? Object.assign(new Error(takenScratchRefusalOf(scratch), { cause: error }), { isTakenScratch: true }) : error; });
   // The new folder is looked at too: one swapped for a link since it was made is refused, and stays as it is.
   await requireOwnScratchFolders(scratch, root);
+  // That walk ends quietly at a missing folder: the path is answered only while a folder stands there.
+  const made = await lookAt(scratch);
+  if (made === undefined || !isRegularFolder(made)) throw new Error(lostScratchRefusalOf(scratch));
   return scratch;
 }
 
-/** Makes a run's scratch folder ({@link makeScratchFolder}), except for a Wiki outside the project whose `.codebook/scratch` cannot be a folder of the project's own (`.codebook` a link, a clone the learner cannot write): an output outside the project is the remedy the refusals of such a project give, so that preparation goes on without a scratch folder, as before the publisher made them, and answers null; a scratch name that another entry holds still refuses it. Called by {@link prepareWikiStage} once its stage is made. @returns The scratch folder's path, or null. @throws What {@link makeScratchFolder} throws, for an output inside the project, and the refusal of a taken name for any output. @example await scratchFolderFor('/repo', false) // => null while /repo/.codebook is a link */
+/** Makes a run's scratch folder ({@link makeScratchFolder}), except for a Wiki outside the project whose `.codebook/scratch` cannot be a folder of the project's own (`.codebook` a link, a clone the learner cannot write): an output outside the project is the remedy the refusals of such a project give, so that preparation goes on without a scratch folder, as before the publisher made them, and answers null; a scratch name that another entry holds still refuses it. Called by {@link prepareWikiStage} as its last step that can fail, once the candidate is written and checked. @returns The scratch folder's path, or null. @throws What {@link makeScratchFolder} throws, for an output inside the project, and the refusal of a taken name for any output. @example await scratchFolderFor('/repo', false) // => null while /repo/.codebook is a link */
 async function scratchFolderFor(root, isOutputInProject) {
   const making = makeScratchFolder(root);
   // Only an output outside the project goes on without one; a taken name is refused there too, as it names what the learner keeps.
   return isOutputInProject ? making : making.catch(error => { if (error.isTakenScratch) throw error; return null; });
 }
 
-/** Handles the CLI preparation step before agent edits, retaining current output and an exact recovery baseline, and makes a scratch folder of the run's own for the agent's temporary scripts ({@link makeScratchFolder}), whose path the answer names as `scratch`; a Wiki outside the project whose `.codebook/scratch` cannot be a folder of the project's own gets none, and the answer names `scratch: null` ({@link scratchFolderFor}). Nothing removes the scratch folder or the folders above it: a refusal of the preparation removes only the candidate's files and the folders it made for them, each empty, as before the publisher made scratch folders, and a publish leaves it; the candidate's record names none. @example await prepareWikiStage({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) // => { stage: '/repo/.codebook/wiki.stage-3f6c…', manifest: '…', output: '/repo/.codebook/wiki', legacyAdopted: false, scratch: '/repo/.codebook/scratch/run-3f6c0d2a9b8e4f7a1c5d6e0b2a4f8c91' } */
+/** Handles the CLI preparation step before agent edits, retaining current output and an exact recovery baseline, and makes a scratch folder of the run's own for the agent's temporary scripts ({@link makeScratchFolder}), whose path the answer names as `scratch`; a Wiki outside the project whose `.codebook/scratch` cannot be a folder of the project's own gets none, and the answer names `scratch: null` ({@link scratchFolderFor}). The scratch folder is made last, after every other check that can refuse the preparation, so a preparation those checks refuse makes none; a refusal of its make removes the candidate as any other refusal does, and leaves what that make made. Nothing removes the scratch folder or the folders above it: a refusal of the preparation removes only the candidate's files and the folders it made for them, each empty, as before the publisher made scratch folders, and a publish leaves it; the candidate's record names none. @example await prepareWikiStage({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) // => { stage: '/repo/.codebook/wiki.stage-3f6c…', manifest: '…', output: '/repo/.codebook/wiki', legacyAdopted: false, scratch: '/repo/.codebook/scratch/run-3f6c0d2a9b8e4f7a1c5d6e0b2a4f8c91' } */
 export async function prepareWikiStage({ projectRoot, outputDirectory, stageDirectory, adoptExisting = false }) {
   const paths = await locations(projectRoot, outputDirectory, stageDirectory, true);
   const { root, output, journal } = paths, stage = paths.stage ?? output + '.stage-' + randomUUID();
@@ -695,16 +701,19 @@ export async function prepareWikiStage({ projectRoot, outputDirectory, stageDire
   await requireNoJournal(journal, paths.lock, 'prepare again');
   const prior = await inspectOutput(output, root, { allowLegacy: adoptExisting });
   await mkdir(stage); // An existing candidate is never overwritten or silently reused.
-  // A stage that no longer lies where it was made, or whose scratch folder cannot be made as its own, is refused before anything is written into it, and it and the folders the preparation made for it are removed, each empty; a scratch folder made before the refusal stays.
-  const scratch = await requirePathHeld().then(() => scratchFolderFor(root, paths.isOutputInProject)).catch(async error => { await removeMadeFolders([stage, ...paths.madeFolders]); throw error; });
+  // A stage that no longer lies where it was made is refused before anything is written into it, and it and the folders the preparation made for it are removed, each empty.
+  await requirePathHeld().catch(async error => { await removeMadeFolders([stage, ...paths.madeFolders]); throw error; });
   const receipt = { schemaVersion: 1, kind: 'candidate', repositoryRoot: root, output, baseline: baselineOf(prior) };
-  // Every file of the candidate is written only while the path and the candidate's folders hold; a refusal removes what was written, and the scratch folder stays.
+  // Every file of the candidate is written only while the path and the candidate's folders hold; a refusal removes what was written.
   const { written, made } = await writeFilesHeld(candidateFilesOf(stage, receipt, prior, output), requirePathHeld, await folderLookOf(stage), [stage, ...paths.madeFolders]);
+  let scratch;
   try {
     await requireNoJournal(journal, paths.lock, 'prepare again');
     assertBaseline(receipt.baseline, await inspectOutput(output, root, { allowLegacy: adoptExisting }));
+    // The scratch folder comes last, once nothing else can refuse the preparation, so a preparation refused by another check makes none.
+    scratch = await scratchFolderFor(root, paths.isOutputInProject);
   } catch (error) {
-    // A publish that began, or a Wiki that changed, after the candidate was written refuses it: what the preparation wrote and the folders it made are removed, each still its own, so the next preparation into the same folder is not refused for it.
+    // A publish that began, a Wiki that changed after the candidate was written, or a scratch folder that cannot be made as its own refuses it: what the preparation wrote and the folders it made for the candidate are removed, each still its own, so the next preparation into the same folder is not refused for it; nothing in .codebook/scratch is touched.
     await removeWritten(written, [...made, stage, ...paths.madeFolders]);
     throw error;
   }
