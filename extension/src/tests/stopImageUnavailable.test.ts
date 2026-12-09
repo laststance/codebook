@@ -314,6 +314,212 @@ test('a server stop image that timed out stays failed and partial when a documen
   assert.equal(view.finalOutcome, 'partial')
 })
 
+/** The hit of the Pages entry stop on its return line, before the page's own await. */
+const PAGES_SERVER_HIT = hitOnLine(PAGES_SERVER_RETURN_LINE, {
+  fixture: 'get-server-side-props-before-await',
+})
+
+/**
+ * Runs the entry load's Pages server stop, whose screenshot times out on a page that has drawn nothing yet, with the page's commit reported late as `lateCommitReport` says; `pause` sends the pause's receipts and whatever comes between them. Then every report still held reaches the run, the stop is continued and the run stopped.
+ * @param context - The test.
+ * @param lateCommitReport - What of the entry document's commit reaches the run late.
+ * @param pause - Sends the pause and whatever reaches the run around it.
+ * @returns The harness, the stop's committed snapshot and the run's view at its end.
+ * @example await entryStopWithLateCommit(context, 'event', (harness) => harness.server!.hit(PAGES_SERVER_HIT))
+ */
+async function entryStopWithLateCommit(
+  context: TestContext,
+  lateCommitReport: 'event' | 'answer-and-event',
+  pause: (harness: Awaited<ReturnType<typeof pagesServerRun>>) => void,
+) {
+  const harness = await pagesServerRun(context, {
+    timedOutScreenshots: [SERVER_STOP_SCREENSHOT],
+    pagePaints: [],
+    lateCommitReport,
+  })
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  pause(harness)
+  const stop = await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the server stop committed',
+  )
+  // Whatever report is still held reaches the run now, so the entry load can end.
+  harness.reportLateCommit()
+  harness.setDocumentReadyState('complete')
+  await harness.run.continue('server', stop.pause)
+  await prepared
+  await waitUntil(
+    () => harness.run.view().status === 'completed',
+    'the run went on to its end',
+  )
+  await harness.run.stop()
+  return { harness, stop, view: harness.run.view() }
+}
+
+// Value: protects=Cycle 0170 /gstack-ship pass 3, native regression (Cursor N1 on codebook-79d65224.vsix, run d79bd917: Page.navigate answered at 22,055 ms, the server paused at 22,069 ms, Page.frameNavigated reached the run only after that): in the entry load a pause the run receives before the commit event is bound to the document the entry navigation's answer names, so a page that drew nothing reads absent with pageDrawn false and the run ends demonstrated; fails_when=the pause takes only the commit event's document (none yet), so no world is made, no paint read is sent, the image stays failed and the run partial, as on that build; no_claim=when Cursor's page channel delivers the commit event (the stand-in page holds it until the test reports it)
+test('an entry stop that pauses after the navigation answered and before its commit event reached the run owes no image when the page drew nothing', async (context) => {
+  // Arrange and Act: the navigation is answered, the server pauses, then the commit event arrives
+  const { harness, stop, view } = await entryStopWithLateCommit(
+    context,
+    'event',
+    (harness) => {
+      harness.server!.hit(PAGES_SERVER_HIT)
+      harness.reportLateCommit()
+    },
+  )
+  // Assert
+  assert.deepEqual(plain(view.failures), [])
+  assert.deepEqual(plain(harness.paintReads), [
+    { contextId: 1, timeoutMs: 1_000 },
+  ])
+  assert.equal(stop.pageDrawn, false)
+  assert.deepEqual(plain(view.captures['paused-server']), {
+    status: 'absent',
+    error: NOT_DRAWN_SENTENCE,
+  })
+  assert.equal(view.captureOutcome, 'complete')
+  assert.equal(view.finalOutcome, 'demonstrated')
+})
+
+// Value: protects=Cycle 0170 /gstack-ship pass 3 (Codex structured and specialist testing findings): the entry document's own commit event that reaches the run between the pause's two receipts, in either order, leaves the pause bound to its first receipt, which came before any commit, so the entry navigation's document holds, every later read names it, and the image reads absent; fails_when=the earlier receipt's empty document keeps the image failed (no document before the commit event), or the receipt order is lost; no_claim=which channel Chrome or a proxy delivers first
+for (const firstReceipt of ['inspector', 'adapter'] as const)
+  test(`an entry stop whose own document's commit event arrives after the ${firstReceipt}'s receipt of the pause owes no image when the page drew nothing`, async (context) => {
+    // Arrange and Act: one receipt of the pause, the entry document's commit event, the other receipt
+    const { harness, stop, view } = await entryStopWithLateCommit(
+      context,
+      'event',
+      (harness) => {
+        if (firstReceipt === 'inspector')
+          harness.server!.pauseCdp(PAGES_SERVER_HIT)
+        else harness.server!.stopDap()
+        harness.reportLateCommit()
+        if (firstReceipt === 'inspector') harness.server!.stopDap()
+        else harness.server!.pauseCdp(PAGES_SERVER_HIT)
+      },
+    )
+    // Assert
+    assert.deepEqual(plain(view.failures), [])
+    assert.deepEqual(plain(harness.paintReads), [
+      { contextId: 1, timeoutMs: 1_000 },
+    ])
+    assert.equal(stop.pageDrawn, false)
+    assert.deepEqual(plain(view.captures['paused-server']), {
+      status: 'absent',
+      error: NOT_DRAWN_SENTENCE,
+    })
+    assert.equal(view.finalOutcome, 'demonstrated')
+  })
+
+// Value: protects=Cycle 0170 /gstack-ship pass 3: in the entry load the pause is bound to the document the entry navigation named, never to one that commits after the pause; another document committing between the pause's two receipts, in either order, makes the frame tree name another loader, so no paint read runs, the image stays failed with the server sentence, no pageDrawn, and the run ends partial; fails_when=the pause takes the document committed after it (the later receipt's, or the one current at the capture), whose empty paint list would excuse the image; no_claim=how often a page commits another document during the entry load
+for (const firstReceipt of ['inspector', 'adapter'] as const)
+  test(`an entry stop stays failed and partial when another document commits after the ${firstReceipt}'s receipt of the pause`, async (context) => {
+    // Arrange and Act: one receipt of the pause, another document's commit, the other receipt
+    const { harness, stop, view } = await entryStopWithLateCommit(
+      context,
+      'event',
+      (harness) => {
+        if (firstReceipt === 'inspector')
+          harness.server!.pauseCdp(PAGES_SERVER_HIT)
+        else harness.server!.stopDap()
+        harness.commitMainFrame('/')
+        if (firstReceipt === 'inspector') harness.server!.stopDap()
+        else harness.server!.pauseCdp(PAGES_SERVER_HIT)
+      },
+    )
+    // Assert
+    assert.deepEqual(plain(view.failures), [])
+    assert.deepEqual(plain(harness.paintReads), [])
+    assert.equal(stop.pageDrawn, undefined)
+    assert.deepEqual(plain(view.captures['paused-server']), {
+      status: 'failed',
+      error: SERVER_UNAVAILABLE_SENTENCE,
+    })
+    assert.equal(view.finalOutcome, 'partial')
+  })
+
+// Value: protects=Cycle 0170 /gstack-ship pass 3: an entry stop whose navigation answer has not reached the run when the stop's image is requested has no document to bind its paint read to, even though the page committed (its frame tree names the new loader), so no paint read runs, the image stays failed with the server sentence and the run ends partial; fails_when=the run takes the frame tree's document, read after the pause, in place of the navigation's answer; no_claim=how long a proxy can hold that answer
+test('an entry stop whose navigation answer has not arrived when its image is requested stays failed and partial', async (context) => {
+  // Arrange and Act: the page commits, but neither the answer nor the commit event reaches the run before the stop commits
+  const { harness, stop, view } = await entryStopWithLateCommit(
+    context,
+    'answer-and-event',
+    (harness) => harness.server!.hit(PAGES_SERVER_HIT),
+  )
+  // Assert
+  assert.deepEqual(plain(view.failures), [])
+  assert.deepEqual(plain(harness.paintReads), [])
+  assert.equal(stop.pageDrawn, undefined)
+  assert.deepEqual(plain(view.captures['paused-server']), {
+    status: 'failed',
+    error: SERVER_UNAVAILABLE_SENTENCE,
+  })
+  assert.equal(view.finalOutcome, 'partial')
+})
+
+// Value: protects=Cycle 0170 /gstack-ship pass 3 (Codex structured P2, outside voice): the pause's first receipt is the one the run received first, whatever the wall clock does: with the inspector's pause noted on the entry document, another document committed, then the wall clock stepped back 60 s before the adapter's stopped, the pause stays bound to the entry document, the frame tree names another, and the image stays failed and the run partial; fails_when=the receipts are ordered by wall time (the adapter's then reads earlier, its later document wins, its empty paint list excuses the image, and the run reads demonstrated); no_claim=the pageRequests window under a clock step (its requests carry wall times too)
+test("a wall clock that steps back between the pause's two receipts does not bind the stop to a document committed after the pause", async (context) => {
+  // Arrange
+  const harness = await pagesServerRun(context, {
+    timedOutScreenshots: [SERVER_STOP_SCREENSHOT],
+    pagePaints: [],
+    sharedDate: true,
+  })
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  // Act: the inspector's pause, another document, then the adapter's stopped at a wall time 60 s earlier
+  harness.server!.pauseCdp(PAGES_SERVER_HIT)
+  harness.commitMainFrame('/')
+  const wallBeforeStep = Date.now()
+  const steppedClock = context.mock.method(
+    Date,
+    'now',
+    () => wallBeforeStep - 60_000,
+  )
+  harness.server!.stopDap()
+  steppedClock.mock.restore()
+  const stop = await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the server stop committed',
+  )
+  harness.setDocumentReadyState('complete')
+  await harness.run.continue('server', stop.pause)
+  await prepared
+  await waitUntil(
+    () => harness.run.view().status === 'completed',
+    'the run went on to its end',
+  )
+  await harness.run.stop()
+  // Assert
+  const view = harness.run.view()
+  assert.deepEqual(plain(view.failures), [])
+  assert.deepEqual(plain(harness.paintReads), [])
+  assert.equal(stop.pageDrawn, undefined)
+  assert.deepEqual(plain(view.captures['paused-server']), {
+    status: 'failed',
+    error: SERVER_UNAVAILABLE_SENTENCE,
+  })
+  assert.equal(view.finalOutcome, 'partial')
+})
+
+// Value: protects=Cycle 0170 /gstack-ship pass 3 (Codex structured P2): a frame tree a debugger's proxy answers as {} names no document, so the stop still asks for its screenshot, its timed-out image stays failed with the server sentence, and the run goes on and ends partial; fails_when=reading the missing tree throws, which failed the capture with a TypeError and ended the run; no_claim=which proxies answer this way
+test('a server stop whose frame tree comes back empty still asks for its screenshot, and its timed-out image stays failed and the run partial', async (context) => {
+  // Arrange and Act
+  const { harness, stop, view } = await serverStopImageTimedOut(context, {
+    pagePaints: [],
+    paintReadDocument: 'frame-tree-without-frame',
+  })
+  // Assert
+  assert.deepEqual(plain(view.failures), [])
+  assert.deepEqual(plain(harness.paintReads), [])
+  assert.equal(stop.pageDrawn, undefined)
+  assert.deepEqual(plain(view.captures['paused-server']), {
+    status: 'failed',
+    error: SERVER_UNAVAILABLE_SENTENCE,
+  })
+  assert.equal(view.finalOutcome, 'partial')
+})
+
 // Value: protects=Cycle 0170 /gstack-ship pass 2 (outside voice, Codex structured): the paint read runs only in a world whose answer named an integer executionContextId; an answer without one keeps the image failed with the server sentence and the run partial, and no Runtime.evaluate of the paint entries is sent, so none can run in the page's own world; fails_when=any truthy world answer is used (the read is then sent with contextId undefined, the page's world answers [], and the image reads absent, as in pass 1); no_claim=which proxies answer this way
 test('a server stop image that timed out stays failed and partial, with no paint read, when the isolated world answers without an integer context id', async (context) => {
   // Arrange and Act

@@ -331,6 +331,12 @@ export async function configuredRuntimeHarness(
      * With {@link holdNavigation}: while a `Page.navigate` is held, the page's channel also holds each `Runtime` and `Debugger` command Chrome sends to the renderer's main thread (every one outside {@link CHROME_IO_CHANNEL_METHODS}), and the renderer's `Page.getFrameTree` and `Page.createIsolatedWorld`, until the navigation is answered, as Chrome 154 does while a document navigation waits for its response (Cycle 0158 Task 24).
      */
     navigationHoldsRendererCommands?: boolean
+    /**
+     * Makes the main frame commit each `Page.navigate`'s document at once (its frame tree names the new loader) while what reports the commit reaches the run only when a test calls {@link reportLateCommit}: `'event'` answers the navigation at once with the frame and loader Chrome's answer names, and keeps the main frame's `Page.frameNavigated` back, as Cursor's page channel delivered it after the server's pause (Cycle 0170, run d79bd917: answered at 22,055 ms, paused at 22,069 ms); `'answer-and-event'` keeps the answer back too. Only for a run opened with `serverRuntime`.
+     */
+    lateCommitReport?: 'event' | 'answer-and-event'
+    /** Gives the run module the test's own `Date` instead of its context's, so a test that mocks `Date.now` steps the wall clock the run reads too. */
+    sharedDate?: boolean
     /** The path the main frame lands on after the nth `Page.navigate` of a saved-session run (zero-based), when it differs from `navigationLandsOn`; later navigations use `navigationLandsOn`. */
     navigationLandings?: string[]
     /** Replaces the declared inspections (default: the value of `nextTheme`), so a test can inspect a local such as a `cookies()` result. */
@@ -483,13 +489,14 @@ export async function configuredRuntimeHarness(
     timedOutScreenshots?: readonly number[]
     /** What the stand-in page answers for its paint entries ({@link PAGE_PAINT_ENTRIES_EXPRESSION}): `[]` for a page that has drawn nothing yet, `'refused'` for a read that fails, `'unanswered'` for a read the page never answers (it fails at the client's bound). Unset, the read gets the answer of any other expression, which is no list. */
     pagePaints?: readonly string[] | 'refused' | 'unanswered'
-    /** What becomes of the document a server stop's paint read is bound to: `'new-document'` makes the main frame hold another document from the first timed-out screenshot on, while the isolated world made before it still answers (so only the second identity read can tell); `'committed-before-first-read'` makes the main frame hold another document from the first `Page.getFrameTree` on, whose commit event has not reached the run yet, as a document whose response headers were in transit when the server paused commits during the inspection (so every later read names it); `'world-lost'` makes every read in an isolated world fail, as a world whose document went away does; `'world-refused'` makes `Page.createIsolatedWorld` fail; `'world-without-id'` makes `Page.createIsolatedWorld` answer without an `executionContextId`, as an incomplete answer of a debugger's proxy does. Unset, the document stays and its world answers. */
+    /** What becomes of the document a server stop's paint read is bound to: `'new-document'` makes the main frame hold another document from the first timed-out screenshot on, while the isolated world made before it still answers (so only the second identity read can tell); `'committed-before-first-read'` makes the main frame hold another document from the first `Page.getFrameTree` on, whose commit event has not reached the run yet, as a document whose response headers were in transit when the server paused commits during the inspection (so every later read names it); `'world-lost'` makes every read in an isolated world fail, as a world whose document went away does; `'world-refused'` makes `Page.createIsolatedWorld` fail; `'world-without-id'` makes `Page.createIsolatedWorld` answer without an `executionContextId`, as an incomplete answer of a debugger's proxy does; `'frame-tree-without-frame'` makes `Page.getFrameTree` answer `{}`, as another incomplete answer does. Unset, the document stays and its world answers. */
     paintReadDocument?:
       | 'new-document'
       | 'committed-before-first-read'
       | 'world-lost'
       | 'world-refused'
       | 'world-without-id'
+      | 'frame-tree-without-frame'
     /** Makes the stand-in page refuse `Network.enable` with this message, as an editor's page channel without the Network domain does; by default the page enables it. */
     networkEnableRefusal?: string
     /** How the stand-in page answers the flush before a pause's `pageRequests` fact (the run's only quiet `Performance.getMetrics`): `timed-out` fails it with the client's timeout error, as an answer later than its bound does; `refused` fails it with an error answer. By default it answers at once. */
@@ -985,6 +992,11 @@ export async function configuredRuntimeHarness(
     url: string
     answer: () => void
     reject: (error: Error) => void
+  }[] = []
+  /** What reports each committed navigation to the run, held until a test calls `reportLateCommit` ({@link lateCommitReport}), oldest first. */
+  const lateCommitReports: {
+    report: () => void
+    reject?: (error: Error) => void
   }[] = []
   /** The page's commands held until the held navigation is answered ({@link navigationHoldsRendererCommands}), oldest first. */
   const commandsHeldByNavigation: {
@@ -1679,6 +1691,8 @@ export async function configuredRuntimeHarness(
       // A request the channel never answered fails with it, as the real channel's pending requests do.
       for (const held of heldNavigations.splice(0))
         held.reject(new Error('CDP disconnected'))
+      for (const late of lateCommitReports.splice(0))
+        late.reject?.(new Error('CDP disconnected'))
       for (const held of commandsHeldByNavigation.splice(0))
         held.reject(new Error('CDP disconnected'))
       onClose()
@@ -1758,6 +1772,8 @@ export async function configuredRuntimeHarness(
         evaluatedExpressions.push(parameters?.expression ?? '')
       // The main frame's document: its loader is the one the last commit named.
       if (method === 'Page.getFrameTree') {
+        // An incomplete answer of a debugger's proxy: no frame tree at all.
+        if (options.paintReadDocument === 'frame-tree-without-frame') return {}
         // A document that committed after the server paused, before this first read reached the page; its commit event has not reached the run.
         if (
           options.paintReadDocument === 'committed-before-first-read' &&
@@ -2008,6 +2024,32 @@ export async function configuredRuntimeHarness(
                 settleCommittedDocument()
                 resolve({})
               },
+            })
+          })
+        }
+        // The page commits now; the commit event, and with 'answer-and-event' the answer too, reach the run only when the test reports them.
+        if (options.lateCommitReport && options.serverRuntime) {
+          const url = String(parameters?.url)
+          const answer = {
+            frameId: 'main',
+            loaderId: `loader-${++navigationCount}`,
+          }
+          settleCommittedDocument()
+          const reportEvent = (): void =>
+            listeners.get('Page.frameNavigated')?.({
+              frame: { id: 'main', url, loaderId: answer.loaderId },
+            })
+          if (options.lateCommitReport === 'event') {
+            lateCommitReports.push({ report: reportEvent })
+            return answer
+          }
+          return new Promise<object>((resolve, reject) => {
+            lateCommitReports.push({
+              report: () => {
+                reportEvent()
+                resolve(answer)
+              },
+              reject,
             })
           })
         }
@@ -3043,7 +3085,12 @@ export async function configuredRuntimeHarness(
         },
       },
     }),
-    { setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout },
+    {
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout,
+      // The run reads the test's own Date, so a test that mocks Date.now steps the wall clock the run reads too.
+      ...(options.sharedDate ? { Date } : {}),
+    },
   )
   run = owned = new runtimeModule.ConfiguredBrowserRun({
     directory: join(repository.directory, '.runtime'),
@@ -3433,6 +3480,10 @@ export async function configuredRuntimeHarness(
       // The commit sends the page the commands it held, in the order they were sent.
       if (heldNavigations.length === 0)
         for (const held of commandsHeldByNavigation.splice(0)) held.release()
+    },
+    /** Reports to the run each navigation the page committed whose report was held ({@link lateCommitReport}): its `Page.frameNavigated`, and its answer when that was held too. @example harness.reportLateCommit() */
+    reportLateCommit(): void {
+      for (const late of lateCommitReports.splice(0)) late.report()
     },
     /** Commits another main-frame document with a new loader, as a redirect or a script's `location.replace` does, and says the page is now on this path. @example harness.commitMainFrame('/login') */
     commitMainFrame(path: string): void {

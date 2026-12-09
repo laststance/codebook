@@ -335,7 +335,7 @@ test('the frames help tells a chat that a browser stop image the paused page cou
   )
 })
 
-// protects=native C94-L3 and Cycle 0170 Task 11: the chat learns that a server stop's image can be unavailable while the stop keeps its source and values and the run goes on, that a page whose document committed and had drawn nothing yet makes the image absent and owed by no one, and that a stop before the document commits stays failed (Cycle 0170 /gstack-ship pass 1: the help named that stop, "the page's first bytes", as the absent case); earlier wording: unavailable in Cursor while the stop keeps its source and values and the run goes on, so it does not tell the learner the run failed; fails_when=the frames help omits the server stop's unavailable image or its reason; no_claim=the behaviour itself (stopImageUnavailable tests)
+// protects=native C94-L3 and Cycle 0170 Task 11: the chat learns that a server stop's image can be unavailable while the stop keeps its source and values and the run goes on, that a page whose document committed and had drawn nothing yet makes the image absent and owed by no one, and that a stop before the document commits stays failed (Cycle 0170 /gstack-ship pass 1: the help named that stop, "the page's first bytes", as the absent case), and that in the entry load the read is bound to the document the entry's own navigation named, also when the browser reports its commit after the pause (pass 3); earlier wording: unavailable in Cursor while the stop keeps its source and values and the run goes on, so it does not tell the learner the run failed; fails_when=the frames help omits the server stop's unavailable image or its reason; no_claim=the behaviour itself (stopImageUnavailable tests)
 test('the frames help tells a chat that a server stop whose page draws no image keeps its values and leaves the run going', async (context) => {
   // Arrange
   const help = await readHelp(context)
@@ -357,6 +357,12 @@ test('the frames help tells a chat that a server stop whose page draws no image 
   assert.ok(
     frames.includes(
       "A stop that holds the page's response before its document commits has no document of the requested page to read when the server pauses, so its image stays failed, as it does when the page had drawn, the read fails or another document committed after the server paused.",
+    ),
+  )
+  // Cycle 0170 /gstack-ship pass 3: in the entry load the pause is bound to the document the entry's own navigation named, also when the commit event reaches Codebook after the pause.
+  assert.ok(
+    frames.includes(
+      "in an isolated world of the main frame's document when the server paused (in the entry load, the document the entry's own navigation named, also when the browser reports that document's commit only after the pause)",
     ),
   )
   assert.equal(frames.includes('first bytes'), false)

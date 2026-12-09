@@ -196,7 +196,7 @@ function eightStopStudy(fact: PageRequestsFact): ConfiguredStudy {
   }
 }
 
-// Value: protects=AC 2 a format 26 study is written as .study.v26.json beside its .study.meta.v26.json and listed as v26, this Codebook reads formats up to 26, and format 28 is the first a newer Codebook writes (27 is read from Cycle 0170); fails_when=the storage table lacks v26, the catalog lists another format, the readable limit stays 25, or 27 is read; no_claim=which run makes a study format 26 (studyFormat26Rules.test.ts) or a live save
+// Value: protects=AC 2 a format 26 study is written as .study.v26.json beside its .study.meta.v26.json and listed as v26, this Codebook reads formats up to 27 (from Cycle 0170), and format 28 is the first a newer Codebook writes; fails_when=the storage table lacks v26, the catalog lists another format, the readable limit is not 27, or 28 is read; no_claim=which run makes a study format 26 (studyFormat26Rules.test.ts) or a live save
 test('a format 26 study is stored as .study.v26.json beside its sidecar, listed as v26, and 28 is saved by a newer Codebook', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-format-26-'))

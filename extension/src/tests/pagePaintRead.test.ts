@@ -98,3 +98,13 @@ test('a paint read without an answer does not read as undrawn', () => {
   // Assert
   assert.equal(undrawn, false)
 })
+
+// Value: protects=Cycle 0170 /gstack-ship pass 3 (Codex structured P2): a debugger's proxy that answers the paint read with {} (no result) gives no answer that proves anything, so the read does not read as undrawn and the timed-out image stays failed and the run partial; fails_when=reading the missing result throws, which failed the capture and ended the run; no_claim=which proxies answer this way
+test('a paint read answered without its result does not read as undrawn', () => {
+  // Arrange
+  const read = {}
+  // Act
+  const undrawn = isUndrawnPaintRead(read)
+  // Assert
+  assert.equal(undrawn, false)
+})
