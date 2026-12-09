@@ -298,7 +298,7 @@ test('the README describes module-evaluation pauses, preparation labels, the not
   assert.equal(section.includes('never at module scope'), false)
 })
 
-// Value: protects=Issue 429 Task 6, clauses (b) and (c), and the review round's withheld clause (ocr4): the README's replay sentences for a stop without an image say that a frame from the stop's own pause shows, that a stop whose image was withheld shows its withheld sentence there too in a recording of any version, that a recording of Codebook 0.2.166.0 or older (no pause time) shows a frame only from the image request on, that a recording of 0.2.165.0 or older now shows the stop's reason too, and that Codebook 0.2.166.0, and 0.2.165.0 or older for a study it can read, show a recording of 0.2.167.0 with such a stop (other than one whose pixels arrived before its capture failed) without its recorded source and values, in the paragraph's one version spelling (the review round's version sentences, ocr4); fails_when=a clause leaves the Server renders section, the Cycle 0170 sentence that replaced every frame of the inspection stays, or the sentence that said 0.2.166 and older open such a study as before (untrue of 0.2.165.0 for a format 27 study) returns; no_claim=the replay's behaviour (studyFormat27.test.ts and the Task 3 tests) and an older Codebook binary, which no test runs
+// Value: protects=Issue 429 Task 6, clauses (b) and (c), the review round's withheld clause (ocr4) and /gstack-ship fixing cycle 1 (outside voice 2): the README's replay sentences for a stop without an image say that a frame the browser drew at or after the moment Codebook received the stop's pause shows, that a stop whose image was withheld shows its withheld sentence there too in a recording of any version, that a recording of Codebook 0.2.166.0 or older (no pause time) shows a frame only from the image request on, that a recording of 0.2.165.0 or older now shows the stop's reason too, and that Codebook 0.2.166.0, and 0.2.165.0 or older for a study it can read, show a recording of 0.2.167.0 with such a stop (other than one whose pixels arrived before its capture failed) without its recorded source and values, in the paragraph's one version spelling (the review round's version sentences, ocr4); fails_when=a clause leaves the Server renders section, the Cycle 0170 sentence that replaced every frame of the inspection stays, the earlier sentence that let any frame recorded during the pause show (whose time the run gave as the frame's arrival) stays, or the sentence that said 0.2.166 and older open such a study as before (untrue of 0.2.165.0 for a format 27 study) returns; no_claim=the replay's behaviour (studyFormat27.test.ts and the Task 3 tests) and an older Codebook binary, which no test runs
 test('the README says which frame the replay shows at a stop without an image in new and older recordings, and what older Codebook shows of a new one', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -306,7 +306,7 @@ test('the README says which frame the replay shows at a stop without an image in
   const section = readme.slice(start, readme.indexOf('\n## ', start + 1))
   // Act
   const missing = [
-    "shows that reason in the Application pane for the stop's paused interval, unless the recording holds a frame from the stop's own pause, which then shows from its own time",
+    "shows that reason in the Application pane for the stop's paused interval, unless the recording holds a frame the browser drew at or after the moment Codebook received the stop's pause, which then shows from its own time",
     'A stop whose image was withheld shows its withheld sentence there too, in a recording of any version',
     "A recording saved by Codebook 0.2.166.0 or older holds no time of the pause, so at such a stop it shows a frame only from the moment Codebook asked for the stop's image",
     'A recording saved by Codebook 0.2.165.0 or older now shows that reason too, where it showed a frame from before the pause',
@@ -325,4 +325,5 @@ test('the README says which frame the replay shows at a stop without an image in
     section.includes('Codebook 0.2.166 and older play the film'),
     false,
   )
+  assert.equal(section.includes("a frame from the stop's own pause"), false)
 })

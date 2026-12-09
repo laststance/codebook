@@ -254,8 +254,31 @@ test('a server stop that paused before the page drew anything owes no image, and
   )
 })
 
-// Value: protects=Issue 429 Task 2 (criterion 3): a server stop whose image is not drawn journals, in its snapshot.committed entry, the time the run first received its pause (pausedMs) on the journal clock: no earlier than the last journal entry written before the server was hit, no later than the run's dap.stopped entry of that pause and no later than the stop's capture.requested entry, so the replay can show a frame recorded during the inspection; fails_when=the entry names no pausedMs (Cycle 0170), names a time taken after the pause was accepted or after the image was requested, or names a number that is not a time of this pause on the journal clock (0, the receipt's order count, a time noted before the server was hit: the review round's lower bound, ocr4); no_claim=the replay's use of it (studyFormat27.test.ts) and Chrome's or Next's own timing (the stand-in page and server pause on command)
-test('a server stop that paused before the page drew anything journals its pause time at its commit, after the server hit and no later than its image request', async (context) => {
+/**
+ * Finds, in a run's journal, the `snapshot.committed` entry of a stop and the `pausedWallMs` it names.
+ * @param events - The run's journal.
+ * @param snapshotId - The stop's id.
+ * @returns The entry and the number it names; `pausedWallMs` is `undefined` when the entry or the field is missing or is not a number.
+ * @example committedPauseOf(view.events, stop.id).pausedWallMs // => 1_765_000_001_000
+ */
+function committedPauseOf(
+  events: readonly { type: string; detail: unknown; wallTime: string }[],
+  snapshotId: string,
+) {
+  const committed = events.find(
+    (event) =>
+      event.type === 'snapshot.committed' &&
+      Reflect.get(Object(event.detail), 'snapshotId') === snapshotId,
+  )
+  const named: unknown = Reflect.get(Object(committed?.detail), 'pausedWallMs')
+  return {
+    committed,
+    pausedWallMs: typeof named === 'number' ? named : undefined,
+  }
+}
+
+// Value: protects=Issue 429 Task 2 (criterion 3) and /gstack-ship fixing cycle 1 (outside voice 2): a server stop whose image is not drawn journals, in its snapshot.committed entry, the wall time at which the run first received its pause (pausedWallMs, epoch milliseconds): no earlier than the wall time of the last journal entry written before the server was hit, no later than the wall time of the run's dap.stopped entry of that pause, and no later than the wall time of the stop's capture.requested entry, so the replay can compare it with the browser's own capture time of a frame; fails_when=the entry names no pausedWallMs, names the journal-clock time this cycle first wrote (pausedMs), a time taken after the pause was accepted or after the image was requested, or a number that is not a wall time of this pause (0, the receipt's order count, a time noted before the server was hit); no_claim=the replay's use of it (studyFormat27.test.ts), Chrome's or Next's own timing (the stand-in page and server pause on command), and that the browser's frame clock is this wall clock
+test('a server stop that paused before the page drew anything journals the wall time of its pause at its commit, after the server hit and no later than its image request', async (context) => {
   // Arrange and Act
   const { stop, view, journaledBeforeHit } = await serverStopImageTimedOut(
     context,
@@ -263,11 +286,7 @@ test('a server stop that paused before the page drew anything journals its pause
   )
   // Assert
   const lastBeforeHit = view.events[journaledBeforeHit - 1]
-  const committed = view.events.find(
-      (event) =>
-        event.type === 'snapshot.committed' &&
-        Reflect.get(Object(event.detail), 'snapshotId') === stop.id,
-    ),
+  const { committed, pausedWallMs } = committedPauseOf(view.events, stop.id),
     stopped = view.events.find(
       (event) =>
         event.type === 'dap.stopped' &&
@@ -278,21 +297,62 @@ test('a server stop that paused before the page drew anything journals its pause
         event.type === 'capture.requested' &&
         Reflect.get(Object(event.detail), 'phase') === 'paused-server',
     )
-  const pausedMs: unknown = Reflect.get(Object(committed?.detail), 'pausedMs')
   assert.equal(stop.pageDrawn, false)
   assert.ok(committed && stopped && requested && lastBeforeHit)
-  assert.equal(typeof pausedMs, 'number')
+  assert.equal(Reflect.has(Object(committed.detail), 'pausedMs'), false)
+  assert.ok(pausedWallMs !== undefined, 'the entry names pausedWallMs')
   assert.ok(
-    Number(pausedMs) >= lastBeforeHit.elapsedMs,
-    `pausedMs ${String(pausedMs)} is earlier than ${lastBeforeHit.type} at ${lastBeforeHit.elapsedMs}, journaled before the server hit`,
+    pausedWallMs >= Date.parse(lastBeforeHit.wallTime),
+    `pausedWallMs ${pausedWallMs} is earlier than ${lastBeforeHit.type} at ${lastBeforeHit.wallTime}, journaled before the server hit`,
   )
   assert.ok(
-    Number(pausedMs) <= stopped.elapsedMs,
-    `pausedMs ${String(pausedMs)} is later than dap.stopped at ${stopped.elapsedMs}`,
+    pausedWallMs <= Date.parse(stopped.wallTime),
+    `pausedWallMs ${pausedWallMs} is later than dap.stopped at ${stopped.wallTime}`,
   )
   assert.ok(
-    Number(pausedMs) <= requested.elapsedMs,
-    `pausedMs ${String(pausedMs)} is later than capture.requested at ${requested.elapsedMs}`,
+    pausedWallMs <= Date.parse(requested.wallTime),
+    `pausedWallMs ${pausedWallMs} is later than capture.requested at ${requested.wallTime}`,
+  )
+})
+
+// Value: protects=/gstack-ship pass 1 of Cycle 0171 (Codex structured P3): the journaled pause time is the earlier of the pause's two receipts: with the inspector's Debugger.paused received first and the wall clock stepped 60 s forward before the adapter's stopped, the snapshot.committed entry names the inspector's wall time, no later than the wall time read between the two receipts; fails_when=the writer takes the adapter's receipt (its wall time is 60 s later) or the receipt noted last; no_claim=which channel a real Chrome or proxy delivers first (the stand-in transport delivers on command), and the stepped clock's other effects (the pause's pageRequests window, which the wall-clock test above covers)
+test('a server stop whose inspector pause arrives before the adapter stopped journals the inspector’s receipt time', async (context) => {
+  // Arrange
+  const harness = await pagesServerRun(context, {
+    timedOutScreenshots: [SERVER_STOP_SCREENSHOT],
+    pagePaints: [],
+    sharedDate: true,
+  })
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  // Act: the inspector's pause, then the adapter's stopped at a wall time 60 s later
+  harness.server!.pauseCdp(PAGES_SERVER_HIT)
+  const wallBetweenReceipts = Date.now()
+  const steppedClock = context.mock.method(
+    Date,
+    'now',
+    () => wallBetweenReceipts + 60_000,
+  )
+  harness.server!.stopDap()
+  steppedClock.mock.restore()
+  const stop = await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the server stop committed',
+  )
+  harness.setDocumentReadyState('complete')
+  await harness.run.continue('server', stop.pause)
+  await prepared
+  await waitUntil(
+    () => harness.run.view().status === 'completed',
+    'the run went on to its end',
+  )
+  await harness.run.stop()
+  // Assert
+  const { pausedWallMs } = committedPauseOf(harness.run.view().events, stop.id)
+  assert.ok(pausedWallMs !== undefined, 'the entry names pausedWallMs')
+  assert.ok(
+    pausedWallMs <= wallBetweenReceipts,
+    `pausedWallMs ${pausedWallMs} is later than ${wallBetweenReceipts}, read between the inspector's and the adapter's receipts`,
   )
 })
 

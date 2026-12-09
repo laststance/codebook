@@ -74,6 +74,7 @@ export const recordingFrameSchema = z
     height: z.number().int().positive().max(MAX_RECORDING_DIMENSION_PX),
     kind: z.enum(['stream', 'phase']),
     phase: capturePhaseSchema.optional(),
+    // When the browser captured a stream frame, in seconds since the epoch (the screencast's own timestamp); absent for a phase image and when the browser named none.
     browserTimestamp: z.number().finite().optional(),
   })
   .refine(
@@ -208,8 +209,8 @@ export const recordingContextSchema = z.strictObject({
     .array(
       z.strictObject({
         phase: capturePhaseSchema,
-        // When the run first received the stop's pause; kept only on a stop's phase without an image, because Codebook 0.2.166 and older refuse the key (Cycle 0171, decision D2).
-        pausedMs: elapsed.optional(),
+        // The wall time, in epoch milliseconds, at which the run first received the stop's pause, compared with a frame's `browserTimestamp`; kept only on a stop's phase without an image, because Codebook 0.2.166 and older refuse the key (Cycle 0171, decision D2).
+        pausedWallMs: z.number().finite().positive().optional(),
         requestedMs: elapsed.optional(),
         pixelsMs: elapsed.optional(),
         hash: recordingHashSchema.optional(),

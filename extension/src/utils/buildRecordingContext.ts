@@ -34,10 +34,10 @@ const interpretationDetailSchema = z.object({
   id: z.uuid(),
   snapshotId: z.string(),
 })
-/** The detail of a `snapshot.committed` entry; a journal written before Cycle 0171 names no `pausedMs`. */
+/** The detail of a `snapshot.committed` entry; a journal written before Cycle 0171 names no `pausedWallMs`. */
 const committedSnapshotDetailSchema = z.object({
   snapshotId: z.string(),
-  pausedMs: z.number().finite().nonnegative().optional(),
+  pausedWallMs: z.number().finite().positive().optional(),
 })
 
 /** One capture entry of a phase and pause, with its detail read by {@link phaseDetailSchema}. */
@@ -71,17 +71,17 @@ function missedImageOf(
 }
 
 /**
- * Gives when the run first received a stop's pause, for that stop's phase whose image was never taken: the `pausedMs` of the stop's `snapshot.committed` entry.
- * Why it exists: at a stop without an image the replay shows a frame recorded from the pause on and replaces an earlier one with the stop's reason ({@link projectRecording}); the observation's own time is its commit, after the stop's inspection and the image's 3 s wait, and the image request also comes after the inspection, so a frame recorded during the pause was replaced (Cycle 0171, Task 2). A phase with an image keeps no pause time, because Codebook 0.2.166 and older refuse the key (decision D2). Called by {@link buildRecordingContext} for each phase entry.
+ * Gives the wall time at which the run first received a stop's pause, for that stop's phase whose image was never taken: the `pausedWallMs` of the stop's `snapshot.committed` entry.
+ * Why it exists: at a stop without an image the replay shows a frame the browser captured from the pause on and replaces an earlier one with the stop's reason ({@link projectRecording}). The decision takes the browser's own capture time of the frame, not the time the run received it: a frame drawn before the pause can arrive after it (Cycle 0171, `/gstack-ship` pass 1, outside voice), so a pause time on the run's journal clock let it show at the stop. A phase with an image keeps no pause time, because Codebook 0.2.166 and older refuse the key (decision D2). Called by {@link buildRecordingContext} for each phase entry.
  * @param events - The run's journal.
  * @param snapshotId - The phase's observation's id; `undefined` for a phase of no stop.
  * @param hasPixels - Whether the phase's image arrived (`capture.response-received`).
  * @returns
- * - The `pausedMs` the stop's `snapshot.committed` entry names, for a stop's phase without pixels
- * - `undefined` for a phase of no stop, a phase with pixels, or a journal whose entry names no `pausedMs` (a run of Codebook 0.2.166 or older)
- * @example pausedMsOf([{ type: 'snapshot.committed', elapsedMs: 4600, detail: { snapshotId: 'server-session:1', pausedMs: 1000 } }], 'server-session:1', false) // => 1000
+ * - The `pausedWallMs` the stop's `snapshot.committed` entry names, for a stop's phase without pixels
+ * - `undefined` for a phase of no stop, a phase with pixels, or a journal whose entry names no `pausedWallMs` (a run of Codebook 0.2.166 or older)
+ * @example pausedWallMsOf([{ type: 'snapshot.committed', elapsedMs: 4600, detail: { snapshotId: 'server-session:1', pausedWallMs: 1_765_000_001_000 } }], 'server-session:1', false) // => 1_765_000_001_000
  */
-function pausedMsOf(
+function pausedWallMsOf(
   events: readonly RecordedEvent[],
   snapshotId: string | undefined,
   hasPixels: boolean,
@@ -89,13 +89,11 @@ function pausedMsOf(
   // Only a stop's phase without an image keeps its pause time.
   if (snapshotId === undefined || hasPixels) return undefined
   for (const event of events) {
+    // An entry of another type is skipped before its detail is read.
+    if (event.type !== 'snapshot.committed') continue
     const committed = committedSnapshotDetailSchema.safeParse(event.detail).data
-    // The stop's own commit names its pause time; another stop's commit, or an entry of another type, is skipped.
-    if (
-      event.type === 'snapshot.committed' &&
-      committed?.snapshotId === snapshotId
-    )
-      return committed.pausedMs
+    // The stop's own commit names its pause time; another stop's commit is skipped.
+    if (committed?.snapshotId === snapshotId) return committed.pausedWallMs
   }
   return undefined
 }
@@ -143,7 +141,11 @@ export function buildRecordingContext(
         isDeepStrictEqual(observation.pause, pixels.detail.pause)
       phases.push({
         phase,
-        pausedMs: pausedMsOf(events, observation?.id, pixels !== undefined),
+        pausedWallMs: pausedWallMsOf(
+          events,
+          observation?.id,
+          pixels !== undefined,
+        ),
         requestedMs: request?.elapsedMs,
         pixelsMs: pixels?.elapsedMs,
         hash: pixels?.detail.hash,
