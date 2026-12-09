@@ -101,6 +101,19 @@ test('the README says the publisher refuses a Wiki folder or a candidate folder 
   )
 })
 
+// Value: protects=the learner's README, in the scratch-folder paragraph, says how to keep a Wiki run's kept scripts out of commits: `.codebook/scratch/` in the project's .gitignore, which Codebook does not change, since `git add .codebook` would commit them with the Wiki; fails_when=the README loses the .gitignore sentence; why_new=Cycle 0170 /gstack-ship pass 1 (Red Team: every run now leaves its scripts, and nothing keeps them out of a commit of .codebook); seam=none; no_claim=what a learner's .gitignore holds, or that Codebook writes none (no code path writes one)
+test('the README says how to keep a Wiki run’s kept scripts out of commits with .codebook/scratch/ in the project’s .gitignore', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      "Because the scripts stay, `git add .codebook` would commit them with the Wiki: add `.codebook/scratch/` to your project's `.gitignore` to keep them out of your commits (Codebook does not change that file).",
+    ),
+  )
+})
+
 // Value: protects=the learner's README names the coverage rule the generator enforces; fails_when=the README says nothing about a refused Wiki that leaves code unexplained (C113-W1); why_new=the renderer gained the refusal in Cycle 0113; seam=none; no_claim=the refusal's exact wording
 test('the README says the generator refuses a Wiki that leaves an included code file unexplained', async () => {
   // Arrange / Act
