@@ -45,6 +45,45 @@ function savedImageOfStop(
 }
 
 /**
+ * Tells whether a recording phase missed an image the run asked for and holds no reason of its own, the only phase that may take the saved study's sentence.
+ * Called by {@link savedReasonOf} before it looks for the stop's saved image entry.
+ * @param phase - One phase entry of the stored context.
+ * @returns
+ * - `true` when the phase holds `requestedMs` and has no `hash` and no `reason`
+ * - `false` otherwise: an image the run never asked for (a required inspection failed before the request) was not missed, and its saved entry holds the inspection's failure, not why the image is missing
+ * @example
+ * missedRequestedImage({ phase: 'paused-server', snapshotId: 'server-session:1', requestedMs: 1500 }) // => true
+ * missedRequestedImage({ phase: 'paused-server', snapshotId: 'server-session:1' }) // => false
+ */
+function missedRequestedImage(phase: RecordingPhase): boolean {
+  return (
+    phase.requestedMs !== undefined &&
+    phase.hash === undefined &&
+    phase.reason === undefined
+  )
+}
+
+/**
+ * Gives the sentence a saved image entry keeps for a missing image, for the phase {@link savedReasonOf} matched to it.
+ * Called by {@link savedReasonOf} with the stop's entry from {@link savedImageOfStop}.
+ * @param image - The stop's saved image entry, or `undefined` when the study holds none.
+ * @returns
+ * - The entry's `reason`, cut to {@link RECORDING_REASON_LIMIT_CHARS}, when the entry is `failed` or `absent` and its sentence is not empty
+ * - `undefined` for a `pending` or `captured` entry, for no entry, and for an empty saved sentence
+ * @example
+ * missingImageSentenceOf({ phase: 'paused-server', status: 'failed', reason: 'Late.' }) // => 'Late.'
+ * missingImageSentenceOf(undefined) // => undefined
+ */
+function missingImageSentenceOf(
+  image: SavedImages[number] | undefined,
+): string | undefined {
+  // Only an image the run missed (failed) or did not owe (absent) says why; a pending or captured one, or none, says nothing.
+  if (image?.status !== 'failed' && image?.status !== 'absent') return undefined
+  // An empty saved sentence says nothing, and a context's reason holds at least one character.
+  return image.reason.slice(0, RECORDING_REASON_LIMIT_CHARS) || undefined
+}
+
+/**
  * Gives the sentence the saved study keeps for a stop's missing image, for a recording phase that has none of its own and whose image the run asked for.
  * Called by {@link withSavedImageReasons} for each phase of the context.
  * @param phase - One phase entry of the stored context.
@@ -62,25 +101,12 @@ function savedReasonOf(
   captures: SavedImages,
   observations: RecordingContext['study']['observations'],
 ): string | undefined {
-  // Only a stop's phase that holds neither an image nor a reason of its own takes the saved sentence.
-  if (
-    phase.snapshotId === undefined ||
-    phase.hash !== undefined ||
-    phase.reason !== undefined
-  )
+  // Only a stop's phase that missed a requested image and holds no reason of its own takes the saved sentence.
+  if (phase.snapshotId === undefined || !missedRequestedImage(phase))
     return undefined
-  // An image the run never asked for (a required inspection failed before the request) was not missed: its saved entry holds the inspection's failure, not why the image is missing.
-  if (phase.requestedMs === undefined) return undefined
-  const image = savedImageOfStop(
-    captures,
-    observations,
-    phase.phase,
-    phase.snapshotId,
+  return missingImageSentenceOf(
+    savedImageOfStop(captures, observations, phase.phase, phase.snapshotId),
   )
-  // Only an image the run missed (failed) or did not owe (absent) says why; a pending or captured one, or none, says nothing.
-  if (image?.status !== 'failed' && image?.status !== 'absent') return undefined
-  // An empty saved sentence says nothing, and a context's reason holds at least one character.
-  return image.reason.slice(0, RECORDING_REASON_LIMIT_CHARS) || undefined
 }
 
 /**
