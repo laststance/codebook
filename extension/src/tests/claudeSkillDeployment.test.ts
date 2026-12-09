@@ -20,11 +20,11 @@ import {
 } from '../cursorSkillDeployment'
 
 import { removeTestFolder } from './utils/removeTestFolder'
+import { writeSkillReferences } from './utils/writeSkillReferences'
 
 const PUBLISHER_MARKER = '{{CODEBOOK_PUBLISHER_PATH}}'
 const INITIAL_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nPublish with node ${PUBLISHER_MARKER}.\n`
-const NEXT_SKILL =
-  '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first.\n'
+const NEXT_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first. Publish with node ${PUBLISHER_MARKER}.\n`
 
 /** Creates an isolated package with its publisher, a private storage folder and a user home for the Claude Code skill deployment. @example await fixture(t) // { extensionPath, storageRoot, homeRoot, skillFolder, targetPath, sourcePath, publisherPath } */
 async function fixture(context: {
@@ -45,6 +45,7 @@ async function fixture(context: {
     join(sourceDirectory, 'publish-wiki.mjs'),
     'console.log("publisher");\n',
   )
+  await writeSkillReferences(sourceDirectory)
   return {
     directory,
     extensionPath,
@@ -176,7 +177,10 @@ test('Claude Code setup updates an outdated receipted skill to the new packaged 
   // Assert
   assert.equal(updated.status, 'updated')
   assert.equal(updated.version, '1.0.1')
-  assert.equal(await readFile(paths.targetPath, 'utf8'), NEXT_SKILL)
+  assert.equal(
+    await readFile(paths.targetPath, 'utf8'),
+    NEXT_SKILL.replaceAll(PUBLISHER_MARKER, paths.publisherPath),
+  )
 })
 
 // Value: protects=the check a window runs before relying on an earlier Claude Code setup: a current receipted skill reads as current, a deleted skill file is refused with a sentence that names Claude Code and the setup command, and running setup again restores it; fails_when=a missing skill passes as current, the sentence names another editor, or setup does not restore the file

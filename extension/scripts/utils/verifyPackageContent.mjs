@@ -5,6 +5,7 @@ import { isBuiltin } from 'node:module'
 import { parseStringPromise } from 'xml2js'
 
 import { PACKAGE_MANIFEST_PATH } from './packageConstants.mjs'
+import { verifyBundledSkillFiles } from './verifyBundledSkillFiles.mjs'
 
 export const REQUIRED_PACKAGE_FILES = [
   'package.json',
@@ -23,6 +24,9 @@ export const REQUIRED_PACKAGE_FILES = [
   'src/assets/book.svg',
   'src/assets/learning.svg',
   'skills/codebook/SKILL.md',
+  'skills/codebook/references/browser-and-server-runs.md',
+  'skills/codebook/references/test-extension-script-runs.md',
+  'skills/codebook/references/deepwiki.md',
   'skills/codebook/publish-wiki.mjs',
   'skills/codebook/render-wiki.mjs',
   'skills/codebook/render-wiki-diagrams.mjs',
@@ -45,6 +49,8 @@ export async function verifyPackageContent(entries, expectedFiles) {
     undefined,
     `Development-only tool entered the package: ${developmentTool}`,
   )
+  // The skill's files are checked by name before the closed inventory, whose refusal would say only "missing or extra entries".
+  verifyBundledSkillFiles(entries)
   const bytes = (path) => {
     const content = entries.get(`extension/${path}`)
     assert.ok(content, `Missing package file: ${path}`)
@@ -280,17 +286,6 @@ export async function verifyPackageContent(entries, expectedFiles) {
       (command) => command.command === 'codebook.setupAiChat',
     ),
     'Ordinary editor chat setup command is missing.',
-  )
-  const skill = bytes('skills/codebook/SKILL.md').toString('utf8')
-  assert.match(
-    skill,
-    /^---\nname: codebook\ndescription: [^\n]+\nmetadata:\n  version: "\d+\.\d+\.\d+"\n---\n/,
-    'Missing canonical versioned codebook skill.',
-  )
-  assert.doesNotMatch(
-    skill,
-    /\b(?:Authorization\s*:|Bearer\s+\S+|https?:\/\/(?:127\.0\.0\.1|localhost)\b|[a-f0-9]{64}\b)/i,
-    'Bundled skill contains connection-like or temporary identity material.',
   )
   const rawXml = entries.get('extension.vsixmanifest').toString('utf8')
   assert.ok(!/<!DOCTYPE|<!ENTITY/i.test(rawXml), 'Unsupported XML declaration.')

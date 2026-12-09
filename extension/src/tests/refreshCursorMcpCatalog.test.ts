@@ -44,6 +44,7 @@ import {
   LINK_NOT_ALLOWED,
 } from './utils/createLinkIfAllowed'
 import { idleChild } from './utils/idleChild'
+import { installBundledSkill } from './utils/installBundledSkill'
 import { loadModule } from './utils/loadModule'
 import { loadOpenWithoutFollowing } from './utils/loadOpenWithoutFollowing'
 import { realProcessStart } from './utils/realProcessStart'
@@ -936,11 +937,7 @@ test('after the learner removes a link at Cursor’s settings folder, or renames
   const directory = await mkdtemp(join(tmpdir(), 'codebook-cursor-mcp-'))
   context.after(() => removeTestFolder(directory))
   const extensionPath = join(directory, 'extension')
-  await mkdir(join(extensionPath, 'skills', 'codebook'), { recursive: true })
-  await writeFile(
-    join(extensionPath, 'skills', 'codebook', 'SKILL.md'),
-    '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nUse codebook_status first.\n',
-  )
+  await installBundledSkill(extensionPath)
   const homeWithLink = join(directory, 'home-with-link'),
     homeWithFile = join(directory, 'home-with-file')
   await mkdir(join(homeWithLink, 'dotfiles-cursor'), { recursive: true })
@@ -1034,11 +1031,7 @@ test('a refresh and a removal of the Cursor MCP config that find no Cursor setti
     storageRoot = join(directory, 'storage'),
     homeRoot = join(directory, 'home'),
     cursorPath = join(homeRoot, '.cursor')
-  await mkdir(join(extensionPath, 'skills', 'codebook'), { recursive: true })
-  await writeFile(
-    join(extensionPath, 'skills', 'codebook', 'SKILL.md'),
-    '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nUse codebook_status first.\n',
-  )
+  await installBundledSkill(extensionPath)
   await mkdir(homeRoot)
 
   // Act

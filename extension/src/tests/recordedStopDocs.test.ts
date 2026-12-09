@@ -7,6 +7,8 @@ import { expoWebHelp } from '../expoWebHelp'
 import { operationsHelp } from '../operationsHelp'
 import { viteHelp } from '../viteHelp'
 
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
+
 /**
  * Reads a file the extension package ships; tests run from `dist/tests`.
  * @param segments - The path below the package root.
@@ -61,11 +63,13 @@ test('the apiServer help sends a deadline-bound request to recorded stops and ex
 // Value: protects=the bundled skill 1.0.105 and the README tell the chat and the learner about hold record only from API 1.43, with the deadline rule and the replay note; fails_when=the version, a rule sentence or the README bullet is missing; no_claim=how the chat behaves in a host
 test('the skill and the README describe recorded stops from API 1.43 with the deadline rule', async () => {
   // Arrange
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   const readme = await readPackaged('README.md')
   // Act
   const missingFromSkill = [
-    'metadata:\n  version: "1.0.108"\n',
     'With API 1.43 or later',
     'declare `hold: "record"` on its server stops',
     "explain the recorded stops in order after the operation's result",
@@ -84,11 +88,12 @@ test('the skill and the README describe recorded stops from API 1.43 with the de
     '`recordedStops`',
     "recorded values are in the saved replay's native debugger",
     'refused `STALE_PAUSE`',
-    'updates to **1.0.108**',
+    'updates to **1.1.0**',
     'is saved as format 24 (`.study.v24.json`)',
     'a Codebook older than API 1.43 lists it as saved by a newer Codebook',
   ].filter((phrase) => !readme.includes(phrase))
   // Assert
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.deepEqual(missingFromSkill, [])
   assert.deepEqual(missingFromReadme, [])
 })

@@ -12,6 +12,7 @@ import type * as ExtensionModule from '../extension'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { defer } from './utils/defer'
+import { installBundledSkill } from './utils/installBundledSkill'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -53,6 +54,7 @@ async function claudeWindow(
   const extensionPath = join(directory, 'extension'),
     storageRoot = join(directory, 'storage')
   await mkdir(extensionPath)
+  await installBundledSkill(extensionPath)
   await mkdir(storageRoot)
   const commands = new Map<string, Command>(),
     state = new Map<string, unknown>()

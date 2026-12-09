@@ -12,24 +12,10 @@ import {
   WIKI_CONTEXT_WINDOW_TRAIL_LINES,
 } from '../constants'
 
-/**
- * Reads the bundled `SKILL.md`, the skill the extension ships and Cursor's setup copies, so a test can pin a sentence of its Wiki route.
- *
- * Tests run from `dist/tests`, so the path climbs two folders to the extension root. Called by the skill tests of this file.
- *
- * @returns The skill's text.
- *
- * @example
- * ```ts
- * const skill = await readBundledSkill()
- * assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
- * ```
- */
-const readBundledSkill = (): Promise<string> =>
-  readFile(
-    join(__dirname, '..', '..', 'skills', 'codebook', 'SKILL.md'),
-    'utf8',
-  )
+import {
+  BUNDLED_SKILL_FILES,
+  readBundledSkillFile,
+} from './utils/readBundledSkillFile'
 
 /**
  * Reads the packaged `README.md`, the learner's documentation, so a test can pin the sentence that describes a Wiki rule.
@@ -50,10 +36,11 @@ const readPackagedReadme = (): Promise<string> =>
 // Value: protects=the Wiki route tells the chat AI that every included code file needs a citation or a coverageExceptions entry with its reason, before the renderer refuses it; fails_when=the skill (from 1.0.88) loses the coverage sentence and the chat learns of the rule only from a refusal it may answer by excepting application modules (C113-W1); why_new=skill 1.0.87 never asked for coverage, and a 6-page Wiki citing 32 of 71 sources published; seam=none; no_claim=how thoroughly a chat model explains each file
 test('the bundled skill 1.0.105 asks the Wiki generator to cite every included code file or name it as an exception with a reason', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     skill.includes(
       'Every included code file must be cited by a page `sources` list, a diagram node or edge, or an inline editor source link, or be listed under optional `coverageExceptions`',
@@ -93,10 +80,11 @@ test('the README says the generator refuses a Wiki that indexes environment file
 // Value: protects=the Wiki route tells the chat AI every credential file name the renderer refuses, so it keeps them out of includedSources at the start instead of meeting the refusal; fails_when=the skill (from 1.0.92) loses the sentence or a name the renderer refuses (Cycle 0116: Cursor's agent indexed the tracked .env.e2e and .env.test of P07 nsx); why_new=Cycle 0116 review round (CodeRabbit: the skill named no credential file); seam=none; no_claim=that a chat model follows the sentence, which the native credential check covers
 test('the bundled skill 1.0.105 names every credential file the renderer refuses and asks for them under excludedPaths', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     skill.includes(
       'Never index a file that can hold credentials, whatever it is used for: an environment file (`.env`, `.env.*`, `.env-*`, `.env_*`, `*.env`, `.envrc`, `.dev.vars`) or a file in a `.env` folder, a private key, key store or variables file (`.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.p8`, `.ppk`, `.tfvars`), an SSH private key (`id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, with or without `_sk`), or an `.npmrc`, `.netrc`, `.pgpass`, `.pypirc`, `.htpasswd`, `.git-credentials`, `credentials` or `credentials.json` file; list each under `excludedPaths`, because the renderer refuses a Wiki whose `includedSources` holds one.',
@@ -104,13 +92,14 @@ test('the bundled skill 1.0.105 names every credential file the renderer refuses
   )
 })
 
-// Value: protects=the Wiki route tells the chat AI how to cover a repository of several hundred code files: a chapter per package, an Examples chapter whose pages cite each family's files, a Testing page citing the tests, source lists built by a scratch script, examples and tests kept out of excludedPaths, and work that goes on until the Wiki is published; fails_when=the skill (from 1.0.91) loses the paragraph, and a large repository's Wiki again leaves examples and tests out through excludedPaths (C114-W2) or excepts learner files (C114-W1), or a chat ends its turn with an unpublished candidate (Cycle 0114 E1 run 1); why_new=Cycle 0114 H3 held in Cursor on TanStack/query, 2,498 code files; seam=none; no_claim=that a chat model follows the paragraph, which the native reruns check
+// Value: protects=the Wiki route tells the chat AI how to cover a repository of several hundred code files: a chapter per package, an Examples chapter whose pages cite each family's files, a Testing page citing the tests, source lists built by a scratch script, or by commands that need no script where --prepare reported no scratch folder, examples and tests kept out of excludedPaths, and work that goes on until the Wiki is published; fails_when=the skill (from 1.0.91) loses the paragraph, and a large repository's Wiki again leaves examples and tests out through excludedPaths (C114-W2) or excepts learner files (C114-W1), or a chat ends its turn with an unpublished candidate (Cycle 0114 E1 run 1), or the source-list sentence again asks for a scratch script where --prepare reported no scratch folder (Cycle 0169 final-range Codex P1-6); why_new=Cycle 0114 H3 held in Cursor on TanStack/query, 2,498 code files; seam=none; no_claim=that a chat model follows the paragraph, which the native reruns check
 test('the bundled skill 1.0.105 tells the Wiki of a large repository to cite its examples and tests in Examples and Testing pages instead of leaving them out', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     skill.includes(
       '**Large repositories.** When the included code reaches several hundred files (a monorepo of packages, examples and tests), plan the tree from the folder layout before reading files one by one, and cover every kind of code the repository holds:',
@@ -138,7 +127,7 @@ test('the bundled skill 1.0.105 tells the Wiki of a large repository to cite its
   )
   assert.ok(
     skill.includes(
-      "Build these source lists, and `includedSources` with its hashes, with a script in `.codebook/scratch/` that applies step 1's exclusions, instead of by hand",
+      "Build these source lists, and `includedSources` with its hashes, with a script in that `scratch` folder that applies step 1's exclusions (or, when `--prepare` reported no `scratch` folder, with commands that need no script), instead of by hand",
     ),
   )
   assert.ok(
@@ -153,30 +142,39 @@ test('the bundled skill 1.0.105 tells the Wiki of a large repository to cite its
   )
 })
 
-// Value: protects=the chapter tree a learner navigates: a child page details part of its parent, and peers (packages, adapters, example families) sit side by side in one section; fails_when=the skill (from 1.0.91) loses the parent sentence, and a section's first page again becomes the parent of unrelated peers (C114-W4: Solid, Svelte, Angular, Preact and Lit Query under "Vue Query"); why_new=Cycle 0115 (C114-W4 nominal parents); Cycle 0116 adds the shared library (VS Code's P07 Wiki put the root lib/ utilities under the frontend state page); seam=none; no_claim=that a chat model follows the sentence, which the native tree check covers
+// Value: protects=the chapter tree a learner navigates: a child page details part of its parent, and peers (packages, adapters, example families) sit side by side in one section; fails_when=the skill (from 1.0.91) loses the parent sentence, and a section's first page again becomes the parent of unrelated peers (C114-W4: Solid, Svelte, Angular, Preact and Lit Query under "Vue Query"), or any file of the skill (SKILL.md or a reference) again makes a child page "a child page in a chapter of closely related packages"; why_new=Cycle 0115 (C114-W4 nominal parents); Cycle 0116 adds the shared library (VS Code's P07 Wiki put the root lib/ utilities under the frontend state page); seam=none; no_claim=that a chat model follows the sentence, which the native tree check covers
 test('the bundled skill 1.0.105 gives a page a parent only when it details part of that parent, and keeps peers, a shared library among them, side by side in one section', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+  const skillEntry = await readBundledSkillFile('SKILL.md')
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     skill.includes(
       "An optional `parent` names a page in the same section to make a chapter tree: give a page a `parent` only when it details part of that parent's subject (one of its modules, flows, example families or test areas); peers, such as several packages, adapters or example families, or a shared library beside the code that uses it, stay without a `parent` in one `section`, which the reader lists together; the child pages the depth floor asks for are the module, flow, example-family or test-area pages under the page they detail.",
     ),
   )
   assert.ok(
-    !skill.includes('a child page in a chapter of closely related packages'),
+    !wholeSkill.includes(
+      'a child page in a chapter of closely related packages',
+    ),
   )
 })
 
 // Value: protects=the chapter tree a learner navigates: each section with child pages opens at a page about its whole unit, and a page about one part never holds the unit's other parts (Cycle 0116 found VS Code's Copilot Chat with GPT-6.1 Terra hanging the input, notification and post components under "common layout and navigation" on P07 nsx, 3 of 22 children); fails_when=the skill (from 1.0.93) loses the whole-unit rule, or (from 1.0.94) the shared library among the peer units, or (from 1.0.95) the check of the tree the publish refusal shows and the --checked-tree digest to publish with, so the agent is never asked to put a unit's parts under it, to keep a shared library beside its users, or to check the tree before publishing; why_new=Cycle 0117 (C116-E1-1; C117-E2-1, where Cursor's agent hung a page mostly about the root lib/ that all three runtimes import under "Frontend application"; C117-E2-2, where Cursor's agent ran the preview three times and still published "Build tooling" holding the infrastructure's CI and hosting pages); seam=none (the packaged skill text); no_claim=that an editor AI follows the rule, which only the native E1 and E2 runs show
 test('the bundled skill 1.0.105 puts every part of a unit under the page about the whole unit, keeps peer units and shared libraries side by side, and checks the tree the publish refusal shows before publishing with its digest', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     skill.includes(
       "When one unit (a single package, app, runtime, folder or suite) is split into pages, the page about the whole unit is the `parent` of its parts: its title covers every page of the unit, so each part reads as a part of that title. A page whose title names only some of the unit (one group of components, one flow, one kind of test) is a part, a peer of the unit's other parts and never their `parent`. A section that lists several peer units (packages, adapters, example families, or a shared library that several units import) needs no page above them; each peer unit applies this rule to its own pages.",
@@ -210,10 +208,11 @@ test('the README says every part of a unit hangs under the page about the whole 
 // Value: protects=the Wiki pages a learner reads explain the repository only: no text about the Wiki's own generation, and no rule of the project the project's files do not hold; fails_when=the skill (from 1.0.96) loses the sentences that keep the editor AI's own instructions, user rules and editor settings out of the articles and ask it to name a repository convention only from a cited file, so a page can again present the agent's rules as the project's (Cycle 0117 run C: Cursor's agent wrote "Prefer DAMP over clever helpers ... the Arrange/Act/Assert comments the workspace rule asks for" on P07 nsx's unit-test page, a rule no file of nsx holds, and a sentence about how the Wiki attached its test sources, leaving that page at 64% explanation), or (from 1.0.98) the sentence that keeps the terms of the agent's own instructions out of the articles (run D: "so those specs stay DAMP" on the end-to-end test page, a style no file of nsx names); why_new=Cycle 0117 (C117-E2-3, hypotheses D and E); seam=none (the packaged skill text); no_claim=that an editor AI follows the rule, which only the native runs show
 test('the bundled skill 1.0.105 asks the editor AI to write only about the repository, to name a convention of the repository only from a file the page cites, and to keep the terms of its own instructions out', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     skill.includes(
       "Write about the repository and nothing else: a sentence about this Wiki, how it was generated or why a page lists its sources explains no code, and your own instructions, user rules and editor settings are not the repository's. Describe a convention of the repository, such as how its tests are named or written, only from a file of the repository that the page cites, and never present general advice as its rule.",
@@ -255,7 +254,7 @@ test('the README says a large repository gets a chapter per package, an Examples
 // Value: protects=the Wiki route tells the chat AI the depth floors the renderer enforces (child pages, pages per file, a diagram on every page, counted explanation per page and per file with CJK counted twice, and what does not count) and the learner's README says the generator refuses a thin Wiki and what counts as explanation; fails_when=the skill or the README loses the depth sentence and a flat 7-page Wiki with one diagram is published (C113-W3), or a Wiki of templates is written because the chat does not know they do not count (C114-W4); why_new=the renderer gained the depth refusal in Cycle 0113 and counted explanation in Cycle 0115; seam=none; no_claim=how deep a chat model's articles really are
 test('the skill and the README say a Wiki too thin for its code is refused: no child pages, too few diagrams or too little explanation', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('references/deepwiki.md')
   const readme = await readPackagedReadme()
 
   // Assert
@@ -349,7 +348,7 @@ const readRenderer = (): Promise<string> =>
 test('the renderer enforces the same depth floors the bundled skill states', async () => {
   // Arrange
   const renderer = await readRenderer()
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('references/deepwiki.md')
 
   // Act
   const constants = Object.fromEntries(
@@ -406,10 +405,11 @@ test('the renderer enforces the same depth floors the bundled skill states', asy
 // Value: protects=the Wiki route tells the chat AI, before the renderer refuses it, that each package page of a workspace names what the package imports from another workspace package; fails_when=the bundled skill (from 1.0.98) loses the workspace sentence of its article step or stops saying that the renderer refuses a Wiki that leaves it out; why_new=Cycle 0118 (H1 E1 and E2, step 2: neither host's P08 Wiki said what the Expo app and the Hono API take from the shared package); seam=none; no_claim=that the chat AI follows the sentence (the renderer's refusal and the native rerun prove that)
 test('the bundled skill 1.0.105 asks each package page of a workspace to name what the package imports from another workspace package', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     skill.includes(
       "a page whose listed sources lie mostly in one package is that package's page. For each other workspace package that package's code imports, one paragraph of one of its pages names the imported package and a function or schema the code uses from it at runtime, says what for, and cites a file of the package that imports it. Types, constants written in capitals and imports made only by tests or fixtures need no mention, and one precise sentence per imported package is enough, not a list of imports. The renderer refuses a Wiki whose package pages leave that out, naming the package and what it imports.",
@@ -420,7 +420,7 @@ test('the bundled skill 1.0.105 asks each package page of a workspace to name wh
 // Value: protects=an update corrects every page that states a changed rule, not only the pages that cite the changed file; fails_when=the bundled skill (from 1.0.98) loses the update step's sentence that a page describing changed behavior is affected whether or not it cites the file, or stops naming the overview and architecture pages, or stops asking that the changed lines themselves be cited; why_new=Cycle 0118 (H1 E2 step 7: Cursor's update refreshed the stats page and left the overview saying idle spans are those "longer than" the threshold; H1 E1 step 7: VS Code's corrected statement cited only the first line of segmentsInRange, not the changed comparison); seam=none; no_claim=that the chat AI finds every such statement
 test('the bundled skill 1.0.105 asks an update to correct every page that describes a changed rule, the overview included, and to cite the changed lines', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('references/deepwiki.md')
 
   // Assert
   assert.ok(
@@ -438,10 +438,11 @@ test('the bundled skill 1.0.105 asks an update to correct every page that descri
 // Value: protects=an update corrects a sentence that says another function or check applies the same rule as the changed code, not only the sentences that name the changed function or quote the rule; fails_when=the bundled skill (from 1.0.101) loses the update step's sentence that a comparison with a changed rule states that rule, even in a paragraph about something else; why_new=Cycle 0121 (H1 run 1, E2 step 7, F1: after dispatch began to accept a symbol type, Cursor's update corrected every explicit string-only statement but kept "isAction is exported so application code can apply the same rule before calling dispatch"); seam=none; no_claim=that the chat AI finds every such comparison
 test('the bundled skill 1.0.105 asks an update to correct a sentence that compares another function or check with a changed rule, wherever it sits', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     skill.includes(
       'A sentence that compares another function, check or type with a changed rule (says it applies the same rule, mirrors it or matches it) states that rule too, even in a paragraph about something else: correct the comparison or remove it when the change makes it untrue.',
@@ -465,10 +466,11 @@ test('the README says an update also corrects a sentence that says another funct
 // Value: protects=an update finds a sentence that words a changed rule differently, by searching pages for single words as well as phrases; fails_when=the bundled skill (from 1.0.101) loses the update step's instruction to search for single words (changed names, the old rule's type name) and to read every sentence a word search finds; why_new=Cycle 0121 (H1 run 2, E2 step 7, F2: after dispatch began to accept a symbol type, Cursor's update ran only phrase searches and kept a sentence that said "string-<code>type</code> checks", which inline code and a hyphen kept from matching); seam=none; no_claim=that an update meets the promise (the native update checks do)
 test('the bundled skill 1.0.105 asks an update to search pages for single words of a changed rule as well as phrases and to read every sentence a word search finds', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     skill.includes(
       "Search for single words as well as phrases: each changed function and constant name, and each word naming what the old rule required (for a rule about a value's type, that type's name on its own). Inline code, links and hyphens split a phrase in a page's HTML, so a phrase search misses sentences. Read every sentence a word search finds, and correct each one that still presents the old requirement as current, however it is worded.",
@@ -525,7 +527,7 @@ test('the README says a workspace Wiki must say what each package takes from the
 // Value: protects=the Wiki of a browser extension gets a chapter or page for each runtime context its manifest declares and for its tests, and a repository of few but large files is held to the depth floors; fails_when=the bundled skill loses the runtime-context sentence of step 3 or the 1,200-line size condition of step 5, or the README loses either sentence; why_new=Cycle 0123 (Issue 316): P06's service worker had no page and its 7 files held 4,424 lines under the 12-file exemption; seam=none; no_claim=that an editor AI follows the sentences
 test('the skill and the README ask a browser extension Wiki for a page per runtime context and apply the depth floors to a repository of 1,200 lines', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('references/deepwiki.md')
   const readme = await readPackagedReadme()
 
   // Assert
@@ -549,7 +551,7 @@ test('the skill and the README ask a browser extension Wiki for a page per runti
 // Value: protects=the Wiki of a browser extension gets a page for each extension page the code opens itself and a page that names mostly its own context's files, and the learner knows the generator refuses a Wiki without them; fails_when=the bundled skill loses the own-page sentence of step 3 or the README loses the refusal sentence; why_new=Cycle 0123 (Issue 316, F2): P06's service worker shared its only page with the settings page's files although the skill asked for a page per context; seam=none; no_claim=that an editor AI follows the sentences
 test('the skill and the README say a browser extension Wiki gives each runtime context and extension page a page that names mostly its own context', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('references/deepwiki.md')
   const readme = await readPackagedReadme()
 
   // Assert

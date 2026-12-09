@@ -10,6 +10,10 @@ import { liveRepositoryConfigSchema } from '../repositoryConfigSchemas'
 import { readResource } from '../resources'
 
 import { createHarness } from './helpers'
+import {
+  BUNDLED_SKILL_FILES,
+  readBundledSkillFile,
+} from './utils/readBundledSkillFile'
 
 type ReactScriptsQuickStart = {
   selectionRule: string
@@ -146,12 +150,20 @@ test('the MCP instructions name react-scripts-dev, its selection rule and the AP
     assert.ok(note.includes(phrase), phrase)
 })
 
-// Value: protects=the bundled skill routes a Create React App app to react-scripts-dev, points at reactScriptsQuickStart, gates it on API 1.25 and names no repository; fails_when=the routing or gate sentence or the version leaves the skill, or a repository name enters it; no_claim=how a chat follows it
+// Value: protects=the bundled skill routes a Create React App app to react-scripts-dev, points at reactScriptsQuickStart, gates it on API 1.25 and names no repository; fails_when=the routing or gate sentence or the version leaves the skill, or a repository name enters any file of the skill (SKILL.md or a reference); no_claim=how a chat follows it
 test('the bundled skill routes a Create React App app to react-scripts-dev behind the API 1.25 gate', async () => {
   // Arrange
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   for (const phrase of [
     'goes to the `react-scripts-dev` adapter of the `repository-browser` profile',
     '`reactScriptsQuickStart`',
@@ -159,7 +171,7 @@ test('the bundled skill routes a Create React App app to react-scripts-dev behin
     'tell the learner to update Codebook',
   ])
     assert.ok(skill.includes(phrase), phrase)
-  assert.equal(/redux/i.test(skill), false)
+  assert.equal(/redux/i.test(wholeSkill), false)
 })
 
 // Value: protects=the README tells a learner that a Create React App app (react-scripts 4 or 5) runs at or below the repository root, pauses in its own source, and that react-scripts 3 or older and node_modules stops are unsupported; fails_when=the sentence or the API 1.25 mention leaves the README; no_claim=native behavior
@@ -211,7 +223,9 @@ test('the help, README and API note state the environment Codebook sets for a re
 // Value: protects=the bundled skill paraphrases the selection rule (root only with rootIsApp, ready packages entry with its packageRoot, hoisted install never the root, truncated list declared from the repository files); fails_when=a key phrase leaves the skill; no_claim=how a chat follows it
 test('the bundled skill paraphrases the react-scripts selection rule', async () => {
   // Arrange
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const paragraph =
     skill
       .split('\n')
@@ -332,7 +346,9 @@ test('the react-scripts help explains the multi-script seal reasons and their re
 test('the API note, skill and README state the react-scripts 4 support of API 1.41', async () => {
   // Arrange
   const constants = await readPackaged('src/constants.ts')
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const readme = await readPackaged('README.md')
   // Act
   const note =

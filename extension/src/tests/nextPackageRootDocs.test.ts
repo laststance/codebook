@@ -23,6 +23,7 @@ import {
 } from '../serverRenderHelp'
 
 import { createHarness } from './helpers'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 /** The refusal reasons the help must give a fix for, one anchor each. */
 const REASONS = [
@@ -201,9 +202,12 @@ test('API_VERSION is 1.25 and its 1.18 note names the packageRoot fields', async
 // protects=skill 1.0.68 gates packageRoot on API 1.18, chooses the app the question is about, never opens a nested folder and says which package runs; fails_when=a rule leaves the skill; no_claim=how a chat follows it
 test('the bundled skill 1.0.71 gates packageRoot on API 1.18 and never opens a nested folder', async () => {
   // Arrange
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   for (const phrase of [
     'only when `codebook_status` reports API 1.18 or later',
     'refuses `packageRoot` as an unknown key',

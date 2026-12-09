@@ -12,6 +12,10 @@ import {
 } from '../serverRenderHelp'
 
 import { createHarness } from './helpers'
+import {
+  BUNDLED_SKILL_FILES,
+  readBundledSkillFile,
+} from './utils/readBundledSkillFile'
 
 /**
  * Reads the packaged repository-browser help as an agent reads it, as text.
@@ -33,7 +37,7 @@ async function readHelpText(context: TestContext): Promise<string> {
  * Reads a packaged file relative to the extension folder.
  * @param segments - Path segments below the extension folder.
  * @returns The file's text.
- * @example await readPackaged('skills', 'codebook', 'SKILL.md')
+ * @example await readPackaged('README.md')
  */
 function readPackaged(...segments: string[]): Promise<string> {
   return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
@@ -84,16 +88,24 @@ test('no error recovery text says an operation caused a render', () => {
   )
 })
 
-// protects=AC 11 (the packaged skill carries the server-render rules); fails_when=a rule leaves the skill or its version is not 1.0.68; no_claim=how a chat follows the rules
+// Value: protects=AC 11 (the packaged skill carries the server-render rules in references/browser-and-server-runs.md, and SKILL.md the current skill version); fails_when=a rule leaves that reference, SKILL.md's version is not 1.1.0, or any file of the skill says an operation caused a render; no_claim=how a chat follows the rules
 test('the bundled skill declares the stop in code that runs on every render, uses afterOperation 0, checks API 1.16 and never claims a render the run did not pause in', async () => {
   // Arrange
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
   // Act
   const paragraph =
     skill.split('\n\n').find((part) => part.startsWith('**Server renders')) ??
     ''
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   for (const phrase of [
     'afterOperation: 0',
     'omitted',
@@ -107,7 +119,7 @@ test('the bundled skill declares the stop in code that runs on every render, use
     'Turbopack',
   ])
     assert.ok(paragraph.includes(phrase), phrase)
-  assert.doesNotMatch(skill, /caused by operation/i)
+  assert.doesNotMatch(wholeSkill, /caused by operation/i)
 })
 
 // protects=AC 11a (both quick-start configurations are valid version 3 configurations); fails_when=the schema changes a field and a quick start keeps the old one; no_claim=that the placeholders name real sources. Expected to fail until lane L3 lands the schema that accepts afterOperation 0 and omitted operations.
@@ -218,12 +230,15 @@ test('SERVER_STOP_NOT_REACHED lists the module-evaluation candidates as possibil
 // protects=the bundled skill gates the module-scope stop by API 1.27 and tells the chat how to read a Preparation pause; fails_when=the old "never at module scope" rule returns or the preparation sentence leaves; no_claim=how a chat follows the rules
 test('the bundled skill allows a top-level App Router stop only on API 1.27 and explains a Preparation pause', async () => {
   // Arrange
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   const paragraph =
     skill.split('\n\n').find((part) => part.startsWith('**Server renders')) ??
     ''
   // Act / Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   for (const phrase of [
     'a top-level line (module scope) is allowed only when `codebook_status` reports API 1.27 or later',
     'in a workspace without a Pages folder',

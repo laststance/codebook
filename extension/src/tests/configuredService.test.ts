@@ -26,6 +26,7 @@ import {
   observeResult,
 } from './utils/configuredServiceHarness'
 import { loadModule } from './utils/loadModule'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 import { RUN_RELEASE_BOUND_MS } from './utils/runReleaseBound'
 
 const receiptSchema = z.object({
@@ -4291,10 +4292,7 @@ test('help, skill and README tell the chat that a getter is refused and to decla
 
   // Act
   const help = await readResource(service, 'codebook://help/repository-browser')
-  const skill = await readFile(
-    join(root, 'skills', 'codebook', 'SKILL.md'),
-    'utf8',
-  )
+  const skill = await readBundledSkillFile('SKILL.md')
   const readme = await readFile(join(root, 'README.md'), 'utf8')
 
   // Assert

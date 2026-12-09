@@ -11,6 +11,8 @@ import {
 import { nodeScriptConfigSchema } from '../nodeScriptConfigSchemas'
 import { nodeScriptHelp } from '../nodeScriptHelp'
 
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
+
 /**
  * Reads a file of the extension package by its path below the extension folder.
  * @param relativePath - Path below the extension folder.
@@ -134,9 +136,12 @@ test('the help and the README state that the installed-copy disclosure needs a m
 // pregate-literal: API_VERSION=1.33 the node-script library route's minimum API named in the test title, not the current API
 test('the bundled skill 1.0.82 routes a library Example to library.packageRoot behind the API 1.33 gate', async () => {
   // Arrange
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   for (const phrase of [
     'declare `library.packageRoot` so the Example runs the checked-out library',
     'only when `codebook_status` reports API 1.33 or later',
@@ -170,7 +175,7 @@ test('the README documents the library route, its facts, refusals, limits and di
     '`repositoryPackageCopies`',
     '`Ran on the checked-out <name> <version> built from <revision>',
     'Since skill 1.0.82',
-    "so Cursor's managed skill updates to **1.0.108**",
+    "so Cursor's managed skill updates to **1.1.0**",
   ])
     assert.ok(readme.includes(phrase), phrase)
 })

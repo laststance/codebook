@@ -106,6 +106,7 @@ import {
   RELOAD_WINDOW_COMMAND,
 } from './constants'
 import {
+  checkInstalledSkill,
   deployCursorSkill,
   deployDevinSkill,
   hasInstalledAntigravitySkill,
@@ -1469,6 +1470,20 @@ export function activate(
         `Codebook Cursor setup was removed while starting. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
       )
   }
+  /**
+   * Checks the skill files of VS Code's installation ({@link checkInstalledSkill}) before its setup starts the server, and ends the setup when the server was asked to stop meanwhile, as {@link awaitReplacedReaders} ends a start that waited.
+   * A stop asked for during the check finds nothing running, so it cannot end the setup itself: gone on with, the setup would bring up a server after the learner stopped it, or in a window that is closing. Called by {@link performSetupAiChat} in VS Code.
+   * @throws The check's refusal, or when Stop Agent Server was run or the window began to close during the check.
+   * @example await checkInstalledSkillUnlessStopped()
+   */
+  const checkInstalledSkillUnlessStopped = async (): Promise<void> => {
+    const stopsAskedBefore = stopsAskedFor
+    await checkInstalledSkill(context.extensionPath)
+    if (stopsAskedFor !== stopsAskedBefore)
+      throw new Error(
+        "Codebook server was not started: a stop was asked for while the setup checked Codebook's installed skill. Run Codebook: Start Agent Server to start it.",
+      )
+  }
   const performSetupAiChat = async (): Promise<void> => {
     requireWorkspace()
     const cursorNodeExecutable = isCursorHost
@@ -1489,6 +1504,8 @@ export function activate(
       throw new Error(
         'This VS Code version cannot register the Codebook MCP provider. Update VS Code.',
       )
+    // Copilot Chat reads the skill where it is installed, so setup checks the files that skill sends a chat to before anything starts.
+    else await checkInstalledSkillUnlessStopped()
     await start()
     if (isCursorHost) {
       assertCursorSetupAvailable()

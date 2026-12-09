@@ -320,7 +320,7 @@ test('the preview and the publish of a candidate whose page renders larger than 
 test('the bundled skill tells the agent that the publisher refuses a page over 2 MiB and the reader a page too dense to prepare, and to split such a page', async () => {
   // Arrange / Act
   const skill = await readFile(
-    new URL('../../skills/codebook/SKILL.md', import.meta.url),
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
     'utf8',
   )
 

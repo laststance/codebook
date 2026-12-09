@@ -7,6 +7,7 @@ import { API_VERSION, PAGE_REQUESTS_MINIMUM_API } from '../constants'
 import { readResource } from '../resources'
 
 import { createHarness } from './helpers'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 /** The part of `codebook://help/repository-browser` the help test reads; every other key is left unread. */
 type PageRequestsHelpResource = {
@@ -17,23 +18,24 @@ type PageRequestsHelpResource = {
  * Reads a file the extension package ships; tests run from `dist/tests`.
  * @param segments - The path below the package root.
  * @returns The file's text.
- * @example await readPackaged('skills', 'codebook', 'SKILL.md')
+ * @example await readPackaged('README.md')
  */
 function readPackaged(...segments: string[]): Promise<string> {
   return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
 }
 
 // pregate-literal: API_VERSION=1.48 the paragraph's title and gate name API 1.48, the API that added the live fact, which stays 1.48 after the current API moved on
-// Value: protects=the bundled skill tells the chat, within the first 46,080 bytes that Antigravity's agent reads, to say the page sent a request only when pageRequests lists it, that a listed request was sent before the pause, never to say what /[masked] held (the request path rule itself, a path listed as sent or read /[masked], never in part, is pinned fact by fact in the README's, the help's and this paragraph's words by the same-words test below; Cycle 0167 ship review, third pass), that the rule holds from API 1.49 while on API 1.48 a path may hold a [masked] segment or be cut at 2,048 characters and the chat follows that Codebook's own help (a user-level skill file can meet a Codebook of API 1.48 in another window), that a listed request with the method in question whose path reads /[masked] may be that request, so the chat says a request with that method was observed whose path Codebook does not show and never that the request in question was not observed or is not among the listed ones (Cycle 0167, the ship workflow's final focused Codex check, decision D21), to say "not observed yet" (never "none was sent") at a pause before the request and only "not among the listed ones" when requests are omitted, to keep that wording in the chat, the saved explanation, the closing answer and the saved summary and which wordings state an absence as a fact (Cycle 0166 Task 5.1: two chats wrote "has not been reached yet" and "never sent a request until" beside the relayed sentence), that answered is no completed response, that, when answeredBy reads browser-cache or service-worker, Codebook did not observe whether the server was asked (never that the server answered, never that it was not asked), that the absence of a request to another origin says nothing, to say Codebook did not observe the requests when the fact is unavailable or the API is older, to keep a listed request apart from the line that caused it, and that from API 1.49 the saved study keeps the fact as format 26 when at least one pause's fact was kept and its replay shows its sentence (Cycle 0167; the second ship review pass found the paragraph promising format 26 for every study, while a study none of whose facts was kept keeps its older format); fails_when=one of these rules, the API 1.48 gate, the unsettled-list clause, the API 1.49 saved-study sentence, the API 1.49 qualifier of the path rule, the API 1.48 path sentence or the hidden-path rule leaves the paragraph, the paragraph says the fact is live only or again ties a [masked] segment to one cause, the paragraph moves out of the browser-run guidance (or the Browser runs paragraph it follows is gone), or its last byte reaches offset 46,080; no_claim=that a chat follows the paragraph (native checks own that)
-test('the bundled skill states the pageRequests rules for a browser pause, that its request path rule and the saved study hold from API 1.49, and that a /[masked] path may be the request in question, inside its first 46,080 bytes', async () => {
+// Value: protects=the bundled skill tells the chat, in its browser and server runs reference (references/browser-and-server-runs.md), to say the page sent a request only when pageRequests lists it, that a listed request was sent before the pause, never to say what /[masked] held (the request path rule itself, a path listed as sent or read /[masked], never in part, is pinned fact by fact in the README's, the help's and this paragraph's words by the same-words test below; Cycle 0167 ship review, third pass), that the rule holds from API 1.49 while on API 1.48 a path may hold a [masked] segment or be cut at 2,048 characters and the chat follows that Codebook's own help (a user-level skill file can meet a Codebook of API 1.48 in another window), that a listed request with the method in question whose path reads /[masked] may be that request, so the chat says a request with that method was observed whose path Codebook does not show and never that the request in question was not observed or is not among the listed ones (Cycle 0167, the ship workflow's final focused Codex check, decision D21), to say "not observed yet" (never "none was sent") at a pause before the request and only "not among the listed ones" when requests are omitted, to keep that wording in the chat, the saved explanation, the closing answer and the saved summary and which wordings state an absence as a fact (Cycle 0166 Task 5.1: two chats wrote "has not been reached yet" and "never sent a request until" beside the relayed sentence), that answered is no completed response, that, when answeredBy reads browser-cache or service-worker, Codebook did not observe whether the server was asked (never that the server answered, never that it was not asked), that the absence of a request to another origin says nothing, to say Codebook did not observe the requests when the fact is unavailable or the API is older, to keep a listed request apart from the line that caused it, and that from API 1.49 the saved study keeps the fact as format 26 when at least one pause's fact was kept and its replay shows its sentence (Cycle 0167; the second ship review pass found the paragraph promising format 26 for every study, while a study none of whose facts was kept keeps its older format); fails_when=one of these rules, the API 1.48 gate, the unsettled-list clause, the API 1.49 saved-study sentence, the API 1.49 qualifier of the path rule, the API 1.48 path sentence or the hidden-path rule leaves the paragraph, the paragraph says the fact is live only or again ties a [masked] segment to one cause, or the paragraph moves out of the browser-run guidance (or the Browser runs paragraph it follows is gone); no_claim=that a chat follows the paragraph (native checks own that), or that the reference fits one Antigravity read of 46,080 bytes (skillStructure.test.ts pins that limit)
+test('the bundled skill states the pageRequests rules for a browser pause, that its request path rule and the saved study hold from API 1.49, and that a /[masked] path may be the request in question', async () => {
   // Arrange
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   // pregate-literal: API_VERSION=1.48 the paragraph's title names API 1.48, the API that added the live fact
   const start = skill.indexOf('**Page requests (API 1.48).**')
   const end = skill.indexOf('\n', start)
   const paragraph = skill.slice(start, end)
   // Act
-  const lastByteOffset = Buffer.byteLength(skill.slice(0, end)) - 1
   const missing = [
     // pregate-literal: API_VERSION=1.48 the skill's gate for the live fact names its minimum API, 1.48
     'When `codebook_status` reports API 1.48 or later (compare the number after the dot as a whole number)',
@@ -70,7 +72,6 @@ test('the bundled skill states the pageRequests rules for a browser pause, that 
   assert.ok(browserRunsStart >= 0)
   assert.ok(browserRunsStart < start)
   assert.ok(start < skill.indexOf('**A Next app below the repository root'))
-  assert.equal(lastByteOffset < 46_080, true)
 })
 
 // Value: protects=codebook://help/repository-browser serves a "Page requests" section that names every field of the pageRequests fact (14, answeredBy included), what the window is, that only eight requests of it are listed and omitted counts the rest only when all eight are listed, that an answer of the browser's cache or a service worker leaves it unobserved whether the server was asked, that the chat never says what /[masked] held (the request path rule itself, a path listed as sent or read /[masked], never in part, is pinned fact by fact in the README's, the skill's and this section's words by the same-words test below; Cycle 0167 ship review, third pass), that a listed request with the method in question whose path reads /[masked] may be that request, so the chat says a request with that method was observed whose path Codebook does not show and never that the request in question was not observed or is not among the listed ones (Cycle 0167, the ship workflow's final focused Codex check, decision D21: the comparison rule and the rule about a list without that path let a chat say that no POST /orders was observed beside a listed POST /[masked]), that only method and path are kept, that an answered request names its status only when it is a whole number from 100 to 999 and an unavailable fact names at most the first 300 characters of the editor's refusal (Cycle 0167 bounds), that from API 1.49 a saved study keeps the fact as format 26 when at least one pause's fact was kept and its replay shows the sentence with the selected moment, while a study none of whose facts was kept keeps its older format and shows no page-request line (a moment without the fact reads the not-recorded sentence; a study of an older Codebook holds none; the second ship review pass found the help promising format 26 for every study), and the rules for what the chat says, the rule that the "no request was observed" wording holds in every text about the pause included; fails_when=a field, the window, the eight-request limit, the path-only rule, the never-say-what-it-held rule, the hidden-path rule, the status or refusal bound, the saved-study rule or a rule is missing from the served help, the section still says the fact is live only or again ties a [masked] segment to one cause, or the section is not served at all; no_claim=that the fields match the run's runtime object (the run tests own that), and that the replay shows the line (the replay and Study pane tests own that)
@@ -157,7 +158,9 @@ test('the README, the served help and the bundled skill state the request path r
   const harness = await createHarness()
   context.after(() => harness.close())
   const readme = await readPackaged('README.md')
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const ruleFacts = [
     // The skill opens this sentence with "From API 1.49", the README and the help with "A".
     'path is listed exactly as the page sent it, or it reads `/[masked]`;',
@@ -462,11 +465,11 @@ test('the README describes the pageRequests fact, what the chat says with it, an
 })
 
 // pregate-literal: API_VERSION=1.48 the card names the live fact's minimum API, 1.48, which stays after the current API moved on
-// Value: protects=the build serves MCP API 1.49, whose history entry (newest first) says a saved study keeps each pause's pageRequests as format 26 and the replay shows it, and that from 1.49 both request facts (pageRequests.requests[].path and apiRequest.path) keep a path only exactly as sent in plain characters and read /[masked] otherwise, never in part, with apiRequest reading the URL with its fragment (Cycle 0167 ship review, third pass: an MCP client written for 1.48 reads /[masked] where it read an escaped path), while the live fact's own minimum stays API 1.48, the bundled skill is version 1.0.108 and the README names both as current; fails_when=API_VERSION, PAGE_REQUESTS_MINIMUM_API, the 1.49 history entry, its path-rule sentence or its place above 1.48, the skill's metadata version or the README's current-API and skill-version sentences name another value; no_claim=the value of any older pin (each docs test pins the version it reads)
+// Value: protects=the build serves MCP API 1.49, whose history entry (newest first) says a saved study keeps each pause's pageRequests as format 26 and the replay shows it, and that from 1.49 both request facts (pageRequests.requests[].path and apiRequest.path) keep a path only exactly as sent in plain characters and read /[masked] otherwise, never in part, with apiRequest reading the URL with its fragment (Cycle 0167 ship review, third pass: an MCP client written for 1.48 reads /[masked] where it read an escaped path), while the live fact's own minimum stays API 1.48, the bundled skill is version 1.1.0 and the README names both as current; fails_when=API_VERSION, PAGE_REQUESTS_MINIMUM_API, the 1.49 history entry, its path-rule sentence or its place above 1.48, the skill's metadata version or the README's current-API and skill-version sentences name another value; no_claim=the value of any older pin (each docs test pins the version it reads)
 // pregate-literal: API_VERSION=1.48 the title names the live fact's minimum API, 1.48
-test('the build, the bundled skill and the README name MCP API 1.49 and skill 1.0.108 as current, and the live fact keeps its 1.48 minimum', async () => {
+test('the build, the bundled skill and the README name MCP API 1.49 and skill 1.1.0 as current, and the live fact keeps its 1.48 minimum', async () => {
   // Arrange
-  const skill = await readPackaged('skills', 'codebook', 'SKILL.md')
+  const skill = await readBundledSkillFile('SKILL.md')
   const readme = await readPackaged('README.md')
   const constants = await readFile(
     join(__dirname, '..', '..', 'src', 'constants.ts'),
@@ -489,11 +492,11 @@ test('the build, the bundled skill and the README name MCP API 1.49 and skill 1.
   assert.ok(entry149 < entry148)
   assert.ok(pathRuleSentence > entry149)
   assert.ok(pathRuleSentence < entry148)
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skill.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     readme.includes(
       'with **MCP API 1.49** (`codebook_status` reports the installed build). API 1.49 is additive:',
     ),
   )
-  assert.ok(readme.includes('updates to **1.0.108**'))
+  assert.ok(readme.includes('updates to **1.1.0**'))
 })

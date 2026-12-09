@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.165.0] - 2026-12-09 (development candidate)
+
+Cycle 0169 ([Issue #425](https://github.com/laststance/codebook/issues/425)), a feature cycle. **Your editor's AI chat now reads only the part of Codebook's guidance a request needs: the skill is a short entry, and the detail of each kind of request is in a reference file the chat reads when it needs it (MCP API 1.49 unchanged).**
+
+### Added
+
+- **The Codebook skill is a short entry with three reference files.** `SKILL.md` keeps the routing and the rules every request shares; browser and server runs, test, extension and script runs, and the Wiki each have a reference file in the skill's `references/` folder, which the chat reads whole before a step that needs it. The existing rules moved word for word.
+- **The chat says before its first read there that it reads Codebook's guidance from a folder outside your workspace, and that the editor may ask you to allow it.** If a reference cannot be read, the chat names the file and stops that branch; when the editor refused the read, it asks you to allow it, otherwise to run **Codebook: Set Up AI Chat** again.
+- **Every step on a run follows the reference of the run's kind:** a new run takes its kind from your question, a run already in progress (one an earlier chat started too) from its run resource, a saved study from the run it saved. Stopping a run needs no reference.
+- **The Wiki publisher makes each run's scratch folder.** `--prepare` makes a new folder under `.codebook/scratch/` and names it as `scratch` (none for a Wiki written outside a project whose `.codebook` it cannot use); the chat writes its temporary scripts only there, and publishing removes it. The new `--discard` removes a run that was not published. The publisher removes only a folder its own record proves it made; if the run's candidate folder holds a file its manifest does not list, which may be yours, `--discard` removes nothing and names the file.
+
+### Changed
+
+- **Set Up AI Chat checks the installed skill in every editor, VS Code's included, before it reports ready.** A missing, empty or oversized reference, or a skill entry that does not name the Wiki publisher, stops setup before anything is written; the message names the file and says to install the verified VSIX again. A **Codebook: Stop Agent Server** while VS Code's setup checks the skill wins: setup starts nothing.
+
+### Fixed
+
+- **An installation folder whose name holds `$` no longer garbles the skill copy that Set Up AI Chat writes.**
+
 ## [0.2.164.0] - 2026-12-09 (development candidate)
 
 Cycle 0168 ([Issue #423](https://github.com/laststance/codebook/issues/423)), a bug-fix cycle. **A stop the chat declares inside a callback of your server code now pauses there on Node 24 and later (MCP API 1.49 unchanged).**

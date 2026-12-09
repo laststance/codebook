@@ -8,6 +8,7 @@ import { liveRepositoryConfigSchema } from '../repositoryConfigSchemas'
 import { readResource } from '../resources'
 
 import { createHarness } from './helpers'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 type ReactScriptsLibraryHelp = {
   minimumApi: string
@@ -134,7 +135,9 @@ test('the react-scripts library sample parses with the live configuration schema
 // Value: protects=the skill's Create React App paragraph lets a library run stop in the declared library's checked-out source, as the README says; fails_when=the paragraph limits stops to the app's own source again, so a chat avoids a supported library stop; no_claim=how a chat follows it
 test('the skill allows a react-scripts library run to stop in the library source', async () => {
   // Arrange
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const paragraph =
     skill
       .split('\n')
@@ -152,7 +155,9 @@ test('the skill allows a react-scripts library run to stop in the library source
 // Value: protects=the bundled skill, the README and AGENTS.md carry the bundler library route; fails_when=a sentence leaves one of them; no_claim=how a chat follows it
 test('the skill, README and AGENTS.md document the react-scripts library route', async () => {
   // Arrange
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
   const readme = await readPackaged('README.md')
   const agents = await readFile(join(__dirname, '../../../AGENTS.md'), 'utf8')
   // Act / Assert

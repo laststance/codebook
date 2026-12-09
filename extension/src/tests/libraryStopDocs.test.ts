@@ -8,6 +8,10 @@ import { libraryRecoveryOf } from '../nextRefusals'
 import { readResource } from '../resources'
 
 import { createHarness } from './helpers'
+import {
+  BUNDLED_SKILL_FILES,
+  readBundledSkillFile,
+} from './utils/readBundledSkillFile'
 
 /** The library-stop refusal reasons with the code each answers and the side effects the help states. */
 const LIBRARY_REASONS = [
@@ -142,12 +146,20 @@ test('API_VERSION is 1.25 and its note names the five library-stop reasons', asy
   assert.ok(note.includes('`details.cause`'))
 })
 
-// protects=skill 1.0.74 carries the library-stop sentence (declare a library server stop, tell the learner which build to run on library-build-stale, never run it) and names no sample app or function; fails_when=the sentence changes or a sample name enters the skill; no_claim=how a chat follows it
+// Value: protects=skill 1.0.74 carries the library-stop sentence (declare a library server stop, tell the learner which build to run on library-build-stale, never run it) and names no sample app or function; fails_when=the sentence changes or a sample name enters any file of the skill (SKILL.md or a reference); no_claim=how a chat follows it
 test('the bundled skill 1.0.74 tells the chat to name the build and never run it', async () => {
   // Arrange
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     skill.includes(
       "A question that leads from an Example of a nested Next Pages app into the checked-out library may declare a server stop in the library's source, but only when `codebook_status` reports API 1.19 or later; on an older API tell the learner to update Codebook instead of following the `outside-package` fix. When the run refuses with `library-build-stale`, tell the learner which build to run, and never run it yourself; for `library-build-unmapped` read `details.cause` and the help section for it.",
@@ -160,7 +172,7 @@ test('the bundled skill 1.0.74 tells the chat to name the build and never run it
     'prefetchQuery',
   ])
     assert.equal(
-      skill.toLowerCase().includes(sample.toLowerCase()),
+      wholeSkill.toLowerCase().includes(sample.toLowerCase()),
       false,
       sample,
     )
@@ -187,7 +199,7 @@ test('the README states the library-stop rule in the nested-app section with API
     assert.ok(section.includes(phrase), phrase)
   assert.ok(readme.includes('with **MCP API 1.49**'))
   assert.ok(readme.includes('(1.0.68).**'))
-  assert.ok(readme.includes('updates to **1.0.108**'))
+  assert.ok(readme.includes('updates to **1.1.0**'))
 })
 
 // protects=the help describes every bound and deadline cause of library-build-unmapped with the real limits, and says a transpilePackages library is refused as library-build-unmapped, not outside-package; fails_when=the bound text drops the entry, byte or unfinished-scan limits, hard-codes a stale number, or the limits sentence claims outside-package for transpilePackages; no_claim=that the run emits these causes (libraryBuildStop tests)
@@ -286,7 +298,9 @@ test('each library refusal entry covers browser library stops with one anchor pe
 test('the README and the skill state browser library stops of a nested Next Pages app with the afterOperation limit', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   // Act / Assert
   for (const phrase of [
     'Since API 1.22 a browser stop of a nested Pages app may lie in such a library too',
@@ -302,12 +316,19 @@ test('the README and the skill state browser library stops of a nested Next Page
   )
 })
 
-// protects=the skill no longer says every stop file must lie inside packageRoot, and names the supported library exception inside the repository; fails_when=the old sentence returns or the exception drops out; no_claim=what a run does
+// Value: protects=the skill no longer says every stop file must lie inside packageRoot, and names the supported library exception inside the repository; fails_when=the old sentence returns in any file of the skill (SKILL.md or a reference) or the exception drops out; no_claim=what a run does
 test('the skill lets a supported workspace-library stop lie outside packageRoot but inside the repository', async () => {
   // Arrange
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const wholeSkill = (
+    await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )
+  ).join('\n')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   // Act / Assert
-  assert.equal(skill.includes('and must lie inside it)'), false)
+  assert.equal(wholeSkill.includes('and must lie inside it)'), false)
   assert.ok(
     skill.includes(
       'app-local files lie inside `packageRoot`, and only a supported workspace-library stop',
@@ -321,14 +342,16 @@ test('the skill lets a supported workspace-library stop lie outside packageRoot 
   )
 })
 
-// protects=root apps and version 2 are not said to keep the outside-package refusal in any packaged text; fails_when=the wrong claim returns in the API note, the help, the skill or the README; no_claim=refusal behavior
+// Value: protects=root apps and version 2 are not said to keep the outside-package refusal in any packaged text; fails_when=the wrong claim returns in the API note, the help, any file of the skill (SKILL.md or a reference) or the README; no_claim=refusal behavior
 test('no packaged text says root apps and version 2 keep the outside-package refusal', async (context) => {
   // Arrange
   const help = await readHelp(context)
   const texts = [
     JSON.stringify(help),
     await readPackaged('README.md'),
-    await readPackaged('skills/codebook/SKILL.md'),
+    ...(await Promise.all(
+      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
+    )),
     await readPackaged('src', 'constants.ts'),
   ]
   // Act / Assert
@@ -413,9 +436,12 @@ test('API_VERSION is 1.25 and its 1.23 note adds browser library stops of a nest
 test('the skill 1.0.73 and the README state browser library stops of a nested Next App Router app', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     skill.includes(
       'With API 1.23 or later a browser stop of a nested Next App Router app may lie in a workspace library too, as for a nested Pages or Vite app, and the native debugger shows the checked-out library file there. With API 1.24 or later a server stop of a nested Next App Router app may lie in a workspace library too, and the native debugger shows the checked-out library file there; a library stop of an app with both routers keeps the `outside-package` refusal',
@@ -481,9 +507,12 @@ test('API_VERSION is 1.25 and its note adds server library stops of a nested App
 test('the skill 1.0.73 and the README state server library stops of a nested Next App Router app', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+  const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.0.108"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     skill.includes(
       'With API 1.24 or later a server stop of a nested Next App Router app may lie in a workspace library too, and the native debugger shows the checked-out library file there',
@@ -495,7 +524,7 @@ test('the skill 1.0.73 and the README state server library stops of a nested Nex
     'is resumed and not recorded',
     'API 1.24 is additive: it adds server stops in the checked-out source of a workspace library that a nested Next App Router app imports',
     'and a server stop there (1.0.73).**',
-    'updates to **1.0.108**',
+    'updates to **1.1.0**',
   ])
     assert.ok(readme.includes(phrase), phrase)
 })

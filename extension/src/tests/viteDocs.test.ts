@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { test } from 'node:test'
 
 import {
@@ -12,6 +10,7 @@ import { VITE_QUICK_START_CONFIGURATION, viteHelp } from '../viteHelp'
 import { VITE_REFUSAL_CODES } from '../viteRefusals'
 
 import { createHarness } from './helpers'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 // protects=the Vite quick start's configuration is valid for the public schema, so an agent that copies it and fills the placeholders is not refused for its shape; fails_when=the schema changes a field and the help keeps the old example; no_claim=that the placeholders name real sources
 test('the Vite quick start configuration parses with the public repository-browser schema', () => {
@@ -86,9 +85,8 @@ test('the Vite quick start gives the call order, the copy sources and the limits
 // protects=skill 1.0.57 routes a web-app question to the adapter status reports ready, tells the learner a refusal's limit and never edits project files to start a run; fails_when=any of the three rules leaves the skill; no_claim=how a chat follows it
 test('the bundled skill routes a browser run to the ready adapter and forbids editing the project to start it', async () => {
   // Arrange
-  const skill = await readFile(
-    join(__dirname, '..', '..', 'skills', 'codebook', 'SKILL.md'),
-    'utf8',
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
   )
   // Act
   const paragraph =

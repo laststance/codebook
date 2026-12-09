@@ -1,25 +1,20 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { test } from 'node:test'
 
-/** The skill the extension ships and Cursor's setup copies; tests run from `dist/tests`. */
-const readBundledSkill = (): Promise<string> =>
-  readFile(
-    join(__dirname, '..', '..', 'skills', 'codebook', 'SKILL.md'),
-    'utf8',
-  )
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 /**
- * Reads the **Server runs.** paragraph of the bundled skill, so each rule is pinned where the chat reads it.
+ * Reads the **Server runs.** paragraph of the bundled skill's `references/browser-and-server-runs.md`, so each rule is pinned where the chat reads it.
  * Why: the server-run rules live in one paragraph; every test below asserts on it. Called by each test in this file.
  * @returns The paragraph's single line, starting with `**Server runs.**`.
- * @throws When the skill has no such paragraph.
+ * @throws When the reference has no such paragraph.
  * @example
  * const paragraph = await readServerRuns() // => '**Server runs.** A request about a repository\'s own Node HTTP server ...'
  */
 async function readServerRuns(): Promise<string> {
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const paragraph = skill
     .split('\n')
     .find((line) => line.startsWith('**Server runs.**'))
@@ -132,7 +127,7 @@ test('the bundled skill stops after two starts that fail with the same code and 
 // protects=a server run not opening the Study presentation (task 16); fails_when=the skill says every runtime observation opens the presentation first and the chat opens Study for a server run; no_claim=the browser flow
 test('the bundled skill opens no Study workspace for a server run', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('SKILL.md')
   const paragraph = await readServerRuns()
 
   // Assert
@@ -149,7 +144,7 @@ test('the bundled skill opens no Study workspace for a server run', async () => 
 // protects=a test run still opens the Study presentation before its first input: the server route narrows that rule for server runs only; fails_when=the rule names browser requests alone, so the chat skips the Study view for a test run as it does for a server run; no_claim=the test flow's later steps
 test('the bundled skill still opens the Study presentation for a test run', async () => {
   // Arrange / Act
-  const skill = await readBundledSkill()
+  const skill = await readBundledSkillFile('SKILL.md')
 
   // Assert
   assert.match(

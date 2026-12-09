@@ -17,18 +17,24 @@ import {
 import { hostname, tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+import { z } from 'zod'
 
 import * as constants from '../constants'
 import type * as CursorSkillModule from '../cursorSkillDeployment'
 import {
+  checkInstalledSkill,
   deployCursorSkill,
   removeManagedCursorSkill,
+  SKILL_REFERENCE_MAX_BYTES,
   verifyManagedCursorSkill,
 } from '../cursorSkillDeployment'
 import {
   openWithoutFollowing,
   type NoFollowOpenConstants,
 } from '../utils/openWithoutFollowing'
+import { thrownMessage } from '../utils/thrownMessage'
 import { withStorageLock } from '../utils/withStorageLock'
 
 import {
@@ -44,14 +50,15 @@ import { loadDropSecondNameWhoseLinkIsRefused } from './utils/loadDropSecondName
 import { loadModule } from './utils/loadModule'
 import { loadOpenWithoutFollowing } from './utils/loadOpenWithoutFollowing'
 import { loadSecondNameRulesOverHeldFiles } from './utils/loadSecondNameRulesOverHeldFiles'
+import { BUNDLED_SKILL_FILES } from './utils/readBundledSkillFile'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { writeSkillReferences } from './utils/writeSkillReferences'
 
-const INITIAL_SKILL =
-  '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nUse codebook_status first.\n'
-const NEXT_SKILL =
-  '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first.\n'
+const PUBLISHER_MARKER = '{{CODEBOOK_PUBLISHER_PATH}}'
+const INITIAL_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nUse codebook_status first. Publish with node ${PUBLISHER_MARKER}.\n`
+const NEXT_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.1"\n---\n\nUse current state first. Publish with node ${PUBLISHER_MARKER}.\n`
 
-/** Creates isolated package, private receipt and user-home paths for filesystem lifecycle behavior. @example await fixture(t) // { extensionPath, storageRoot, homeRoot, targetPath } */
+/** Creates isolated package (the entry, its Wiki publisher and its reference files), private receipt and user-home paths for filesystem lifecycle behavior, with the bytes setup writes from that package for each entry. @example await fixture(t) // { extensionPath, storageRoot, homeRoot, targetPath, sourcePath, publisherPath, initialCopy, nextCopy } */
 async function fixture(context: {
   after: (callback: () => Promise<void>) => void
 }) {
@@ -61,17 +68,24 @@ async function fixture(context: {
     storageRoot = join(directory, 'storage'),
     homeRoot = join(directory, 'home')
   const sourceDirectory = join(extensionPath, 'skills', 'codebook'),
-    targetPath = join(homeRoot, '.cursor', 'skills', 'codebook', 'SKILL.md')
+    targetPath = join(homeRoot, '.cursor', 'skills', 'codebook', 'SKILL.md'),
+    publisherPath = join(sourceDirectory, 'publish-wiki.mjs')
   await mkdir(sourceDirectory, { recursive: true })
   await mkdir(storageRoot)
   await mkdir(homeRoot)
   await writeFile(join(sourceDirectory, 'SKILL.md'), INITIAL_SKILL)
+  await writeFile(publisherPath, '// publisher\n')
+  await writeSkillReferences(sourceDirectory)
   return {
     extensionPath,
     storageRoot,
     homeRoot,
     targetPath,
     sourcePath: join(sourceDirectory, 'SKILL.md'),
+    publisherPath,
+    // What setup writes from this package: the entry with this package's publisher path in place of the placeholder.
+    initialCopy: INITIAL_SKILL.replaceAll(PUBLISHER_MARKER, publisherPath),
+    nextCopy: NEXT_SKILL.replaceAll(PUBLISHER_MARKER, publisherPath),
   }
 }
 
@@ -95,10 +109,10 @@ test('ordinary Cursor setup installs the packaged skill once and reconnect check
   ])
   assert.equal(first.version, '1.0.0')
   assert.equal(verified.status, 'current')
-  assert.equal(await readFile(paths.targetPath, 'utf8'), INITIAL_SKILL)
+  assert.equal(await readFile(paths.targetPath, 'utf8'), paths.initialCopy)
   assert.equal(
     first.sha256,
-    createHash('sha256').update(INITIAL_SKILL).digest('hex'),
+    createHash('sha256').update(paths.initialCopy).digest('hex'),
   )
 })
 
@@ -116,6 +130,7 @@ test('Cursor setup records the active installed Wiki publisher and refreshes tha
     'publish-wiki.mjs',
   )
   await writeFile(firstPublisher, 'console.log("publisher");\n')
+  await writeSkillReferences(join(paths.extensionPath, 'skills', 'codebook'))
 
   // Act
   const first = await deployCursorSkill(
@@ -139,6 +154,7 @@ test('Cursor setup records the active installed Wiki publisher and refreshes tha
     'publish-wiki.mjs',
   )
   await writeFile(secondPublisher, 'console.log("publisher");\n')
+  await writeSkillReferences(join(replacementExtension, 'skills', 'codebook'))
   const updated = await deployCursorSkill(
     replacementExtension,
     paths.storageRoot,
@@ -158,17 +174,14 @@ test('Cursor setup records the active installed Wiki publisher and refreshes tha
   assert.equal(verified.status, 'current')
   assert.equal(
     await readFile(paths.targetPath, 'utf8'),
-    skillWithPublisher.replace(publisherMarker, secondPublisher),
+    skillWithPublisher.replaceAll(publisherMarker, secondPublisher),
   )
 })
 
 test('Cursor setup refuses a Wiki skill whose installed publisher is missing without creating a managed skill', async (context) => {
   // Arrange
   const paths = await fixture(context)
-  await writeFile(
-    paths.sourcePath,
-    `${INITIAL_SKILL}\nWiki publisher: {{CODEBOOK_PUBLISHER_PATH}}\n`,
-  )
+  await rm(paths.publisherPath)
 
   // Act / Assert
   await assert.rejects(
@@ -228,7 +241,7 @@ test('a same-byte manual replacement does not inherit the old file ownership rec
     paths.homeRoot,
   )
   const replacement = join(paths.homeRoot, 'replacement.md')
-  await writeFile(replacement, INITIAL_SKILL)
+  await writeFile(replacement, paths.initialCopy)
   await rename(replacement, paths.targetPath)
   // Act / Assert
   await assert.rejects(
@@ -243,7 +256,7 @@ test('a same-byte manual replacement does not inherit the old file ownership rec
     removeManagedCursorSkill(paths.storageRoot, paths.homeRoot),
     /replaced after setup/,
   )
-  assert.equal(await readFile(paths.targetPath, 'utf8'), INITIAL_SKILL)
+  assert.equal(await readFile(paths.targetPath, 'utf8'), paths.initialCopy)
 })
 
 test('an unchanged managed Cursor skill remains usable after a volume device number changes', async (context) => {
@@ -281,7 +294,7 @@ test('an unchanged managed Cursor skill remains usable after a volume device num
   assert.equal(reconnected.status, 'current')
   assert.equal(updated.status, 'updated')
   assert.equal(verified.status, 'current')
-  assert.equal(await readFile(paths.targetPath, 'utf8'), NEXT_SKILL)
+  assert.equal(await readFile(paths.targetPath, 'utf8'), paths.nextCopy)
 })
 
 test('an owned skill updates to the new package, then explicit removal and restore preserve its receipt', async (context) => {
@@ -317,13 +330,13 @@ test('an owned skill updates to the new package, then explicit removal and resto
   assert.equal(updated.version, '1.0.1')
   assert.equal(removed.status, 'removed')
   assert.equal(restored.status, 'restored')
-  assert.equal(await readFile(paths.targetPath, 'utf8'), NEXT_SKILL)
+  assert.equal(await readFile(paths.targetPath, 'utf8'), paths.nextCopy)
   assert.equal(
     await readFile(
       join(paths.storageRoot, 'cursor-skill', `${original.sha256}.SKILL.md`),
       'utf8',
     ),
-    INITIAL_SKILL,
+    paths.initialCopy,
   )
   assert.ok(
     (await readdir(join(paths.storageRoot, 'cursor-skill'))).filter((name) =>
@@ -344,7 +357,7 @@ test('setup retries after an interrupted first installation without adopting an 
     parent,
     '.codebook-stage-00000000-0000-0000-0000-000000000001.tmp',
   )
-  await writeFile(stagedPath, INITIAL_SKILL)
+  await writeFile(stagedPath, paths.initialCopy)
   const staged = await lstat(stagedPath)
   await writeFile(
     join(receiptDirectory, 'pending.json'),
@@ -352,7 +365,7 @@ test('setup retries after an interrupted first installation without adopting an 
       schemaVersion: 1,
       targetPath: paths.targetPath,
       stagedPath,
-      skillSha256: createHash('sha256').update(INITIAL_SKILL).digest('hex'),
+      skillSha256: createHash('sha256').update(paths.initialCopy).digest('hex'),
       skillVersion: '1.0.0',
       extensionVersion: '0.2.3',
       device: staged.dev,
@@ -377,7 +390,7 @@ test('setup retries after an interrupted first installation without adopting an 
   )
   // Assert
   assert.equal(result.status, 'installed')
-  assert.equal(await readFile(paths.targetPath, 'utf8'), INITIAL_SKILL)
+  assert.equal(await readFile(paths.targetPath, 'utf8'), paths.initialCopy)
   assert.equal(
     await readFile(join(receiptDirectory, 'writer.lock.interrupted'), 'utf8'),
     '{"pid":2147483647}',
@@ -439,7 +452,7 @@ test('setup completes an interrupted owned upgrade only when the published inode
     parent,
     '.codebook-stage-00000000-0000-0000-0000-000000000002.tmp',
   )
-  await writeFile(stagedPath, NEXT_SKILL)
+  await writeFile(stagedPath, paths.nextCopy)
   const staged = await lstat(stagedPath)
   await writeFile(
     join(receiptDirectory, 'pending.json'),
@@ -447,7 +460,7 @@ test('setup completes an interrupted owned upgrade only when the published inode
       schemaVersion: 1,
       targetPath: paths.targetPath,
       stagedPath,
-      skillSha256: createHash('sha256').update(NEXT_SKILL).digest('hex'),
+      skillSha256: createHash('sha256').update(paths.nextCopy).digest('hex'),
       skillVersion: '1.0.1',
       extensionVersion: '0.2.3',
       device: staged.dev,
@@ -495,7 +508,7 @@ test('an interrupted setup whose published skill the learner edited keeps that e
     parent,
     '.codebook-stage-00000000-0000-0000-0000-000000000003.tmp',
   )
-  await writeFile(stagedPath, NEXT_SKILL)
+  await writeFile(stagedPath, paths.nextCopy)
   const staged = await lstat(stagedPath)
   await writeFile(
     join(receiptDirectory, 'pending.json'),
@@ -503,7 +516,7 @@ test('an interrupted setup whose published skill the learner edited keeps that e
       schemaVersion: 1,
       targetPath: paths.targetPath,
       stagedPath,
-      skillSha256: createHash('sha256').update(NEXT_SKILL).digest('hex'),
+      skillSha256: createHash('sha256').update(paths.nextCopy).digest('hex'),
       skillVersion: '1.0.1',
       extensionVersion: '0.2.3',
       device: staged.dev,
@@ -567,7 +580,7 @@ test('setup restores the prior owned skill after an interrupted displacement bef
     receiptDirectory,
     'retired-00000000-0000-0000-0000-000000000004.SKILL.md',
   )
-  await writeFile(stagedPath, NEXT_SKILL)
+  await writeFile(stagedPath, paths.nextCopy)
   const staged = await lstat(stagedPath)
   await writeFile(
     join(receiptDirectory, 'pending.json'),
@@ -575,7 +588,7 @@ test('setup restores the prior owned skill after an interrupted displacement bef
       schemaVersion: 1,
       targetPath: paths.targetPath,
       stagedPath,
-      skillSha256: createHash('sha256').update(NEXT_SKILL).digest('hex'),
+      skillSha256: createHash('sha256').update(paths.nextCopy).digest('hex'),
       skillVersion: '1.0.1',
       extensionVersion: '0.2.3',
       device: staged.dev,
@@ -594,8 +607,8 @@ test('setup restores the prior owned skill after an interrupted displacement bef
   )
   // Assert
   assert.equal(result.status, 'updated')
-  assert.equal(await readFile(paths.targetPath, 'utf8'), NEXT_SKILL)
-  assert.equal(await readFile(retiredPath, 'utf8'), INITIAL_SKILL)
+  assert.equal(await readFile(paths.targetPath, 'utf8'), paths.nextCopy)
+  assert.equal(await readFile(retiredPath, 'utf8'), paths.initialCopy)
   await assert.rejects(lstat(displacedPath), { code: 'ENOENT' })
   await assert.rejects(lstat(join(receiptDirectory, 'pending.json')), {
     code: 'ENOENT',
@@ -661,8 +674,8 @@ test('an interrupted removal retains its adjacent fallback backup without deleti
   assert.equal(removed.status, 'removed')
   assert.equal(restored.status, 'restored')
   assert.equal(await readFile(note, 'utf8'), 'Keep this file')
-  assert.equal(await readFile(paths.targetPath, 'utf8'), INITIAL_SKILL)
-  assert.equal(await readFile(retiredPath, 'utf8'), INITIAL_SKILL)
+  assert.equal(await readFile(paths.targetPath, 'utf8'), paths.initialCopy)
+  assert.equal(await readFile(retiredPath, 'utf8'), paths.initialCopy)
   await assert.rejects(lstat(displacedPath), { code: 'ENOENT' })
 })
 
@@ -708,7 +721,7 @@ test('a symlinked Cursor skill directory cannot redirect installation to unrelat
 const PUBLISHER_SKILL =
   '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nPublish with node {{CODEBOOK_PUBLISHER_PATH}}.\n'
 
-/** Creates one installed extension directory with the bundled skill and its Wiki publisher, as an update leaves a new versioned directory. @example await installExtension(directory, 'laststance.codebook-0.2.27') */
+/** Creates one installed extension directory with the bundled skill, its Wiki publisher and its reference files, as an update leaves a new versioned directory. @example await installExtension(directory, 'laststance.codebook-0.2.27') */
 async function installExtension(
   directory: string,
   name: string,
@@ -718,6 +731,7 @@ async function installExtension(
   await mkdir(skillDirectory, { recursive: true })
   await writeFile(join(skillDirectory, 'SKILL.md'), PUBLISHER_SKILL)
   await writeFile(join(skillDirectory, 'publish-wiki.mjs'), '// publisher\n')
+  await writeSkillReferences(skillDirectory)
   return extensionPath
 }
 
@@ -1214,7 +1228,7 @@ test('a replaced or edited Cursor skill is refused at reconnect as missing or ch
     replaced.homeRoot,
   )
   const replacement = join(replaced.homeRoot, 'replacement.md')
-  await writeFile(replacement, INITIAL_SKILL)
+  await writeFile(replacement, replaced.initialCopy)
   await rename(replacement, replaced.targetPath)
 
   // Act: both reconnects settle together, so the second refusal never waits without a handler while the first is asserted.
@@ -1323,7 +1337,7 @@ test('a Cursor skill replaced by a file with the same bytes, whose file id diffe
   )
   const movedSkillPath = join(paths.homeRoot, 'moved-SKILL.md')
   await rename(paths.targetPath, movedSkillPath)
-  await writeFile(paths.targetPath, INITIAL_SKILL)
+  await writeFile(paths.targetPath, paths.initialCopy)
   const idOfTheInstalledSkill = (
     await largeIds.lstat(movedSkillPath, { bigint: true })
   ).ino
@@ -1365,7 +1379,7 @@ test('a Cursor skill replaced by a file with the same bytes, whose file id diffe
       idsAsNumbers: [210_824_757_556_437_120, 210_824_757_556_437_120],
       update: `The managed Cursor skill was replaced after setup: ${paths.targetPath}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To install Codebook's skill again, delete or rename that file, then run Codebook: Set Up AI Chat again.`,
       reconnect: `Cursor skill is missing or was changed: ${paths.targetPath}. Run Codebook: Set Up AI Chat; Codebook will not overwrite another edit.`,
-      copy: INITIAL_SKILL,
+      copy: paths.initialCopy,
     },
   )
 })
@@ -1646,7 +1660,7 @@ test('the published skill of an interrupted setup that a link replaces while Cod
     parent,
     '.codebook-stage-00000000-0000-0000-0000-000000000001.tmp',
   )
-  await writeFile(stagedPath, INITIAL_SKILL)
+  await writeFile(stagedPath, paths.initialCopy)
   await fileSystem.link(stagedPath, paths.targetPath)
   const staged = await lstat(stagedPath)
   await writeFile(
@@ -1655,7 +1669,7 @@ test('the published skill of an interrupted setup that a link replaces while Cod
       schemaVersion: 1,
       targetPath: paths.targetPath,
       stagedPath,
-      skillSha256: createHash('sha256').update(INITIAL_SKILL).digest('hex'),
+      skillSha256: createHash('sha256').update(paths.initialCopy).digest('hex'),
       skillVersion: '1.0.0',
       extensionVersion: '0.2.3',
       device: staged.dev,
@@ -1664,7 +1678,7 @@ test('the published skill of an interrupted setup that a link replaces while Cod
   )
   const copyPath = join(paths.homeRoot, 'a-copy.md')
   const preparedLinkPath = join(paths.homeRoot, 'prepared-link')
-  await writeFile(copyPath, INITIAL_SKILL)
+  await writeFile(copyPath, paths.initialCopy)
   if (!(await createLinkIfAllowed(copyPath, preparedLinkPath)))
     return context.skip(LINK_NOT_ALLOWED)
   const { window, readsByNameAfterTheSwap } =
@@ -1833,7 +1847,7 @@ test('a link at the managed Cursor skill’s path is refused by setup, reconnect
         reconnectAsOnWindows: refusalOfALink,
         removalAsOnWindows: refusalOfALinkUnderARemoval,
       },
-      movedSkill: INITIAL_SKILL,
+      movedSkill: paths.initialCopy,
     },
   )
 })
@@ -1958,7 +1972,7 @@ test('an ownership receipt of the Cursor skill that is a link is not read: setup
           'Codebook: Remove Managed Cursor Skill',
         ),
       },
-      skillAfterTheRefusals: INITIAL_SKILL,
+      skillAfterTheRefusals: paths.initialCopy,
       movedReceiptIsKept: true,
       setupAfterBothWereDeleted: 'installed',
     },
@@ -2107,6 +2121,7 @@ async function writeUpdateRecord(paths: {
   homeRoot: string
   storageRoot: string
   targetPath: string
+  nextCopy: string
 }): Promise<{
   pendingPath: string
   displacedPath: string
@@ -2127,7 +2142,7 @@ async function writeUpdateRecord(paths: {
     '.codebook-displaced-00000000-0000-0000-0000-000000000188.tmp',
   )
   const pendingPath = join(receiptDirectory, 'pending.json')
-  await writeFile(stagedPath, NEXT_SKILL)
+  await writeFile(stagedPath, paths.nextCopy)
   const staged = await lstat(stagedPath)
   const previous: unknown = JSON.parse(
     await readFile(join(receiptDirectory, 'receipt.json'), 'utf8'),
@@ -2138,7 +2153,7 @@ async function writeUpdateRecord(paths: {
       schemaVersion: 1,
       targetPath: paths.targetPath,
       stagedPath,
-      skillSha256: createHash('sha256').update(NEXT_SKILL).digest('hex'),
+      skillSha256: createHash('sha256').update(paths.nextCopy).digest('hex'),
       skillVersion: '1.0.1',
       extensionVersion: '0.2.3',
       device: staged.dev,
@@ -2241,7 +2256,7 @@ test('a Cursor skill that is edited between setup’s last check and its move is
   )
   const skillAfterTheRefusals = await readFile(paths.targetPath, 'utf8')
   // The setup's sentence is followed to the letter: the edit is undone in the same file.
-  await writeFile(paths.targetPath, INITIAL_SKILL)
+  await writeFile(paths.targetPath, paths.initialCopy)
   const setupAfterTheEditWasUndone = await statusOrRefusalOf(
     deployCursorSkill(paths.extensionPath, paths.storageRoot, paths.homeRoot),
   )
@@ -2268,7 +2283,7 @@ test('a Cursor skill that is edited between setup’s last check and its move is
       nextRemoval: `The Cursor skill was edited after setup: ${paths.targetPath}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To finish the removal, delete or rename that file, then run Codebook: Remove Managed Cursor Skill again.`,
       skillAfterTheRefusals: EDITED_SKILL,
       setupAfterTheEditWasUndone: 'updated',
-      skill: NEXT_SKILL,
+      skill: paths.nextCopy,
     },
   )
 })
@@ -2445,7 +2460,7 @@ test('a Cursor skill that is edited right after a first setup published it is ke
       nextSetup: `A codebook skill directory already exists in Cursor: ${join(paths.homeRoot, '.cursor', 'skills', 'codebook')}. Codebook left it untouched: it has no record of having installed that folder, so it treats what is in it as yours. To keep it beside Codebook's skill, rename that folder; to make room without it, move the folder elsewhere. Then run Codebook: Set Up AI Chat again. If you keep it where it is, Codebook leaves it alone and installs no skill.`,
       skillAfterTheRefusals: EDITED_SKILL,
       setupAfterTheFileWasDeleted: 'installed',
-      skill: INITIAL_SKILL,
+      skill: paths.initialCopy,
     },
   )
 })
@@ -2765,7 +2780,7 @@ test('a Cursor skill that is edited while setup stages its update, before anythi
       nextSetup: `The managed Cursor skill was edited after setup: ${paths.targetPath}. Codebook preserved it. Undo that edit in the file, or delete or rename the file, then run Codebook: Set Up AI Chat again.`,
       skillAfterTheRefusals: EDITED_SKILL,
       setupAfterTheFileWasDeleted: 'restored',
-      skill: NEXT_SKILL,
+      skill: paths.nextCopy,
     },
   )
 })
@@ -2836,7 +2851,7 @@ test('a file that took the place of the installed Cursor skill is left alone by 
       setup: `The managed Cursor skill was replaced after setup: ${forSetup.targetPath}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To install Codebook's skill again, delete or rename that file, then run Codebook: Set Up AI Chat again.`,
       fileAfterTheRefusedSetup: 'A file of the learner.\n',
       setupAfterTheFileWasDeleted: 'restored',
-      skillAfterThatSetup: INITIAL_SKILL,
+      skillAfterThatSetup: forSetup.initialCopy,
       removal: `The Cursor skill was replaced after setup: ${forRemoval.targetPath}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To finish the removal, delete or rename that file, then run Codebook: Remove Managed Cursor Skill again.`,
       fileAfterTheRefusedRemoval: 'A file of the learner.\n',
       removalAfterTheFileWasRenamed: 'removed',
@@ -2941,7 +2956,7 @@ test('a removal whose skill folder the learner deleted finishes: the receipt rec
       removal: 'removed',
       receiptSaysInstalled: false,
       laterSetup: 'restored',
-      skill: INITIAL_SKILL,
+      skill: paths.initialCopy,
     },
   )
 })
@@ -3034,10 +3049,10 @@ test('a Cursor skill receipt that was edited by hand is refused by setup, reconn
           'Codebook: Remove Managed Cursor Skill',
         ),
       },
-      skillAfterTheRefusals: INITIAL_SKILL,
+      skillAfterTheRefusals: paths.initialCopy,
       setupAfterTheReceiptAloneWasDeleted: `A codebook skill directory already exists in Cursor: ${join(paths.homeRoot, '.cursor', 'skills', 'codebook')}. Codebook left it untouched: it has no record of having installed that folder, so it treats what is in it as yours. To keep it beside Codebook's skill, rename that folder; to make room without it, move the folder elsewhere. Then run Codebook: Set Up AI Chat again. If you keep it where it is, Codebook leaves it alone and installs no skill.`,
       setupAfterBothWereDeleted: 'installed',
-      skill: INITIAL_SKILL,
+      skill: paths.initialCopy,
     },
   )
 })
@@ -3099,7 +3114,7 @@ test('a setup record and a removal record of the Cursor skill that were edited b
         withSetupRecord,
       ),
       'restored',
-      INITIAL_SKILL,
+      withSetupRecord.initialCopy,
     ],
     removalRecord: [
       sentenceOfAnInvalidRecord(
@@ -3108,7 +3123,7 @@ test('a setup record and a removal record of the Cursor skill that were edited b
         withRemovalRecord,
       ),
       'restored',
-      INITIAL_SKILL,
+      withRemovalRecord.initialCopy,
     ],
   })
 })
@@ -3292,9 +3307,9 @@ test('an update of the Cursor skill whose copy of the installed skill the file s
       skill: await readFile(paths.targetPath, 'utf8'),
     },
     {
-      update: `Cursor skill could not be updated: the file system refused to keep a copy of the installed skill as ${join(paths.storageRoot, 'cursor-skill', `${createHash('sha256').update(INITIAL_SKILL).digest('hex')}.SKILL.md`)} (EPERM). No skill file was changed. Check that this folder allows new files and hard links, then run Codebook: Set Up AI Chat again.`,
+      update: `Cursor skill could not be updated: the file system refused to keep a copy of the installed skill as ${join(paths.storageRoot, 'cursor-skill', `${createHash('sha256').update(paths.initialCopy).digest('hex')}.SKILL.md`)} (EPERM). No skill file was changed. Check that this folder allows new files and hard links, then run Codebook: Set Up AI Chat again.`,
       files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
-      skill: INITIAL_SKILL,
+      skill: paths.initialCopy,
     },
   )
 })
@@ -3347,10 +3362,10 @@ test('an update of the Cursor skill whose new skill the file system refuses to l
     },
     {
       update: `Cursor skill could not be installed: the file system refused to put Codebook's new file in place as ${paths.targetPath} (EPERM). Codebook's previous skill is kept as ${displacedPath}; move it back to ${paths.targetPath} to go on using it. Check that this folder allows new files and hard links, then run Codebook: Set Up AI Chat again.`,
-      previousSkillUnderItsOtherName: INITIAL_SKILL,
+      previousSkillUnderItsOtherName: paths.initialCopy,
       setupWhereLinksWork: 'updated',
       files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
-      skill: NEXT_SKILL,
+      skill: paths.nextCopy,
     },
   )
 })
@@ -3440,7 +3455,7 @@ test('a removal of the Cursor skill without a receipt answers that no skill of C
         },
         neverSetUp: { status: 'not-installed', path: neverSetUp.targetPath },
       },
-      skillWithoutReceipt: INITIAL_SKILL,
+      skillWithoutReceipt: withoutReceipt.initialCopy,
       cursorFolderNeverSetUp: [],
     },
   )
@@ -3598,7 +3613,7 @@ test('a file that is created at the skill’s path right after the skill was del
     homeThatRenames.targetPath,
     join(homeThatRenames.homeRoot, '.cursor', 'skills', 'codebook', 'MINE.md'),
   )
-  await writeFile(homeThatUndoes.targetPath, INITIAL_SKILL)
+  await writeFile(homeThatUndoes.targetPath, homeThatUndoes.initialCopy)
   const setupsAfterTheStep = {
     renames: await setUpIn(windowThatRenames, homeThatRenames),
     undoes: await setUpIn(windowThatUndoes, homeThatUndoes),
@@ -3640,7 +3655,10 @@ test('a file that is created at the skill’s path right after the skill was del
         undoes: `The managed Cursor skill was edited after setup: ${homeThatUndoes.targetPath}. Codebook preserved it. Undo that edit in the file, or delete or rename the file, then run Codebook: Set Up AI Chat again.`,
       },
       setupsAfterTheStep: { renames: 'restored', undoes: 'updated' },
-      skills: { renames: NEXT_SKILL, undoes: NEXT_SKILL },
+      skills: {
+        renames: homeThatRenames.nextCopy,
+        undoes: homeThatUndoes.nextCopy,
+      },
       renamedFile: 'A file of the learner.\n',
     },
   )
@@ -3804,7 +3822,7 @@ test('a Cursor skill that is edited right after an update published it is kept: 
       },
       skillAfterTheRefusal: EDITED_SKILL,
       setupAfterTheFileWasDeleted: 'restored',
-      skill: NEXT_SKILL,
+      skill: paths.nextCopy,
     },
   )
 })
@@ -3919,10 +3937,10 @@ test('a second and a third setup of the Cursor skill on a file system that still
         temporaryNames: [],
         records: ['pending.json'],
       },
-      previousSkillUnderItsOtherName: INITIAL_SKILL,
+      previousSkillUnderItsOtherName: paths.initialCopy,
       setupWhereLinksWork: 'updated',
       files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
-      skill: NEXT_SKILL,
+      skill: paths.nextCopy,
     },
   )
 })
@@ -3977,7 +3995,7 @@ test('a file that takes the Cursor skill’s path right before a setup puts the 
       setup: `The managed Cursor skill was replaced after setup: ${paths.targetPath}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To install Codebook's skill again, delete or rename that file, then run Codebook: Set Up AI Chat again.`,
       files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
       fileAtTheSkillPath: 'A file of the learner.\n',
-      retainedPreviousSkill: INITIAL_SKILL,
+      retainedPreviousSkill: paths.initialCopy,
     },
   )
 })
@@ -4113,7 +4131,7 @@ test('a setup removes the staged files of earlier setups that no record names wh
       'skills',
       `.codebook-stage-00000000-0000-0000-0000-00000000024${suffix}.tmp`,
     )
-  await writeFile(stagedName('1'), INITIAL_SKILL)
+  await writeFile(stagedName('1'), paths.initialCopy)
   await fileSystem.link(paths.targetPath, stagedName('2'))
   await writeFile(stagedName('3'), 'Bytes of the learner.\n')
 
@@ -4282,7 +4300,7 @@ test('setup says what to do about a skill file that is back after a removal, and
   const copyPath = join(
     damagedCopy.storageRoot,
     'cursor-skill',
-    `${createHash('sha256').update(INITIAL_SKILL).digest('hex')}.SKILL.md`,
+    `${createHash('sha256').update(damagedCopy.initialCopy).digest('hex')}.SKILL.md`,
   )
   await writeFile(copyPath, 'Other bytes.\n')
   const setUp = (paths: typeof movedBack): Promise<string> =>
@@ -4312,7 +4330,7 @@ test('setup says what to do about a skill file that is back after a removal, and
       setupOfTheMovedBack: `A codebook skill appeared after managed removal: ${movedBack.targetPath}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To install Codebook's skill again, delete or rename that file, then run Codebook: Set Up AI Chat again.`,
       setupAfterTheFileWasDeleted: 'restored',
       setupOfTheDamagedCopy: `The copy of the installed Cursor skill that Codebook keeps as ${copyPath} differs from its receipt; no skill file was changed. Delete that copy, then run Codebook: Set Up AI Chat again.`,
-      skillAfterTheRefusal: INITIAL_SKILL,
+      skillAfterTheRefusal: damagedCopy.initialCopy,
       setupAfterTheCopyWasDeleted: 'updated',
     },
   )
@@ -4386,7 +4404,7 @@ test('a link at ~/.cursor/skills is refused by setup, reconnect and removal with
         reconnect: `Codebook will not follow a missing or redirected skill directory: ${skillsPath}. That path is a link, and Codebook leaves what it points to as it is. Put the folder it points to in the link's place, or remove the link, then run Codebook: Set Up AI Chat again.`,
         removal: `Codebook will not follow a missing or redirected skill directory: ${skillsPath}. That path is a link, and Codebook leaves what it points to as it is. Put the folder it points to in the link's place, or remove the link, then run Codebook: Remove Managed Cursor Skill again.`,
       },
-      skillBehindTheLinkAfterTheRefusals: INITIAL_SKILL,
+      skillBehindTheLinkAfterTheRefusals: paths.initialCopy,
       afterTheFolderTookTheLinksPlace: {
         setup: 'current',
         reconnect: 'current',
@@ -4466,11 +4484,11 @@ test('after the learner removes a link at ~/.cursor/skills, as its refusal offer
     },
     {
       setup: 'restored',
-      skillAfterTheSetup: INITIAL_SKILL,
-      skillTheLinkPointedToAfterTheSetup: INITIAL_SKILL,
+      skillAfterTheSetup: homeOfTheSetup.initialCopy,
+      skillTheLinkPointedToAfterTheSetup: homeOfTheSetup.initialCopy,
       removal: 'removed',
       cursorFolderAfterTheRemoval: [],
-      skillTheLinkPointedToAfterTheRemoval: INITIAL_SKILL,
+      skillTheLinkPointedToAfterTheRemoval: homeOfTheRemoval.initialCopy,
     },
   )
 })
@@ -4612,7 +4630,7 @@ test('a file where ~/.cursor/skills should be is refused by setup, reconnect and
         removal: `Codebook will not follow a missing or redirected skill directory: ${skillsPath}. What stands at that path is not a folder; it is yours to keep. Rename it or move it elsewhere, then run Codebook: Remove Managed Cursor Skill again.`,
       },
       setupAfterTheRename: 'installed',
-      skill: INITIAL_SKILL,
+      skill: homeOfTheSetup.initialCopy,
       noteAfterTheSetup: 'A note of the learner.\n',
       removalAfterTheRename: 'not-installed',
       noteAfterTheRemoval: 'A note of the learner.\n',
@@ -4732,10 +4750,10 @@ test('a link at the skill folder ~/.cursor/skills/codebook is refused by setup, 
         removal: `Codebook will not follow a non-directory skill path: ${linkToMovedSkill}. That path is a link, and Codebook leaves what it points to as it is. Remove the link or give it another name, then run Codebook: Remove Managed Cursor Skill again.`,
       },
       setupAfterTheLinkWasRenamed: 'installed',
-      skill: INITIAL_SKILL,
+      skill: homeWithOwnSkill.initialCopy,
       ownSkillThroughTheRenamedLink: 'My own codebook skill\n',
       removalAfterTheLinkWasRemoved: 'removed',
-      skillTheRemovedLinkPointedTo: INITIAL_SKILL,
+      skillTheRemovedLinkPointedTo: homeWithMovedSkill.initialCopy,
     },
   )
 })
@@ -4828,7 +4846,7 @@ test('a file where the skill folder ~/.cursor/skills/codebook should be is refus
         removal: `Codebook will not follow a non-directory skill path: ${skillFolderPathOfTheRemoval}. What stands at that path is not a folder; it is yours to keep. Rename it or move it elsewhere, then run Codebook: Remove Managed Cursor Skill again.`,
       },
       setupAfterTheRename: 'installed',
-      skill: INITIAL_SKILL,
+      skill: homeOfTheSetup.initialCopy,
       noteAfterTheSetup: 'A note of the learner.\n',
       removalAfterTheRename: 'not-installed',
       noteAfterTheRemoval: 'A note of the learner.\n',
@@ -4913,7 +4931,10 @@ test('a reconnect whose skill folder, or whose whole Cursor folder, is gone says
         withoutSkillFolder: 'restored',
         withoutCursorFolder: 'restored',
       },
-      skills: [INITIAL_SKILL, INITIAL_SKILL],
+      skills: [
+        homeWithoutSkillFolder.initialCopy,
+        homeWithoutCursorFolder.initialCopy,
+      ],
     },
   )
 })
@@ -5086,8 +5107,14 @@ test('a skill folder named codebook that Codebook has no receipt for is left unt
         moves: 'installed',
         keeps: `A codebook skill directory already exists in Cursor: ${skillFolderThatIsKept}. Codebook left it untouched: it has no record of having installed that folder, so it treats what is in it as yours. To keep it beside Codebook's skill, rename that folder; to make room without it, move the folder elsewhere. Then run Codebook: Set Up AI Chat again. If you keep it where it is, Codebook leaves it alone and installs no skill.`,
       },
-      renames: { skill: INITIAL_SKILL, ownSkill: 'My own codebook skill\n' },
-      moves: { skill: INITIAL_SKILL, ownSkill: 'My own codebook skill\n' },
+      renames: {
+        skill: homeThatRenames.initialCopy,
+        ownSkill: 'My own codebook skill\n',
+      },
+      moves: {
+        skill: homeThatMoves.initialCopy,
+        ownSkill: 'My own codebook skill\n',
+      },
       keeps: {
         ownSkill: 'My own codebook skill\n',
         skillsFolder: ['codebook'],
@@ -5150,7 +5177,7 @@ test('a skill file that appears in the empty codebook folder while a first setup
         records: [],
       },
       setupAfterTheRename: 'installed',
-      skill: INITIAL_SKILL,
+      skill: paths.initialCopy,
       ownSkill: 'My own codebook skill\n',
     },
   )
@@ -5175,7 +5202,7 @@ test('a removal that finds the record of an interrupted setup names the setup to
     skillsPath,
     '.codebook-stage-00000000-0000-0000-0000-000000000277.tmp',
   )
-  await writeFile(stagedPath, INITIAL_SKILL)
+  await writeFile(stagedPath, homeOfTheFirstInstall.initialCopy)
   const staged = await lstat(stagedPath)
   await writeFile(
     join(receiptDirectory, 'pending.json'),
@@ -5183,7 +5210,9 @@ test('a removal that finds the record of an interrupted setup names the setup to
       schemaVersion: 1,
       targetPath: homeOfTheFirstInstall.targetPath,
       stagedPath,
-      skillSha256: createHash('sha256').update(INITIAL_SKILL).digest('hex'),
+      skillSha256: createHash('sha256')
+        .update(homeOfTheFirstInstall.initialCopy)
+        .digest('hex'),
       skillVersion: '1.0.0',
       extensionVersion: '0.2.3',
       device: staged.dev,
@@ -5286,7 +5315,7 @@ test('a folder where the bundled skill or the Wiki publisher of the installation
     )
   await rm(bundledSkillPath)
   await mkdir(bundledSkillPath)
-  await writeFile(withFolderAtPublisher.sourcePath, PUBLISHER_SKILL)
+  await rm(publisherPath)
   await mkdir(publisherPath)
 
   // Act
@@ -5318,6 +5347,7 @@ test('a folder where the bundled skill or the Wiki publisher of the installation
       join(paths.extensionPath, 'skills', 'codebook', 'publish-wiki.mjs'),
       '// publisher\n',
     )
+    await writeSkillReferences(join(paths.extensionPath, 'skills', 'codebook'))
   }
   const setupsAfterTheReinstall = {
     folderAtSkill: await statusOrRefusalOf(
@@ -5383,6 +5413,8 @@ test('a link where the bundled skill of the installation should be is refused by
     recursive: true,
   })
   await writeFile(paths.sourcePath, INITIAL_SKILL)
+  await writeFile(paths.publisherPath, '// publisher\n')
+  await writeSkillReferences(join(paths.extensionPath, 'skills', 'codebook'))
   const setupAfterTheReinstall = await statusOrRefusalOf(
     deployCursorSkill(paths.extensionPath, paths.storageRoot, paths.homeRoot),
   )
@@ -5398,7 +5430,7 @@ test('a link where the bundled skill of the installation should be is refused by
     {
       refusal: `Codebook will not read through a link: ${paths.sourcePath}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
       setupAfterTheReinstall: 'installed',
-      skill: INITIAL_SKILL,
+      skill: paths.initialCopy,
       keptSkill: INITIAL_SKILL,
     },
   )
@@ -5417,7 +5449,7 @@ test('a folder where Codebook keeps the copy of the installed skill in its stora
   const copyPath = join(
     paths.storageRoot,
     'cursor-skill',
-    `${createHash('sha256').update(INITIAL_SKILL).digest('hex')}.SKILL.md`,
+    `${createHash('sha256').update(paths.initialCopy).digest('hex')}.SKILL.md`,
   )
   await mkdir(copyPath)
 
@@ -5445,15 +5477,15 @@ test('a folder where Codebook keeps the copy of the installed skill in its stora
     },
     {
       refusal: `Codebook will not change a non-regular skill file: ${copyPath}. Delete or rename what stands at that path, then run Codebook: Set Up AI Chat again.`,
-      skillAfterTheRefusal: INITIAL_SKILL,
+      skillAfterTheRefusal: paths.initialCopy,
       filesAfterTheRefusal: {
         skillFolder: ['SKILL.md'],
         temporaryNames: [],
         records: [],
       },
       setupAfterTheRename: 'updated',
-      skill: NEXT_SKILL,
-      copy: INITIAL_SKILL,
+      skill: paths.nextCopy,
+      copy: paths.initialCopy,
     },
   )
 })
@@ -5463,9 +5495,15 @@ test('a link where Codebook keeps the copy of the installed skill in its storage
   // Arrange: two homes with an installed skill and an extension that brings a new one; the copy of the installed skill lies outside Codebook's storage and a link to it stands under the copy's name.
   const homeThatPutsTheFileBack = await fixture(context),
     homeThatRemovesTheLink = await fixture(context)
-  const copyName = `${createHash('sha256').update(INITIAL_SKILL).digest('hex')}.SKILL.md`
-  const copyPathOf = (paths: { storageRoot: string }): string =>
-    join(paths.storageRoot, 'cursor-skill', copyName)
+  const copyPathOf = (paths: {
+    storageRoot: string
+    initialCopy: string
+  }): string =>
+    join(
+      paths.storageRoot,
+      'cursor-skill',
+      `${createHash('sha256').update(paths.initialCopy).digest('hex')}.SKILL.md`,
+    )
   const movedCopyPathOf = (paths: { homeRoot: string }): string =>
     join(paths.homeRoot, 'moved-copy.SKILL.md')
   for (const paths of [homeThatPutsTheFileBack, homeThatRemovesTheLink]) {
@@ -5475,7 +5513,7 @@ test('a link where Codebook keeps the copy of the installed skill in its storage
       paths.homeRoot,
     )
     await writeFile(paths.sourcePath, NEXT_SKILL)
-    await writeFile(movedCopyPathOf(paths), INITIAL_SKILL)
+    await writeFile(movedCopyPathOf(paths), paths.initialCopy)
     if (!(await createLinkIfAllowed(movedCopyPathOf(paths), copyPathOf(paths))))
       return context.skip(LINK_NOT_ALLOWED)
   }
@@ -5535,7 +5573,7 @@ test('a link where Codebook keeps the copy of the installed skill in its storage
         homeThatRemovesTheLink: `Codebook will not read through a link: ${copyPathOf(homeThatRemovesTheLink)}. Put the file itself at that path or remove the link, then run Codebook: Set Up AI Chat again.`,
       },
       afterTheRefusal: {
-        skill: INITIAL_SKILL,
+        skill: homeThatPutsTheFileBack.initialCopy,
         files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
       },
       setupsAfterTheStep: {
@@ -5543,10 +5581,10 @@ test('a link where Codebook keeps the copy of the installed skill in its storage
         homeThatRemovesTheLink: 'updated',
       },
       skills: {
-        homeThatPutsTheFileBack: NEXT_SKILL,
-        homeThatRemovesTheLink: NEXT_SKILL,
+        homeThatPutsTheFileBack: homeThatPutsTheFileBack.nextCopy,
+        homeThatRemovesTheLink: homeThatRemovesTheLink.nextCopy,
       },
-      movedCopyOfTheHomeThatRemovedTheLink: INITIAL_SKILL,
+      movedCopyOfTheHomeThatRemovedTheLink: homeThatRemovesTheLink.initialCopy,
     },
   )
 })
@@ -5578,7 +5616,7 @@ test('an edited Cursor skill is left alone by setup, which says how to go on and
     renames: await setUp(homeThatRenames),
   }
   // The sentence is followed to the letter, each of its three ways in one home.
-  await writeFile(homeThatUndoes.targetPath, INITIAL_SKILL)
+  await writeFile(homeThatUndoes.targetPath, homeThatUndoes.initialCopy)
   await rm(homeThatDeletes.targetPath)
   await rename(
     homeThatRenames.targetPath,
@@ -5623,9 +5661,9 @@ test('an edited Cursor skill is left alone by setup, which says how to go on and
         renames: 'restored',
       },
       skills: {
-        undoes: NEXT_SKILL,
-        deletes: INITIAL_SKILL,
-        renames: INITIAL_SKILL,
+        undoes: homeThatUndoes.nextCopy,
+        deletes: homeThatDeletes.initialCopy,
+        renames: homeThatRenames.initialCopy,
       },
       renamedFile: EDITED_SKILL,
     },
@@ -5944,7 +5982,7 @@ test('an installation whose bundled skill or Wiki publisher is missing, or whose
     withoutPublisher = await fixture(context)
   await rm(withoutSkill.sourcePath)
   await writeFile(withInvalidSkill.sourcePath, 'A skill without a version.\n')
-  await writeFile(withoutPublisher.sourcePath, PUBLISHER_SKILL)
+  await rm(withoutPublisher.publisherPath)
   const setUp = (paths: typeof withoutSkill): Promise<string> =>
     statusOrRefusalOf(
       deployCursorSkill(paths.extensionPath, paths.storageRoot, paths.homeRoot),
@@ -5968,6 +6006,7 @@ test('an installation whose bundled skill or Wiki publisher is missing, or whose
       join(paths.extensionPath, 'skills', 'codebook', 'publish-wiki.mjs'),
       '// publisher\n',
     )
+    await writeSkillReferences(join(paths.extensionPath, 'skills', 'codebook'))
   }
   const setupsAfterTheReinstall = {
     withoutSkill: await setUp(withoutSkill),
@@ -5989,6 +6028,360 @@ test('an installation whose bundled skill or Wiki publisher is missing, or whose
         withInvalidSkill: 'installed',
         withoutPublisher: 'installed',
       },
+    },
+  )
+})
+
+// Value: protects=a learner whose installed extension holds a bundled skill cut short right after its front matter, as a damaged installation can leave it; fails_when=VS Code's check and Cursor's setup read the version, take the entry for whole, skip the Wiki publisher and every reference, and setup installs a copy that holds no rules and answers `installed`; no_claim=an entry cut short inside its front matter (the version check refuses that), what the rest of a whole entry says
+test('VS Code’s check and Cursor’s setup refuse an installation whose bundled skill holds only its front matter, naming the file and the step to install the VSIX again, and setup writes nothing', async (context) => {
+  // Arrange: a whole installation whose entry lost everything after its front matter.
+  const paths = await fixture(context)
+  const extensionPath = await installExtension(
+    join(paths.homeRoot, '..'),
+    'laststance.codebook-0.2.31',
+  )
+  await writeFile(
+    join(extensionPath, 'skills', 'codebook', 'SKILL.md'),
+    '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.1.0"\n---\n',
+  )
+
+  // Act
+  const check = await checkInstalledSkill(extensionPath).then(
+    () => 'whole',
+    (error: unknown) => thrownMessage(error),
+  )
+  const setup = await statusOrRefusalOf(
+    deployCursorSkill(extensionPath, paths.storageRoot, paths.homeRoot),
+  )
+  const writtenBySetup = [
+    await readdir(paths.homeRoot),
+    await readdir(paths.storageRoot),
+  ]
+
+  // Assert
+  assert.deepEqual(
+    { check, setup, writtenBySetup },
+    {
+      check: `This Codebook installation has an invalid bundled skill: ${join(paths.homeRoot, '..', 'laststance.codebook-0.2.31', 'skills', 'codebook', 'SKILL.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+      setup: `This Codebook installation has an invalid bundled skill: ${join(paths.homeRoot, '..', 'laststance.codebook-0.2.31', 'skills', 'codebook', 'SKILL.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+      writtenBySetup: [[], []],
+    },
+  )
+})
+
+// Value: protects=a learner whose editor updated Codebook to an installation whose bundled skill holds rules but lost `{{CODEBOOK_PUBLISHER_PATH}}`, which every shipped entry holds; fails_when=the reconnect and setup take that entry for one that sends its chat nowhere, check no file beside it and update the copy to it, so the chat neither publishes a Wiki nor reads a reference; no_claim=an entry that holds the placeholder twice, a whole installation (the update tests above cover it)
+test('reconnecting after an update to an installation whose bundled skill lacks the publisher placeholder is refused with that file’s path and the step to install the VSIX again, as setup is, and the copy stays as it was', async (context) => {
+  // Arrange: the skill was set up from the 0.2.30 directory; the editor now runs 0.2.31, whose entry holds rules but no publisher placeholder.
+  const paths = await fixture(context)
+  const directory = join(paths.homeRoot, '..')
+  const previousExtension = await installExtension(
+      directory,
+      'laststance.codebook-0.2.30',
+    ),
+    runningExtension = await installExtension(
+      directory,
+      'laststance.codebook-0.2.31',
+    )
+  await deployCursorSkill(previousExtension, paths.storageRoot, paths.homeRoot)
+  await writeFile(
+    join(runningExtension, 'skills', 'codebook', 'SKILL.md'),
+    '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.1.0"\n---\n\nUse codebook_status first.\n',
+  )
+
+  // Act
+  const reconnect = await statusOrRefusalOf(
+    verifyManagedCursorSkill(
+      runningExtension,
+      paths.storageRoot,
+      paths.homeRoot,
+    ),
+  )
+  const setup = await statusOrRefusalOf(
+    deployCursorSkill(runningExtension, paths.storageRoot, paths.homeRoot),
+  )
+
+  // Assert
+  assert.deepEqual(
+    { reconnect, setup, copy: await readFile(paths.targetPath, 'utf8') },
+    {
+      reconnect: `This Codebook installation has an invalid bundled skill: ${join(directory, 'laststance.codebook-0.2.31', 'skills', 'codebook', 'SKILL.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+      setup: `This Codebook installation has an invalid bundled skill: ${join(directory, 'laststance.codebook-0.2.31', 'skills', 'codebook', 'SKILL.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+      copy: `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nPublish with node ${join(directory, 'laststance.codebook-0.2.30', 'skills', 'codebook', 'publish-wiki.mjs')}.\n`,
+    },
+  )
+})
+
+// Value: protects=a learner whose installed extension lost one reference file of the skill, whichever it is; fails_when=setup copies the entry anyway and answers `installed`, so the chat cannot read that reference, stops, and asks for a setup that answers the same every time and never names the missing file; or a reference added to the bundled skill (`BUNDLED_SKILL_FILES`) is left out of the list setup checks, so its absence passes; no_claim=what a reference says (the package check owns that), a link or a folder at a reference's path
+test('an installation that lacks any one reference file of the bundled skill is refused by setup with that file’s path and the step to install the VSIX again, writes nothing, and after the installation is put in place anew setup installs the skill', async (context) => {
+  // Arrange: one home per reference file of the bundled skill, each with its own installation that lacks that reference.
+  const lacking: {
+    reference: string
+    paths: Awaited<ReturnType<typeof fixture>>
+    extensionPath: string
+  }[] = []
+  for (const reference of BUNDLED_SKILL_FILES.filter(
+    (file) => file !== 'SKILL.md',
+  )) {
+    const paths = await fixture(context)
+    const extensionPath = await installExtension(
+      join(paths.homeRoot, '..'),
+      'laststance.codebook-0.2.31',
+    )
+    await rm(join(extensionPath, 'skills', 'codebook', reference))
+    lacking.push({ reference, paths, extensionPath })
+  }
+  /** Runs setup and writes the installation's folder in its answer as `<installation>`, so the expectation names each file whole. */
+  const setUp = async ({
+    paths,
+    extensionPath,
+  }: (typeof lacking)[number]): Promise<string> =>
+    (
+      await statusOrRefusalOf(
+        deployCursorSkill(extensionPath, paths.storageRoot, paths.homeRoot),
+      )
+    ).replace(extensionPath, '<installation>')
+
+  // Act
+  const refusals: Record<string, string> = {},
+    writtenByTheRefusals: Record<string, string[][]> = {},
+    setupsAfterTheReinstall: Record<string, string> = {}
+  for (const each of lacking) {
+    refusals[each.reference] = await setUp(each)
+    writtenByTheRefusals[each.reference] = [
+      await readdir(each.paths.homeRoot),
+      await readdir(each.paths.storageRoot),
+    ]
+  }
+  // The sentence is followed to the letter: installing the VSIX again puts every packaged file back.
+  for (const each of lacking) {
+    await writeSkillReferences(join(each.extensionPath, 'skills', 'codebook'))
+    setupsAfterTheReinstall[each.reference] = await setUp(each)
+  }
+
+  // Assert
+  assert.deepEqual(
+    { refusals, writtenByTheRefusals, setupsAfterTheReinstall },
+    {
+      refusals: {
+        'references/browser-and-server-runs.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'browser-and-server-runs.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        'references/test-extension-script-runs.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'test-extension-script-runs.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        'references/deepwiki.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+      },
+      writtenByTheRefusals: {
+        'references/browser-and-server-runs.md': [[], []],
+        'references/test-extension-script-runs.md': [[], []],
+        'references/deepwiki.md': [[], []],
+      },
+      setupsAfterTheReinstall: {
+        'references/browser-and-server-runs.md': 'installed',
+        'references/test-extension-script-runs.md': 'installed',
+        'references/deepwiki.md': 'installed',
+      },
+    },
+  )
+})
+
+// Value: protects=a learner whose installed extension holds a damaged reference file: emptied, left as blank lines, or grown past what Antigravity's agent reads in one read; fails_when=setup takes any reference that opens for a usable one and answers `installed`, so the chat reads no rules or only part of them; or setup refuses a reference of exactly 46,080 bytes, the most the package check lets one hold; no_claim=what a reference says, a link at a reference's path, the reconnect (it runs the same check)
+test('setup refuses an installation whose DeepWiki reference is empty, whitespace only or larger than 46,080 bytes, naming that file and the step to install the VSIX again and writing nothing, and installs from one whose reference holds exactly 46,080 bytes', async (context) => {
+  // Arrange: one home per content, each with its own installation whose DeepWiki reference holds it.
+  const contents = {
+    empty: '',
+    whitespaceOnly: ' \n\t\n',
+    largerThanTheLimit: 'x'.repeat(46_081),
+    atTheLimit: 'x'.repeat(46_080),
+  }
+  const installations: {
+    name: string
+    paths: Awaited<ReturnType<typeof fixture>>
+    extensionPath: string
+  }[] = []
+  for (const [name, content] of Object.entries(contents)) {
+    const paths = await fixture(context)
+    const extensionPath = await installExtension(
+      join(paths.homeRoot, '..'),
+      'laststance.codebook-0.2.31',
+    )
+    await writeFile(
+      join(extensionPath, 'skills', 'codebook', 'references', 'deepwiki.md'),
+      content,
+    )
+    installations.push({ name, paths, extensionPath })
+  }
+
+  // Act
+  const setups: Record<string, string> = {},
+    writtenByTheRefusals: Record<string, string[][]> = {}
+  for (const { name, paths, extensionPath } of installations) {
+    setups[name] = (
+      await statusOrRefusalOf(
+        deployCursorSkill(extensionPath, paths.storageRoot, paths.homeRoot),
+      )
+    ).replace(extensionPath, '<installation>')
+    // Only the refused setups: the one that installed wrote its skill.
+    if (name !== 'atTheLimit')
+      writtenByTheRefusals[name] = [
+        await readdir(paths.homeRoot),
+        await readdir(paths.storageRoot),
+      ]
+  }
+
+  // Assert
+  assert.deepEqual(
+    { setups, writtenByTheRefusals },
+    {
+      setups: {
+        empty: `This Codebook installation has an empty skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        whitespaceOnly: `This Codebook installation has an empty skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        largerThanTheLimit: `This Codebook installation has a skill reference larger than 46080 bytes: ${join('<installation>', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        atTheLimit: 'installed',
+      },
+      writtenByTheRefusals: {
+        empty: [[], []],
+        whitespaceOnly: [[], []],
+        largerThanTheLimit: [[], []],
+      },
+    },
+  )
+})
+
+// Value: protects=setup and the package check refuse a reference at the same size, so setup never refuses a VSIX the package check passed and never takes a reference the package check would refuse; fails_when=one of the two limits moves without the other (the extension cannot import the package check's constant, which the VSIX does not ship); no_claim=the size of the bundled references (skillStructure.test.ts holds them to the package check's limit)
+test('setup’s largest reference is the package check’s, 46,080 bytes', async () => {
+  // Arrange
+  const packageConstants: unknown = await import(
+    pathToFileURL(
+      join(__dirname, '..', '..', 'scripts', 'utils', 'packageConstants.mjs'),
+    ).href
+  )
+
+  // Act
+  const limits = {
+    setup: SKILL_REFERENCE_MAX_BYTES,
+    packageCheck: z
+      .object({ SKILL_REFERENCE_MAX_BYTES: z.number() })
+      .parse(packageConstants).SKILL_REFERENCE_MAX_BYTES,
+  }
+
+  // Assert
+  assert.deepEqual(limits, { setup: 46_080, packageCheck: 46_080 })
+})
+
+// Value: protects=a learner whose system holds a file of the Codebook installation for itself, or who may not read it, while a setup checks the skill, in VS Code and in Cursor alike; fails_when=the check ends with the file system's own text ("EACCES: …"), which names no step, or calls the file one of the Cursor skill setup in a VS Code window, or takes the unread reference for a missing one; no_claim=the files of a host's skill copy and its receipt (the test above covers them)
+test('a reference of the installation that this user cannot open at that moment is answered by VS Code’s check and by Cursor’s setup as a file of the Codebook installation, with its path, the system’s code and Set Up AI Chat to run again, and the check passes once the program let go', async (context) => {
+  // Arrange: a whole installation whose DeepWiki reference a program holds.
+  const paths = await fixture(context)
+  const extensionPath = await installExtension(
+    join(paths.homeRoot, '..'),
+    'laststance.codebook-0.2.31',
+  )
+  const deepWikiPath = join(
+    extensionPath,
+    'skills',
+    'codebook',
+    'references',
+    'deepwiki.md',
+  )
+  let isProgramHoldingTheFile = true
+  const window = await skillWindowWhoseReaderIsRefused((path) =>
+    isProgramHoldingTheFile && path === deepWikiPath
+      ? { code: 'EACCES', words: 'permission denied' }
+      : undefined,
+  )
+
+  // Act
+  const whileHeld = {
+    check: await window.checkInstalledSkill(extensionPath).then(
+      () => 'whole',
+      (error: unknown) => thrownMessage(error),
+    ),
+    setup: await statusOrRefusalOf(
+      window.deployCursorSkill(
+        extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+    ),
+  }
+  isProgramHoldingTheFile = false
+  const afterwards = await window
+    .checkInstalledSkill(extensionPath)
+    .then((entry) => entry.version)
+
+  // Assert
+  assert.deepEqual(
+    { whileHeld, afterwards },
+    {
+      whileHeld: {
+        check: `A file of the Codebook installation could not be opened: ${join(paths.homeRoot, '..', 'laststance.codebook-0.2.31', 'skills', 'codebook', 'references', 'deepwiki.md')} (EACCES). A program may hold the file for itself, or this user may not read it. Close the program that holds it, or allow this user to read it, then run Codebook: Set Up AI Chat again.`,
+        setup: `A file of the Codebook installation could not be opened: ${join(paths.homeRoot, '..', 'laststance.codebook-0.2.31', 'skills', 'codebook', 'references', 'deepwiki.md')} (EACCES). A program may hold the file for itself, or this user may not read it. Close the program that holds it, or allow this user to read it, then run Codebook: Set Up AI Chat again.`,
+      },
+      afterwards: '1.0.0',
+    },
+  )
+})
+
+// Value: protects=a learner whose editor updated Codebook to an installation that lacks one reference file of the skill; fails_when=the reconnect updates the copy to that installation and answers `updated`, so the chat reads a reference that is not there, while setup refuses the same installation; no_claim=a reconnect on an installation whose files are all there (the update tests above cover it)
+test('reconnecting after an update to an installation that lacks one reference file of the skill is refused with that file’s path and the step to install the VSIX again, as setup is, and the copy stays as it was', async (context) => {
+  // Arrange: the skill was set up from the 0.2.30 directory; the editor now runs 0.2.31, whose DeepWiki reference is missing.
+  const paths = await fixture(context)
+  const directory = join(paths.homeRoot, '..')
+  const previousExtension = await installExtension(
+      directory,
+      'laststance.codebook-0.2.30',
+    ),
+    runningExtension = await installExtension(
+      directory,
+      'laststance.codebook-0.2.31',
+    )
+  await deployCursorSkill(previousExtension, paths.storageRoot, paths.homeRoot)
+  await rm(
+    join(runningExtension, 'skills', 'codebook', 'references', 'deepwiki.md'),
+  )
+
+  // Act
+  const reconnect = await statusOrRefusalOf(
+    verifyManagedCursorSkill(
+      runningExtension,
+      paths.storageRoot,
+      paths.homeRoot,
+    ),
+  )
+  const setup = await statusOrRefusalOf(
+    deployCursorSkill(runningExtension, paths.storageRoot, paths.homeRoot),
+  )
+
+  // Assert
+  assert.deepEqual(
+    { reconnect, setup, copy: await readFile(paths.targetPath, 'utf8') },
+    {
+      reconnect: `This Codebook installation is missing its skill reference: ${join(directory, 'laststance.codebook-0.2.31', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+      setup: `This Codebook installation is missing its skill reference: ${join(directory, 'laststance.codebook-0.2.31', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+      copy: `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nPublish with node ${join(directory, 'laststance.codebook-0.2.30', 'skills', 'codebook', 'publish-wiki.mjs')}.\n`,
+    },
+  )
+})
+
+// Value: protects=a learner whose editor keeps its extensions under a folder whose name holds `$&` or `$$`; fails_when=setup reads the installation path as a replacement pattern, so the copy names `R{{CODEBOOK_PUBLISHER_PATH}}D` or `$ ` where the path holds `R$&D` or `$$`, the chat looks for the publisher and every reference in a folder that does not exist, and each new setup writes the same text; no_claim=a path that holds the placeholder itself
+test('Cursor setup writes an installation path that holds `$&` and `$$` into the skill copy exactly as it is', async (context) => {
+  // Arrange: the extension is installed under a folder whose name a replacement pattern reads as `$&` and `$$`.
+  const paths = await fixture(context)
+  const extensionPath = await installExtension(
+    join(paths.homeRoot, '..'),
+    'R$&D $$ laststance.codebook-0.2.31',
+  )
+
+  // Act
+  const result = await deployCursorSkill(
+    extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+
+  // Assert
+  assert.deepEqual(
+    { status: result.status, copy: await readFile(paths.targetPath, 'utf8') },
+    {
+      status: 'installed',
+      copy: `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nPublish with node ${join(paths.homeRoot, '..', 'R$&D $$ laststance.codebook-0.2.31', 'skills', 'codebook', 'publish-wiki.mjs')}.\n`,
     },
   )
 })
@@ -6133,14 +6526,14 @@ test('a file of the Cursor skill setup that this user cannot open at that moment
         },
       },
       filesWhileHeld: {
-        skill: INITIAL_SKILL,
+        skill: withHeldSkill.initialCopy,
         filesOfTheHeldSkill: {
           skillFolder: ['SKILL.md'],
           temporaryNames: [],
           records: [],
         },
         receiptIsUnchanged: true,
-        skillOfTheHeldReceipt: INITIAL_SKILL,
+        skillOfTheHeldReceipt: withHeldReceipt.initialCopy,
         filesOfTheHeldStage: {
           skillFolder: ['SKILL.md'],
           temporaryNames: [
@@ -6148,7 +6541,7 @@ test('a file of the Cursor skill setup that this user cannot open at that moment
           ],
           records: ['pending.json'],
         },
-        stagedFile: NEXT_SKILL,
+        stagedFile: withHeldStage.nextCopy,
       },
       afterwards: {
         skill: { setup: 'updated', reconnect: 'current', removal: 'removed' },
@@ -6214,7 +6607,7 @@ test('a failure of an open of the Cursor skill setup that is neither a missing r
         reconnect: `EMFILE: too many open files, open '${paths.targetPath}'`,
         removal: `EMFILE: too many open files, open '${paths.targetPath}'`,
       },
-      skill: INITIAL_SKILL,
+      skill: paths.initialCopy,
       files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
     },
   )
@@ -6287,13 +6680,13 @@ test('an update of the Cursor skill in a home folder whose path is so long that 
       update:
         "Cursor skill could not be updated: the record Codebook keeps of an update would be larger than it writes (16384 bytes), because the paths of this home folder, of the editor's storage and of the installed extension are very long. No skill file was changed. Run Codebook: Remove Managed Cursor Skill, then Codebook: Set Up AI Chat: the skill is installed anew then, which needs no such record.",
       afterTheRefusal: {
-        skill: INITIAL_SKILL,
+        skill: paths.initialCopy,
         temporaryNames: [],
         records: [],
       },
       removal: 'removed',
       setupAfterTheRemoval: 'restored',
-      skill: NEXT_SKILL,
+      skill: paths.nextCopy,
     },
   )
 })

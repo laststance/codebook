@@ -13,6 +13,7 @@ import { liveRepositoryConfigSchema } from '../repositoryConfigSchemas'
 import { readResource } from '../resources'
 
 import { createHarness } from './helpers'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 /** Values from earlier trials and projects that no help, skill or README text may carry. */
 const TRIAL_VALUES = [
@@ -209,7 +210,9 @@ test('the limits and the sign-in text carry the agreed sentences of the reverse 
 // Value: protects=the bundled skill, the README item and the Saved studies sentence tell the learner and the chat the API gate, the format and the no-bypass rule; fails_when=a sentence leaves the skill or README, or the README still names the previous API as current; no_claim=the CHANGELOG entry, which /ship writes
 test('the skill and the README carry the reverse proxy paragraph and the format 22 sentence', async () => {
   // Arrange
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const readme = await readPackaged('README.md')
   // Act
   const skillParagraph = paragraphAfter(
@@ -254,7 +257,9 @@ test('the skill and the README carry the reverse proxy paragraph and the format 
 test('the reverse proxy help, skill paragraph and README item carry no trial value', async (context) => {
   // Arrange
   const { nextReverseProxy: section } = await readHelp(context)
-  const skill = await readPackaged('skills/codebook/SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const readme = await readPackaged('README.md')
   const texts = [
     JSON.stringify(section),
