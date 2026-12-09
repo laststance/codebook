@@ -1690,6 +1690,230 @@ test('a window of the previous extension judges a newer window’s copy whose re
   )
 })
 
+// Value: protects=a newer window's skill copy whose receipt records its Wiki publisher by a path that names no start (on Windows one from `\` alone or from a drive without a separator, or a relative path), as a damaged receipt can; fails_when=the older window still looks that path up once the full-path check has turned it away from the references (Cycle 0170 /gstack-ship pass 3, outside voice 5 at cursorSkillDeployment.ts:1902), so the lookup reads the current drive or folder, finds nothing there, counts that as a removed installation and writes its own skill over the healthy copy; why_new=Cycle 0170 /gstack-ship pass 3 (such a path is "cannot tell" before any lookup); seam=the module loaded with another EXTENSION_VERSION, the newer window's receipt rewritten per case, and the `node:fs/promises` of the older window's loaded deployment, whose `lstat` notes every path it is asked for; no_claim=a real Windows host's current drive, where a path from `\` alone could find a file (the test asserts that no lookup is made at all)
+test('a window of the previous extension leaves a newer window’s copy as it is, and looks nothing up, when that copy’s receipt names its publisher by a path that names no start: one from `\\` alone, one from a drive without a separator, and a relative one', async (context) => {
+  // Arrange: per case, the 0.2.29 window deployed the skill and its receipt's publisher path was rewritten to one that names no start; no file stands there from the test's current folder or drive.
+  const publisherPaths: Record<string, string> = {
+    fromSeparatorAlone:
+      '\\extensions\\laststance.codebook-0.2.29\\skills\\codebook\\publish-wiki.mjs',
+    fromDriveWithoutSeparator:
+      'C:extensions\\laststance.codebook-0.2.29\\skills\\codebook\\publish-wiki.mjs',
+    relative:
+      'extensions/laststance.codebook-0.2.29/skills/codebook/publish-wiki.mjs',
+  }
+  const lookedUp: string[] = []
+  const newerWindow = await skillWindow('0.2.29'),
+    previousWindow = await skillWindow('0.2.28', {
+      'node:fs/promises': {
+        ...fileSystem,
+        lstat: (path: string, options?: StatOptions) => {
+          lookedUp.push(path)
+          return fileSystem.lstat(path, options)
+        },
+      },
+    })
+  const homes: {
+    name: string
+    publisherPath: string
+    paths: Awaited<ReturnType<typeof fixture>>
+    directory: string
+    previousExtension: string
+  }[] = []
+  for (const [name, publisherPath] of Object.entries(publisherPaths)) {
+    const paths = await fixture(context)
+    const directory = join(paths.homeRoot, '..')
+    const previousExtension = await installExtension(
+        directory,
+        'laststance.codebook-0.2.28',
+      ),
+      newerExtension = await installExtension(
+        directory,
+        'laststance.codebook-0.2.29',
+      )
+    await newerWindow.deployCursorSkill(
+      newerExtension,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const receiptPath = join(paths.storageRoot, 'cursor-skill', 'receipt.json')
+    await writeFile(
+      receiptPath,
+      JSON.stringify({
+        ...JSON.parse(await readFile(receiptPath, 'utf8')),
+        publisherPath,
+      }),
+    )
+    homes.push({ name, publisherPath, paths, directory, previousExtension })
+  }
+
+  // Act
+  const reconnects: Record<string, string> = {},
+    publishersNamed: Record<string, string> = {},
+    isRecordedPublisherLookedUp: Record<string, boolean> = {}
+  for (const {
+    name,
+    publisherPath,
+    paths,
+    directory,
+    previousExtension,
+  } of homes) {
+    lookedUp.length = 0
+    reconnects[name] = await statusOrRefusalOf(
+      previousWindow.verifyManagedCursorSkill(
+        previousExtension,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+    )
+    isRecordedPublisherLookedUp[name] = lookedUp.includes(publisherPath)
+    publishersNamed[name] = await publisherNamedBy(paths.targetPath, directory)
+  }
+
+  // Assert
+  const newerPublisher = join(
+    'laststance.codebook-0.2.29',
+    'skills',
+    'codebook',
+    'publish-wiki.mjs',
+  )
+  assert.deepEqual(
+    { reconnects, isRecordedPublisherLookedUp, publishersNamed },
+    {
+      reconnects: {
+        fromSeparatorAlone: 'current',
+        fromDriveWithoutSeparator: 'current',
+        relative: 'current',
+      },
+      isRecordedPublisherLookedUp: {
+        fromSeparatorAlone: false,
+        fromDriveWithoutSeparator: false,
+        relative: false,
+      },
+      publishersNamed: {
+        fromSeparatorAlone: newerPublisher,
+        fromDriveWithoutSeparator: newerPublisher,
+        relative: newerPublisher,
+      },
+    },
+  )
+})
+
+// Value: protects=a newer window's skill copy whose receipt names an empty list of reference files, as a damaged receipt or a later version without references can; fails_when=the older window takes the empty list as a list of references (Cycle 0170 /gstack-ship pass 3, Codex structured P2 at cursorSkillDeployment.ts:723), so it looks at that installation's folders on the way to no reference and writes its own skill over a copy whose publisher is a file reached through a linked skills folder, which it keeps for a receipt without the list; why_new=Cycle 0170 /gstack-ship pass 3 (an empty list counts as no list); seam=the module loaded with another EXTENSION_VERSION, the newer window's receipt rewritten per case, and a real link at the newer installation's skills folder (a junction on Windows, which needs no right to create); no_claim=a list that names references (the tests above)
+test('a window of the previous extension judges a newer window’s copy whose receipt names an empty list of reference files as one whose receipt names none, by its publisher alone: it leaves the copy while the publisher is a file behind a linked skills folder, as for a receipt without the list, and writes its own skill once the publisher is gone', async (context) => {
+  // Arrange: per case, the 0.2.29 window deployed the skill, its receipt's reference list was emptied or removed, and the newer installation's skills folder became a link or lost its publisher.
+  const cases: Record<
+    string,
+    {
+      receiptOf: (receipt: Record<string, unknown>) => Record<string, unknown>
+      change: (newerExtension: string, elsewhere: string) => Promise<void>
+    }
+  > = {
+    emptyListBehindALinkedSkillsFolder: {
+      receiptOf: (receipt) => ({ ...receipt, referencePaths: [] }),
+      change: async (newerExtension, elsewhere) => {
+        await rename(join(newerExtension, 'skills'), elsewhere)
+        await symlink(elsewhere, join(newerExtension, 'skills'), 'junction')
+      },
+    },
+    noListBehindALinkedSkillsFolder: {
+      receiptOf: ({
+        referencePaths: _referencePaths,
+        referenceMaxBytes: _referenceMaxBytes,
+        ...receipt
+      }) => receipt,
+      change: async (newerExtension, elsewhere) => {
+        await rename(join(newerExtension, 'skills'), elsewhere)
+        await symlink(elsewhere, join(newerExtension, 'skills'), 'junction')
+      },
+    },
+    emptyListWithThePublisherGone: {
+      receiptOf: (receipt) => ({ ...receipt, referencePaths: [] }),
+      change: (newerExtension) =>
+        rm(join(newerExtension, 'skills', 'codebook', 'publish-wiki.mjs')),
+    },
+  }
+  const newerWindow = await skillWindow('0.2.29'),
+    previousWindow = await skillWindow('0.2.28')
+  const homes: {
+    name: string
+    paths: Awaited<ReturnType<typeof fixture>>
+    directory: string
+    previousExtension: string
+  }[] = []
+  for (const [name, { receiptOf, change }] of Object.entries(cases)) {
+    const paths = await fixture(context)
+    const directory = join(paths.homeRoot, '..')
+    const previousExtension = await installExtension(
+        directory,
+        'laststance.codebook-0.2.28',
+      ),
+      newerExtension = await installExtension(
+        directory,
+        'laststance.codebook-0.2.29',
+      )
+    await newerWindow.deployCursorSkill(
+      newerExtension,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const receiptPath = join(paths.storageRoot, 'cursor-skill', 'receipt.json')
+    await writeFile(
+      receiptPath,
+      JSON.stringify(
+        receiptOf(JSON.parse(await readFile(receiptPath, 'utf8'))),
+      ),
+    )
+    await change(newerExtension, join(directory, `elsewhere-${name}`))
+    homes.push({ name, paths, directory, previousExtension })
+  }
+
+  // Act
+  const reconnects: Record<string, string> = {},
+    publishersNamed: Record<string, string> = {}
+  for (const { name, paths, directory, previousExtension } of homes) {
+    reconnects[name] = await statusOrRefusalOf(
+      previousWindow.verifyManagedCursorSkill(
+        previousExtension,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+    )
+    publishersNamed[name] = await publisherNamedBy(paths.targetPath, directory)
+  }
+
+  // Assert
+  assert.deepEqual(
+    { reconnects, publishersNamed },
+    {
+      reconnects: {
+        emptyListBehindALinkedSkillsFolder: 'current',
+        noListBehindALinkedSkillsFolder: 'current',
+        emptyListWithThePublisherGone: 'updated',
+      },
+      publishersNamed: {
+        emptyListBehindALinkedSkillsFolder: join(
+          'laststance.codebook-0.2.29',
+          'skills',
+          'codebook',
+          'publish-wiki.mjs',
+        ),
+        noListBehindALinkedSkillsFolder: join(
+          'laststance.codebook-0.2.29',
+          'skills',
+          'codebook',
+          'publish-wiki.mjs',
+        ),
+        emptyListWithThePublisherGone: join(
+          'laststance.codebook-0.2.28',
+          'skills',
+          'codebook',
+          'publish-wiki.mjs',
+        ),
+      },
+    },
+  )
+})
+
 // Value: protects=a newer window's skill copy whose receipt names a reference size limit above 1 MiB, as a later version may, and the memory of the older window's editor when that limit is huge (a damaged receipt); fails_when=the older window judges a reference by its own 1 MiB read cap (Cycle 0170 /gstack-ship pass 2, outside voice 6 and red team), so a reference larger than 1 MiB that the receipt allows counts as damage and the older window writes its own skill over the healthy newer copy, or it takes the receipt's limit as the read's bound (pass 1, finding 4a) and reads a huge file into memory; why_new=Cycle 0170 /gstack-ship pass 2 (the receipt's own limit judges, the cap bounds the read); seam=the module loaded with another EXTENSION_VERSION, and the newer window's receipt, rewritten with the limit of each case; no_claim=the bytes read (the size check before the read has its own test)
 test('a window of the previous extension judges a newer window’s reference by the size limit that window’s receipt names and reads at most 1 MiB of it: it leaves a copy whose reference is larger than 1 MiB but within that limit, and writes its own skill over one whose reference is past it', async (context) => {
   // Arrange: per case, the 0.2.29 window deployed the skill, its receipt names the case's limit for the references, and its DeepWiki reference holds the case's size.

@@ -154,7 +154,7 @@ const STAGED_NAME_PATTERN = /^\.codebook-stage-[a-f0-9-]+\.tmp$/
 /** The publisher a deployed skill names, as its receipt records it: the deploying installation's `publish-wiki.mjs`. Absent for a skill that names no publisher and in a record written before the path was recorded. */
 type RecordedPublisher = { publisherPath?: string }
 
-/** The reference files a deployed skill sends its chat to, as its receipt records them: their paths inside the deploying installation's skill folder, the folder that holds its publisher (`references/deepwiki.md`, never a full path, so the record stays small and names no file outside that folder: {@link isReferencePathInSkillFolder}), and the most bytes each may hold there. Absent in a record of 0.2.165 or earlier, which recorded neither, and in one whose paths this version does not accept; an older window judges such a copy by its publisher alone ({@link isRecordedInstallationUnusable}). */
+/** The reference files a deployed skill sends its chat to, as its receipt records them: their paths inside the deploying installation's skill folder, the folder that holds its publisher (`references/deepwiki.md`, never a full path, so the record stays small and names no file outside that folder: {@link isReferencePathInSkillFolder}), and the most bytes each may hold there. Absent in a record of 0.2.165 or earlier, which recorded neither, and in one that names an empty list or paths this version does not accept; an older window judges such a copy by its publisher alone ({@link isRecordedInstallationUnusable}). */
 type RecordedReferences = {
   referencePaths?: readonly string[]
   referenceMaxBytes?: number
@@ -708,11 +708,12 @@ function recordedPublisher(record: object): RecordedPublisher {
 /**
  * Reads the reference files a receipt or a pending record names, for {@link parseReceipt} and for the receipt {@link deploySkill} adopts from an interrupted setup. A record of 0.2.165 or earlier names none, and a window of that version reads a newer record without these keys, since its parser takes only the keys it knows.
  * @param record - The parsed record.
- * @returns `{ referencePaths, referenceMaxBytes }` for a record that names a list of paths inside the skill folder ({@link isReferencePathInSkillFolder}) and a whole number of bytes above zero; otherwise `{}`, also when one path is a full path, goes up with `..` or holds a `\` or a drive letter: the receipt built from it is judged by its publisher alone ({@link isRecordedInstallationUnusable}), and no path it names is ever read.
+ * @returns `{ referencePaths, referenceMaxBytes }` for a record that names a list of at least one path, each inside the skill folder ({@link isReferencePathInSkillFolder}), and a whole number of bytes above zero; otherwise `{}`, also for an empty list, which names no reference as a record of 0.2.165 does, and when one path is a full path, goes up with `..` or holds a `\` or a drive letter: the receipt built from it is judged by its publisher alone ({@link isRecordedInstallationUnusable}), and no path it names is ever read.
  * @example
  * recordedReferences({ referencePaths: ['references/deepwiki.md'], referenceMaxBytes: 46_080 }) // => the same two keys
  * recordedReferences({ referencePaths: ['/extensions/laststance.codebook-0.2.166/skills/codebook/references/deepwiki.md'], referenceMaxBytes: 46_080 }) // => {}
  * recordedReferences({ publisherPath: '/extensions/laststance.codebook-0.2.165/skills/codebook/publish-wiki.mjs' }) // => {}
+ * recordedReferences({ referencePaths: [], referenceMaxBytes: 46_080 }) // => {}
  */
 function recordedReferences(record: object): RecordedReferences {
   if (!('referencePaths' in record) || !('referenceMaxBytes' in record))
@@ -720,6 +721,8 @@ function recordedReferences(record: object): RecordedReferences {
   const { referencePaths, referenceMaxBytes } = record
   const isListOfPaths =
     Array.isArray(referencePaths) &&
+    // An empty list names no reference, as a record without the list does, so the publisher alone decides.
+    referencePaths.length > 0 &&
     referencePaths.every(
       (path) => typeof path === 'string' && isReferencePathInSkillFolder(path),
     )
@@ -1675,8 +1678,8 @@ function installationFilesOf(extensionPath: string): {
 
 /**
  * Finds the skill folder of the installation a receipt's publisher path names, for {@link isRecordedInstallationUnusable}: the reference paths of that receipt count only inside such a folder.
- * @param publisherPath - The publisher path the receipt records.
- * @returns The folder that holds the publisher, when the path is a full path that names its start ({@link isFullPath}: on Windows its drive or share), with no `.` or `..` in it, that ends in `skills/codebook/publish-wiki.mjs`, as every version writes it; otherwise `undefined`, and the receipt is judged by its publisher alone.
+ * @param publisherPath - The publisher path the receipt records, a full path that names its start ({@link isFullPath}), which {@link isRecordedInstallationUnusable} checked before.
+ * @returns The folder that holds the publisher, when the path has no `.` or `..` in it and ends in `skills/codebook/publish-wiki.mjs`, as every version writes it; otherwise `undefined`, and the receipt is judged by its publisher alone.
  * @example
  * skillFolderOfRecordedPublisher('/ext/skills/codebook/publish-wiki.mjs') // => '/ext/skills/codebook'
  * skillFolderOfRecordedPublisher('/ext/publish-wiki.mjs') // => undefined
@@ -1685,8 +1688,6 @@ function skillFolderOfRecordedPublisher(
   publisherPath: string,
 ): string | undefined {
   const isInSkillFolder =
-    // On Windows a path from a separator alone starts at whatever drive is current, so it names no one installation.
-    isFullPath(publisherPath) &&
     normalize(publisherPath) === publisherPath &&
     publisherPath.endsWith(`${sep}${WIKI_PUBLISHER_RELATIVE_PATH}`)
   return isInSkillFolder ? dirname(publisherPath) : undefined
@@ -1884,14 +1885,15 @@ async function inspectManagedSkill(
  * @param receipt - The installed receipt of the deployed skill.
  * @returns
  * - `true` when one look confirms that the installation cannot serve the chat ({@link isInstallationOfReferencesUnusable}), or, for a receipt judged by its publisher alone, when nothing, or no file, is at the publisher's path (the installation that deployed the skill was removed)
- * - `false` when no look confirmed a damage ({@link isInstallationOfReferencesUnusable}), and when the receipt records no publisher path. A receipt that names no reference files (0.2.165 and earlier wrote none), one whose reference paths are not inside the skill folder and one whose publisher is in no `skills/codebook` folder are judged by the publisher alone, as before
+ * - `false` when no look confirmed a damage ({@link isInstallationOfReferencesUnusable}), when the receipt records no publisher path, and when it records one that names no start ({@link isFullPath}: a relative path, or on Windows one from `\` alone or from a drive without a separator), which names no one installation, so nothing is looked up there. A receipt that names no reference files (0.2.165 and earlier wrote none), one whose reference paths are not inside the skill folder and one whose publisher is in no `skills/codebook` folder are judged by the publisher alone, as before
  * @example await isRecordedInstallationUnusable({ ...receipt, publisherPath: '/extensions/laststance.codebook-0.2.29/skills/codebook/publish-wiki.mjs', referencePaths: ['references/deepwiki.md'], referenceMaxBytes: 46_080 }) // => true after 0.2.29 was uninstalled, or lost its references/deepwiki.md
  */
 async function isRecordedInstallationUnusable(
   receipt: SkillReceipt,
 ): Promise<boolean> {
   const { publisherPath, referencePaths, referenceMaxBytes } = receipt
-  if (publisherPath === undefined) return false
+  // A path that names no start reads wherever the current drive or folder is, so it names no one installation: nothing is looked up, and nothing is known.
+  if (publisherPath === undefined || !isFullPath(publisherPath)) return false
   const skillFolder = skillFolderOfRecordedPublisher(publisherPath)
   // A receipt of 0.2.165 or earlier names no reference, and a publisher outside a `skills/codebook` folder leaves no folder for the references to be in: the publisher alone decides, as it did then.
   if (
