@@ -5,6 +5,7 @@ import {
   type ConfiguredObservation,
 } from '../configuredStudySchemas'
 import {
+  CALLBACK_SCOPE_HELP,
   REPOSITORY_CAPTURED_TYPES,
   REPOSITORY_INSPECTION_TIMEOUT_MS,
   REPOSITORY_LITERAL_LIMIT_CHARS,
@@ -189,13 +190,17 @@ function isSideEffectRefusal(
 /**
  * Words the failure of a required inspection that came back unavailable.
  *
- * Why: the chat needs to know whether the debugger refused the value as a possible side effect (a getter, such as a fetch Response's status), because only then does declaring it optional or choosing a plain value recover the run. Called by {@link ConfiguredBrowserRun} when a stop's required inspection is in the facts' unavailable list.
+ * Why: the chat needs the cause to recover the run: a getter the debugger refused as a possible side effect (such as a fetch Response's status), a binding the stop's own line declares, or, when neither applies, a name that may lie outside a callback's scopes ({@link CALLBACK_SCOPE_HELP}). Called by {@link ConfiguredBrowserRun} when a stop's required inspection is in the facts' unavailable list.
  *
  * @param missing - The required inspection that is unavailable.
  * @param sideEffectRefused - The inspections (`<mode>:<path>`) V8 refused as a possible side effect at this stop, from {@link inspectConfiguredValues}.
- * @param hint - The self-declared-binding hint for the stop's line; when set, it explains the refusal better than the getter text and is appended to the plain message.
- * @returns The failure message.
- * @example requiredInspectionFailureMessage({ mode: 'value', path: 'response.status' }, ['value:response.status'], '')
+ * @param hint - The self-declared-binding hint for the stop's line (empty or beginning with a space); when set, it explains the refusal better than the getter text and is appended to the plain message.
+ * @returns
+ * - the getter text when V8 refused the inspection as a possible side effect and there is no hint
+ * - the plain message followed by the hint when there is a hint
+ * - otherwise the plain message followed by one space and {@link CALLBACK_SCOPE_HELP}
+ * @example requiredInspectionFailureMessage({ mode: 'value', path: 'response.status' }, ['value:response.status'], '') // => 'Required inspection value:response.status is unavailable: Codebook reads values without side effects, …'
+ * @example requiredInspectionFailureMessage({ mode: 'value', path: 'revenue.length' }, [], '') // => 'Required inspection value:revenue.length is unavailable; captured facts remain readable. A stop inside a callback …'
  */
 export function requiredInspectionFailureMessage(
   missing: { mode: string; path: string },
@@ -207,5 +212,9 @@ export function requiredInspectionFailureMessage(
   // A binding the stop's own line declares is refused the same way, and its hint explains it better.
   if (rejected && hint === '')
     return `Required inspection ${label} is unavailable: Codebook reads values without side effects, and reading it runs a getter (an accessor property, such as a fetch Response's status or a Map's size), which the debugger refused. Declare it as an optional inspection (required: false) or choose a value the code holds in a variable or a plain property, then start one new run; the getter's value can be read in the native debugger state of this observation. Captured facts remain readable.`
-  return `Required inspection ${label} is unavailable; captured facts remain readable.${hint}`
+  // The hint names its own cause, so it is not followed by the callback-scope sentence.
+  if (hint !== '')
+    return `Required inspection ${label} is unavailable; captured facts remain readable.${hint}`
+  // No cause Codebook can name: the value may lie outside the scopes of a callback the stop is in.
+  return `Required inspection ${label} is unavailable; captured facts remain readable. ${CALLBACK_SCOPE_HELP}`
 }
