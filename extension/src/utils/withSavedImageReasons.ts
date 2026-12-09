@@ -45,16 +45,17 @@ function savedImageOfStop(
 }
 
 /**
- * Gives the sentence the saved study keeps for a stop's missing image, for a recording phase that has none of its own.
+ * Gives the sentence the saved study keeps for a stop's missing image, for a recording phase that has none of its own and whose image the run asked for.
  * Called by {@link withSavedImageReasons} for each phase of the context.
  * @param phase - One phase entry of the stored context.
  * @param captures - The saved study's image entries.
  * @param observations - The saved study's observations.
  * @returns
- * - The `reason` of the stop's `failed` or `absent` image entry, cut to {@link RECORDING_REASON_LIMIT_CHARS}, when the phase belongs to a stop and has no `hash` and no `reason`
- * - `undefined` for every other phase, for a `pending` or `captured` entry, for a stop without an entry, and for an empty saved sentence
+ * - The `reason` of the stop's `failed` or `absent` image entry, cut to {@link RECORDING_REASON_LIMIT_CHARS}, when the phase belongs to a stop, holds `requestedMs` and has no `hash` and no `reason`
+ * - `undefined` for every other phase (a stop whose image was never requested, because a required inspection failed first, included), for a `pending` or `captured` entry, for a stop without an entry, and for an empty saved sentence
  * @example
  * savedReasonOf({ phase: 'paused-server', snapshotId: 'server-session:1', requestedMs: 1500 }, captures, observations) // => 'The page did not deliver an image of this stop in time.'
+ * savedReasonOf({ phase: 'paused-server', snapshotId: 'server-session:1' }, captures, observations) // => undefined, also beside a failed entry
  */
 function savedReasonOf(
   phase: RecordingPhase,
@@ -68,6 +69,8 @@ function savedReasonOf(
     phase.reason !== undefined
   )
     return undefined
+  // An image the run never asked for (a required inspection failed before the request) was not missed: its saved entry holds the inspection's failure, not why the image is missing.
+  if (phase.requestedMs === undefined) return undefined
   const image = savedImageOfStop(
     captures,
     observations,
@@ -83,10 +86,10 @@ function savedReasonOf(
 /**
  * Adds to a stored recording context the reason the saved study keeps for each stop whose image is missing, as the context is read.
  *
- * Why it exists: up to 0.2.165 a context took a phase's `reason` only from a `capture.failed` entry, so a stop whose image timed out (saved as a `failed` image with its sentence) or whose application was not yet available (saved as `absent`) has a phase with no `hash` and no `reason`, and the replay showed a frame from before the pause beside the stop's values ({@link projectRecording} acts only on a phase with a `reason`). The saved study holds that sentence in its image entry. The stored file is never rewritten: {@link RecordingStore.saveContext} treats a stored phase as immutable. Called by {@link RecordingStore.readContext}.
+ * Why it exists: up to 0.2.165 a context took a phase's `reason` only from a `capture.failed` entry, so a stop whose image timed out (saved as a `failed` image with its sentence) or whose application was not yet available (saved as `absent`) has a phase with no `hash` and no `reason`, and the replay showed a frame from before the pause beside the stop's values ({@link projectRecording} acts only on a phase with a `reason`). The saved study holds that sentence in its image entry. The rule is one for every version: a stop whose image the run asked for (`requestedMs`) and did not get says why. A stop whose image was never requested gets nothing: when its required inspection failed, its `failed` entry holds that failure, which says nothing about the page, and without `requestedMs` the replay's cutoff would fall to the commit and hide frames of the pause. The stored file is never rewritten: {@link RecordingStore.saveContext} treats a stored phase as immutable. Called by {@link RecordingStore.readContext}.
  * @param context - The stored context, as validated from its file.
  * @param captures - The image entries of the saved study the context belongs to.
- * @returns The context with `reason` added to each phase that has a `snapshotId`, no `hash` and no `reason` and whose stop's image entry is `failed` or `absent` with a sentence; every other phase and field unchanged.
+ * @returns The context with `reason` added to each phase that has a `snapshotId` and `requestedMs`, no `hash` and no `reason`, and whose stop's image entry is `failed` or `absent` with a sentence; every other phase and field unchanged.
  * @example
  * withSavedImageReasons(context, [{ phase: 'paused-server', snapshotId: 'server-session:1', status: 'failed', reason: 'The page did not deliver an image of this stop in time.' }]).phases[3]?.reason // => 'The page did not deliver an image of this stop in time.'
  */
