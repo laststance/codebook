@@ -287,6 +287,522 @@ function commandLineRun(commandArguments) {
   return { code: result.status, stdout: result.stdout, stderr: result.stderr }
 }
 
+/** The command line of the shipped publisher, which the scratch folder tests below run as an editor agent does. */
+const SCRATCH_TEST_PUBLISHER = fileURLToPath(
+  new URL('../../skills/codebook/publish-wiki.mjs', import.meta.url),
+)
+
+// Value: protects=two Wiki runs started in one second, by one chat or two (a scratch folder named by the UTC time to the second was shared, and the first run's removal deleted the other run's scripts); fails_when=two preparations answer one scratch folder, or a scratch folder is not a new folder named after its own candidate that only its owner may open; why_new=Cycle 0169 /gstack-ship pass 2 (Codex P0-1, outside voice 2, Red Team 3); seam=none (two real preparations at once); no_claim=Windows, whose folders have no mode bits
+test('two preparations started in the same second each get a new scratch folder of their own, named after their own candidate and open to its owner alone', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-two-')),
+  )
+  const output = join(root, '.codebook/wiki')
+  try {
+    // Act
+    const [first, second] = await Promise.all([
+      prepareWikiStage({ projectRoot: root, outputDirectory: output }),
+      prepareWikiStage({ projectRoot: root, outputDirectory: output }),
+    ])
+
+    // Assert
+    assert.notEqual(first.scratch, second.scratch)
+    assert.deepEqual(
+      {
+        firstScratch: first.scratch,
+        secondScratch: second.scratch,
+        scratchFolders: (await readdir(join(root, '.codebook/scratch'))).sort(),
+        firstMode: (await lstat(first.scratch)).mode & 0o777,
+        secondMode: (await lstat(second.scratch)).mode & 0o777,
+        firstFiles: await readdir(first.scratch),
+        secondFiles: await readdir(second.scratch),
+      },
+      {
+        firstScratch: join(root, '.codebook/scratch', basename(first.stage)),
+        secondScratch: join(root, '.codebook/scratch', basename(second.stage)),
+        scratchFolders: [basename(first.stage), basename(second.stage)].sort(),
+        firstMode: 0o700,
+        secondMode: 0o700,
+        firstFiles: [],
+        secondFiles: [],
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a learner on Windows, where a folder named with a colon (the UTC time an agent writes, such as wiki-2026-12-09T10:20:30Z) cannot be made at all; fails_when=the scratch folder below the project is not .codebook/scratch/ and the candidate's own wiki.stage-<uuid> name, or holds a colon; why_new=Cycle 0169 /gstack-ship pass 2 (Red Team 3); seam=none (a real preparation); no_claim=a run on Windows itself
+test('a prepared scratch folder lies in .codebook/scratch under its candidate’s own name, which holds no colon that Windows refuses in a name', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-name-')),
+  )
+  try {
+    // Act
+    const prepared = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: join(root, '.codebook/wiki'),
+    })
+
+    // Assert
+    const scratchBelowRoot = relative(root, prepared.scratch).replaceAll(
+      '\\',
+      '/',
+    )
+    assert.match(
+      scratchBelowRoot,
+      /^\.codebook\/scratch\/wiki\.stage-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    )
+    assert.equal(scratchBelowRoot.includes(':'), false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+for (const kind of ['link', 'file']) {
+  // Value: protects=whatever stands at a candidate's scratch folder name already, a learner's file or a link to a folder outside the project, which a shared folder would have let the run write scripts into or remove; fails_when=the preparation answers a scratch folder through that entry, writes behind the link, changes the entry, or leaves its candidate behind; why_new=Cycle 0169 /gstack-ship pass 2 (Codex P0-1: create the folder exclusively); seam=none (a real preparation with --stage, whose scratch folder name is known before it runs); no_claim=a link that a process swaps in after the check
+  test(`a preparation whose scratch folder name already holds a ${kind} is refused with that path named, removes its candidate and leaves the ${kind} as it was`, async () => {
+    // Arrange
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-taken-')),
+    )
+    const outside = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-outside-')),
+    )
+    const stage = join(root, '.codebook/next'),
+      scratch = join(root, '.codebook/scratch/next')
+    try {
+      await mkdir(join(root, '.codebook/scratch'), { recursive: true })
+      if (kind === 'link') await symlink(outside, scratch, 'junction')
+      else await writeFile(scratch, 'learner notes\n')
+
+      // Act
+      const refusal = await prepareWikiStage({
+        projectRoot: root,
+        outputDirectory: join(root, '.codebook/wiki'),
+        stageDirectory: stage,
+      }).then(
+        () => 'prepared',
+        (error) => error.message,
+      )
+
+      // Assert
+      const entry = await lstat(scratch)
+      assert.deepEqual(
+        {
+          refusal,
+          inCodebook: (await readdir(join(root, '.codebook'))).sort(),
+          entryKind: entry.isSymbolicLink() ? 'link' : 'file',
+          behindTheLink: await readdir(outside),
+        },
+        {
+          refusal:
+            'The Wiki scratch folder ' +
+            scratch +
+            ' already stands as a link, a file or a folder, so nothing was written. Leave it as it is and prepare the Wiki again without --stage, which names a new candidate and scratch folder.',
+          inCodebook: ['scratch'],
+          entryKind: kind,
+          behindTheLink: [],
+        },
+      )
+    } finally {
+      await rm(root, { recursive: true, force: true })
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+}
+
+// Value: protects=a folder outside the project that a cloned repository's .codebook/scratch link leads to, which the run's scripts and its removal would otherwise reach; fails_when=the preparation makes a scratch folder behind the link, answers a candidate, or leaves its candidate behind; why_new=Cycle 0169 /gstack-ship pass 2 (the scratch folder gets the link and escape checks the stage gets); seam=none (a real preparation); no_claim=a link that a process swaps in after the check
+test('a preparation whose .codebook/scratch is a link to a folder outside the project is refused with that folder named, removes its candidate and makes nothing behind the link', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-linked-root-')),
+  )
+  const outside = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-outside-')),
+  )
+  try {
+    await mkdir(join(root, '.codebook'))
+    await symlink(outside, join(root, '.codebook/scratch'), 'junction')
+
+    // Act
+    const refusal = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: join(root, '.codebook/wiki'),
+    }).then(
+      () => 'prepared',
+      (error) => error.message,
+    )
+
+    // Assert
+    assert.deepEqual(
+      {
+        refusal,
+        inCodebook: await readdir(join(root, '.codebook')),
+        behindTheLink: await readdir(outside),
+      },
+      {
+        refusal:
+          'The Wiki scratch folder lies in the project, but its path passes through a link, a file or a folder that leads out of the project: ' +
+          join(root, '.codebook/scratch') +
+          '. The publisher made and removed nothing there. Replace that entry with a real folder of the project, then run the step again.',
+        inCodebook: ['scratch'],
+        behindTheLink: [],
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=another Wiki run's unfinished scripts and a file outside the project that a link in the run's scratch folder leads to (removing a shared folder whole deleted the other run's scripts); fails_when=the publish leaves its own run's scratch folder, removes another run's scratch folder or a script in it, follows a link in its scratch folder, or names its scratch folder as kept; why_new=Cycle 0169 /gstack-ship pass 2 (Codex P0-1, outside voice 2); seam=none (two real preparations and a real publish); no_claim=a folder swapped for a link during the removal
+test('a publish removes its own run’s scratch folder with the scripts in it, without following a link there, and leaves another run’s scratch folder', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-publish-')),
+  )
+  const outside = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-outside-')),
+  )
+  const output = join(root, '.codebook/wiki')
+  try {
+    const first = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: output,
+    })
+    const second = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: output,
+    })
+    await mkdir(join(first.scratch, 'lib'))
+    await writeFile(
+      join(first.scratch, 'lib', 'list-sources.mjs'),
+      "console.log('first run')\n",
+    )
+    await writeFile(join(outside, 'learner.txt'), 'kept outside\n')
+    await symlink(
+      join(outside, 'learner.txt'),
+      join(first.scratch, 'learner-link'),
+    )
+    await writeFile(
+      join(second.scratch, 'list-sources.mjs'),
+      "console.log('second run')\n",
+    )
+    await writeStage(first.stage, root, '<h1>First run</h1>')
+
+    // Act
+    const published = await publishWiki({
+      projectRoot: root,
+      outputDirectory: output,
+      stageDirectory: first.stage,
+    })
+
+    // Assert
+    assert.deepEqual(
+      {
+        scratchKept: published.scratchKept,
+        scratchFolders: await readdir(join(root, '.codebook/scratch')),
+        secondScript: await readFile(
+          join(second.scratch, 'list-sources.mjs'),
+          'utf8',
+        ),
+        outsideFile: await readFile(join(outside, 'learner.txt'), 'utf8'),
+      },
+      {
+        scratchKept: undefined,
+        scratchFolders: [basename(second.stage)],
+        secondScript: "console.log('second run')\n",
+        outsideFile: 'kept outside\n',
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a project left as the run found it: the .codebook/scratch folder a Wiki run's preparation made goes with its publish once nothing else is in it; fails_when=the publish leaves .codebook/scratch that its own preparation made and that is empty; why_new=Cycle 0169 /gstack-ship pass 2 (the publisher owns the scratch folder); seam=none (a real preparation and publish); no_claim=a .codebook folder that the preparation made for the Wiki, which holds the Wiki and stays
+test('a publish removes .codebook/scratch once its own preparation made it and nothing else is left in it', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-root-made-')),
+  )
+  const output = join(root, '.codebook/wiki')
+  try {
+    const prepared = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: output,
+    })
+    await writeFile(
+      join(prepared.scratch, 'list-sources.mjs'),
+      "console.log('run')\n",
+    )
+    await writeStage(prepared.stage, root, '<h1>Guide</h1>')
+
+    // Act
+    await publishWiki({
+      projectRoot: root,
+      outputDirectory: output,
+      stageDirectory: prepared.stage,
+    })
+
+    // Assert
+    assert.deepEqual(await readdir(join(root, '.codebook')), ['wiki'])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a .codebook/scratch folder the learner made before the Wiki run, which is theirs, not the publisher's; fails_when=the run's own scratch folder is not made in it or not removed from it, or the publish removes .codebook/scratch that its preparation did not make, even when it is left empty; why_new=Cycle 0169 /gstack-ship pass 2 (remove .codebook/scratch only when the publisher made it in that run's prepare); seam=none (a real preparation and publish); no_claim=a learner who empties the folder while the run works
+test('a publish keeps a .codebook/scratch folder that was there before its preparation, also when it is left empty', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-root-kept-')),
+  )
+  const output = join(root, '.codebook/wiki')
+  try {
+    await mkdir(join(root, '.codebook/scratch'), { recursive: true })
+    const prepared = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: output,
+    })
+    await writeStage(prepared.stage, root, '<h1>Guide</h1>')
+
+    // Act
+    await publishWiki({
+      projectRoot: root,
+      outputDirectory: output,
+      stageDirectory: prepared.stage,
+    })
+
+    // Assert
+    assert.deepEqual(
+      {
+        preparedScratch: prepared.scratch,
+        inCodebook: (await readdir(join(root, '.codebook'))).sort(),
+        inScratch: await readdir(join(root, '.codebook/scratch')),
+      },
+      {
+        preparedScratch: join(
+          root,
+          '.codebook/scratch',
+          basename(prepared.stage),
+        ),
+        inCodebook: ['scratch', 'wiki'],
+        inScratch: [],
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a project whose Wiki run stops without publishing: the agent ends the run's candidate and scratch folder with the publisher instead of removing folders by hand; fails_when=--discard is refused for the candidate the publisher prepared, leaves the candidate, the scratch folder or the .codebook/scratch folder its preparation made, or answers other paths; why_new=Cycle 0169 /gstack-ship pass 2 (Codex P2-9: a run that ends unpublished left its scratch scripts); seam=none (the real command line, as an editor agent runs it); no_claim=that an agent runs --discard when it stops
+test('--discard removes a candidate the publisher prepared and its scratch folder with the scripts in it, and answers both paths', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-discard-')),
+  )
+  const scope = ['--project', root, '--output', join(root, '.codebook/wiki')]
+  try {
+    const prepared = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [SCRATCH_TEST_PUBLISHER, '--prepare', ...scope],
+        { encoding: 'utf8' },
+      ),
+    )
+    await writeStage(prepared.stage, root, '<h1>Unpublished</h1>')
+    await mkdir(join(prepared.scratch, 'lib'))
+    await writeFile(
+      join(prepared.scratch, 'lib', 'list-sources.mjs'),
+      "console.log('run')\n",
+    )
+
+    // Act
+    const discarded = commandLineRun([
+      SCRATCH_TEST_PUBLISHER,
+      '--discard',
+      ...scope,
+      '--stage',
+      prepared.stage,
+    ])
+
+    // Assert
+    assert.deepEqual(
+      {
+        code: discarded.code,
+        answer: JSON.parse(discarded.stdout || '{}'),
+        stderr: discarded.stderr,
+        inCodebook: await readdir(join(root, '.codebook')),
+      },
+      {
+        code: 0,
+        answer: {
+          removedStage: prepared.stage,
+          removedScratch: prepared.scratch,
+        },
+        stderr: '',
+        inCodebook: [],
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a folder beside the Wiki that the agent or the learner named, which --discard cannot prove the publisher's own; fails_when=--discard removes a candidate prepared under a name the agent gave with --stage, or its scratch folder; why_new=Cycle 0169 /gstack-ship pass 2 (--discard removes only what is provably the publisher's own, by the names it gives stages); seam=none (the real command line); no_claim=a stage name the publisher gave that a learner copied
+test('--discard refuses a candidate prepared under a name the agent gave with --stage, and removes nothing', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-discard-named-')),
+  )
+  const scope = ['--project', root, '--output', join(root, '.codebook/wiki')]
+  const stage = join(root, '.codebook/next')
+  try {
+    execFileSync(
+      process.execPath,
+      [SCRATCH_TEST_PUBLISHER, '--prepare', ...scope, '--stage', stage],
+      { encoding: 'utf8' },
+    )
+
+    // Act
+    const discarded = commandLineRun([
+      SCRATCH_TEST_PUBLISHER,
+      '--discard',
+      ...scope,
+      '--stage',
+      stage,
+    ])
+
+    // Assert
+    assert.deepEqual(
+      {
+        code: discarded.code,
+        stdout: discarded.stdout,
+        stderr: discarded.stderr,
+        inCodebook: (await readdir(join(root, '.codebook'))).sort(),
+        inScratch: await readdir(join(root, '.codebook/scratch')),
+      },
+      {
+        code: 1,
+        stdout: '',
+        stderr:
+          'Error: The folder ' +
+          stage +
+          ' is not a Wiki candidate this publisher prepared for this Wiki: a folder of its own beside the Wiki folder, named after it with .stage- and a random id, that holds the candidate record of this project and Wiki. Nothing was removed.\n',
+        inCodebook: ['next', 'scratch'],
+        inScratch: ['next'],
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a folder named as the publisher names a candidate that holds no candidate record of its own (the learner's copy, or a folder an agent made), whose files --discard would delete; fails_when=--discard removes a folder without the candidate record of this project and Wiki; why_new=Cycle 0169 /gstack-ship pass 2 (--discard removes only what is provably the publisher's own); seam=none (the real command line); no_claim=a record copied from a real candidate
+test('--discard refuses a folder named as a candidate that holds no candidate record, and removes nothing', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-discard-unrecorded-')),
+  )
+  const scope = ['--project', root, '--output', join(root, '.codebook/wiki')]
+  const stage = join(
+    root,
+    '.codebook/wiki.stage-00000000-0000-4000-8000-000000000001',
+  )
+  try {
+    await mkdir(stage, { recursive: true })
+    await writeFile(join(stage, 'notes.md'), 'learner notes\n')
+
+    // Act
+    const discarded = commandLineRun([
+      SCRATCH_TEST_PUBLISHER,
+      '--discard',
+      ...scope,
+      '--stage',
+      stage,
+    ])
+
+    // Assert
+    assert.deepEqual(
+      {
+        code: discarded.code,
+        stderr: discarded.stderr,
+        notes: await readFile(join(stage, 'notes.md'), 'utf8'),
+      },
+      {
+        code: 1,
+        stderr:
+          'Error: The folder ' +
+          stage +
+          ' is not a Wiki candidate this publisher prepared for this Wiki: a folder of its own beside the Wiki folder, named after it with .stage- and a random id, that holds the candidate record of this project and Wiki. Nothing was removed.\n',
+        notes: 'learner notes\n',
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a folder outside the project that a run's scratch folder was swapped to link to, whose files a removal through the link would delete; fails_when=--discard follows the link, removes the candidate anyway, or is refused without the path named; why_new=Cycle 0169 /gstack-ship pass 2 (--discard refuses a scratch folder it cannot prove its own); seam=none (the real command line on a scratch folder replaced by a link); no_claim=a link swapped in during the removal
+test('--discard refuses a candidate whose scratch folder is now a link to a folder outside the project, and removes nothing there or in the candidate', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-discard-linked-scratch-')),
+  )
+  const outside = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-outside-')),
+  )
+  const scope = ['--project', root, '--output', join(root, '.codebook/wiki')]
+  try {
+    const prepared = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [SCRATCH_TEST_PUBLISHER, '--prepare', ...scope],
+        { encoding: 'utf8' },
+      ),
+    )
+    await writeFile(join(outside, 'learner.txt'), 'kept outside\n')
+    await rm(prepared.scratch, { recursive: true })
+    await symlink(outside, prepared.scratch, 'junction')
+
+    // Act
+    const discarded = commandLineRun([
+      SCRATCH_TEST_PUBLISHER,
+      '--discard',
+      ...scope,
+      '--stage',
+      prepared.stage,
+    ])
+
+    // Assert
+    assert.deepEqual(
+      {
+        code: discarded.code,
+        stderr: discarded.stderr,
+        candidateFiles: await readdir(prepared.stage),
+        behindTheLink: await readdir(outside),
+      },
+      {
+        code: 1,
+        stderr:
+          'Error: The Wiki scratch folder lies in the project, but its path passes through a link, a file or a folder that leads out of the project: ' +
+          prepared.scratch +
+          '. The publisher made and removed nothing there. Replace that entry with a real folder of the project, then run the step again.\n',
+        candidateFiles: ['codebook-publication.json'],
+        behindTheLink: ['learner.txt'],
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
+  }
+})
+
 // Value: protects=the learner whose editor agent publishes a Wiki whose chapter tree it never checked (Cycle 0117 run B: Cursor's agent ran --render-only three times and published "Build tooling" holding the infrastructure's CI and hosting pages); fails_when=a command-line publish without --checked-tree publishes, writes the Wiki folder, or is refused without the tree, the rule and the digest it needs; why_new=Cycle 0117 (C117-E2-2, hypothesis C); seam=none (the real command line on a prepared candidate); no_claim=that the agent reads the refusal or fixes its tree
 test('a command-line publish without --checked-tree is refused before it writes, with the chapter tree, the rule and the digest to publish with', async () => {
   // Arrange
@@ -2809,7 +3325,7 @@ test('a publish whose candidate beside the Wiki in the project is a folder that 
         refusal: refusalOfStage(next),
         candidate: candidateBefore,
         wiki: wikiBefore,
-        beside: ['next', 'wiki'],
+        beside: ['next', 'scratch', 'wiki'],
       },
     )
   } finally {
@@ -3193,7 +3709,7 @@ test('a publish whose .codebook is swapped for a link to a folder outside the pr
       },
       {
         refusal: `The Wiki output lies inside the project, but its path passes through a link or an entry that is no folder of the project’s own: ${join(wiki.root, '.codebook')}. Nothing was written. Replace it with a real folder, or choose an output folder outside the project.`,
-        behindTheLink: ['next', 'wiki'],
+        behindTheLink: ['next', 'scratch', 'wiki'],
         wikiPage: wiki.wikiPage,
         candidatePage: wiki.candidatePage,
       },
@@ -3396,7 +3912,7 @@ test('a publish whose .codebook is swapped for a link just before it writes its 
       },
       {
         refusal: `The Wiki output lies inside the project, but its path passes through a link or an entry that is no folder of the project’s own: ${join(wiki.root, '.codebook')}. Nothing was written. Replace it with a real folder, or choose an output folder outside the project.`,
-        behindTheLink: ['next', 'wiki'],
+        behindTheLink: ['next', 'scratch', 'wiki'],
         wikiPage: wiki.wikiPage,
       },
     )
@@ -4430,7 +4946,7 @@ test('a publish whose swap fails while the kept prior Wiki is held by another pr
       },
       {
         refusal: 'EXDEV',
-        besideTheWiki: ['next', 'wiki'],
+        besideTheWiki: ['next', 'scratch', 'wiki'],
         wikiPage: wiki.wikiPage,
       },
     )
@@ -4956,7 +5472,7 @@ test('a recovery of an edited manifest whose .codebook is swapped for a link to 
       },
       {
         refusal: `The Wiki output lies inside the project, but its path passes through a link or an entry that is no folder of the project’s own: ${join(wiki.root, '.codebook')}. Nothing was written. Replace it with a real folder, or choose an output folder outside the project.`,
-        behindTheLink: ['next', 'wiki'],
+        behindTheLink: ['next', 'scratch', 'wiki'],
         manifest: '{edited by hand',
       },
     )
@@ -5152,7 +5668,7 @@ for (const [kind, assetPath, assetBytes] of [
         },
         {
           refusal: `Wiki asset ${assetPath} is not a PNG, JPEG, GIF, WebP or AVIF image by its name or its first bytes. Nothing was written. Convert it to one of these formats, or delete the file from the stage and its entry from assets, then publish again.`,
-          beside: ['next'],
+          beside: ['next', 'scratch'],
           candidatePage: wiki.authoredPage,
         },
       )
@@ -9890,9 +10406,9 @@ const PUBLISHER_COMMAND = fileURLToPath(
   new URL('../../skills/codebook/publish-wiki.mjs', import.meta.url),
 )
 
-/** What the shipped publisher prints to stderr, whole, when its command line is refused with the usage: the three forms of the command and a line end. Written out here, not read from the publisher, so a changed or lost option of the usage fails the tests that expect it. */
+/** What the shipped publisher prints to stderr, whole, when its command line is refused with the usage: the four forms of the command and a line end. Written out here, not read from the publisher, so a changed or lost option of the usage fails the tests that expect it. */
 const PUBLISHER_USAGE_STDERR =
-  'Usage: node publish-wiki.mjs --prepare --project ROOT --output WIKI [--stage NEW_STAGE] [--adopt-existing]\n       node publish-wiki.mjs --project ROOT --output WIKI --stage STAGE [--render-only | --checked-tree DIGEST]\n       node publish-wiki.mjs --recover --project ROOT --output WIKI [--stage PREPARED_STAGE] [--gone-host HOST --gone-space SPACE]...\n'
+  'Usage: node publish-wiki.mjs --prepare --project ROOT --output WIKI [--stage NEW_STAGE] [--adopt-existing]\n       node publish-wiki.mjs --project ROOT --output WIKI --stage STAGE [--render-only | --checked-tree DIGEST]\n       node publish-wiki.mjs --recover --project ROOT --output WIKI [--stage PREPARED_STAGE] [--gone-host HOST --gone-space SPACE]...\n       node publish-wiki.mjs --discard --project ROOT --output WIKI --stage STAGE\n'
 
 /**
  * The `--checked-tree` option a command-line publish of a candidate names once the editor agent checked its chapter tree: the digest of the tree ({@link chapterTreeDigestOf}) of the candidate's manifest as it stands.
@@ -22627,7 +23143,13 @@ test('the publisher started through a linked skill folder prints its usage and e
         usageStderr: PUBLISHER_USAGE_STDERR,
         preparedStatus: 0,
         preparedStderr: '',
-        preparedKeys: ['stage', 'manifest', 'output', 'legacyAdopted'],
+        preparedKeys: [
+          'stage',
+          'manifest',
+          'output',
+          'legacyAdopted',
+          'scratch',
+        ],
         preparedOutput: output,
       },
     )

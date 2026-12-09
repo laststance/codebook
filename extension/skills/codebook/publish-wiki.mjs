@@ -633,7 +633,77 @@ async function* candidateFilesOf(stage, receipt, prior, output) {
   }
 }
 
-/** Handles the CLI preparation step before agent edits, retaining current output and an exact recovery baseline. @example await prepareWikiStage({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) */
+/** The folder of the project, as path segments below its root, that holds one scratch folder for each prepared candidate, for the editor agent's temporary scripts: `.codebook/scratch`, inside the workspace, so the editor asks for no approval of a path outside it, and never indexed by the Wiki. Read by {@link scratchRootOf}. */
+const SCRATCH_ROOT_SEGMENTS = ['.codebook', 'scratch'];
+
+/** The permission bits of a candidate's scratch folder where the system has them: read, write and search for its owner alone (octal 700). Read by {@link makeScratchFolder}. */
+const SCRATCH_FOLDER_MODE = 0o700;
+
+/** The project's folder of scratch folders ({@link SCRATCH_ROOT_SEGMENTS}). Called by {@link scratchPathOf}, {@link makeScratchFolder} and {@link removeScratchOf}. @example scratchRootOf('/repo') // => '/repo/.codebook/scratch' */
+const scratchRootOf = root => join(root, ...SCRATCH_ROOT_SEGMENTS);
+
+/** The scratch folder of a candidate: in the project's folder of scratch folders, named as the candidate is, whose name holds a random id where the publisher names it (`wiki.stage-<uuid>`), so two preparations in one second get two folders, and holds no `:`, which Windows refuses in a name. Called by {@link prepareWikiStage} through {@link makeScratchFolder}, by {@link publishWiki} and by {@link discardWikiStage}. @example scratchPathOf('/repo', '/repo/.codebook/wiki.stage-3f6c…') // => '/repo/.codebook/scratch/wiki.stage-3f6c…' */
+const scratchPathOf = (root, stage) => join(scratchRootOf(root), basename(stage));
+
+/** The refusal of a scratch folder whose path below the project root passes through a link, a file or a folder whose real path leaves the project, for {@link requireOwnScratchFolders}: the publisher makes and removes nothing there. @example scratchPathRefusalOf('/repo/.codebook/scratch') // => 'The Wiki scratch folder lies in the project, but its path passes through a link, a file or a folder that leads out of the project: /repo/.codebook/scratch. …' */
+const scratchPathRefusalOf = path => 'The Wiki scratch folder lies in the project, but its path passes through a link, a file or a folder that leads out of the project: ' + path + '. The publisher made and removed nothing there. Replace that entry with a real folder of the project, then run the step again.';
+
+/** The refusal of a preparation whose candidate's scratch folder name holds an entry already (a link, a file or another run's folder), for {@link makeScratchFolder}: the entry is never shared or removed. @example takenScratchRefusalOf('/repo/.codebook/scratch/wiki.next') // => 'The Wiki scratch folder /repo/.codebook/scratch/wiki.next already stands as a link, a file or a folder, so nothing was written. …' */
+const takenScratchRefusalOf = path => 'The Wiki scratch folder ' + path + ' already stands as a link, a file or a folder, so nothing was written. Leave it as it is and prepare the Wiki again without --stage, which names a new candidate and scratch folder.';
+
+/** Refuses a scratch folder, or the folder of scratch folders, whose path below the project root passes through an entry that is no folder of the project's own ({@link isOwnFolder}): a link, a file, or a folder whose real path leaves the project (a junction on Windows that lstat calls a directory), the rule the folders on the output's path are held to ({@link requireOwnFoldersToOutput}); a missing folder ends the walk, since nothing below it exists yet. Called by {@link makeScratchFolder} before and after each make, and by {@link removeScratchOf} before a removal. @throws The refusal that names the entry ({@link scratchPathRefusalOf}). @example await requireOwnScratchFolders('/repo/.codebook/scratch', '/repo') // throws while .codebook is a link */
+async function requireOwnScratchFolders(folder, root) {
+  let path = root;
+  for (const part of relative(root, folder).split(sep)) {
+    path = join(path, part);
+    const status = await lookAt(path);
+    // Nothing below a missing folder exists yet.
+    if (status === undefined) return;
+    if (!(await isOwnFolder(path, status, root, true))) throw new Error(scratchPathRefusalOf(path));
+  }
+}
+
+/** Makes a candidate's scratch folder ({@link scratchPathOf}) for the editor agent's temporary scripts, new and its own: the folder of scratch folders first where it is missing, then the scratch folder itself without `recursive`, so an entry at its name (a link, a file, another run's folder) refuses the preparation instead of being shared, with its owner's permissions alone ({@link SCRATCH_FOLDER_MODE}); the path is held to the project's own folders before and after each make ({@link requireOwnScratchFolders}), and a refusal removes the folders made, each empty ({@link removeMadeFolders}). Called by {@link prepareWikiStage} once its stage is made. @returns The scratch folder, the folders made, deepest first, and whether the folder of scratch folders was among them, which the candidate's record keeps for {@link removeScratchOf}. @throws The refusal of a taken name or of a path through a link, and what a make rejects with. @example await makeScratchFolder('/repo', '/repo/.codebook/wiki.stage-3f6c…') // => { scratch: '/repo/.codebook/scratch/wiki.stage-3f6c…', madeFolders: ['/repo/.codebook/scratch/wiki.stage-3f6c…', '/repo/.codebook/scratch'], madeScratchRoot: true } */
+async function makeScratchFolder(root, stage) {
+  const scratchRoot = scratchRootOf(root), scratch = scratchPathOf(root, stage);
+  // Checked before anything is made: a missing folder behind a link would otherwise be made outside the project.
+  await requireOwnScratchFolders(scratchRoot, root);
+  const madeRoots = madeFoldersOf(await mkdir(scratchRoot, { recursive: true }), scratchRoot);
+  try {
+    await requireOwnScratchFolders(scratchRoot, root);
+    await mkdir(scratch, { mode: SCRATCH_FOLDER_MODE }).catch(error => { throw error.code === 'EEXIST' ? new Error(takenScratchRefusalOf(scratch), { cause: error }) : error; });
+  } catch (error) { await removeMadeFolders(madeRoots); throw error; }
+  const madeFolders = [scratch, ...madeRoots];
+  // The new folder is looked at too: one swapped for a link since it was made is refused, and the folders made go.
+  try { await requireOwnScratchFolders(scratch, root); } catch (error) { await removeMadeFolders(madeFolders); throw error; }
+  return { scratch, madeFolders, madeScratchRoot: madeRoots.includes(scratchRoot) };
+}
+
+/** Whether an entry is a folder as a look without following answers it and its real path is the one given: no link, and no junction or swapped-in folder that leads elsewhere. Called by {@link removeFolderWhole} for each folder in the folder it removes, and by {@link discardWikiStage} for the candidate. @example await isFolderAt('/repo/.codebook/scratch/wiki.stage-1/lib', '/repo/.codebook/scratch/wiki.stage-1/lib') // => true for a folder */
+const isFolderAt = (path, real) => Promise.all([lstat(path), realpath(path)]).then(([status, realPath]) => isRegularFolder(status) && realPath === real, () => false);
+
+/** Removes a folder and everything in it without following a link: each folder in it is emptied and removed only while it is a folder whose real path is its place in the given real path ({@link isFolderAt}); every other entry, a link or a junction included, is removed itself with unlink, never what it leads to. An entry named `lastName` goes after every other, so a removal that fails midway keeps it (a candidate's record, which proves the stage the publisher's own for a second try). Called by {@link removeScratchOf} and {@link discardWikiStage}, after they looked at the folder. @param real - The folder's real path, as its caller looked at it. @param lastName - The name of the entry, directly in the folder, removed last; none where the order does not matter. @throws What a read or a removal rejects with; what was removed before stays removed. @example await removeFolderWhole('/repo/.codebook/wiki.stage-1', '/repo/.codebook/wiki.stage-1', 'codebook-publication.json') */
+async function removeFolderWhole(folder, real, lastName) {
+  const entries = await readdir(folder, { withFileTypes: true });
+  entries.sort((one, other) => Number(one.name === lastName) - Number(other.name === lastName));
+  for (const entry of entries) {
+    const path = join(folder, entry.name), realOfEntry = join(real, entry.name);
+    // A folder of the tree is emptied first; anything else, a link or a folder swapped for one included, is removed itself, never what it leads to.
+    if (entry.isDirectory() && await isFolderAt(path, realOfEntry)) await removeFolderWhole(path, realOfEntry);
+    else await unlink(path);
+  }
+  await rmdir(folder);
+}
+
+/** Removes a candidate's scratch folder whole, never through a link ({@link removeFolderWhole}), once its path holds only folders of the project's own ({@link requireOwnScratchFolders}); then the folder of scratch folders, with rmdir, so only while it is empty, and only where the candidate's own preparation made it (`madeScratchRoot` in its record, {@link makeScratchFolder}). A missing scratch folder, as for a candidate prepared before the publisher made them, leaves nothing to remove. Called by {@link publishWiki} once its Wiki moved into place, and by {@link discardWikiStage} before it removes the stage. @param receipt - The candidate's record. @throws The refusal of a path through a link ({@link scratchPathRefusalOf}) and what a removal rejects with; what was removed before stays removed. @example await removeScratchOf('/repo', '/repo/.codebook/scratch/wiki.stage-3f6c…', { madeScratchRoot: true }) */
+async function removeScratchOf(root, scratch, receipt) {
+  await requireOwnScratchFolders(scratch, root);
+  if (await lookAt(scratch) !== undefined) await removeFolderWhole(scratch, await realpath(scratch));
+  // The folder of scratch folders goes only when this candidate's preparation made it and nothing else is left in it.
+  if (receipt.madeScratchRoot === true) await rmdir(scratchRootOf(root)).catch(() => undefined);
+}
+
+/** Handles the CLI preparation step before agent edits, retaining current output and an exact recovery baseline, and makes the candidate's scratch folder for the agent's temporary scripts ({@link makeScratchFolder}), whose path the answer names as `scratch`. @example await prepareWikiStage({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) // => { stage: '/repo/.codebook/wiki.stage-3f6c…', manifest: '…', output: '/repo/.codebook/wiki', legacyAdopted: false, scratch: '/repo/.codebook/scratch/wiki.stage-3f6c…' } */
 export async function prepareWikiStage({ projectRoot, outputDirectory, stageDirectory, adoptExisting = false }) {
   const paths = await locations(projectRoot, outputDirectory, stageDirectory, true);
   const { root, output, journal } = paths, stage = paths.stage ?? output + '.stage-' + randomUUID();
@@ -642,20 +712,22 @@ export async function prepareWikiStage({ projectRoot, outputDirectory, stageDire
   await requireNoJournal(journal, paths.lock, 'prepare again');
   const prior = await inspectOutput(output, root, { allowLegacy: adoptExisting });
   await mkdir(stage); // An existing candidate is never overwritten or silently reused.
-  // A stage that no longer lies where it was made is refused before anything is written into it, and it and the folders the preparation made are removed, each empty.
-  try { await requirePathHeld(); } catch (error) { await removeMadeFolders([stage, ...paths.madeFolders]); throw error; }
-  const receipt = { schemaVersion: 1, kind: 'candidate', repositoryRoot: root, output, baseline: baselineOf(prior) };
-  // Every file of the candidate is written only while the path and the candidate's folders hold; a refusal removes what was written.
-  const { written, made } = await writeFilesHeld(candidateFilesOf(stage, receipt, prior, output), requirePathHeld, await folderLookOf(stage), [stage, ...paths.madeFolders]);
+  // A stage that no longer lies where it was made, or whose scratch folder cannot be made as its own, is refused before anything is written into it, and it and the folders the preparation made are removed, each empty.
+  const scratch = await requirePathHeld().then(() => makeScratchFolder(root, stage)).catch(async error => { await removeMadeFolders([stage, ...paths.madeFolders]); throw error; });
+  const madeBefore = [...scratch.madeFolders, stage, ...paths.madeFolders];
+  const receipt = { schemaVersion: 1, kind: 'candidate', repositoryRoot: root, output, baseline: baselineOf(prior), madeScratchRoot: scratch.madeScratchRoot };
+  // Every file of the candidate is written only while the path and the candidate's folders hold; a refusal removes what was written, and the scratch folder, still empty, goes with every refusal.
+  const { written, made } = await writeFilesHeld(candidateFilesOf(stage, receipt, prior, output), requirePathHeld, await folderLookOf(stage), madeBefore)
+    .catch(async error => { await removeMadeFolders(scratch.madeFolders); throw error; });
   try {
     await requireNoJournal(journal, paths.lock, 'prepare again');
     assertBaseline(receipt.baseline, await inspectOutput(output, root, { allowLegacy: adoptExisting }));
   } catch (error) {
     // A publish that began, or a Wiki that changed, after the candidate was written refuses it: what the preparation wrote and the folders it made are removed, each still its own, so the next preparation into the same folder is not refused for it.
-    await removeWritten(written, [...made, stage, ...paths.madeFolders]);
+    await removeWritten(written, [...made, ...madeBefore]);
     throw error;
   }
-  return { stage, manifest: join(stage, MANIFEST), output, legacyAdopted: Boolean(prior && !prior.receipt) };
+  return { stage, manifest: join(stage, MANIFEST), output, legacyAdopted: Boolean(prior && !prior.receipt), scratch: scratch.scratch };
 }
 
 /** The file beside a journal, a recovery claim or a publish lock through which {@link writeWholeRecord} gives the record its name, named by the record's id, so the recovery that ends the record's run knows it ({@link removeLeftoversOfRun}). @example pendingPathOf('/repo/.codebook/wiki.publish-lock.json', '6f1c…') // => '/repo/.codebook/wiki.publish-lock.json.pending-6f1c…' */
@@ -985,7 +1057,7 @@ function requireTreeChecked(manifest, { renderOnly, requireCheckedTree, checkedT
   if (renderOnly || !requireCheckedTree || checkedTree === chapterTreeDigestOf(manifest)) return;
   throw uncheckedTreeRefusalOf(manifest, checkedTree);
 }
-/** Publishes a prepared candidate while retaining exact prior metadata, generated files and manual files, or, with `renderOnly`, writes its pages alone for a preview and answers their chapter tree ({@link chapterTreeOf}). A publish the command line runs (`requireCheckedTree`) is refused, before anything is written, until `checkedTree` names the digest of the candidate's current chapter tree, which only that refusal shows ({@link requireTreeChecked}). Nothing is written before the publish lock ({@link underPublishLock}), so a second publish or preview of the same Wiki, by another agent or another editor window, is refused before it writes a page, with a sentence that names the lock. A journal that cannot be removed after the swap, after every try ({@link unlinkRetried}), does not fail the publish, whose Wiki stands: the answer names it as `publishJournalKept`, which --recover ends once this process exits. Each file the publish writes is synced before its close ({@link writeOwnFile}), the folder that holds the journal and the lock once the journal has its name, every file and folder of the candidate before the last check of the learner's files and the swap ({@link syncCandidate}; a failed sync keeps the journal), the folder of the Wiki again after it ({@link syncFolder}), and the learner's files in the prior Wiki are compared with their copies after it ({@link manualFilesChangedSince}; the answer names a file saved late as `manualFilesSavedAfterCheck`), so a power cut leaves a journal that a recovery can read wherever it guards a change; that a crash leaves these bytes is the file system's promise, which no test here can show. @param options.system - The system whose process and boot the lock and the journal record of their owner ({@link SYSTEM_HERE}, which the CLI passes). @example await publishWiki({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki', stageDirectory: '/repo/.codebook/wiki.stage' }) */
+/** Publishes a prepared candidate while retaining exact prior metadata, generated files and manual files, or, with `renderOnly`, writes its pages alone for a preview and answers their chapter tree ({@link chapterTreeOf}). A publish the command line runs (`requireCheckedTree`) is refused, before anything is written, until `checkedTree` names the digest of the candidate's current chapter tree, which only that refusal shows ({@link requireTreeChecked}). Nothing is written before the publish lock ({@link underPublishLock}), so a second publish or preview of the same Wiki, by another agent or another editor window, is refused before it writes a page, with a sentence that names the lock. A journal that cannot be removed after the swap, after every try ({@link unlinkRetried}), does not fail the publish, whose Wiki stands: the answer names it as `publishJournalKept`, which --recover ends once this process exits. Once the Wiki moved into place, the candidate's scratch folder is removed whole ({@link removeScratchOf}); one it cannot remove is named as `scratchKept` and fails nothing. Each file the publish writes is synced before its close ({@link writeOwnFile}), the folder that holds the journal and the lock once the journal has its name, every file and folder of the candidate before the last check of the learner's files and the swap ({@link syncCandidate}; a failed sync keeps the journal), the folder of the Wiki again after it ({@link syncFolder}), and the learner's files in the prior Wiki are compared with their copies after it ({@link manualFilesChangedSince}; the answer names a file saved late as `manualFilesSavedAfterCheck`), so a power cut leaves a journal that a recovery can read wherever it guards a change; that a crash leaves these bytes is the file system's promise, which no test here can show. @param options.system - The system whose process and boot the lock and the journal record of their owner ({@link SYSTEM_HERE}, which the CLI passes). @example await publishWiki({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki', stageDirectory: '/repo/.codebook/wiki.stage' }) */
 export async function publishWiki({ projectRoot, outputDirectory, stageDirectory, renderOnly = false, requireCheckedTree = false, checkedTree, system = SYSTEM_HERE }) {
   // The read of the owner the lock and the journal name (PowerShell and reg.exe on Windows, sysctl, ps and ioreg on macOS) starts now and runs beside the rendering.
   ownerHere(system);
@@ -1047,7 +1119,9 @@ export async function publishWiki({ projectRoot, outputDirectory, stageDirectory
       const journalKept = await syncFolder(dirname(output)).then(() => journalNow.remove()).then(() => ({}), () => ({ publishJournalKept: journal }));
       // A learner's file saved after the last check went into the prior Wiki, now at `backup`: the answer names it instead of counting it preserved.
       const manualAnswer = await manualFilesAnswerOf(manual.length, manualHashes, backup);
-      return { output, previousOutput: backup, publishedFiles: owned.size, ...manualAnswer, ...journalKept };
+      // The candidate's scratch folder goes with its publish; one the publisher could not remove whole is named in the answer as `scratchKept`, and fails nothing.
+      const scratch = scratchPathOf(root, stage), scratchAnswer = await removeScratchOf(root, scratch, receipt).then(() => ({}), () => ({ scratchKept: scratch }));
+      return { output, previousOutput: backup, publishedFiles: owned.size, ...manualAnswer, ...journalKept, ...scratchAnswer };
     } catch (error) {
       if (swapped) throw error; // Cleanup failure must not roll back an already usable new generation.
       const undoFailure = await undoRefusedPublish({ output, stage, backup, movedOld, written, made, finalized, requirePathHeld, isFolderWhereItWas, refusal: error });
@@ -1059,6 +1133,34 @@ export async function publishWiki({ projectRoot, outputDirectory, stageDirectory
       throw removalFailure === undefined ? error : refusalWithKeptRecordOf(error, 'Wiki publication journal', journal, removalFailure);
     }
   });
+}
+
+/** The refusal of a discard whose stage is not one this publisher prepared for this Wiki, for {@link discardWikiStage}: it names the stage by the path the command line gave, and removes nothing. @example unownedStageRefusalOf('/repo/.codebook/notes') // => 'The folder /repo/.codebook/notes is not a Wiki candidate this publisher prepared for this Wiki: … Nothing was removed.' */
+const unownedStageRefusalOf = stage => 'The folder ' + stage + ' is not a Wiki candidate this publisher prepared for this Wiki: a folder of its own beside the Wiki folder, named after it with .stage- and a random id, that holds the candidate record of this project and Wiki. Nothing was removed.';
+
+/** The candidate record of a stage that the publisher named and prepared for this Wiki: a name it gives a stage ({@link isPublishersOwnName}) and a record of the kind `candidate` for this project and output ({@link readReceipt}); a record that cannot be read counts as none. Called by {@link discardWikiStage} before it takes the publish lock. @returns The record; undefined for any other folder. @example await ownCandidateRecordOf('/repo/.codebook/wiki.stage-3f6c…', '/repo', '/repo/.codebook/wiki') // => { schemaVersion: 1, kind: 'candidate', … } */
+async function ownCandidateRecordOf(stage, root, output) {
+  if (stage === undefined || !isPublishersOwnName(stage, output, '.stage-')) return undefined;
+  const receipt = await readReceipt(stage, root, true).catch(() => undefined);
+  return receipt?.kind === 'candidate' && receipt.output === output ? receipt : undefined;
+}
+
+/** Removes a candidate that will not be published, with its scratch folder ({@link scratchPathOf}), for an editor agent that stops without publishing: only a stage the publisher named and prepared for this Wiki ({@link ownCandidateRecordOf}) that is still a folder of its own ({@link isFolderAt}), and only a scratch folder whose path holds folders of the project's own alone ({@link removeScratchOf}). The scratch folder goes first, then the stage whole, its record last ({@link removeFolderWhole}), so a removal that fails midway can run again. It runs under the Wiki's publish lock ({@link underPublishLock}), so no publish moves the candidate while it is removed, and is refused beside a journal; a stage it cannot prove its own is refused before anything is written. Called by the command line (`--discard`). @returns The stage removed and, where one stood, the scratch folder removed. @throws The refusal of a stage or a scratch folder that is not provably the publisher's own, of a held lock or a journal, and what a removal rejects with. @example await discardWikiStage({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki', stageDirectory: '/repo/.codebook/wiki.stage-3f6c…' }) // => { removedStage: '/repo/.codebook/wiki.stage-3f6c…', removedScratch: '/repo/.codebook/scratch/wiki.stage-3f6c…' } */
+async function discardWikiStage({ projectRoot, outputDirectory, stageDirectory, system = SYSTEM_HERE }) {
+  // The read of the owner the lock names starts now, as for a publish.
+  ownerHere(system);
+  const paths = await locations(projectRoot, outputDirectory, stageDirectory), { root, output, stage } = paths;
+  const receipt = await ownCandidateRecordOf(stage, root, output);
+  // Only a candidate the publisher named and recorded for this Wiki is its own to remove; any other folder stays, and nothing is written.
+  if (receipt === undefined) throw new Error(unownedStageRefusalOf(stage));
+  return underPublishLock(paths, await holdOfPath(paths, []), system, async () => {
+    // Under the lock the candidate must still be that folder of its own: one a publish moved into the Wiki meanwhile, or one swapped for a link, stays.
+    if (!(await isFolderAt(stage, stage))) throw new Error(unownedStageRefusalOf(stage));
+    const scratch = scratchPathOf(root, stage), hasScratch = await lookAt(scratch) !== undefined;
+    await removeScratchOf(root, scratch, receipt);
+    await removeFolderWhole(stage, stage, RECEIPT);
+    return hasScratch ? { removedStage: stage, removedScratch: scratch } : { removedStage: stage };
+  }, 'discard again');
 }
 
 /** The part of a publish's answer about the learner's files of the prior Wiki: `preservedManualFiles`, how many of them kept the bytes the publish checked, and `manualFilesSavedAfterCheck`, the paths of those the learner saved after the publish's last check ({@link manualFilesChangedSince}), whose saved bytes went into the prior Wiki and not into the new one; the list is left out where none changed or no prior Wiki was moved aside. Called by {@link publishWiki} once the Wiki moved. @param manualCount - How many learner's files the publish copied into the new Wiki. @param manualHashes - The SHA-256 digest of each learner's file as the publish copied it, by path. @param backup - The folder the prior Wiki was moved to; undefined where there was none. @example await manualFilesAnswerOf(2, { 'notes.md': '…' }, '/repo/.codebook/wiki.previous-4f2c…') // => { preservedManualFiles: 1, manualFilesSavedAfterCheck: ['notes.md'] } after the learner saved notes.md late */
@@ -1098,7 +1200,7 @@ async function requireCandidateHere(stage, isFolderWhereItWas) {
   if (!(await isFolderWhereItWas(stage))) throw new Error('The candidate ' + stage + ' was published or removed while this publish waited for the Wiki’s publish lock, so nothing was written. Prepare a new candidate if the Wiki still needs an update.');
 }
 
-/** The refusal of a publish or a preview while another run holds the Wiki's publish lock ({@link takePublishLock}), and of a preparation, a publish or a preview beside a journal that stands with the lock ({@link requireNoJournal}): it names the lock by its path alone, never by its text, and sends a stopped run's lock to --recover, which ends it under the gate of its owner ({@link endStoppedLock}). Called by {@link takePublishLock} and {@link requireNoJournal}. @param retry - What the agent runs once that publish ends: `publish again` unless named, `prepare again` for a preparation. @example publishLockRefusalOf('/repo/.codebook/wiki.publish-lock.json') // => 'Another publish of this Wiki holds its publish lock /repo/.codebook/wiki.publish-lock.json, so nothing was written. …' */
+/** The refusal of a publish or a preview while another run holds the Wiki's publish lock ({@link takePublishLock}), and of a preparation, a publish or a preview beside a journal that stands with the lock ({@link requireNoJournal}): it names the lock by its path alone, never by its text, and sends a stopped run's lock to --recover, which ends it under the gate of its owner ({@link endStoppedLock}). Called by {@link takePublishLock} and {@link requireNoJournal}. @param retry - What the agent runs once that publish ends: `publish again` unless named, `prepare again` for a preparation, `discard again` for a discard ({@link discardWikiStage}). @example publishLockRefusalOf('/repo/.codebook/wiki.publish-lock.json') // => 'Another publish of this Wiki holds its publish lock /repo/.codebook/wiki.publish-lock.json, so nothing was written. …' */
 const publishLockRefusalOf = (lock, retry = 'publish again') => 'Another publish of this Wiki holds its publish lock ' + lock + ', so nothing was written. Wait until that publish ends, then ' + retry + '; if it was stopped, run --recover once its process exits.';
 
 /** The refusal of a publish whose journal is no longer its own when it checks it (`requireHeld`, {@link publishJournalWriterOf}): a recovery ended it, empty, or another step's journal stands at its name. It names the journal by its path alone, and the publish undoes what it wrote before its swap, as for every refusal there, without removing what stands at the journal's name. Called by {@link publishJournalWriterOf}. @example lostJournalRefusalOf('/repo/.codebook/wiki.publish-journal.json') // => 'The Wiki publication journal /repo/.codebook/wiki.publish-journal.json is no longer this publish’s: … so the Wiki was not changed. …' */
@@ -1107,11 +1209,11 @@ const lostJournalRefusalOf = journal => 'The Wiki publication journal ' + journa
 /** The refusal of a publish or a preview whose publish lock is no longer its own when it checks it ({@link takePublishLock}): a recovery ended it, or another run's lock stands at its name. It names the lock by its path alone, and the step undoes what it wrote before its swap, as for every refusal there. Called by {@link takePublishLock}. @example lostPublishLockRefusalOf('/repo/.codebook/wiki.publish-lock.json') // => 'The Wiki publish lock /repo/.codebook/wiki.publish-lock.json is no longer this publish’s: … so the Wiki was not changed. …' */
 const lostPublishLockRefusalOf = lock => 'The Wiki publish lock ' + lock + ' is no longer this publish’s: another step ended or replaced it while this publish ran (a --recover takes a lock that stood empty past the grace for a stopped publish’s), so the Wiki was not changed. Publish again once no other publish or recovery of this Wiki runs.';
 
-/** Takes the publish lock of a Wiki, `<output>.publish-lock.json`: a small record of this run's process id, its owner as `system` tells it ({@link ownerHere}) and a random id, written whole and only while no entry stands at its name ({@link writeWholeRecord}), so of two publishes or previews of one Wiki at once, the second is refused before it writes anything ({@link publishLockRefusalOf}). The lock lies beside the Wiki folder, as the journal does, so it is written only while the output's path holds, and a lock written once the path was swapped is removed with the refusal. On a file system without hard links the lock is created at its name and written after ({@link writeWholeRecord}), and a run held between the two past {@link UNWRITTEN_RECORD_GRACE_MS} may find it ended by a recovery, which takes an empty lock for a stopped publish's, while its write went into the removed file: the run goes on only while the lock's name holds this run's bytes ({@link isOwnRecordAt}), checked once it is taken and again before the swap (`requireHeld`), else it stops without changing the Wiki ({@link lostPublishLockRefusalOf}); a look at the lock that fails there refuses with the system's code ({@link unreadOwnRecordRefusalOf}), and at the take this run's lock goes with either refusal, as it does with that of a changed path. Called by {@link underPublishLock}. @returns The lock's id, which the publish's journal takes ({@link publishJournalOf}), `requireHeld`, which refuses once the lock is no longer this run's, and `release`, which removes the lock while it holds this run's bytes ({@link removeOwnedRecord}), tried again while a scanner or an indexer on Windows holds it ({@link unlinkRetried}). @throws The refusal of a lock that stands, of a changed path, of a lock that is no longer this run's, and what the write rejects with. @example const lock = await takePublishLock(paths, requirePathHeld, SYSTEM_HERE); await lock.requireHeld(); await lock.release() */
-async function takePublishLock({ lock }, requirePathHeld, system) {
+/** Takes the publish lock of a Wiki, `<output>.publish-lock.json`: a small record of this run's process id, its owner as `system` tells it ({@link ownerHere}) and a random id, written whole and only while no entry stands at its name ({@link writeWholeRecord}), so of two publishes or previews of one Wiki at once, the second is refused before it writes anything ({@link publishLockRefusalOf}). The lock lies beside the Wiki folder, as the journal does, so it is written only while the output's path holds, and a lock written once the path was swapped is removed with the refusal. On a file system without hard links the lock is created at its name and written after ({@link writeWholeRecord}), and a run held between the two past {@link UNWRITTEN_RECORD_GRACE_MS} may find it ended by a recovery, which takes an empty lock for a stopped publish's, while its write went into the removed file: the run goes on only while the lock's name holds this run's bytes ({@link isOwnRecordAt}), checked once it is taken and again before the swap (`requireHeld`), else it stops without changing the Wiki ({@link lostPublishLockRefusalOf}); a look at the lock that fails there refuses with the system's code ({@link unreadOwnRecordRefusalOf}), and at the take this run's lock goes with either refusal, as it does with that of a changed path. Called by {@link underPublishLock}. @param retry - What the refusal of a held lock tells the agent to run once that publish ends ({@link publishLockRefusalOf}): `publish again` unless named. @returns The lock's id, which the publish's journal takes ({@link publishJournalOf}), `requireHeld`, which refuses once the lock is no longer this run's, and `release`, which removes the lock while it holds this run's bytes ({@link removeOwnedRecord}), tried again while a scanner or an indexer on Windows holds it ({@link unlinkRetried}). @throws The refusal of a lock that stands, of a changed path, of a lock that is no longer this run's, and what the write rejects with. @example const lock = await takePublishLock(paths, requirePathHeld, SYSTEM_HERE); await lock.requireHeld(); await lock.release() */
+async function takePublishLock({ lock }, requirePathHeld, system, retry) {
   const id = randomUUID(), bytes = JSON.stringify({ pid: process.pid, owner: await ownerHere(system), id });
   await requirePathHeld();
-  const file = await writeWholeRecord(lock, bytes, id).catch(error => { throw error.code === 'EEXIST' ? new Error(publishLockRefusalOf(lock), { cause: error }) : error; });
+  const file = await writeWholeRecord(lock, bytes, id).catch(error => { throw error.code === 'EEXIST' ? new Error(publishLockRefusalOf(lock, retry), { cause: error }) : error; });
   // A lock written after a swap of the path lies behind it: it is this run's own, and goes with the refusal.
   await requirePathHeld().catch(async error => { await removeOwnedRecord(lock, bytes).catch(() => undefined); throw error; });
   const requireHeld = async () => { if (!(await isOwnRecordAt(file, PUBLISH_LOCK_NAME))) throw new Error(lostPublishLockRefusalOf(lock)); };
@@ -1125,9 +1227,9 @@ async function takePublishLock({ lock }, requirePathHeld, system) {
   return { id, requireHeld, release };
 }
 
-/** Runs the writes of a publish or a preview under the Wiki's publish lock ({@link takePublishLock}), from before its first page until after its journal is removed: a journal that another step wrote before the lock was taken refuses the run ({@link requireNoJournal}), and a side file that a stopped publish left beside the journal's name is removed while it is the publisher's own ({@link removeStrayPreparedFiles}), as are the files stopped runs left beside the records ({@link removeOrphansBeside}); the lock is removed once the step ends, also when it is refused, whose own refusal is the one answered; a run stopped meanwhile leaves the lock for --recover ({@link endStoppedLock}). A lock that cannot be removed once the step succeeded, after every try ({@link unlinkRetried}), does not fail the step, whose Wiki or pages stand: the answer names it as `publishLockKept`, which --recover ends once this process exits. Called by {@link publishWiki}. @param step - The writes, given the lock: its id and `requireHeld` ({@link takePublishLock}). @returns What the step answers, with `publishLockKept`, the lock's path, where the lock could not be removed. @throws The refusal of the lock and of a journal, and what the step throws. @example await underPublishLock(paths, requirePathHeld, SYSTEM_HERE, async lock => ({ renderedPages: 1 })) */
-async function underPublishLock(paths, requirePathHeld, system, step) {
-  const lock = await takePublishLock(paths, requirePathHeld, system);
+/** Runs the writes of a publish or a preview under the Wiki's publish lock ({@link takePublishLock}), from before its first page until after its journal is removed: a journal that another step wrote before the lock was taken refuses the run ({@link requireNoJournal}), and a side file that a stopped publish left beside the journal's name is removed while it is the publisher's own ({@link removeStrayPreparedFiles}), as are the files stopped runs left beside the records ({@link removeOrphansBeside}); the lock is removed once the step ends, also when it is refused, whose own refusal is the one answered; a run stopped meanwhile leaves the lock for --recover ({@link endStoppedLock}). A lock that cannot be removed once the step succeeded, after every try ({@link unlinkRetried}), does not fail the step, whose Wiki or pages stand: the answer names it as `publishLockKept`, which --recover ends once this process exits. Called by {@link publishWiki}, and by {@link discardWikiStage} for its removal. @param step - The writes, given the lock: its id and `requireHeld` ({@link takePublishLock}). @param retry - What the refusal of a held lock tells the agent to run once that publish ends: `publish again` unless named. @returns What the step answers, with `publishLockKept`, the lock's path, where the lock could not be removed. @throws The refusal of the lock and of a journal, and what the step throws. @example await underPublishLock(paths, requirePathHeld, SYSTEM_HERE, async lock => ({ renderedPages: 1 })) */
+async function underPublishLock(paths, requirePathHeld, system, step, retry) {
+  const lock = await takePublishLock(paths, requirePathHeld, system, retry);
   let outcome;
   try {
     await requireNoJournal(paths.journal);
@@ -2310,13 +2412,14 @@ async function restorePriorWiki(record, paths, requirePathHeld) {
 }
 
 /** What the command line prints for arguments it refuses ({@link commandOf}), with exit code 2. Read by the command line at the end of this file. */
-const USAGE = 'Usage: node publish-wiki.mjs --prepare --project ROOT --output WIKI [--stage NEW_STAGE] [--adopt-existing]\n       node publish-wiki.mjs --project ROOT --output WIKI --stage STAGE [--render-only | --checked-tree DIGEST]\n       node publish-wiki.mjs --recover --project ROOT --output WIKI [--stage PREPARED_STAGE] [--gone-host HOST --gone-space SPACE]...';
+const USAGE = 'Usage: node publish-wiki.mjs --prepare --project ROOT --output WIKI [--stage NEW_STAGE] [--adopt-existing]\n       node publish-wiki.mjs --project ROOT --output WIKI --stage STAGE [--render-only | --checked-tree DIGEST]\n       node publish-wiki.mjs --recover --project ROOT --output WIKI [--stage PREPARED_STAGE] [--gone-host HOST --gone-space SPACE]...\n       node publish-wiki.mjs --discard --project ROOT --output WIKI --stage STAGE';
 
-/** The options each step of the command line takes, as `node:util`'s `parseArgs` reads them: the project, the output and the stage, each once; a flag of the step's own (`--adopt-existing` for `--prepare`, `--render-only` for a publish), a publish's `--checked-tree` digest ({@link chapterTreeDigestOf}); and for `--recover` alone the places the learner confirmed gone, one `--gone-host` and `--gone-space` pair for each place. Read by {@link commandOf}. */
+/** The options each step of the command line takes, as `node:util`'s `parseArgs` reads them: the project, the output and the stage, each once (`--discard` takes these alone); a flag of the step's own (`--adopt-existing` for `--prepare`, `--render-only` for a publish), a publish's `--checked-tree` digest ({@link chapterTreeDigestOf}); and for `--recover` alone the places the learner confirmed gone, one `--gone-host` and `--gone-space` pair for each place. Read by {@link commandOf}. */
 const COMMAND_OPTIONS = {
   '--prepare': { project: { type: 'string' }, output: { type: 'string' }, stage: { type: 'string' }, 'adopt-existing': { type: 'boolean' } },
   publish: { project: { type: 'string' }, output: { type: 'string' }, stage: { type: 'string' }, 'render-only': { type: 'boolean' }, 'checked-tree': { type: 'string' } },
   '--recover': { project: { type: 'string' }, output: { type: 'string' }, stage: { type: 'string' }, 'gone-host': { type: 'string', multiple: true }, 'gone-space': { type: 'string', multiple: true } },
+  '--discard': { project: { type: 'string' }, output: { type: 'string' }, stage: { type: 'string' } },
 };
 
 /** Reads the arguments after the step's word with `node:util`'s `parseArgs`, strict, as the step's options name them ({@link COMMAND_OPTIONS}): an option of another step, a word that is no option, a value that starts with a dash or that is the next option, and a value given to a flag are refused by `parseArgs` itself; a single option given twice, the end of the options (`--`) and an empty value by the tokens it answers. Called by {@link commandOf}. @returns The values; undefined for arguments it refuses. @example parsedArgumentsOf(['--project', '/repo', '--project', '/repo'], COMMAND_OPTIONS['--recover']) // => undefined */
@@ -2330,14 +2433,14 @@ function parsedArgumentsOf(args, options) {
   return isWhole ? parsed.values : undefined;
 }
 
-/** The function each step of the command line runs ({@link stepOf}): the preparation of a candidate ({@link prepareWikiStage}), its publish or preview ({@link publishWiki}) and the recovery ({@link recoverWikiPublication}). Read by {@link commandOf}. */
-const COMMAND_OPERATIONS = { '--prepare': prepareWikiStage, publish: publishWiki, '--recover': recoverWikiPublication };
+/** The function each step of the command line runs ({@link stepOf}): the preparation of a candidate ({@link prepareWikiStage}), its publish or preview ({@link publishWiki}), the recovery ({@link recoverWikiPublication}) and the removal of a candidate that will not be published ({@link discardWikiStage}). Read by {@link commandOf}. */
+const COMMAND_OPERATIONS = { '--prepare': prepareWikiStage, publish: publishWiki, '--recover': recoverWikiPublication, '--discard': discardWikiStage };
 
-/** The step the command line's first argument names, `--prepare` or `--recover`, or a publish, which names none, with the arguments its options are read from. Called by {@link commandOf}. @param args - The arguments after the script's path. @returns The step and the arguments after its word. @example stepOf(['--recover', '--project', '/repo']) // => { mode: '--recover', rest: ['--project', '/repo'] } */
-const stepOf = args => ['--prepare', '--recover'].includes(args[0]) ? { mode: args[0], rest: args.slice(1) } : { mode: 'publish', rest: args };
+/** The step the command line's first argument names, `--prepare`, `--recover` or `--discard`, or a publish, which names none, with the arguments its options are read from. Called by {@link commandOf}. @param args - The arguments after the script's path. @returns The step and the arguments after its word. @example stepOf(['--recover', '--project', '/repo']) // => { mode: '--recover', rest: ['--project', '/repo'] } */
+const stepOf = args => ['--prepare', '--recover', '--discard'].includes(args[0]) ? { mode: args[0], rest: args.slice(1) } : { mode: 'publish', rest: args };
 
-/** Whether the options of the command line name what its step needs: the project and the output, and the stage for a publish. Called by {@link commandOf}. @param mode - The step ({@link stepOf}). @param values - The options as {@link parsedArgumentsOf} read them. @example hasRequiredOptions('publish', { project: '/repo', output: '/repo/.codebook/wiki' }) // => false */
-const hasRequiredOptions = (mode, values) => Boolean(values.project && values.output && (mode !== 'publish' || values.stage));
+/** Whether the options of the command line name what its step needs: the project and the output, and the stage for a publish and a discard. Called by {@link commandOf}. @param mode - The step ({@link stepOf}). @param values - The options as {@link parsedArgumentsOf} read them. @example hasRequiredOptions('publish', { project: '/repo', output: '/repo/.codebook/wiki' }) // => false */
+const hasRequiredOptions = (mode, values) => Boolean(values.project && values.output && (!['publish', '--discard'].includes(mode) || values.stage));
 
 /** The places the learner confirmed gone, as the options of the command line name them: the nth `--gone-host` paired with the nth `--gone-space`. Called by {@link commandOf}. @param values - The options as {@link parsedArgumentsOf} read them. @returns One `{ host, space }` for each pair, none without the options; undefined when the two options are not given as often, which the usage refuses. @example goneOwnersOf({ 'gone-host': ['devbox'], 'gone-space': ['linux@4026531836'] }) // => [{ host: 'devbox', space: 'linux@4026531836' }] */
 function goneOwnersOf(values) {
@@ -2346,11 +2449,11 @@ function goneOwnersOf(values) {
   return hosts.length === spaces.length ? hosts.map((host, index) => ({ host, space: spaces[index] })) : undefined;
 }
 
-/** Reads the command line: its first argument names the step ({@link stepOf}: `--prepare`, `--recover`, or a publish without one), and the rest its options ({@link parsedArgumentsOf}), which must name what the step needs ({@link hasRequiredOptions}: the project and the output, and the stage for a publish) and as many `--gone-host` as `--gone-space` options, the nth host name paired with the nth space ({@link goneOwnersOf}). Called by the command line at the end of this file. @param args - The arguments after the script's path. @returns The step's function ({@link COMMAND_OPERATIONS}) and the options it is called with, the system the publisher runs on among them ({@link SYSTEM_HERE}); undefined for arguments it refuses, for which the usage is printed. @example commandOf(['--recover', '--project', '/repo', '--output', '/repo/.codebook/wiki']).options.goneOwners // => [] */
+/** Reads the command line: its first argument names the step ({@link stepOf}: `--prepare`, `--recover`, `--discard`, or a publish without one), and the rest its options ({@link parsedArgumentsOf}), which must name what the step needs ({@link hasRequiredOptions}: the project and the output, and the stage for a publish and a discard) and as many `--gone-host` as `--gone-space` options, the nth host name paired with the nth space ({@link goneOwnersOf}). Called by the command line at the end of this file. @param args - The arguments after the script's path. @returns The step's function ({@link COMMAND_OPERATIONS}) and the options it is called with, the system the publisher runs on among them ({@link SYSTEM_HERE}); undefined for arguments it refuses, for which the usage is printed. @example commandOf(['--recover', '--project', '/repo', '--output', '/repo/.codebook/wiki']).options.goneOwners // => [] */
 function commandOf(args) {
   const { mode, rest } = stepOf(args);
   const values = parsedArgumentsOf(rest, COMMAND_OPTIONS[mode]);
-  // Arguments that parseArgs refused, and a step without the project, the output or a publish's stage, get the usage.
+  // Arguments that parseArgs refused, and a step without the project, the output or the stage of a publish or a discard, get the usage.
   if (values === undefined || !hasRequiredOptions(mode, values)) return undefined;
   const goneOwners = goneOwnersOf(values);
   if (goneOwners === undefined) return undefined;

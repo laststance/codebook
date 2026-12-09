@@ -127,7 +127,7 @@ test('the bundled skill 1.0.105 tells the Wiki of a large repository to cite its
   )
   assert.ok(
     skill.includes(
-      "Build these source lists, and `includedSources` with its hashes, with a script in your folder under `.codebook/scratch/` that applies step 1's exclusions, instead of by hand",
+      "Build these source lists, and `includedSources` with its hashes, with a script in that `scratch` folder that applies step 1's exclusions, instead of by hand",
     ),
   )
   assert.ok(
