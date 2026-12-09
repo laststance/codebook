@@ -11,6 +11,7 @@ import type * as ConfiguredBrowserRunModule from '../../configuredBrowserRun'
 import { configuredDefinitionSchema } from '../../configuredStudySchemas'
 import {
   CROSS_RUNTIME_CONFIG_VERSION,
+  PAGE_PAINT_ENTRIES_EXPRESSION,
   SECRET_FRAME_OBSERVER_GLOBAL,
   REPOSITORY_LITERAL_LIMIT_CHARS,
 } from '../../constants'
@@ -480,6 +481,8 @@ export async function configuredRuntimeHarness(
     holdScreenshot?: boolean
     /** The screenshot requests (counted from 1 over the run) the stand-in page leaves unanswered until the request's bound, as a page paused in the middle of a frame does: each fails with the client's timeout error. */
     timedOutScreenshots?: readonly number[]
+    /** What the stand-in page answers for its paint entries ({@link PAGE_PAINT_ENTRIES_EXPRESSION}): `[]` for a page that has drawn nothing yet, `'refused'` for a read that fails. Unset, the read gets the answer of any other expression, which is no list. */
+    pagePaints?: readonly string[] | 'refused'
     /** Makes the stand-in page refuse `Network.enable` with this message, as an editor's page channel without the Network domain does; by default the page enables it. */
     networkEnableRefusal?: string
     /** How the stand-in page answers the flush before a pause's `pageRequests` fact (the run's only quiet `Performance.getMetrics`): `timed-out` fails it with the client's timeout error, as an answer later than its bound does; `refused` fails it with an error answer. By default it answers at once. */
@@ -1539,6 +1542,11 @@ export async function configuredRuntimeHarness(
   /** Answers what the page evaluates: its location, and the configured DOM conditions, of which the after conditions hold only once the input was sent. */
   const pageEvaluation = (expression: string | undefined): unknown => {
     if (expression === NEXT_PAGES_STATE_EXPRESSION) return nextPagesState()
+    if (
+      expression === PAGE_PAINT_ENTRIES_EXPRESSION &&
+      Array.isArray(options.pagePaints)
+    )
+      return [...options.pagePaints]
     if (expression === 'document.readyState') return documentReadyState
     if (expression === 'location.href') return 'about:blank'
     if (expression === 'location.pathname') return pagePathname
@@ -1711,6 +1719,13 @@ export async function configuredRuntimeHarness(
       }
       if (method === 'Runtime.evaluate')
         evaluatedExpressions.push(parameters?.expression ?? '')
+      // A read of the paint entries a test makes fail, as a page whose document is gone fails it.
+      if (
+        method === 'Runtime.evaluate' &&
+        parameters?.expression === PAGE_PAINT_ENTRIES_EXPRESSION &&
+        options.pagePaints === 'refused'
+      )
+        throw new Error('Cannot find context with specified id')
       // The page enables its Network domain unless a test makes it refuse, as an editor without the domain does.
       if (method === 'Network.enable') {
         networkEnableRequests++

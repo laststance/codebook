@@ -8,6 +8,7 @@ import {
   OPERATIONS_CONFIG_VERSION,
   ENTRY_BROWSER_STUDY_VERSION,
   HOLD_STUDY_VERSION,
+  PAGE_NOT_DRAWN_STUDY_VERSION,
   PAGE_REQUESTS_STUDY_VERSION,
   PRESS_STUDY_VERSION,
   REVERSE_PROXY_STUDY_VERSION,
@@ -375,12 +376,42 @@ function assertPageRequestsFormat(
   const holdsPageRequests = study.observations.some(
     (observation) => observation.pageRequests !== undefined,
   )
+  // Format 27 keeps the fields of the format the study takes without `pageDrawn`, which is 26 when a pause holds the fact.
+  if (study.version === PAGE_NOT_DRAWN_STUDY_VERSION) return
   if (holdsPageRequests === (study.version === PAGE_REQUESTS_STUDY_VERSION))
     return
   throw new Error(
     holdsPageRequests
       ? 'Only a study of format 26 keeps pageRequests.'
       : 'A study of format 26 holds a pageRequests fact.',
+  )
+}
+
+/**
+ * Pairs format 27 with `pageDrawn: false`: only a format 27 study keeps the field, only on a server observation, and a format 27 study is written only for a study in which at least one observation holds it.
+ * Called by {@link assertObservationFormatFields}, before the rules of the study's base format, which format 27 keeps.
+ * @param study - The saved study, without its images.
+ * @throws When an observation of another format, or a browser observation, holds `pageDrawn`, or a format 27 study holds none.
+ * @example assertPageDrawnFormat({ ...study, version: 26, observations: [{ ...serverObservation, pageDrawn: false }] }) // throws 'Only a study of format 27 keeps pageDrawn.'
+ */
+function assertPageDrawnFormat(study: Omit<ConfiguredStudy, 'captures'>): void {
+  const undrawn = study.observations.filter(
+    (observation) => observation.pageDrawn === false,
+  )
+  if (
+    undrawn.some(
+      (observation) =>
+        observation.participant !== 'server' ||
+        observation.capturePhase !== 'paused-server',
+    )
+  )
+    throw new Error('Only a server observation keeps pageDrawn.')
+  if (undrawn.length > 0 === (study.version === PAGE_NOT_DRAWN_STUDY_VERSION))
+    return
+  throw new Error(
+    undrawn.length > 0
+      ? 'Only a study of format 27 keeps pageDrawn.'
+      : 'A study of format 27 holds a pageDrawn field.',
   )
 }
 
@@ -397,6 +428,7 @@ export function assertObservationFormatFields(
   stops: ReturnType<typeof configuredStops>,
 ): void {
   assertPageRequestsFormat(study)
+  assertPageDrawnFormat(study)
   if (!usesServerRenderEvidence(study)) {
     const hasNewField =
       study.firstExecutionObserved !== undefined ||

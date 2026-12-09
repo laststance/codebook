@@ -2,7 +2,10 @@ import type {
   ConfiguredObservation,
   ConfiguredStudy,
 } from '../configuredStudySchemas'
-import { PAGE_REQUESTS_STUDY_VERSION } from '../constants'
+import {
+  PAGE_NOT_DRAWN_STUDY_VERSION,
+  PAGE_REQUESTS_STUDY_VERSION,
+} from '../constants'
 
 import {
   isApiServerStudyFormat,
@@ -48,7 +51,7 @@ function observationOfRules(
 }
 
 /**
- * Shapes a pause snapshot's observation for the study format being written: format 8 keeps `execution`, `attribution`, `operationIndex`, `declaredIndex` and `executionIndex`, every earlier format drops them so a browser-only study stays the 0.2.72.0 shape; format 26 keeps the fields of its base format plus `pageRequests`, which every other format drops.
+ * Shapes a pause snapshot's observation for the study format being written: format 8 keeps `execution`, `attribution`, `operationIndex`, `declaredIndex` and `executionIndex`, every earlier format drops them so a browser-only study stays the 0.2.72.0 shape; format 26 keeps the fields of its base format plus `pageRequests`, which every other format but 27 drops; format 27 keeps those plus `pageDrawn`, which every other format drops.
  * Called by {@link captureStudy} for every observation, because the runtime puts those fields on every pause of every run.
  * @param observation - The observation built from a pause snapshot.
  * @param study - The study being written: its `version` from {@link studyFormatOfEvidence} and its sealed `configuration`.
@@ -62,12 +65,17 @@ export function observationOfFormat(
   study: Pick<ConfiguredStudy, 'version' | 'configuration'>,
 ): ConfiguredObservation {
   const shaped = observationOfRules(observation, study)
-  // `pageRequests` exists in format 26 only, beside the fields of its base format.
+  // `pageDrawn` exists in format 27 only.
+  const { pageDrawn: _pageDrawn, ...withoutPageDrawn } = shaped
+  const kept =
+    study.version === PAGE_NOT_DRAWN_STUDY_VERSION ? shaped : withoutPageDrawn
+  // `pageRequests` exists in formats 26 and 27 only, beside the fields of their base format.
   if (
     study.version === PAGE_REQUESTS_STUDY_VERSION ||
-    shaped.pageRequests === undefined
+    study.version === PAGE_NOT_DRAWN_STUDY_VERSION ||
+    kept.pageRequests === undefined
   )
-    return shaped
-  const { pageRequests: _pageRequests, ...withoutPageRequests } = shaped
+    return kept
+  const { pageRequests: _pageRequests, ...withoutPageRequests } = kept
   return withoutPageRequests
 }

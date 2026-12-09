@@ -91,7 +91,10 @@ import {
   REPOSITORY_SCRIPT_DIAGNOSTIC_LIMIT,
   SECRET_FRAME_SOURCE_URL,
   STOP_IMAGE_APPLICATION_NOT_YET_AVAILABLE_TEXT,
+  PAGE_PAINT_ENTRIES_EXPRESSION,
+  PAGE_PAINT_READ_TIMEOUT_MS,
   SERVER_STOP_IMAGE_UNAVAILABLE_TEXT,
+  SERVER_STOP_PAGE_NOT_DRAWN_TEXT,
   STOP_IMAGE_UNAVAILABLE_TEXT,
   REPOSITORY_SETUP_TIMEOUT_MS,
   REPOSITORY_SOURCE_LIMIT_BYTES,
@@ -17982,6 +17985,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         isModuleEvaluation,
       ),
       ...pageRequests,
+      // The stop paused before the browser drew anything of the requested page, so its image is absent and owed by no one (format 27).
+      ...(this.captures[phase]?.status === 'absent' &&
+      this.captures[phase]?.error === SERVER_STOP_PAGE_NOT_DRAWN_TEXT
+        ? { pageDrawn: false as const }
+        : {}),
       pause: { ...pause },
       capturedAt: receipt.wallTime,
       elapsedMs: receipt.elapsedMs,
@@ -18907,6 +18915,22 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       const data = await this.screenshotOrUnavailable(phase)
       current()
       if (data === undefined) {
+        // A server stop that paused before the browser drew anything of the requested page owes no image: there was none to take (Task 11).
+        if (phase === 'paused-server' && (await this.isPageUndrawn())) {
+          current()
+          this.captures[phase] = {
+            status: 'absent',
+            error: SERVER_STOP_PAGE_NOT_DRAWN_TEXT,
+          }
+          this.evidence.record('capture.unavailable', {
+            phase,
+            pause,
+            timeoutMs: CAPTURE_TIMEOUT_MS,
+            reason: 'page-not-drawn',
+          })
+          return
+        }
+        current()
         // The page drew no image of the stop in time: the stop keeps its source and values, the recording keeps a gap, and the run goes on and ends partial.
         this.captures[phase] = {
           status: 'failed',
@@ -18994,6 +19018,28 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         return undefined
       throw error
     }
+  }
+
+  /**
+   * Says whether the page had drawn nothing yet, read from its paint entries after a server stop's image timed out.
+   * Why it exists: a server stop that pauses right after the requested page's document committed leaves the browser nothing to draw, so it makes no frame and the screenshot times out although no image was there to take (Cycle 0170, Task 11: Cursor runs 84c4ee7d and c890714a, and E1 in Chrome). Only a version 3 run reads it, whose study format can keep the answer. Called by {@link capture}.
+   * @returns `true` only when the page answers an empty list of paint entries; `false` for a page that painted, an older configuration, an error, a timeout or any other answer, which keeps the image failed.
+   * @example await this.isPageUndrawn() // => true while the server holds the requested page's first bytes
+   */
+  private async isPageUndrawn(): Promise<boolean> {
+    if (this.definition.configuration.version !== OPERATIONS_CONFIG_VERSION)
+      return false
+    const read = await this.requireCdp()
+      .requestQuietly(
+        'Runtime.evaluate',
+        { expression: PAGE_PAINT_ENTRIES_EXPRESSION, returnByValue: true },
+        PAGE_PAINT_READ_TIMEOUT_MS,
+      )
+      // A read that fails says nothing about the page: the image stays failed.
+      .catch(() => undefined)
+    if (!read || read.exceptionDetails) return false
+    const value: unknown = read.result.value
+    return Array.isArray(value) && value.length === 0
   }
 
   /** Reveals only the committed immutable source through the shared reader and drains its accepted presentation work on cleanup. @example await run.reveal(snapshot) */

@@ -6,6 +6,7 @@ import {
   CONFIGURED_CAPTURE_PHASES,
   IMAGE_LIMIT_BYTES,
   MODULE_EVALUATION_STUDY_VERSION,
+  PAGE_NOT_DRAWN_STUDY_VERSION,
 } from '../constants'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
@@ -33,6 +34,30 @@ function isPreparationWithoutApplication(
       (observation) =>
         observation.id === capture.snapshotId &&
         observation.attribution === 'preparation',
+    )
+  )
+}
+
+/**
+ * Says whether an image entry is the deliberate gap of a server stop that paused before the browser drew anything of the requested page: there was no image to take, so the pause is saved with an `absent` image and the replay shows none.
+ * Called by {@link decodeConfiguredStudy} so a demonstrated format 27 study may hold such a gap; any other missing image still voids the study.
+ * @param study - The study being decoded.
+ * @param capture - One image entry of the study.
+ * @returns `true` for an `absent` server-pause image of a format 27 study whose observation holds `pageDrawn: false`.
+ * @example isServerPauseBeforeFirstDraw(study, { phase: 'paused-server', snapshotId: 'a:1', status: 'absent', reason: '…' }) // => true
+ */
+function isServerPauseBeforeFirstDraw(
+  study: ConfiguredStudy,
+  capture: ConfiguredStudy['captures'][number],
+): boolean {
+  return (
+    study.version === PAGE_NOT_DRAWN_STUDY_VERSION &&
+    capture.status === 'absent' &&
+    capture.phase === 'paused-server' &&
+    study.observations.some(
+      (observation) =>
+        observation.id === capture.snapshotId &&
+        observation.pageDrawn === false,
     )
   )
 }
@@ -120,7 +145,8 @@ export function decodeConfiguredStudy(
       study.captures.some(
         (capture) =>
           capture.status !== 'captured' &&
-          !isPreparationWithoutApplication(study, capture),
+          !isPreparationWithoutApplication(study, capture) &&
+          !isServerPauseBeforeFirstDraw(study, capture),
       ) ||
       !requiredPhases.every((phase) =>
         study.captures.some((capture) => capture.phase === phase),

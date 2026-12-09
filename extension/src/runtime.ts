@@ -627,10 +627,10 @@ export type ConfiguredRuntimeView = {
   captures: Record<
     string,
     {
-      /** `absent` is a pause in Codebook's own preparation request: no page could be drawn yet, so no image is owed and the capture outcome stays complete. */
+      /** `absent` is a pause in Codebook's own preparation request, or a server stop of a version 3 run that paused before the browser had drawn anything of the requested page: no image is owed and the capture outcome stays complete. */
       status: 'pending' | 'captured' | 'failed' | 'withheld' | 'absent'
       file?: string
-      /** The failure; for `withheld` the sentence naming why the image was withheld; for `absent` the sentence saying the application was not available yet. */
+      /** The failure; for `withheld` the sentence naming why the image was withheld; for `absent` the sentence saying the application was not available yet, or that the page had not drawn yet. */
       error?: string
       /** Set only for `withheld`: why the secret frame gate withheld the image. */
       withheldReason?: SecretFrameWithholdReason

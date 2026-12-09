@@ -342,7 +342,7 @@ test('the skill and the README describe the Expo apiServer run, its gate and its
     assert.ok(section.includes(phrase), phrase)
   assert.ok(
     readme.includes(
-      'with **MCP API 1.49** (`codebook_status` reports the installed build). API 1.49 is additive:',
+      'with **MCP API 1.50** (`codebook_status` reports the installed build). API 1.50 is additive:',
     ),
   )
   assert.ok(

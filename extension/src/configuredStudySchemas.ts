@@ -20,6 +20,7 @@ import {
   OPERATIONS_STUDY_VERSION,
   PACKAGE_ROOT_STUDY_VERSION,
   ENTRY_BROWSER_STUDY_VERSION,
+  PAGE_NOT_DRAWN_STUDY_VERSION,
   PAGE_REQUESTS_STUDY_VERSION,
   PAGE_REQUEST_FACT_LIMIT,
   PAGE_REQUEST_STATUS_MAX,
@@ -296,6 +297,8 @@ export const configuredObservationSchema = z.strictObject({
   apiRequest: apiRequestFactSchema.optional(),
   // Format 26 only (checked by assertObservationFormatFields): the requests Codebook observed the page send to the application at this pause, as the pause carried them.
   pageRequests: pageRequestsFactSchema.optional(),
+  // Format 27 only, on a server observation (checked by assertObservationFormatFields): the browser had drawn nothing of the requested page when this stop's image timed out, so the stop has no image and owes none.
+  pageDrawn: z.literal(false).optional(),
   operationIndex: z
     .number()
     .int()
@@ -410,6 +413,7 @@ export const configuredStudySchema = z.strictObject({
     z.literal(HOLD_STUDY_VERSION),
     z.literal(ENTRY_BROWSER_STUDY_VERSION),
     z.literal(PAGE_REQUESTS_STUDY_VERSION),
+    z.literal(PAGE_NOT_DRAWN_STUDY_VERSION),
   ]),
   workspaceKey: repositoryHashSchema,
   id: studyIdSchema,

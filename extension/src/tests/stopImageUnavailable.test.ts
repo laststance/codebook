@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -19,6 +19,8 @@ const UNAVAILABLE_SENTENCE =
   'The paused page drew no image of this stop within 3 s; the stop keeps its source and values, and the run goes on and ends partial.'
 const SERVER_UNAVAILABLE_SENTENCE =
   'The page drew no image while the server was paused at this stop within 3 s; the stop keeps its source and values, and the run goes on and ends partial.'
+const NOT_DRAWN_SENTENCE =
+  'The browser had not drawn the requested page yet: the server paused at this stop before the page had anything to draw. The stop keeps its source and values, and no image is taken or borrowed from another moment.'
 const ENABLED_STOP = [
   { path: 'enabled', mode: 'value', required: true },
 ] as const
@@ -187,3 +189,73 @@ test('a server stop whose page draws no image in time keeps its committed values
     ['paused-server'],
   )
 })
+
+/** Runs the Pages server stop whose screenshot times out on a page that answers its paint entries as `pagePaints` says, continues it and stops the run; the same steps as the test above. */
+async function serverStopImageTimedOut(
+  context: TestContext,
+  pagePaints: readonly string[] | 'refused',
+) {
+  const harness = await pagesServerRun(context, {
+    timedOutScreenshots: [SERVER_STOP_SCREENSHOT],
+    pagePaints,
+  })
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  harness.server!.hit(
+    hitOnLine(PAGES_SERVER_RETURN_LINE, {
+      fixture: 'get-server-side-props-before-await',
+    }),
+  )
+  const stop = await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the server stop committed',
+  )
+  harness.setDocumentReadyState('complete')
+  await harness.run.continue('server', stop.pause)
+  await prepared
+  await waitUntil(
+    () => harness.run.view().status === 'completed',
+    'the run went on to its end',
+  )
+  await harness.run.stop()
+  return { stop, view: harness.run.view() }
+}
+
+// protects=Cycle 0170 Task 11 (Cursor runs 84c4ee7d and c890714a): a server stop whose screenshot times out on a page that has drawn nothing yet (its paint entries read []) owes no image, so its capture reads absent with the not-drawn sentence, its snapshot carries pageDrawn false, and the run ends complete and demonstrated; fails_when=the capture reads failed, the snapshot lacks pageDrawn, or the outcome is incomplete or partial; no_claim=Chrome's own frame scheduling (E1 in .gstack/tmp/c170/e1-paint shows the empty list and the timeout together)
+test('a server stop that paused before the page drew anything owes no image, and the run ends complete', async (context) => {
+  // Arrange and Act
+  const { stop, view } = await serverStopImageTimedOut(context, [])
+  // Assert
+  assert.deepEqual(plain(view.failures), [])
+  assert.equal(stop.values['value:count'], 3)
+  assert.equal(stop.pageDrawn, false)
+  assert.deepEqual(plain(view.captures['paused-server']), {
+    status: 'absent',
+    error: NOT_DRAWN_SENTENCE,
+  })
+  assert.equal(view.snapshotCaptures?.[stop.id]?.status, 'absent')
+  assert.equal(view.captureOutcome, 'complete')
+  assert.equal(view.finalOutcome, 'demonstrated')
+  assert.deepEqual(
+    view.events
+      .filter((event) => event.type === 'capture.unavailable')
+      .map((event) => Reflect.get(Object(event.detail), 'reason')),
+    ['page-not-drawn'],
+  )
+})
+
+// protects=Cycle 0170 Task 11: only a page that answers an empty list of paint entries makes a timed-out server stop image absent; a page that painted, or a read that fails, keeps the image failed and the run partial; fails_when=either case reads absent, carries pageDrawn or ends complete; no_claim=a real page
+for (const pagePaints of [['first-paint'], 'refused'] as const)
+  test(`a server stop image that timed out stays failed and partial when the paint read answers ${JSON.stringify(pagePaints)}`, async (context) => {
+    // Arrange and Act
+    const { stop, view } = await serverStopImageTimedOut(context, pagePaints)
+    // Assert
+    assert.deepEqual(plain(view.failures), [])
+    assert.equal(stop.pageDrawn, undefined)
+    assert.deepEqual(plain(view.captures['paused-server']), {
+      status: 'failed',
+      error: SERVER_UNAVAILABLE_SENTENCE,
+    })
+    assert.equal(view.captureOutcome, 'incomplete')
+    assert.equal(view.finalOutcome, 'partial')
+  })

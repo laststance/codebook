@@ -262,7 +262,7 @@ test('the README names operations, ask-learner, the masking behavior change and 
   assert.ok(section.includes('`[pending]`'))
   assert.ok(section.includes('`isError: true`'))
   assert.ok(section.includes('`NAVIGATION_NOT_SETTLED`'))
-  assert.ok(readme.includes('**MCP API 1.49**'))
+  assert.ok(readme.includes('**MCP API 1.50**'))
 })
 
 // protects=DX-11/DES-4: the help says when a saved-session run asks, what a decline does, how Review again works, the confirmation values, the learner-only setting and why a fresh run shows no dialog; fails_when=a rule leaves the section; no_claim=the wording's quality
@@ -335,7 +335,7 @@ test('the frames help tells a chat that a browser stop image the paused page cou
   )
 })
 
-// protects=native C94-L3: the chat learns that a server stop's image can be unavailable in Cursor while the stop keeps its source and values and the run goes on, so it does not tell the learner the run failed; fails_when=the frames help omits the server stop's unavailable image or its reason; no_claim=the behaviour itself (stopImageUnavailable tests)
+// protects=native C94-L3 and Cycle 0170 Task 11: the chat learns that a server stop's image can be unavailable while the stop keeps its source and values and the run goes on, and that a page that had drawn nothing yet makes the image absent and owed by no one; earlier wording: unavailable in Cursor while the stop keeps its source and values and the run goes on, so it does not tell the learner the run failed; fails_when=the frames help omits the server stop's unavailable image or its reason; no_claim=the behaviour itself (stopImageUnavailable tests)
 test('the frames help tells a chat that a server stop whose page draws no image keeps its values and leaves the run going', async (context) => {
   // Arrange
   const help = await readHelp(context)
@@ -344,7 +344,13 @@ test('the frames help tells a chat that a server stop whose page draws no image 
   // Assert
   assert.ok(
     frames.includes(
-      'A server stop whose page draws no image within the same bound while the server is paused (seen in Cursor) reads captures[].status failed with the reason "The page drew no image while the server was paused at this stop within 3 s; the stop keeps its source and values, and the run goes on and ends partial." and keeps its source and values the same way.',
+      'A server stop whose page draws no image within the same bound while the server is paused reads captures[].status failed with the reason "The page drew no image while the server was paused at this stop within 3 s; the stop keeps its source and values, and the run goes on and ends partial." and keeps its source and values the same way.',
+    ),
+  )
+  // Cycle 0170 Task 11: a page that had drawn nothing yet makes the image absent, owed by no one.
+  assert.ok(
+    frames.includes(
+      'when the page had drawn nothing yet (a server stop that pauses the requested page\'s first bytes, in the entry load or after an operation that loads a page), the capture reads captures[].status absent with the reason "The browser had not drawn the requested page yet: the server paused at this stop before the page had anything to draw. The stop keeps its source and values, and no image is taken or borrowed from another moment.", the observation carries pageDrawn: false, the stop owes no image',
     ),
   )
 })
