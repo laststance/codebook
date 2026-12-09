@@ -1256,7 +1256,27 @@ for (const [label, written, archiveName] of [
   })
 }
 
-// Value: protects=a SKILL.md sentence may name a path that holds references/ inside a longer word or deeper in a path, and the package check still ships it; fails_when=a VSIX whose SKILL.md (hash consistent) writes `src/preferences/theme.ts`, ~/Library/Preferences/ or `docs/references/api.md` is refused as an entry that writes references/ outside a backticked name; why_new=Cycle 0169 /gstack-ship pass 3 (Codex P2-10, specialist 1: every substring references/ was counted, so preferences/ refused the package); seam=a real ZIP read by readVsixEntries; no_claim=that the plain references/deepwiki.md is still refused (the test above holds that)
+// Value: protects=a reference name the entry writes in Markdown emphasis, which a chat reads as a path to open, is compared like any other: a `references/` right after the `_` that opens emphasis counts, so a name outside backticks is refused; fails_when=a VSIX whose SKILL.md (hash consistent) writes _references/missing.md_, a file the package lacks, passes the package check unchecked, or the refusal is not the fixed sentence that names the entry; why_new=Cycle 0169 final-range Codex check (P2-9: an `_` before references/ hid it from the count); seam=a real ZIP read by readVsixEntries; no_claim=how a chat reads emphasis
+test('a VSIX whose SKILL.md writes _references/missing.md_ in Markdown emphasis is rejected as an entry that writes references/ outside a backticked name', async () => {
+  // Arrange
+  const entries = new Map(original)
+  const skill = entries
+    .get('extension/skills/codebook/SKILL.md')
+    .toString('utf8')
+  replaceFile(
+    entries,
+    'skills/codebook/SKILL.md',
+    Buffer.from(`${skill}\nSee _references/missing.md_ for more.\n`),
+  )
+  const path = await writeArchive(entries, 'loose-reference-emphasis')
+  // Act / Assert
+  await assert.rejects(verifyPackageContent(await readVsixEntries(path)), {
+    message:
+      'Bundled skill entry writes references/ other than at the start of a backticked reference name: skills/codebook/SKILL.md',
+  })
+})
+
+// Value: protects=a SKILL.md sentence may name a path that holds references/ inside a longer word or folder name or deeper in a path, and the package check still ships it; fails_when=a VSIX whose SKILL.md (hash consistent) writes `src/preferences/theme.ts`, ~/Library/Preferences/, `src/cross-references/api.md` or `docs/references/api.md` is refused as an entry that writes references/ outside a backticked name; why_new=Cycle 0169 /gstack-ship pass 3 (Codex P2-10, specialist 1: every substring references/ was counted, so preferences/ refused the package), and the final-range Codex check (P2-9: a `-` before references/ still counted it); seam=a real ZIP read by readVsixEntries; no_claim=that the plain references/deepwiki.md is still refused (the test above holds that)
 for (const [label, written, archiveName] of [
   [
     'a longer word inside backticks',
@@ -1267,6 +1287,11 @@ for (const [label, written, archiveName] of [
     'a longer word outside backticks',
     '~/Library/Preferences/',
     'entry-preferences-plain',
+  ],
+  [
+    'a hyphenated folder name',
+    '`src/cross-references/api.md`',
+    'entry-cross-references',
   ],
   [
     'a folder deeper in a path',
@@ -1330,6 +1355,43 @@ for (const [label, archiveName, line] of [
       verifyPackageContent(await readVsixEntries(path)),
       /Bundled skill contains connection-like or temporary identity material: skills\/codebook\/references\/browser-and-server-runs\.md/,
     )
+  })
+}
+
+// Value: protects=no file of the bundled skill carries a browser session's cookie in the header forms an HTTP capture holds: a request's Cookie:, a response's Set-Cookie:, in any letter case (HTTP/2 writes header names in lower case), in a reference or the entry; the refusal is the fixed sentence that names the file and the kind only, so the cookie never reaches the CI log; fails_when=a VSIX whose skill file (hash consistent) holds such a header with a value passes the package check, or the refusal is not that exact sentence; why_new=Cycle 0169 final-range CodeRabbit CLI pass (major, CWE-312: the connection pattern had no cookie header); seam=a real ZIP read by readVsixEntries; no_claim=a cookie written outside a header line (a bare name=value pair)
+for (const [label, file, line, archiveName, message] of [
+  [
+    'a Cookie: header',
+    'skills/codebook/references/browser-and-server-runs.md',
+    'Cookie: sid=dummy',
+    'reference-cookie-header',
+    'Bundled skill contains connection-like or temporary identity material: skills/codebook/references/browser-and-server-runs.md',
+  ],
+  [
+    'a Set-Cookie: header',
+    'skills/codebook/references/browser-and-server-runs.md',
+    'Set-Cookie: sid=dummy; HttpOnly',
+    'reference-set-cookie-header',
+    'Bundled skill contains connection-like or temporary identity material: skills/codebook/references/browser-and-server-runs.md',
+  ],
+  [
+    'a lower-case cookie: header',
+    'skills/codebook/SKILL.md',
+    'cookie: sid=dummy',
+    'entry-lower-case-cookie-header',
+    'Bundled skill contains connection-like or temporary identity material: skills/codebook/SKILL.md',
+  ],
+]) {
+  test(`a VSIX whose ${file} holds ${label} with a value is rejected, naming the file and the kind only`, async () => {
+    // Arrange
+    const entries = new Map(original)
+    const content = entries.get(`extension/${file}`).toString('utf8')
+    replaceFile(entries, file, Buffer.from(`${content}\n${line}\n`))
+    const path = await writeArchive(entries, archiveName)
+    // Act / Assert
+    await assert.rejects(verifyPackageContent(await readVsixEntries(path)), {
+      message,
+    })
   })
 }
 

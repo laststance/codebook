@@ -71,6 +71,8 @@ async function boundary(
   let deferredCatalogRemoval:
     { entered(): void; wait: Promise<void> } | undefined
   let deferredSkillRemoval: { entered(): void; wait: Promise<void> } | undefined
+  // The next check of the installed skill (VS Code's setup) waits here when a test holds it, as a slow disk.
+  let deferredSkillCheck: { entered(): void; wait: Promise<void> } | undefined
   const warnings: string[] = []
   class Emitter {
     event = (): void => {}
@@ -194,7 +196,15 @@ async function boundary(
       },
       './cursorSkillDeployment': {
         // The real check, so a test that takes a file out of the installation sees the setup's own answer.
-        checkInstalledSkill,
+        checkInstalledSkill: async (extensionPath: string) => {
+          const deferred = deferredSkillCheck
+          deferredSkillCheck = undefined
+          if (deferred) {
+            deferred.entered()
+            await deferred.wait
+          }
+          return checkInstalledSkill(extensionPath)
+        },
         deployCursorSkill: async () => {
           skillDeployments += 1
           skillPresent = true
@@ -407,6 +417,18 @@ async function boundary(
       deferredSkillRemoval = { entered, wait }
       return { started, release }
     },
+    /** Holds the next check of the installed skill (VS Code's setup) until `release`. */
+    holdNextSkillCheck() {
+      let entered!: () => void, release!: () => void
+      const started = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      const wait = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      deferredSkillCheck = { entered, wait }
+      return { started, release }
+    },
     removeSkillFromAnotherWindow(): void {
       skillPresent = false
       catalogPresent = false
@@ -513,6 +535,58 @@ test('VS Code’s Set Up AI Chat in an installation that lacks the DeepWiki refe
       },
     )
   } finally {
+    await editor.loaded.deactivate()
+  }
+})
+
+// Value: protects=the VS Code learner who runs Stop Agent Server while Set Up AI Chat still checks the installed skill: no server comes up afterwards, no setup is saved, the setup says why, and the next setup works; fails_when=the stop finds nothing running and the setup that waited goes on to start the server and save the setup once the check ends, so a server runs after the learner stopped it; why_new=Cycle 0169 final-range CodeRabbit CLI pass (major: the setup's new check had no stop check after it, as the wait in awaitReplacedReaders has); seam=the real activation boundary with the installed skill's check held open; no_claim=Cursor's setup, whose skill deployment comes before its start the same way, and the reconnect at window load, which checks no skill in VS Code
+test('VS Code’s Set Up AI Chat does not go on when Stop Agent Server is run while it checks the installed skill: no agent server comes up, no setup is saved, the setup says why, and the next setup works', async (context) => {
+  // Arrange: the learner's Set Up AI Chat waits for the check of the installed skill.
+  const editor = await boundary(context, 'Visual Studio Code'),
+    provider = editor.provider()!
+  const skillCheck = editor.holdNextSkillCheck()
+  try {
+    const waitingSetup = editor.commands.get('codebook.setupAiChat')!().then(
+      () => 'ready',
+      (error: unknown) => thrownMessage(error),
+    )
+    await skillCheck.started
+    // Act: the learner runs Stop Agent Server during the check; the check ends; then the learner runs Set Up AI Chat again.
+    await editor.commands.get('codebook.stopAgentServer')!()
+    skillCheck.release()
+    const outcomeOfWaitingSetup = await waitingSetup
+    const afterTheStop = {
+      outcomeOfWaitingSetup,
+      serversStarted: editor.serversStarted(),
+      hasSavedSetup: editor.state.has('codebook.aiChatSetup'),
+      definitions: provider.provideMcpServerDefinitions().length,
+    }
+    await editor.commands.get('codebook.setupAiChat')!()
+    const afterTheNextSetup = {
+      serversStarted: editor.serversStarted(),
+      hasSavedSetup: editor.state.has('codebook.aiChatSetup'),
+      definitions: provider.provideMcpServerDefinitions().length,
+    }
+    // Assert
+    assert.deepEqual(
+      { afterTheStop, afterTheNextSetup },
+      {
+        afterTheStop: {
+          outcomeOfWaitingSetup:
+            "Codebook server was not started: a stop was asked for while the setup checked Codebook's installed skill. Run Codebook: Start Agent Server to start it.",
+          serversStarted: 0,
+          hasSavedSetup: false,
+          definitions: 0,
+        },
+        afterTheNextSetup: {
+          serversStarted: 1,
+          hasSavedSetup: true,
+          definitions: 1,
+        },
+      },
+    )
+  } finally {
+    skillCheck.release()
     await editor.loaded.deactivate()
   }
 })

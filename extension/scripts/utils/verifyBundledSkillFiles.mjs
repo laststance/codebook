@@ -12,18 +12,18 @@ const CANONICAL_FRONT_MATTER =
   /^---\nname: codebook\ndescription: [^\n]+\nmetadata:\n  version: "\d+\.\d+\.\d+"\n---\n/
 /** The folder of the skill's reference files, as the entry writes it before a reference's name. */
 const REFERENCE_FOLDER = 'references/'
-/** Every `references/` the entry writes as a folder name of its own: not the end of a longer word (`preferences/`, `~/Library/Preferences/`) and not a folder deeper in a path (`docs/references/`). */
-const WRITTEN_REFERENCE_FOLDER = /(?<![\w/])references\//g
+/** Every `references/` the entry writes as a folder name of its own: not the end of a longer word or folder name (`preferences/`, `~/Library/Preferences/`, `cross-references/`) and not a folder deeper in a path (`docs/references/`). An `_` before it opens Markdown emphasis (`_references/missing.md_`), so that one counts. */
+const WRITTEN_REFERENCE_FOLDER = /(?<![A-Za-z0-9/-])references\//g
 /** A packaged reference file of the skill, by its archive name; group 1 is its path as the entry names it (`references/deepwiki.md`). */
 const PACKAGED_REFERENCE = /^extension\/skills\/codebook\/(references\/.+)$/
 /** A Markdown code span: a run of backticks, its text, then a run of the same length; group 2 is the text between them, whole, so `references/deepwiki.md.` and `references/deepwiki.md/notes.md` stay what they are. */
 const CODE_SPAN = /(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g
 /**
- * Material no file of the skill may hold: a credential, a loopback address (IPv6 `[::1]` too), a WebSocket URL (a debugger's or dev server's endpoint) or a 64-hex identity that belongs to one session.
+ * Material no file of the skill may hold: a credential, a `Cookie:` or `Set-Cookie:` header with a value (a browser session's cookie, as an HTTP capture writes it), a loopback address (IPv6 `[::1]` too), a WebSocket URL (a debugger's or dev server's endpoint) or a 64-hex identity that belongs to one session.
  * The bracketed host opens with `[`, so it stands outside the word boundary the other forms start with.
  */
 const CONNECTION_LIKE_MATERIAL =
-  /\b(?:Authorization\s*:|Bearer\s+\S+|https?:\/\/(?:127\.0\.0\.1|localhost)\b|wss?:\/\/[A-Za-z0-9[]|[a-f0-9]{64}\b)|\[::1\]/i
+  /\b(?:Authorization\s*:|Bearer\s+\S+|(?:Set-)?Cookie[ \t]*:[ \t]*\S|https?:\/\/(?:127\.0\.0\.1|localhost)\b|wss?:\/\/[A-Za-z0-9[]|[a-f0-9]{64}\b)|\[::1\]/i
 /** The placeholder the setup replaces with this installation's publisher path, whose folder holds the references; a copy of an entry without it names no folder. */
 const PUBLISHER_PLACEHOLDER = '{{CODEBOOK_PUBLISHER_PATH}}'
 /** Any setup placeholder (upper-case name in double braces); only the entry is copied and filled in, so one in a reference would reach the chat unfilled. Other double braces, such as JSX's `style={{ … }}`, are text. */
