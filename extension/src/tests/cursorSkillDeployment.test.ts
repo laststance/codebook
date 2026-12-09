@@ -1690,10 +1690,21 @@ test('a window of the previous extension judges a newer window’s copy whose re
   )
 })
 
-// Value: protects=the memory of the older window's editor when a newer installation's receipt names a huge size limit for its references (a damaged receipt); fails_when=the older window takes the receipt's limit as given (Cycle 0170 /gstack-ship pass 1, finding 4a), so it reads a reference of any size into memory and keeps a copy whose reference is over the local cap; why_new=the receipt tests named this version's limit or one of another type; seam=the module loaded with another EXTENSION_VERSION, and the newer window's receipt, rewritten with the largest safe integer as its limit; no_claim=the bytes read (the size check before the read has its own test), a later version's limit below the cap
-test('a window of the previous extension reads a reference a newer window’s receipt names up to 1 MiB whatever limit that receipt names: it writes its own skill over a copy whose DeepWiki reference holds one byte more, and leaves a copy whose reference holds exactly 1 MiB', async (context) => {
-  // Arrange: per case, the 0.2.29 window deployed the skill, its receipt names the largest safe integer as the references' limit, and its DeepWiki reference holds 1 MiB and one byte, or 1 MiB.
-  const deepWikiSizes = { overTheCap: 1_048_577, atTheCap: 1_048_576 }
+// Value: protects=a newer window's skill copy whose receipt names a reference size limit above 1 MiB, as a later version may, and the memory of the older window's editor when that limit is huge (a damaged receipt); fails_when=the older window judges a reference by its own 1 MiB read cap (Cycle 0170 /gstack-ship pass 2, outside voice 6 and red team), so a reference larger than 1 MiB that the receipt allows counts as damage and the older window writes its own skill over the healthy newer copy, or it takes the receipt's limit as the read's bound (pass 1, finding 4a) and reads a huge file into memory; why_new=Cycle 0170 /gstack-ship pass 2 (the receipt's own limit judges, the cap bounds the read); seam=the module loaded with another EXTENSION_VERSION, and the newer window's receipt, rewritten with the limit of each case; no_claim=the bytes read (the size check before the read has its own test)
+test('a window of the previous extension judges a newer window’s reference by the size limit that window’s receipt names and reads at most 1 MiB of it: it leaves a copy whose reference is larger than 1 MiB but within that limit, and writes its own skill over one whose reference is past it', async (context) => {
+  // Arrange: per case, the 0.2.29 window deployed the skill, its receipt names the case's limit for the references, and its DeepWiki reference holds the case's size.
+  const cases = {
+    withinALimitOfTwoMebibytes: { limit: 2_097_152, size: 1_572_864 },
+    pastALimitOfTwoMebibytes: { limit: 2_097_152, size: 2_097_153 },
+    atTheCapWithinTheLargestLimit: {
+      limit: Number.MAX_SAFE_INTEGER,
+      size: 1_048_576,
+    },
+    overTheCapWithinTheLargestLimit: {
+      limit: Number.MAX_SAFE_INTEGER,
+      size: 1_048_577,
+    },
+  }
   const newerWindow = await skillWindow('0.2.29'),
     previousWindow = await skillWindow('0.2.28')
   const homes: {
@@ -1701,7 +1712,7 @@ test('a window of the previous extension reads a reference a newer window’s re
     paths: Awaited<ReturnType<typeof fixture>>
     previousExtension: string
   }[] = []
-  for (const [name, size] of Object.entries(deepWikiSizes)) {
+  for (const [name, { limit, size }] of Object.entries(cases)) {
     const paths = await fixture(context)
     const directory = join(paths.homeRoot, '..')
     const previousExtension = await installExtension(
@@ -1726,7 +1737,7 @@ test('a window of the previous extension reads a reference a newer window’s re
       receiptPath,
       JSON.stringify({
         ...JSON.parse(await readFile(receiptPath, 'utf8')),
-        referenceMaxBytes: Number.MAX_SAFE_INTEGER,
+        referenceMaxBytes: limit,
       }),
     )
     homes.push({ name, paths, previousExtension })
@@ -1744,7 +1755,12 @@ test('a window of the previous extension reads a reference a newer window’s re
     )
 
   // Assert
-  assert.deepEqual(reconnects, { overTheCap: 'updated', atTheCap: 'current' })
+  assert.deepEqual(reconnects, {
+    withinALimitOfTwoMebibytes: 'current',
+    pastALimitOfTwoMebibytes: 'updated',
+    atTheCapWithinTheLargestLimit: 'current',
+    overTheCapWithinTheLargestLimit: 'current',
+  })
 })
 
 // Value: protects=the chat of the older window when one reference of a newer installation cannot be opened at that moment and another is missing; fails_when=the first reference that cannot be opened ends the look at the installation, which then decides nothing, so the older window keeps a copy whose chat is sent to a missing reference (Cycle 0170 review); no_claim=an installation in which nothing is confirmed missing (the EACCES test above keeps the copy); seam=the opener of the older window's loaded deployment, which refuses the newer installation's first reference with EACCES, and the newer installation's DeepWiki reference, which the test removes
@@ -2123,6 +2139,73 @@ test('a window of the previous extension leaves a newer window’s copy as it is
         'publish-wiki.mjs',
       ),
     },
+  )
+})
+
+// Value: protects=a newer window's skill copy while that installation's references folder is replaced, during the older window's look at the references, by a folder that does not hold the DeepWiki reference yet (an update or a sync tool at work); fails_when=the older window takes the reference it could not find for a damage without looking at the folders again (Cycle 0170 /gstack-ship pass 2, Codex structured P2 for setup), so it writes its own skill over the copy at once; why_new=Cycle 0170 /gstack-ship pass 2 (the link case above; this one swaps in a real folder, which only its device and inode tell apart); seam=the module loaded with another EXTENSION_VERSION, and the opener of the older window's loaded deployment, which swaps the newer installation's references folder when the older window opens that installation's first reference; no_claim=a swap and a swap back between the looks before and after the reads
+test('a window of the previous extension leaves a newer window’s copy as it is when that installation’s references folder is replaced, while it looks at the references, by a folder without the DeepWiki reference, and the next reconnect, which finds the reference missing, writes its own skill', async (context) => {
+  // Arrange: the 0.2.29 window deployed the skill; when the 0.2.28 window opens 0.2.29's first reference, the references folder is moved out and a new folder that holds the other two references takes its place.
+  const paths = await fixture(context)
+  const directory = join(paths.homeRoot, '..')
+  const previousExtension = await installExtension(
+      directory,
+      'laststance.codebook-0.2.28',
+    ),
+    newerExtension = await installExtension(
+      directory,
+      'laststance.codebook-0.2.29',
+    )
+  const references = join(newerExtension, 'skills', 'codebook', 'references')
+  let isSwapDone = false
+  const newerWindow = await skillWindow('0.2.29'),
+    previousWindow = await skillWindow('0.2.28', {
+      './utils/openWithoutFollowing': {
+        openWithoutFollowing: async (
+          path: string,
+        ): Promise<fileSystem.FileHandle> => {
+          // Once, after the older window looked at the folders.
+          if (
+            !isSwapDone &&
+            path === join(references, 'browser-and-server-runs.md')
+          ) {
+            isSwapDone = true
+            await rename(references, join(directory, 'references-moved'))
+            await mkdir(references)
+            for (const name of [
+              'browser-and-server-runs.md',
+              'test-extension-script-runs.md',
+            ])
+              await cp(
+                join(directory, 'references-moved', name),
+                join(references, name),
+              )
+          }
+          return openWithoutFollowing(path)
+        },
+      },
+    })
+  await newerWindow.deployCursorSkill(
+    newerExtension,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  const reconnect = (): Promise<string> =>
+    statusOrRefusalOf(
+      previousWindow.verifyManagedCursorSkill(
+        previousExtension,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+    )
+
+  // Act
+  const reconnectDuringTheSwap = await reconnect()
+  const nextReconnect = await reconnect()
+
+  // Assert
+  assert.deepEqual(
+    { reconnectDuringTheSwap, nextReconnect },
+    { reconnectDuringTheSwap: 'current', nextReconnect: 'updated' },
   )
 })
 
@@ -7747,6 +7830,69 @@ test('setup refuses an installation whose skills/codebook or skills/codebook/ref
         referencesBecomeALink: `Codebook will not follow a missing or redirected skill directory: ${join('<installation>', 'skills', 'codebook', 'references')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
         skillFolderReplacedByACopy: 'installed',
       },
+    },
+  )
+})
+
+// Value: protects=a learner whose installation's references folder an updater or a sync tool replaces, while setup reads it, by a folder that does not hold the DeepWiki reference yet; fails_when=setup looks at the folders again only after reads that succeeded (Cycle 0170 /gstack-ship pass 2, Codex structured P2), so the read that failed for the swap ends setup with the missing-reference sentence and its step to install the VSIX again, although running setup again is the way on; why_new=Cycle 0170 /gstack-ship pass 2 (the folders are looked at again on the failed read's path too); seam=the opener of the loaded deployment, which swaps the references folder when setup opens its first reference file, after the look at the folders; no_claim=a read that fails while every folder stays as it was, which keeps its own sentence (the setup run again here)
+test('setup whose references folder is replaced, while it reads it, by a folder without the DeepWiki reference names the folder change and the setup to run again, writes nothing, and the setup run again names the missing reference', async (context) => {
+  // Arrange: when setup opens the first reference file, the references folder is moved out and a new folder that holds the other two references takes its place.
+  const paths = await fixture(context)
+  const extensionPath = await installExtension(
+    join(paths.homeRoot, '..'),
+    'laststance.codebook-0.2.31',
+  )
+  const references = join(extensionPath, 'skills', 'codebook', 'references')
+  let isSwapDone = false
+  const window = await skillWindow(constants.EXTENSION_VERSION, {
+    './utils/openWithoutFollowing': {
+      openWithoutFollowing: async (
+        path: string,
+      ): Promise<fileSystem.FileHandle> => {
+        // Once, after setup looked at the folders.
+        if (
+          !isSwapDone &&
+          path === join(references, 'browser-and-server-runs.md')
+        ) {
+          isSwapDone = true
+          await rename(references, `${references}-moved`)
+          await mkdir(references)
+          for (const name of [
+            'browser-and-server-runs.md',
+            'test-extension-script-runs.md',
+          ])
+            await cp(join(`${references}-moved`, name), join(references, name))
+        }
+        return openWithoutFollowing(path)
+      },
+    },
+  })
+  const setUp = async (): Promise<string> =>
+    (
+      await statusOrRefusalOf(
+        window.deployCursorSkill(
+          extensionPath,
+          paths.storageRoot,
+          paths.homeRoot,
+        ),
+      )
+    ).replace(extensionPath, '<installation>')
+
+  // Act
+  const setupDuringTheSwap = await setUp()
+  const writtenByTheRefusal = [
+    await readdir(paths.homeRoot),
+    await readdir(paths.storageRoot),
+  ]
+  const setupRunAgain = await setUp()
+
+  // Assert
+  assert.deepEqual(
+    { setupDuringTheSwap, writtenByTheRefusal, setupRunAgain },
+    {
+      setupDuringTheSwap: `The folder ${join('<installation>', 'skills', 'codebook', 'references')} of the Codebook installation changed while Codebook read the skill's files in it, so they were not used. Run Codebook: Set Up AI Chat again.`,
+      writtenByTheRefusal: [[], []],
+      setupRunAgain: `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
     },
   )
 })

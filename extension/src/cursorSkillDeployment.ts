@@ -12,7 +12,7 @@ import {
   type FileHandle,
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path'
+import { basename, dirname, join, normalize, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import {
@@ -34,6 +34,7 @@ import { describeUnopenedFile } from './utils/describeUnopenedFile'
 import { describeUnopenedMovedFile } from './utils/describeUnopenedMovedFile'
 import { dropSecondNameOfMovedFile } from './utils/dropSecondNameOfMovedFile'
 import { dropSecondNameOfOneFile } from './utils/dropSecondNameOfOneFile'
+import { isFullPath } from './utils/isFullPath'
 import { isNewerExtensionVersion } from './utils/isNewerExtensionVersion'
 import { isRecordedFileId } from './utils/isRecordedFileId'
 import { isSameFileId } from './utils/isSameFileId'
@@ -249,8 +250,8 @@ type UnreadSkillFileKind = 'missing' | 'link' | 'not-regular' | 'replaced'
 /** What {@link lookAtSkillFile} found at a path. */
 type SkillFileLook = SkillFileRead | { kind: UnreadSkillFileKind }
 
-/** A regular file larger than the limit its look was given ({@link readOpenSkillFile}): nothing past the limit and one byte was read. */
-type TooLargeSkillFile = { kind: 'too-large' }
+/** A regular file larger than the limit its look was given ({@link readOpenSkillFile}): nothing past the limit and one byte was read. `leastBytes` is the fewest bytes it is known to hold: its size by its status, or the limit and one byte for a file that grew past the limit while it was read. */
+type TooLargeSkillFile = { kind: 'too-large'; leastBytes: bigint }
 
 /** The kind of a path that {@link openWithoutFollowing} did not open, by the code of its error. */
 const UNREAD_KIND_BY_OPEN_CODE: ReadonlyMap<string, UnreadSkillFileKind> =
@@ -361,11 +362,11 @@ async function wordingUnopenedFiles<Result>(
  * @param maxBytes - The most bytes the caller takes: the check of the installation's references passes {@link SKILL_REFERENCE_MAX_BYTES}, so a huge file at a reference's path is never read into memory; every other caller passes none and gets the whole file.
  * @returns
  * - `read` with the bytes and the status of a regular file (with a limit: one that holds at most `maxBytes` bytes, read with reads of at most `maxBytes` and one byte in all, {@link readUpToLimit})
- * - `too-large` with a limit, for a regular file whose status size is over it (nothing is read) or that grew past it while it was read
+ * - `too-large` with a limit, for a regular file whose status size is over it (nothing is read; `leastBytes` is that size) or that grew past it while it was read (`leastBytes` is the limit and one byte)
  * - `not-regular` for a pipe, a device or a folder, which the open lets through where the system has `O_NOFOLLOW`
  * @example
  * await readOpenSkillFile(file) // => { kind: 'read', bytes, status }
- * await readOpenSkillFile(fileOfThreeGibibytes, 46_080) // => { kind: 'too-large' }
+ * await readOpenSkillFile(fileOfThreeGibibytes, 46_080) // => { kind: 'too-large', leastBytes: 3221225472n }
  */
 function readOpenSkillFile(file: FileHandle): Promise<SkillFileLook>
 function readOpenSkillFile(
@@ -381,10 +382,13 @@ async function readOpenSkillFile(
   if (maxBytes === undefined)
     return { kind: 'read', bytes: await file.readFile(), status }
   // The size first: a file over the limit is answered without a read.
-  if (status.size > BigInt(maxBytes)) return { kind: 'too-large' }
+  if (status.size > BigInt(maxBytes))
+    return { kind: 'too-large', leastBytes: status.size }
   const bytes = await readUpToLimit(file, Number(status.size), maxBytes)
   // No bytes: the file grew past the limit after its status was taken.
-  return bytes ? { kind: 'read', bytes, status } : { kind: 'too-large' }
+  return bytes
+    ? { kind: 'read', bytes, status }
+    : { kind: 'too-large', leastBytes: BigInt(maxBytes) + 1n }
 }
 
 /**
@@ -1571,7 +1575,7 @@ export function checkInstalledSkill(
  * The folders that hold the files (`skills`, `skills/codebook` and `skills/codebook/references`) are looked at before any read and again after the last one ({@link lookAtInstallationFolders}, {@link firstChangedSkillFolder}): Node opens a file by its path and has no `openat` to open it inside a folder already looked at, so a link that took a folder's place after the first look would send the reads outside the installation, and the second look refuses what was read then. Each file is read through one open file, its size checked on that file ({@link lookAtSkillFile}). The gap that remains: a folder swapped for a link and back again between the two looks goes unseen. That is no trust boundary: the installation is in the learner's own home folder (the editor's extensions folder), and a process that can swap its folders can as well write the skill's files in them, or the skill copy (`~/.cursor/skills/codebook/SKILL.md`), directly.
  * @param extensionPath - Installed VSIX root.
  * @returns The entry's text and version.
- * @throws As {@link checkInstalledSkill}, with {@link SKILL_FOLDER_CHANGED_WHILE_READ} for a folder that changed during the reads, and {@link UnopenedSkillFile} for a file that could not be opened.
+ * @throws As {@link checkInstalledSkill}, with {@link SKILL_FOLDER_CHANGED_WHILE_READ} for a folder that changed during the reads, also when a read failed then (a folder swapped for one that lacks a file makes that file look missing), and {@link UnopenedSkillFile} for a file that could not be opened while the folders stayed as they were.
  * @example await readInstalledSkill('/extensions/laststance.codebook-0.2.31') // => { text: '---\nname: codebook\n…', version: '1.1.0' }
  */
 async function readInstalledSkill(
@@ -1584,6 +1588,36 @@ async function readInstalledSkill(
       SKILL_REFERENCE_RELATIVE_PATHS,
     ),
   )
+  const entry = await readBundledEntryAndFiles(extensionPath).catch(
+    async (error: unknown) => {
+      // A read that failed while a folder on its way changed tells of the change, not of a damaged installation; a second look that fails confirms no change.
+      const changedFolder = await firstChangedSkillFolder(folderLooks).catch(
+        () => undefined,
+      )
+      throw changedFolder
+        ? new Error(SKILL_FOLDER_CHANGED_WHILE_READ(changedFolder), {
+            cause: error,
+          })
+        : error
+    },
+  )
+  // After the last read: what was read through a folder that another folder or a link replaced meanwhile is not used.
+  const changedFolder = await firstChangedSkillFolder(folderLooks)
+  if (changedFolder)
+    throw new Error(SKILL_FOLDER_CHANGED_WHILE_READ(changedFolder))
+  return entry
+}
+
+/**
+ * Reads the bundled skill's entry and checks the files it sends its chat to, for {@link readInstalledSkill} between its two looks at the folders.
+ * @param extensionPath - Installed VSIX root.
+ * @returns The entry's text and version.
+ * @throws With the path and the step to install the VSIX again for an entry that is missing or does not name the publisher, and what {@link assertFilesTheEntryNames} throws.
+ * @example await readBundledEntryAndFiles('/extensions/laststance.codebook-0.2.31') // => { text: '---\nname: codebook\n…', version: '1.1.0' }
+ */
+async function readBundledEntryAndFiles(
+  extensionPath: string,
+): Promise<InstalledSkillEntry> {
   const path = join(extensionPath, SKILL_RELATIVE_PATH),
     bytes = await regularFile(path, UNREAD_INSTALLED_FILE_SENTENCES)
   if (!bytes)
@@ -1601,10 +1635,6 @@ async function readInstalledSkill(
       `This Codebook installation has an invalid bundled skill: ${path}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`,
     )
   await assertFilesTheEntryNames(extensionPath)
-  // After the last read: what was read through a folder that another folder or a link replaced meanwhile is not used.
-  const changedFolder = await firstChangedSkillFolder(folderLooks)
-  if (changedFolder)
-    throw new Error(SKILL_FOLDER_CHANGED_WHILE_READ(changedFolder))
   return { text, version }
 }
 
@@ -1646,7 +1676,7 @@ function installationFilesOf(extensionPath: string): {
 /**
  * Finds the skill folder of the installation a receipt's publisher path names, for {@link isRecordedInstallationUnusable}: the reference paths of that receipt count only inside such a folder.
  * @param publisherPath - The publisher path the receipt records.
- * @returns The folder that holds the publisher, when the path is a full path with no `.` or `..` in it that ends in `skills/codebook/publish-wiki.mjs`, as every version writes it; otherwise `undefined`, and the receipt is judged by its publisher alone.
+ * @returns The folder that holds the publisher, when the path is a full path that names its start ({@link isFullPath}: on Windows its drive or share), with no `.` or `..` in it, that ends in `skills/codebook/publish-wiki.mjs`, as every version writes it; otherwise `undefined`, and the receipt is judged by its publisher alone.
  * @example
  * skillFolderOfRecordedPublisher('/ext/skills/codebook/publish-wiki.mjs') // => '/ext/skills/codebook'
  * skillFolderOfRecordedPublisher('/ext/publish-wiki.mjs') // => undefined
@@ -1655,7 +1685,8 @@ function skillFolderOfRecordedPublisher(
   publisherPath: string,
 ): string | undefined {
   const isInSkillFolder =
-    isAbsolute(publisherPath) &&
+    // On Windows a path from a separator alone starts at whatever drive is current, so it names no one installation.
+    isFullPath(publisherPath) &&
     normalize(publisherPath) === publisherPath &&
     publisherPath.endsWith(`${sep}${WIKI_PUBLISHER_RELATIVE_PATH}`)
   return isInSkillFolder ? dirname(publisherPath) : undefined
@@ -1796,7 +1827,7 @@ async function refusalOfSkillReferences(
  * @param path - The reference's path.
  * @param look - What a look at the path with the reference limit found.
  * @returns The refusal with the path and the step to install the VSIX again; `undefined` for a usable reference.
- * @example refusalOfReference('/ext/skills/codebook/references/deepwiki.md', { kind: 'too-large' }) // => 'This Codebook installation has a skill reference larger than 46080 bytes: /ext/skills/codebook/references/deepwiki.md. …'
+ * @example refusalOfReference('/ext/skills/codebook/references/deepwiki.md', { kind: 'too-large', leastBytes: 46_081n }) // => 'This Codebook installation has a skill reference larger than 46080 bytes: /ext/skills/codebook/references/deepwiki.md. …'
  */
 function refusalOfReference(
   path: string,
@@ -1849,7 +1880,7 @@ async function inspectManagedSkill(
 
 /**
  * Says whether the installation a deployed skill names can no longer serve its chat, judged by what the copy's receipt names and not by this version's layout: so a skill of a later extension version is left alone only while its installation is still there and whole. Called by {@link receiptedSkillState} for the receipted, unedited copy of a later version, at each of a reconnect's looks.
- * The looks are setup's ({@link refusalOfSkillFolder}, {@link refusalOfReference}); this adds no owner of the skill file, it extends the test of a removed installation to the files the copy sends its chat to. What the receipt names is read only inside that installation's skill folder ({@link skillFolderOfRecordedPublisher}, {@link recordedReferences}) and never past {@link SKILL_REFERENCE_RECORDED_LIMIT_CAP_BYTES}, whatever size the receipt names.
+ * The looks are setup's ({@link refusalOfSkillFolder}, {@link refusalOfReference}); this adds no owner of the skill file, it extends the test of a removed installation to the files the copy sends its chat to. What the receipt names is read only inside that installation's skill folder ({@link skillFolderOfRecordedPublisher}, {@link recordedReferences}) and never past {@link SKILL_REFERENCE_RECORDED_LIMIT_CAP_BYTES}, whatever size the receipt names; a reference is judged by the size its receipt names, the cap bounding only the read ({@link isRecordedReferenceUnusable}).
  * @param receipt - The installed receipt of the deployed skill.
  * @returns
  * - `true` when one look confirms that the installation cannot serve the chat ({@link isInstallationOfReferencesUnusable}), or, for a receipt judged by its publisher alone, when nothing, or no file, is at the publisher's path (the installation that deployed the skill was removed)
@@ -1872,8 +1903,7 @@ async function isRecordedInstallationUnusable(
   return isInstallationOfReferencesUnusable(
     publisherPath,
     referencePaths,
-    // A receipt's limit counts up to the local cap: no reconnect holds more of a reference in memory.
-    Math.min(referenceMaxBytes, SKILL_REFERENCE_RECORDED_LIMIT_CAP_BYTES),
+    referenceMaxBytes,
   )
 }
 
@@ -1881,10 +1911,10 @@ async function isRecordedInstallationUnusable(
  * Makes the looks of {@link isRecordedInstallationUnusable} for a receipt that names its reference files: first each folder on the way to them, then the publisher and each reference, then each folder again.
  * @param publisherPath - The publisher the receipt names, in a skill folder ({@link skillFolderOfRecordedPublisher}).
  * @param referencePaths - The references' paths inside that folder ({@link recordedReferences}).
- * @param maxBytes - The most bytes a reference may hold, already capped.
+ * @param maxBytes - The most bytes a reference may hold, as the receipt names it ({@link isRecordedReferenceUnusable} reads no more than {@link SKILL_REFERENCE_RECORDED_LIMIT_CAP_BYTES} of it).
  * @returns
- * - `true` when one look confirms a damage: a folder on the way from the `skills` folder to the publisher or to a reference is a link or no folder; nothing, or no file, is at the publisher's path; or a reference is missing, a link, no regular file, empty, only whitespace or larger than `maxBytes`. A look that could not be made does not stop the others
- * - `false` when every look found the installation usable, or none confirmed a damage and some could not be made (a folder this user may not look at, a reference that cannot be opened at that moment, one another file took while it was opened): nothing proves that the installation is gone or damaged. Also `false` when a folder changed between the first looks and the last ({@link firstChangedSkillFolder}) or cannot be looked at again: what was read may come from elsewhere, so nothing is known
+ * - `true` when one look confirms a damage: a folder on the way from the `skills` folder to the publisher or to a reference is a link or no folder; nothing, or no file, is at the publisher's path; or a reference is missing, a link, no regular file, empty, only whitespace or larger than `maxBytes` by its size. A look that could not be made does not stop the others
+ * - `false` when every look found the installation usable, or none confirmed a damage and some could not be made (a folder this user may not look at, a reference that cannot be opened at that moment, one another file took while it was opened, one larger than the cap but within `maxBytes`, whose text was not read): nothing proves that the installation is gone or damaged. Also `false` when a folder changed between the first looks and the last ({@link firstChangedSkillFolder}) or cannot be looked at again: what was read may come from elsewhere, so nothing is known
  * @example await isInstallationOfReferencesUnusable('/extensions/laststance.codebook-0.2.29/skills/codebook/publish-wiki.mjs', ['references/deepwiki.md'], 46_080) // => true when that reference is gone
  */
 async function isInstallationOfReferencesUnusable(
@@ -1962,22 +1992,27 @@ async function isPublisherGone(publisherPath: string): Promise<boolean> {
 }
 
 /**
- * Says whether one reference file a newer copy's receipt names is confirmed unusable, for {@link isRecordedInstallationUnusable}: read as setup reads a reference ({@link refusalOfReference}), with the size the receipt names as the limit.
+ * Says whether one reference file a newer copy's receipt names is confirmed unusable, for {@link isRecordedInstallationUnusable}: read as setup reads a reference ({@link refusalOfReference}), and judged by the size the receipt names. {@link SKILL_REFERENCE_RECORDED_LIMIT_CAP_BYTES} only bounds how much of it is read: a reference larger than that cap but within the receipt's size is not read, so nothing is known of its text.
  * @param referencePath - The reference the receipt names.
  * @param maxBytes - The most bytes the receipt says it may hold.
- * @returns `true` for a reference that is missing, a link, no regular file, empty, only whitespace or larger than `maxBytes`; `false` for a usable one and for one that another file took while it was opened (Windows): nothing is known of the file that stands there now.
+ * @returns `true` for a reference that is missing, a link, no regular file, empty, only whitespace or larger than `maxBytes` by its size; `false` for a usable one, for one larger than the cap but within `maxBytes`, and for one that another file took while it was opened (Windows): nothing is known of the file that stands there now.
  * @throws {@link UnopenedSkillFile} for a reference that could not be opened at that moment, and what a read throws.
- * @example await isRecordedReferenceUnusable('/extensions/laststance.codebook-0.2.29/skills/codebook/references/deepwiki.md', 46_080) // => true when it is gone
+ * @example
+ * await isRecordedReferenceUnusable('/extensions/laststance.codebook-0.2.29/skills/codebook/references/deepwiki.md', 46_080) // => true when it is gone
+ * await isRecordedReferenceUnusable('/extensions/laststance.codebook-0.2.29/skills/codebook/references/deepwiki.md', 2_097_152) // => false for a reference of 1.5 MiB, which is not read
  */
 async function isRecordedReferenceUnusable(
   referencePath: string,
   maxBytes: number,
 ): Promise<boolean> {
-  const look = await lookAtSkillFile(referencePath, maxBytes)
-  return (
-    look.kind !== 'replaced' &&
-    refusalOfReference(referencePath, look) !== undefined
+  const look = await lookAtSkillFile(
+    referencePath,
+    Math.min(maxBytes, SKILL_REFERENCE_RECORDED_LIMIT_CAP_BYTES),
   )
+  if (look.kind === 'replaced') return false
+  // Past the read's bound: only a size past the receipt's own limit confirms a damage.
+  if (look.kind === 'too-large') return look.leastBytes > BigInt(maxBytes)
+  return refusalOfReference(referencePath, look) !== undefined
 }
 
 /**
