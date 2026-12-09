@@ -38,6 +38,7 @@ import { isRecordedFileId } from './utils/isRecordedFileId'
 import { isSameFileId } from './utils/isSameFileId'
 import { openWithoutFollowing } from './utils/openWithoutFollowing'
 import { passIfMissing } from './utils/passIfMissing'
+import { readUpToLimit } from './utils/readUpToLimit'
 import { recordedFileId, type RecordedFileId } from './utils/recordedFileId'
 import {
   currentSkillHost,
@@ -69,13 +70,15 @@ const WIKI_PUBLISHER_RELATIVE_PATH = join(
   'codebook',
   'publish-wiki.mjs',
 )
+/** The skill folder of an installation, the folder that holds the entry, the Wiki publisher and the `references` folder, by its path inside the installation. */
+const SKILL_FOLDER_RELATIVE_PATH = join('skills', 'codebook')
 const WIKI_PUBLISHER_PATH_MARKER = '{{CODEBOOK_PUBLISHER_PATH}}'
-/** The reference files of the bundled skill, by their path inside the installation: the entry routes each kind of request to one and sends the chat to the folder that holds the publisher, so setup and reconnect refuse an installation that lacks one ({@link assertFilesTheEntryNames}). */
+/** The reference files of the bundled skill, by their path inside the skill folder that holds the publisher: the entry routes each kind of request to one and sends the chat to that folder, so setup and reconnect refuse an installation that lacks one ({@link refusalOfSkillReferences}), and an older window leaves a newer window's copy only while that copy's folder holds them all ({@link isRecordedInstallationUnusable}). */
 const SKILL_REFERENCE_RELATIVE_PATHS = [
   'browser-and-server-runs.md',
   'test-extension-script-runs.md',
   'deepwiki.md',
-].map((name) => join('skills', 'codebook', 'references', name))
+].map((name) => join('references', name))
 /** The most bytes one reference file of the skill may hold: Antigravity's agent reads a file 46,080 bytes at a time and stops after its first read, so a larger reference would be read only in part. The package check refuses the same size (`SKILL_REFERENCE_MAX_BYTES` in `scripts/utils/packageConstants.mjs`); the extension cannot import that file, which the VSIX does not ship, so a test holds the two equal. */
 export const SKILL_REFERENCE_MAX_BYTES = 46_080
 /** What a reconnect answers for a skill it will not touch; {@link verifyManagedCursorSkill} decides it under the storage lock. */
@@ -236,6 +239,9 @@ type UnreadSkillFileKind = 'missing' | 'link' | 'not-regular' | 'replaced'
 /** What {@link lookAtSkillFile} found at a path. */
 type SkillFileLook = SkillFileRead | { kind: UnreadSkillFileKind }
 
+/** A regular file larger than the limit its look was given ({@link readOpenSkillFile}): nothing past the limit and one byte was read. */
+type TooLargeSkillFile = { kind: 'too-large' }
+
 /** The kind of a path that {@link openWithoutFollowing} did not open, by the code of its error. */
 const UNREAD_KIND_BY_OPEN_CODE: ReadonlyMap<string, UnreadSkillFileKind> =
   new Map([
@@ -342,28 +348,58 @@ async function wordingUnopenedFiles<Result>(
 /**
  * Takes the status and the bytes of an open file, for {@link lookAtSkillFile}: both come from the one file that was opened.
  * @param file - The file {@link openWithoutFollowing} opened.
- * @returns The bytes and the status of a regular file; `not-regular` for a pipe, a device or a folder, which the open lets through where the system has `O_NOFOLLOW`.
- * @example await readOpenSkillFile(file) // => { kind: 'read', bytes, status }
+ * @param maxBytes - The most bytes the caller takes: the check of the installation's references passes {@link SKILL_REFERENCE_MAX_BYTES}, so a huge file at a reference's path is never read into memory; every other caller passes none and gets the whole file.
+ * @returns
+ * - `read` with the bytes and the status of a regular file (with a limit: one that holds at most `maxBytes` bytes, read with reads of at most `maxBytes` and one byte in all, {@link readUpToLimit})
+ * - `too-large` with a limit, for a regular file whose status size is over it (nothing is read) or that grew past it while it was read
+ * - `not-regular` for a pipe, a device or a folder, which the open lets through where the system has `O_NOFOLLOW`
+ * @example
+ * await readOpenSkillFile(file) // => { kind: 'read', bytes, status }
+ * await readOpenSkillFile(fileOfThreeGibibytes, 46_080) // => { kind: 'too-large' }
  */
-async function readOpenSkillFile(file: FileHandle): Promise<SkillFileLook> {
+function readOpenSkillFile(file: FileHandle): Promise<SkillFileLook>
+function readOpenSkillFile(
+  file: FileHandle,
+  maxBytes: number,
+): Promise<SkillFileLook | TooLargeSkillFile>
+async function readOpenSkillFile(
+  file: FileHandle,
+  maxBytes?: number,
+): Promise<SkillFileLook | TooLargeSkillFile> {
   const status = await file.stat({ bigint: true })
   if (!status.isFile()) return { kind: 'not-regular' }
-  return { kind: 'read', bytes: await file.readFile(), status }
+  if (maxBytes === undefined)
+    return { kind: 'read', bytes: await file.readFile(), status }
+  // The size first: a file over the limit is answered without a read.
+  if (status.size > BigInt(maxBytes)) return { kind: 'too-large' }
+  const bytes = await readUpToLimit(file, Number(status.size), maxBytes)
+  // No bytes: the file grew past the limit after its status was taken.
+  return bytes ? { kind: 'read', bytes, status } : { kind: 'too-large' }
 }
 
 /**
  * Reads one file of the skill setup (the skill, the bundled skill, a record, a retained file) without following a link, and takes its bytes and its status from the one file it opened; every read of {@link deployCursorSkill}, {@link verifyManagedCursorSkill} and {@link removeManagedCursorSkill} goes through it.
  * A look at the path followed by a read of the path could read another file: a link that took the path in between would be read through. {@link openWithoutFollowing} refuses that on every system.
  * @param path - Exact file path.
+ * @param maxBytes - The most bytes the caller takes ({@link readOpenSkillFile}); none for the whole file.
  * @returns
  * - `read` with the bytes and the status of the regular file at the path
+ * - `too-large` with a limit, for a regular file larger than it ({@link readOpenSkillFile})
  * - `missing`, `link`, `not-regular` or `replaced` when nothing was read ({@link UnreadSkillFileKind})
  * @throws
  * - {@link UnopenedSkillFile} for a file that exists and that this user could not open at that moment ({@link unopenedFileCode}): no caller may take such a file for one that is missing, changed or not Codebook's, so it is no answer but an end of the command, which the command's entry words ({@link wordingUnopenedFiles})
  * - Every other failure of the open or the read as it is: the system's own text
  * @example await lookAtSkillFile('/home/user/.cursor/skills/codebook/SKILL.md') // => { kind: 'read', bytes, status }
  */
-async function lookAtSkillFile(path: string): Promise<SkillFileLook> {
+function lookAtSkillFile(path: string): Promise<SkillFileLook>
+function lookAtSkillFile(
+  path: string,
+  maxBytes: number,
+): Promise<SkillFileLook | TooLargeSkillFile>
+async function lookAtSkillFile(
+  path: string,
+  maxBytes?: number,
+): Promise<SkillFileLook | TooLargeSkillFile> {
   let file
   try {
     file = await openWithoutFollowing(path)
@@ -374,7 +410,9 @@ async function lookAtSkillFile(path: string): Promise<SkillFileLook> {
     throw code ? new UnopenedSkillFile(path, code, error) : error
   }
   try {
-    return await readOpenSkillFile(file)
+    return maxBytes === undefined
+      ? await readOpenSkillFile(file)
+      : await readOpenSkillFile(file, maxBytes)
   } finally {
     await file.close()
   }
@@ -1425,7 +1463,7 @@ async function packageSkill(extensionPath: string): Promise<{
     bytes,
     version,
     sha256: sha256(bytes),
-    // The receipt keeps the publisher path, so a window of another extension version can tell whether this installation still exists ({@link isRecordedPublisherGone}).
+    // The receipt keeps the publisher path, so a window of another extension version can tell whether this installation still exists and holds its references ({@link isRecordedInstallationUnusable}).
     recorded: { publisherPath },
   }
 }
@@ -1437,12 +1475,12 @@ type InstalledSkillEntry = { text: string; version: string }
 const INSTALLATION_FILE_SUBJECT = 'A file of the Codebook installation'
 
 /**
- * Checks the installed skill's files and writes nothing: the entry, which names the publisher path as every shipped entry does, then the Wiki publisher and each reference file ({@link SKILL_REFERENCE_RELATIVE_PATHS}), since the entry sends its chat to the folder that holds them.
+ * Checks the installed skill's files and writes nothing: first that the folders that hold them are real folders ({@link refusalOfSkillFolders}), then the entry, which names the publisher path as every shipped entry does, then the Wiki publisher and each reference file ({@link SKILL_REFERENCE_RELATIVE_PATHS}), since the entry sends its chat to the folder that holds them.
  *
  * Why it exists: the skill tells a chat whose reference cannot be read to run **Codebook: Set Up AI Chat**, which names the missing file and how to restore it; that holds on every host only when every setup runs this one check before it reports ready. Called by {@link packageSkill}, which the setup and the reconnect of Cursor, Devin Desktop, Claude Code and Antigravity run before they write, and by VS Code's Set Up AI Chat in `activate` before it starts the agent server, since Copilot Chat reads the bundled skill where it is installed.
  * @param extensionPath - Installed VSIX root.
  * @returns The entry's text and version.
- * @throws With the file's path and the step to install the VSIX again: an entry that is missing, has no version or does not name the publisher path (one cut short after its front matter, for instance), a missing publisher, and a reference that is missing, holds no text or is larger than {@link SKILL_REFERENCE_MAX_BYTES} ({@link assertUsableReference}); for a link or a path that is no regular file, with the sentence for it ({@link UNREAD_INSTALLED_FILE_SENTENCES}); for a file that could not be opened at that moment, with the sentence that names it and the setup ({@link wordingUnopenedFiles}).
+ * @throws With the path and the step to install the VSIX again: `skills`, `skills/codebook` or `skills/codebook/references` that is a link or no folder ({@link refusalOfSkillFolders}), an entry that is missing, has no version or does not name the publisher path (one cut short after its front matter, for instance), a missing publisher, and a reference that is missing, holds no text or is larger than {@link SKILL_REFERENCE_MAX_BYTES} ({@link refusalOfReference}); for a link or a path that is no regular file, with the sentence for it ({@link UNREAD_INSTALLED_FILE_SENTENCES}); for a file that could not be opened at that moment, with the sentence that names it and the setup ({@link wordingUnopenedFiles}).
  * @example await checkInstalledSkill('/extensions/laststance.codebook-0.2.31') // throws "This Codebook installation is missing its skill reference: …/references/deepwiki.md. …" when that file is gone
  */
 export function checkInstalledSkill(
@@ -1465,6 +1503,11 @@ export function checkInstalledSkill(
 async function readInstalledSkill(
   extensionPath: string,
 ): Promise<InstalledSkillEntry> {
+  // Before any read below them: a link at one of these folders would send every read there outside the installation.
+  const folderRefusal = await refusalOfSkillFolders(
+    join(extensionPath, SKILL_FOLDER_RELATIVE_PATH),
+  )
+  if (folderRefusal) throw new Error(folderRefusal)
   const path = join(extensionPath, SKILL_RELATIVE_PATH),
     bytes = await regularFile(path, UNREAD_INSTALLED_FILE_SENTENCES)
   if (!bytes)
@@ -1488,7 +1531,7 @@ async function readInstalledSkill(
 /**
  * Refuses an installation that lacks a file the skill's entry sends its chat to, for {@link readInstalledSkill} once the entry names the publisher path: the Wiki publisher, and each reference file in the folder that holds it ({@link SKILL_REFERENCE_RELATIVE_PATHS}).
  * @param extensionPath - Installed VSIX root.
- * @throws With the first unusable file's path and the step to install the VSIX again ({@link assertUsableReference}); for a link or a path that is no regular file, with the sentence for it ({@link UNREAD_INSTALLED_FILE_SENTENCES}).
+ * @throws With the first unusable file's path and the step to install the VSIX again ({@link refusalOfReference}); for a link or a path that is no regular file, with the sentence for it ({@link UNREAD_INSTALLED_FILE_SENTENCES}).
  * @example await assertFilesTheEntryNames('/extensions/laststance.codebook-0.2.31') // throws "This Codebook installation is missing its skill reference: …/references/deepwiki.md. …" when that file is gone
  */
 async function assertFilesTheEntryNames(extensionPath: string): Promise<void> {
@@ -1497,37 +1540,81 @@ async function assertFilesTheEntryNames(extensionPath: string): Promise<void> {
     throw new Error(
       `This Codebook installation is missing its Wiki publisher: ${publisherPath}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`,
     )
-  // In list order, so the sentence names the first reference that cannot be used.
-  for (const relativePath of SKILL_REFERENCE_RELATIVE_PATHS) {
-    const referencePath = join(extensionPath, relativePath)
-    assertUsableReference(
-      referencePath,
-      await regularFile(referencePath, UNREAD_INSTALLED_FILE_SENTENCES),
-    )
-  }
+  const referenceRefusal = await refusalOfSkillReferences(
+    join(extensionPath, SKILL_FOLDER_RELATIVE_PATH),
+  )
+  if (referenceRefusal) throw new Error(referenceRefusal)
 }
 
 /**
- * Refuses a reference file of the installation that a chat cannot use, for {@link assertFilesTheEntryNames}: one that is missing, one larger than {@link SKILL_REFERENCE_MAX_BYTES}, which Antigravity's agent would read only in part, and one that holds no text (zero bytes or whitespace only, as a damaged installation can leave it).
- * @param path - The reference's path.
- * @param bytes - What the path held, or undefined when it held nothing.
- * @throws With the path and the step to install the VSIX again.
- * @example assertUsableReference('/ext/skills/codebook/references/deepwiki.md', Buffer.from(' ')) // throws "This Codebook installation has an empty skill reference: …"
+ * Says which folder that holds an installation's skill files is a link or no folder, for {@link readInstalledSkill} before it reads any of them and for {@link isRecordedInstallationUnusable}: a link at one of them sends every read below it to files that are not in the installation.
+ * @param skillFolder - The skill folder that holds the publisher (`skills/codebook` of the installation).
+ * @returns
+ * - The refusal for the first of `skills`, `skills/codebook` and `skills/codebook/references` that is a link ({@link MISSING_OR_REDIRECTED_REFUSAL}) or no folder ({@link NOT_A_FOLDER_REFUSAL}), with its path and the step to install the VSIX again
+ * - `undefined` when each is a real folder or is not there: a missing folder is told by the read of the first file below it, which names that file as missing
+ * @throws What `lstat` throws for another reason than a path that is not there.
+ * @example await refusalOfSkillFolders('/ext/skills/codebook') // => 'Codebook will not follow a missing or redirected skill directory: /ext/skills/codebook/references. …' when that folder is a link
  */
-function assertUsableReference(path: string, bytes: Buffer | undefined): void {
-  if (!bytes)
-    throw new Error(
-      `This Codebook installation is missing its skill reference: ${path}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`,
+async function refusalOfSkillFolders(
+  skillFolder: string,
+): Promise<string | undefined> {
+  for (const folder of [
+    dirname(skillFolder),
+    skillFolder,
+    join(skillFolder, 'references'),
+  ]) {
+    const status = await inspectedPath(folder)
+    // A link is told first: looked at without following, it is never a folder.
+    if (status?.isSymbolicLink())
+      return `${MISSING_OR_REDIRECTED_REFUSAL}: ${folder}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`
+    if (status && !status.isDirectory())
+      return `${NOT_A_FOLDER_REFUSAL}: ${folder}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`
+  }
+  return undefined
+}
+
+/**
+ * Says which reference file of an installation's skill a chat cannot use, for {@link assertFilesTheEntryNames} and {@link isRecordedInstallationUnusable}: each is read without following a link and never past {@link SKILL_REFERENCE_MAX_BYTES} and one byte ({@link lookAtSkillFile}).
+ * @param skillFolder - The skill folder that holds the publisher and its `references` folder.
+ * @returns The refusal for the first unusable reference, in list order ({@link refusalOfReference}); `undefined` when all three are usable.
+ * @throws {@link UnopenedSkillFile} for a reference that could not be opened at that moment, and what a read throws.
+ * @example await refusalOfSkillReferences('/ext/skills/codebook') // => 'This Codebook installation has an empty skill reference: /ext/skills/codebook/references/deepwiki.md. …'
+ */
+async function refusalOfSkillReferences(
+  skillFolder: string,
+): Promise<string | undefined> {
+  // In list order, so the sentence names the first reference that cannot be used.
+  for (const relativePath of SKILL_REFERENCE_RELATIVE_PATHS) {
+    const referencePath = join(skillFolder, relativePath)
+    const refusal = refusalOfReference(
+      referencePath,
+      await lookAtSkillFile(referencePath, SKILL_REFERENCE_MAX_BYTES),
     )
-  // The size first, so a large file is not decoded to be found empty.
-  if (bytes.length > SKILL_REFERENCE_MAX_BYTES)
-    throw new Error(
-      `This Codebook installation has a skill reference larger than ${SKILL_REFERENCE_MAX_BYTES} bytes: ${path}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`,
-    )
-  if (bytes.toString('utf8').trim() === '')
-    throw new Error(
-      `This Codebook installation has an empty skill reference: ${path}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`,
-    )
+    if (refusal) return refusal
+  }
+  return undefined
+}
+
+/**
+ * Words a reference file of the installation that a chat cannot use, for {@link refusalOfSkillReferences}: one that is missing, one larger than {@link SKILL_REFERENCE_MAX_BYTES}, which Antigravity's agent would read only in part, one that holds no text (zero bytes or whitespace only, as a damaged installation can leave it), and a link or anything that is no regular file.
+ * @param path - The reference's path.
+ * @param look - What a look at the path with the reference limit found.
+ * @returns The refusal with the path and the step to install the VSIX again; `undefined` for a usable reference.
+ * @example refusalOfReference('/ext/skills/codebook/references/deepwiki.md', { kind: 'too-large' }) // => 'This Codebook installation has a skill reference larger than 46080 bytes: /ext/skills/codebook/references/deepwiki.md. …'
+ */
+function refusalOfReference(
+  path: string,
+  look: SkillFileLook | TooLargeSkillFile,
+): string | undefined {
+  if (look.kind === 'missing')
+    return `This Codebook installation is missing its skill reference: ${path}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`
+  if (look.kind === 'too-large')
+    return `This Codebook installation has a skill reference larger than ${SKILL_REFERENCE_MAX_BYTES} bytes: ${path}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`
+  if (look.kind !== 'read')
+    return UNREAD_INSTALLED_FILE_SENTENCES[look.kind](path)
+  if (look.bytes.toString('utf8').trim() === '')
+    return `This Codebook installation has an empty skill reference: ${path}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`
+  return undefined
 }
 
 /**
@@ -1539,8 +1626,8 @@ function assertUsableReference(path: string, bytes: Buffer | undefined): void {
  * @returns
  * - `changed`: no installed receipt, or the file is missing, replaced (another inode, also one that took the path while it was opened) or edited (other bytes)
  * - `current`: the receipted, unedited file holds this installation's bytes
- * - `newer`: the receipted, unedited file was deployed by a later extension version than the running one, and the publisher it names is not known to be gone
- * - `outdated`: the receipted, unedited file holds other bytes and was deployed by this or an earlier version, or by a later one whose publisher no longer exists ({@link isRecordedPublisherGone}: that installation was removed, as after a rollback)
+ * - `newer`: the receipted, unedited file was deployed by a later extension version than the running one, and the installation it names is not known to be gone or damaged
+ * - `outdated`: the receipted, unedited file holds other bytes and was deployed by this or an earlier version, or by a later one whose publisher no longer exists or whose references a chat cannot use ({@link isRecordedInstallationUnusable}: that installation was removed, as after a rollback, or lost a file)
  * @throws When the skill path holds a link or no regular file (with the sentence that fits, {@link readRegularFile}), or a read fails for another reason than a missing file.
  * @example await inspectManagedSkill('/private/cursor-skill/receipt.json', '/home/user/.cursor/skills/codebook/SKILL.md', packaged.sha256) // => { kind: 'current', receipt }
  */
@@ -1564,26 +1651,32 @@ async function inspectManagedSkill(
   return receiptedSkillState(
     receipt,
     packagedSha256,
-    await isRecordedPublisherGone(receipt),
+    await isRecordedInstallationUnusable(receipt),
   )
 }
 
 /**
- * Says whether the publisher a deployed skill names no longer exists, so a skill of a later extension version is left alone only while its installation is still there; called by {@link inspectManagedSkill} for the receipted, unedited file, at each of a reconnect's looks.
+ * Says whether the installation a deployed skill names can no longer serve its chat: its publisher is gone, or a reference beside it is not usable; so a skill of a later extension version is left alone only while its installation is still there and whole. Called by {@link inspectManagedSkill} for the receipted, unedited file, at each of a reconnect's looks.
+ * The references are read as setup reads them ({@link refusalOfSkillFolders}, {@link refusalOfSkillReferences}); this adds no owner of the skill file, it extends the test of a removed installation to the files the copy sends its chat to.
  * @param receipt - The installed receipt of the deployed skill.
  * @returns
- * - `true` when the receipt records a publisher path and nothing, or no file, is at that path: the installation that deployed the skill was removed
- * - `false` when the publisher is a file, when the receipt records no path (a skill without a publisher, or a receipt from before the path was recorded), and when the path cannot be inspected: nothing proves that the installation is gone
- * @example await isRecordedPublisherGone({ ...receipt, publisherPath: '/extensions/laststance.codebook-0.2.29/skills/codebook/publish-wiki.mjs' }) // => true after 0.2.29 was uninstalled
+ * - `true` when the receipt records a publisher path and nothing, or no file, is at that path (the installation that deployed the skill was removed), or when a folder that holds the references is a link or no folder, or a reference is missing, a link, no regular file, empty or larger than {@link SKILL_REFERENCE_MAX_BYTES}
+ * - `false` when the publisher is a file and its three references are usable, when the receipt records no path (a skill without a publisher, or a receipt from before the path was recorded), and when a path cannot be looked at or a file cannot be opened at that moment: nothing proves that the installation is gone or damaged
+ * @example await isRecordedInstallationUnusable({ ...receipt, publisherPath: '/extensions/laststance.codebook-0.2.29/skills/codebook/publish-wiki.mjs' }) // => true after 0.2.29 was uninstalled, or lost its references/deepwiki.md
  */
-async function isRecordedPublisherGone(
+async function isRecordedInstallationUnusable(
   receipt: SkillReceipt,
 ): Promise<boolean> {
   if (receipt.publisherPath === undefined) return false
   try {
-    return !(await lstat(receipt.publisherPath)).isFile()
+    if (!(await lstat(receipt.publisherPath)).isFile()) return true
+    const skillFolder = dirname(receipt.publisherPath)
+    const refusal =
+      (await refusalOfSkillFolders(skillFolder)) ??
+      (await refusalOfSkillReferences(skillFolder))
+    return refusal !== undefined
   } catch (error) {
-    // Only a path that is not there proves the removal; another failure decides nothing.
+    // Only a path that is not there proves the removal; another failure (a reference this user cannot open at that moment, for one) decides nothing.
     return isMissing(error)
   }
 }
@@ -1625,22 +1718,22 @@ function holdsReceiptedBytes(
  * Says how a receipted, unedited skill stands to this installation, for {@link inspectManagedSkill} once the file is known to be the receipt's.
  * @param receipt - The installed receipt of the unedited file.
  * @param packagedSha256 - Digest of the skill this installation packages.
- * @param isPublisherGone - Whether the publisher the deployed skill names no longer exists ({@link isRecordedPublisherGone}).
+ * @param isInstallationUnusable - Whether the installation the deployed skill names lost its publisher or a usable reference ({@link isRecordedInstallationUnusable}).
  * @returns
  * - `current`: the file holds this installation's bytes
- * - `newer`: a later extension version than the running one deployed it, and its publisher is not known to be gone
- * - `outdated`: other bytes that this or an earlier version deployed, or a later version whose publisher is gone: a skill that names a removed publisher is updated, not left to a window that no longer exists
+ * - `newer`: a later extension version than the running one deployed it, and its publisher and three references are not known to be gone or unusable
+ * - `outdated`: other bytes that this or an earlier version deployed, or a later version whose publisher is gone or whose references a chat cannot use: such a skill is updated, not left to a window that no longer exists or whose chat cannot read its guidance
  * @example receiptedSkillState(receipt, receipt.skillSha256, false) // => { kind: 'current', receipt }
  */
 function receiptedSkillState(
   receipt: SkillReceipt,
   packagedSha256: string,
-  isPublisherGone: boolean,
+  isInstallationUnusable: boolean,
 ): ManagedSkillState {
   if (receipt.skillSha256 === packagedSha256)
     return { kind: 'current', receipt }
   const isLeftToNewerWindow =
-    !isPublisherGone &&
+    !isInstallationUnusable &&
     isNewerExtensionVersion(receipt.extensionVersion, EXTENSION_VERSION)
   return { kind: isLeftToNewerWindow ? 'newer' : 'outdated', receipt }
 }
