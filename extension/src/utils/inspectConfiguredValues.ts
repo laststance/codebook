@@ -23,12 +23,18 @@ const INSPECTION_REJECTED_REASON =
 const INSPECTION_UNBOUNDED_REASON =
   'No bounded primitive value is available at this exact frame.'
 
+/** The first name of an evaluated path: `revenue` of `revenue.length`, or the module object of a compiled import path. */
+const FIRST_NAME = /^[A-Za-z_$][\w$]*/
+
 /** Evaluates one expression on the paused call frame, as `Debugger.evaluateOnCallFrame` does. */
 type EvaluateOnCallFrame = (
   parameters: Protocol.Debugger.EvaluateOnCallFrameRequest,
 ) => Promise<Protocol.Debugger.EvaluateOnCallFrameResponse>
 
-/** Captures declared bounded facts for {@link ConfiguredBrowserRun}; an object or function is captured as its `{ type }` marker, because its members are not bounded, and explicit unavailability preserves other facts while the caller gates continuation. @param maskKnownText - Masks the values a Vite run learned from its env files in a captured string; the identity for a run without such values. @param compiledImportOf - Rewrites a path whose first name is an import the compiler renamed ({@link webpackImportPathOf}); used only when that name is not in scope at the pause, and the fact keeps the declared path. @example await inspectConfiguredValues(evaluate, callFrameId, configuration.inspections, assertCurrent) */
+/** A cause of an unavailable inspection that a required inspection's failure names ({@link requiredInspectionFailureMessage}): a getter V8 refused as a possible side effect, or a first name the paused frame does not define. */
+type FailureCause = 'sideEffectRefused' | 'notDefinedInFrame'
+
+/** Captures declared bounded facts for {@link ConfiguredBrowserRun}; an object or function is captured as its `{ type }` marker, because its members are not bounded, and explicit unavailability preserves other facts while the caller gates continuation. Beside the facts it lists, only when not empty, the inspections V8 refused as a possible side effect (`sideEffectRefused`) and those whose first name the paused frame does not define (`notDefinedInFrame`); both only word a required inspection's failure ({@link requiredInspectionFailureMessage}). @param maskKnownText - Masks the values a Vite run learned from its env files in a captured string; the identity for a run without such values. @param compiledImportOf - Rewrites a path whose first name is an import the compiler renamed ({@link webpackImportPathOf}); used only when that name is not in scope at the pause, and the fact keeps the declared path. @example await inspectConfiguredValues(evaluate, callFrameId, configuration.inspections, assertCurrent) */
 export async function inspectConfiguredValues(
   evaluate: EvaluateOnCallFrame,
   callFrameId: string,
@@ -41,7 +47,10 @@ export async function inspectConfiguredValues(
 ) {
   const values: ConfiguredObservation['values'] = {},
     unavailableValues: ConfiguredObservation['unavailableValues'] = [],
-    sideEffectRefused: string[] = []
+    failureCauses: Record<FailureCause, string[]> = {
+      sideEffectRefused: [],
+      notDefinedInFrame: [],
+    }
   for (const inspection of inspections) {
     assertCurrent()
     const path = `${inspection.mode}:${inspection.path}`
@@ -83,19 +92,43 @@ export async function inspectConfiguredValues(
       else values[path] = stored
       continue
     }
-    // Only V8's own side-effect refusal (a getter or another call under throwOnSideEffect) is told to the chat as a getter; any other throw keeps the plain wording.
-    if (isSideEffectRefusal(response.exceptionDetails))
-      sideEffectRefused.push(path)
+    // A refused getter or a name the frame lacks is listed for the failure's wording; any other unavailability is listed nowhere.
+    const cause = failureCauseOf(response.exceptionDetails, evaluatedPath)
+    if (cause) failureCauses[cause].push(path)
     const reason = response.exceptionDetails
       ? INSPECTION_REJECTED_REASON
       : INSPECTION_UNBOUNDED_REASON
     unavailableValues.push({ path, reason })
   }
+  const { sideEffectRefused, notDefinedInFrame } = failureCauses
   return {
     values,
     unavailableValues,
     ...(sideEffectRefused.length ? { sideEffectRefused } : {}),
+    ...(notDefinedInFrame.length ? { notDefinedInFrame } : {}),
   }
+}
+
+/**
+ * Names the cause V8's answer proves for an unavailable inspection, if it proves one.
+ *
+ * Why: only V8's own side-effect refusal (a getter or another call under throwOnSideEffect) is told to the chat as a getter, and only its undeclared-name error for the evaluated path's first name as a name the paused frame lacks; a `TypeError`, a binding before its initialization or a value that is in scope but unbounded keeps the plain wording. Called by {@link inspectConfiguredValues} for each unavailable evaluation.
+ * @param details - The `exceptionDetails` of the inspection's `Debugger.evaluateOnCallFrame` answer, if any.
+ * @param evaluatedPath - The path the inspection evaluated (declared or compiled).
+ * @returns
+ * - `'sideEffectRefused'` for V8's side-effect refusal
+ * - `'notDefinedInFrame'` for V8's `ReferenceError: <first name> is not defined`
+ * - `undefined` for no exception or any other one
+ * @example failureCauseOf({ exceptionId: 1, text: 'Uncaught', lineNumber: 0, columnNumber: 0, exception: { type: 'object', className: 'ReferenceError', description: 'ReferenceError: revenue is not defined' } }, 'revenue.length') // => 'notDefinedInFrame'
+ * @example failureCauseOf(undefined, 'amount') // => undefined
+ */
+function failureCauseOf(
+  details: Protocol.Runtime.ExceptionDetails | undefined,
+  evaluatedPath: string,
+): FailureCause | undefined {
+  if (isSideEffectRefusal(details)) return 'sideEffectRefused'
+  if (isUndeclaredFirstName(details, evaluatedPath)) return 'notDefinedInFrame'
+  return undefined
 }
 
 /**
@@ -125,14 +158,10 @@ async function pathInScopeOf(
     throwOnSideEffect: true,
     timeout: REPOSITORY_INSPECTION_TIMEOUT_MS,
   })
-  const exception = probe.exceptionDetails?.exception
   // Only V8's undeclared-name error proves the source name absent; a binding before its initialization throws another message.
-  const isUndeclared =
-    exception?.className === 'ReferenceError' &&
-    (exception.description ?? '').startsWith(
-      `ReferenceError: ${compiledImport.name} is not defined`,
-    )
-  return isUndeclared ? compiledImport.compiledPath : declaredPath
+  return isUndeclaredFirstName(probe.exceptionDetails, compiledImport.name)
+    ? compiledImport.compiledPath
+    : declaredPath
 }
 
 /**
@@ -170,7 +199,7 @@ function boundedValueOf(
 /**
  * Says whether an evaluation was refused by V8's side-effect check (`throwOnSideEffect`), as opposed to an expression that threw for another reason (a name not in scope, a `TypeError`).
  *
- * Why: only a side-effect refusal means the declared value is a getter or another call Codebook will not run, so only then does the failure advise an optional inspection or a plain value. Called by {@link inspectConfiguredValues} for each unavailable evaluation.
+ * Why: only a side-effect refusal means the declared value is a getter or another call Codebook will not run, so only then does the failure advise an optional inspection or a plain value. Called by {@link failureCauseOf} for each unavailable evaluation.
  * @param details - The `exceptionDetails` of a `Debugger.evaluateOnCallFrame` answer, if any.
  * @returns
  * - `true` for V8's `EvalError: Possible side-effect in debug-evaluate`
@@ -188,24 +217,55 @@ function isSideEffectRefusal(
 }
 
 /**
+ * Says whether an evaluation threw V8's undeclared-name error for the first name of the path it evaluated, which proves that the paused frame does not hold that name.
+ *
+ * Why: only this error tells a name the frame lacks (an import webpack renamed, an outer name a callback does not use) from a binding before its initialization, a `TypeError` of a member read or a value that is in scope but unbounded. Called by {@link pathInScopeOf} for a compiled import's source name and by {@link failureCauseOf} for each unavailable evaluation.
+ * @param details - The `exceptionDetails` of a `Debugger.evaluateOnCallFrame` answer, if any.
+ * @param evaluatedPath - The path or name the evaluation read; only its first name is compared.
+ * @returns
+ * - `true` for a `ReferenceError` whose description starts with `ReferenceError: <first name> is not defined`
+ * - `false` for no exception, another class, another name or another `ReferenceError` message
+ * @example isUndeclaredFirstName({ exceptionId: 1, text: 'Uncaught', lineNumber: 0, columnNumber: 0, exception: { type: 'object', className: 'ReferenceError', description: 'ReferenceError: revenue is not defined' } }, 'revenue.length') // => true
+ * @example isUndeclaredFirstName({ exceptionId: 1, text: 'Uncaught', lineNumber: 0, columnNumber: 0, exception: { type: 'object', className: 'TypeError', description: "TypeError: Cannot read properties of null (reading 'email')" } }, 'user.email') // => false
+ */
+function isUndeclaredFirstName(
+  details: Protocol.Runtime.ExceptionDetails | undefined,
+  evaluatedPath: string,
+): boolean {
+  const exception = details?.exception
+  const firstName = FIRST_NAME.exec(evaluatedPath)?.[0]
+  return (
+    firstName !== undefined &&
+    exception?.className === 'ReferenceError' &&
+    (exception.description ?? '').startsWith(
+      `ReferenceError: ${firstName} is not defined`,
+    )
+  )
+}
+
+/**
  * Words the failure of a required inspection that came back unavailable.
  *
- * Why: the chat needs the cause to recover the run: a getter the debugger refused as a possible side effect (such as a fetch Response's status), a binding the stop's own line declares, or, when neither applies, a name that may lie outside a callback's scopes ({@link CALLBACK_SCOPE_HELP}). Called by {@link ConfiguredBrowserRun} when a stop's required inspection is in the facts' unavailable list.
+ * Why: the chat needs the cause to recover the run: a getter the debugger refused as a possible side effect (such as a fetch Response's status), a binding the stop's own line declares, or a name the paused frame does not define, which a stop inside a callback whose code does not use that outer name causes ({@link CALLBACK_SCOPE_HELP}). Any other unavailability (a value that is in scope but unbounded, a member read that threw) names no cause. Called by {@link ConfiguredBrowserRun} when a stop's required inspection is in the facts' unavailable list.
  *
  * @param missing - The required inspection that is unavailable.
  * @param sideEffectRefused - The inspections (`<mode>:<path>`) V8 refused as a possible side effect at this stop, from {@link inspectConfiguredValues}.
  * @param hint - The self-declared-binding hint for the stop's line (empty or beginning with a space); when set, it explains the refusal better than the getter text and is appended to the plain message.
+ * @param notDefinedInFrame - The inspections (`<mode>:<path>`) whose first name V8 answered as not defined in the paused frame at this stop, from {@link inspectConfiguredValues}.
  * @returns
  * - the getter text when V8 refused the inspection as a possible side effect and there is no hint
  * - the plain message followed by the hint when there is a hint
- * - otherwise the plain message followed by one space and {@link CALLBACK_SCOPE_HELP}
- * @example requiredInspectionFailureMessage({ mode: 'value', path: 'response.status' }, ['value:response.status'], '') // => 'Required inspection value:response.status is unavailable: Codebook reads values without side effects, …'
- * @example requiredInspectionFailureMessage({ mode: 'value', path: 'revenue.length' }, [], '') // => 'Required inspection value:revenue.length is unavailable; captured facts remain readable. A stop inside a callback …'
+ * - the plain message followed by one space and {@link CALLBACK_SCOPE_HELP} when the paused frame does not define the inspection's first name
+ * - otherwise the plain message
+ * @example requiredInspectionFailureMessage({ mode: 'value', path: 'response.status' }, ['value:response.status'], '', []) // => 'Required inspection value:response.status is unavailable: Codebook reads values without side effects, …'
+ * @example requiredInspectionFailureMessage({ mode: 'value', path: 'revenue.length' }, [], '', ['value:revenue.length']) // => 'Required inspection value:revenue.length is unavailable; captured facts remain readable. A stop inside a callback …'
+ * @example requiredInspectionFailureMessage({ mode: 'value', path: 'user.email' }, [], '', []) // => 'Required inspection value:user.email is unavailable; captured facts remain readable.'
  */
 export function requiredInspectionFailureMessage(
   missing: { mode: string; path: string },
   sideEffectRefused: readonly string[],
   hint: string,
+  notDefinedInFrame: readonly string[],
 ): string {
   const label = `${missing.mode}:${missing.path}`
   const rejected = sideEffectRefused.includes(label)
@@ -215,6 +275,9 @@ export function requiredInspectionFailureMessage(
   // The hint names its own cause, so it is not followed by the callback-scope sentence.
   if (hint !== '')
     return `Required inspection ${label} is unavailable; captured facts remain readable.${hint}`
-  // No cause Codebook can name: the value may lie outside the scopes of a callback the stop is in.
-  return `Required inspection ${label} is unavailable; captured facts remain readable. ${CALLBACK_SCOPE_HELP}`
+  // Only a name the paused frame does not define can lie outside the scopes of a callback the stop is in.
+  if (notDefinedInFrame.includes(label))
+    return `Required inspection ${label} is unavailable; captured facts remain readable. ${CALLBACK_SCOPE_HELP}`
+  // An in-scope value that is unbounded or a member read that threw: no cause Codebook can name.
+  return `Required inspection ${label} is unavailable; captured facts remain readable.`
 }
