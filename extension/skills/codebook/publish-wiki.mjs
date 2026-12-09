@@ -311,11 +311,13 @@ async function realNameOf(path) {
   return dirname(real) === parent ? basename(real) : basename(path);
 }
 
-/** Resolves paths for {@link prepareWikiStage}, {@link publishWiki} and recovery without following directory aliases: the output, the stage, and beside the output the journal and the publish lock ({@link takePublishLock}). @example await locations('/repo', '/repo/.codebook/wiki') */
+/** Resolves paths for {@link prepareWikiStage}, {@link publishWiki} and recovery without following directory aliases: the output, the stage, and beside the output the journal and the publish lock ({@link takePublishLock}). An output or a stage that is `.codebook/scratch`, lies inside it or holds it is refused before anything is made ({@link requireApartFromScratch}). @example await locations('/repo', '/repo/.codebook/wiki') */
 async function locations(projectRoot, outputDirectory, stageDirectory, createParent = false) {
   const root = await realpath(projectRoot), requested = resolve(outputDirectory);
   // Checked before the parent is created: a missing folder behind a link would otherwise be made outside the project.
   const isInProjectBefore = await requireOwnFoldersToOutput(requested, root);
+  // An output or a stage that meets .codebook/scratch is refused before the output's parent is made, in every step.
+  await requireApartFromScratch(root, requested, stageDirectory);
   const { isOutputInProject, madeFolders } = createParent ? await createParentOf(requested, root) : { isOutputInProject: isInProjectBefore, madeFolders: [] };
   const output = join(await realpath(dirname(requested)), await realNameOf(requested));
   const within = relative(output, root);
@@ -656,6 +658,49 @@ const takenScratchRefusalOf = path => 'The Wiki scratch folder ' + path + ' alre
 
 /** The refusal of a preparation whose new scratch folder no longer stands as a folder once it was made (another process moved or removed it, or put a link or a file in its place), for {@link makeScratchFolder}: its path is never answered, and nothing there is removed. @example lostScratchRefusalOf('/repo/.codebook/scratch/run-3f6c…') // => 'The Wiki scratch folder /repo/.codebook/scratch/run-3f6c… that this preparation made no longer stands there as a folder, so nothing was written. …' */
 const lostScratchRefusalOf = path => 'The Wiki scratch folder ' + path + ' that this preparation made no longer stands there as a folder, so nothing was written. The publisher removed nothing there. Prepare the Wiki again, which names a new scratch folder.';
+
+/** How a folder below the project root stands to the project's folder of scratch folders ({@link SCRATCH_ROOT_SEGMENTS}), for {@link requireFolderApartFromScratch}. Names are compared without case: macOS and Windows volumes, and Windows drives under WSL, tell no case apart, so `.codebook/Scratch` names the folder of scratch folders there; on a volume that tells case apart this refuses a few more names, which costs the learner only another name. @param segments - The folder's path below the project root, one name for each segment, at least one. @returns `'is'` for the folder of scratch folders itself, `'lies inside'` for a folder below it, `'holds'` for a folder above it (`.codebook`), or undefined for a folder apart from it. @example scratchRelationOf(['.codebook']) // => 'holds' @example scratchRelationOf(['.codebook', 'scratch-wiki']) // => undefined */
+function scratchRelationOf(segments) {
+  const names = segments.map(name => name.toLowerCase()), shared = Math.min(names.length, SCRATCH_ROOT_SEGMENTS.length);
+  // A name that differs where both paths have one puts the folder apart from the folder of scratch folders.
+  if (names.slice(0, shared).some((name, index) => name !== SCRATCH_ROOT_SEGMENTS[index])) return undefined;
+  if (names.length === SCRATCH_ROOT_SEGMENTS.length) return 'is';
+  return names.length > SCRATCH_ROOT_SEGMENTS.length ? 'lies inside' : 'holds';
+}
+
+/** The path a folder has, or will have once it is made, as real paths name it: the real path of its deepest folder that stands, then the names below that one as given. So a folder named through a link outside the project (`/tmp` on macOS, a link to the project) is named below the project root as {@link locations} resolves it, and nothing is made to learn it. An entry whose real path the system cannot name counts as missing. Called by {@link requireFolderApartFromScratch} for the parent of the folder it checks. @param path - An absolute path. @returns That absolute path, resolved as far as folders stand. @example await standingRealPathOf('/tmp/repo/.codebook/scratch') // => '/private/tmp/repo/.codebook/scratch' on macOS, where /tmp links to /private/tmp, while .codebook is missing */
+async function standingRealPathOf(path) {
+  const missingNames = [];
+  // Up from the path to the deepest entry the system resolves; the names below that entry stay as given.
+  for (let at = path; ; at = dirname(at)) {
+    const real = await realpath(at).catch(() => undefined);
+    if (real !== undefined) return join(real, ...missingNames.reverse());
+    if (dirname(at) === at) return path;
+    missingNames.push(basename(at));
+  }
+}
+
+/** The refusal of a Wiki output or stage that is the project's folder of scratch folders, lies inside it or holds it: each preparation makes a scratch folder there that Codebook never removes, so the Wiki or its candidate would share a folder with the chat's scripts (a Wiki at `.codebook/scratch` was prepared, then refused at its publish because the preparation's scratch folder stood at its path). Called by {@link requireFolderApartFromScratch}. @param role - `'output'` or `'stage'`. @param path - The folder as {@link standingRealPathOf} names it. @param relation - What {@link scratchRelationOf} answered. @param scratchRoot - The project's folder of scratch folders ({@link scratchRootOf}). @example scratchOverlapRefusalOf('output', '/repo/.codebook', 'holds', '/repo/.codebook/scratch') // => 'The Wiki output /repo/.codebook holds /repo/.codebook/scratch, the folder where each preparation makes a scratch folder …' */
+const scratchOverlapRefusalOf = (role, path, relation, scratchRoot) => 'The Wiki ' + role + ' ' + path + ' ' + (relation === 'is' ? 'is' : relation + ' ' + scratchRoot + ',') +
+  ' the folder where each preparation makes a scratch folder for the chat’s temporary scripts, which Codebook never removes, so the ' + (role === 'output' ? 'Wiki' : 'candidate') + ' would share a folder with those scripts. Nothing was written. ' +
+  (role === 'output' ? 'Choose an output folder that is not .codebook/scratch and neither lies inside it nor holds it, such as .codebook/wiki.' : 'Choose another stage beside the Wiki folder, or leave out --stage, which names a new one.');
+
+/** Refuses one Wiki folder, the output or the stage, that is the project's folder of scratch folders (`.codebook/scratch`), lies inside it or holds it (`.codebook`): a preparation makes its scratch folder there as its last step, so the Wiki or its candidate would take in the chat's scripts, or the scratch folder would stand at the Wiki's path and refuse its publish. A folder outside the project, and the project root or a folder that holds it, which {@link locations} refuses itself, pass. Called by {@link requireApartFromScratch}. @param role - `'output'` or `'stage'`, for the refusal's words. @param requested - The folder's absolute path as the command line named it; its parent is resolved ({@link standingRealPathOf}), its own name is not. @param root - The project root's real path. @throws The refusal that names the folder and why ({@link scratchOverlapRefusalOf}). @example await requireFolderApartFromScratch('output', '/repo/.codebook/scratch', '/repo') // throws 'The Wiki output /repo/.codebook/scratch is the folder where each preparation makes a scratch folder …' */
+async function requireFolderApartFromScratch(role, requested, root) {
+  // Named as {@link locations} names it, by its parent's real path and its own name as given: a link at that name is refused by the folder checks after this one, with their own sentence.
+  const path = join(await standingRealPathOf(dirname(requested)), basename(requested));
+  // Only a folder strictly inside the project can meet the folder of scratch folders.
+  if (path === root || !isInProject(root, path)) return;
+  const relation = scratchRelationOf(relative(root, path).split(sep));
+  if (relation !== undefined) throw new Error(scratchOverlapRefusalOf(role, path, relation, scratchRootOf(root)));
+}
+
+/** Refuses a Wiki output, and a stage where the command line names one, that meets the project's folder of scratch folders ({@link requireFolderApartFromScratch}), before anything is made, written or moved. Called by {@link locations} before the output's parent is made, so the preparation, the publish and the recovery all refuse them. @param root - The project root's real path. @param requested - The output's absolute path as the command line named it. @param stageDirectory - The stage as the command line named it; undefined for a preparation that names none. @throws The refusal that names the first such folder and why. @example await requireApartFromScratch('/repo', '/repo/.codebook/wiki', '/repo/.codebook/scratch') // throws 'The Wiki stage /repo/.codebook/scratch is the folder where each preparation makes a scratch folder …' */
+async function requireApartFromScratch(root, requested, stageDirectory) {
+  await requireFolderApartFromScratch('output', requested, root);
+  // A preparation may name no stage; it then gets one beside the output, which the output's check covers.
+  if (stageDirectory !== undefined) await requireFolderApartFromScratch('stage', resolve(stageDirectory), root);
+}
 
 /** Refuses a scratch folder, or the folder of scratch folders, whose path below the project root passes through an entry that is no folder of the project's own ({@link isOwnFolder}): a link, a file, or a folder whose real path leaves the project (a junction on Windows that lstat calls a directory), the rule the folders on the output's path are held to ({@link requireOwnFoldersToOutput}); a missing folder ends the walk, since nothing below it exists yet. Called by {@link makeScratchFolder} before and after each make. @throws The refusal that names the entry ({@link scratchPathRefusalOf}). @example await requireOwnScratchFolders('/repo/.codebook/scratch', '/repo') // throws while .codebook is a link */
 async function requireOwnScratchFolders(folder, root) {

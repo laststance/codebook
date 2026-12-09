@@ -517,6 +517,421 @@ test('a preparation whose .codebook/scratch is a link to a folder outside the pr
   }
 })
 
+/** What a refusal of a Wiki output that meets .codebook/scratch says after the folders it names: why, that nothing was written, and the way out. Written out here, not read from the publisher, so changed words fail the tests that expect them. */
+const SCRATCH_OVERLAP_OUTPUT_TAIL =
+  ' the folder where each preparation makes a scratch folder for the chat’s temporary scripts, which Codebook never removes, so the Wiki would share a folder with those scripts. Nothing was written. Choose an output folder that is not .codebook/scratch and neither lies inside it nor holds it, such as .codebook/wiki.'
+
+/** What a refusal of a Wiki stage that meets .codebook/scratch says after the folders it names, as {@link SCRATCH_OVERLAP_OUTPUT_TAIL} for an output. */
+const SCRATCH_OVERLAP_STAGE_TAIL =
+  ' the folder where each preparation makes a scratch folder for the chat’s temporary scripts, which Codebook never removes, so the candidate would share a folder with those scripts. Nothing was written. Choose another stage beside the Wiki folder, or leave out --stage, which names a new one.'
+
+/**
+ * Writes a candidate as the publisher's --prepare wrote one for a Wiki that has none yet: its record, naming the output, and a one-page manifest with its page, as an older version could leave one for an output that meets .codebook/scratch, which this version no longer prepares.
+ * Called by the tests below that publish such a candidate.
+ * @param {string} root - The project folder.
+ * @param {string} output - The Wiki folder the record names.
+ * @param {string} stage - The candidate folder.
+ * @returns {Promise<void>} Once the candidate is written.
+ * @example await writeCandidateFor(root, join(root, '.codebook'), join(root, '.codebook-candidate'))
+ */
+async function writeCandidateFor(root, output, stage) {
+  await mkdir(stage, { recursive: true })
+  await writeFile(
+    join(stage, 'codebook-publication.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      kind: 'candidate',
+      repositoryRoot: root,
+      output,
+      baseline: null,
+    }),
+  )
+  await writeStage(stage, root, '<h1>Guide</h1>')
+}
+
+for (const { when, output, stage, refusalOf } of [
+  {
+    when: 'an output at .codebook/scratch',
+    output: '.codebook/scratch',
+    stage: undefined,
+    refusalOf: (root) =>
+      'The Wiki output ' +
+      join(root, '.codebook/scratch') +
+      ' is' +
+      SCRATCH_OVERLAP_OUTPUT_TAIL,
+  },
+  {
+    when: 'an output inside .codebook/scratch',
+    output: '.codebook/scratch/wiki',
+    stage: undefined,
+    refusalOf: (root) =>
+      'The Wiki output ' +
+      join(root, '.codebook/scratch/wiki') +
+      ' lies inside ' +
+      join(root, '.codebook/scratch') +
+      ',' +
+      SCRATCH_OVERLAP_OUTPUT_TAIL,
+  },
+  {
+    when: 'an output of .codebook, which holds .codebook/scratch',
+    output: '.codebook',
+    stage: undefined,
+    refusalOf: (root) =>
+      'The Wiki output ' +
+      join(root, '.codebook') +
+      ' holds ' +
+      join(root, '.codebook/scratch') +
+      ',' +
+      SCRATCH_OVERLAP_OUTPUT_TAIL,
+  },
+  {
+    when: 'an output of .codebook/Scratch, which names .codebook/scratch on a volume that tells no case apart',
+    output: '.codebook/Scratch',
+    stage: undefined,
+    refusalOf: (root) =>
+      'The Wiki output ' +
+      join(root, '.codebook/Scratch') +
+      ' is' +
+      SCRATCH_OVERLAP_OUTPUT_TAIL,
+  },
+  {
+    when: 'a stage at .codebook/scratch beside the default output',
+    output: '.codebook/wiki',
+    stage: '.codebook/scratch',
+    refusalOf: (root) =>
+      'The Wiki stage ' +
+      join(root, '.codebook/scratch') +
+      ' is' +
+      SCRATCH_OVERLAP_STAGE_TAIL,
+  },
+  {
+    when: 'a stage of .codebook beside an output at the project root',
+    output: 'wiki-site',
+    stage: '.codebook',
+    refusalOf: (root) =>
+      'The Wiki stage ' +
+      join(root, '.codebook') +
+      ' holds ' +
+      join(root, '.codebook/scratch') +
+      ',' +
+      SCRATCH_OVERLAP_STAGE_TAIL,
+  },
+]) {
+  // Value: protects=a learner who names .codebook/scratch, a folder inside it or .codebook as the Wiki folder or the candidate, which --prepare prepared and then made the run's scratch folder in or at, so the publish failed for a folder with no publication record or the candidate took in the scripts (Cycle 0170 pass 1 probe-overlap); fails_when=such a --prepare succeeds, words its refusal otherwise, or makes .codebook, a stage, a record or a scratch folder before it refuses; why_new=Cycle 0170 /gstack-ship pass 1 (Codex structured P2, outside voice 5); seam=none (a real preparation in a new project); no_claim=a name that differs only in case on a volume that tells case apart, which this refuses too on purpose
+  test(`--prepare refuses ${when} before it writes anything, naming the folder and why`, async () => {
+    // Arrange
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-overlap-prepare-')),
+    )
+    try {
+      // Act
+      const refusal = await prepareWikiStage({
+        projectRoot: root,
+        outputDirectory: join(root, output),
+        stageDirectory: stage === undefined ? undefined : join(root, stage),
+      }).then(
+        () => 'prepared',
+        (error) => error.message,
+      )
+
+      // Assert
+      assert.deepEqual(
+        { refusal, inProject: await readdir(root) },
+        { refusal: refusalOf(root), inProject: [] },
+      )
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
+
+// Value: protects=a learner whose project folder is reached through a link (a link to the project, /tmp on macOS) and who names .codebook/scratch through it as the Wiki folder; fails_when=such a --prepare succeeds, names the folder by the link's path, or writes anything in the project before it refuses; why_new=Cycle 0170 /gstack-ship pass 1 (Codex structured P2, outside voice 5; the refusal compares real paths); seam=none (a real preparation through a real link); no_claim=a link inside the project, which the folder checks refuse with their own sentence
+test('--prepare refuses an output at .codebook/scratch named through a link to the project, naming the folder by its real path', async () => {
+  // Arrange
+  const directory = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-overlap-link-')),
+  )
+  const root = join(directory, 'project')
+  const linkToProject = join(directory, 'project-link')
+  try {
+    await mkdir(root)
+    await symlink(root, linkToProject, 'junction')
+
+    // Act
+    const refusal = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: join(linkToProject, '.codebook/scratch'),
+    }).then(
+      () => 'prepared',
+      (error) => error.message,
+    )
+
+    // Assert
+    assert.deepEqual(
+      { refusal, inProject: await readdir(root) },
+      {
+        refusal:
+          'The Wiki output ' +
+          join(root, '.codebook/scratch') +
+          ' is' +
+          SCRATCH_OVERLAP_OUTPUT_TAIL,
+        inProject: [],
+      },
+    )
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+for (const { when, output, stage, refusalOf, inProject } of [
+  {
+    when: 'an output at .codebook/scratch',
+    output: '.codebook/scratch',
+    stage: '.codebook/scratch-candidate',
+    refusalOf: (root) =>
+      'The Wiki output ' +
+      join(root, '.codebook/scratch') +
+      ' is' +
+      SCRATCH_OVERLAP_OUTPUT_TAIL,
+    inProject: [
+      '.codebook/',
+      '.codebook/scratch-candidate/',
+      '.codebook/scratch-candidate/codebook-publication.json',
+      '.codebook/scratch-candidate/codebook-wiki.json',
+      '.codebook/scratch-candidate/index.html',
+      'source.ts',
+    ],
+  },
+  {
+    when: 'an output inside .codebook/scratch',
+    output: '.codebook/scratch/wiki',
+    stage: '.codebook/scratch/wiki-candidate',
+    refusalOf: (root) =>
+      'The Wiki output ' +
+      join(root, '.codebook/scratch/wiki') +
+      ' lies inside ' +
+      join(root, '.codebook/scratch') +
+      ',' +
+      SCRATCH_OVERLAP_OUTPUT_TAIL,
+    inProject: [
+      '.codebook/',
+      '.codebook/scratch/',
+      '.codebook/scratch/wiki-candidate/',
+      '.codebook/scratch/wiki-candidate/codebook-publication.json',
+      '.codebook/scratch/wiki-candidate/codebook-wiki.json',
+      '.codebook/scratch/wiki-candidate/index.html',
+      'source.ts',
+    ],
+  },
+  {
+    when: 'an output of .codebook, which holds .codebook/scratch',
+    output: '.codebook',
+    stage: '.codebook-candidate',
+    refusalOf: (root) =>
+      'The Wiki output ' +
+      join(root, '.codebook') +
+      ' holds ' +
+      join(root, '.codebook/scratch') +
+      ',' +
+      SCRATCH_OVERLAP_OUTPUT_TAIL,
+    inProject: [
+      '.codebook-candidate/',
+      '.codebook-candidate/codebook-publication.json',
+      '.codebook-candidate/codebook-wiki.json',
+      '.codebook-candidate/index.html',
+      'source.ts',
+    ],
+  },
+  {
+    when: 'a stage at .codebook/scratch beside the default output',
+    output: '.codebook/wiki',
+    stage: '.codebook/scratch',
+    refusalOf: (root) =>
+      'The Wiki stage ' +
+      join(root, '.codebook/scratch') +
+      ' is' +
+      SCRATCH_OVERLAP_STAGE_TAIL,
+    inProject: [
+      '.codebook/',
+      '.codebook/scratch/',
+      '.codebook/scratch/codebook-publication.json',
+      '.codebook/scratch/codebook-wiki.json',
+      '.codebook/scratch/index.html',
+      'source.ts',
+    ],
+  },
+  {
+    when: 'a stage of .codebook beside an output at the project root',
+    output: 'wiki-site',
+    stage: '.codebook',
+    refusalOf: (root) =>
+      'The Wiki stage ' +
+      join(root, '.codebook') +
+      ' holds ' +
+      join(root, '.codebook/scratch') +
+      ',' +
+      SCRATCH_OVERLAP_STAGE_TAIL,
+    inProject: [
+      '.codebook/',
+      '.codebook/codebook-publication.json',
+      '.codebook/codebook-wiki.json',
+      '.codebook/index.html',
+      'source.ts',
+    ],
+  },
+]) {
+  // Value: protects=a candidate an older version prepared for a Wiki folder or a stage that meets .codebook/scratch, whose publish moved the candidate to where the next preparation makes its scratch folder, or moved .codebook/scratch itself into the Wiki; fails_when=such a publish succeeds, words its refusal otherwise, or writes a lock, a journal, a page or the Wiki before it refuses; why_new=Cycle 0170 /gstack-ship pass 1 (Codex structured P2, outside voice 5); seam=a candidate record written by the test, as the publisher wrote one, since this version prepares none for such a folder; no_claim=a preview (--render-only), which takes the same path check first
+  test(`a publish refuses ${when} before it writes anything, naming the folder and why`, async () => {
+    // Arrange
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-overlap-publish-')),
+    )
+    try {
+      await writeCandidateFor(root, join(root, output), join(root, stage))
+
+      // Act
+      const refusal = await publishWiki({
+        projectRoot: root,
+        outputDirectory: join(root, output),
+        stageDirectory: join(root, stage),
+      }).then(
+        () => 'published',
+        (error) => error.message,
+      )
+
+      // Assert
+      assert.deepEqual(
+        {
+          refusal,
+          inProject: Object.keys(await folderTreeOf(root)).sort(),
+        },
+        { refusal: refusalOf(root), inProject },
+      )
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
+
+for (const { when, output, refusalOf } of [
+  {
+    when: 'an output at .codebook/scratch',
+    output: '.codebook/scratch',
+    refusalOf: (root) =>
+      'The Wiki output ' +
+      join(root, '.codebook/scratch') +
+      ' is' +
+      SCRATCH_OVERLAP_OUTPUT_TAIL,
+  },
+  {
+    when: 'an output inside .codebook/scratch',
+    output: '.codebook/scratch/wiki',
+    refusalOf: (root) =>
+      'The Wiki output ' +
+      join(root, '.codebook/scratch/wiki') +
+      ' lies inside ' +
+      join(root, '.codebook/scratch') +
+      ',' +
+      SCRATCH_OVERLAP_OUTPUT_TAIL,
+  },
+  {
+    when: 'an output of .codebook, which holds .codebook/scratch',
+    output: '.codebook',
+    refusalOf: (root) =>
+      'The Wiki output ' +
+      join(root, '.codebook') +
+      ' holds ' +
+      join(root, '.codebook/scratch') +
+      ',' +
+      SCRATCH_OVERLAP_OUTPUT_TAIL,
+  },
+]) {
+  // Value: protects=an earlier run's scratch folder and its script when a recovery is asked for a Wiki folder that meets .codebook/scratch, which the recovery read as a Wiki (no publication record) or as no Wiki at all; fails_when=such a --recover answers a status, words its refusal otherwise, or changes .codebook/scratch; why_new=Cycle 0170 /gstack-ship pass 1 (Codex structured P2, outside voice 5: the refusal holds for --prepare, publish and --recover alike); seam=a scratch folder written by the test as an earlier run's --prepare made one; no_claim=a stopped publish an older version left at such a folder, whose journal this refusal keeps
+  test(`--recover refuses ${when} and leaves an earlier run’s scratch folder as it was`, async () => {
+    // Arrange
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-overlap-recover-')),
+    )
+    try {
+      const runFolder = join(
+        root,
+        '.codebook/scratch/run-0123456789abcdef0123456789abcdef',
+      )
+      await mkdir(runFolder, { recursive: true })
+      await writeFile(
+        join(runFolder, 'list-sources.mjs'),
+        "console.log('run')\n",
+      )
+
+      // Act
+      const refusal = await recoverWikiPublication({
+        projectRoot: root,
+        outputDirectory: join(root, output),
+      }).then(
+        (answer) => answer.status,
+        (error) => error.message,
+      )
+
+      // Assert
+      assert.deepEqual(
+        { refusal, inProject: await folderTreeOf(root) },
+        {
+          refusal: refusalOf(root),
+          inProject: {
+            '.codebook/': 'folder',
+            '.codebook/scratch/': 'folder',
+            '.codebook/scratch/run-0123456789abcdef0123456789abcdef/': 'folder',
+            '.codebook/scratch/run-0123456789abcdef0123456789abcdef/list-sources.mjs':
+              "console.log('run')\n",
+          },
+        },
+      )
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
+
+for (const output of ['.codebook/wiki', '.codebook/scratch-wiki']) {
+  // Value: protects=the default Wiki folder and a folder beside .codebook/scratch whose name only starts with scratch, which must still prepare and publish while an earlier run's scratch folder stands; fails_when=the refusal of a folder that meets .codebook/scratch also takes such a folder, or the publish removes the run's scratch folder; why_new=Cycle 0170 /gstack-ship pass 1 (the refusal compares whole names, not their starts); seam=none (a real preparation and a real publish); no_claim=other names, which compare as whole names the same way
+  test(`a Wiki folder at ${output} still prepares and publishes beside .codebook/scratch`, async () => {
+    // Arrange
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-apart-')),
+    )
+    try {
+      const prepared = await prepareWikiStage({
+        projectRoot: root,
+        outputDirectory: join(root, output),
+      })
+      await writeStage(prepared.stage, root, '<h1>Guide</h1>')
+
+      // Act
+      const published = await publishWiki({
+        projectRoot: root,
+        outputDirectory: join(root, output),
+        stageDirectory: prepared.stage,
+      })
+
+      // Assert
+      assert.deepEqual(
+        {
+          output: published.output,
+          publishedFiles: published.publishedFiles,
+          scratchTree: await folderTreeOf(join(root, '.codebook/scratch')),
+        },
+        {
+          output: join(root, output),
+          publishedFiles: 1,
+          scratchTree: { [`${basename(prepared.scratch)}/`]: 'folder' },
+        },
+      )
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
+
 // Value: protects=the scripts a Wiki run wrote in its scratch folder and a note the learner saved there, which a publish removed with the folder (Cycle 0169 removed it whole after the swap, by its path, so a folder put there in between went too); fails_when=a publish removes or changes the run's scratch folder, a file or folder in it or .codebook/scratch, or its answer names scratchKept or removedScratch; why_new=Cycle 0170 Task 1 (Issue 427 criterion 2; Cycle 0169 carried finding 1, version 4: nothing removes a scratch folder); seam=none (a real preparation and a real publish); no_claim=a Wiki written outside a project whose .codebook the publisher cannot use, which gets no scratch folder
 test('a publish leaves its run’s scratch folder, the script and the learner’s note in it byte for byte, and .codebook/scratch, and its answer names no scratch folder', async () => {
   // Arrange: a first Wiki's preparation makes .codebook/scratch and the run's folder; the run writes a script there and the learner saves a note there.

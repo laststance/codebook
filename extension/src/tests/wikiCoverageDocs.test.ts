@@ -88,6 +88,19 @@ test('the README says Codebook never removes a Wiki run’s scratch folder, the 
   assert.equal(readme.split('--discard').length - 1, 1)
 })
 
+// Value: protects=the learner's README, in the scratch-folder paragraph, says the publisher refuses a Wiki folder or a candidate folder that is .codebook/scratch, lies inside it or holds it, names that folder and writes nothing, so a learner who names .codebook or .codebook/scratch as the Wiki folder knows why the run stops; fails_when=the README loses the refusal sentence; why_new=Cycle 0170 /gstack-ship pass 1 (Codex structured P2 and outside voice 5: a Wiki at .codebook/scratch was prepared and then refused at its publish); seam=none; no_claim=what the publisher refuses (publishWiki.test.mjs)
+test('the README says the publisher refuses a Wiki folder or a candidate folder that meets .codebook/scratch', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      'So that the Wiki never shares a folder with those scripts, the publisher refuses a Wiki folder or a candidate folder that is `.codebook/scratch`, lies inside it or holds it (such as `.codebook`), names that folder and writes nothing.',
+    ),
+  )
+})
+
 // Value: protects=the learner's README names the coverage rule the generator enforces; fails_when=the README says nothing about a refused Wiki that leaves code unexplained (C113-W1); why_new=the renderer gained the refusal in Cycle 0113; seam=none; no_claim=the refusal's exact wording
 test('the README says the generator refuses a Wiki that leaves an included code file unexplained', async () => {
   // Arrange / Act
