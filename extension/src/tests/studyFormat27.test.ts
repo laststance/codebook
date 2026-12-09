@@ -522,13 +522,15 @@ function streamFrame(elapsedMs: number, drawnAt?: string): RecordingFrame {
  * Builds the replay of Issue 429's Task 2 case in the order a run writes it: operations 1 and 2 were sent at 100 and 200 ms, the first browser stop committed at 400 ms, operations 3 and 4 were sent at 600 and 800 ms, then the run first received the server stop's pause at 1,000 ms (wall time 2026-09-20T00:00:01.000Z: the fixture's recording clock starts at 2026-09-20T00:00:00.000Z), asked for its image at 1,500 ms after reading its values, missed it because the page had drawn nothing, committed the observation at 4,600 ms and continued it at 5,500 ms, before the last browser stop's commit at 6,000 ms; the film holds the entries given.
  * The shared operations study sends operation 4 at 3,800 ms and commits its first browser stop at 2,000 ms, both after a pause at 1,000 ms; Codebook arms the server stop only after that browser stop continues, so those times are moved earlier here, keeping criterion 3's times of the server stop (review round, ocr4).
  * @param entries - The film's frames and gaps, in the order the run received them ({@link streamFrame}); they are numbered here.
- * @param journalNamesPause - Whether the stop's `snapshot.committed` entry names `pausedWallMs` (the wall time 2026-09-20T00:00:01.000Z), as a run of Codebook 0.2.167 or later writes it; `false` gives the entry of an older run, with the snapshot id only.
+ * @param journalNamesPause - Whether the stop's `snapshot.committed` entry names `pausedWallMs`, as a run of Codebook 0.2.167 or later writes it; `false` gives the entry of an older run, with the snapshot id only.
+ * @param pausedAt - The wall time the entry names as `pausedWallMs`, as an ISO time; 2026-09-20T00:00:01.000Z unless a test models a wall clock that stepped back before the commit, whose wall time (the observation's capturedAt) is 2026-09-20T00:00:04.600Z.
  * @returns The saved study, its server observation, the replay context built from the journal and the film's index.
  * @example pausedBeforeImageRequest([streamFrame(1200, '2026-09-20T00:00:01.200Z')]).context.phases // the server phase has pausedWallMs Date.parse('2026-09-20T00:00:01.000Z') and requestedMs 1500
  */
 function pausedBeforeImageRequest(
   entries: RecordingIndex['entries'],
   journalNamesPause = true,
+  pausedAt = '2026-09-20T00:00:01.000Z',
 ) {
   const marked = pageNotDrawnStudy()
   const study = {
@@ -586,10 +588,7 @@ function pausedBeforeImageRequest(
       elapsedMs: 4600,
       wallTime: '2026-09-20T00:00:04.600Z',
       detail: journalNamesPause
-        ? {
-            snapshotId: server.id,
-            pausedWallMs: Date.parse('2026-09-20T00:00:01.000Z'),
-          }
+        ? { snapshotId: server.id, pausedWallMs: Date.parse(pausedAt) }
         : { snapshotId: server.id },
     },
     {
@@ -952,6 +951,71 @@ test('a saved replay context without a pause time is replaced by a later revisio
       ?.pausedWallMs,
     1_789_862_401_000,
   )
+})
+
+// Value: protects=/gstack-ship fixing cycle 1 of Cycle 0171 (the conservative outcome for a wall clock that steps back between the pause's receipt and the commit): a journal whose snapshot.committed entry names a pause wall time (2026-09-20T00:00:04.700Z) later than the wall time of the observation's commit (capturedAt 2026-09-20T00:00:04.600Z) builds a context whose stop phase holds no pausedWallMs, that context passes validation and the recording store saves it, and the replay at the stop keeps the image-request rule: a frame received after the request (1,600 ms; the request at 1,500 ms) shows at the commit although the browser drew it at 00:00:00.900; fails_when=the builder copies the later pause time, so the run's own context is refused ("Recording pause time follows its observation.") and the replay is left without source and values; no_claim=how often a wall clock steps back during a pause, and a real run's journal (the journal and the film are written by hand; the library and the recording store are real files in a temp folder)
+test('a pause wall time later than its commit is not kept: the context saves and the stop keeps the image-request rule', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(
+    join(tmpdir(), 'codebook-pause-after-commit-'),
+  )
+  context.after(() => removeTestFolder(directory))
+  const {
+    study,
+    server,
+    context: built,
+    index,
+  } = pausedBeforeImageRequest(
+    [streamFrame(1600, '2026-09-20T00:00:00.900Z')],
+    true,
+    '2026-09-20T00:00:04.700Z',
+  )
+  const library = new LearningLibrary(directory, study.workspaceKey)
+  await library.saveStudy(study)
+  const store = new RecordingStore(directory, study.workspaceKey)
+  const writer = await store.start(
+    {
+      workspaceKey: study.workspaceKey,
+      studyId: study.id,
+      instanceId: study.instanceId,
+      runId: study.runId,
+      runtimeId: study.runId,
+      profile: study.profile,
+      sourceBuild: {
+        revision: 'mechanism-test',
+        dirty: false,
+        sourceHash: sha256('test source'),
+      },
+    },
+    0,
+    3,
+  )
+  await writer.finish(8000)
+  // Act
+  const validated = validateRecordingContext(
+    JSON.parse(JSON.stringify(built)),
+    study.workspaceKey,
+  )
+  await store.saveContext(built)
+  const saved = await new RecordingStore(
+    directory,
+    study.workspaceKey,
+  ).readContext(study.id)
+  const atCommit = projectRecording(index, saved.context, 4600)
+  // Assert
+  const serverPhase = validated.phases.find(
+    (phase) => phase.snapshotId === server.id,
+  )
+  assert.equal(serverPhase?.pausedWallMs, undefined)
+  assert.equal(serverPhase?.requestedMs, 1500)
+  assert.equal(
+    saved.context.phases.find((phase) => phase.snapshotId === server.id)
+      ?.pausedWallMs,
+    undefined,
+  )
+  assert.equal(atCommit.observation?.id, server.id)
+  assert.equal(atCommit.frame?.elapsedMs, 1600)
+  assert.equal(atCommit.missing, undefined)
 })
 
 // Value: protects=Cycle 0170 /gstack-ship pass 3 (outside voice, verified read-only): a learner secret such as "drawn" masks the journal's reason code to page-not-[masked], so the replay takes the not-drawn sentence from the saved observation's pageDrawn: false, and a demonstrated run's stop never reads that the run "ends partial"; fails_when=the replay context words the reason from the journal text alone, which falls back to the timed-out sentence; no_claim=the masker itself (it masks every journal string that holds a learner secret)
