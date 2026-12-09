@@ -683,6 +683,96 @@ test('--prepare refuses an output at .codebook/scratch named through a link to t
   }
 })
 
+// Value: protects=a folder that another process puts at a path a refused --prepare would make for an output inside .codebook/scratch, and the project's tree around it; fails_when=--prepare makes the output's missing folders before it decides the overlap and then removes them by path (Cycle 0170 /gstack-ship pass 3, Codex structured P2 at publish-wiki.mjs:730), so its rmdir takes the empty folder another process put in place of the one it made; why_new=Cycle 0170 /gstack-ship pass 3 (the overlap is decided on resolved names before any folder is made, and the refusal removes nothing); seam=a copy of the shipped publisher whose `node:fs/promises` runs what another process would do right after a make of .codebook/scratch/new: move that folder aside and make an empty one of its own at its name (scripts/tests/utils/markedCopyHooks.mjs, `?swapped-folder`, swapAfterMaking), which runs only when the preparation makes that folder; no_claim=a Windows short name of a folder that is missing, which names no folder yet
+test('--prepare refuses an output inside .codebook/scratch whose folders are missing before it makes any of them, so it removes nothing and leaves the tree byte for byte as it was', async () => {
+  // Arrange
+  const { prepareWikiStage: prepareThroughTheSwappedFolder } =
+    await loadMarkedCopy('publish-wiki.mjs', '?swapped-folder')
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-overlap-unmade-')),
+  )
+  try {
+    await writeFile(join(root, 'source.ts'), 'export const value = 1;\n')
+    // Another process moves aside the folder the preparation made and puts an empty folder of its own at that name.
+    swapAfterMaking(
+      (path) => path === join(root, '.codebook/scratch/new'),
+      async () => {
+        await rename(
+          join(root, '.codebook/scratch/new'),
+          join(root, '.codebook/scratch/moved-aside'),
+        )
+        await mkdir(join(root, '.codebook/scratch/new'))
+      },
+    )
+
+    // Act
+    const refusal = await prepareThroughTheSwappedFolder({
+      projectRoot: root,
+      outputDirectory: join(root, '.codebook/scratch/new/site'),
+    }).then(
+      () => 'prepared',
+      (error) => error.message,
+    )
+
+    // Assert
+    assert.deepEqual(
+      { refusal, inProject: await folderTreeOf(root) },
+      {
+        refusal:
+          'The Wiki output ' +
+          join(root, '.codebook/scratch/new/site') +
+          ' lies inside ' +
+          join(root, '.codebook/scratch') +
+          ',' +
+          SCRATCH_OVERLAP_OUTPUT_TAIL,
+        inProject: { 'source.ts': 'export const value = 1;\n' },
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=the project's tree when --prepare is asked for an output inside .codebook/scratch whose folders are missing and for a stage that is no sibling of it; fails_when=--prepare makes the output's missing folders before it decides the overlap (Cycle 0170 /gstack-ship pass 3, outside voice 7), so the stage's refusal, which comes after that make and removes nothing, leaves .codebook/scratch/new behind and names the stage instead of the output; why_new=Cycle 0170 /gstack-ship pass 3 (the overlap is decided before any folder is made); seam=none (a real preparation in a new project); no_claim=an output apart from .codebook/scratch beside a stage that is no sibling of it, whose refusal comes after the output's missing folders are made, as it did before Cycle 0170
+test('--prepare refuses an output inside .codebook/scratch whose folders are missing, beside a stage that is no sibling of it, by the output and before it makes any folder, and leaves the tree byte for byte as it was', async () => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(
+      join(tmpdir(), 'codebook-wiki-scratch-overlap-unmade-stage-'),
+    ),
+  )
+  try {
+    await writeFile(join(root, 'source.ts'), 'export const value = 1;\n')
+
+    // Act
+    const refusal = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: join(root, '.codebook/scratch/new/site'),
+      stageDirectory: join(root, '.codebook/site.stage'),
+    }).then(
+      () => 'prepared',
+      (error) => error.message,
+    )
+
+    // Assert
+    assert.deepEqual(
+      { refusal, inProject: await folderTreeOf(root) },
+      {
+        refusal:
+          'The Wiki output ' +
+          join(root, '.codebook/scratch/new/site') +
+          ' lies inside ' +
+          join(root, '.codebook/scratch') +
+          ',' +
+          SCRATCH_OVERLAP_OUTPUT_TAIL,
+        inProject: { 'source.ts': 'export const value = 1;\n' },
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 for (const { when, output, stage, refusalOf, inProject } of [
   {
     when: 'an output at .codebook/scratch',
