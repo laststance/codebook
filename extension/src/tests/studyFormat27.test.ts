@@ -11,12 +11,17 @@ import {
   STUDY_STORAGE_FORMATS,
 } from '../constants'
 import { LearningLibrary } from '../learningLibrary'
+import type { RecordingIndex } from '../recordingSchemas'
+import type { RecordedEvent } from '../runtimeSupport/evidence'
+import { sha256 } from '../runtimeSupport/utils/sha256'
 import { assertReadableStudyFormat } from '../utils/assertReadableStudyFormat'
 import type * as AssertReadableStudyFormatModule from '../utils/assertReadableStudyFormat'
+import { buildRecordingContext } from '../utils/buildRecordingContext'
 import { decodeConfiguredStudy } from '../utils/decodeConfiguredStudy'
 import type * as NewerStudyArchiveModule from '../utils/newerStudyArchive'
 import { observationOfFormat } from '../utils/observationOfFormat'
 import { pageRequestsNoteOf } from '../utils/projectPauseNames'
+import { projectRecording } from '../utils/projectRecording'
 import {
   isCheckpointFormatKept,
   studyFormatOfEvidence,
@@ -134,6 +139,128 @@ test('a demonstrated study whose server image is absent without pageDrawn is ref
     () => decodeConfiguredStudy(study, study.workspaceKey),
     /Configured completed study is missing required evidence/,
   )
+})
+
+// Value: protects=Cycle 0170 /gstack-ship pass 1 (Codex structured P2, outside voice): a pause that says its page had drawn nothing keeps no image of its own, so a format 27 study whose marked server pause holds its captured image again is refused, demonstrated or partial, while the same study with the absent image is read with the field; fails_when=the contradictory study decodes (it reopened as demonstrated, claiming both), or the valid one is refused; no_claim=how such a study could be written (the run sets pageDrawn only beside an absent image)
+test('a format 27 study whose pageDrawn pause holds a captured image is refused, and the same pause with its absent image is read', () => {
+  // Arrange
+  const valid = pageNotDrawnStudy()
+  const capturedAgain = {
+    ...valid,
+    captures: createOperationsStudy().captures,
+  }
+  const partialCapturedAgain = {
+    ...capturedAgain,
+    finalOutcome: 'partial' as const,
+  }
+  // Act
+  const read = decodeConfiguredStudy(valid, valid.workspaceKey)
+  // Assert
+  assert.throws(
+    () => decodeConfiguredStudy(capturedAgain, capturedAgain.workspaceKey),
+    /Configured pause with pageDrawn false lacks its absent image/,
+  )
+  assert.throws(
+    () =>
+      decodeConfiguredStudy(
+        partialCapturedAgain,
+        partialCapturedAgain.workspaceKey,
+      ),
+    /Configured pause with pageDrawn false lacks its absent image/,
+  )
+  assert.equal(read.finalOutcome, 'demonstrated')
+  assert.equal(
+    read.observations.find(
+      (observation) => observation.participant === 'server',
+    )?.pageDrawn,
+    false,
+  )
+})
+
+// Value: protects=Cycle 0170 /gstack-ship pass 1 (outside voice, reproduced read-only): in the replay, a server stop whose page had not drawn (its capture journaled capture.unavailable with reason page-not-drawn) shows the not-drawn sentence the Study pane shows, at its commit and inside its paused interval, and never the frame received at 500 ms, before the stop; after its pause ended the film shows its frames again; fails_when=the replay context keeps no reason for capture.unavailable (only capture.failed had one), or the projection carries the earlier frame forward through the stop; no_claim=the Study pane's drawing of the sentence and a frame the page draws after the stop's own image timed out
+test('the replay at a server stop whose page had not drawn shows the not-drawn sentence and no earlier frame', () => {
+  // Arrange: a frame at 500 ms, the server stop committed at 4000 ms without an image, continued at 5000 ms.
+  const study = pageNotDrawnStudy()
+  const server = study.observations.find(
+    (observation) => observation.participant === 'server',
+  )!
+  const events: RecordedEvent[] = [
+    {
+      sequence: 1,
+      type: 'capture.requested',
+      elapsedMs: 3990,
+      wallTime: '2026-12-09T00:00:03.990Z',
+      detail: { phase: 'paused-server', pause: server.pause },
+    },
+    {
+      sequence: 2,
+      type: 'capture.unavailable',
+      elapsedMs: 3995,
+      wallTime: '2026-12-09T00:00:03.995Z',
+      detail: {
+        phase: 'paused-server',
+        pause: server.pause,
+        timeoutMs: 3000,
+        reason: 'page-not-drawn',
+      },
+    },
+    {
+      sequence: 3,
+      type: 'continue.accepted',
+      elapsedMs: 5000,
+      wallTime: '2026-12-09T00:00:05.000Z',
+      detail: {},
+    },
+  ]
+  const context = buildRecordingContext(study, events, 1)
+  const earlierFrame = {
+    type: 'frame' as const,
+    sequence: 1,
+    elapsedMs: 500,
+    hash: sha256('frame at 500 ms'),
+    byteLength: 68,
+    width: 1,
+    height: 1,
+    kind: 'stream' as const,
+  }
+  const index: RecordingIndex = {
+    header: {
+      version: context.version,
+      workspaceKey: study.workspaceKey,
+      studyId: study.id,
+      instanceId: study.instanceId,
+      runId: study.runId,
+      runtimeId: study.runId,
+      profile: study.profile,
+      sourceBuild: {
+        revision: 'test',
+        dirty: false,
+        sourceHash: sha256('test source'),
+      },
+      createdAt: study.createdAt,
+      startedMs: 0,
+      clock: 'runtime-receipt-ms',
+      sampleIntervalMs: 50,
+      owner: { pid: 1, hostname: 'test', sessionId: study.instanceId },
+    },
+    entries: [earlierFrame],
+    status: 'finalized',
+    endMs: 8000,
+    lastVerifiedMs: 8000,
+  }
+  // Act
+  const atCommit = projectRecording(index, context, 4000)
+  const insidePause = projectRecording(index, context, 4500)
+  const afterPause = projectRecording(index, context, 5000)
+  // Assert
+  assert.equal(server.elapsedMs, 4000)
+  assert.equal(atCommit.frame, undefined)
+  assert.equal(atCommit.missing, NOT_DRAWN_SENTENCE)
+  assert.equal(atCommit.observation?.id, server.id)
+  assert.equal(insidePause.frame, undefined)
+  assert.equal(insidePause.missing, NOT_DRAWN_SENTENCE)
+  assert.equal(afterPause.frame?.elapsedMs, 500)
+  assert.equal(afterPause.missing, undefined)
 })
 
 // Value: protects=Cycle 0170 Task 11, `pageDrawn` and format 27 go together and the field sits on a server pause only; fails_when=a format 26 study keeps the field, a format 27 study holds none, or a browser pause holds it; no_claim=the run's own choice of the field

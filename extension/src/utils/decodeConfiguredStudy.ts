@@ -62,6 +62,32 @@ function isServerPauseBeforeFirstDraw(
   )
 }
 
+/**
+ * Refuses a pause that says the browser had drawn nothing of its page (`pageDrawn: false`) unless its own image entry is the absent one.
+ * Why it exists: the field says the stop owes no image because there was none to take, so a captured or failed image of the same pause, or none at all, contradicts it, and a demonstrated study would reopen claiming both (Cycle 0170, `/gstack-ship` pass 1). Called by {@link decodeConfiguredStudy} after the image entries were checked.
+ * @param study - The study being decoded.
+ * @throws When an observation with `pageDrawn: false` has no `absent` image of its own.
+ * @example assertUndrawnPausesKeepNoImage({ ...study, captures: [{ phase: 'paused-server', snapshotId: 'a:1', status: 'captured', base64, hash }] }) // throws 'Configured pause with pageDrawn false lacks its absent image.'
+ */
+function assertUndrawnPausesKeepNoImage(study: ConfiguredStudy): void {
+  const contradicted = study.observations.some(
+    (observation) =>
+      observation.pageDrawn === false &&
+      !study.captures.some(
+        (capture) =>
+          capture.status === 'absent' &&
+          capture.phase === observation.capturePhase &&
+          // A study of one observation may name its image by phase alone, as the completeness check below allows.
+          (capture.snapshotId === observation.id ||
+            (study.observations.length === 1 && !capture.snapshotId)),
+      ),
+  )
+  if (contradicted)
+    throw new Error(
+      'Configured pause with pageDrawn false lacks its absent image.',
+    )
+}
+
 /** Validates configured history for storage/replay without consulting current files or granting live pause authority. @example decodeConfiguredStudy(archive, workspaceKey).profile // 'repository-browser' */
 export function decodeConfiguredStudy(
   value: unknown,
@@ -116,6 +142,7 @@ export function decodeConfiguredStudy(
     )
       throw new Error('Configured captured image changed.')
   }
+  assertUndrawnPausesKeepNoImage(study)
   for (const step of study.learningSummary?.content.steps ?? []) {
     const reference = step.reference
     if (!reference || !('captureHash' in reference)) continue

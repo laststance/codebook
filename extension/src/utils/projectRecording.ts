@@ -18,6 +18,27 @@ export type ShownInterpretation =
   }
 
 /**
+ * Gives why a stop's own image was never taken, from the recorded capture of that stop: the reason it holds when the recording received no pixels for it.
+ * Why it exists: the recording keeps showing the last earlier frame through a stop whose image is missing, so a server stop whose page had drawn nothing showed the page of an earlier moment beside the new stop's values (Cycle 0170, `/gstack-ship` pass 1). Called by {@link projectRecording} for the stop whose own recorded pause holds the playhead.
+ * @param context - The saved study with its receipt times, or `undefined` for the film alone.
+ * @param snapshotId - The stop whose recorded pause holds the playhead; `undefined` when none does.
+ * @returns The reason of that stop's capture when it has one and no pixels; otherwise `undefined`.
+ * @example missingStopImageReason(context, 'server-session:1') // => 'The browser had not drawn the requested page yet: …'
+ */
+function missingStopImageReason(
+  context: RecordingContext | undefined,
+  snapshotId: string | undefined,
+): string | undefined {
+  if (snapshotId === undefined) return undefined
+  return context?.phases.find(
+    (phase) =>
+      phase.snapshotId === snapshotId &&
+      phase.hash === undefined &&
+      phase.reason !== undefined,
+  )?.reason
+}
+
+/**
  * Selects what the replay shows at one recorded time, for {@link PlaybackController}, the Study workspace and the article links of {@link RepositoryBookStore}.
  *
  * Recorded facts (frame, source, debugger state, phases, confirmations) appear only from their own time. An explanation appears from the time it was saved, with one exception: while the playhead stands in a stop's own recorded pause (its commit time, or inside its sealed paused interval), that stop shows every explanation saved before the pause ended and its first saved explanation (the first of its saved list, which is kept in the order of saving) whenever that was saved. Such an explanation carries `savedLater`, with one exception: at a stop whose pause the recording did not seal (no entry in `pausedIntervals`: a stop without native debugger state, or a pause whose end was not observed), a first explanation saved within the recording is shown without `savedLater`, because the recording does not say whether the pause was still held then. Every other explanation later than the playhead stays in `laterInterpretations`.
@@ -28,7 +49,7 @@ export type ShownInterpretation =
  * @returns
  * - `observation`: the stop selected at that time with the explanations shown there, or `undefined` when no stop is selected
  * - `laterInterpretations`: the last committed stop's explanations that are later than the playhead and not shown, each with `availableMs` (`null` when it was saved after the recording ended)
- * - `frame`, `missing`, `debugger`, `pauseConfirmed`, `rendererConfirmed`, `contextStatus`: the recorded facts at that time
+ * - `frame`, `missing`, `debugger`, `pauseConfirmed`, `rendererConfirmed`, `contextStatus`: the recorded facts at that time; inside the recorded pause of a stop whose own image was never taken, no `frame` and that stop's reason in `missing`
  * @throws When the position is outside the verified range, or the context belongs to another recording.
  * @example
  * // A stop committed at 500 ms and held until 900 ms, explained at 700 ms:
@@ -84,6 +105,15 @@ export function projectRecording(
         positionMs >= interval.startMs &&
         positionMs < interval.endMs)),
   )
+  // At a stop whose own image was never taken the replay says why there and shows no earlier frame, as the Study pane does at that stop.
+  const missingStopImage = missingStopImageReason(
+    context,
+    hasHistoricalState ? observed?.id : undefined,
+  )
+  if (missingStopImage !== undefined) {
+    frame = undefined
+    missing = missingStopImage
+  }
   const currentObservation =
     observed?.debugger && !hasHistoricalState ? undefined : observed
   const available = (id: string) =>
