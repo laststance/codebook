@@ -324,6 +324,21 @@ async function resolvedNameOf(path) {
   }
 }
 
+/** The Wiki output by its parent's real path and its own real name ({@link realNameOf}), refused when it is the project root or a folder that holds it; an output inside the project (the default `.codebook/wiki`) or outside it is accepted. Called by {@link locations} once the output's parent stands. @param requested - The output's absolute path as the command line named it. @param root - The project root's real path. @throws The refusal of the project root or a folder above it. @example await outputNamedIn('/repo/.codebook/wiki', '/repo') // => '/repo/.codebook/wiki' */
+async function outputNamedIn(requested, root) {
+  const output = join(await realpath(dirname(requested)), await realNameOf(requested));
+  const within = relative(output, root);
+  if (!isAbsolute(within) && within !== '..' && !within.startsWith('..' + sep)) throw new Error('The Wiki output cannot be the project root or a folder that contains it. A folder inside the project, such as .codebook/wiki, is accepted.');
+  return output;
+}
+
+/** The stage the command line names, by its parent's real path and its own real name ({@link realNameOf}), refused unless it is a sibling of the output and not the output itself. Called by {@link locations} after {@link outputNamedIn}. @param stageDirectory - The stage as the command line named it. @param output - The output as {@link outputNamedIn} named it. @throws The refusal of a stage that is no distinct sibling. @example await stageBesideOutput('/repo/.codebook/wiki.stage-1', '/repo/.codebook/wiki') // => '/repo/.codebook/wiki.stage-1' */
+async function stageBesideOutput(stageDirectory, output) {
+  const stage = join(await realpath(dirname(resolve(stageDirectory))), await realNameOf(resolve(stageDirectory)));
+  if (dirname(stage) !== dirname(output) || stage === output) throw new Error('The Wiki stage must be a distinct sibling of its output.');
+  return stage;
+}
+
 /** Resolves paths for {@link prepareWikiStage}, {@link publishWiki} and recovery without following directory aliases: the output, the stage, and beside the output the journal and the publish lock ({@link takePublishLock}). With `refuseScratch`, which the preparation and the publish pass, an output or a stage that meets `.codebook/scratch` is refused before the output's parent is made, so that refusal makes and removes nothing ({@link requireApartFromScratch}); the recovery passes none. @param options.createParent - Whether the output's missing parent is made ({@link createParentOf}), for a preparation. @param options.refuseScratch - Whether an output or a stage that meets `.codebook/scratch` is refused. @example await locations('/repo', '/repo/.codebook/wiki', undefined, { createParent: true, refuseScratch: true }) */
 async function locations(projectRoot, outputDirectory, stageDirectory, { createParent = false, refuseScratch = false } = {}) {
   const root = await realpath(projectRoot), requested = resolve(outputDirectory);
@@ -332,12 +347,8 @@ async function locations(projectRoot, outputDirectory, stageDirectory, { createP
   // A step that writes a Wiki or a candidate refuses a folder that meets .codebook/scratch before the output's parent is made, so that refusal makes and removes nothing.
   if (refuseScratch) await requireApartFromScratch(root, requested, stageDirectory);
   const { isOutputInProject, madeFolders } = createParent ? await createParentOf(requested, root) : { isOutputInProject: isInProjectBefore, madeFolders: [] };
-  const output = join(await realpath(dirname(requested)), await realNameOf(requested));
-  const within = relative(output, root);
-  // An output inside the project (the default .codebook/wiki) is accepted; only the project root itself, or a folder that contains it, is refused.
-  if (!isAbsolute(within) && within !== '..' && !within.startsWith('..' + sep)) throw new Error('The Wiki output cannot be the project root or a folder that contains it. A folder inside the project, such as .codebook/wiki, is accepted.');
-  const stage = stageDirectory === undefined ? undefined : join(await realpath(dirname(resolve(stageDirectory))), await realNameOf(resolve(stageDirectory)));
-  if (stage !== undefined && (dirname(stage) !== dirname(output) || stage === output)) throw new Error('The Wiki stage must be a distinct sibling of its output.');
+  const output = await outputNamedIn(requested, root);
+  const stage = stageDirectory === undefined ? undefined : await stageBesideOutput(stageDirectory, output);
   // The output and the stage themselves are held to the rule of the folders above them: the prior Wiki is read and the new one written there.
   await requireRegularFolder(output, root, isOutputInProject, outputRefusalOf);
   if (stage !== undefined) await requireRegularFolder(stage, root, isOutputInProject, stageRefusalOf);
