@@ -4924,7 +4924,8 @@ test('a reveal whose pause the learner resumes in the debugger meanwhile answers
   })
 })
 
-// Value: protects=codebook_status names the build's current MCP API version (1.49) beside the configured repository-browser profile, its executable configuration schema and help, before any input starts; fails_when=status reports another API version than the build's own, or the profile loses requiresConfiguration, its minimum extension version or its schema; why_new=its apiVersion pin moved to the API version this cycle's pageRequests fact adds; seam=none; no_claim=that a chat reads the version, or that the pageRequests fact API 1.49 adds is observed (the page request tests)
+// pregate-literal: API_VERSION=1.49 the card names API 1.49 as the API that added the pageRequests fact
+// Value: protects=codebook_status names the build's current MCP API version (1.50) beside the configured repository-browser profile, its executable configuration schema and help, before any input starts; fails_when=status reports another API version than the build's own, or the profile loses requiresConfiguration, its minimum extension version or its schema; why_new=its apiVersion pin moved to the API version this cycle's pageRequests fact adds; seam=none; no_claim=that a chat reads the version, or that the pageRequests fact API 1.49 adds is observed (the page request tests)
 test('API 1.8 discovery exposes the bounded configured profile and its executable configuration schema without starting input', async (context) => {
   // Arrange
   const { service, runtimes } = await configuredServiceHarness(context)
