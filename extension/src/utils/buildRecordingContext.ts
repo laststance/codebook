@@ -43,19 +43,22 @@ type PhaseRecord = RecordedEvent & { detail: z.infer<typeof phaseDetailSchema> }
  * Why it exists: the replay shows that reason at the stop instead of an earlier frame ({@link projectRecording}), and before Cycle 0170 only `capture.failed` kept one, so a server stop whose page had drawn nothing showed the frame of an earlier page. Called by {@link buildRecordingContext} for each phase entry.
  * @param records - The capture entries of the phase and pause.
  * @param phase - The capture phase.
+ * @param pageDrawn - The pause's saved observation's `pageDrawn`; `undefined` when it holds none or the phase has no observation.
  * @returns `failedMs` and `reason` (cut to {@link RECORDING_REASON_LIMIT_CHARS}), each `undefined` when the image was not missed.
- * @example missedImageOf([{ type: 'capture.unavailable', elapsedMs: 3995, detail: { phase: 'paused-server', reason: 'page-not-drawn' } }], 'paused-server').reason // => 'The browser had not drawn the requested page yet: …'
+ * @example missedImageOf([{ type: 'capture.unavailable', elapsedMs: 3995, detail: { phase: 'paused-server', reason: 'page-not-drawn' } }], 'paused-server', false).reason // => 'The browser had not drawn the requested page yet: …'
  */
 function missedImageOf(
   records: readonly PhaseRecord[],
   phase: string,
+  pageDrawn: false | undefined,
 ): { failedMs: number | undefined; reason: string | undefined } {
   const failed = records.find((event) => event.type === 'capture.failed'),
     unavailable = records.find((event) => event.type === 'capture.unavailable')
   // A failed capture keeps its own error; an image never taken keeps the sentence its capture reads.
   const reason =
     failed?.detail.reason ??
-    (unavailable && unavailableImageReasonOf(phase, unavailable.detail.reason))
+    (unavailable &&
+      unavailableImageReasonOf(phase, unavailable.detail.reason, pageDrawn))
   return {
     failedMs: (failed ?? unavailable)?.elapsedMs,
     reason: reason?.slice(0, RECORDING_REASON_LIMIT_CHARS),
@@ -98,7 +101,7 @@ export function buildRecordingContext(
       const confirmed = records.find(
           (event) => event.type === 'capture.received',
         ),
-        missed = missedImageOf(records, phase)
+        missed = missedImageOf(records, phase, observation?.pageDrawn)
       const pauseMatches =
         observation &&
         pixels &&

@@ -360,6 +360,77 @@ test('the replay at a server stop without an image shows a frame recorded during
   assert.equal(laterInPause.rendererConfirmed, false)
 })
 
+// Value: protects=Cycle 0170 /gstack-ship pass 3 (outside voice, verified read-only): a learner secret such as "drawn" masks the journal's reason code to page-not-[masked], so the replay takes the not-drawn sentence from the saved observation's pageDrawn: false, and a demonstrated run's stop never reads that the run "ends partial"; fails_when=the replay context words the reason from the journal text alone, which falls back to the timed-out sentence; no_claim=the masker itself (it masks every journal string that holds a learner secret)
+test('the replay at a not-drawn server stop shows the not-drawn sentence when a learner secret masked the journal reason', () => {
+  // Arrange: the server stop committed at 4000 ms without an image, its journal reason masked by the secret "drawn"
+  const study = pageNotDrawnStudy()
+  const server = study.observations.find(
+    (observation) => observation.participant === 'server',
+  )!
+  const events: RecordedEvent[] = [
+    {
+      sequence: 1,
+      type: 'capture.requested',
+      elapsedMs: 3990,
+      wallTime: '2026-12-09T00:00:03.990Z',
+      detail: { phase: 'paused-server', pause: server.pause },
+    },
+    {
+      sequence: 2,
+      type: 'capture.unavailable',
+      elapsedMs: 3995,
+      wallTime: '2026-12-09T00:00:03.995Z',
+      detail: {
+        phase: 'paused-server',
+        pause: server.pause,
+        timeoutMs: 3000,
+        reason: 'page-not-[masked]',
+      },
+    },
+    {
+      sequence: 3,
+      type: 'continue.accepted',
+      elapsedMs: 5000,
+      wallTime: '2026-12-09T00:00:05.000Z',
+      detail: {},
+    },
+  ]
+  const context = buildRecordingContext(study, events, 1)
+  const index: RecordingIndex = {
+    header: {
+      version: context.version,
+      workspaceKey: study.workspaceKey,
+      studyId: study.id,
+      instanceId: study.instanceId,
+      runId: study.runId,
+      runtimeId: study.runId,
+      profile: study.profile,
+      sourceBuild: {
+        revision: 'test',
+        dirty: false,
+        sourceHash: sha256('test source'),
+      },
+      createdAt: study.createdAt,
+      startedMs: 0,
+      clock: 'runtime-receipt-ms',
+      sampleIntervalMs: 50,
+      owner: { pid: 1, hostname: 'test', sessionId: study.instanceId },
+    },
+    entries: [],
+    status: 'finalized',
+    endMs: 8000,
+    lastVerifiedMs: 8000,
+  }
+  // Act
+  const atCommit = projectRecording(index, context, 4000)
+  // Assert
+  assert.equal(
+    context.phases.find((phase) => phase.snapshotId === server.id)?.reason,
+    NOT_DRAWN_SENTENCE,
+  )
+  assert.equal(atCommit.missing, NOT_DRAWN_SENTENCE)
+})
+
 // Value: protects=Cycle 0170 Task 11, `pageDrawn` and format 27 go together and the field sits on a server pause only; fails_when=a format 26 study keeps the field, a format 27 study holds none, or a browser pause holds it; no_claim=the run's own choice of the field
 test('pageDrawn exists in format 27 only, on a server observation, and a format 27 study holds one', () => {
   const inBaseFormat = {
