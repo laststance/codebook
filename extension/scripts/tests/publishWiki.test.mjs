@@ -16555,6 +16555,162 @@ test('a --discard whose candidate was replaced by another folder holding the sam
   }
 })
 
+// Value: protects=a --discard that stopped midway (a scanner held a file on Windows, or the process ended): a second --discard ends the candidate; fails_when=the stopped discard removed the candidate's manifest before its other files, so the second discard refuses every file left as outside the manifest and the candidate stays for good, or removed the record before the manifest, so the second discard refuses the stage as no candidate of the publisher's; why_new=Cycle 0169 final-range CodeRabbit finding 4; seam=a copy of the shipped publisher whose removal right after the candidate's manifest fails once (scripts/tests/utils/markedCopyHooks.mjs, `?failing`, observeRemovals); no_claim=a process killed midway, whose removals stop at the same places
+test('a --discard stopped by a failed removal leaves only the candidate’s record, so a second --discard removes the rest', async () => {
+  // Arrange: a candidate with a page in a folder of its own; the removal right after the candidate's manifest fails once, as Windows answers while a scanner holds the file.
+  const { discardWikiStage: discardWhoseRemovalFails } = await loadMarkedCopy(
+    'publish-wiki.mjs',
+    '?failing',
+  )
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-discard-stopped-')),
+  )
+  const output = join(root, '.codebook/wiki')
+  let stopObserving = () => undefined
+  try {
+    const prepared = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: output,
+    })
+    await writeStage(
+      prepared.stage,
+      root,
+      '<h1>Unpublished</h1>',
+      'details.html',
+    )
+    const scope = {
+      projectRoot: root,
+      outputDirectory: output,
+      stageDirectory: prepared.stage,
+    }
+    const manifest = join(prepared.stage, 'codebook-wiki.json')
+    let isManifestRemoved = false
+    let hasFailed = false
+    stopObserving = observeRemovals((path) => {
+      if (path === manifest) isManifestRemoved = true
+      else if (isManifestRemoved && !hasFailed) {
+        hasFailed = true
+        throw Object.assign(
+          new Error(`EBUSY: resource busy or locked, unlink '${path}'`),
+          { code: 'EBUSY' },
+        )
+      }
+    })
+    const stopped = await discardWhoseRemovalFails(scope).then(
+      (result) => JSON.stringify(result),
+      (error) => error.message,
+    )
+    stopObserving()
+    const leftByTheStop = (
+      await readdir(prepared.stage, { recursive: true })
+    ).sort()
+
+    // Act
+    const discarded = await discardWhoseRemovalFails(scope).then(
+      (result) => result,
+      (error) => error.message,
+    )
+
+    // Assert
+    assert.deepEqual(
+      {
+        stopped,
+        leftByTheStop,
+        discarded,
+        inCodebook: await readdir(join(root, '.codebook')),
+      },
+      {
+        stopped: `EBUSY: resource busy or locked, unlink '${join(prepared.stage, 'codebook-publication.json')}'`,
+        leftByTheStop: ['codebook-publication.json'],
+        discarded: { removedStage: prepared.stage },
+        inCodebook: [],
+      },
+    )
+  } finally {
+    stopObserving()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a file the learner or the editor saves into a candidate while a --discard runs, after the discard checked the candidate against its manifest (a save while the discard removes the scratch folder), which the discard deleted with the candidate; fails_when=--discard removes an entry its check did not list, removes the candidate folder or a folder in it that still holds one, or does not name what it kept; why_new=Cycle 0169 final-range Codex P0-3 (its cheap mitigation); seam=a copy of the shipped publisher whose removal of the run's scratch script first saves two files into the candidate (scripts/tests/utils/markedCopyHooks.mjs, `?failing`, observeRemovals); no_claim=a file saved after the discard read the folder it lies in, whose removal of that folder then fails and keeps it
+test('a --discard keeps the files saved into the candidate after its check, and the folders that hold them, and names them', async () => {
+  // Arrange: a run's script in its scratch folder; just before the discard removes it, the learner saves a file into the candidate and one into its pages folder.
+  const { discardWikiStage: discardWhileFilesAreSaved } = await loadMarkedCopy(
+    'publish-wiki.mjs',
+    '?failing',
+  )
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-discard-saved-meanwhile-')),
+  )
+  const output = join(root, '.codebook/wiki')
+  let stopObserving = () => undefined
+  try {
+    const prepared = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: output,
+    })
+    await writeStage(
+      prepared.stage,
+      root,
+      '<h1>Unpublished</h1>',
+      'details.html',
+    )
+    const script = join(prepared.scratch, 'list-sources.mjs')
+    await writeFile(script, "console.log('run')\n")
+    stopObserving = observeRemovals((path) => {
+      if (path !== script) return
+      writeFileSync(join(prepared.stage, 'notes.md'), 'saved by the learner\n')
+      writeFileSync(
+        join(prepared.stage, 'pages', 'draft.html'),
+        '<p>Draft</p>\n',
+      )
+    })
+
+    // Act
+    const discarded = await discardWhileFilesAreSaved({
+      projectRoot: root,
+      outputDirectory: output,
+      stageDirectory: prepared.stage,
+    }).then(
+      (result) => result,
+      (error) => error.message,
+    )
+    stopObserving()
+
+    // Assert
+    assert.deepEqual(
+      {
+        discarded,
+        inCandidate: await readdir(prepared.stage).then(
+          (names) => names.sort(),
+          () => 'removed',
+        ),
+        inPages: await readdir(join(prepared.stage, 'pages')).catch(
+          () => 'removed',
+        ),
+        notes: await readFile(join(prepared.stage, 'notes.md'), 'utf8').catch(
+          () => 'removed',
+        ),
+        inCodebook: (await readdir(join(root, '.codebook'))).sort(),
+      },
+      {
+        discarded: {
+          stageKept: prepared.stage,
+          savedAfterCheck: ['notes.md', 'pages/draft.html'],
+          removedScratch: prepared.scratch,
+        },
+        inCandidate: ['notes.md', 'pages'],
+        inPages: ['draft.html'],
+        notes: 'saved by the learner\n',
+        inCodebook: [basename(prepared.stage)],
+      },
+    )
+  } finally {
+    stopObserving()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 /** A module loaded before the publisher (`--import`) that moves a candidate folder aside to `<candidate>.moved` right after the publisher gives its publish lock its name, as another publish of the same candidate moves it into the Wiki while this run takes the lock, so the run is refused under its lock. */
 const candidateMovedOnceLocked = (stage) =>
   `data:text/javascript,${encodeURIComponent(

@@ -209,13 +209,13 @@ async function readRegularFile(path, refusal, looked) {
   }
 }
 
-/** Inventories stage/output for the shared publisher; linked and special files remain untouched. @example await listFiles('/repo/.codebook/wiki') */
-async function listFiles(directory, prefix = '') {
+/** Inventories stage/output for the shared publisher; linked and special files remain untouched. @param folders - Where the paths of the folders below it go, for {@link requireNoFileOutsideManifest}, whose discard removes only what it listed. @example await listFiles('/repo/.codebook/wiki') */
+async function listFiles(directory, prefix = '', folders = []) {
   const files = [];
   for (const entry of await readdir(join(directory, prefix), { withFileTypes: true })) {
     const path = prefix ? prefix + '/' + entry.name : entry.name;
     if (entry.isSymbolicLink()) throw new Error('Wiki publication refuses a linked file: ' + path);
-    if (entry.isDirectory()) files.push(...await listFiles(directory, path));
+    if (entry.isDirectory()) { folders.push(path); files.push(...await listFiles(directory, path, folders)); }
     else if (entry.isFile()) files.push(path);
     else throw new Error('Wiki publication refuses a special file: ' + path);
   }
@@ -692,17 +692,24 @@ async function scratchFolderFor(root, stage, isOutputInProject) {
 /** Whether an entry is a folder as a look without following answers it and its real path is the one given: no link, and no junction or swapped-in folder that leads elsewhere. Called by {@link removeFolderWhole} for each folder in the folder it removes, and by {@link requireSameCandidate} for the candidate. @example await isFolderAt('/repo/.codebook/scratch/wiki.stage-1/lib', '/repo/.codebook/scratch/wiki.stage-1/lib') // => true for a folder */
 const isFolderAt = (path, real) => Promise.all([lstat(path), realpath(path)]).then(([status, realPath]) => isRegularFolder(status) && realPath === real, () => false);
 
-/** Removes a folder and everything in it without following a link: each folder in it is emptied and removed only while it is a folder whose real path is its place in the given real path ({@link isFolderAt}); every other entry, a link or a junction included, is removed itself with unlink, never what it leads to. An entry named `lastName` goes after every other, so a removal that fails midway keeps it (a candidate's record, which proves the stage the publisher's own for a second try). Called by {@link removeScratchOf} and {@link discardWikiStage}, after they looked at the folder. @param real - The folder's real path, as its caller looked at it. @param lastName - The name of the entry, directly in the folder, removed last; none where the order does not matter. @throws What a read or a removal rejects with; what was removed before stays removed. @example await removeFolderWhole('/repo/.codebook/wiki.stage-1', '/repo/.codebook/wiki.stage-1', 'codebook-publication.json') */
-async function removeFolderWhole(folder, real, lastName) {
-  const entries = await readdir(folder, { withFileTypes: true });
-  entries.sort((one, other) => Number(one.name === lastName) - Number(other.name === lastName));
+/** The place of an entry in a removal ({@link removeFolderWhole}): a candidate's manifest after every other entry and its record after the manifest, so a removal that fails midway keeps both for a second try, which the record proves the publisher's own and the manifest checks. @example removalRankOf('codebook-publication.json') // => 2; removalRankOf('index.html') // => 0 */
+const removalRankOf = name => [MANIFEST, RECEIPT].indexOf(name.toLowerCase()) + 1;
+
+/** Removes a folder and what it holds without following a link: each folder in it is emptied and removed only while it is a folder whose real path is its place in the given real path ({@link isFolderAt}); every other entry, a link or a junction included, is removed itself with unlink, never what it leads to. A candidate's manifest and record go after every other entry ({@link removalRankOf}). Where the caller listed the entries it checked, only those go: an entry saved since stays, and so does each folder that holds one. Called by {@link removeScratchOf} and {@link discardWikiStage}, after they looked at the folder. @param real - The folder's real path, as its caller looked at it. @param listed - The paths below the folder, `/` between their names, of the files and, each with a `/` at its end, the folders the caller checked; none to remove every entry. @param prefix - The path below the first folder of this one, for the calls on folders in it. @returns The paths below the folder of the entries it kept, none once the folder went. @throws What a read or a removal rejects with; what was removed before stays removed. @example await removeFolderWhole('/repo/.codebook/wiki.stage-1', '/repo/.codebook/wiki.stage-1', new Set(['index.html', 'codebook-wiki.json', 'codebook-publication.json'])) // => ['notes.md'] for a notes.md saved after the check */
+async function removeFolderWhole(folder, real, listed, prefix = '') {
+  const entries = await readdir(folder, { withFileTypes: true }), kept = [];
+  entries.sort((one, other) => removalRankOf(one.name) - removalRankOf(other.name));
   for (const entry of entries) {
-    const path = join(folder, entry.name), realOfEntry = join(real, entry.name);
-    // A folder of the tree is emptied first; anything else, a link or a folder swapped for one included, is removed itself, never what it leads to.
-    if (entry.isDirectory() && await isFolderAt(path, realOfEntry)) await removeFolderWhole(path, realOfEntry);
+    const path = join(folder, entry.name), realOfEntry = join(real, entry.name), below = prefix + entry.name;
+    const isFolder = entry.isDirectory() && await isFolderAt(path, realOfEntry);
+    // An entry the caller did not check stays, named; a folder of the tree is emptied first; anything else, a link or a folder swapped for one included, is removed itself, never what it leads to.
+    if (listed?.has(isFolder ? below + '/' : below) === false) kept.push(below);
+    else if (isFolder) kept.push(...await removeFolderWhole(path, realOfEntry, listed, below + '/'));
     else await unlink(path);
   }
-  await rmdir(folder);
+  // A folder that holds a kept entry stays.
+  if (kept.length === 0) await rmdir(folder);
+  return kept;
 }
 
 /** The folders above a candidate's scratch folder that its preparation may have made, deepest first: the folder of scratch folders and the `.codebook` folder that holds it. Called by {@link removeScratchOf}. @example scratchRootsOf('/repo') // => ['/repo/.codebook/scratch', '/repo/.codebook'] */
@@ -1197,14 +1204,16 @@ const ownedPathsOf = (bytes, root) => (bytes === undefined ? undefined : parsedO
 /** The refusal of a discard whose candidate holds files its manifest does not list, for {@link requireNoFileOutsideManifest}: it names them, says nothing was removed, and tells the agent to leave the candidate and tell the learner, since one may be the learner's file that a recovery kept. @example filesOutsideManifestRefusalOf('/repo/.codebook/wiki.stage-3f6c…', ['notes.md']) // => 'The Wiki candidate /repo/.codebook/wiki.stage-3f6c… holds files outside its manifest: notes.md. Nothing was removed: …' */
 const filesOutsideManifestRefusalOf = (stage, files) => 'The Wiki candidate ' + stage + ' holds files outside its manifest: ' + files.join(', ') + '. Nothing was removed: one may be a learner’s file that a recovery kept (its answer lists it in changedFilesKept). Leave the candidate as it is and tell the learner which files it holds.';
 
-/** Refuses a discard whose candidate holds a file its manifest does not list, as a publish refuses one ({@link readCandidateManifest}): a copy of the learner's file that a recovery kept because the learner changed it after the recovery's check (its answer lists it in `changedFilesKept`) may be the only copy of what they saved, so the discard removes nothing and names every such file ({@link filesOutsideManifestRefusalOf}); a linked or special file in the candidate is refused as a publish refuses it ({@link listFiles}). Called by {@link discardWikiStage} under its lock. @throws The refusal that names the files, and that of a linked or special file. @example await requireNoFileOutsideManifest('/repo/.codebook/wiki.stage-3f6c…', '/repo') // throws while the candidate holds notes.md */
+/** Refuses a discard whose candidate holds a file its manifest does not list, as a publish refuses one ({@link readCandidateManifest}): a copy of the learner's file that a recovery kept because the learner changed it after the recovery's check (its answer lists it in `changedFilesKept`) may be the only copy of what they saved, so the discard removes nothing and names every such file ({@link filesOutsideManifestRefusalOf}); a linked or special file in the candidate is refused as a publish refuses it ({@link listFiles}). Called by {@link discardWikiStage} under its lock. @returns The paths of the files it checked and, each with a `/` at its end, of the folders, for the removal of exactly those ({@link removeFolderWhole}). @throws The refusal that names the files, and that of a linked or special file. @example await requireNoFileOutsideManifest('/repo/.codebook/wiki.stage-3f6c…', '/repo') // throws while the candidate holds notes.md */
 async function requireNoFileOutsideManifest(stage, root) {
   const manifestBytes = await regularBytes(join(stage, MANIFEST), true).catch(() => undefined);
-  const outside = learnerFilesOf({ files: await listFiles(stage), owned: ownedPathsOf(manifestBytes, root) }).sort();
+  const folders = [], files = await listFiles(stage, '', folders);
+  const outside = learnerFilesOf({ files, owned: ownedPathsOf(manifestBytes, root) }).sort();
   if (outside.length > 0) throw new Error(filesOutsideManifestRefusalOf(stage, outside));
+  return new Set([...files, ...folders.map(folder => folder + '/')]);
 }
 
-/** Removes a candidate that will not be published, with its scratch folder, for an editor agent that stops without publishing: only a stage the publisher named and prepared for this Wiki ({@link ownCandidateRecordOf}) that is, under the Wiki's publish lock, still the folder and the record it read before the lock ({@link requireSameCandidate}) and holds no file its manifest does not list ({@link requireNoFileOutsideManifest}); and only the scratch folder that its record proves its preparation made, while it is still that folder ({@link removeScratchOf}). The scratch folder goes first, then the stage whole, its record last ({@link removeFolderWhole}), so a removal that fails midway can run again. Under the lock ({@link underPublishLock}) no publish moves the candidate while it is removed, and the discard is refused beside a journal; a stage it cannot prove its own is refused before anything is written. Called by the command line (`--discard`) and by the publisher's tests. @returns The stage removed and, where its record proves one, the scratch folder removed (`removedScratch`) or kept (`scratchKept`). @throws The refusal of a stage that is not provably the publisher's own, of a candidate that holds a file outside its manifest, of a scratch folder's path through a link, of a held lock or a journal, and what a removal rejects with. @example await discardWikiStage({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki', stageDirectory: '/repo/.codebook/wiki.stage-3f6c…' }) // => { removedStage: '/repo/.codebook/wiki.stage-3f6c…', removedScratch: '/repo/.codebook/scratch/wiki.stage-3f6c…' } */
+/** Removes a candidate that will not be published, with its scratch folder, for an editor agent that stops without publishing: only a stage the publisher named and prepared for this Wiki ({@link ownCandidateRecordOf}) that is, under the Wiki's publish lock, still the folder and the record it read before the lock ({@link requireSameCandidate}) and holds no file its manifest does not list ({@link requireNoFileOutsideManifest}); and only the scratch folder that its record proves its preparation made, while it is still that folder ({@link removeScratchOf}). The scratch folder goes first, then the entries of the stage that the check listed, its manifest and its record last ({@link removeFolderWhole}), so a removal that fails midway can run again; an entry saved after that list stays, and so does the stage, which then holds it. Under the lock ({@link underPublishLock}) no publish moves the candidate while it is removed, and the discard is refused beside a journal; a stage it cannot prove its own is refused before anything is written. Called by the command line (`--discard`) and by the publisher's tests. @returns The stage removed (`removedStage`), or kept (`stageKept`) with the paths in it of the entries saved after the check (`savedAfterCheck`), and, where its record proves one, the scratch folder removed (`removedScratch`) or kept (`scratchKept`). @throws The refusal of a stage that is not provably the publisher's own, of a candidate that holds a file outside its manifest, of a scratch folder's path through a link, of a held lock or a journal, and what a removal rejects with. @example await discardWikiStage({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki', stageDirectory: '/repo/.codebook/wiki.stage-3f6c…' }) // => { removedStage: '/repo/.codebook/wiki.stage-3f6c…', removedScratch: '/repo/.codebook/scratch/wiki.stage-3f6c…' } */
 export async function discardWikiStage({ projectRoot, outputDirectory, stageDirectory, system = SYSTEM_HERE }) {
   // The read of the owner the lock names starts now, as for a publish.
   ownerHere(system);
@@ -1218,10 +1227,11 @@ export async function discardWikiStage({ projectRoot, outputDirectory, stageDire
   if (candidate === undefined) throw new Error(unownedStageRefusalOf(stage));
   return underPublishLock(paths, await holdOfPath(paths, []), system, async () => {
     await requireSameCandidate(paths, candidate, isFolderWhereItWas);
-    await requireNoFileOutsideManifest(stage, root);
+    const checked = await requireNoFileOutsideManifest(stage, root);
     const scratchAnswer = await removeScratchOf(root, stage, candidate.receipt);
-    await removeFolderWhole(stage, stage, RECEIPT);
-    return { removedStage: stage, ...scratchAnswer };
+    // Only what the check listed goes: an entry saved since stays, named, and the stage that holds it stays too.
+    const kept = await removeFolderWhole(stage, stage, checked);
+    return { ...(kept.length === 0 ? { removedStage: stage } : { stageKept: stage, savedAfterCheck: kept.sort() }), ...scratchAnswer };
   }, 'discard again');
 }
 

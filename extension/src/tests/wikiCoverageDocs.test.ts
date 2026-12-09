@@ -92,7 +92,7 @@ test('the bundled skill 1.0.105 names every credential file the renderer refuses
   )
 })
 
-// Value: protects=the Wiki route tells the chat AI how to cover a repository of several hundred code files: a chapter per package, an Examples chapter whose pages cite each family's files, a Testing page citing the tests, source lists built by a scratch script, examples and tests kept out of excludedPaths, and work that goes on until the Wiki is published; fails_when=the skill (from 1.0.91) loses the paragraph, and a large repository's Wiki again leaves examples and tests out through excludedPaths (C114-W2) or excepts learner files (C114-W1), or a chat ends its turn with an unpublished candidate (Cycle 0114 E1 run 1); why_new=Cycle 0114 H3 held in Cursor on TanStack/query, 2,498 code files; seam=none; no_claim=that a chat model follows the paragraph, which the native reruns check
+// Value: protects=the Wiki route tells the chat AI how to cover a repository of several hundred code files: a chapter per package, an Examples chapter whose pages cite each family's files, a Testing page citing the tests, source lists built by a scratch script, or by commands that need no script where --prepare reported no scratch folder, examples and tests kept out of excludedPaths, and work that goes on until the Wiki is published; fails_when=the skill (from 1.0.91) loses the paragraph, and a large repository's Wiki again leaves examples and tests out through excludedPaths (C114-W2) or excepts learner files (C114-W1), or a chat ends its turn with an unpublished candidate (Cycle 0114 E1 run 1), or the source-list sentence again asks for a scratch script where --prepare reported no scratch folder (Cycle 0169 final-range Codex P1-6); why_new=Cycle 0114 H3 held in Cursor on TanStack/query, 2,498 code files; seam=none; no_claim=that a chat model follows the paragraph, which the native reruns check
 test('the bundled skill 1.0.105 tells the Wiki of a large repository to cite its examples and tests in Examples and Testing pages instead of leaving them out', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('references/deepwiki.md')
@@ -127,7 +127,7 @@ test('the bundled skill 1.0.105 tells the Wiki of a large repository to cite its
   )
   assert.ok(
     skill.includes(
-      "Build these source lists, and `includedSources` with its hashes, with a script in that `scratch` folder that applies step 1's exclusions, instead of by hand",
+      "Build these source lists, and `includedSources` with its hashes, with a script in that `scratch` folder that applies step 1's exclusions (or, when `--prepare` reported no `scratch` folder, with commands that need no script), instead of by hand",
     ),
   )
   assert.ok(
