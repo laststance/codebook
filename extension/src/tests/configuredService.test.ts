@@ -2849,7 +2849,7 @@ test('configured help names the declared, the requested and the bound place, say
     .parse(JSON.parse(help.text))
   assert.equal(
     contract.entry,
-    'API 1.49, extension 0.2.0 or later. Read actual workspace source and publish an immutable source-only article first. Use its default repository/<bookId>/<nodeId> identity, exact revision, selected citation, path/hash and one-based source line/column. Leave learningItemId absent to preserve the article identity.',
+    'API 1.50, extension 0.2.0 or later. Read actual workspace source and publish an immutable source-only article first. Use its default repository/<bookId>/<nodeId> identity, exact revision, selected citation, path/hash and one-based source line/column. Leave learningItemId absent to preserve the article identity.',
   )
   assert.equal(
     (contract.sequence[2] ?? '').includes(
@@ -4924,7 +4924,8 @@ test('a reveal whose pause the learner resumes in the debugger meanwhile answers
   })
 })
 
-// Value: protects=codebook_status names the build's current MCP API version (1.49) beside the configured repository-browser profile, its executable configuration schema and help, before any input starts; fails_when=status reports another API version than the build's own, or the profile loses requiresConfiguration, its minimum extension version or its schema; why_new=its apiVersion pin moved to the API version this cycle's pageRequests fact adds; seam=none; no_claim=that a chat reads the version, or that the pageRequests fact API 1.49 adds is observed (the page request tests)
+// pregate-literal: API_VERSION=1.49 the card names API 1.49 as the API that added the pageRequests fact
+// Value: protects=codebook_status names the build's current MCP API version (1.50) beside the configured repository-browser profile, its executable configuration schema and help, before any input starts; fails_when=status reports another API version than the build's own, or the profile loses requiresConfiguration, its minimum extension version or its schema; why_new=its apiVersion pin moved to the API version this cycle's pageRequests fact adds; seam=none; no_claim=that a chat reads the version, or that the pageRequests fact API 1.49 adds is observed (the page request tests)
 test('API 1.8 discovery exposes the bounded configured profile and its executable configuration schema without starting input', async (context) => {
   // Arrange
   const { service, runtimes } = await configuredServiceHarness(context)
@@ -4935,7 +4936,7 @@ test('API 1.8 discovery exposes the bounded configured profile and its executabl
     ),
     help = await readResource(service, 'codebook://help/repository-browser')
   // Assert
-  assert.equal(status.apiVersion, '1.49')
+  assert.equal(status.apiVersion, '1.50')
   assert.ok(profile && 'requiresConfiguration' in profile)
   assert.equal(profile.requiresConfiguration, true)
   assert.equal(profile.minimumExtensionVersion, '0.2.0')

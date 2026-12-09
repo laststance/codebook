@@ -6,6 +6,7 @@ import {
   CONFIGURED_CAPTURE_PHASES,
   IMAGE_LIMIT_BYTES,
   MODULE_EVALUATION_STUDY_VERSION,
+  PAGE_NOT_DRAWN_STUDY_VERSION,
 } from '../constants'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
@@ -35,6 +36,56 @@ function isPreparationWithoutApplication(
         observation.attribution === 'preparation',
     )
   )
+}
+
+/**
+ * Says whether an image entry is the deliberate gap of a server stop that paused before the browser drew anything of the requested page: there was no image to take, so the pause is saved with an `absent` image and the replay shows none.
+ * Called by {@link decodeConfiguredStudy} so a demonstrated format 27 study may hold such a gap; any other missing image still voids the study.
+ * @param study - The study being decoded.
+ * @param capture - One image entry of the study.
+ * @returns `true` for an `absent` server-pause image of a format 27 study whose observation holds `pageDrawn: false`.
+ * @example isServerPauseBeforeFirstDraw(study, { phase: 'paused-server', snapshotId: 'a:1', status: 'absent', reason: '…' }) // => true
+ */
+function isServerPauseBeforeFirstDraw(
+  study: ConfiguredStudy,
+  capture: ConfiguredStudy['captures'][number],
+): boolean {
+  return (
+    study.version === PAGE_NOT_DRAWN_STUDY_VERSION &&
+    capture.status === 'absent' &&
+    capture.phase === 'paused-server' &&
+    study.observations.some(
+      (observation) =>
+        observation.id === capture.snapshotId &&
+        observation.pageDrawn === false,
+    )
+  )
+}
+
+/**
+ * Refuses a pause that says the browser had drawn nothing of its page (`pageDrawn: false`) unless its own image entry is the absent one.
+ * Why it exists: the field says the stop owes no image because there was none to take, so a captured or failed image of the same pause, or none at all, contradicts it, and a demonstrated study would reopen claiming both (Cycle 0170, `/gstack-ship` pass 1). Called by {@link decodeConfiguredStudy} after the image entries were checked.
+ * @param study - The study being decoded.
+ * @throws When an observation with `pageDrawn: false` has no `absent` image of its own.
+ * @example assertUndrawnPausesKeepNoImage({ ...study, captures: [{ phase: 'paused-server', snapshotId: 'a:1', status: 'captured', base64, hash }] }) // throws 'Configured pause with pageDrawn false lacks its absent image.'
+ */
+function assertUndrawnPausesKeepNoImage(study: ConfiguredStudy): void {
+  const contradicted = study.observations.some(
+    (observation) =>
+      observation.pageDrawn === false &&
+      !study.captures.some(
+        (capture) =>
+          capture.status === 'absent' &&
+          capture.phase === observation.capturePhase &&
+          // A study of one observation may name its image by phase alone, as the completeness check below allows.
+          (capture.snapshotId === observation.id ||
+            (study.observations.length === 1 && !capture.snapshotId)),
+      ),
+  )
+  if (contradicted)
+    throw new Error(
+      'Configured pause with pageDrawn false lacks its absent image.',
+    )
 }
 
 /** Validates configured history for storage/replay without consulting current files or granting live pause authority. @example decodeConfiguredStudy(archive, workspaceKey).profile // 'repository-browser' */
@@ -91,6 +142,7 @@ export function decodeConfiguredStudy(
     )
       throw new Error('Configured captured image changed.')
   }
+  assertUndrawnPausesKeepNoImage(study)
   for (const step of study.learningSummary?.content.steps ?? []) {
     const reference = step.reference
     if (!reference || !('captureHash' in reference)) continue
@@ -120,7 +172,8 @@ export function decodeConfiguredStudy(
       study.captures.some(
         (capture) =>
           capture.status !== 'captured' &&
-          !isPreparationWithoutApplication(study, capture),
+          !isPreparationWithoutApplication(study, capture) &&
+          !isServerPauseBeforeFirstDraw(study, capture),
       ) ||
       !requiredPhases.every((phase) =>
         study.captures.some((capture) => capture.phase === phase),

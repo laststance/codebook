@@ -51,6 +51,69 @@ test('the bundled skill 1.0.105 asks the Wiki generator to cite every included c
   )
 })
 
+// Extended by Cycle 0170 ship Step 7: the may-delete sentence and the unpublished-candidate sentence of the scratch paragraph are pinned too.
+// Value: protects=the learner's README says a Wiki run's scratch folder and an unpublished candidate stay where they are: Codebook never removes the folder, the chat deletes nothing in it and tells its path when the run starts and again when it ends, the learner may delete a run's folder after looking at what it holds, a candidate that was not published stays where it is and the chat tells its path, and 0.2.165's --discard is withdrawn, so a learner knows the scripts are theirs to delete after looking at them; fails_when=the README loses the never-removes clause, the start-and-end clause, the may-delete sentence, the unpublished-candidate sentence or the withdrawn sentence, names --discard anywhere but in that one sentence, or holds "publishing removes that folder"; why_new=0.2.165's README said publishing removes the folder and told the learner to run --discard, and Cycle 0170 rewrote the paragraph; seam=none; no_claim=other words that say a step removes the scratch folder, what a chat removes or says (native checks N3 and N4), or what the publisher does (publishWiki.test.mjs)
+test('the README says Codebook never removes a Wiki run’s scratch folder, the chat deletes nothing in it and names it when the run starts and when it ends, and --discard is withdrawn', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      'Codebook never removes that folder and the chat deletes nothing in it',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      "and the chat tells you the folder's path when the run starts and again when it ends.",
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      "You may delete a run's folder after looking at what it holds.",
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'A candidate that was not published also stays where it is, and the chat tells you its path.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      "0.2.165's `--discard` is withdrawn, and the publisher answers it with its usage text and changes nothing.",
+    ),
+  )
+  assert.equal(readme.includes('publishing removes that folder'), false)
+  // `--discard` appears once: in the sentence that says it is withdrawn.
+  assert.equal(readme.split('--discard').length - 1, 1)
+})
+
+// Value: protects=the learner's README, in the scratch-folder paragraph, says --prepare and the publish refuse a Wiki folder or a candidate folder that is .codebook/scratch, lies inside it or holds it, name that folder and write nothing, and that --recover refuses none of them, so a learner who names .codebook or .codebook/scratch as the Wiki folder knows why the run stops, and one whose earlier publish stopped there knows that --recover still ends it; fails_when=the README loses the refusal sentence or the --recover sentence; why_new=Cycle 0170 /gstack-ship pass 1 (Codex structured P2 and outside voice 5: a Wiki at .codebook/scratch was prepared and then refused at its publish); pass 2 (outside voice 1: --recover refuses none of them); seam=none; no_claim=what the publisher refuses (publishWiki.test.mjs)
+test('the README says --prepare and the publish refuse a Wiki folder or a candidate folder that meets .codebook/scratch, and --recover still ends a publish stopped there', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      'So that the Wiki never shares a folder with those scripts, `--prepare` and the publish refuse a Wiki folder or a candidate folder that is `.codebook/scratch`, lies inside it or holds it (such as `.codebook`), name that folder and write nothing. `--recover` refuses none of them, so it still ends a publish that an earlier version stopped in such a folder.',
+    ),
+  )
+})
+
+// Value: protects=the learner's README, in the scratch-folder paragraph, says how to keep a Wiki run's kept scripts out of commits: `.codebook/scratch/` in the project's .gitignore, which Codebook does not change, since `git add .codebook` would commit them with the Wiki; fails_when=the README loses the .gitignore sentence; why_new=Cycle 0170 /gstack-ship pass 1 (Red Team: every run now leaves its scripts, and nothing keeps them out of a commit of .codebook); seam=none; no_claim=what a learner's .gitignore holds, or that Codebook writes none (no code path writes one)
+test('the README says how to keep a Wiki run’s kept scripts out of commits with .codebook/scratch/ in the project’s .gitignore', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      "Because the scripts stay, `git add .codebook` would commit them with the Wiki: add `.codebook/scratch/` to your project's `.gitignore` to keep them out of your commits (Codebook does not change that file).",
+    ),
+  )
+})
+
 // Value: protects=the learner's README names the coverage rule the generator enforces; fails_when=the README says nothing about a refused Wiki that leaves code unexplained (C113-W1); why_new=the renderer gained the refusal in Cycle 0113; seam=none; no_claim=the refusal's exact wording
 test('the README says the generator refuses a Wiki that leaves an included code file unexplained', async () => {
   // Arrange / Act

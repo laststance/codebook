@@ -157,7 +157,7 @@ test('new server credentials discover and replay a stored recording with no live
     )
     await controller.settle()
     // Assert
-    assert.equal(discovery.apiVersion, '1.49')
+    assert.equal(discovery.apiVersion, '1.50')
     assert.equal(discovery.runs.length, 0)
     assert.equal(entry.studyId, studyId)
     assert.equal(recording.status, 'finalized')

@@ -5,6 +5,7 @@ export * from 'node:fs/promises'
 /** The swaps a test asked for, by the call before which each runs, and which path each waits for; a swap is gone once it ran. Each `isAwaited` is asked once for each call it covers (a `readFile` of a path, or an `open` of a path for reading, and not again for the handle that open answers), so a test may count with it (`++reads === 2`). */
 const pendingSwaps = {
   mkdir: undefined,
+  afterMkdir: undefined,
   writeFile: undefined,
   readFile: undefined,
   openToRead: undefined,
@@ -41,6 +42,18 @@ export function observeFileReads(observer) {
  */
 export function swapBeforeMaking(isAwaited, swap) {
   pendingSwaps.mkdir = { isAwaited, swap }
+}
+
+/**
+ * Asks the next `mkdir` of a folder that `isAwaited` names to run `swap` once that folder is made, once: as another process that moves the folder the publisher just made aside, or puts a link in its place, before the publisher looks at it again. A `mkdir` that rejects runs no swap. Called by the publisher's tests of its scratch folder, with the copy that gets this module as its `node:fs/promises`.
+ * @param {(path: string) => boolean} isAwaited - Whether a folder `mkdir` is asked for is the one after which the swap runs.
+ * @param {() => Promise<void>} swap - The swap.
+ * @returns {void}
+ * @example
+ * swapAfterMaking((path) => /run-[0-9a-f]{32}$/.test(path), () => rename(runFolder, join(root, '.codebook/scratch/moved')))
+ */
+export function swapAfterMaking(isAwaited, swap) {
+  pendingSwaps.afterMkdir = { isAwaited, swap }
 }
 
 /**
@@ -160,8 +173,8 @@ export function swapBeforeLinking(isAwaited, swap) {
 }
 
 /**
- * Runs the swap waiting before a call of `kind` when the call's path is the one it waits for, once; called by {@link mkdir}, {@link writeFile}, {@link open}, {@link readFile}, {@link rename} and {@link link}.
- * @param {'mkdir' | 'writeFile' | 'readFile' | 'openToRead' | 'afterRead' | 'rename' | 'link'} kind - The call about to run.
+ * Runs the swap waiting before a call of `kind` (or after it, for `afterMkdir` and `afterRead`) when the call's path is the one it waits for, once; called by {@link mkdir}, {@link writeFile}, {@link open}, {@link readFile}, {@link rename} and {@link link}.
+ * @param {'mkdir' | 'afterMkdir' | 'writeFile' | 'readFile' | 'openToRead' | 'afterRead' | 'rename' | 'link'} kind - The call about to run, or just made.
  * @param {string | URL} path - The call's path.
  * @returns {Promise<void>} Once the swap ran, or at once when none waits for this path.
  * @example
@@ -203,7 +216,7 @@ function handleSwappedAfterReading(handle, awaited) {
 }
 
 /**
- * Makes a folder as `mkdir` does, after the swap of {@link swapBeforeMaking} when this is the folder it waits for.
+ * Makes a folder as `mkdir` does, after the swap of {@link swapBeforeMaking} when this is the folder it waits for, and then runs the swap of {@link swapAfterMaking} when this is the folder that one waits for.
  * @param {string} path - The folder to make.
  * @param {...unknown} options - The caller's options, handed on unchanged.
  * @returns {Promise<string | undefined>} What `mkdir` answers.
@@ -212,7 +225,9 @@ function handleSwappedAfterReading(handle, awaited) {
  */
 export async function mkdir(path, ...options) {
   await swapIfAwaited('mkdir', path)
-  return fileSystem.mkdir(path, ...options)
+  const made = await fileSystem.mkdir(path, ...options)
+  await swapIfAwaited('afterMkdir', path)
+  return made
 }
 
 /**

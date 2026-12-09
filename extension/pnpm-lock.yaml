@@ -204,8 +204,8 @@ importers:
         specifier: 12.0.0
         version: 12.0.0
       devtools-protocol:
-        specifier: 0.0.1763548
-        version: 0.0.1763548
+        specifier: 0.0.1765323
+        version: 0.0.1765323
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -1257,8 +1257,8 @@ packages:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
 
-  devtools-protocol@0.0.1763548:
-    resolution: {integrity: sha512-DWCxQV1eh8E2alqN2AKaonooe98CKGePz77VP9IoSi37+xUX5ewMhBAiU7Rj0Ljz+cFHpQb9FwR9qae/L1rsEA==}
+  devtools-protocol@0.0.1765323:
+    resolution: {integrity: sha512-FOCn5GmKrKVt/74AHfQUSfrrtVkhr971sduzl7bDyF2Ecf6TG+7z7/i5Kvl6dBS8n1tyiZOZjiOtBkEWpyfeCQ==}
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -3252,7 +3252,7 @@ snapshots:
 
   detect-libc@2.1.2: {}
 
-  devtools-protocol@0.0.1763548: {}
+  devtools-protocol@0.0.1765323: {}
 
   dunder-proto@1.0.1:
     dependencies:

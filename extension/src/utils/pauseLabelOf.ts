@@ -13,15 +13,17 @@ type PauseLabel = Pick<
   | 'declaredIndex'
   | 'executionIndex'
   | 'pageRequests'
+  | 'pageDrawn'
 >
 
 /**
- * Picks the pause-label fields a snapshot carries, so the run resource's observations and the inspection resource report them like the snapshot resource does; the `pageRequests` fact rides with them.
+ * Picks the pause-label fields a snapshot carries, so the run resource's observations and the inspection resource report them like the snapshot resource does; the `pageRequests` fact and a server stop's `pageDrawn: false` ride with them.
  * Absent fields stay absent (no `undefined` keys), so versions 1 and 2 serialize exactly as before, and a format 7 or browser-only run of version 3 gains only its `pageRequests`.
  * @param snapshot - A runtime snapshot of the run.
  * @returns An object holding only the label fields present on the snapshot.
  * @example
  * pauseLabelOf({ execution: 'server-render', attribution: 'entry-load', declaredIndex: 0, executionIndex: 0 }) // => same four fields
+ * pauseLabelOf({ pageDrawn: false }) // => { pageDrawn: false }
  * pauseLabelOf({}) // => {}
  */
 export function pauseLabelOf(snapshot: PauseLabel): PauseLabel {
@@ -46,5 +48,7 @@ export function pauseLabelOf(snapshot: PauseLabel): PauseLabel {
   // The same fact a format 26 study saves with this pause's observation.
   if (snapshot.pageRequests !== undefined)
     label.pageRequests = snapshot.pageRequests
+  // The server stop paused before the browser drew anything of the page, so it owes no image (a format 27 study saves the same field).
+  if (snapshot.pageDrawn !== undefined) label.pageDrawn = snapshot.pageDrawn
   return label
 }

@@ -25,7 +25,9 @@ function readPackaged(...segments: string[]): Promise<string> {
 }
 
 // pregate-literal: API_VERSION=1.48 the paragraph's title and gate name API 1.48, the API that added the live fact, which stays 1.48 after the current API moved on
+// pregate-literal: API_VERSION=1.49 the card names API 1.49, the API from which the request path rule and the saved study hold
 // Value: protects=the bundled skill tells the chat, in its browser and server runs reference (references/browser-and-server-runs.md), to say the page sent a request only when pageRequests lists it, that a listed request was sent before the pause, never to say what /[masked] held (the request path rule itself, a path listed as sent or read /[masked], never in part, is pinned fact by fact in the README's, the help's and this paragraph's words by the same-words test below; Cycle 0167 ship review, third pass), that the rule holds from API 1.49 while on API 1.48 a path may hold a [masked] segment or be cut at 2,048 characters and the chat follows that Codebook's own help (a user-level skill file can meet a Codebook of API 1.48 in another window), that a listed request with the method in question whose path reads /[masked] may be that request, so the chat says a request with that method was observed whose path Codebook does not show and never that the request in question was not observed or is not among the listed ones (Cycle 0167, the ship workflow's final focused Codex check, decision D21), to say "not observed yet" (never "none was sent") at a pause before the request and only "not among the listed ones" when requests are omitted, to keep that wording in the chat, the saved explanation, the closing answer and the saved summary and which wordings state an absence as a fact (Cycle 0166 Task 5.1: two chats wrote "has not been reached yet" and "never sent a request until" beside the relayed sentence), that answered is no completed response, that, when answeredBy reads browser-cache or service-worker, Codebook did not observe whether the server was asked (never that the server answered, never that it was not asked), that the absence of a request to another origin says nothing, to say Codebook did not observe the requests when the fact is unavailable or the API is older, to keep a listed request apart from the line that caused it, and that from API 1.49 the saved study keeps the fact as format 26 when at least one pause's fact was kept and its replay shows its sentence (Cycle 0167; the second ship review pass found the paragraph promising format 26 for every study, while a study none of whose facts was kept keeps its older format); fails_when=one of these rules, the API 1.48 gate, the unsettled-list clause, the API 1.49 saved-study sentence, the API 1.49 qualifier of the path rule, the API 1.48 path sentence or the hidden-path rule leaves the paragraph, the paragraph says the fact is live only or again ties a [masked] segment to one cause, or the paragraph moves out of the browser-run guidance (or the Browser runs paragraph it follows is gone); no_claim=that a chat follows the paragraph (native checks own that), or that the reference fits one Antigravity read of 46,080 bytes (skillStructure.test.ts pins that limit)
+// pregate-literal: API_VERSION=1.49 the title names API 1.49, the API from which the request path rule and the saved study hold
 test('the bundled skill states the pageRequests rules for a browser pause, that its request path rule and the saved study hold from API 1.49, and that a /[masked] path may be the request in question', async () => {
   // Arrange
   const skill = await readBundledSkillFile(
@@ -42,6 +44,7 @@ test('the bundled skill states the pageRequests rules for a browser pause, that 
     'each pause of a browser run with operations carries `pageRequests`',
     'Say the page sent a request only when `pageRequests.requests` lists it',
     'relay `pageRequests.sentence` as it is',
+    // pregate-literal: API_VERSION=1.49 the skill's sentence names API 1.49, the API from which the saved study keeps the fact
     "From API 1.49 the saved study keeps the fact as format 26 when at least one pause's fact was kept, and its replay shows that sentence with the selected moment.",
     'Every listed request was sent at or before the pause, so at a browser pause none of them is the request the paused line is about to send',
     'When it lists no request for what the paused code is about to do (an empty list, or a list without that path) and `omitted` is 0',
@@ -50,6 +53,7 @@ test('the bundled skill states the pageRequests rules for a browser pause, that 
     'when `omitted` is above 0, say only that the request is not among the listed ones',
     "In an `apiServer` run the pause's `apiRequest` names an observed request too, also when `pageRequests` does not list it (only the window's first eight are listed).",
     'compare two requests by their paths only when both are listed, and never say what `/[masked]` held.',
+    // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
     'From API 1.49 a path is listed exactly as the page sent it, or it reads `/[masked]`; it is never listed in part.',
     // pregate-literal: API_VERSION=1.48 the skill tells a chat what a path reads on a Codebook of API 1.48, the API before the path rule
     "On API 1.48 a path may hold a `[masked]` segment or be cut at 2,048 characters, and such a path may be the request in question too; follow that Codebook's own help, `codebook://help/repository-browser`.",
@@ -74,6 +78,7 @@ test('the bundled skill states the pageRequests rules for a browser pause, that 
   assert.ok(start < skill.indexOf('**A Next app below the repository root'))
 })
 
+// pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
 // Value: protects=codebook://help/repository-browser serves a "Page requests" section that names every field of the pageRequests fact (14, answeredBy included), what the window is, that only eight requests of it are listed and omitted counts the rest only when all eight are listed, that an answer of the browser's cache or a service worker leaves it unobserved whether the server was asked, that the chat never says what /[masked] held (the request path rule itself, a path listed as sent or read /[masked], never in part, is pinned fact by fact in the README's, the skill's and this section's words by the same-words test below; Cycle 0167 ship review, third pass), that a listed request with the method in question whose path reads /[masked] may be that request, so the chat says a request with that method was observed whose path Codebook does not show and never that the request in question was not observed or is not among the listed ones (Cycle 0167, the ship workflow's final focused Codex check, decision D21: the comparison rule and the rule about a list without that path let a chat say that no POST /orders was observed beside a listed POST /[masked]), that only method and path are kept, that an answered request names its status only when it is a whole number from 100 to 999 and an unavailable fact names at most the first 300 characters of the editor's refusal (Cycle 0167 bounds), that from API 1.49 a saved study keeps the fact as format 26 when at least one pause's fact was kept and its replay shows the sentence with the selected moment, while a study none of whose facts was kept keeps its older format and shows no page-request line (a moment without the fact reads the not-recorded sentence; a study of an older Codebook holds none; the second ship review pass found the help promising format 26 for every study), and the rules for what the chat says, the rule that the "no request was observed" wording holds in every text about the pause included; fails_when=a field, the window, the eight-request limit, the path-only rule, the never-say-what-it-held rule, the hidden-path rule, the status or refusal bound, the saved-study rule or a rule is missing from the served help, the section still says the fact is live only or again ties a [masked] segment to one cause, or the section is not served at all; no_claim=that the fields match the run's runtime object (the run tests own that), and that the replay shows the line (the replay and Study pane tests own that)
 test('the served repository-browser help documents the pageRequests fact, its window, its limits and bounds, that a saved study keeps it, and the rules for the chat, a /[masked] path that may be the request in question included', async (context) => {
   // Arrange
@@ -93,7 +98,8 @@ test('the served repository-browser help documents the pageRequests fact, its wi
     'Oldest first',
     'at most the first eight of the window',
     'Only the method and the path are kept, never a query, a fragment, a header or a body',
-    "From API 1.49 a study saved from such a run keeps each pause's pageRequests exactly as the pause carried it, as study format 26 when at least one pause's fact was kept, and its replay shows the fact's sentence with the selected moment.",
+    // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
+    "From API 1.49 a study saved from such a run keeps each pause's pageRequests exactly as the pause carried it, as study format 26 when at least one pause's fact was kept (27 when a server pause also holds pageDrawn: false), and its replay shows the fact's sentence with the selected moment.",
     "When no pause's fact was kept, the study keeps its older format and its replay shows no page-request line.",
     'A moment of such a study whose pause carried no fact reads: Page requests were not recorded at this moment.',
     'A study saved by an older Codebook holds no pageRequests, and its replay shows no page-request line, which says nothing about requests.',
@@ -152,6 +158,7 @@ test('the served repository-browser help documents the pageRequests fact, its wi
 })
 
 // pregate-literal: API_VERSION=1.48 the card names the README bullet titled with API 1.48, the API that added the live fact
+// pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
 // Value: protects=the README's Page requests at each pause (MCP API 1.48) bullet, the served pageRequests help section and the bundled skill's Page requests paragraph state one request path rule in the same words (the help without backticks): a path is listed exactly as the page sent it or reads /[masked], never in part; it is listed only in plain characters (ASCII letters, digits and . _ ~ - , @ : =), at most 2,048 characters long (16,384 with its query and fragment), and when Codebook finds no learner secret and no value the run's mask hides in the request's URL after its origin: in its path, its query or its fragment; a learner secret of an earlier run of the editor window counts too, and a learner secret with a . or .. segment makes every path read /[masked]; /[masked] does not say what it hides, so two requests are compared by their paths only when both are listed; and a listed request with the method in question whose path reads /[masked] may be that request, so the chat says a request with that method was observed whose path Codebook does not show, never that the request in question was not observed (Cycle 0167 ship review, third pass, decisions D19 and D20: the path is kept as sent or not at all, and the older wording, a path cut from a learner secret's segment, a path kept as /[masked]/… and paths compared by their other segments, described a partly kept path; the ship workflow's final focused Codex check, decision D21: a hidden value anywhere after the origin now hides the path, where the older wording named only the path and a part of the URL that touches it, and the texts let a chat say that no POST /orders was observed beside a listed POST /[masked]); fails_when=one of the three texts drops a fact of the rule, words it differently from the others, or still holds the older wording, "in a part of the request's URL that touches it" included; no_claim=that the run lists paths by this rule (the page request log and attribution tests own that), and that the skill's API 1.49 qualifier holds (the skill test above owns that)
 test('the README, the served help and the bundled skill state the request path rule in the same words: a path is listed as sent or reads /[masked], never in part, a hidden value anywhere after its origin hides it, and a /[masked] path may be the request in question', async (context) => {
   // Arrange
@@ -162,6 +169,7 @@ test('the README, the served help and the bundled skill state the request path r
     'references/browser-and-server-runs.md',
   )
   const ruleFacts = [
+    // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
     // The skill opens this sentence with "From API 1.49", the README and the help with "A".
     'path is listed exactly as the page sent it, or it reads `/[masked]`;',
     'it is never listed in part.',
@@ -265,6 +273,10 @@ function namesSavedBaseFormat(sentence: string): boolean {
 const FORMAT_26_BOUND =
   'Codebook 0.2.162.0 and older do not open a format 26 study'
 
+/** The bound of format 27 (API 1.50) that every sentence naming format 27 beside another format must give, in the README and the served help alike. */
+const FORMAT_27_BOUND =
+  'Codebook 0.2.165.0 and older do not open a format 27 study'
+
 /**
  * Says whether a sentence names format 26 beside another format: it carries the clause that follows a base format, or it names format 26 and another format number. Such a sentence gives format 26 as a format a study may be saved in, so a reader takes any Codebook bound it gives, or none, as format 26's too.
  * @param sentence - One sentence of the served help or the README.
@@ -283,7 +295,7 @@ function namesFormat26BesideAnother(sentence: string, clause: string): boolean {
 }
 
 /**
- * Lists the sentences that break the format 26 rule: a sentence that names a version 3 base format as the saved format, or says which Codebook version or later opens a study, without the clause that names format 26; a sentence that names format 26 beside another format without {@link FORMAT_26_BOUND}; and any sentence that still says "with no new field".
+ * Lists the sentences that break the format 26 rule: a sentence that names a version 3 base format as the saved format, or says which Codebook version or later opens a study, without the clause that names format 26; a sentence that names format 26 beside another format without {@link FORMAT_26_BOUND}, or format 27 beside another format without {@link FORMAT_27_BOUND}; and any sentence that still says "with no new field".
  * @param sentences - The sentences to check, each with where it was found.
  * @param clause - The words that must follow a base format: "or format 26 when a pause holds pageRequests", with `pageRequests` in backticks in the README.
  * @returns Each breaking sentence as `<where>: <sentence>`; empty when every sentence holds the rule.
@@ -306,9 +318,18 @@ function format26RuleBreaks(
       const leavesFormat26Unbounded =
         namesFormat26BesideAnother(sentence, clause) &&
         !sentence.includes(FORMAT_26_BOUND)
+      // Format 27 (API 1.50) has its own bound the same way.
+      const formats = [...sentence.matchAll(/\b[Ff]ormats? (\d+)/g)].map(
+        (mention) => mention[1],
+      )
+      const leavesFormat27Unbounded =
+        formats.includes('27') &&
+        formats.some((format) => format !== '27') &&
+        !sentence.includes(FORMAT_27_BOUND)
       return (
         sentence.includes('with no new field') ||
         leavesFormat26Unbounded ||
+        leavesFormat27Unbounded ||
         (!carriesClause &&
           (namesSavedBaseFormat(sentence) || namesAnOpeningVersion))
       )
@@ -339,20 +360,22 @@ function helpSentencesOf(
   )
 }
 
-// Value: protects=codebook://help/repository-browser never tells a chat that a version 3 study is saved in format 7 to 25 (or which Codebook opens it) without saying it is format 26 when a pause holds pageRequests: startHere, the key every reader passes first, states the format 26 rule once (base format kept, Codebook 0.2.162.0 and older do not open it, a study without the fact keeps its base format), and every sentence of every section that names a base format as the saved format (formats 7 to 25 or their .study.vN.json suffix, the server-render migration table included) or says which Codebook or later opens a study carries "or format 26 when a pause holds pageRequests", every sentence that names format 26 beside another format (it carries the clause, or names format 26 and another format number) also says "Codebook 0.2.162.0 and older do not open a format 26 study", because a sentence that offers format 26 with another format's bound, or with none, reads as if that were format 26's bound too, and no sentence says "with no new field" (Cycle 0167: the earlier fix added the rule to seven strings only, so the apiServer, library, route-handler, API-route, module-evaluation and entry-load helps and the migration table still named the pre-26 format; the ship review found the press and module-evaluation sentences giving format 26 their base format's bound, and its second pass found the format 8 migration row naming format 26 without its bound, which the scan passed because it checked only a bound given by "it"); fails_when=startHere drops the rule or the help serves it more than once, or any sentence names a base format, a base suffix or an opening version without the clause, names format 26 beside another format without format 26's bound, or says "with no new field"; no_claim=that studyFormatOfEvidence saves format 26 (the study format tests own that), that a sentence the scan does not recognize as naming a saved format (one without a format number, such as "keeps the format it takes today") is true, and a sentence that names format 26 only by its suffix (.study.v26.json) beside another format
+// Value: protects=codebook://help/repository-browser never tells a chat that a version 3 study is saved in format 7 to 25 (or which Codebook opens it) without saying it is format 26 when a pause holds pageRequests: startHere, the key every reader passes first, states the format 26 rule once (base format kept, Codebook 0.2.162.0 and older do not open it, a study without the fact keeps its base format), and every sentence of every section that names a base format as the saved format (formats 7 to 25 or their .study.vN.json suffix, the server-render migration table included) or says which Codebook or later opens a study carries "or format 26 when a pause holds pageRequests", every sentence that names format 26 beside another format (it carries the clause, or names format 26 and another format number) also says "Codebook 0.2.162.0 and older do not open a format 26 study", because a sentence that offers format 26 with another format's bound, or with none, reads as if that were format 26's bound too, and no sentence says "with no new field" (Cycle 0167: the earlier fix added the rule to seven strings only, so the apiServer, library, route-handler, API-route, module-evaluation and entry-load helps and the migration table still named the pre-26 format; the ship review found the press and module-evaluation sentences giving format 26 their base format's bound, and its second pass found the format 8 migration row naming format 26 without its bound, which the scan passed because it checked only a bound given by "it"); fails_when=startHere drops the rule or the help serves it more than once, any sentence names a base format, a base suffix or an opening version without the clause, names format 26 beside another format without format 26's bound, names format 27 beside another format without format 27's bound ("Codebook 0.2.165.0 and older do not open a format 27 study", Cycle 0170), or says "with no new field", or retainedFormats does not end its study range at v27; no_claim=that studyFormatOfEvidence saves format 26 (the study format tests own that), that a sentence the scan does not recognize as naming a saved format (one without a format number, such as "keeps the format it takes today") is true, and a sentence that names format 26 only by its suffix (.study.v26.json) beside another format
 test('every sentence of the served repository-browser help that names the format a version 3 study is saved as also names format 26 and gives format 26 its own Codebook bound, and startHere states the rule once', async (context) => {
   // Arrange
   const harness = await createHarness()
   context.after(() => harness.close())
   const format26Rule =
-    'From API 1.49 a version 3 study in which a pause holds pageRequests is saved as format 26 (.study.v26.json) with every field and rule of its base format, the format each section below names before the words: or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study). Codebook 0.2.162.0 and older list a format 26 study as saved by a newer Codebook and do not open it. A study none of whose pauses holds the fact keeps its base format and opens as before; nearly every new browser study holds it.'
+    // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
+    'From API 1.49 a version 3 study in which a pause holds pageRequests is saved as format 26 (.study.v26.json) with every field and rule of its base format, the format each section below names before the words: or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds pageDrawn: false (Codebook 0.2.165.0 and older do not open a format 27 study). Codebook 0.2.162.0 and older list a format 26 study as saved by a newer Codebook and do not open it. A study none of whose pauses holds the fact keeps its base format and opens as before; nearly every new browser study holds it. From API 1.50 a version 3 study in which a server pause holds pageDrawn: false is saved as format 27 (.study.v27.json) with every field and rule of the format it would otherwise take, pageRequests included; Codebook 0.2.165.0 and older do not open a format 27 study, and they list it as saved by a newer Codebook.'
   // Act
   const resource = await readResource(
     harness.service,
     'codebook://help/repository-browser',
   )
   const text = 'text' in resource ? resource.text : '{}'
-  const help: { startHere?: string } = JSON.parse(text)
+  const help: { startHere?: string; retainedFormats?: string } =
+    JSON.parse(text)
   const breaks = format26RuleBreaks(
     helpSentencesOf(help, ''),
     'or format 26 when a pause holds pageRequests',
@@ -361,9 +384,12 @@ test('every sentence of the served repository-browser help that names the format
   assert.deepEqual(breaks, [])
   assert.ok(help.startHere?.endsWith(` ${format26Rule}`))
   assert.equal(text.split(format26Rule).length - 1, 1)
+  // Cycle 0170 /gstack-ship pass 1: the list of readable formats ends at 27.
+  assert.ok(help.retainedFormats?.startsWith('Configured Study v3-v27 ('))
 })
 
-// Value: protects=the packaged README never tells a learner that a study of a browser run with operations is saved in format 7 to 25, or that a Codebook version or later opens it, without saying it is format 26 when a pause holds pageRequests: the bullet that states the format 26 rule comes first among the saved-studies bullets of the server-render section, and every sentence outside the API history that names a base format as the saved format (or its .study.vN.json suffix) or an opening version carries "or format 26 when a pause holds `pageRequests`", every sentence that names format 26 beside another format (it carries the clause, or names format 26 and another format number) also says "Codebook 0.2.162.0 and older do not open a format 26 study", because a sentence that offers format 26 with another format's bound, or with none, reads as if that were format 26's bound too, and none says "with no new field" (Cycle 0167: the Pages server run bullet still named format 8 and the 0.2.73.2 rollback target, and the static-page, Expo, apiServer, library and hold sentences named their old format; the ship review found eighteen sentences giving format 26 their base format's bound, and its second pass found the library-stop sentence naming format 26 without its bound, which the scan passed because it checked only a bound given by "it"); fails_when=a sentence outside the API history names a base format, a base suffix or an opening version without the clause, names format 26 beside another format without format 26's bound, says "with no new field", or the Saved studies and updating bullet moves below the Pages and below-the-root saved-studies bullets; no_claim=the API history paragraph (each entry tells what its own API version added, and its newest entry, API 1.49, names format 26), and sentences the scan does not recognize as naming a saved format
+// pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
+// Value: protects=the packaged README never tells a learner that a study of a browser run with operations is saved in format 7 to 25, or that a Codebook version or later opens it, without saying it is format 26 when a pause holds pageRequests: the bullet that states the format 26 rule comes first among the saved-studies bullets of the server-render section, and every sentence outside the API history that names a base format as the saved format (or its .study.vN.json suffix) or an opening version carries "or format 26 when a pause holds `pageRequests`", every sentence that names format 26 beside another format (it carries the clause, or names format 26 and another format number) also says "Codebook 0.2.162.0 and older do not open a format 26 study", because a sentence that offers format 26 with another format's bound, or with none, reads as if that were format 26's bound too, and none says "with no new field" (Cycle 0167: the Pages server run bullet still named format 8 and the 0.2.73.2 rollback target, and the static-page, Expo, apiServer, library and hold sentences named their old format; the ship review found eighteen sentences giving format 26 their base format's bound, and its second pass found the library-stop sentence naming format 26 without its bound, which the scan passed because it checked only a bound given by "it"); fails_when=a sentence outside the API history names a base format, a base suffix or an opening version without the clause, names format 26 beside another format without format 26's bound, names format 27 beside another format without format 27's bound (Cycle 0170), says "with no new field", or the Saved studies and updating bullet moves below the Pages and below-the-root saved-studies bullets; no_claim=the API history paragraph (each entry tells what its own API version added, and its newest entry, API 1.49, names format 26), and sentences the scan does not recognize as naming a saved format
 test('every README sentence that names the format a study of a browser run is saved as also names format 26 and gives format 26 its own Codebook bound, and the rule leads the saved-studies bullets', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -399,6 +425,7 @@ test('every README sentence that names the format a study of a browser run is sa
 })
 
 // pregate-literal: API_VERSION=1.48 the card names API 1.48, the API that added the live fact
+// pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
 // Value: protects=the packaged README tells a learner that each pause of a browser run with operations carries the requests Codebook observed the page send, listed by method and path only, that an answer of the browser's cache or a service worker says so, that the chat says "not observed yet" and never "none was sent", also in the explanation, the closing answer and the summary it saves, that a listed request with the method in question whose path reads /[masked] may be that request, so the chat says a request with that method was observed whose path Codebook does not show and never that the request in question was not observed (Cycle 0167, the ship workflow's final focused Codex check, decision D21), that from API 1.49 the saved study keeps the fact as format 26 (.study.v26.json, listed as saved by a newer Codebook in 0.2.162.0 and older, a study without the fact keeping its older format) and its replay shows the sentence with the selected moment or the not-recorded sentence, that an apiRequest path is kept exactly as the page sent it or reads /[masked] by the rule of Page requests at each pause, in the live fact and in a saved study, a learner secret making it read /[masked] whole, while a study saved by Codebook 0.2.162.0 or older may still show such a path cut at the secret (Cycle 0167 ship review, third pass: the path is kept as sent or not at all; the bullet's own path rule is pinned by the same-words test above; the second pass found the bullet describing decoded percent escapes and a cut long path), that a pause whose fact a study cannot keep reads the not-recorded sentence only in a format 26 study while a study none of whose pauses kept its fact keeps its older format and shows no `Page requests:` line, that a secret typed in a later operation does not change a fact saved at an earlier pause, that a listed request names its status only when it is a whole number from 100 to 999 and an unavailable fact names at most the first 300 characters of the editor's refusal (the bounds the help states; Cycle 0167 ship review, third pass), that the sections on a Next and a Vite app below the repository root name format 26 beside formats 9 and 10, and that a root run points to Saved studies and updating for its format instead of listing formats 3 to 8, which a root run outgrew (third pass); fails_when=the bullet or one of its sentences (the hidden-path sentence included) leaves the README, a page-requests text still says the fact is live only, the README again says a path's percent escapes are decoded or a long path keeps its first 2,047 characters, an apiRequest sentence again says the path reads [masked] from the secret's segment or names only the 2,048-character bound, the status or refusal bound leaves the bullet, the root-run sentence lists formats 3 to 8 again, the Saved studies and updating bullet stops naming format 26 and its limits, a below-the-root section names format 9 or 10 without format 26, or the MCP API paragraph stops naming API 1.49 and API 1.48 as additive with their pageRequests facts; no_claim=that the run produces or saves the fact (the run and study format tests own that), and that the replay shows the line (the Study pane tests own that)
 test('the README describes the pageRequests fact, what the chat says with it, and that a saved study keeps it as format 26 and its replay shows it', async () => {
   // Arrange
@@ -422,23 +449,26 @@ test('the README describes the pageRequests fact, what the chat says with it, an
     'a study saved by Codebook 0.2.162.0 or older may still show such a path cut at the secret, with a `[masked]` segment.',
     "When the list may be incomplete (`settled: false`) or the editor did not let Codebook observe the page's requests (`available: false`), the sentence says so",
     "A listed request names its response's status only when it is a whole number from 100 to 999, and a fact that reads `available: false` names at most the first 300 characters of the first line of the editor's refusal.",
+    // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
     "From MCP API 1.49 the saved study keeps each pause's fact as the pause carried it, and its replay, also after a window reload, shows the fact's sentence in the Study pane on its own line, starting `Page requests:`, under the line that names the selected moment;",
     'a moment whose pause carried no fact reads `Page requests were not recorded at this moment.` there, and a study saved by Codebook 0.2.162.0 or older shows no such line.',
     'A pause whose fact a saved study cannot keep is saved without it.',
     "(the request's path is kept exactly as the page sent it or reads `/[masked]`, by the rule of **Page requests at each pause**, so the study still saves)",
-    'When another pause of the study kept its fact, the study is format 26 and the moment of the pause without it reads `Page requests were not recorded at this moment.`',
+    'When another pause of the study kept its fact, the study is format 26 (27 when a server pause holds `pageDrawn: false`) and the moment of the pause without it reads `Page requests were not recorded at this moment.`',
     'When no pause kept its fact, the study keeps its older format and its replay shows no `Page requests:` line.',
+    // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
     "API 1.49 is additive: a study saved from a browser run with operations keeps each pause's `pageRequests` as study format 26, and its replay shows the fact's sentence with the selected moment.",
     // pregate-literal: API_VERSION=1.48 the README's API 1.48 entry stays in its history after the current API moved on
     'API 1.48 is additive: each pause of a browser run with operations carries `pageRequests`',
     // pregate-literal: API_VERSION=1.48 the API 1.48 entry points to the bullet titled with API 1.48 and says 1.48 does not save the fact
     '(see **Page requests at each pause (MCP API 1.48)** under **Declare a web flow as operations**); API 1.48 does not save it with the study.',
-    '- **Saved studies and updating.** A study of a browser run with operations in which a pause holds `pageRequests` (MCP API 1.49) is saved as format 26 (`.study.v26.json`) and keeps every fact of the format the run would otherwise take; Codebook 0.2.162.0 and older list it as saved by a newer Codebook, so update Codebook to open it.',
+    // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
+    '- **Saved studies and updating.** A study of a browser run with operations in which a pause holds `pageRequests` (MCP API 1.49) is saved as format 26 (`.study.v26.json`), or format 27 (`.study.v27.json`) when a server pause also holds `pageDrawn: false`, and keeps every fact of the format the run would otherwise take; Codebook 0.2.162.0 and older do not open a format 26 study and Codebook 0.2.165.0 and older do not open a format 27 study: they list it as saved by a newer Codebook, so update Codebook to open it.',
     'A study none of whose pauses holds the fact keeps its older format, and a Codebook that opens that format opens it as before;',
     'A secret the learner types in a later operation does not change a fact saved at an earlier pause: its paths stay as they were masked when each request was sent.',
-    'The study is saved as format 9, or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study); a library stop adds no field to either.',
-    'A nested Vite run is saved as study format 10 (`.study.v10.json`), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), with its `packageRoot`',
-    'A run without `packageRoot` (or with `"."`) keeps the format it takes without the field (see **Saved studies and updating** above), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study).',
+    'The study is saved as format 9, or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds `pageDrawn: false` (Codebook 0.2.165.0 and older do not open a format 27 study); a library stop adds no field to either.',
+    'A nested Vite run is saved as study format 10 (`.study.v10.json`), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds `pageDrawn: false` (Codebook 0.2.165.0 and older do not open a format 27 study), with its `packageRoot`',
+    'A run without `packageRoot` (or with `"."`) keeps the format it takes without the field (see **Saved studies and updating** above), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds `pageDrawn: false` (Codebook 0.2.165.0 and older do not open a format 27 study).',
   ].filter((phrase) => !readme.includes(phrase))
   const bulletStart = readme.indexOf(
     // pregate-literal: API_VERSION=1.48 the bullet's title names API 1.48, the API that added the live fact
@@ -465,9 +495,10 @@ test('the README describes the pageRequests fact, what the chat says with it, an
 })
 
 // pregate-literal: API_VERSION=1.48 the card names the live fact's minimum API, 1.48, which stays after the current API moved on
-// Value: protects=the build serves MCP API 1.49, whose history entry (newest first) says a saved study keeps each pause's pageRequests as format 26 and the replay shows it, and that from 1.49 both request facts (pageRequests.requests[].path and apiRequest.path) keep a path only exactly as sent in plain characters and read /[masked] otherwise, never in part, with apiRequest reading the URL with its fragment (Cycle 0167 ship review, third pass: an MCP client written for 1.48 reads /[masked] where it read an escaped path), while the live fact's own minimum stays API 1.48, the bundled skill is version 1.1.0 and the README names both as current; fails_when=API_VERSION, PAGE_REQUESTS_MINIMUM_API, the 1.49 history entry, its path-rule sentence or its place above 1.48, the skill's metadata version or the README's current-API and skill-version sentences name another value; no_claim=the value of any older pin (each docs test pins the version it reads)
+// pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
+// Value: protects=the build serves MCP API 1.50; its 1.49 history entry (newest first) says a saved study keeps each pause's pageRequests as format 26 and the replay shows it, and that from 1.49 both request facts (pageRequests.requests[].path and apiRequest.path) keep a path only exactly as sent in plain characters and read /[masked] otherwise, never in part, with apiRequest reading the URL with its fragment (Cycle 0167 ship review, third pass: an MCP client written for 1.48 reads /[masked] where it read an escaped path), while the live fact's own minimum stays API 1.48, the bundled skill is version 1.1.0 and the README names both as current; fails_when=API_VERSION, PAGE_REQUESTS_MINIMUM_API, the 1.49 history entry, its path-rule sentence or its place above 1.48, the skill's metadata version or the README's current-API and skill-version sentences name another value; no_claim=the value of any older pin (each docs test pins the version it reads)
 // pregate-literal: API_VERSION=1.48 the title names the live fact's minimum API, 1.48
-test('the build, the bundled skill and the README name MCP API 1.49 and skill 1.1.0 as current, and the live fact keeps its 1.48 minimum', async () => {
+test('the build, the bundled skill and the README name MCP API 1.50 and skill 1.1.0 as current, and the live fact keeps its 1.48 minimum', async () => {
   // Arrange
   const skill = await readBundledSkillFile('SKILL.md')
   const readme = await readPackaged('README.md')
@@ -477,15 +508,17 @@ test('the build, the bundled skill and the README name MCP API 1.49 and skill 1.
   )
   // Act
   const entry149 = constants.indexOf(
+    // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
     " * 1.49 is additive: a study saved from a browser run with operations (`repository-browser`, configuration version 3) keeps each pause's `pageRequests` on its observation, key for key, as study format 26",
   )
   // pregate-literal: API_VERSION=1.48 the API 1.48 history entry, which the 1.49 entry must precede
   const entry148 = constants.indexOf(' * 1.48 is additive:')
   const pathRuleSentence = constants.indexOf(
+    // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
     "From 1.49 both request facts, `pageRequests.requests[].path` and `apiRequest.path`, keep a path only exactly as the page sent it in plain characters and read `/[masked]` otherwise, never a path in part, by the rule of the repository-browser help's `pageRequests` section; `apiRequest` reads the request's URL with its fragment, so a learner secret that runs on into the fragment is found.",
   )
   // Assert
-  assert.equal(API_VERSION, '1.49')
+  assert.equal(API_VERSION, '1.50')
   // pregate-literal: API_VERSION=1.48 the live fact's minimum API stays 1.48
   assert.equal(PAGE_REQUESTS_MINIMUM_API, '1.48')
   assert.ok(entry149 >= 0)
@@ -495,7 +528,7 @@ test('the build, the bundled skill and the README name MCP API 1.49 and skill 1.
   assert.ok(skill.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     readme.includes(
-      'with **MCP API 1.49** (`codebook_status` reports the installed build). API 1.49 is additive:',
+      'with **MCP API 1.50** (`codebook_status` reports the installed build). API 1.50 is additive:',
     ),
   )
   assert.ok(readme.includes('updates to **1.1.0**'))

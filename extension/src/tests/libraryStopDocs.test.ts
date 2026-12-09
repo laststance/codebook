@@ -140,7 +140,7 @@ test('API_VERSION is 1.25 and its note names the five library-stop reasons', asy
       .split('\n')
       .find((line) => line.startsWith(' * 1.19 is additive')) ?? ''
   // Assert
-  assert.equal(API_VERSION, '1.49')
+  assert.equal(API_VERSION, '1.50')
   for (const [reason] of LIBRARY_REASONS)
     assert.ok(note.includes(`\`${reason}\``), reason)
   assert.ok(note.includes('`details.cause`'))
@@ -197,7 +197,7 @@ test('the README states the library-stop rule in the nested-app section with API
     ...LIBRARY_REASONS.map(([reason]) => `\`${reason}\``),
   ])
     assert.ok(section.includes(phrase), phrase)
-  assert.ok(readme.includes('with **MCP API 1.49**'))
+  assert.ok(readme.includes('with **MCP API 1.50**'))
   assert.ok(readme.includes('(1.0.68).**'))
   assert.ok(readme.includes('updates to **1.1.0**'))
 })
@@ -254,7 +254,7 @@ test('the help rule names browser library stops of a nested Pages app and the af
     'A browser library stop declares afterOperation from 1',
     'observed through a server library stop, or after a client navigation',
     "never through a browser stop at the entry load, whose afterOperation 0 (API 1.45) is for the app's own client code",
-    'study format 9, or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study); a library stop adds no field to either.',
+    'study format 9, or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds pageDrawn: false (Codebook 0.2.165.0 and older do not open a format 27 study); a library stop adds no field to either.',
     'A library stop of an app with both routers keeps the outside-package refusal; a root app (packageRoot absent or ".") has no files outside the app and a version 2 configuration cannot carry packageRoot, so the app readers refuse such a stop as not in the code the page loads at start',
   ])
     assert.ok(rule.includes(phrase), phrase)
@@ -422,7 +422,7 @@ test('API_VERSION is 1.25 and its 1.23 note adds browser library stops of a nest
       .split('\n')
       .find((line) => line.startsWith(' * 1.23 is additive')) ?? ''
   // Assert
-  assert.equal(API_VERSION, '1.49')
+  assert.equal(API_VERSION, '1.50')
   for (const phrase of [
     'of an App Router app may lie in the checked-out source of a workspace library',
     "The native debugger shows the checked-out library file with the library's values",
@@ -491,7 +491,7 @@ test('API_VERSION is 1.25 and its note adds server library stops of a nested App
       .split('\n')
       .find((line) => line.startsWith(' * 1.24 is additive')) ?? ''
   // Assert
-  assert.equal(API_VERSION, '1.49')
+  assert.equal(API_VERSION, '1.50')
   for (const phrase of [
     'a server stop under `next-dev-webpack` with a nested `packageRoot`',
     'of an App Router app may lie in the checked-out source of a workspace library',

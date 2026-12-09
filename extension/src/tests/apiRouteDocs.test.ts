@@ -160,7 +160,7 @@ test('the migration table lists the API-route study and no help limit calls Page
   assert.ok(row?.change.startsWith('format 14 (.study.v14.json)'))
   assert.equal(limit.includes('Pages API routes, middleware or proxy'), false)
   assert.equal(notStoppable.includes('API routes (pages/api)'), false)
-  assert.equal(API_VERSION, '1.49')
+  assert.equal(API_VERSION, '1.50')
 })
 
 // Value: protects=the README documents API-route stops beside Route handlers (fields, identity limit, values, refusals, not-reached, configuration pointer), the format 14 sentence, skill 1.0.78 and API 1.29, names Pages API routes beside route handlers as the exception to the entry-route rule, and no longer lists Pages API routes as unsupported; fails_when=a sentence leaves the README or the entry-route limits still call every other route's server code unsupported; no_claim=the behavior itself
@@ -168,7 +168,7 @@ test('the README documents API-route stops under API 1.29 and no longer lists Pa
   // Arrange
   const readme = await readPackaged('README.md')
   // Act / Assert
-  assert.ok(readme.includes('with **MCP API 1.49**'))
+  assert.ok(readme.includes('with **MCP API 1.50**'))
   assert.ok(
     readme.includes('API 1.29 is additive: it adds Pages API-route stops'),
   )
@@ -185,7 +185,7 @@ test('the README documents API-route stops under API 1.29 and no longer lists Pa
     '`api-route-before-operation` or `api-route-edge-runtime`',
     '`SERVER_STOP_NOT_REACHED`',
     '`apiRouteStops.configuration`',
-    'is saved as format 14 (`.study.v14.json`), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), which also keeps the fields of format 13; Codebook 0.2.87 and older list it as saved by a newer Codebook',
+    'is saved as format 14 (`.study.v14.json`), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds `pageDrawn: false` (Codebook 0.2.165.0 and older do not open a format 27 study), which also keeps the fields of format 13; Codebook 0.2.87 and older list it as saved by a newer Codebook',
     'updates to **1.1.0**',
     '- **Not supported.** Stops in `_document` (see `NEXT_SERVER_ONLY_STOP` below)',
     'and a Pages API route from MCP API 1.29, see **API routes** below)',

@@ -536,7 +536,7 @@ test('the migration table separates the saved Pages run (format 8 unchanged) fro
   )
   assert.ok(
     saved?.change.startsWith(
-      'format 8, or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study); a Pages server stop adds no field to either. Codebook 0.2.73.2 or later opens and replays a format 8 study',
+      'format 8, or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds pageDrawn: false (Codebook 0.2.165.0 and older do not open a format 27 study); a Pages server stop adds no field to either. Codebook 0.2.73.2 or later opens and replays a format 8 study',
     ),
   )
   assert.ok(
@@ -561,7 +561,7 @@ test('API_VERSION is 1.25 and its 1.17 note names the Pages data-function fields
       .split('\n')
       .find((line) => line.startsWith(' * 1.17 is additive')) ?? ''
   // Assert
-  assert.equal(API_VERSION, '1.49')
+  assert.equal(API_VERSION, '1.50')
   for (const phrase of [
     'Pages Router data-function server stops (configuration version 3)',
     '`nextVersion` and `attributionSummary`',
@@ -667,7 +667,7 @@ test('the README names the Pages server-stop refusals, the API 1.17 note and ski
   const readme = await readPackaged('README.md')
   // Act / Assert
   for (const phrase of [
-    'with **MCP API 1.49** (`codebook_status` reports the installed build).',
+    'with **MCP API 1.50** (`codebook_status` reports the installed build).',
     'API 1.38 is additive:',
     'API 1.17 is additive: it adds Pages Router data-function server stops in configuration version 3',
     'A saved Pages server run stays study format 8 with no new field.',

@@ -4,6 +4,7 @@ import {
   PAGE_REQUEST_STATUS_MIN,
   PAGE_REQUESTS_MINIMUM_API,
   PAGE_REQUESTS_REASON_LIMIT_CHARS,
+  PAGE_NOT_DRAWN_STUDY_VERSION,
   PAGE_REQUESTS_STUDY_VERSION,
   REQUEST_PATH_QUERY_AND_FRAGMENT_LIMIT_CHARS,
 } from './constants'
@@ -14,30 +15,40 @@ import {
  * Why it exists: a sentence that offers format 26 beside a base format and gives only the base format's bound ("Codebook 0.2.85 and older list it"), or no bound, reads as if that were format 26's bound too, while every Codebook up to 0.2.162.0 lists a format 26 study as saved by a newer one.
  *
  * @example
- * `${PAGE_REQUESTS_FORMAT_CLAUSE}` // => 'or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study)'
+ * `${PAGE_REQUESTS_FORMAT_CLAUSE}` // => 'or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds pageDrawn: false (Codebook 0.2.165.0 and older do not open a format 27 study)'
  */
 const PAGE_REQUESTS_FORMAT_BOUND = `Codebook 0.2.162.0 and older do not open a format ${PAGE_REQUESTS_STUDY_VERSION} study`
 
 /**
- * The clause that follows every base format a repository-browser help names as the format a version 3 study is saved as, after a comma, with format 26's own Codebook bound: `saved as study format 10 (.study.v10.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with …`.
+ * The Codebook bound of format 27, which {@link PAGE_REQUESTS_FORMAT_CLAUSE} carries after format 26's.
  *
- * Why it exists: since API 1.49 {@link studyFormatOfEvidence} saves a version 3 study in which a pause holds `pageRequests` as format 26, nearly every new browser study, so a sentence that names only the base format would tell the chat a format and a file the study does not have. With the clause each such sentence is true on its own, its bound included; {@link PAGE_REQUESTS_STUDY_FORMAT_HELP} states the whole rule once.
+ * Why it exists: a study in which a server pause holds `pageDrawn: false` is format 27 (API 1.50), which every Codebook up to 0.2.165.0 lists as saved by a newer one, so a sentence that offers format 27 gives its own bound, as it does for format 26.
+ *
+ * @example
+ * PAGE_NOT_DRAWN_FORMAT_BOUND // => 'Codebook 0.2.165.0 and older do not open a format 27 study'
+ */
+const PAGE_NOT_DRAWN_FORMAT_BOUND = `Codebook 0.2.165.0 and older do not open a format ${PAGE_NOT_DRAWN_STUDY_VERSION} study`
+
+/**
+ * The clause that follows every base format a repository-browser help names as the format a version 3 study is saved as, after a comma, with the own Codebook bounds of formats 26 and 27: `saved as study format 10 (.study.v10.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with …`.
+ *
+ * Why it exists: since API 1.49 {@link studyFormatOfEvidence} saves a version 3 study in which a pause holds `pageRequests` as format 26, nearly every new browser study, so a sentence that names only the base format would tell the chat a format and a file the study does not have. Since API 1.50 a study in which a server pause holds `pageDrawn: false` is format 27 instead, whatever else it holds. With the clause each such sentence is true on its own, its bounds included; {@link PAGE_REQUESTS_STUDY_FORMAT_HELP} states the whole rule once.
  * Used by every help that names a saved format: {@link viteHelp}, {@link apiServerHelp}, {@link reactScriptsHelp}, {@link staticPageHelp}, {@link expoWebHelp}, {@link nextHelp}, {@link operationsHelp} and {@link serverRenderHelp}.
  *
  * @example
  * `A nested Vite run is saved as study format 10 (.study.v10.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with packageRoot in its configuration.`
  */
-export const PAGE_REQUESTS_FORMAT_CLAUSE = `or format ${PAGE_REQUESTS_STUDY_VERSION} when a pause holds pageRequests (${PAGE_REQUESTS_FORMAT_BOUND})`
+export const PAGE_REQUESTS_FORMAT_CLAUSE = `or format ${PAGE_REQUESTS_STUDY_VERSION} when a pause holds pageRequests (${PAGE_REQUESTS_FORMAT_BOUND}), or format ${PAGE_NOT_DRAWN_STUDY_VERSION} when a server pause holds pageDrawn: false (${PAGE_NOT_DRAWN_FORMAT_BOUND})`
 
 /**
- * The format 26 rule, served once at the end of {@link REPOSITORY_BROWSER_START_HERE}, the first key of `codebook://help/repository-browser`, which every reader of the resource passes before any section that names a base format.
+ * The format 26 and 27 rule, served once at the end of {@link REPOSITORY_BROWSER_START_HERE}, the first key of `codebook://help/repository-browser`, which every reader of the resource passes before any section that names a base format.
  *
- * Why it exists: the sections name a study's base format followed by {@link PAGE_REQUESTS_FORMAT_CLAUSE}; this sentence says what format 26 keeps, which Codebook opens it, and that a study without the fact keeps its base format, as {@link studyFormatOfEvidence} and {@link baseStudyFormatOf} decide.
+ * Why it exists: the sections name a study's base format followed by {@link PAGE_REQUESTS_FORMAT_CLAUSE}; these sentences say what formats 26 and 27 keep, which Codebook opens each, and that a study without either field keeps its base format, as {@link studyFormatOfEvidence} and {@link baseStudyFormatOf} decide.
  *
  * @example
  * `… read viteApiServer. ${API_SERVER_PAGE_ROUTE_RULE} ${PAGE_REQUESTS_STUDY_FORMAT_HELP}`
  */
-export const PAGE_REQUESTS_STUDY_FORMAT_HELP = `From API 1.49 a version 3 study in which a pause holds pageRequests is saved as format ${PAGE_REQUESTS_STUDY_VERSION} (.study.v${PAGE_REQUESTS_STUDY_VERSION}.json) with every field and rule of its base format, the format each section below names before the words: ${PAGE_REQUESTS_FORMAT_CLAUSE}. Codebook 0.2.162.0 and older list a format ${PAGE_REQUESTS_STUDY_VERSION} study as saved by a newer Codebook and do not open it. A study none of whose pauses holds the fact keeps its base format and opens as before; nearly every new browser study holds it.`
+export const PAGE_REQUESTS_STUDY_FORMAT_HELP = `From API 1.49 a version 3 study in which a pause holds pageRequests is saved as format ${PAGE_REQUESTS_STUDY_VERSION} (.study.v${PAGE_REQUESTS_STUDY_VERSION}.json) with every field and rule of its base format, the format each section below names before the words: ${PAGE_REQUESTS_FORMAT_CLAUSE}. Codebook 0.2.162.0 and older list a format ${PAGE_REQUESTS_STUDY_VERSION} study as saved by a newer Codebook and do not open it. A study none of whose pauses holds the fact keeps its base format and opens as before; nearly every new browser study holds it. From API 1.50 a version 3 study in which a server pause holds pageDrawn: false is saved as format ${PAGE_NOT_DRAWN_STUDY_VERSION} (.study.v${PAGE_NOT_DRAWN_STUDY_VERSION}.json) with every field and rule of the format it would otherwise take, pageRequests included; ${PAGE_NOT_DRAWN_FORMAT_BOUND}, and they list it as saved by a newer Codebook.`
 
 /**
  * Builds the "Page requests" section of `codebook://help/repository-browser`: what the `pageRequests` fact of a pause holds, which requests it lists, what it never keeps, that a study saved from API 1.49 keeps it and its replay shows it, and the rules for what the chat says with it.
@@ -87,7 +98,7 @@ export function pageRequestsHelp() {
         "The window of a pause is the time between the last operation's input and the pause (or, before the first operation, between the request of the entry load and the pause; a load Codebook repeats, as after the warm-up of a saved-session run, starts that window again). A request the page sends after the pause's own time, the moment Codebook first observed the pause, belongs to no earlier pause's fact.",
       kept: "A request counts only when it is an http or https request to the application's own origin (in a run with an apiServer also to that API server) and is a document, XHR or fetch request; the development server's own tooling requests (hot updates, static chunks, Metro's and Expo's development endpoints and the like) are left out. A request to any other origin is never listed, so its absence says nothing. Only the method and the path are kept, never a query, a fragment, a header or a body.",
       saved:
-        "From API 1.49 a study saved from such a run keeps each pause's pageRequests exactly as the pause carried it, as study format 26 when at least one pause's fact was kept, and its replay shows the fact's sentence with the selected moment. When no pause's fact was kept, the study keeps its older format and its replay shows no page-request line. A moment of such a study whose pause carried no fact reads: Page requests were not recorded at this moment. A study saved by an older Codebook holds no pageRequests, and its replay shows no page-request line, which says nothing about requests.",
+        "From API 1.49 a study saved from such a run keeps each pause's pageRequests exactly as the pause carried it, as study format 26 when at least one pause's fact was kept (27 when a server pause also holds pageDrawn: false), and its replay shows the fact's sentence with the selected moment. When no pause's fact was kept, the study keeps its older format and its replay shows no page-request line. A moment of such a study whose pause carried no fact reads: Page requests were not recorded at this moment. A study saved by an older Codebook holds no pageRequests, and its replay shows no page-request line, which says nothing about requests.",
       rules: [
         'Say that the page sent a request only when pageRequests.requests lists it, by method and path, and relay pageRequests.sentence as it is.',
         "In a run with an apiServer the pause's apiRequest names an observed request too, also when pageRequests does not list it (only the window's first eight are listed). /[masked] does not say what it hides, so compare two requests by their paths only when both are listed, and never say what /[masked] held.",

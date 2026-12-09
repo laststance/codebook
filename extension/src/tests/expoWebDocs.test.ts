@@ -147,7 +147,7 @@ test('the Expo help states its limits, the line rule, the sign-in note and the f
     assert.ok(limitText.includes(phrase), phrase)
   assert.ok(
     section.studies.includes(
-      'study format 15 (.study.v15.json), or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study), with its retained configuration and expoVersion',
+      'study format 15 (.study.v15.json), or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds pageDrawn: false (Codebook 0.2.165.0 and older do not open a format 27 study), with its retained configuration and expoVersion',
     ),
   )
   assert.ok(
@@ -198,7 +198,7 @@ test('the MCP instructions and the API note name expo-web-dev, its selection rul
       .split('\n')
       .find((line) => line.startsWith(' * 1.30 is additive')) ?? ''
   // Assert
-  assert.equal(API_VERSION, '1.49')
+  assert.equal(API_VERSION, '1.50')
   assert.ok(protocol.includes('${EXPO_WEB_APP_SELECTION_RULE}'))
   assert.ok(
     protocol.includes(
@@ -268,7 +268,7 @@ test('the README documents the Expo web adapter, its limits, format 15 and the A
   assert.equal(readme.includes('P08'), false)
   assert.ok(
     readme.includes(
-      'A study of an Expo run (`expo-web-dev`) is saved as format 15 (`.study.v15.json`), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), with its `expoVersion`; Codebook 0.2.88 and older list it as saved by a newer Codebook, so update Codebook to open it.',
+      'A study of an Expo run (`expo-web-dev`) is saved as format 15 (`.study.v15.json`), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds `pageDrawn: false` (Codebook 0.2.165.0 and older do not open a format 27 study), with its `expoVersion`; Codebook 0.2.88 and older list it as saved by a newer Codebook, so update Codebook to open it.',
     ),
   )
   assert.ok(readme.includes("so Cursor's managed skill updates to **1.1.0**"))

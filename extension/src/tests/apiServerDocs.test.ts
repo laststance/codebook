@@ -342,7 +342,7 @@ test('the skill and the README describe the Expo apiServer run, its gate and its
     assert.ok(section.includes(phrase), phrase)
   assert.ok(
     readme.includes(
-      'with **MCP API 1.49** (`codebook_status` reports the installed build). API 1.49 is additive:',
+      'with **MCP API 1.50** (`codebook_status` reports the installed build). API 1.50 is additive:',
     ),
   )
   assert.ok(
@@ -708,7 +708,7 @@ test('README, SKILL and CHANGELOG hold one sentence per behavior and no trial va
     assert.ok(section.includes(phrase), phrase)
   assert.ok(
     readme.includes(
-      'format 20 (`.study.v20.json`), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), with the `apiRequest` fact',
+      'format 20 (`.study.v20.json`), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds `pageDrawn: false` (Codebook 0.2.165.0 and older do not open a format 27 study), with the `apiRequest` fact',
     ),
   )
   assert.ok(

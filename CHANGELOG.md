@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.2.166.0] - 2026-12-10 (development candidate)
+
+Cycle 0170 ([Issue #427](https://github.com/laststance/codebook/issues/427)), a bug-fix cycle. **The Wiki publisher removes nothing: each run's scratch folder stays, and a candidate you did not publish stays where it is. Set Up AI Chat checks a newer window's skill copy by the references its receipt names, and refuses a linked folder in the installation. A server stop that pauses before the page draws anything no longer makes the run partial (MCP API 1.50).**
+
+### Removed
+
+- **`--discard` is gone from the Wiki publisher.** `node publish-wiki.mjs --discard …` now prints the usage text and exits with code 2 before it reads the project. 0.2.165.0 offered it for one development version; no editor code called it. A candidate that is not published stays where it is, as it did before 0.2.165.0.
+- **Publishing no longer removes the run's scratch folder.** Every run's folder under `.codebook/scratch/` stays with the scripts the chat wrote there. You may delete a run's folder after you have looked at what it holds.
+
+### Changed
+
+- **Each `--prepare` gets a scratch folder of its own,** named `.codebook/scratch/run-<random>`, so a second `--prepare` with the same `--stage` gets a new folder and the first one stands. `--prepare` makes it as its last step, so a refused `--prepare` makes none.
+- **The chat writes over and deletes nothing in the scratch folder.** It gives each script a new file name, tells you the candidate's path and the scratch folder's path as soon as `--prepare` answers, and names them again in its closing answer, saying the scratch folder stays.
+- **A Wiki folder or a candidate at, inside or around `.codebook/scratch` is refused** by `--prepare` and by the publish, by the folder's real name, before anything is made. `--recover` still restores a Wiki that an earlier version published there.
+- **A study that holds a stop the browser had not drawn yet is saved as format 27** (`.study.v27.json`) and keeps every fact of the format it would otherwise take, format 26 included. Codebook 0.2.165.0 and older list it as saved by a newer Codebook and keep it.
+
+### Fixed
+
+- **A server stop that pauses before the page draws anything no longer makes the run partial.** When a server stop pauses the requested page before the server sent anything the browser can draw (a fast data call in the entry load is the usual case), the browser makes no new frame, so the stop's image used to time out and the run ended partial in every editor. Codebook now checks, in a script world of its own in that page, that the page is still the document it held when the server paused and has drawn nothing yet. The stop's image then reads `absent` with "The browser had not drawn the requested page yet", the pause holds `pageDrawn: false`, the stop keeps its source and values, and the run ends as its other evidence makes it. If the page had drawn, another document took its place, or the check gets no answer, the image stays unavailable and the run ends partial, as before.
+- **Replay of a stop whose image is missing for a reason shows that reason** in the Application pane for the stop's paused interval, not a frame recorded before Codebook asked for the stop's image; a frame recorded after that request still shows from its own time.
+- **An older Codebook window no longer keeps a newer window's skill copy whose references are missing or damaged.** It leaves that copy only while its publisher is a file and every reference the copy's receipt names is a regular file, not a link, not empty and within the recorded size.
+- **Set Up AI Chat refuses a linked folder inside the installation.** `skills`, `skills/codebook` and `skills/codebook/references` must be real folders; for a link, setup names the folder and stops, and a folder that changes while setup reads it is named too.
+- **Set Up AI Chat refuses an oversized reference before it reads it,** and reads a reference within the limit with one bounded read.
+
 ## [0.2.165.0] - 2026-12-09 (development candidate)
 
 Cycle 0169 ([Issue #425](https://github.com/laststance/codebook/issues/425)), a feature cycle. **Your editor's AI chat now reads only the part of Codebook's guidance a request needs: the skill is a short entry, and the detail of each kind of request is in a reference file the chat reads when it needs it (MCP API 1.49 unchanged).**
