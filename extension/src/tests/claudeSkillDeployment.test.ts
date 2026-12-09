@@ -20,6 +20,7 @@ import {
 } from '../cursorSkillDeployment'
 
 import { removeTestFolder } from './utils/removeTestFolder'
+import { writeSkillReferences } from './utils/writeSkillReferences'
 
 const PUBLISHER_MARKER = '{{CODEBOOK_PUBLISHER_PATH}}'
 const INITIAL_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nPublish with node ${PUBLISHER_MARKER}.\n`
@@ -45,6 +46,7 @@ async function fixture(context: {
     join(sourceDirectory, 'publish-wiki.mjs'),
     'console.log("publisher");\n',
   )
+  await writeSkillReferences(sourceDirectory)
   return {
     directory,
     extensionPath,

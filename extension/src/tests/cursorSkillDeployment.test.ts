@@ -45,6 +45,7 @@ import { loadModule } from './utils/loadModule'
 import { loadOpenWithoutFollowing } from './utils/loadOpenWithoutFollowing'
 import { loadSecondNameRulesOverHeldFiles } from './utils/loadSecondNameRulesOverHeldFiles'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { writeSkillReferences } from './utils/writeSkillReferences'
 
 const INITIAL_SKILL =
   '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nUse codebook_status first.\n'
@@ -116,6 +117,7 @@ test('Cursor setup records the active installed Wiki publisher and refreshes tha
     'publish-wiki.mjs',
   )
   await writeFile(firstPublisher, 'console.log("publisher");\n')
+  await writeSkillReferences(join(paths.extensionPath, 'skills', 'codebook'))
 
   // Act
   const first = await deployCursorSkill(
@@ -139,6 +141,7 @@ test('Cursor setup records the active installed Wiki publisher and refreshes tha
     'publish-wiki.mjs',
   )
   await writeFile(secondPublisher, 'console.log("publisher");\n')
+  await writeSkillReferences(join(replacementExtension, 'skills', 'codebook'))
   const updated = await deployCursorSkill(
     replacementExtension,
     paths.storageRoot,
@@ -708,7 +711,7 @@ test('a symlinked Cursor skill directory cannot redirect installation to unrelat
 const PUBLISHER_SKILL =
   '---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nPublish with node {{CODEBOOK_PUBLISHER_PATH}}.\n'
 
-/** Creates one installed extension directory with the bundled skill and its Wiki publisher, as an update leaves a new versioned directory. @example await installExtension(directory, 'laststance.codebook-0.2.27') */
+/** Creates one installed extension directory with the bundled skill, its Wiki publisher and its reference files, as an update leaves a new versioned directory. @example await installExtension(directory, 'laststance.codebook-0.2.27') */
 async function installExtension(
   directory: string,
   name: string,
@@ -718,6 +721,7 @@ async function installExtension(
   await mkdir(skillDirectory, { recursive: true })
   await writeFile(join(skillDirectory, 'SKILL.md'), PUBLISHER_SKILL)
   await writeFile(join(skillDirectory, 'publish-wiki.mjs'), '// publisher\n')
+  await writeSkillReferences(skillDirectory)
   return extensionPath
 }
 
@@ -5318,6 +5322,7 @@ test('a folder where the bundled skill or the Wiki publisher of the installation
       join(paths.extensionPath, 'skills', 'codebook', 'publish-wiki.mjs'),
       '// publisher\n',
     )
+    await writeSkillReferences(join(paths.extensionPath, 'skills', 'codebook'))
   }
   const setupsAfterTheReinstall = {
     folderAtSkill: await statusOrRefusalOf(
@@ -5968,6 +5973,7 @@ test('an installation whose bundled skill or Wiki publisher is missing, or whose
       join(paths.extensionPath, 'skills', 'codebook', 'publish-wiki.mjs'),
       '// publisher\n',
     )
+    await writeSkillReferences(join(paths.extensionPath, 'skills', 'codebook'))
   }
   const setupsAfterTheReinstall = {
     withoutSkill: await setUp(withoutSkill),
@@ -5989,6 +5995,198 @@ test('an installation whose bundled skill or Wiki publisher is missing, or whose
         withInvalidSkill: 'installed',
         withoutPublisher: 'installed',
       },
+    },
+  )
+})
+
+// Value: protects=a learner whose installed extension lost one reference file of the skill (browser and server runs, test, extension and script runs, DeepWiki); fails_when=setup copies the entry anyway and answers `installed`, so the chat cannot read that reference, stops, and asks for a setup that answers the same every time and never names the missing file; no_claim=what a reference says (the package check owns that), a link or a folder at a reference's path
+test('an installation that lacks one reference file of the skill is refused by setup with that file’s path and the step to install the VSIX again, writes nothing, and after the installation is put in place anew setup installs the skill', async (context) => {
+  // Arrange: three homes, each with its own installation that lacks one reference.
+  const withoutBrowserRuns = await fixture(context),
+    withoutTestRuns = await fixture(context),
+    withoutDeepWiki = await fixture(context)
+  const installations = {
+    withoutBrowserRuns: await installExtension(
+      join(withoutBrowserRuns.homeRoot, '..'),
+      'laststance.codebook-0.2.31',
+    ),
+    withoutTestRuns: await installExtension(
+      join(withoutTestRuns.homeRoot, '..'),
+      'laststance.codebook-0.2.31',
+    ),
+    withoutDeepWiki: await installExtension(
+      join(withoutDeepWiki.homeRoot, '..'),
+      'laststance.codebook-0.2.31',
+    ),
+  }
+  await rm(
+    join(
+      installations.withoutBrowserRuns,
+      'skills',
+      'codebook',
+      'references',
+      'browser-and-server-runs.md',
+    ),
+  )
+  await rm(
+    join(
+      installations.withoutTestRuns,
+      'skills',
+      'codebook',
+      'references',
+      'test-extension-script-runs.md',
+    ),
+  )
+  await rm(
+    join(
+      installations.withoutDeepWiki,
+      'skills',
+      'codebook',
+      'references',
+      'deepwiki.md',
+    ),
+  )
+  const setUp = (
+    paths: typeof withoutBrowserRuns,
+    extensionPath: string,
+  ): Promise<string> =>
+    statusOrRefusalOf(
+      deployCursorSkill(extensionPath, paths.storageRoot, paths.homeRoot),
+    )
+
+  // Act
+  const refusals = {
+    withoutBrowserRuns: await setUp(
+      withoutBrowserRuns,
+      installations.withoutBrowserRuns,
+    ),
+    withoutTestRuns: await setUp(
+      withoutTestRuns,
+      installations.withoutTestRuns,
+    ),
+    withoutDeepWiki: await setUp(
+      withoutDeepWiki,
+      installations.withoutDeepWiki,
+    ),
+  }
+  const writtenByTheRefusals = {
+    withoutBrowserRuns: [
+      await readdir(withoutBrowserRuns.homeRoot),
+      await readdir(withoutBrowserRuns.storageRoot),
+    ],
+    withoutTestRuns: [
+      await readdir(withoutTestRuns.homeRoot),
+      await readdir(withoutTestRuns.storageRoot),
+    ],
+    withoutDeepWiki: [
+      await readdir(withoutDeepWiki.homeRoot),
+      await readdir(withoutDeepWiki.storageRoot),
+    ],
+  }
+  // The sentence is followed to the letter: installing the VSIX again puts every packaged file back.
+  for (const extensionPath of Object.values(installations))
+    await writeSkillReferences(join(extensionPath, 'skills', 'codebook'))
+  const setupsAfterTheReinstall = {
+    withoutBrowserRuns: await setUp(
+      withoutBrowserRuns,
+      installations.withoutBrowserRuns,
+    ),
+    withoutTestRuns: await setUp(
+      withoutTestRuns,
+      installations.withoutTestRuns,
+    ),
+    withoutDeepWiki: await setUp(
+      withoutDeepWiki,
+      installations.withoutDeepWiki,
+    ),
+  }
+
+  // Assert
+  assert.deepEqual(
+    { refusals, writtenByTheRefusals, setupsAfterTheReinstall },
+    {
+      refusals: {
+        withoutBrowserRuns: `This Codebook installation is missing its skill reference: ${join(withoutBrowserRuns.homeRoot, '..', 'laststance.codebook-0.2.31', 'skills', 'codebook', 'references', 'browser-and-server-runs.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        withoutTestRuns: `This Codebook installation is missing its skill reference: ${join(withoutTestRuns.homeRoot, '..', 'laststance.codebook-0.2.31', 'skills', 'codebook', 'references', 'test-extension-script-runs.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        withoutDeepWiki: `This Codebook installation is missing its skill reference: ${join(withoutDeepWiki.homeRoot, '..', 'laststance.codebook-0.2.31', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+      },
+      writtenByTheRefusals: {
+        withoutBrowserRuns: [[], []],
+        withoutTestRuns: [[], []],
+        withoutDeepWiki: [[], []],
+      },
+      setupsAfterTheReinstall: {
+        withoutBrowserRuns: 'installed',
+        withoutTestRuns: 'installed',
+        withoutDeepWiki: 'installed',
+      },
+    },
+  )
+})
+
+// Value: protects=a learner whose editor updated Codebook to an installation that lacks one reference file of the skill; fails_when=the reconnect updates the copy to that installation and answers `updated`, so the chat reads a reference that is not there, while setup refuses the same installation; no_claim=a reconnect on an installation whose files are all there (the update tests above cover it)
+test('reconnecting after an update to an installation that lacks one reference file of the skill is refused with that file’s path and the step to install the VSIX again, as setup is, and the copy stays as it was', async (context) => {
+  // Arrange: the skill was set up from the 0.2.30 directory; the editor now runs 0.2.31, whose DeepWiki reference is missing.
+  const paths = await fixture(context)
+  const directory = join(paths.homeRoot, '..')
+  const previousExtension = await installExtension(
+      directory,
+      'laststance.codebook-0.2.30',
+    ),
+    runningExtension = await installExtension(
+      directory,
+      'laststance.codebook-0.2.31',
+    )
+  await deployCursorSkill(previousExtension, paths.storageRoot, paths.homeRoot)
+  await rm(
+    join(runningExtension, 'skills', 'codebook', 'references', 'deepwiki.md'),
+  )
+
+  // Act
+  const reconnect = await statusOrRefusalOf(
+    verifyManagedCursorSkill(
+      runningExtension,
+      paths.storageRoot,
+      paths.homeRoot,
+    ),
+  )
+  const setup = await statusOrRefusalOf(
+    deployCursorSkill(runningExtension, paths.storageRoot, paths.homeRoot),
+  )
+
+  // Assert
+  assert.deepEqual(
+    { reconnect, setup, copy: await readFile(paths.targetPath, 'utf8') },
+    {
+      reconnect: `This Codebook installation is missing its skill reference: ${join(directory, 'laststance.codebook-0.2.31', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+      setup: `This Codebook installation is missing its skill reference: ${join(directory, 'laststance.codebook-0.2.31', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+      copy: `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nPublish with node ${join(directory, 'laststance.codebook-0.2.30', 'skills', 'codebook', 'publish-wiki.mjs')}.\n`,
+    },
+  )
+})
+
+// Value: protects=a learner whose editor keeps its extensions under a folder whose name holds `$&` or `$$`; fails_when=setup reads the installation path as a replacement pattern, so the copy names `R{{CODEBOOK_PUBLISHER_PATH}}D` or `$ ` where the path holds `R$&D` or `$$`, the chat looks for the publisher and every reference in a folder that does not exist, and each new setup writes the same text; no_claim=a path that holds the placeholder itself
+test('Cursor setup writes an installation path that holds `$&` and `$$` into the skill copy exactly as it is', async (context) => {
+  // Arrange: the extension is installed under a folder whose name a replacement pattern reads as `$&` and `$$`.
+  const paths = await fixture(context)
+  const extensionPath = await installExtension(
+    join(paths.homeRoot, '..'),
+    'R$&D $$ laststance.codebook-0.2.31',
+  )
+
+  // Act
+  const result = await deployCursorSkill(
+    extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+
+  // Assert
+  assert.deepEqual(
+    { status: result.status, copy: await readFile(paths.targetPath, 'utf8') },
+    {
+      status: 'installed',
+      copy: `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.0.0"\n---\n\nPublish with node ${join(paths.homeRoot, '..', 'R$&D $$ laststance.codebook-0.2.31', 'skills', 'codebook', 'publish-wiki.mjs')}.\n`,
     },
   )
 })

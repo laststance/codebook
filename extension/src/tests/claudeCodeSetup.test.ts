@@ -46,6 +46,7 @@ import {
 } from './utils/fakeClaudeProgram'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { writeSkillReferences } from './utils/writeSkillReferences'
 
 const POSIX_ONLY = { skip: process.platform === 'win32' }
 // The entry's command is a file that exists on every machine that runs these tests: the window-load refresh checks that the recorded Node can still be started.
@@ -91,6 +92,7 @@ async function fixture(context: {
     join(extensionPath, 'skills', 'codebook', 'publish-wiki.mjs'),
     'console.log("p");\n',
   )
+  await writeSkillReferences(join(extensionPath, 'skills', 'codebook'))
   const fake = await writeFakeClaude(
     directory,
     join(claudeExtensionPath, 'resources', 'native-binary', 'claude'),
@@ -587,6 +589,7 @@ async function nextInstall(directory: string): Promise<string> {
     join(updatedExtension, 'skills', 'codebook', 'publish-wiki.mjs'),
     'console.log("p2");\n',
   )
+  await writeSkillReferences(join(updatedExtension, 'skills', 'codebook'))
   return updatedExtension
 }
 

@@ -36,6 +36,7 @@ import * as skillDeployment from '../cursorSkillDeployment'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { writeSkillReferences } from './utils/writeSkillReferences'
 
 const executeFile = promisify(execFile)
 
@@ -75,6 +76,7 @@ async function fixture(
     join(extensionPath, 'skills', 'codebook', 'publish-wiki.mjs'),
     'console.log("publisher");\n',
   )
+  await writeSkillReferences(join(extensionPath, 'skills', 'codebook'))
   await mkdir(storageRoot)
   await mkdir(configFolder, { recursive: true })
   if (config !== undefined) await writeFile(configPath, config)
@@ -580,6 +582,7 @@ test('the window-load refresh points the launcher at this installation and leave
     join(newInstall, 'skills', 'codebook', 'publish-wiki.mjs'),
     'console.log("publisher");\n',
   )
+  await writeSkillReferences(join(newInstall, 'skills', 'codebook'))
   // Act
   const refreshed = await refreshAntigravity(
     paths.input({ extensionPath: newInstall }),
@@ -1558,6 +1561,7 @@ test('setup in a remote window refuses with its sentence and places nothing, and
     join(newInstall, 'skills', 'codebook', 'publish-wiki.mjs'),
     'console.log("publisher");\n',
   )
+  await writeSkillReferences(join(newInstall, 'skills', 'codebook'))
   // Act
   const refusal = await setUpAntigravity(
     remote.input({ remoteName: 'ssh-remote' }),
