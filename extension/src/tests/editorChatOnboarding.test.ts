@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, realpath } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import os, { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 
+import { checkInstalledSkill } from '../cursorSkillDeployment'
 import type * as ExtensionModule from '../extension'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import * as storageOwner from '../utils/currentStorageOwner'
 import { readProcessStart } from '../utils/readProcessStart'
+import { thrownMessage } from '../utils/thrownMessage'
 
 import { answerKernelBootId } from './utils/answerKernelBootId'
+import { installBundledSkill } from './utils/installBundledSkill'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 import { within } from './utils/within'
@@ -35,6 +38,8 @@ async function boundary(
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-chat-'))
   context.after(() => removeTestFolder(directory))
+  // The window's installation holds the skill as the VSIX ships it: VS Code's setup checks those files before it starts the server.
+  await installBundledSkill(directory)
   const commands = new Map<string, Command>(),
     state = new Map<string, unknown>()
   const registrations: {
@@ -188,6 +193,8 @@ async function boundary(
         },
       },
       './cursorSkillDeployment': {
+        // The real check, so a test that takes a file out of the installation sees the setup's own answer.
+        checkInstalledSkill,
         deployCursorSkill: async () => {
           skillDeployments += 1
           skillPresent = true
@@ -310,6 +317,8 @@ async function boundary(
     directory,
     provider: () => provider,
     notices: () => notices,
+    /** How many agent servers the window started (each start makes one study service). */
+    serversStarted: () => instance,
     skillDeployments: () => skillDeployments,
     skillRemovals: () => skillRemovals,
     catalogRefreshes: () => catalogRefreshes,
@@ -446,6 +455,63 @@ test('VS Code discovers Codebook without credentials and supplies the current to
       true,
     )
     assert.ok(editor.notices() >= 3)
+  } finally {
+    await editor.loaded.deactivate()
+  }
+})
+
+// Value: protects=a VS Code learner whose installed extension lost a reference file of the skill, once the chat that could not read it said to run Set Up AI Chat; fails_when=VS Code's setup starts the agent server, saves the setup and reports the chat ready without looking at the installation, so every run answers the same and never names the missing file; no_claim=the setup of Cursor, Devin Desktop, Claude Code and Antigravity (each host's skill deployment tests cover it), the reconnect at window load, which checks no reference in VS Code
+test('VS Code’s Set Up AI Chat in an installation that lacks the DeepWiki reference names that file and the step to install the VSIX again, starts no agent server and saves no setup, and once the file is back the setup finishes', async (context) => {
+  // Arrange: the window's installation lost one reference file of the bundled skill.
+  const editor = await boundary(context, 'Visual Studio Code'),
+    provider = editor.provider()!
+  const deepWikiPath = join(
+    editor.directory,
+    'skills',
+    'codebook',
+    'references',
+    'deepwiki.md',
+  )
+  const deepWiki = await readFile(deepWikiPath)
+  await rm(deepWikiPath)
+  try {
+    // Act
+    const refusal = await editor.commands.get('codebook.setupAiChat')!().then(
+      () => 'ready',
+      (error: unknown) => thrownMessage(error),
+    )
+    const afterTheRefusal = {
+      refusal,
+      serversStarted: editor.serversStarted(),
+      hasSavedSetup: editor.state.has('codebook.aiChatSetup'),
+      definitions: provider.provideMcpServerDefinitions().length,
+    }
+    // The sentence is followed to the letter: installing the VSIX again puts the file back.
+    await writeFile(deepWikiPath, deepWiki)
+    await editor.commands.get('codebook.setupAiChat')!()
+    const afterTheReinstall = {
+      serversStarted: editor.serversStarted(),
+      hasSavedSetup: editor.state.has('codebook.aiChatSetup'),
+      definitions: provider.provideMcpServerDefinitions().length,
+    }
+
+    // Assert
+    assert.deepEqual(
+      { afterTheRefusal, afterTheReinstall },
+      {
+        afterTheRefusal: {
+          refusal: `This Codebook installation is missing its skill reference: ${join(editor.directory, 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+          serversStarted: 0,
+          hasSavedSetup: false,
+          definitions: 0,
+        },
+        afterTheReinstall: {
+          serversStarted: 1,
+          hasSavedSetup: true,
+          definitions: 1,
+        },
+      },
+    )
   } finally {
     await editor.loaded.deactivate()
   }

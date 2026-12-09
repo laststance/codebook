@@ -106,6 +106,7 @@ import {
   RELOAD_WINDOW_COMMAND,
 } from './constants'
 import {
+  checkInstalledSkill,
   deployCursorSkill,
   deployDevinSkill,
   hasInstalledAntigravitySkill,
@@ -1489,6 +1490,8 @@ export function activate(
       throw new Error(
         'This VS Code version cannot register the Codebook MCP provider. Update VS Code.',
       )
+    // Copilot Chat reads the skill where it is installed, so setup checks the files that skill sends a chat to before anything starts.
+    else await checkInstalledSkill(context.extensionPath)
     await start()
     if (isCursorHost) {
       assertCursorSetupAvailable()

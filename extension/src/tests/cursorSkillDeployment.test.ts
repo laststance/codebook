@@ -17,18 +17,23 @@ import {
 import { hostname, tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+import { z } from 'zod'
 
 import * as constants from '../constants'
 import type * as CursorSkillModule from '../cursorSkillDeployment'
 import {
   deployCursorSkill,
   removeManagedCursorSkill,
+  SKILL_REFERENCE_MAX_BYTES,
   verifyManagedCursorSkill,
 } from '../cursorSkillDeployment'
 import {
   openWithoutFollowing,
   type NoFollowOpenConstants,
 } from '../utils/openWithoutFollowing'
+import { thrownMessage } from '../utils/thrownMessage'
 import { withStorageLock } from '../utils/withStorageLock'
 
 import {
@@ -44,6 +49,7 @@ import { loadDropSecondNameWhoseLinkIsRefused } from './utils/loadDropSecondName
 import { loadModule } from './utils/loadModule'
 import { loadOpenWithoutFollowing } from './utils/loadOpenWithoutFollowing'
 import { loadSecondNameRulesOverHeldFiles } from './utils/loadSecondNameRulesOverHeldFiles'
+import { BUNDLED_SKILL_FILES } from './utils/readBundledSkillFile'
 import { removeTestFolder } from './utils/removeTestFolder'
 import { writeSkillReferences } from './utils/writeSkillReferences'
 
@@ -5999,106 +6005,51 @@ test('an installation whose bundled skill or Wiki publisher is missing, or whose
   )
 })
 
-// Value: protects=a learner whose installed extension lost one reference file of the skill (browser and server runs, test, extension and script runs, DeepWiki); fails_when=setup copies the entry anyway and answers `installed`, so the chat cannot read that reference, stops, and asks for a setup that answers the same every time and never names the missing file; no_claim=what a reference says (the package check owns that), a link or a folder at a reference's path
-test('an installation that lacks one reference file of the skill is refused by setup with that file’s path and the step to install the VSIX again, writes nothing, and after the installation is put in place anew setup installs the skill', async (context) => {
-  // Arrange: three homes, each with its own installation that lacks one reference.
-  const withoutBrowserRuns = await fixture(context),
-    withoutTestRuns = await fixture(context),
-    withoutDeepWiki = await fixture(context)
-  const installations = {
-    withoutBrowserRuns: await installExtension(
-      join(withoutBrowserRuns.homeRoot, '..'),
+// Value: protects=a learner whose installed extension lost one reference file of the skill, whichever it is; fails_when=setup copies the entry anyway and answers `installed`, so the chat cannot read that reference, stops, and asks for a setup that answers the same every time and never names the missing file; or a reference added to the bundled skill (`BUNDLED_SKILL_FILES`) is left out of the list setup checks, so its absence passes; no_claim=what a reference says (the package check owns that), a link or a folder at a reference's path
+test('an installation that lacks any one reference file of the bundled skill is refused by setup with that file’s path and the step to install the VSIX again, writes nothing, and after the installation is put in place anew setup installs the skill', async (context) => {
+  // Arrange: one home per reference file of the bundled skill, each with its own installation that lacks that reference.
+  const lacking: {
+    reference: string
+    paths: Awaited<ReturnType<typeof fixture>>
+    extensionPath: string
+  }[] = []
+  for (const reference of BUNDLED_SKILL_FILES.filter(
+    (file) => file !== 'SKILL.md',
+  )) {
+    const paths = await fixture(context)
+    const extensionPath = await installExtension(
+      join(paths.homeRoot, '..'),
       'laststance.codebook-0.2.31',
-    ),
-    withoutTestRuns: await installExtension(
-      join(withoutTestRuns.homeRoot, '..'),
-      'laststance.codebook-0.2.31',
-    ),
-    withoutDeepWiki: await installExtension(
-      join(withoutDeepWiki.homeRoot, '..'),
-      'laststance.codebook-0.2.31',
-    ),
-  }
-  await rm(
-    join(
-      installations.withoutBrowserRuns,
-      'skills',
-      'codebook',
-      'references',
-      'browser-and-server-runs.md',
-    ),
-  )
-  await rm(
-    join(
-      installations.withoutTestRuns,
-      'skills',
-      'codebook',
-      'references',
-      'test-extension-script-runs.md',
-    ),
-  )
-  await rm(
-    join(
-      installations.withoutDeepWiki,
-      'skills',
-      'codebook',
-      'references',
-      'deepwiki.md',
-    ),
-  )
-  const setUp = (
-    paths: typeof withoutBrowserRuns,
-    extensionPath: string,
-  ): Promise<string> =>
-    statusOrRefusalOf(
-      deployCursorSkill(extensionPath, paths.storageRoot, paths.homeRoot),
     )
+    await rm(join(extensionPath, 'skills', 'codebook', reference))
+    lacking.push({ reference, paths, extensionPath })
+  }
+  /** Runs setup and writes the installation's folder in its answer as `<installation>`, so the expectation names each file whole. */
+  const setUp = async ({
+    paths,
+    extensionPath,
+  }: (typeof lacking)[number]): Promise<string> =>
+    (
+      await statusOrRefusalOf(
+        deployCursorSkill(extensionPath, paths.storageRoot, paths.homeRoot),
+      )
+    ).replace(extensionPath, '<installation>')
 
   // Act
-  const refusals = {
-    withoutBrowserRuns: await setUp(
-      withoutBrowserRuns,
-      installations.withoutBrowserRuns,
-    ),
-    withoutTestRuns: await setUp(
-      withoutTestRuns,
-      installations.withoutTestRuns,
-    ),
-    withoutDeepWiki: await setUp(
-      withoutDeepWiki,
-      installations.withoutDeepWiki,
-    ),
-  }
-  const writtenByTheRefusals = {
-    withoutBrowserRuns: [
-      await readdir(withoutBrowserRuns.homeRoot),
-      await readdir(withoutBrowserRuns.storageRoot),
-    ],
-    withoutTestRuns: [
-      await readdir(withoutTestRuns.homeRoot),
-      await readdir(withoutTestRuns.storageRoot),
-    ],
-    withoutDeepWiki: [
-      await readdir(withoutDeepWiki.homeRoot),
-      await readdir(withoutDeepWiki.storageRoot),
-    ],
+  const refusals: Record<string, string> = {},
+    writtenByTheRefusals: Record<string, string[][]> = {},
+    setupsAfterTheReinstall: Record<string, string> = {}
+  for (const each of lacking) {
+    refusals[each.reference] = await setUp(each)
+    writtenByTheRefusals[each.reference] = [
+      await readdir(each.paths.homeRoot),
+      await readdir(each.paths.storageRoot),
+    ]
   }
   // The sentence is followed to the letter: installing the VSIX again puts every packaged file back.
-  for (const extensionPath of Object.values(installations))
-    await writeSkillReferences(join(extensionPath, 'skills', 'codebook'))
-  const setupsAfterTheReinstall = {
-    withoutBrowserRuns: await setUp(
-      withoutBrowserRuns,
-      installations.withoutBrowserRuns,
-    ),
-    withoutTestRuns: await setUp(
-      withoutTestRuns,
-      installations.withoutTestRuns,
-    ),
-    withoutDeepWiki: await setUp(
-      withoutDeepWiki,
-      installations.withoutDeepWiki,
-    ),
+  for (const each of lacking) {
+    await writeSkillReferences(join(each.extensionPath, 'skills', 'codebook'))
+    setupsAfterTheReinstall[each.reference] = await setUp(each)
   }
 
   // Assert
@@ -6106,20 +6057,158 @@ test('an installation that lacks one reference file of the skill is refused by s
     { refusals, writtenByTheRefusals, setupsAfterTheReinstall },
     {
       refusals: {
-        withoutBrowserRuns: `This Codebook installation is missing its skill reference: ${join(withoutBrowserRuns.homeRoot, '..', 'laststance.codebook-0.2.31', 'skills', 'codebook', 'references', 'browser-and-server-runs.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
-        withoutTestRuns: `This Codebook installation is missing its skill reference: ${join(withoutTestRuns.homeRoot, '..', 'laststance.codebook-0.2.31', 'skills', 'codebook', 'references', 'test-extension-script-runs.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
-        withoutDeepWiki: `This Codebook installation is missing its skill reference: ${join(withoutDeepWiki.homeRoot, '..', 'laststance.codebook-0.2.31', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        'references/browser-and-server-runs.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'browser-and-server-runs.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        'references/test-extension-script-runs.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'test-extension-script-runs.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        'references/deepwiki.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
       },
       writtenByTheRefusals: {
-        withoutBrowserRuns: [[], []],
-        withoutTestRuns: [[], []],
-        withoutDeepWiki: [[], []],
+        'references/browser-and-server-runs.md': [[], []],
+        'references/test-extension-script-runs.md': [[], []],
+        'references/deepwiki.md': [[], []],
       },
       setupsAfterTheReinstall: {
-        withoutBrowserRuns: 'installed',
-        withoutTestRuns: 'installed',
-        withoutDeepWiki: 'installed',
+        'references/browser-and-server-runs.md': 'installed',
+        'references/test-extension-script-runs.md': 'installed',
+        'references/deepwiki.md': 'installed',
       },
+    },
+  )
+})
+
+// Value: protects=a learner whose installed extension holds a damaged reference file: emptied, left as blank lines, or grown past what Antigravity's agent reads in one read; fails_when=setup takes any reference that opens for a usable one and answers `installed`, so the chat reads no rules or only part of them; or setup refuses a reference of exactly 46,080 bytes, the most the package check lets one hold; no_claim=what a reference says, a link at a reference's path, the reconnect (it runs the same check)
+test('setup refuses an installation whose DeepWiki reference is empty, whitespace only or larger than 46,080 bytes, naming that file and the step to install the VSIX again and writing nothing, and installs from one whose reference holds exactly 46,080 bytes', async (context) => {
+  // Arrange: one home per content, each with its own installation whose DeepWiki reference holds it.
+  const contents = {
+    empty: '',
+    whitespaceOnly: ' \n\t\n',
+    largerThanTheLimit: 'x'.repeat(46_081),
+    atTheLimit: 'x'.repeat(46_080),
+  }
+  const installations: {
+    name: string
+    paths: Awaited<ReturnType<typeof fixture>>
+    extensionPath: string
+  }[] = []
+  for (const [name, content] of Object.entries(contents)) {
+    const paths = await fixture(context)
+    const extensionPath = await installExtension(
+      join(paths.homeRoot, '..'),
+      'laststance.codebook-0.2.31',
+    )
+    await writeFile(
+      join(extensionPath, 'skills', 'codebook', 'references', 'deepwiki.md'),
+      content,
+    )
+    installations.push({ name, paths, extensionPath })
+  }
+
+  // Act
+  const setups: Record<string, string> = {},
+    writtenByTheRefusals: Record<string, string[][]> = {}
+  for (const { name, paths, extensionPath } of installations) {
+    setups[name] = (
+      await statusOrRefusalOf(
+        deployCursorSkill(extensionPath, paths.storageRoot, paths.homeRoot),
+      )
+    ).replace(extensionPath, '<installation>')
+    // Only the refused setups: the one that installed wrote its skill.
+    if (name !== 'atTheLimit')
+      writtenByTheRefusals[name] = [
+        await readdir(paths.homeRoot),
+        await readdir(paths.storageRoot),
+      ]
+  }
+
+  // Assert
+  assert.deepEqual(
+    { setups, writtenByTheRefusals },
+    {
+      setups: {
+        empty: `This Codebook installation has an empty skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        whitespaceOnly: `This Codebook installation has an empty skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        largerThanTheLimit: `This Codebook installation has a skill reference larger than 46080 bytes: ${join('<installation>', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        atTheLimit: 'installed',
+      },
+      writtenByTheRefusals: {
+        empty: [[], []],
+        whitespaceOnly: [[], []],
+        largerThanTheLimit: [[], []],
+      },
+    },
+  )
+})
+
+// Value: protects=setup and the package check refuse a reference at the same size, so setup never refuses a VSIX the package check passed and never takes a reference the package check would refuse; fails_when=one of the two limits moves without the other (the extension cannot import the package check's constant, which the VSIX does not ship); no_claim=the size of the bundled references (skillStructure.test.ts holds them to the package check's limit)
+test('setup’s largest reference is the package check’s, 46,080 bytes', async () => {
+  // Arrange
+  const packageConstants: unknown = await import(
+    pathToFileURL(
+      join(__dirname, '..', '..', 'scripts', 'utils', 'packageConstants.mjs'),
+    ).href
+  )
+
+  // Act
+  const limits = {
+    setup: SKILL_REFERENCE_MAX_BYTES,
+    packageCheck: z
+      .object({ SKILL_REFERENCE_MAX_BYTES: z.number() })
+      .parse(packageConstants).SKILL_REFERENCE_MAX_BYTES,
+  }
+
+  // Assert
+  assert.deepEqual(limits, { setup: 46_080, packageCheck: 46_080 })
+})
+
+// Value: protects=a learner whose system holds a file of the Codebook installation for itself, or who may not read it, while a setup checks the skill, in VS Code and in Cursor alike; fails_when=the check ends with the file system's own text ("EACCES: …"), which names no step, or calls the file one of the Cursor skill setup in a VS Code window, or takes the unread reference for a missing one; no_claim=the files of a host's skill copy and its receipt (the test above covers them)
+test('a reference of the installation that this user cannot open at that moment is answered by VS Code’s check and by Cursor’s setup as a file of the Codebook installation, with its path, the system’s code and Set Up AI Chat to run again, and the check passes once the program let go', async (context) => {
+  // Arrange: a whole installation whose DeepWiki reference a program holds.
+  const paths = await fixture(context)
+  const extensionPath = await installExtension(
+    join(paths.homeRoot, '..'),
+    'laststance.codebook-0.2.31',
+  )
+  const deepWikiPath = join(
+    extensionPath,
+    'skills',
+    'codebook',
+    'references',
+    'deepwiki.md',
+  )
+  let isProgramHoldingTheFile = true
+  const window = await skillWindowWhoseReaderIsRefused((path) =>
+    isProgramHoldingTheFile && path === deepWikiPath
+      ? { code: 'EACCES', words: 'permission denied' }
+      : undefined,
+  )
+
+  // Act
+  const whileHeld = {
+    check: await window.checkInstalledSkill(extensionPath).then(
+      () => 'whole',
+      (error: unknown) => thrownMessage(error),
+    ),
+    setup: await statusOrRefusalOf(
+      window.deployCursorSkill(
+        extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+    ),
+  }
+  isProgramHoldingTheFile = false
+  const afterwards = await window
+    .checkInstalledSkill(extensionPath)
+    .then((entry) => entry.version)
+
+  // Assert
+  assert.deepEqual(
+    { whileHeld, afterwards },
+    {
+      whileHeld: {
+        check: `A file of the Codebook installation could not be opened: ${join(paths.homeRoot, '..', 'laststance.codebook-0.2.31', 'skills', 'codebook', 'references', 'deepwiki.md')} (EACCES). A program may hold the file for itself, or this user may not read it. Close the program that holds it, or allow this user to read it, then run Codebook: Set Up AI Chat again.`,
+        setup: `A file of the Codebook installation could not be opened: ${join(paths.homeRoot, '..', 'laststance.codebook-0.2.31', 'skills', 'codebook', 'references', 'deepwiki.md')} (EACCES). A program may hold the file for itself, or this user may not read it. Close the program that holds it, or allow this user to read it, then run Codebook: Set Up AI Chat again.`,
+      },
+      afterwards: '1.0.0',
     },
   )
 })

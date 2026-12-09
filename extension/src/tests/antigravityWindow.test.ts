@@ -30,6 +30,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import * as privateAgentFolder from '../utils/makePrivateAgentFolder'
 import { readAntigravityEntryToCopy } from '../utils/readAntigravityEntryToCopy'
 
+import { installBundledSkill } from './utils/installBundledSkill'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 import { within } from './utils/within'
@@ -129,6 +130,7 @@ async function editorWindow(
   const extensionPath = join(home, 'extension'),
     storageRoot = join(home, 'storage')
   await mkdir(extensionPath)
+  await installBundledSkill(extensionPath)
   await mkdir(storageRoot)
   /** The repository folder the window serves now; a test moves it with `changeFolder`. */
   let currentFolder = directory
