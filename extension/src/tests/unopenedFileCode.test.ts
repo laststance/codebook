@@ -131,7 +131,8 @@ test('every place of the Cursor setup that opens a file that exists goes through
   assert.deepEqual(places, {
     skill: {
       opensAFile: ['lookAtSkillFile'],
-      asksTheOwnerOfTheCodes: ['lookAtSkillFile'],
+      // The look at a folder of the installation asks too, so a folder this user may not look into gets the sentence and not the system's text (Cycle 0170).
+      asksTheOwnerOfTheCodes: ['lookAtSkillFile', 'refusalOfSkillFolder'],
       createsAFile: ['writeStagedBytes'],
     },
     catalog: {
