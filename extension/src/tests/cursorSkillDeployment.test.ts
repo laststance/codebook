@@ -493,6 +493,102 @@ test('setup completes an interrupted owned upgrade only when the published inode
   })
 })
 
+// Added by Cycle 0170 ship Step 7 (test coverage audit).
+// Value: protects=the receipt setup adopts from an interrupted update: it names the installation's Wiki publisher and its three reference files with their size as the recovery record names them, so a window of an older version judges that copy by those files, as it does a copy whose receipt setup wrote whole; fails_when=the adoption keeps the publisher and drops referencePaths or referenceMaxBytes (Cycle 0170 added both to the receipt), so an older window judges that copy by its publisher alone and keeps it while a reference is missing; why_new=the interrupted-update tests write a recovery record without these keys, and the reconnect tests read a receipt that setup wrote whole; seam=none; no_claim=the older window's verdict on the adopted receipt (the reconnect tests cover it); the test writes the recovery record as a stopped setup leaves it
+test('setup that completes an interrupted owned update keeps in its receipt the Wiki publisher, the three reference files and their size that the recovery record names', async (context) => {
+  // Arrange: the new body reached Cursor and its recovery record names the installation's publisher and references, as setup writes it, but the previous process stopped before replacing its receipt.
+  const paths = await fixture(context),
+    parent = join(paths.homeRoot, '.cursor', 'skills'),
+    receiptDirectory = join(paths.storageRoot, 'cursor-skill'),
+    referencesFolder = join(
+      paths.extensionPath,
+      'skills',
+      'codebook',
+      'references',
+    )
+  await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  await writeFile(paths.sourcePath, NEXT_SKILL)
+  const stagedPath = join(
+    parent,
+    '.codebook-stage-00000000-0000-0000-0000-000000000003.tmp',
+  )
+  await writeFile(stagedPath, paths.nextCopy)
+  const staged = await lstat(stagedPath)
+  await writeFile(
+    join(receiptDirectory, 'pending.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      targetPath: paths.targetPath,
+      stagedPath,
+      skillSha256: createHash('sha256').update(paths.nextCopy).digest('hex'),
+      skillVersion: '1.0.1',
+      extensionVersion: '0.2.3',
+      device: staged.dev,
+      inode: staged.ino,
+      publisherPath: paths.publisherPath,
+      referencePaths: [
+        join(referencesFolder, 'browser-and-server-runs.md'),
+        join(referencesFolder, 'test-extension-script-runs.md'),
+        join(referencesFolder, 'deepwiki.md'),
+      ],
+      referenceMaxBytes: 46_080,
+    }),
+  )
+  await rename(stagedPath, paths.targetPath)
+
+  // Act
+  const result = await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+
+  // Assert
+  const { publisherPath, referencePaths, referenceMaxBytes } = JSON.parse(
+    await readFile(join(receiptDirectory, 'receipt.json'), 'utf8'),
+  )
+  assert.deepEqual(
+    { status: result.status, publisherPath, referencePaths, referenceMaxBytes },
+    {
+      status: 'current',
+      publisherPath: join(
+        paths.extensionPath,
+        'skills',
+        'codebook',
+        'publish-wiki.mjs',
+      ),
+      referencePaths: [
+        join(
+          paths.extensionPath,
+          'skills',
+          'codebook',
+          'references',
+          'browser-and-server-runs.md',
+        ),
+        join(
+          paths.extensionPath,
+          'skills',
+          'codebook',
+          'references',
+          'test-extension-script-runs.md',
+        ),
+        join(
+          paths.extensionPath,
+          'skills',
+          'codebook',
+          'references',
+          'deepwiki.md',
+        ),
+      ],
+      referenceMaxBytes: 46_080,
+    },
+  )
+})
+
 // Rewritten for Cycle 0046 row 188: this test pinned the dead end (the setup was refused as interrupted for good and its record stayed). The edit is still preserved; the record is dropped and setup answers for the file as it stands.
 test('an interrupted setup whose published skill the learner edited keeps that edit, drops its recovery record and answers as for a replaced skill', async (context) => {
   // Arrange
@@ -1326,6 +1422,141 @@ test('a window of the previous extension judges a newer window’s copy whose re
           'publish-wiki.mjs',
         ),
         publisherGone: join(
+          'laststance.codebook-0.2.28',
+          'skills',
+          'codebook',
+          'publish-wiki.mjs',
+        ),
+      },
+    },
+  )
+})
+
+// Added by Cycle 0170 ship Step 7 (test coverage audit).
+// Value: protects=the shared skill copy of a newer Codebook whose receipt names its reference files in a form this version does not know (the paths as records, the size as text or as no bytes), and the reconnect of the older window, which judges that copy by its publisher alone; fails_when=the older window takes the two reference keys without checking their form (Cycle 0170: recordedReferences), so its reconnect ends with Node's own error for a path that is no text, or it judges the copy by references with a size it cannot use and writes its own skill over a copy whose publisher stands; why_new=the receipt tests name the references in this version's form or not at all; seam=the module loaded with another EXTENSION_VERSION, and the newer window's receipt, rewritten with its two reference keys in another form; no_claim=which form a later version will write
+test('a window of the previous extension judges a newer window’s copy whose receipt names its reference files in a form it does not know by its publisher alone: it leaves the copy while the publisher is a file, even with a reference missing, and writes its own skill once the publisher is gone', async (context) => {
+  // Arrange: per case, the 0.2.29 window deployed the skill, its receipt's two reference keys were rewritten in another form, and the newer installation lost its DeepWiki reference or its publisher.
+  const cases: Record<
+    string,
+    {
+      referenceKeysOf: (referencesFolder: string) => Record<string, unknown>
+      lostFile: string
+    }
+  > = {
+    pathsAsRecordsWithAReferenceMissing: {
+      referenceKeysOf: (referencesFolder) => ({
+        referencePaths: [
+          { path: join(referencesFolder, 'deepwiki.md'), maxBytes: 46_080 },
+        ],
+        referenceMaxBytes: 46_080,
+      }),
+      lostFile: join('references', 'deepwiki.md'),
+    },
+    sizeAsTextWithAReferenceMissing: {
+      referenceKeysOf: (referencesFolder) => ({
+        referencePaths: [join(referencesFolder, 'deepwiki.md')],
+        referenceMaxBytes: '46080',
+      }),
+      lostFile: join('references', 'deepwiki.md'),
+    },
+    sizeOfNoBytesWithAReferenceMissing: {
+      referenceKeysOf: (referencesFolder) => ({
+        referencePaths: [join(referencesFolder, 'deepwiki.md')],
+        referenceMaxBytes: 0,
+      }),
+      lostFile: join('references', 'deepwiki.md'),
+    },
+    pathsAsRecordsWithThePublisherGone: {
+      referenceKeysOf: (referencesFolder) => ({
+        referencePaths: [
+          { path: join(referencesFolder, 'deepwiki.md'), maxBytes: 46_080 },
+        ],
+        referenceMaxBytes: 46_080,
+      }),
+      lostFile: 'publish-wiki.mjs',
+    },
+  }
+  const newerWindow = await skillWindow('0.2.29'),
+    previousWindow = await skillWindow('0.2.28')
+  const homes: {
+    name: string
+    paths: Awaited<ReturnType<typeof fixture>>
+    directory: string
+    previousExtension: string
+  }[] = []
+  for (const [name, { referenceKeysOf, lostFile }] of Object.entries(cases)) {
+    const paths = await fixture(context)
+    const directory = join(paths.homeRoot, '..')
+    const previousExtension = await installExtension(
+        directory,
+        'laststance.codebook-0.2.28',
+      ),
+      newerExtension = await installExtension(
+        directory,
+        'laststance.codebook-0.2.29',
+      )
+    await newerWindow.deployCursorSkill(
+      newerExtension,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const skillFolder = join(newerExtension, 'skills', 'codebook')
+    const receiptPath = join(paths.storageRoot, 'cursor-skill', 'receipt.json')
+    await writeFile(
+      receiptPath,
+      JSON.stringify({
+        ...JSON.parse(await readFile(receiptPath, 'utf8')),
+        ...referenceKeysOf(join(skillFolder, 'references')),
+      }),
+    )
+    await rm(join(skillFolder, lostFile))
+    homes.push({ name, paths, directory, previousExtension })
+  }
+
+  // Act
+  const reconnects: Record<string, string> = {},
+    publishersNamed: Record<string, string> = {}
+  for (const { name, paths, directory, previousExtension } of homes) {
+    reconnects[name] = await statusOrRefusalOf(
+      previousWindow.verifyManagedCursorSkill(
+        previousExtension,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+    )
+    publishersNamed[name] = await publisherNamedBy(paths.targetPath, directory)
+  }
+
+  // Assert
+  assert.deepEqual(
+    { reconnects, publishersNamed },
+    {
+      reconnects: {
+        pathsAsRecordsWithAReferenceMissing: 'current',
+        sizeAsTextWithAReferenceMissing: 'current',
+        sizeOfNoBytesWithAReferenceMissing: 'current',
+        pathsAsRecordsWithThePublisherGone: 'updated',
+      },
+      publishersNamed: {
+        pathsAsRecordsWithAReferenceMissing: join(
+          'laststance.codebook-0.2.29',
+          'skills',
+          'codebook',
+          'publish-wiki.mjs',
+        ),
+        sizeAsTextWithAReferenceMissing: join(
+          'laststance.codebook-0.2.29',
+          'skills',
+          'codebook',
+          'publish-wiki.mjs',
+        ),
+        sizeOfNoBytesWithAReferenceMissing: join(
+          'laststance.codebook-0.2.29',
+          'skills',
+          'codebook',
+          'publish-wiki.mjs',
+        ),
+        pathsAsRecordsWithThePublisherGone: join(
           'laststance.codebook-0.2.28',
           'skills',
           'codebook',
@@ -6959,6 +7190,90 @@ test('setup refuses an installation whose DeepWiki reference is empty, whitespac
         empty: [[], []],
         whitespaceOnly: [[], []],
         largerThanTheLimit: [[], []],
+      },
+    },
+  )
+})
+
+// Added by Cycle 0170 ship Step 7 (test coverage audit).
+// Value: protects=a learner whose installed extension holds a DeepWiki reference that is a link to a usable file outside the installation or a folder, or has lost its whole references folder: setup names that file with the sentence for a link, for what is no regular file, or for the first reference that is missing, says to install the VSIX again, and writes nothing; fails_when=setup's bounded look at a reference (Cycle 0170: lookAtSkillFile with a limit in place of regularFile) answers a link or a folder with another sentence or takes it as usable, or the folder check takes a missing references folder for one that is no folder; why_new=the setup tests of a reference cover a missing, empty, whitespace-only or oversized file and a references folder that is a link or a file, none a reference file that is a link or a folder, nor a missing references folder (the test above names a link at a reference's path as its no_claim); seam=none; no_claim=a junction or a FIFO at a reference's path, and the reconnect (it runs the same looks); where this user may not create a link (Windows without the right) the test skips
+test('setup refuses an installation whose DeepWiki reference is a link to a usable file or a folder with the sentence for each, names the first reference as missing when the references folder is gone, and writes nothing', async (context) => {
+  // Arrange: one home per damage, each with its own installation: its DeepWiki reference a link to a usable file outside it, its DeepWiki reference a folder that holds a file, or no references folder at all.
+  const damages: Record<
+    string,
+    (referencesFolder: string, outsideFolder: string) => Promise<boolean>
+  > = {
+    linkToAUsableFile: async (referencesFolder, outsideFolder) => {
+      await writeFile(join(outsideFolder, 'deepwiki.md'), '# DeepWiki\n')
+      await rm(join(referencesFolder, 'deepwiki.md'))
+      return createLinkIfAllowed(
+        join(outsideFolder, 'deepwiki.md'),
+        join(referencesFolder, 'deepwiki.md'),
+      )
+    },
+    folder: async (referencesFolder) => {
+      await rm(join(referencesFolder, 'deepwiki.md'))
+      await mkdir(join(referencesFolder, 'deepwiki.md'))
+      await writeFile(
+        join(referencesFolder, 'deepwiki.md', 'notes.md'),
+        '# notes\n',
+      )
+      return true
+    },
+    referencesFolderGone: async (referencesFolder) => {
+      // not cleanup: the Arrange takes the installation's whole references folder away, as a damaged installation can leave it.
+      await rm(referencesFolder, { recursive: true })
+      return true
+    },
+  }
+  const installations: {
+    name: string
+    paths: Awaited<ReturnType<typeof fixture>>
+    extensionPath: string
+  }[] = []
+  for (const [name, damage] of Object.entries(damages)) {
+    const paths = await fixture(context)
+    const extensionPath = await installExtension(
+      join(paths.homeRoot, '..'),
+      'laststance.codebook-0.2.31',
+    )
+    const isDamaged = await damage(
+      join(extensionPath, 'skills', 'codebook', 'references'),
+      join(paths.homeRoot, '..'),
+    )
+    // Only the link may be refused: Windows lets no user without the right create one.
+    if (!isDamaged) return context.skip(LINK_NOT_ALLOWED)
+    installations.push({ name, paths, extensionPath })
+  }
+
+  // Act
+  const setups: Record<string, string> = {},
+    writtenByTheRefusals: Record<string, string[][]> = {}
+  for (const { name, paths, extensionPath } of installations) {
+    setups[name] = (
+      await statusOrRefusalOf(
+        deployCursorSkill(extensionPath, paths.storageRoot, paths.homeRoot),
+      )
+    ).replace(extensionPath, '<installation>')
+    writtenByTheRefusals[name] = [
+      await readdir(paths.homeRoot),
+      await readdir(paths.storageRoot),
+    ]
+  }
+
+  // Assert
+  assert.deepEqual(
+    { setups, writtenByTheRefusals },
+    {
+      setups: {
+        linkToAUsableFile: `Codebook will not read through a link: ${join('<installation>', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        folder: `Codebook will not change a non-regular skill file: ${join('<installation>', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        referencesFolderGone: `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'browser-and-server-runs.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+      },
+      writtenByTheRefusals: {
+        linkToAUsableFile: [[], []],
+        folder: [[], []],
+        referencesFolderGone: [[], []],
       },
     },
   )

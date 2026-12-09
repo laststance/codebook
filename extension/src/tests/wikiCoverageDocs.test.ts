@@ -51,7 +51,8 @@ test('the bundled skill 1.0.105 asks the Wiki generator to cite every included c
   )
 })
 
-// Value: protects=the learner's README says a Wiki run's scratch folder and an unpublished candidate stay where they are: Codebook never removes the folder, the chat deletes nothing in it and tells its path when the run starts and again when it ends, and 0.2.165's --discard is withdrawn, so a learner knows the scripts are theirs to delete after looking at them; fails_when=the README loses the never-removes clause, the start-and-end clause or the withdrawn sentence, names --discard anywhere but in that one sentence, or holds "publishing removes that folder"; no_claim=other words that say a step removes the scratch folder, what a chat removes or says (native checks N3 and N4), or what the publisher does (publishWiki.test.mjs)
+// Extended by Cycle 0170 ship Step 7: the may-delete sentence and the unpublished-candidate sentence of the scratch paragraph are pinned too.
+// Value: protects=the learner's README says a Wiki run's scratch folder and an unpublished candidate stay where they are: Codebook never removes the folder, the chat deletes nothing in it and tells its path when the run starts and again when it ends, the learner may delete a run's folder after looking at what it holds, a candidate that was not published stays where it is and the chat tells its path, and 0.2.165's --discard is withdrawn, so a learner knows the scripts are theirs to delete after looking at them; fails_when=the README loses the never-removes clause, the start-and-end clause, the may-delete sentence, the unpublished-candidate sentence or the withdrawn sentence, names --discard anywhere but in that one sentence, or holds "publishing removes that folder"; why_new=0.2.165's README said publishing removes the folder and told the learner to run --discard, and Cycle 0170 rewrote the paragraph; seam=none; no_claim=other words that say a step removes the scratch folder, what a chat removes or says (native checks N3 and N4), or what the publisher does (publishWiki.test.mjs)
 test('the README says Codebook never removes a Wiki run’s scratch folder, the chat deletes nothing in it and names it when the run starts and when it ends, and --discard is withdrawn', async () => {
   // Arrange / Act
   const readme = await readPackagedReadme()
@@ -65,6 +66,16 @@ test('the README says Codebook never removes a Wiki run’s scratch folder, the 
   assert.ok(
     readme.includes(
       "and the chat tells you the folder's path when the run starts and again when it ends.",
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      "You may delete a run's folder after looking at what it holds.",
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'A candidate that was not published also stays where it is, and the chat tells you its path.',
     ),
   )
   assert.ok(

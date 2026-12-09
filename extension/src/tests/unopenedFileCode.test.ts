@@ -79,7 +79,8 @@ test('a failed open counts as a file that cannot be opened at this moment for a 
   )
 })
 
-// Value: protects=the rule that closes the Cursor setup's reads: wherever a file of the setup that exists is opened, the three codes have a sentence; fails_when=a new place opens a file of the Cursor setup without asking the owner of the codes, so a held file reaches the learner there as the system's text or is taken for a file that is not Codebook's; why_new=Cycle 0046 row 310: the area closes by a rule, and the rule is pinned where files are opened; seam=none, the compiled files of the Cursor setup as text
+// Extended by Cycle 0170 ship Step 7: the card names what green does not prove (no_claim); no assertion changed.
+// Value: protects=the rule that closes the Cursor setup's reads: wherever a file of the setup that exists is opened, the three codes have a sentence; fails_when=a new place opens a file of the Cursor setup without asking the owner of the codes, so a held file reaches the learner there as the system's text or is taken for a file that is not Codebook's; why_new=Cycle 0046 row 310: the area closes by a rule, and the rule is pinned where files are opened; seam=none, the compiled files of the Cursor setup as text; no_claim=an open or a look reached through another name or a wrapper, which this text search of the compiled files does not see, and what each sentence says (the setup's refusal tests in cursorSkillDeployment.test.ts pin those)
 test('every place of the Cursor setup that opens a file that exists goes through the owner of the codes of a file that cannot be opened: the skill’s one reader, the catalog’s four opens and the rule of the two names; the two places that create a new file are the only other opens', async () => {
   // Act
   const places = {
