@@ -18,21 +18,30 @@ export type ShownInterpretation =
   }
 
 /**
- * Gives why a stop's own image was never taken, from the recorded capture of that stop: the reason it holds when the recording received no pixels for it.
- * Why it exists: the recording keeps showing the last earlier frame through a stop whose image is missing, so a server stop whose page had drawn nothing showed the page of an earlier moment beside the new stop's values (Cycle 0170, `/gstack-ship` pass 1). Called by {@link projectRecording} for the stop whose own recorded pause holds the playhead.
+ * Gives why a stop's own image was never taken, to show instead of what the film carried into the stop's pause from before it began.
+ * Why it exists: the recording keeps showing the last frame through a stop whose image is missing, so a server stop whose page had drawn nothing showed the page of an earlier moment beside the new stop's values (Cycle 0170, `/gstack-ship` pass 1); but the browser can go on drawing while the server is paused, and a frame recorded during the pause is the page at that time, so time decides, not the image's status (`/gstack-ship` pass 2). Called by {@link projectRecording} for the stop whose own recorded pause holds the playhead.
  * @param context - The saved study with its receipt times, or `undefined` for the film alone.
- * @param snapshotId - The stop whose recorded pause holds the playhead; `undefined` when none does.
- * @returns The reason of that stop's capture when it has one and no pixels; otherwise `undefined`.
- * @example missingStopImageReason(context, 'server-session:1') // => 'The browser had not drawn the requested page yet: …'
+ * @param stop - The stop whose recorded pause holds the playhead, with the time its pause began; `undefined` when none does.
+ * @param shownSinceMs - When the frame or gap the film shows at the playhead was recorded; `undefined` when it shows nothing yet.
+ * @returns
+ * - The reason of that stop's capture, when it has one and no pixels and the film shows something recorded before the pause began, or nothing
+ * - `undefined` when no stop's pause holds the playhead, the stop's image is not missing for a reason, or the film shows a frame or gap recorded at or after the pause began
+ * @example
+ * // A stop paused from 4,000 ms without an image, a frame recorded at 500 ms and another at 4,200 ms:
+ * missingStopImageReason(context, { id: 'server-session:1', elapsedMs: 4000 }, 500) // => 'The browser had not drawn the requested page yet: …'
+ * missingStopImageReason(context, { id: 'server-session:1', elapsedMs: 4000 }, 4200) // => undefined
  */
 function missingStopImageReason(
   context: RecordingContext | undefined,
-  snapshotId: string | undefined,
+  stop: { id: string; elapsedMs: number } | undefined,
+  shownSinceMs: number | undefined,
 ): string | undefined {
-  if (snapshotId === undefined) return undefined
+  // What the film recorded once the pause began is that moment's page, shown as usual.
+  if (!stop || (shownSinceMs !== undefined && shownSinceMs >= stop.elapsedMs))
+    return undefined
   return context?.phases.find(
     (phase) =>
-      phase.snapshotId === snapshotId &&
+      phase.snapshotId === stop.id &&
       phase.hash === undefined &&
       phase.reason !== undefined,
   )?.reason
@@ -49,7 +58,7 @@ function missingStopImageReason(
  * @returns
  * - `observation`: the stop selected at that time with the explanations shown there, or `undefined` when no stop is selected
  * - `laterInterpretations`: the last committed stop's explanations that are later than the playhead and not shown, each with `availableMs` (`null` when it was saved after the recording ended)
- * - `frame`, `missing`, `debugger`, `pauseConfirmed`, `rendererConfirmed`, `contextStatus`: the recorded facts at that time; inside the recorded pause of a stop whose own image was never taken, no `frame` and that stop's reason in `missing`
+ * - `frame`, `missing`, `debugger`, `pauseConfirmed`, `rendererConfirmed`, `contextStatus`: the recorded facts at that time; inside the recorded pause of a stop whose own image was never taken, a frame or gap recorded before the pause began is replaced by no `frame` and that stop's reason in `missing`, and one recorded during the pause is shown as usual
  * @throws When the position is outside the verified range, or the context belongs to another recording.
  * @example
  * // A stop committed at 500 ms and held until 900 ms, explained at 700 ms:
@@ -78,16 +87,20 @@ export function projectRecording(
       context.study.profile !== index.header.profile)
   )
     throw new Error('Playback context belongs to another recording.')
-  let frame: RecordingFrame | undefined, missing: string | undefined
+  let frame: RecordingFrame | undefined,
+    missing: string | undefined,
+    shownSinceMs: number | undefined
   for (const entry of index.entries) {
     if (entry.elapsedMs > positionMs) break
     if (entry.type === 'frame') {
       frame = entry
       missing = undefined
+      shownSinceMs = entry.elapsedMs
     }
     if (entry.type === 'gap') {
       missing = entry.reason
       frame = undefined
+      shownSinceMs = entry.elapsedMs
     }
   }
   const observed = context?.study.observations
@@ -105,10 +118,11 @@ export function projectRecording(
         positionMs >= interval.startMs &&
         positionMs < interval.endMs)),
   )
-  // At a stop whose own image was never taken the replay says why there and shows no earlier frame, as the Study pane does at that stop.
+  // At a stop whose own image was never taken the replay says why there instead of what was recorded before its pause began, as the Study pane does at that stop.
   const missingStopImage = missingStopImageReason(
     context,
-    hasHistoricalState ? observed?.id : undefined,
+    hasHistoricalState ? observed : undefined,
+    shownSinceMs,
   )
   if (missingStopImage !== undefined) {
     frame = undefined

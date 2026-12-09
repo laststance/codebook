@@ -263,6 +263,103 @@ test('the replay at a server stop whose page had not drawn shows the not-drawn s
   assert.equal(afterPause.missing, undefined)
 })
 
+// Value: protects=Cycle 0170 /gstack-ship pass 2 (outside voice, Codex structured P1): at a server stop whose image is missing for a reason, time decides what the replay shows: the browser can go on drawing while the server is paused, so a frame recorded at or after the pause began (4,200 ms inside the pause from 4,000 to 5,000 ms) shows from its own time with no missing sentence, while at the commit (4,000 ms) the frame recorded before the pause (500 ms) is still replaced by the not-drawn sentence; fails_when=the projection clears every frame inside the pause by the stop's image status (pass 1 hid the 4,200 ms frame at 4,200 and 4,500 ms and showed it only at 5,000 ms), or shows the 500 ms frame at the commit; no_claim=the Study pane's drawing and the stream recorder's timing
+test('the replay at a server stop without an image shows a frame recorded during its pause from that frame’s time, and the not-drawn sentence before it', () => {
+  // Arrange: a frame at 500 ms, the server stop committed at 4000 ms without an image, a frame the browser drew at 4200 ms while the server was paused, continued at 5000 ms.
+  const study = pageNotDrawnStudy()
+  const server = study.observations.find(
+    (observation) => observation.participant === 'server',
+  )!
+  const events: RecordedEvent[] = [
+    {
+      sequence: 1,
+      type: 'capture.requested',
+      elapsedMs: 3990,
+      wallTime: '2026-12-09T00:00:03.990Z',
+      detail: { phase: 'paused-server', pause: server.pause },
+    },
+    {
+      sequence: 2,
+      type: 'capture.unavailable',
+      elapsedMs: 3995,
+      wallTime: '2026-12-09T00:00:03.995Z',
+      detail: {
+        phase: 'paused-server',
+        pause: server.pause,
+        timeoutMs: 3000,
+        reason: 'page-not-drawn',
+      },
+    },
+    {
+      sequence: 3,
+      type: 'continue.accepted',
+      elapsedMs: 5000,
+      wallTime: '2026-12-09T00:00:05.000Z',
+      detail: {},
+    },
+  ]
+  const context = buildRecordingContext(study, events, 1)
+  const earlierFrame = {
+    type: 'frame' as const,
+    sequence: 1,
+    elapsedMs: 500,
+    hash: sha256('frame at 500 ms'),
+    byteLength: 68,
+    width: 1,
+    height: 1,
+    kind: 'stream' as const,
+  }
+  const frameDuringPause = {
+    type: 'frame' as const,
+    sequence: 2,
+    elapsedMs: 4200,
+    hash: sha256('frame at 4200 ms'),
+    byteLength: 68,
+    width: 1,
+    height: 1,
+    kind: 'stream' as const,
+  }
+  const index: RecordingIndex = {
+    header: {
+      version: context.version,
+      workspaceKey: study.workspaceKey,
+      studyId: study.id,
+      instanceId: study.instanceId,
+      runId: study.runId,
+      runtimeId: study.runId,
+      profile: study.profile,
+      sourceBuild: {
+        revision: 'test',
+        dirty: false,
+        sourceHash: sha256('test source'),
+      },
+      createdAt: study.createdAt,
+      startedMs: 0,
+      clock: 'runtime-receipt-ms',
+      sampleIntervalMs: 50,
+      owner: { pid: 1, hostname: 'test', sessionId: study.instanceId },
+    },
+    entries: [earlierFrame, frameDuringPause],
+    status: 'finalized',
+    endMs: 8000,
+    lastVerifiedMs: 8000,
+  }
+  // Act
+  const atCommit = projectRecording(index, context, 4000)
+  const atFrameDuringPause = projectRecording(index, context, 4200)
+  const laterInPause = projectRecording(index, context, 4500)
+  // Assert
+  assert.equal(server.elapsedMs, 4000)
+  assert.equal(atCommit.frame, undefined)
+  assert.equal(atCommit.missing, NOT_DRAWN_SENTENCE)
+  assert.equal(atFrameDuringPause.frame?.elapsedMs, 4200)
+  assert.equal(atFrameDuringPause.missing, undefined)
+  assert.equal(atFrameDuringPause.observation?.id, server.id)
+  assert.equal(laterInPause.frame?.elapsedMs, 4200)
+  assert.equal(laterInPause.missing, undefined)
+  assert.equal(laterInPause.rendererConfirmed, false)
+})
+
 // Value: protects=Cycle 0170 Task 11, `pageDrawn` and format 27 go together and the field sits on a server pause only; fails_when=a format 26 study keeps the field, a format 27 study holds none, or a browser pause holds it; no_claim=the run's own choice of the field
 test('pageDrawn exists in format 27 only, on a server observation, and a format 27 study holds one', () => {
   const inBaseFormat = {
