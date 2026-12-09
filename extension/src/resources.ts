@@ -766,7 +766,7 @@ export async function readResource(
         historical: true,
         pause: snapshot.pause,
         elapsedMs: snapshot.elapsedMs,
-        // Only the labels the snapshot carries (a server-render pause's labels; `pageRequests` at a pause of a run with operations); a pause without them gains no key.
+        // Only the labels the snapshot carries (a server-render pause's labels; `pageRequests` at a pause of a run with operations; `pageDrawn: false` at a server stop the browser had drawn nothing for); a pause without them gains no key.
         ...pauseLabelOf(snapshot),
         // Only for a stop the debugger bound on another line than declared: the sentence that names the paused line.
         ...(boundPlace?.place && { place: boundPlace.place }),

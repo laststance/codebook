@@ -328,7 +328,7 @@ export async function configuredRuntimeHarness(
      */
     holdNavigation?: boolean
     /**
-     * With {@link holdNavigation}: while a `Page.navigate` is held, the page's channel also holds each `Runtime` and `Debugger` command Chrome sends to the renderer's main thread (every one outside {@link CHROME_IO_CHANNEL_METHODS}) until the navigation is answered, as Chrome 154 does while a document navigation waits for its response (Cycle 0158 Task 24).
+     * With {@link holdNavigation}: while a `Page.navigate` is held, the page's channel also holds each `Runtime` and `Debugger` command Chrome sends to the renderer's main thread (every one outside {@link CHROME_IO_CHANNEL_METHODS}), and the renderer's `Page.getFrameTree` and `Page.createIsolatedWorld`, until the navigation is answered, as Chrome 154 does while a document navigation waits for its response (Cycle 0158 Task 24).
      */
     navigationHoldsRendererCommands?: boolean
     /** The path the main frame lands on after the nth `Page.navigate` of a saved-session run (zero-based), when it differs from `navigationLandsOn`; later navigations use `navigationLandsOn`. */
@@ -481,8 +481,10 @@ export async function configuredRuntimeHarness(
     holdScreenshot?: boolean
     /** The screenshot requests (counted from 1 over the run) the stand-in page leaves unanswered until the request's bound, as a page paused in the middle of a frame does: each fails with the client's timeout error. */
     timedOutScreenshots?: readonly number[]
-    /** What the stand-in page answers for its paint entries ({@link PAGE_PAINT_ENTRIES_EXPRESSION}): `[]` for a page that has drawn nothing yet, `'refused'` for a read that fails. Unset, the read gets the answer of any other expression, which is no list. */
-    pagePaints?: readonly string[] | 'refused'
+    /** What the stand-in page answers for its paint entries ({@link PAGE_PAINT_ENTRIES_EXPRESSION}): `[]` for a page that has drawn nothing yet, `'refused'` for a read that fails, `'unanswered'` for a read the page never answers (it fails at the client's bound). Unset, the read gets the answer of any other expression, which is no list. */
+    pagePaints?: readonly string[] | 'refused' | 'unanswered'
+    /** What becomes of the document a server stop's paint read is bound to: `'new-document'` makes the main frame hold another document from the first timed-out screenshot on, while the isolated world made before it still answers (so only the second identity read can tell); `'world-lost'` makes every read in an isolated world fail, as a world whose document went away does; `'world-refused'` makes `Page.createIsolatedWorld` fail. Unset, the document stays and its world answers. */
+    paintReadDocument?: 'new-document' | 'world-lost' | 'world-refused'
     /** Makes the stand-in page refuse `Network.enable` with this message, as an editor's page channel without the Network domain does; by default the page enables it. */
     networkEnableRefusal?: string
     /** How the stand-in page answers the flush before a pause's `pageRequests` fact (the run's only quiet `Performance.getMetrics`): `timed-out` fails it with the client's timeout error, as an answer later than its bound does; `refused` fails it with an error answer. By default it answers at once. */
@@ -990,6 +992,18 @@ export async function configuredRuntimeHarness(
   const pageSubscriptions: string[] = []
   /** The timeout each flush before a `pageRequests` fact asked for, in order. */
   const pageRequestFlushTimeouts: (number | undefined)[] = []
+  /** Each isolated world the run made, in order: its frame, its name, the context it got and how many screenshots the page was asked for before it. */
+  const isolatedWorlds: {
+    frameId: string | undefined
+    worldName: string | undefined
+    contextId: number
+    screenshotsBefore: number
+  }[] = []
+  /** Each read of the paint entries, in order: the context it asked for (`undefined`: the page's own world) and its bound. */
+  const paintReads: {
+    contextId: number | undefined
+    timeoutMs: number | undefined
+  }[] = []
   /** Holds the answer of the next flush until a test releases it ({@link holdPageRequestFlush}); `undefined` while no flush is to be held. */
   let pageRequestFlushHold: Promise<void> | undefined
   let networkEnableRequests = 0
@@ -1670,6 +1684,9 @@ export async function configuredRuntimeHarness(
         functionDeclaration?: string
         arguments?: { value?: Record<string, unknown> }[]
         source?: string
+        contextId?: number
+        frameId?: string
+        worldName?: string
       },
       timeout?: number,
     ) {
@@ -1678,7 +1695,9 @@ export async function configuredRuntimeHarness(
       if (
         options.navigationHoldsRendererCommands &&
         heldNavigations.length > 0 &&
-        /^(?:Runtime|Debugger)\./.test(method) &&
+        /^(?:Runtime\.|Debugger\.|Page\.getFrameTree$|Page\.createIsolatedWorld$)/.test(
+          method,
+        ) &&
         !CHROME_IO_CHANNEL_METHODS.has(method)
       )
         await new Promise<void>((release, reject) => {
@@ -1719,13 +1738,47 @@ export async function configuredRuntimeHarness(
       }
       if (method === 'Runtime.evaluate')
         evaluatedExpressions.push(parameters?.expression ?? '')
-      // A read of the paint entries a test makes fail, as a page whose document is gone fails it.
+      // The main frame's document: its loader is the one the last commit named.
+      if (method === 'Page.getFrameTree')
+        return {
+          frameTree: {
+            frame: { id: 'main', loaderId: `loader-${navigationCount}` },
+          },
+        }
+      // An isolated world made in the main frame's document, unless a test makes the page refuse it.
+      if (method === 'Page.createIsolatedWorld') {
+        if (options.paintReadDocument === 'world-refused')
+          throw new Error('No frame for given id found')
+        const contextId = isolatedWorlds.length + 1
+        isolatedWorlds.push({
+          frameId: parameters?.frameId,
+          worldName: parameters?.worldName,
+          contextId,
+          screenshotsBefore: screenshotCount,
+        })
+        return { executionContextId: contextId }
+      }
       if (
         method === 'Runtime.evaluate' &&
-        parameters?.expression === PAGE_PAINT_ENTRIES_EXPRESSION &&
-        options.pagePaints === 'refused'
-      )
-        throw new Error('Cannot find context with specified id')
+        parameters?.expression === PAGE_PAINT_ENTRIES_EXPRESSION
+      ) {
+        paintReads.push({ contextId: parameters.contextId, timeoutMs: timeout })
+        // A read of the paint entries a test makes fail, as a page whose document is gone fails it; a read in a world a test made lose its document fails the same way.
+        if (
+          options.pagePaints === 'refused' ||
+          (parameters.contextId !== undefined &&
+            options.paintReadDocument === 'world-lost')
+        )
+          throw new Error('Cannot find context with specified id')
+        // A read the page never answers fails at the client's bound, as the real channel's timer ends it.
+        if (options.pagePaints === 'unanswered')
+          return new Promise<never>((_resolve, reject) => {
+            setTimeout(
+              () => reject(new CdpRequestTimeoutError(method)),
+              timeout ?? 0,
+            )
+          })
+      }
       // The page enables its Network domain unless a test makes it refuse, as an editor without the domain does.
       if (method === 'Network.enable') {
         networkEnableRequests++
@@ -2011,8 +2064,11 @@ export async function configuredRuntimeHarness(
             rejectHeldScreenshot = reject
           })
         // A request the page never answers fails as the client's bound ends it.
-        if (options.timedOutScreenshots?.includes(screenshotCount))
+        if (options.timedOutScreenshots?.includes(screenshotCount)) {
+          // Another document commits while the screenshot waits: the frame tree names its loader from now on.
+          if (options.paintReadDocument === 'new-document') navigationCount++
           throw new CdpRequestTimeoutError(method)
+        }
         return { data: screenshot }
       }
       if (method === 'Input.dispatchKeyEvent') {
@@ -3322,6 +3378,10 @@ export async function configuredRuntimeHarness(
     pageSubscriptions,
     /** The timeout each flush before a pause's `pageRequests` fact asked for, in order. */
     pageRequestFlushTimeouts,
+    /** Each isolated world the run made, in order, with the screenshots asked for before it. */
+    isolatedWorlds,
+    /** Each read of the paint entries, in order: the context it asked for and its bound. */
+    paintReads,
     /** Keeps the answer of the next flush before a pause's `pageRequests` fact back until the returned function is called, as a page connection still delivering its earlier events does. @example const releaseFlush = harness.holdPageRequestFlush() */
     holdPageRequestFlush(): () => void {
       let release = (): void => {}

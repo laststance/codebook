@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
+import { readResource } from '../resources'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
@@ -10,7 +11,9 @@ import {
   hitOnLine,
   PAGES_SERVER_RETURN_LINE,
   pagesServerRun,
+  type PagesServerRunOptions,
 } from './utils/pagesServerRunHarness'
+import { retainStoppedRun } from './utils/retainStoppedRun'
 
 const OPERATION_ACTION = 'repository-operation'
 /** The screenshot a Pages server stop's pause takes: after the image before the entry request. */
@@ -190,14 +193,14 @@ test('a server stop whose page draws no image in time keeps its committed values
   )
 })
 
-/** Runs the Pages server stop whose screenshot times out on a page that answers its paint entries as `pagePaints` says, continues it and stops the run; the same steps as the test above. */
+/** Runs the Pages server stop whose screenshot times out, on a page that answers its paint entries and keeps or replaces its document as `page` says, continues it and stops the run; the same steps as the test above. */
 async function serverStopImageTimedOut(
   context: TestContext,
-  pagePaints: readonly string[] | 'refused',
+  page: Pick<PagesServerRunOptions, 'pagePaints' | 'paintReadDocument'>,
 ) {
   const harness = await pagesServerRun(context, {
     timedOutScreenshots: [SERVER_STOP_SCREENSHOT],
-    pagePaints,
+    ...page,
   })
   const prepared = harness.run.prepare()
   await armedEntry(harness)
@@ -218,13 +221,15 @@ async function serverStopImageTimedOut(
     'the run went on to its end',
   )
   await harness.run.stop()
-  return { stop, view: harness.run.view() }
+  return { harness, stop, view: harness.run.view() }
 }
 
 // protects=Cycle 0170 Task 11 (Cursor runs 84c4ee7d and c890714a): a server stop whose screenshot times out on a page that has drawn nothing yet (its paint entries read []) owes no image, so its capture reads absent with the not-drawn sentence, its snapshot carries pageDrawn false, and the run ends complete and demonstrated; fails_when=the capture reads failed, the snapshot lacks pageDrawn, or the outcome is incomplete or partial; no_claim=Chrome's own frame scheduling (E1 in .gstack/tmp/c170/e1-paint shows the empty list and the timeout together)
 test('a server stop that paused before the page drew anything owes no image, and the run ends complete', async (context) => {
   // Arrange and Act
-  const { stop, view } = await serverStopImageTimedOut(context, [])
+  const { stop, view } = await serverStopImageTimedOut(context, {
+    pagePaints: [],
+  })
   // Assert
   assert.deepEqual(plain(view.failures), [])
   assert.equal(stop.values['value:count'], 3)
@@ -244,11 +249,38 @@ test('a server stop that paused before the page drew anything owes no image, and
   )
 })
 
-// protects=Cycle 0170 Task 11: only a page that answers an empty list of paint entries makes a timed-out server stop image absent; a page that painted, or a read that fails, keeps the image failed and the run partial; fails_when=either case reads absent, carries pageDrawn or ends complete; no_claim=a real page
-for (const pagePaints of [['first-paint'], 'refused'] as const)
-  test(`a server stop image that timed out stays failed and partial when the paint read answers ${JSON.stringify(pagePaints)}`, async (context) => {
+// Value: protects=Cycle 0170 /gstack-ship pass 1 (Codex P1, outside voice): the paint read that excuses a server stop's image is bound to the document the image was requested for: before the stop's screenshot (the first one) the run makes an isolated world named codebook-paint-read in the main frame, and the read asks that world's context with the 1 s bound, so page code cannot answer it and a later document cannot; fails_when=the world is made after the screenshot or not at all, the read goes to the page's own world (contextId undefined), or its bound is not 1 s; no_claim=Chrome's isolated worlds themselves (the stand-in page numbers its worlds from 1)
+test('the paint read of a server stop runs in an isolated world made in the main frame before the stop’s screenshot', async (context) => {
+  // Arrange and Act
+  const { harness } = await serverStopImageTimedOut(context, {
+    pagePaints: [],
+  })
+  // Assert
+  assert.deepEqual(plain(harness.isolatedWorlds), [
+    {
+      frameId: 'main',
+      worldName: 'codebook-paint-read',
+      contextId: 1,
+      screenshotsBefore: 0,
+    },
+  ])
+  assert.deepEqual(plain(harness.paintReads), [
+    { contextId: 1, timeoutMs: 1_000 },
+  ])
+})
+
+// Value: protects=Cycle 0170 /gstack-ship pass 1 (Codex P1, outside voice): an empty paint list counts only when it is proven to be about the document the stop's image was requested for: another document committed while the screenshot waited (its world still answering), a world whose document went away, and a world the page refused to make each keep the image failed with the server sentence, no pageDrawn and the run partial; fails_when=any of them reads absent, carries pageDrawn or ends complete, as the read in the page's own world did; no_claim=how often Chrome commits a document during the 3 s wait
+for (const paintReadDocument of [
+  'new-document',
+  'world-lost',
+  'world-refused',
+] as const)
+  test(`a server stop image that timed out stays failed and partial when the paint read's document reads ${paintReadDocument}`, async (context) => {
     // Arrange and Act
-    const { stop, view } = await serverStopImageTimedOut(context, pagePaints)
+    const { stop, view } = await serverStopImageTimedOut(context, {
+      pagePaints: [],
+      paintReadDocument,
+    })
     // Assert
     assert.deepEqual(plain(view.failures), [])
     assert.equal(stop.pageDrawn, undefined)
@@ -259,3 +291,60 @@ for (const pagePaints of [['first-paint'], 'refused'] as const)
     assert.equal(view.captureOutcome, 'incomplete')
     assert.equal(view.finalOutcome, 'partial')
   })
+
+// protects=Cycle 0170 Task 11: only a page that answers an empty list of paint entries makes a timed-out server stop image absent; a page that painted, or a read that fails, keeps the image failed and the run partial; fails_when=either case reads absent, carries pageDrawn or ends complete; no_claim=a real page
+for (const pagePaints of [['first-paint'], 'refused'] as const)
+  test(`a server stop image that timed out stays failed and partial when the paint read answers ${JSON.stringify(pagePaints)}`, async (context) => {
+    // Arrange and Act
+    const { stop, view } = await serverStopImageTimedOut(context, {
+      pagePaints,
+    })
+    // Assert
+    assert.deepEqual(plain(view.failures), [])
+    assert.equal(stop.pageDrawn, undefined)
+    assert.deepEqual(plain(view.captures['paused-server']), {
+      status: 'failed',
+      error: SERVER_UNAVAILABLE_SENTENCE,
+    })
+    assert.equal(view.captureOutcome, 'incomplete')
+    assert.equal(view.finalOutcome, 'partial')
+  })
+
+// Value: protects=Cycle 0170 /gstack-ship pass 1 (specialist testing finding): a paint read the page never answers ends at its own 1 s bound (PAGE_PAINT_READ_TIMEOUT_MS), not the channel's 20 s default, the stop stays failed with the server sentence and no pageDrawn, and the run ends partial; fails_when=the read is sent without its bound or with another one, or the unanswered read reads absent; no_claim=the real channel's timer (the stand-in page fails the read at the bound it was given)
+test('a paint read the page never answers ends at its 1 s bound, and the server stop image stays failed and the run partial', async (context) => {
+  // Arrange and Act
+  const { harness, stop, view } = await serverStopImageTimedOut(context, {
+    pagePaints: 'unanswered',
+  })
+  // Assert
+  assert.deepEqual(plain(harness.paintReads), [
+    { contextId: 1, timeoutMs: 1_000 },
+  ])
+  assert.equal(stop.pageDrawn, undefined)
+  assert.deepEqual(plain(view.captures['paused-server']), {
+    status: 'failed',
+    error: SERVER_UNAVAILABLE_SENTENCE,
+  })
+  assert.equal(view.captureOutcome, 'incomplete')
+  assert.equal(view.finalOutcome, 'partial')
+})
+
+// Value: protects=Cycle 0170 /gstack-ship pass 1 (Codex P1, outside voice, red team): the help says the observation of a not-drawn server stop carries pageDrawn: false, so the run resource's observations[] and the inspection resource carry it as the snapshot does, and a chat reading either can tell why that stop has no image after a later stop replaced the phase's capture; fails_when=either resource drops the field (pauseLabelOf copied pageRequests only); no_claim=the snapshot resource, which spreads the whole snapshot
+test('the run resource and the inspection resource of a not-drawn server stop carry pageDrawn false', async (context) => {
+  // Arrange
+  const { harness } = await serverStopImageTimedOut(context, {
+    pagePaints: [],
+  })
+  const { service, record } = retainStoppedRun(
+    context,
+    harness.run,
+    harness.run.view().artifactDirectory,
+  )
+  // Act
+  const observation = service.state(record).observations[0]!
+  const inspection = await readResource(service, observation.inspectionUri)
+  // Assert
+  assert.equal(observation.pageDrawn, false)
+  assert.ok('text' in inspection)
+  assert.equal(JSON.parse(JSON.parse(inspection.text).content).pageDrawn, false)
+})

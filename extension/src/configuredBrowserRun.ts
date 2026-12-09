@@ -93,6 +93,7 @@ import {
   STOP_IMAGE_APPLICATION_NOT_YET_AVAILABLE_TEXT,
   PAGE_PAINT_ENTRIES_EXPRESSION,
   PAGE_PAINT_READ_TIMEOUT_MS,
+  PAGE_PAINT_WORLD_NAME,
   SERVER_STOP_IMAGE_UNAVAILABLE_TEXT,
   SERVER_STOP_PAGE_NOT_DRAWN_TEXT,
   STOP_IMAGE_UNAVAILABLE_TEXT,
@@ -375,6 +376,7 @@ import { isRecordedStop } from './utils/isRecordedStop'
 import { isRefreshedFrameAtStop } from './utils/isRefreshedFrameAtStop'
 import { isRscScriptUrl } from './utils/isRscScriptUrl'
 import { isSameGeneratedPosition } from './utils/isSameGeneratedPosition'
+import { isUndrawnPaintRead } from './utils/isUndrawnPaintRead'
 import type { TextMasker } from './utils/keptRequestPathOf'
 import { lastSourceUrlOf } from './utils/lastSourceUrlOf'
 import { launchDevelopmentServer } from './utils/launchDevelopmentServer'
@@ -837,6 +839,15 @@ type EntryLoadState = {
   readInFlight?: boolean
   /** The poll that reads the document state. */
   timer?: ReturnType<typeof setInterval>
+}
+/** The main frame's document as `Page.getFrameTree` names it: the frame and the loader of its committed document. */
+type MainFrameDocument = { frameId: string; loaderId: string }
+/** Where a server stop's paint read runs ({@link ConfiguredBrowserRun.openPaintReadWorld}): the document the stop's image was requested for, and an isolated world made in it before the request. */
+type PaintReadWorld = {
+  /** The main frame's document when the image was requested. */
+  document: MainFrameDocument
+  /** The isolated world's execution context: page code cannot answer in it, and a new document ends it. */
+  contextId: number
 }
 
 /** One script a runtime parsed for a declared stop's module: the sealed one, or the same module loaded for another webpack layer ({@link PreparedStop.instances}), each with the map that places its own generated code. */
@@ -18911,12 +18922,15 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       return
     }
     try {
+      // A server stop's paint read is bound to the document its image is requested for before the request is sent.
+      const paintReadWorld = await this.openPaintReadWorld(phase)
+      current()
       const requestedAtMs = Date.now()
       const data = await this.screenshotOrUnavailable(phase)
       current()
       if (data === undefined) {
         // A server stop that paused before the browser drew anything of the requested page owes no image: there was none to take (Task 11).
-        if (phase === 'paused-server' && (await this.isPageUndrawn())) {
+        if (paintReadWorld && (await this.isPageUndrawn(paintReadWorld))) {
           current()
           this.captures[phase] = {
             status: 'absent',
@@ -19021,25 +19035,98 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Says whether the page had drawn nothing yet, read from its paint entries after a server stop's image timed out.
-   * Why it exists: a server stop that pauses right after the requested page's document committed leaves the browser nothing to draw, so it makes no frame and the screenshot times out although no image was there to take (Cycle 0170, Task 11: Cursor runs 84c4ee7d and c890714a, and E1 in Chrome). Only a version 3 run reads it, whose study format can keep the answer. Called by {@link capture}.
-   * @returns `true` only when the page answers an empty list of paint entries; `false` for a page that painted, an older configuration, an error, a timeout or any other answer, which keeps the image failed.
-   * @example await this.isPageUndrawn() // => true while the server holds the requested page's first bytes
+   * Binds a server stop's paint read to the document its image is requested for, before the request: reads the main frame's document and makes an isolated world in it.
+   * Why it exists: a new document that commits while the screenshot waits answers an empty list of paint entries too, which would excuse the earlier stop's image (Cycle 0170, `/gstack-ship` pass 1). A read in this world answers only for this document: page code cannot answer it, and a new document ends the world. Only a version 3 run reads paint entries, whose study format can keep the answer. Called by {@link capture} before `Page.captureScreenshot`; each request is quiet and bounded by {@link PAGE_PAINT_READ_TIMEOUT_MS}.
+   * @param phase - The capture phase of the image; only `paused-server` gets a world.
+   * @returns
+   * - The document and the world's execution context
+   * - `undefined` for another phase, an older configuration, a page without its channel, or a frame tree or world that could not be read in time, so a timed-out image stays failed
+   * @example await this.openPaintReadWorld('paused-server') // => { document: { frameId: 'main', loaderId: 'loader-1' }, contextId: 7 }
    */
-  private async isPageUndrawn(): Promise<boolean> {
-    if (this.definition.configuration.version !== OPERATIONS_CONFIG_VERSION)
-      return false
-    const read = await this.requireCdp()
+  private async openPaintReadWorld(
+    phase: (typeof CONFIGURED_CAPTURE_PHASES)[number] | 'paused-server',
+  ): Promise<PaintReadWorld | undefined> {
+    const cdp = this.participants.browser.cdp
+    if (
+      phase !== 'paused-server' ||
+      !cdp ||
+      this.definition.configuration.version !== OPERATIONS_CONFIG_VERSION
+    )
+      return undefined
+    const requestedDocument = await this.mainFrameDocument(cdp)
+    if (!requestedDocument) return undefined
+    const world = await cdp
+      .requestQuietly(
+        'Page.createIsolatedWorld',
+        {
+          frameId: requestedDocument.frameId,
+          worldName: PAGE_PAINT_WORLD_NAME,
+        },
+        PAGE_PAINT_READ_TIMEOUT_MS,
+      )
+      // Without its own world the read could be answered by the page's code or by a later document.
+      .catch(() => undefined)
+    return (
+      world && {
+        document: requestedDocument,
+        contextId: world.executionContextId,
+      }
+    )
+  }
+
+  /**
+   * Reads which document the main frame holds, for {@link openPaintReadWorld} before a server stop's image is requested and for {@link isPageUndrawn} after the paint read.
+   * @param cdp - The page's channel.
+   * @returns
+   * - The main frame's id and the loader of its committed document
+   * - `undefined` when the frame tree could not be read in time or names no loader
+   * @example await this.mainFrameDocument(cdp) // => { frameId: 'main', loaderId: 'loader-1' }
+   */
+  private async mainFrameDocument(
+    cdp: Cdp,
+  ): Promise<MainFrameDocument | undefined> {
+    const tree = await cdp
+      .requestQuietly(
+        'Page.getFrameTree',
+        undefined,
+        PAGE_PAINT_READ_TIMEOUT_MS,
+      )
+      .catch(() => undefined)
+    const frame = tree?.frameTree.frame
+    // A missing identity proves nothing about which document a read answered for.
+    return frame?.id && frame.loaderId
+      ? { frameId: frame.id, loaderId: frame.loaderId }
+      : undefined
+  }
+
+  /**
+   * Says whether the page had drawn nothing yet, read from its paint entries in the isolated world of the document the stop's image was requested for, after that image timed out.
+   * Why it exists: a server stop that pauses after the requested page's document committed and before the browser drew anything of it (a server that sent the headers or the head, then paused) leaves the browser nothing to draw, so it makes no frame and the screenshot times out although no image was there to take (Cycle 0170, Task 11: Cursor runs 84c4ee7d and c890714a, and E1 in Chrome). A stop that holds the response before the document commits gets no answer, because Chrome holds the read until the commit. Called by {@link capture}.
+   * @param world - The document and isolated world {@link openPaintReadWorld} made before the image was requested.
+   * @returns `true` only when the read in that world answers an empty list of paint entries and the main frame still holds that same document afterwards; `false` for a page that painted, a world that is gone, an error, a timeout, another document or any other answer, which keeps the image failed.
+   * @example await this.isPageUndrawn(world) // => true while the server holds the page after its document committed and before the browser drew anything of it
+   */
+  private async isPageUndrawn(world: PaintReadWorld): Promise<boolean> {
+    const cdp = this.requireCdp()
+    const read = await cdp
       .requestQuietly(
         'Runtime.evaluate',
-        { expression: PAGE_PAINT_ENTRIES_EXPRESSION, returnByValue: true },
+        {
+          expression: PAGE_PAINT_ENTRIES_EXPRESSION,
+          returnByValue: true,
+          contextId: world.contextId,
+        },
         PAGE_PAINT_READ_TIMEOUT_MS,
       )
       // A read that fails says nothing about the page: the image stays failed.
       .catch(() => undefined)
-    if (!read || read.exceptionDetails) return false
-    const value: unknown = read.result.value
-    return Array.isArray(value) && value.length === 0
+    if (!isUndrawnPaintRead(read)) return false
+    // The answer counts only for the document the image was requested for: a document committed since is another page.
+    const after = await this.mainFrameDocument(cdp)
+    return (
+      after?.frameId === world.document.frameId &&
+      after.loaderId === world.document.loaderId
+    )
   }
 
   /** Reveals only the committed immutable source through the shared reader and drains its accepted presentation work on cleanup. @example await run.reveal(snapshot) */
