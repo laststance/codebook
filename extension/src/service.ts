@@ -3837,9 +3837,11 @@ export class StudyService {
     try {
       const context = buildRecordingContext(
         archive,
-        // The journal masks at write; this keeps the context free of a secret that a later journal change would let through.
-        this.maskLearnerSecretsInData(record.runtime?.view().events ?? []),
+        // The journal as journaled: masking it whole would mask the generated fields the context joins on (an entry's type, a capture's phase) when a learner secret is entered later in the run (Cycle 0171).
+        record.runtime?.view().events ?? [],
         historyRevision,
+        // The only free text the context copies from the journal is masked by the secrets known now.
+        (text) => this.maskLearnerSecretsInText(text),
       )
       const saved = await this.recordings.saveContext(context)
       // A newer history/annotation owns success even when this older filesystem write finishes last.

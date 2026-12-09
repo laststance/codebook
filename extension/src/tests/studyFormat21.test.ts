@@ -399,7 +399,7 @@ test('a replay reopened after a window reload names the press operation and keep
     study.workspaceKey,
   ).readStudy(study.id)
   const context21 = validateRecordingContext(
-    buildRecordingContext(reopened, [], 1),
+    buildRecordingContext(reopened, [], 1, (text) => text),
     study.workspaceKey,
   )
   const marks = projectReplayOperations(context21, {

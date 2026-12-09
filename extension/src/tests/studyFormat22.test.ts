@@ -175,7 +175,7 @@ test('a replay reopened after a window reload keeps the stops in order with thei
     study.workspaceKey,
   ).readStudy(study.id)
   const recording = validateRecordingContext(
-    buildRecordingContext(reopened, [], 1),
+    buildRecordingContext(reopened, [], 1, (text) => text),
     study.workspaceKey,
   )
   const marks = projectReplayOperations(recording, { startMs: 0, endMs: 7000 })

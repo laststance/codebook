@@ -129,6 +129,7 @@ function olderCrossRuntimeRecording(
       ...serverJournal,
     ),
     1,
+    (text) => text,
   )
   const stored = validateRecordingContext(
     JSON.parse(JSON.stringify(built)),
@@ -314,6 +315,7 @@ test('in a study with one observation an image entry that names no stop gives th
             detail: { phase: 'paused-browser' },
           }),
           1,
+          (text) => text,
         ),
       ),
     ),
@@ -372,6 +374,7 @@ test('with two observations of a phase an image entry that names no stop gives n
             },
           ),
           1,
+          (text) => text,
         ),
       ),
     ),
@@ -421,7 +424,9 @@ test('a stop whose image was never requested takes no saved sentence, and the re
     ),
   }
   const stored = validateRecordingContext(
-    JSON.parse(JSON.stringify(buildRecordingContext(study, [], 1))),
+    JSON.parse(
+      JSON.stringify(buildRecordingContext(study, [], 1, (text) => text)),
+    ),
     study.workspaceKey,
   )
   // Act
@@ -471,6 +476,7 @@ test('a stop whose image was never requested keeps its pause time, passes valida
       },
     }),
     1,
+    (text) => text,
   )
   // Act
   const stored = validateRecordingContext(
@@ -631,6 +637,7 @@ test('a stop whose image was withheld after its request takes the withheld sente
             },
           ),
           1,
+          (text) => text,
         ),
       ),
     ),

@@ -214,7 +214,7 @@ test('the replay at a server stop whose page had not drawn shows the not-drawn s
       detail: {},
     },
   ]
-  const context = buildRecordingContext(study, events, 1)
+  const context = buildRecordingContext(study, events, 1, (text) => text)
   const earlierFrame = {
     type: 'frame' as const,
     sequence: 1,
@@ -300,7 +300,7 @@ test('the replay at a server stop without an image shows a frame recorded during
       detail: {},
     },
   ]
-  const context = buildRecordingContext(study, events, 1)
+  const context = buildRecordingContext(study, events, 1, (text) => text)
   const earlierFrame = {
     type: 'frame' as const,
     sequence: 1,
@@ -416,7 +416,7 @@ function imageRequestedBeforeCommit(frames: number[]) {
       detail: {},
     },
   ]
-  const context = buildRecordingContext(study, events, 1)
+  const context = buildRecordingContext(study, events, 1, (text) => text)
   const index: RecordingIndex = {
     header: {
       version: context.version,
@@ -600,7 +600,7 @@ function pausedBeforeImageRequest(
       detail: {},
     },
   ]
-  const context = buildRecordingContext(study, events, 1)
+  const context = buildRecordingContext(study, events, 1, (text) => text)
   const index: RecordingIndex = {
     header: {
       version: context.version,
@@ -794,7 +794,7 @@ test('the replay context gives no pause time to a stop whose image arrived, nor 
     },
   ]
   // Act
-  const context = buildRecordingContext(study, events, 1)
+  const context = buildRecordingContext(study, events, 1, (text) => text)
   // Assert
   const browserPhase = context.phases.find(
     (phase) => phase.snapshotId === browser.id,
@@ -989,7 +989,7 @@ test('the replay at a not-drawn server stop shows the not-drawn sentence when a 
       detail: {},
     },
   ]
-  const context = buildRecordingContext(study, events, 1)
+  const context = buildRecordingContext(study, events, 1, (text) => text)
   const index: RecordingIndex = {
     header: {
       version: context.version,

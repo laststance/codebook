@@ -280,7 +280,7 @@ test('a static-page study reopened after a window reload names and shows its pag
   const library = new LearningLibrary(directory, study.workspaceKey)
   const reopened = await library.readStudy(study.id)
   const recording = validateRecordingContext(
-    buildRecordingContext(reopened, [], 1),
+    buildRecordingContext(reopened, [], 1, (text) => text),
     study.workspaceKey,
   )
   const files = (await readdir(directory)).sort()

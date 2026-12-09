@@ -123,7 +123,12 @@ async function configuredRecordingHarness(
     sequence: index + 1,
     wallTime: '2026-09-20T00:00:10.000Z',
   }))
-  const recordingContext = buildRecordingContext(study, events, 1)
+  const recordingContext = buildRecordingContext(
+    study,
+    events,
+    1,
+    (text) => text,
+  )
   return { directory, study, library, store, binding, events, recordingContext }
 }
 
@@ -314,7 +319,9 @@ test('configured late explanations require their own matching context and never 
   // Act
   await library.saveStudy(changed)
   await assert.rejects(store.readContext(study.id), /matching context/)
-  await store.saveContext(buildRecordingContext(changed, events, 2))
+  await store.saveContext(
+    buildRecordingContext(changed, events, 2, (text) => text),
+  )
   const saved = await store.readContext(study.id),
     projection = projectRecording(
       await store.read(study.id),
@@ -403,6 +410,7 @@ test('reopened historical replay clears source and native state at the sealed re
       },
     ],
     1,
+    (text) => text,
   )
   const writer = await store.start(binding, 0)
   writer.frame({ bytes: png, elapsedMs: 100, kind: 'stream' })

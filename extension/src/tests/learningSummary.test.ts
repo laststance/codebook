@@ -96,7 +96,9 @@ test('old recordings keep an explicit absent summary while saved learning surviv
     study.workspaceKey,
   )
   const context = validateRecordingContext(
-    JSON.parse(JSON.stringify(buildRecordingContext(archive, [], 1))),
+    JSON.parse(
+      JSON.stringify(buildRecordingContext(archive, [], 1, (text) => text)),
+    ),
     study.workspaceKey,
   )
   // Assert
@@ -180,7 +182,7 @@ test('a verified result link survives archive and recording reload and seeks to 
     explanationId: interpretation.id,
     createdAt: interpretation.createdAt,
   }
-  const context = buildRecordingContext(study, [], 1)
+  const context = buildRecordingContext(study, [], 1, (text) => text)
   const afterPhase = context.phases.find((phase) => phase.phase === 'after')
   if (!afterPhase) throw new Error('Expected an after recording phase.')
   afterPhase.requestedMs = 3000
@@ -245,7 +247,7 @@ for (const mutation of [
       explanationId: interpretation.id,
       createdAt: interpretation.createdAt,
     }
-    const context = buildRecordingContext(study, [], 1)
+    const context = buildRecordingContext(study, [], 1, (text) => text)
     const afterPhase = context.phases.find((phase) => phase.phase === 'after')
     if (!afterPhase) throw new Error('Expected an after recording phase.')
     afterPhase.requestedMs = 3000
@@ -298,7 +300,7 @@ for (const mutation of [
       explanationId: interpretation.id,
       createdAt: interpretation.createdAt,
     }
-    const context = buildRecordingContext(study, [], 1),
+    const context = buildRecordingContext(study, [], 1, (text) => text),
       changed = structuredClone(study.learningSummary)
     const sourceReference = changed.content.steps[0]?.reference
     if (!sourceReference || !('snapshotUri' in sourceReference))

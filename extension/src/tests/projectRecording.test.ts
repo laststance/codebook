@@ -78,6 +78,7 @@ test("a stop's explanation saved while its pause was held is shown when the play
         { type: 'continue.accepted', elapsedMs: 3000, detail: {} },
       ),
       1,
+      (text) => text,
     )
 
   // Act
@@ -111,6 +112,7 @@ test('an explanation carries no note about its saved time once the playhead has 
         { type: 'continue.accepted', elapsedMs: 3000, detail: {} },
       ),
       1,
+      (text) => text,
     )
 
   // Act
@@ -161,6 +163,7 @@ test("every explanation saved before a stop's pause ended is shown at that stop"
       { type: 'continue.accepted', elapsedMs: 3000, detail: {} },
     ),
     1,
+    (text) => text,
   )
 
   // Act
@@ -198,6 +201,7 @@ test("a stop's first explanation saved after its pause ended is shown at the sto
         },
       ),
       1,
+      (text) => text,
     )
 
   // Act
@@ -224,6 +228,7 @@ test("a stop's first explanation saved after the recording ended is shown at the
       study,
       journal({ type: 'continue.accepted', elapsedMs: 3000, detail: {} }),
       1,
+      (text) => text,
     )
 
   // Act
@@ -257,6 +262,7 @@ test("a stop's first explanation whose receipt is later than the film's end says
         },
       ),
       1,
+      (text) => text,
     )
 
   // Act
@@ -299,6 +305,7 @@ test('a revision saved after the result stays under Later annotations at the sto
       },
     ),
     1,
+    (text) => text,
   )
 
   // Act
@@ -358,6 +365,7 @@ test('between two stops an explanation is shown only from the time it was saved'
         detail: { id: firstExplanationId, snapshotId: firstStopId },
       }),
       1,
+      (text) => text,
     ),
     film = filmEndingAt8000(study, 2)
 
@@ -400,6 +408,7 @@ test('a stop whose pause the recording did not seal shows its first explanation 
         detail: { id: firstExplanationId, snapshotId: firstStopId },
       }),
       1,
+      (text) => text,
     )
 
   // Act

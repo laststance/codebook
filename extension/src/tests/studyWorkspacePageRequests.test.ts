@@ -208,7 +208,7 @@ test('a replay shows a stop’s page request sentence from that stop’s recorde
   // Arrange
   const study = factsOnFirstTwoPauses(createOperationsStudy().workspaceKey)
   const context = validateRecordingContext(
-    buildRecordingContext(study, [], 1),
+    buildRecordingContext(study, [], 1, (text) => text),
     study.workspaceKey,
   )
   const index = recordingIndexOf(study)

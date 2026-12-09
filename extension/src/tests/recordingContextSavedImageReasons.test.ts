@@ -81,6 +81,7 @@ test('reopening an older recording reads the saved sentence at a stop whose imag
         },
       ],
       1,
+      (text) => text,
     ),
   )
   const contextPath = join(store.path(study.id, 3), RECORDING_CONTEXT_FILE)

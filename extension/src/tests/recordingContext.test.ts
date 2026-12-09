@@ -731,6 +731,7 @@ test('context rejects source tampering, rewritten availability and a hash from a
         study,
         harness.runtime.evidence.events,
         revision,
+        (text) => text,
       )
     // Act / Assert
     const changed = structuredClone(context)
