@@ -66,7 +66,7 @@ test('maskRunSecrets masks both hunter and mask in one pass without corrupting [
   )
 })
 
-// Value: protects=Cycle 0172 Task 1 preservation of validated inspection:<index> references in valuePaths, unavailableValues[].path and capturedFacts[].path when "inspection" is a secret, while still masking an exact match or out-of-range index; fails_when=inspection:0 becomes [masked]:0 or an out-of-range index stays unmasked; no_claim=keys outside those three fields
+// Value: protects=Cycle 0172 Task 1 preservation of validated closed-set inspection:<index> slot aliases in valuePaths, unavailableValues[].path and capturedFacts[].path when "inspection" or "inspection:0" is a secret, while still masking out-of-range indices; fails_when=inspection:0 becomes [masked]:0 or [masked], or an out-of-range index stays unmasked; no_claim=keys outside those three fields
 test('maskRunSecretsDeep keeps valid inspection:<index> references intact under a secret named inspection', () => {
   // Arrange
   const payload = {
@@ -77,7 +77,10 @@ test('maskRunSecretsDeep keeps valid inspection:<index> references intact under 
 
   // Act
   const withPrefixSecret = maskRunSecretsDeep(payload, new Set(['inspection']))
-  const withExactSecret = maskRunSecretsDeep(payload, new Set(['inspection:0']))
+  const withExactSecret = maskRunSecretsDeep(
+    payload,
+    new Set(['inspection:0', `inspection:${REPOSITORY_INSPECTION_LIMIT}`]),
+  )
 
   // Assert
   assert.deepEqual(withPrefixSecret, {
@@ -85,7 +88,8 @@ test('maskRunSecretsDeep keeps valid inspection:<index> references intact under 
     unavailableValues: [{ path: 'inspection:1', reason: '[masked] failed' }],
     capturedFacts: [{ path: 'inspection:2', value: '[masked] value' }],
   })
-  assert.equal(withExactSecret.valuePaths[0], '[masked]')
+  assert.equal(withExactSecret.valuePaths[0], 'inspection:0')
+  assert.equal(withExactSecret.valuePaths[1], '[masked]')
 })
 
 // Value: protects=Cycle 0172 Task 1 safe truncation for zero/short budgets, [masked] token integrity, and UTF-16 surrogate pair integrity; fails_when=limitChars <= 0 returns text, short limit exceeds limitChars, [masked] is cut in half, or a lone high surrogate is emitted; no_claim=byte-length limits (tested separately in maskLearningSummaryText)

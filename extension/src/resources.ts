@@ -622,14 +622,16 @@ export async function readResource(
       .filter((event) => event.sequence > cursor)
       .slice(0, EVENT_PAGE_SIZE)
     const last = page.at(-1)?.sequence ?? cursor
+    const nextUri = events.some((event) => event.sequence > last)
+      ? service.uri(record.id, `events/${last}`)
+      : undefined
+    if (nextUri) assertSafeUnpagedResourceUri(nextUri, secretSnapshot.secrets)
     return {
       ...json({
         events: page.map((event) =>
           projectEventForResource(event, secretSnapshot.secrets),
         ),
-        nextUri: events.some((event) => event.sequence > last)
-          ? service.uri(record.id, `events/${last}`)
-          : undefined,
+        nextUri,
         afterSequence: cursor,
         lastSequence: last,
       }),

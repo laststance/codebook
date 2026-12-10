@@ -1,4 +1,4 @@
-import { lstat, mkdir } from 'node:fs/promises'
+import { lstat, mkdir, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 
 import { PRIVATE_DIRECTORY_MODE } from '../constants'
@@ -81,6 +81,27 @@ function orderedDirsToSync(
   return [...combined].sort((left, right) => left.length - right.length)
 }
 
+/** Resolves a directory candidate to its concrete sync path and stat: rejects symlinks/non-directories at `target`, in `createdSet`, or inside `durableRoot`, while resolving symlinked external parents (e.g. macOS `/tmp -> /private/tmp`) via `realpath`. */
+async function resolveSyncTarget(
+  dir: string,
+  mustBeRealDir: boolean,
+  forceSync: boolean,
+): Promise<
+  { path: string; stat: Awaited<ReturnType<typeof lstat>> } | undefined
+> {
+  const stat = await lstat(dir, { bigint: true })
+  if (stat.isDirectory()) return { path: dir, stat }
+  if (mustBeRealDir)
+    throw new Error(`Durable storage path is not a directory: ${dir}.`)
+  if (!stat.isSymbolicLink()) return undefined
+  const realDir = await realpath(dir)
+  const realStat = await lstat(realDir, { bigint: true })
+  if (realStat.isDirectory()) return { path: realDir, stat: realStat }
+  if (forceSync)
+    throw new Error(`Durable storage path is not a directory: ${realDir}.`)
+  return undefined
+}
+
 /**
  * Ensures `directoryPath` exists with private permissions and calls {@link syncDirectory} top-down from `durableRoot` (and any existing parent receiving new subdirectories) through `directoryPath`, caching each directory only after its sync succeeds and bypassing the cache whenever `mkdir` inserted new child entries.
  * Why it exists: creating nested storage directories with `mkdir(..., { recursive: true })` leaves new directory entries unsynced until every created parent and its already-existing parent are flushed; called by {@link withStorageLock}, {@link LearningLibrary} and {@link RecordingStore}.
@@ -93,9 +114,11 @@ export async function ensureDurableDirectory(
   durableRoot?: string,
 ): Promise<void> {
   const target = resolve(directoryPath)
+  const stopAt = durableRoot ? resolve(durableRoot) : undefined
   const { existingParent, createdDirs } =
     await collectMissingDirectories(target)
   await mkdir(target, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  const createdSet = new Set<string>(createdDirs)
   const forceSync = new Set<string>(createdDirs)
   if (existingParent !== undefined) forceSync.add(existingParent)
   const dirs = orderedDirsToSync(
@@ -104,21 +127,25 @@ export async function ensureDurableDirectory(
     createdDirs,
   )
   for (const dir of dirs) {
-    const stat = await lstat(dir, { bigint: true })
-    if (!stat.isDirectory()) {
-      if (forceSync.has(dir))
-        throw new Error(`Durable storage path is not a directory: ${dir}.`)
-      continue
-    }
+    const mustBeRealDir =
+      dir === target || createdSet.has(dir) || isInsideDurableRoot(dir, stopAt)
+    const resolved = await resolveSyncTarget(
+      dir,
+      mustBeRealDir,
+      forceSync.has(dir),
+    )
+    if (!resolved) continue
     const cacheKey =
-      stat.ino !== 0n ? `${stat.dev}:${stat.ino}:${dir}` : undefined
+      resolved.stat.ino !== 0n
+        ? `${resolved.stat.dev}:${resolved.stat.ino}:${resolved.path}`
+        : undefined
     if (
       !forceSync.has(dir) &&
       cacheKey !== undefined &&
       syncedDirectoryKeys.has(cacheKey)
     )
       continue
-    await syncDirectory(dir)
+    await syncDirectory(resolved.path)
     if (cacheKey !== undefined) syncedDirectoryKeys.add(cacheKey)
   }
 }

@@ -1189,5 +1189,18 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
     )
     assert.equal(unreadableRemoval.outcome, 'nothing-moved')
     await chmod(pointerPath, 0o600)
+
+    // Act & Assert 6: ensureDurableDirectory succeeds under a symlinked external parent (like macOS /tmp) and rejects a pre-existing symlink at target.
+    const symlinkedParent = join(directory, 'external-parent-link')
+    const realParent = join(directory, 'real-external-parent')
+    await ensureDurableDirectory(realParent)
+    await symlink(realParent, symlinkedParent)
+    await ensureDurableDirectory(join(symlinkedParent, 'child-storage'))
+    const symlinkedTarget = join(directory, 'symlink-target')
+    await symlink(realParent, symlinkedTarget)
+    await assert.rejects(
+      () => ensureDurableDirectory(symlinkedTarget, directory),
+      /not a directory/i,
+    )
   }
 })

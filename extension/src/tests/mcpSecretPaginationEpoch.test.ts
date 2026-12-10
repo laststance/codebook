@@ -702,4 +702,21 @@ test('unpaged MCP resources stay single-pass without double-masking, redact coll
     (entry) => entry.type === 'viewport.sent',
   )
   assert.equal(viewportEvent?.detail?.hash, REDACTION_MASK)
+
+  // Registering an event page's `nextUri` as a learner secret refuses the page rather than leaking `nextUri` verbatim under `masked: true`.
+  for (let extra = 0; extra < 60; extra += 1) {
+    run.record.runtime!.evidence.record('capture.requested', {
+      phase: 'before',
+    })
+  }
+  const pagedEvents = await client.readResource({ uri: eventsUri })
+  const pagedParsed = JSON.parse(
+    (pagedEvents.contents[0] as { text: string }).text,
+  ) as { nextUri?: string }
+  assert.ok(pagedParsed.nextUri)
+  await run.service.registerLearnerSecrets([pagedParsed.nextUri])
+  await assert.rejects(
+    () => client.readResource({ uri: eventsUri }),
+    /learner secret/i,
+  )
 })

@@ -191,15 +191,14 @@ export async function assertPointerContextAdvancesCanonical(
   }
 }
 
-/** Verifies staged recording context schema, semantic validity, archive correspondence, and append-only monotonicity against any existing canonical `context.json`. */
-async function assertMonotonicPointerContext(
+/** Parses and validates a staged recording context against its commit pointer and paired `stagedStudy`, returning the validated context without checking existing canonical `context.json`. */
+function decodeAndVerifyPointerContext(
   contextBytes: Buffer,
-  contextCanonicalPath: string,
   expectedStudyHash: string,
   stagedStudy: RetainedStudy,
   studyId: string,
   workspaceKey: string,
-): Promise<void> {
+): RecordingContext {
   const staged = validateRecordingContext(
     JSON.parse(contextBytes.toString()),
     workspaceKey,
@@ -215,11 +214,7 @@ async function assertMonotonicPointerContext(
       'Committed recording context disagrees with its commit pointer.',
     )
   assertPairedFormat28Captures(stagedStudy, staged)
-  await assertPointerContextAdvancesCanonical(
-    contextBytes,
-    staged,
-    contextCanonicalPath,
-  )
+  return staged
 }
 
 /**
@@ -288,8 +283,18 @@ export function assertPointerMetadataMatchesArchive(options: {
   return metadata
 }
 
-/** Decodes staged archive bytes and verifies that its identity and format version match the commit pointer. */
-function decodePointerArchive(
+/**
+ * Decodes pointer-referenced archive bytes and verifies that its identity and format version match the commit pointer, throwing {@link EvidenceIntegrityError} on any parse/schema/version mismatch so forged `{ version: 99 }` bytes on a readable-version pointer never masquerade as a newer Codebook study.
+ * Why it exists: shared by {@link assertMonotonicPointerCommit} during recovery and {@link LearningLibrary} pointer-backed reads (`catalogEntryFromPointer`, `readArchiveFromPointer`).
+ * @param archiveBytes - Raw archive bytes verified against the pointer's hash.
+ * @param studyId - Expected study id.
+ * @param workspaceKey - Expected workspace key.
+ * @param studyVersion - Expected readable study format version from the pointer.
+ * @returns The decoded {@link RetainedStudy}.
+ * @throws {@link EvidenceIntegrityError} on decode, identity, or format mismatch.
+ * @example decodePointerArchive(bytes, pointer.studyId, workspaceKey, pointer.studyVersion)
+ */
+export function decodePointerArchive(
   archiveBytes: Buffer,
   studyId: string,
   workspaceKey: string,
@@ -386,10 +391,10 @@ export async function assertMonotonicPointerCommit(options: {
     }
   }
   if (!options.contextBytes || !options.contextCanonicalPath) return
+  let stagedContext: RecordingContext
   try {
-    await assertMonotonicPointerContext(
+    stagedContext = decodeAndVerifyPointerContext(
       options.contextBytes,
-      options.contextCanonicalPath,
       options.archiveHash,
       stagedStudy,
       options.studyId,
@@ -398,4 +403,9 @@ export async function assertMonotonicPointerCommit(options: {
   } catch (error) {
     wrapPointerValidationError('recording context', error)
   }
+  await assertPointerContextAdvancesCanonical(
+    options.contextBytes,
+    stagedContext,
+    options.contextCanonicalPath,
+  )
 }

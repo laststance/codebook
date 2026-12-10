@@ -57,6 +57,7 @@ import { type StudyCatalogEntry } from './studySchemas'
 import {
   assertAdvancesExistingCanonicalArchive,
   assertPointerMetadataMatchesArchive,
+  decodePointerArchive,
   highestCanonicalArchiveVersion,
 } from './utils/assertMonotonicPointerCommit'
 import { assertReadableStudyFormat } from './utils/assertReadableStudyFormat'
@@ -595,9 +596,10 @@ export class LearningLibrary {
     }
     const unread = this.entryListedUnread(pointerEntry, archiveMember.stat)
     if (unread) return unread
-    const archiveStudy = this.parseArchiveBytes(
+    const archiveStudy = decodePointerArchive(
       archiveMember.bytes,
       entry.id,
+      this.workspaceKey,
       storage.version,
     )
     // Enforce same-format checkpoint ancestry on staged pointer reads so a stale rollback pointer rejected by recovery cannot be listed as validated.
@@ -1195,9 +1197,10 @@ export class LearningLibrary {
       throw new EvidenceIntegrityError(
         'Committed study archive byte length disagrees with its commit pointer.',
       )
-    const study = this.parseArchiveBytes(
+    const study = decodePointerArchive(
       member.bytes,
       identity,
+      this.workspaceKey,
       storage.version,
     )
     // Enforce same-format checkpoint ancestry on staged pointer reads so a stale rollback pointer rejected by recovery is never served.

@@ -29,7 +29,6 @@ import {
   findFirstWriteStudySecretLeak,
   hasNewlyKnownSecretInCapture,
   hasNewlyKnownSecretInStudyReason,
-  hasUnmaskedLearnerSecret,
 } from './hasNewlyKnownSecretInObservation'
 import { removeWriterRecordsOfSealedRecordings } from './removeWriterRecordsOfSealedRecordings'
 import { StaleSecretSnapshotError } from './secretWriteGate'
@@ -413,7 +412,8 @@ function isRemaskedNonTerminalReason(
     return true
   return (
     rawReason !== undefined &&
-    hasUnmaskedLearnerSecret(priorArchive.reason, secrets) &&
+    formatMaskedBoundedText(rawReason, new Set(), MAX_UI_TEXT_CHARS) ===
+      priorArchive.reason &&
     formatMaskedBoundedText(rawReason, secrets, MAX_UI_TEXT_CHARS) ===
       archive.reason
   )
