@@ -709,15 +709,15 @@ test('Antigravity PreInvocation does not advance checkpoint state when AGENTS.md
 
 // Value: protects=.agents/hooks.json staying tracked despite user-global ignore rules on .agents while keeping other local .agents files ignored; fails_when=.gitignore omits the .agents whitelist or shares private .agents/skills files; no_claim=developer-local .gitignore_global rules
 test('repository .gitignore shares .agents/hooks.json while ignoring other files under .agents', () => {
-  // Arrange / Act
+  // Arrange / Act: --no-index evaluates ignore rules even after .agents/hooks.json is tracked in Git.
   const hooksQuiet = spawnSync(
     'git',
-    ['check-ignore', '--quiet', '.agents/hooks.json'],
+    ['check-ignore', '--no-index', '--quiet', '.agents/hooks.json'],
     { cwd: root, encoding: 'utf8' },
   )
   const hooksVerbose = spawnSync(
     'git',
-    ['check-ignore', '-v', '.agents/hooks.json'],
+    ['check-ignore', '--no-index', '-v', '.agents/hooks.json'],
     { cwd: root, encoding: 'utf8' },
   )
   const [hooksSource, , hooksRule] = hooksVerbose.stdout
@@ -725,7 +725,7 @@ test('repository .gitignore shares .agents/hooks.json while ignoring other files
     .split(':')
   const localSkillDecision = spawnSync(
     'git',
-    ['check-ignore', '-v', '.agents/skills/local/SKILL.md'],
+    ['check-ignore', '--no-index', '-v', '.agents/skills/local/SKILL.md'],
     { cwd: root, encoding: 'utf8' },
   )
   const [skillSource, , skillRule] = localSkillDecision.stdout
