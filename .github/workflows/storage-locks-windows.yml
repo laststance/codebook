@@ -120,6 +120,7 @@ on:
       - extension/src/utils/devinSetupRefusalSentence.ts
       - extension/src/utils/dropSecondNameOfMovedFile.ts
       - extension/src/utils/dropSecondNameOfOneFile.ts
+      - extension/src/utils/ensureDurableDirectory.ts
       - extension/src/utils/environmentVariable.ts
       - extension/src/utils/hashFileSha256.ts
       - extension/src/utils/isFolderOfItsOwn.ts
@@ -167,6 +168,7 @@ on:
       - extension/src/utils/startOverBy.ts
       - extension/src/utils/stepPastNoRealFolder.ts
       - extension/src/utils/storageLockHeldError.ts
+      - extension/src/utils/syncDirectory.ts
       - extension/src/utils/systemErrorCode.ts
       - extension/src/utils/trimMatchingEnds.ts
       - extension/src/utils/unopenedFileCode.ts

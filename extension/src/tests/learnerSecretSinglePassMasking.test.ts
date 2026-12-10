@@ -1,0 +1,310 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import {
+  LEARNING_SUMMARY_LIMITS,
+  MAX_EXPLANATION_CHARS,
+  REDACTION_MASK,
+  REPLAY_DEBUG_TEXT_LIMIT_CHARS,
+  REPLAY_DEBUG_TRUNCATION_MARKER,
+  REPOSITORY_INSPECTION_LIMIT,
+} from '../constants'
+import type { LearningSummary } from '../learningSummarySchemas'
+import { Evidence } from '../runtimeSupport/evidence'
+import { cutToSavedTextLimit } from '../utils/cutToSavedTextLimit'
+import { formatMaskedBoundedText } from '../utils/formatMaskedBoundedText'
+import { hasUnmaskedLearnerSecret } from '../utils/hasNewlyKnownSecretInObservation'
+import { isExactSecretScalar } from '../utils/isExactSecretScalar'
+import { maskLearningSummaryText } from '../utils/maskLearningSummaryText'
+import { maskRunSecrets, maskRunSecretsDeep } from '../utils/maskRunSecrets'
+import { maskStoredFact } from '../utils/maskStoredFact'
+
+import { removeTestFolder } from './utils/removeTestFolder'
+
+// Value: protects=Cycle 0172 Task 1 order-independent interval-union masking for equal-length overlapping secrets and adjacent non-overlapping matches; fails_when=insertion order changes the output or adjacent non-overlapping matches merge into one mask; no_claim=encoding expansion (covered by learnerSecretMaskingForms.test.ts)
+test('maskRunSecrets merges overlapping spans identically in either order and keeps adjacent matches distinct', () => {
+  // Arrange
+  const firstOrder = new Set(['abcd', 'cdef'])
+  const reverseOrder = new Set(['cdef', 'abcd'])
+  const adjacent = new Set(['abcd', 'efgh'])
+
+  // Act
+  const overlapA = maskRunSecrets('x abcdef y', firstOrder)
+  const overlapB = maskRunSecrets('x abcdef y', reverseOrder)
+  const sideBySide = maskRunSecrets('x abcdefgh y', adjacent)
+
+  // Assert
+  assert.equal(overlapA, 'x [masked] y')
+  assert.equal(overlapB, 'x [masked] y')
+  assert.equal(sideBySide, 'x [masked][masked] y')
+})
+
+// Value: protects=Cycle 0172 Task 1 single-pass masking never re-masks a generated [masked] token when "mask" or "masked" is also a learner secret; fails_when=a second pass turns [masked] into [[masked]ed]; no_claim=already-persisted disk text re-read through a second unrelated masker
+test('maskRunSecrets masks both hunter and mask in one pass without corrupting [masked]', () => {
+  // Arrange
+  const secrets = new Set(['tulip', 'mask', 'masked'])
+
+  // Act
+  const masked = maskRunSecrets('field tulip and mask and masked', secrets)
+
+  // Assert
+  assert.equal(masked, 'field [masked] and [masked] and [masked]')
+  // Re-masking an already-masked string stays strictly idempotent (never `[[masked]ed]`).
+  assert.equal(
+    maskRunSecrets(masked, secrets),
+    'field [masked] and [masked] and [masked]',
+  )
+})
+
+// Value: protects=Cycle 0172 Task 1 preservation of validated inspection:<index> references in valuePaths, unavailableValues[].path and capturedFacts[].path when "inspection" is a secret, while still masking an exact match or out-of-range index; fails_when=inspection:0 becomes [masked]:0 or an out-of-range index stays unmasked; no_claim=keys outside those three fields
+test('maskRunSecretsDeep keeps valid inspection:<index> references intact under a secret named inspection', () => {
+  // Arrange
+  const payload = {
+    valuePaths: ['inspection:0', `inspection:${REPOSITORY_INSPECTION_LIMIT}`],
+    unavailableValues: [{ path: 'inspection:1', reason: 'inspection failed' }],
+    capturedFacts: [{ path: 'inspection:2', value: 'inspection value' }],
+  }
+
+  // Act
+  const withPrefixSecret = maskRunSecretsDeep(payload, new Set(['inspection']))
+  const withExactSecret = maskRunSecretsDeep(payload, new Set(['inspection:0']))
+
+  // Assert
+  assert.deepEqual(withPrefixSecret, {
+    valuePaths: ['inspection:0', `[masked]:${REPOSITORY_INSPECTION_LIMIT}`],
+    unavailableValues: [{ path: 'inspection:1', reason: '[masked] failed' }],
+    capturedFacts: [{ path: 'inspection:2', value: '[masked] value' }],
+  })
+  assert.equal(withExactSecret.valuePaths[0], '[masked]')
+})
+
+// Value: protects=Cycle 0172 Task 1 safe truncation for zero/short budgets, [masked] token integrity, and UTF-16 surrogate pair integrity; fails_when=limitChars <= 0 returns text, short limit exceeds limitChars, [masked] is cut in half, or a lone high surrogate is emitted; no_claim=byte-length limits (tested separately in maskLearningSummaryText)
+test('cutToSavedTextLimit respects zero and short budgets and never splits [masked] or UTF-16 surrogate pairs', () => {
+  // Arrange
+  const markerLength = REPLAY_DEBUG_TRUNCATION_MARKER.length
+  const withMask = `hello ${REDACTION_MASK} ${'w'.repeat(20)}`
+  const withEmoji = `abc😀${'d'.repeat(20)}`
+
+  // Act
+  const zero = cutToSavedTextLimit('abcdef', 0)
+  const tiny = cutToSavedTextLimit('abcdef', 1)
+  const exactMarker = cutToSavedTextLimit(
+    'a'.repeat(markerLength + 5),
+    markerLength,
+  )
+  const splitMask = cutToSavedTextLimit(withMask, 10 + markerLength)
+  const splitEmoji = cutToSavedTextLimit(withEmoji, 4 + markerLength)
+
+  // Assert
+  assert.equal(zero, '')
+  assert.equal(tiny, '…')
+  assert.equal(exactMarker, '…')
+  assert.equal(splitMask.length <= 10 + markerLength, true)
+  assert.equal(splitMask.includes('[mas'), false)
+  assert.equal(splitMask, `hello ${REPLAY_DEBUG_TRUNCATION_MARKER}`)
+  assert.equal(splitEmoji, `abc${REPLAY_DEBUG_TRUNCATION_MARKER}`)
+})
+
+// Value: protects=Cycle 0172 Codex Round 12 P1 #5: masking a 4,096-character debugger preview containing a 4-character secret bounds the masked result to the exact schema limit instead of overflowing; fails_when=replacement growth pushes the string past REPLAY_DEBUG_TEXT_LIMIT_CHARS; no_claim=live CDP preview capture
+test('formatMaskedBoundedText masks before bounding so secret expansion never overflows debugger text limits', () => {
+  // Arrange
+  const original = `${'a'.repeat(REPLAY_DEBUG_TEXT_LIMIT_CHARS - 8)}wxyz${'b'.repeat(4)}`
+
+  // Act
+  const bounded = formatMaskedBoundedText(
+    original,
+    new Set(['wxyz']),
+    REPLAY_DEBUG_TEXT_LIMIT_CHARS,
+  )
+
+  // Assert
+  assert.equal(bounded.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS, true)
+  assert.equal(bounded.includes('wxyz'), false)
+  assert.equal(bounded.endsWith(REPLAY_DEBUG_TRUNCATION_MARKER), true)
+})
+
+// Value: protects=Cycle 0172 Task 1 exact schema-constant bounds and UTF-8 byte shrinking in maskLearningSummaryText without dropping participants, steps, ids, from/to, evidence, or references; fails_when=multibyte CJK prose exceeds LEARNING_SUMMARY_LIMITS.bytes or drops structural fields; no_claim=terminal reference hash redaction (covered by studyFormat28.test.ts)
+test('maskLearningSummaryText enforces exact schema limits and shrinks multibyte UTF-8 prose without dropping structure', () => {
+  // Arrange
+  const longCjk = 'あ'.repeat(4_000)
+  const summary: LearningSummary = {
+    question: `${'q'.repeat(MAX_EXPLANATION_CHARS - 10)}maple-leaf`,
+    title: `${'t'.repeat(LEARNING_SUMMARY_LIMITS.titleChars)}maple-leaf`,
+    summary: `${longCjk} maple-leaf`,
+    participants: [
+      { id: 'browser', label: 'Browser maple-leaf' },
+      { id: 'server', label: 'Server handler' },
+    ],
+    steps: Array.from({ length: 6 }, (_, index) => ({
+      id: `step-${index + 1}`,
+      from: 'browser',
+      to: 'server',
+      label: `Step ${index + 1} maple-leaf`,
+      explanation: `${'漢'.repeat(1_500)} maple-leaf`,
+      evidence: 'source-derived' as const,
+    })),
+  }
+
+  // Act
+  const masked = maskLearningSummaryText(summary, (text) =>
+    maskRunSecrets(text, new Set(['maple-leaf'])),
+  )
+  const serialized = JSON.stringify(masked)
+
+  // Assert
+  assert.equal(serialized.includes('maple-leaf'), false)
+  assert.equal(masked.question.length <= MAX_EXPLANATION_CHARS, true)
+  assert.equal(masked.title.length <= LEARNING_SUMMARY_LIMITS.titleChars, true)
+  assert.equal(
+    Buffer.byteLength(serialized, 'utf8') <= LEARNING_SUMMARY_LIMITS.bytes,
+    true,
+  )
+  assert.equal(masked.participants.length, 2)
+  assert.equal(masked.steps.length, 6)
+  assert.deepEqual(
+    masked.steps.map((step) => [step.id, step.from, step.to, step.evidence]),
+    Array.from({ length: 6 }, (_, index) => [
+      `step-${index + 1}`,
+      'browser',
+      'server',
+      'source-derived',
+    ]),
+  )
+})
+
+// Value: protects=Cycle 0172 Task 1 dual scalar matching (logical OR of non-learner env mask and exact learner secret) without false-matching overlapping substrings like 420 for secret 42; fails_when=either source misses an exact scalar match or a partial numeric substring is masked; no_claim=string URL masking
+test('maskStoredFact masks exact numeric and boolean scalars from either non-learner env masks or learner secrets', () => {
+  // Arrange
+  const nonLearnerMask = (text: string): string =>
+    text === '8080' ? REDACTION_MASK : text
+  const learnerSecrets = new Set(['42', 'true'])
+
+  // Act & Assert
+  assert.equal(isExactSecretScalar(42, learnerSecrets), true)
+  assert.equal(isExactSecretScalar(420, learnerSecrets), false)
+  assert.equal(isExactSecretScalar(true, learnerSecrets), true)
+  assert.equal(isExactSecretScalar(false, learnerSecrets), false)
+  assert.equal(maskStoredFact(8080, nonLearnerMask, learnerSecrets), '[masked]')
+  assert.equal(maskStoredFact(42, nonLearnerMask, learnerSecrets), '[masked]')
+  assert.equal(maskStoredFact(true, nonLearnerMask, learnerSecrets), '[masked]')
+  assert.equal(maskStoredFact(420, nonLearnerMask, learnerSecrets), 420)
+  assert.equal(maskStoredFact(false, nonLearnerMask, learnerSecrets), false)
+})
+
+// Value: protects=Cycle 0172 Task 1 { type } marker redaction when marker type collides with a learner secret; fails_when={ type: 'object' } leaks 'object' when the learner typed 'object'; no_claim=Format 28 validation (covered by studyFormat28.test.ts)
+test('maskStoredFact replaces a colliding { type } marker with [masked] while keeping non-colliding markers', () => {
+  // Arrange
+  const passthrough = (text: string): string => text
+  const secrets = new Set(['object'])
+
+  // Act
+  const maskedObject = maskStoredFact({ type: 'object' }, passthrough, secrets)
+  const keptFunction = maskStoredFact(
+    { type: 'function' },
+    passthrough,
+    secrets,
+  )
+
+  // Assert
+  assert.equal(maskedObject, '[masked]')
+  assert.deepEqual(keptFunction, { type: 'function' })
+})
+
+// Value: protects=Cycle 0172 Task 2 in-memory 13-event Evidence.structuralEvents stays unmasked for internal joins while disk events.jsonl stays masked via unchanged maskJournalDetail; fails_when=any of the 13 consumer event types is missing or masked in structuralEvents, or events.jsonl leaks a secret; no_claim=live browser capture wiring
+test('Evidence keeps the 13 structural consumer events unmasked in memory while events.jsonl stays masked', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-structural-'))
+  context.after(() => removeTestFolder(directory))
+  const evidence = new Evidence(directory)
+  evidence.learnerSecrets = () => new Set(['snap-1', 'cedar-bark', 'sess-1'])
+
+  // Act
+  evidence.record('snapshot.committed', { snapshotId: 'snap-1' })
+  evidence.record('input.dispatched', {
+    operationIndex: 1,
+    extra: 'cedar-bark',
+  })
+  evidence.record('capture.requested', {
+    phase: 'paused-server',
+    pause: { sessionId: 'sess-1', generation: 1, threadId: 1 },
+  })
+  evidence.record('capture.response-received', {
+    phase: 'paused-server',
+    hash: 'a'.repeat(64),
+  })
+  evidence.record('capture.received', {
+    phase: 'paused-server',
+    renderer: { hash: 'a'.repeat(64) },
+  })
+  evidence.record('capture.failed', {
+    phase: 'paused-server',
+    reason: 'failed on cedar-bark',
+  })
+  evidence.record('capture.unavailable', {
+    phase: 'paused-server',
+    reason: 'page-not-drawn',
+  })
+  evidence.record('agent.explanation-saved', {
+    id: 'exp-1',
+    snapshotId: 'snap-1',
+  })
+  evidence.record('continue.accepted', { note: 'cedar-bark' })
+  evidence.record('cdp.resumed', { participant: 'server', generation: 1 })
+  evidence.record('session.terminated', { sessionId: 'sess-1' })
+  evidence.record('run.failed', { reason: 'cedar-bark' })
+  evidence.record('cleanup.started', { reason: 'cedar-bark' })
+  evidence.record('unrelated.event', { note: 'cedar-bark' })
+  await evidence.flush()
+  const diskJournal = await readFile(join(directory, 'events.jsonl'), 'utf8')
+
+  // Assert
+  assert.equal(evidence.structuralEvents.length, 13)
+  assert.deepEqual(
+    evidence.structuralEvents.map((event) => event.type),
+    [
+      'snapshot.committed',
+      'input.dispatched',
+      'capture.requested',
+      'capture.response-received',
+      'capture.received',
+      'capture.failed',
+      'capture.unavailable',
+      'agent.explanation-saved',
+      'continue.accepted',
+      'cdp.resumed',
+      'session.terminated',
+      'run.failed',
+      'cleanup.started',
+    ],
+  )
+  assert.deepEqual(evidence.structuralEvents[0]?.detail, {
+    snapshotId: 'snap-1',
+  })
+  assert.deepEqual(evidence.structuralEvents[1]?.detail, {
+    operationIndex: 1,
+  })
+  assert.deepEqual(evidence.structuralEvents[5]?.detail, {
+    phase: 'paused-server',
+    reason: 'failed on cedar-bark',
+  })
+  assert.equal(diskJournal.includes('cedar-bark'), false)
+  assert.equal(diskJournal.includes('snap-1'), false)
+  assert.equal(diskJournal.includes('sess-1'), false)
+})
+
+// Value: protects=Cycle 0172 Task 3 first-write privacy detector ignores secret substrings wholly enclosed inside [masked] while still flagging unmasked occurrences outside [masked]; fails_when=a learner secret "mask" false-positives on "[masked]" or misses a real unmasked "mask"; no_claim=non-string scalar checks
+test('hasUnmaskedLearnerSecret ignores secret spans inside [masked] and flags unmasked text outside it', () => {
+  // Arrange
+  const secrets = new Set(['mask', 'masked'])
+
+  // Act & Assert
+  assert.equal(hasUnmaskedLearnerSecret('token [masked] saved', secrets), false)
+  assert.equal(hasUnmaskedLearnerSecret('token mask saved', secrets), true)
+  assert.equal(
+    hasUnmaskedLearnerSecret('token [masked] and masked', secrets),
+    true,
+  )
+})

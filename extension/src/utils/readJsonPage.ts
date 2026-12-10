@@ -3,11 +3,16 @@ import { StudyError } from '../errors'
 import type { ResourceContent } from '../resources'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
+/** Default instruction prose carried by every paged JSON resource envelope. */
+export const JSON_PAGE_READING_TEXT =
+  'Concatenate content from all returned pages in order, then parse JSON. A page alone is not complete evidence.'
+
 /** Bounds selected evidence for resource readers without losing bytes or mixing revisions; callers supply freshly authorized content. @example readJsonPage('codebook://instance/item/inspection', { state: null }) */
 export function readJsonPage(
   baseUri: string,
   value: unknown,
   page?: string,
+  readingText: string = JSON_PAGE_READING_TEXT,
 ): ResourceContent {
   const bytes = Buffer.from(JSON.stringify(value), 'utf8'),
     contentHash = sha256(bytes)
@@ -52,8 +57,7 @@ export function readJsonPage(
         end < bytes.length
           ? `${baseUri}/pages/${contentHash}/${end}`
           : undefined,
-      reading:
-        'Concatenate content from all returned pages in order, then parse JSON. A page alone is not complete evidence.',
+      reading: readingText,
     }),
   }
 }

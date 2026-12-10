@@ -23,7 +23,7 @@ import {
   REPOSITORY_BROWSER_PROFILE,
   VITE_APP_SELECTION_RULE,
 } from './constants'
-import type { StudyError } from './errors'
+import { StudyError } from './errors'
 import { playbackCommandSchema, playbackToolSchema } from './playbackSchemas'
 import {
   presentationCommandSchema,
@@ -294,12 +294,56 @@ function buildTextResourceToolResult(
  * await resourceToolResult(service, 'codebook://help/studies')
  * ```
  */
+/** Matches a hash-pinned continuation page URI (`/pages/<64-hex-hash>/<offset>`). */
+const PINNED_CONTINUATION_PAGE_URI = /\/pages\/[a-f0-9]{64}\/(?:0|[1-9]\d*)$/
+
+/**
+ * Reads an MCP resource while enforcing `maskedEpoch` freshness right before protocol handoff: pinned continuation pages refuse immediately on stale `maskedEpoch`; page 0 / unpaged resources re-read once and refuse with `EVIDENCE_UNAVAILABLE` if stale again at handoff.
+ * Called by both `codebook_read_resource` ({@link resourceToolResult}) and native MCP `resources/read` ({@link createProtocol}).
+ * @param service - Service owning the monotonic {@link StudyService.secretEpoch}.
+ * @param uri - Canonical Codebook resource URI.
+ * @returns Resource content verified against the current secret epoch.
+ * @throws {@link StudyError} (`EVIDENCE_UNAVAILABLE`) when a concurrent learner-secret registration makes a pre-masked page stale.
+ */
+/** Says whether a pre-masked text resource was built under an older learner-secret epoch than `service` currently holds. */
+function isStaleMaskedResource(
+  resource: ResourceContent,
+  service: StudyService,
+): boolean {
+  return (
+    'text' in resource &&
+    Boolean(resource.masked) &&
+    resource.maskedEpoch !== undefined &&
+    resource.maskedEpoch !== service.secretEpoch()
+  )
+}
+
+async function readResourceWithFreshEpoch(
+  service: StudyService,
+  uri: string,
+): Promise<ResourceContent> {
+  const first = await readResource(service, uri)
+  if (!isStaleMaskedResource(first, service)) return first
+  if (PINNED_CONTINUATION_PAGE_URI.test(uri))
+    throw new StudyError(
+      'EVIDENCE_UNAVAILABLE',
+      'A learner secret was entered while reading this paged resource; rediscover the resource from page 0.',
+    )
+  const second = await readResource(service, uri)
+  if (isStaleMaskedResource(second, service))
+    throw new StudyError(
+      'EVIDENCE_UNAVAILABLE',
+      'Learner secrets changed again while reading this resource; retry reading the resource.',
+    )
+  return second
+}
+
 async function resourceToolResult(
   service: StudyService,
   uri: string,
 ): Promise<CallToolResult> {
   try {
-    const resource = await readResource(service, uri)
+    const resource = await readResourceWithFreshEpoch(service, uri)
     if ('blob' in resource)
       return {
         content: [
@@ -561,7 +605,7 @@ export function createProtocol(service: StudyService): McpServer {
   )
   const read = async (uri: URL) => {
     try {
-      const resource = await readResource(service, uri.toString())
+      const resource = await readResourceWithFreshEpoch(service, uri.toString())
       // An MCP resource's content is its exact bytes; the numbered copy of a cited source is answered by codebook_read_resource only.
       return {
         contents: [

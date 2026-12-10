@@ -295,8 +295,12 @@ import { canonicalFsPath } from './utils/canonicalFsPath'
 import { capturedAppHtml } from './utils/capturedAppHtml'
 import { capturedSourceDeclaredPath } from './utils/capturedSourceDeclaredPath'
 import { capturedSourceUriPath } from './utils/capturedSourceUriPath'
-import { captureStudy } from './utils/captureStudy'
+import { captureStudy, type CapturedStudyRaw } from './utils/captureStudy'
 import { causeRootsFor } from './utils/causeRootsFor'
+import {
+  commitStudyCheckpoint,
+  PreservedCheckpointPairError,
+} from './utils/commitStudyCheckpoint'
 import { configuredObservationPosition } from './utils/configuredObservationPosition'
 import { configuredStops } from './utils/configuredStops'
 import { coveredSourceObstacle } from './utils/coveredSourceObstacle'
@@ -808,6 +812,8 @@ function plainMarkdownText(text: string): vscode.MarkdownString {
  */
 export interface UnsavedStudyArchive {
   archive: RetainedStudy
+  /** Captured raw inputs for authoritative disk-backed projection and atomic commit under `withStorageLock`. */
+  raw?: CapturedStudyRaw
   service: StudyService
   record: StudyRecord
   signature: string
@@ -10533,10 +10539,21 @@ export class StudyWorkspace {
       status: 'pending',
     })
     try {
+      const runtimeView = record.runtime?.view()
+      const eventsSnapshot = [
+        ...(runtimeView?.structuralEvents ?? runtimeView?.events ?? []),
+      ]
+      let capturedRaw: CapturedStudyRaw | undefined
       const archive = await captureStudy(
         service,
         record,
         this.library!.workspaceKey,
+        {
+          eventsSnapshot,
+          onCapturedRaw: (raw) => {
+            capturedRaw = raw
+          },
+        },
       )
       if (!archive) {
         if (force)
@@ -10553,6 +10570,7 @@ export class StudyWorkspace {
       this.archiveSignatures.set(id, signature)
       this.pendingArchives.set(id, {
         archive,
+        ...(capturedRaw ? { raw: capturedRaw } : {}),
         service,
         record,
         signature,
@@ -10621,6 +10639,100 @@ export class StudyWorkspace {
     this.report('history-not-saved', unsavedHistoryLine(error))
   }
 
+  /** Persists one queued checkpoint atomically (or via legacy fallback when handed over without `raw`) and refreshes catalog/selection state. */
+  private async persistOneCheckpoint(
+    id: string,
+    checkpoint: UnsavedStudyArchive,
+  ): Promise<void> {
+    const {
+      archive,
+      service,
+      record,
+      checkpointRevision,
+      isTakenAfterSealedStop,
+    } = checkpoint
+    if (checkpoint.raw) {
+      const committed = await commitStudyCheckpoint({
+        library: this.library!,
+        recordings: service.recordings ?? this.recordings,
+        service,
+        record,
+        previewArchive: archive,
+        raw: checkpoint.raw,
+        checkpointRevision,
+        isTakenAfterSealedStop,
+      })
+      await this.finishSavedCheckpoint(id, checkpoint, committed.archive, () =>
+        service.recordRecordingReceipt(
+          record,
+          committed.archive.materialSignature,
+          checkpointRevision,
+          committed.savedContext,
+          committed.contextFailure,
+        ),
+      )
+      return
+    }
+    await this.library!.saveStudy(archive, {
+      isTakenAfterSealedStop,
+      recordingDirectory: record.recording?.directory,
+    })
+    await this.finishSavedCheckpoint(
+      id,
+      checkpoint,
+      archive,
+      async (current) => {
+        if (current)
+          await service.saveRecordingContext(
+            record,
+            archive,
+            checkpointRevision,
+          )
+      },
+    )
+  }
+
+  /** Syncs in-memory active/selected archive caches and clears resolved history errors after a current checkpoint saves. */
+  private syncSavedArchiveState(
+    id: string,
+    record: StudyRecord,
+    committedArchive: RetainedStudy,
+  ): void {
+    if (record === this.currentRecord()) this.activeArchive = committedArchive
+    if (this.selection.studyId === id && this.selectedArchive?.id === id)
+      this.selectedArchive = committedArchive
+    if (!this.hasUnsavedHistory()) {
+      this.errors.delete('history-not-saved')
+      this.errors.delete('archive')
+    }
+  }
+
+  /** Updates reader caches, catalog, receipts and error lines after a checkpoint durable write completes. */
+  private async finishSavedCheckpoint(
+    id: string,
+    checkpoint: UnsavedStudyArchive,
+    committedArchive: RetainedStudy,
+    afterHistorySaved: (current: boolean) => void | Promise<void>,
+  ): Promise<void> {
+    const { service, record, signature, checkpointRevision } = checkpoint
+    this.historyReads.set(id, (this.historyReads.get(id) ?? 0) + 1)
+    this.loadedHistory.set(id, { signature, status: 'saved' })
+    this.catalog = await this.library!.list()
+    const current = this.reportCheckpoint(
+      service,
+      record,
+      signature,
+      checkpointRevision,
+      'saved',
+    )
+    await afterHistorySaved(current)
+    // Clear the pending archive BEFORE checking `hasUnsavedHistory()` inside `syncSavedArchiveState`, or `pendingArchives.size > 0` would keep `history-not-saved` alive.
+    if (this.pendingArchives.get(id) === checkpoint)
+      this.pendingArchives.delete(id)
+    if (current) this.syncSavedArchiveState(id, record, committedArchive)
+    this.publish()
+  }
+
   /** Coalesces writes while only a matching latest receipt can change the combined study outcome. @example await this.persistArchive(study.id) */
   private persistArchive(id: string): Promise<void> {
     const existing = this.archiveWrites.get(id)
@@ -10633,14 +10745,7 @@ export class StudyWorkspace {
         let checkpoint = this.pendingArchives.get(id)
         // Retry storage reaches this writer without a checkpoint; a study on its way to the Trash keeps its pending entry unwritten.
         while (checkpoint && this.movingStudyId() !== id) {
-          const {
-            archive,
-            service,
-            record,
-            signature,
-            checkpointRevision,
-            isTakenAfterSealedStop,
-          } = checkpoint
+          const { service, record, signature, checkpointRevision } = checkpoint
           this.reportCheckpoint(
             service,
             record,
@@ -10649,43 +10754,20 @@ export class StudyWorkspace {
             'pending',
           )
           try {
-            await this.library!.saveStudy(archive, {
-              isTakenAfterSealedStop,
-              recordingDirectory: record.recording?.directory,
-            })
-            this.historyReads.set(id, (this.historyReads.get(id) ?? 0) + 1)
-            this.loadedHistory.set(id, { signature, status: 'saved' })
-            this.catalog = await this.library!.list()
-            const current = this.reportCheckpoint(
-              service,
-              record,
-              signature,
-              checkpointRevision,
-              'saved',
-            )
-            if (current)
-              await service.saveRecordingContext(
+            await this.persistOneCheckpoint(id, checkpoint)
+          } catch (rawError) {
+            const error =
+              rawError instanceof PreservedCheckpointPairError
+                ? rawError.contextError
+                : rawError
+            if (rawError instanceof PreservedCheckpointPairError)
+              service.recordRecordingReceipt(
                 record,
-                archive,
+                signature,
                 checkpointRevision,
+                undefined,
+                rawError.contextError,
               )
-            // A history read may have selected older bytes after capture but before this durable write.
-            if (
-              current &&
-              this.selection.studyId === id &&
-              this.selectedArchive?.id === id
-            )
-              this.selectedArchive = archive
-            if (this.pendingArchives.get(id) === checkpoint)
-              this.pendingArchives.delete(id)
-            // The line stays while another archive still waits or another study's last checkpoint failed before any write: retired by this save, it would take Retry storage / refresh from the pane although a study is unsaved (Cycle 0048 task 64).
-            if (current && !this.hasUnsavedHistory()) {
-              this.errors.delete('history-not-saved')
-              // A save that succeeds also retires the line of a removal whose storage lock could not be released ({@link reportUnreleasedLock}).
-              this.errors.delete('archive')
-            }
-            this.publish()
-          } catch (error) {
             // Another window removed the study with its recording, or its files were removed by hand: the study is forgotten like one removed by hand, and nothing is written back without its recording (Cycle 0047 row 162).
             if (error instanceof StudyRemovedWithItsRecordingError) {
               await this.forgetStudyRemovedWithItsRecording(id)
@@ -12888,8 +12970,8 @@ export class StudyWorkspace {
         ...(name && { pauseName: name }),
         // A format 19 API server stop says which page request it was tied to, in the sentence the run saved.
         ...apiRequestSentenceOf(observation),
-        // A format 26 study names the page requests observed by each moment, or says they were not recorded there.
-        ...(study && pageRequestsNoteOf(observation, study.version)),
+        // A format 26/27 study (or format 28 layered over them) names the page requests observed by each moment, or says they were not recorded there.
+        ...(study && pageRequestsNoteOf(observation, study)),
         at: observation.capturedAt,
         elapsedMs: observation.elapsedMs,
       })),

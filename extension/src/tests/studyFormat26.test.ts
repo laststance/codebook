@@ -196,8 +196,8 @@ function eightStopStudy(fact: PageRequestsFact): ConfiguredStudy {
   }
 }
 
-// Value: protects=AC 2 a format 26 study is written as .study.v26.json beside its .study.meta.v26.json and listed as v26, this Codebook reads formats up to 27 (from Cycle 0170), and format 28 is the first a newer Codebook writes; fails_when=the storage table lacks v26, the catalog lists another format, the readable limit is not 27, or 28 is read; no_claim=which run makes a study format 26 (studyFormat26Rules.test.ts) or a live save
-test('a format 26 study is stored as .study.v26.json beside its sidecar, listed as v26, and 28 is saved by a newer Codebook', async (context) => {
+// Value: protects=AC 2 a format 26 study is written as .study.v26.json beside its .study.meta.v26.json and listed as v26, this Codebook reads formats up to 28 (from Cycle 0172), and format 29 is the first a newer Codebook writes; fails_when=the storage table lacks v26, the catalog lists another format, the readable limit is not 28, or 29 is read; no_claim=which run makes a study format 26 (studyFormat26Rules.test.ts) or a live save
+test('a format 26 study is stored as .study.v26.json beside its sidecar, listed as v26, and 29 is saved by a newer Codebook', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-format-26-'))
   context.after(() => removeTestFolder(directory))
@@ -220,10 +220,10 @@ test('a format 26 study is stored as .study.v26.json beside its sidecar, listed 
     archiveSuffix: '.study.v26.json',
     metadataSuffix: '.study.meta.v26.json',
   })
-  assert.equal(READABLE_STUDY_VERSION, 27)
+  assert.equal(READABLE_STUDY_VERSION, 28)
   assert.throws(
-    () => assertReadableStudyFormat({ version: 28 }),
-    /saved in format 28 by a newer Codebook; this Codebook reads formats up to 27/,
+    () => assertReadableStudyFormat({ version: 29 }),
+    /saved in format 29 by a newer Codebook; this Codebook reads formats up to 28/,
   )
 })
 

@@ -3,9 +3,11 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 
 import {
+  CAPTURE_HASH_WITHHELD_TEXT,
   CONFIGURED_RECORDING_VERSION,
   CROSS_RUNTIME_RECORDING_VERSION,
   RECORDING_REASON_LIMIT_CHARS,
+  REDACTION_MASK,
 } from '../constants'
 import {
   retainedRecordingContextSchema,
@@ -16,11 +18,16 @@ import type { RetainedStudy } from '../retainedStudySchemas'
 import type { RecordedEvent } from '../runtimeSupport/evidence'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
+import { cutToSavedTextLimit } from './cutToSavedTextLimit'
 import { decodeRetainedStudy } from './decodeRetainedStudy'
 import { describeStudy } from './describeStudy'
+import { isCaptureHashWithheld } from './format28Fields'
+import { formatMaskedBoundedText } from './formatMaskedBoundedText'
+import { hasUnmaskedLearnerSecret } from './hasNewlyKnownSecretInObservation'
 import { isCrossRuntimeStudy } from './isCrossRuntimeStudy'
 import { pausedIntervalBoundary } from './pausedIntervalBoundary'
 import { recordingOperationOf } from './recordingOperationOf'
+import { savedImageReasonOf } from './savedImageReasonOf'
 import { unavailableImageReasonOf } from './unavailableImageReasonOf'
 
 const phaseDetailSchema = z.object({
@@ -38,55 +45,360 @@ const interpretationDetailSchema = z.object({
 /** One capture entry of a phase and pause, with its detail read by {@link phaseDetailSchema}. */
 type PhaseRecord = RecordedEvent & { detail: z.infer<typeof phaseDetailSchema> }
 
+/** One phase entry of a recording context. */
+type ContextPhase = RecordingContext['phases'][number]
+
+/** Secret masking policy derived from either a secret set or a legacy text masker callback. */
+interface ContextMaskPolicy {
+  maskBoundedReason: (text: string) => string
+  isSecretHash: (hash: string) => boolean
+}
+
+/** Builds a bounded-reason masker and hash-collision checker from either a secret set or a text masker function. */
+function maskPolicyOf(
+  maskTextOrSecrets: ((text: string) => string) | ReadonlySet<string>,
+): ContextMaskPolicy {
+  if (typeof maskTextOrSecrets === 'function') {
+    return {
+      maskBoundedReason: (text) =>
+        savedImageReasonOf(
+          text,
+          (value) =>
+            cutToSavedTextLimit(
+              maskTextOrSecrets(value),
+              RECORDING_REASON_LIMIT_CHARS,
+            ) || REDACTION_MASK,
+        ),
+      isSecretHash: (hash) => maskTextOrSecrets(hash) !== hash,
+    }
+  }
+  return {
+    maskBoundedReason: (text) =>
+      savedImageReasonOf(
+        text,
+        (value) =>
+          formatMaskedBoundedText(
+            value,
+            maskTextOrSecrets,
+            RECORDING_REASON_LIMIT_CHARS,
+          ) || REDACTION_MASK,
+      ),
+    isSecretHash: (hash) =>
+      maskTextOrSecrets.size > 0 &&
+      hasUnmaskedLearnerSecret(hash, maskTextOrSecrets),
+  }
+}
+
 /**
  * Gives when a phase's image was missed and why: a failed capture's reason, masked by the learner's secrets, or for an image that was never taken (`capture.unavailable`) the sentence its capture reads ({@link unavailableImageReasonOf}).
- * Why it exists: the replay shows that reason at the stop instead of an earlier frame ({@link projectRecording}), and before Cycle 0170 only `capture.failed` kept one, so a server stop whose page had drawn nothing showed the frame of an earlier page. A failed capture's reason is the only free text the context copies from the journal, so it alone passes the masker; the unavailable sentences are constants chosen by code. Called by {@link buildRecordingContext} for each phase entry.
+ * Called by {@link buildRecordingContext} for each phase entry whose failure fields were not already frozen in `previousContext`.
  * @param records - The capture entries of the phase and pause.
  * @param phase - The capture phase.
  * @param pageDrawn - The pause's saved observation's `pageDrawn`; `undefined` when it holds none or the phase has no observation.
- * @param maskText - Masks the learner's secrets in a text; applied before the cut, so the cut never leaves part of a secret.
- * @returns `failedMs` and `reason` (masked, then cut to {@link RECORDING_REASON_LIMIT_CHARS}), each `undefined` when the image was not missed.
- * @example missedImageOf([{ type: 'capture.unavailable', elapsedMs: 3995, detail: { phase: 'paused-server', reason: 'page-not-drawn' } }], 'paused-server', false, (text) => text).reason // => 'The browser had not drawn the requested page yet: …'
+ * @param policy - Secret masking policy for free-text failed reasons.
+ * @returns `failedMs` and bounded `reason`, each `undefined` when the image was not missed.
  */
 function missedImageOf(
   records: readonly PhaseRecord[],
   phase: string,
   pageDrawn: false | undefined,
-  maskText: (text: string) => string,
+  policy: ContextMaskPolicy,
 ): { failedMs: number | undefined; reason: string | undefined } {
   const failed = records.find((event) => event.type === 'capture.failed'),
     unavailable = records.find((event) => event.type === 'capture.unavailable')
   const failedReason = failed?.detail.reason
-  // A failed capture keeps its own error, masked; an image never taken keeps the sentence its capture reads.
+  // A failed capture keeps its own error (masked and safely cut); an image never taken keeps the sentence its capture reads.
   const reason =
-    (failedReason === undefined ? undefined : maskText(failedReason)) ??
+    (failedReason === undefined
+      ? undefined
+      : policy.maskBoundedReason(failedReason)) ??
     (unavailable &&
       unavailableImageReasonOf(phase, unavailable.detail.reason, pageDrawn))
   return {
     failedMs: (failed ?? unavailable)?.elapsedMs,
-    reason: reason?.slice(0, RECORDING_REASON_LIMIT_CHARS),
+    reason:
+      reason === undefined
+        ? undefined
+        : cutToSavedTextLimit(reason, RECORDING_REASON_LIMIT_CHARS) ||
+          undefined,
   }
 }
 
+/** Finds the matching prior phase entry from `previousContext`, preserving repeated pause identities by `snapshotId`. */
+function findPriorPhase(
+  previousContext: RecordingContext | undefined,
+  phase: ContextPhase['phase'],
+  snapshotId: string | undefined,
+): ContextPhase | undefined {
+  return previousContext?.phases.find(
+    (prior) =>
+      prior.phase === phase &&
+      (prior.snapshotId === undefined || prior.snapshotId === snapshotId),
+  )
+}
+
+/** Finds the saved archive capture entry corresponding to `(phase, snapshotId)`. */
+function findArchiveCapture(
+  study: RetainedStudy,
+  phase: ContextPhase['phase'],
+  snapshotId: string | undefined,
+): RetainedStudy['captures'][number] | undefined {
+  return study.captures.find(
+    (capture) =>
+      capture.phase === phase &&
+      (capture.snapshotId === snapshotId ||
+        (snapshotId === undefined && capture.snapshotId === undefined)),
+  )
+}
+
+/** Resolves failure time/reason while freezing any already-defined `failedMs` or `reason` from `prior`. */
+function resolvedMissedImage(
+  prior: ContextPhase | undefined,
+  records: readonly PhaseRecord[],
+  phase: string,
+  pageDrawn: false | undefined,
+  policy: ContextMaskPolicy,
+): { failedMs: number | undefined; reason: string | undefined } {
+  if (prior?.failedMs !== undefined || prior?.reason !== undefined)
+    return { failedMs: prior.failedMs, reason: prior.reason }
+  return missedImageOf(records, phase, pageDrawn, policy)
+}
+
+/** Finds `capture.response-received` and `capture.received` events for a phase. */
+function phasePixelEvents(records: readonly PhaseRecord[]) {
+  return {
+    pixels: records.find((event) => event.type === 'capture.response-received'),
+    confirmed: records.find((event) => event.type === 'capture.received'),
+  }
+}
+
+/** Returns the renderer confirmation timestamp matching `expectedHash`, if confirmed. */
+function matchingRendererConfirmedMs(
+  confirmed: PhaseRecord | undefined,
+  expectedHash: string | undefined,
+): number | undefined {
+  if (!expectedHash || confirmed?.detail.renderer?.hash !== expectedHash)
+    return undefined
+  return confirmed.elapsedMs
+}
+
+/** Computes `pauseVerifiedMs` when an observation pause aligns with a pixel capture receipt. */
+function verifiedPauseElapsedMs(
+  observation: RetainedStudy['observations'][number] | undefined,
+  pixelsMs: number | undefined,
+  pixelsPause: unknown,
+  allowMissingPixelsEvent: boolean,
+): number | undefined {
+  if (observation === undefined || pixelsMs === undefined) return undefined
+  const pauseAligned =
+    (allowMissingPixelsEvent && pixelsPause === undefined) ||
+    isDeepStrictEqual(observation.pause, pixelsPause)
+  return pauseAligned ? Math.max(pixelsMs, observation.elapsedMs) : undefined
+}
+
+/** Builds a phase entry that preserves an already-frozen `hash` from `prior` while allowing a matching `capture.received` to fill `rendererConfirmedMs`. */
+function frozenHashPhaseEntry(options: {
+  phase: ContextPhase['phase']
+  observation: RetainedStudy['observations'][number] | undefined
+  records: readonly PhaseRecord[]
+  policy: ContextMaskPolicy
+  prior: ContextPhase
+  requestedMs: number | undefined
+}): ContextPhase {
+  const { phase, observation, records, policy, prior, requestedMs } = options
+  const { pixels, confirmed } = phasePixelEvents(records)
+  const missed = resolvedMissedImage(
+    prior,
+    records,
+    phase,
+    observation?.pageDrawn,
+    policy,
+  )
+  return {
+    phase,
+    requestedMs,
+    pixelsMs: prior.pixelsMs,
+    hash: prior.hash,
+    snapshotId: observation?.id,
+    pauseVerifiedMs:
+      prior.pauseVerifiedMs ??
+      verifiedPauseElapsedMs(
+        observation,
+        prior.pixelsMs,
+        pixels?.detail.pause,
+        true,
+      ),
+    rendererConfirmedMs:
+      prior.rendererConfirmedMs ??
+      matchingRendererConfirmedMs(confirmed, prior.hash),
+    failedMs: missed.failedMs,
+    reason: missed.reason,
+  }
+}
+
+/** Builds a phase entry whose newly entering pixel hash was suppressed due to a secret collision. */
+function suppressedHashPhaseEntry(options: {
+  phase: ContextPhase['phase']
+  requestedMs: number | undefined
+  snapshotId: string | undefined
+  archiveHashWithheld: boolean
+  missed: { failedMs?: number; reason?: string }
+}): ContextPhase {
+  const { phase, requestedMs, snapshotId, archiveHashWithheld, missed } =
+    options
+  return {
+    phase,
+    requestedMs,
+    snapshotId,
+    ...(archiveHashWithheld ? { hashRedacted: true as const } : {}),
+    failedMs: missed.failedMs,
+    reason:
+      missed.reason ??
+      (archiveHashWithheld ? CAPTURE_HASH_WITHHELD_TEXT : undefined),
+  }
+}
+
+/** Builds a fresh (non-frozen-hash) phase entry, withholding any newly entering pixel hash that collides with active secrets. */
+function freshPhaseEntry(options: {
+  phase: ContextPhase['phase']
+  observation: RetainedStudy['observations'][number] | undefined
+  records: readonly PhaseRecord[]
+  policy: ContextMaskPolicy
+  prior: ContextPhase | undefined
+  requestedMs: number | undefined
+  archiveHashWithheld: boolean
+}): ContextPhase {
+  const {
+    phase,
+    observation,
+    records,
+    policy,
+    prior,
+    requestedMs,
+    archiveHashWithheld,
+  } = options
+  const { pixels, confirmed } = phasePixelEvents(records)
+  const candidateHash = pixels?.detail.hash
+  const missed = resolvedMissedImage(
+    prior,
+    records,
+    phase,
+    observation?.pageDrawn,
+    policy,
+  )
+  const suppressHash =
+    archiveHashWithheld ||
+    (candidateHash !== undefined && policy.isSecretHash(candidateHash))
+  if (suppressHash)
+    return suppressedHashPhaseEntry({
+      phase,
+      requestedMs,
+      snapshotId: observation?.id,
+      archiveHashWithheld,
+      missed,
+    })
+  return {
+    phase,
+    requestedMs,
+    pixelsMs: pixels?.elapsedMs,
+    hash: candidateHash,
+    snapshotId: observation?.id,
+    pauseVerifiedMs: verifiedPauseElapsedMs(
+      observation,
+      pixels?.elapsedMs,
+      pixels?.detail.pause,
+      false,
+    ),
+    rendererConfirmedMs: matchingRendererConfirmedMs(confirmed, candidateHash),
+    failedMs: missed.failedMs,
+    reason: missed.reason,
+  }
+}
+
+/** Says whether the matching archive capture for `(phase, snapshotId)` has `hashRedacted: true`. */
+function hasWithheldArchiveCaptureHash(
+  study: RetainedStudy,
+  phase: ContextPhase['phase'],
+  snapshotId: string | undefined,
+): boolean {
+  const capture = findArchiveCapture(study, phase, snapshotId)
+  return Boolean(capture && isCaptureHashWithheld(study.version, capture))
+}
+
+/** Resolves `requestedMs` for a phase, preserving any already-frozen timestamp from `prior`. */
+function resolvedRequestedMs(
+  prior: ContextPhase | undefined,
+  records: readonly PhaseRecord[],
+): number | undefined {
+  if (prior?.requestedMs !== undefined) return prior.requestedMs
+  return records.find((event) => event.type === 'capture.requested')?.elapsedMs
+}
+
+/** Builds one recording phase entry while freezing already-defined fields from `prior` and withholding newly entering secret pixel hashes. */
+function buildPhaseEntry(options: {
+  study: RetainedStudy
+  phase: ContextPhase['phase']
+  observation: RetainedStudy['observations'][number] | undefined
+  records: readonly PhaseRecord[]
+  policy: ContextMaskPolicy
+  prior: ContextPhase | undefined
+}): ContextPhase {
+  const { study, phase, observation, records, policy, prior } = options
+  const requestedMs = resolvedRequestedMs(prior, records)
+  if (prior?.hashRedacted === true)
+    return suppressedHashPhaseEntry({
+      phase,
+      requestedMs,
+      snapshotId: observation?.id,
+      archiveHashWithheld: true,
+      missed: { failedMs: prior.failedMs, reason: prior.reason },
+    })
+  if (prior?.hash !== undefined)
+    return frozenHashPhaseEntry({
+      phase,
+      observation,
+      records,
+      policy,
+      prior,
+      requestedMs,
+    })
+  return freshPhaseEntry({
+    phase,
+    observation,
+    records,
+    policy,
+    prior,
+    requestedMs,
+    archiveHashWithheld: hasWithheldArchiveCaptureHash(
+      study,
+      phase,
+      observation?.id,
+    ),
+  })
+}
+
 /**
- * Joins committed study facts to their own receipt times for {@link RecordingStore}; later interpretations never backdate.
- * Why the journal comes as it was journaled: the context joins on the journal's generated fields (an entry's `type`, a capture's `phase` and `pause`, an explanation's `snapshotId`), and a learner secret entered later in the run (`requested`, `paused`, `server`) masked them at the next save, so the stop lost its image request or its phase, the store refused the new context ("Recorded phase availability changed.") and the replay was left without its recorded source and values (Cycle 0171, `/gstack-ship` pass 1, Codex structured P1 and outside voice 1). The only free text the context copies from the journal, a failed capture's reason, passes `maskText`; every other value it takes is a number, a hash its schema checks by pattern, or an identity compared with the saved study, which is masked already. Called by {@link StudyService.saveRecordingContext} at each saved checkpoint.
+ * Joins committed study facts to their own receipt times for {@link RecordingStore}; later interpretations never backdate, and already-defined fields from `previousContext` stay frozen verbatim while newly entering fields are masked and checked against active secrets.
+ * Called by {@link StudyService.saveRecordingContext} and {@link StudyWorkspace} atomic checkpoint publication.
  * @param input - The saved study of the checkpoint.
- * @param events - The run's journal, as the run journaled it (the journal masks learner secrets known at each write).
+ * @param events - The immutable `eventsSnapshot` captured synchronously with the checkpoint.
  * @param historyRevision - The checkpoint's history revision.
- * @param maskText - Masks the learner's secrets in a text ({@link StudyService.maskLearnerSecretsInText}).
- * @returns The context the recording store saves beside the study.
- * @example buildRecordingContext(study, events, 3, (text) => service.maskLearnerSecretsInText(text)).historyRevision // 3
+ * @param maskTextOrSecrets - Active learner secret set (or legacy text-masker callback).
+ * @param previousContext - Authoritative prior recording context read from disk under the storage lock, if any.
+ * @returns The validated recording context ready to stage beside `input`.
+ * @example buildRecordingContext(study, events, 3, secrets, previousContext).historyRevision // 3
  */
 export function buildRecordingContext(
   input: RetainedStudy,
   events: readonly RecordedEvent[],
   historyRevision: number,
-  maskText: (text: string) => string,
+  maskTextOrSecrets: ((text: string) => string) | ReadonlySet<string>,
+  previousContext?: RecordingContext,
 ): RecordingContext {
   const study = decodeRetainedStudy(input, input.workspaceKey),
     { captures: _captures, ...compact } = study
-  const phases: RecordingContext['phases'][number][] = []
+  const policy = maskPolicyOf(maskTextOrSecrets)
+  const phases: ContextPhase[] = []
   for (const phase of describeStudy(study).capturePhases) {
     const observations = study.observations.filter(
       (observation) => observation.capturePhase === phase,
@@ -105,42 +417,31 @@ export function buildRecordingContext(
           ? [{ ...event, detail: parsed.data }]
           : []
       })
-      const request = records.find(
-          (event) => event.type === 'capture.requested',
-        ),
-        pixels = records.find(
-          (event) => event.type === 'capture.response-received',
-        )
-      const confirmed = records.find(
-          (event) => event.type === 'capture.received',
-        ),
-        missed = missedImageOf(records, phase, observation?.pageDrawn, maskText)
-      const pauseMatches =
-        observation &&
-        pixels &&
-        isDeepStrictEqual(observation.pause, pixels.detail.pause)
-      phases.push({
-        phase,
-        requestedMs: request?.elapsedMs,
-        pixelsMs: pixels?.elapsedMs,
-        hash: pixels?.detail.hash,
-        snapshotId: observation?.id,
-        pauseVerifiedMs: pauseMatches
-          ? Math.max(pixels.elapsedMs, observation.elapsedMs)
-          : undefined,
-        rendererConfirmedMs:
-          pixels?.detail.hash &&
-          confirmed?.detail.renderer?.hash === pixels.detail.hash
-            ? confirmed.elapsedMs
-            : undefined,
-        failedMs: missed.failedMs,
-        reason: missed.reason,
-      })
+      phases.push(
+        buildPhaseEntry({
+          study,
+          phase,
+          observation,
+          records,
+          policy,
+          prior: findPriorPhase(previousContext, phase, observation?.id),
+        }),
+      )
     }
   }
 
+  const priorAvailability = new Map(
+    (previousContext?.interpretationAvailability ?? []).map((entry) => [
+      `${entry.snapshotId}:${entry.id}`,
+      entry,
+    ]),
+  )
   const interpretationAvailability = study.observations.flatMap((observation) =>
     observation.interpretations.map((interpretation) => {
+      const frozen = priorAvailability.get(
+        `${observation.id}:${interpretation.id}`,
+      )
+      if (frozen) return frozen
       const saved = events.find((event) => {
         const parsed = interpretationDetailSchema.safeParse(event.detail)
         return (
@@ -157,9 +458,17 @@ export function buildRecordingContext(
       }
     }),
   )
+  const priorIntervals = new Map(
+    (previousContext?.pausedIntervals ?? []).map((interval) => [
+      interval.snapshotId,
+      interval,
+    ]),
+  )
   // Seal only intervals with an observed retirement; an open pause supplies its exact receipt point only.
   const pausedIntervals = study.observations.flatMap((observation) => {
     if (!observation.debugger) return []
+    const frozen = priorIntervals.get(observation.id)
+    if (frozen) return [frozen]
     const boundary = pausedIntervalBoundary(observation, events)
     return boundary
       ? [

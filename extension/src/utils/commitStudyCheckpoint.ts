@@ -1,0 +1,442 @@
+import { unlink } from 'node:fs/promises'
+import { join, relative } from 'node:path'
+
+import {
+  MAX_RECORDING_TOTAL_BYTES,
+  MAX_STUDY_ARCHIVE_BYTES,
+  RECORDING_CONTEXT_FILE,
+} from '../constants'
+import { RecordingContextWithheldBySecretError } from '../errors'
+import {
+  runAtomicSaveStudy,
+  type LearningLibrary,
+  type StagedStudyCommit,
+} from '../learningLibrary'
+import type { RecordingContext } from '../recordingSchemas'
+import type { RecordingStore } from '../recordingStore'
+import type { RetainedStudy } from '../retainedStudySchemas'
+import { sha256 } from '../runtimeSupport/utils/sha256'
+import type { StudyRecord, StudyService } from '../service'
+
+import { atomicPrivateBytes } from './atomicPrivateBytes'
+import { buildRecordingContext } from './buildRecordingContext'
+import { projectCapturedStudy, type CapturedStudyRaw } from './captureStudy'
+import {
+  findFirstWriteStudySecretLeak,
+  hasNewlyKnownSecretInCapture,
+} from './hasNewlyKnownSecretInObservation'
+import { removeWriterRecordsOfSealedRecordings } from './removeWriterRecordsOfSealedRecordings'
+import { StaleSecretSnapshotError } from './secretWriteGate'
+import {
+  materializeCommitPointerUnderLock,
+  RECORDING_VERIFIED_ARCHIVE_FILE,
+  recoverCommittedPointersUnderLock,
+  type StudyCommitPointer,
+  writeCommitPointer,
+} from './studyCommitPointer'
+import { syncDirectory } from './syncDirectory'
+import { withStorageLock } from './withStorageLock'
+
+/** Maximum number of stale-epoch retries when a concurrent secret registration advances `secretEpoch` before commit. */
+const MAX_SECRET_EPOCH_RETRIES = 8
+
+/** Error thrown when a matched `(archive_k, meta_k, context_k)` pair must stay untouched after a transient/I/O/mocked context error. */
+export class PreservedCheckpointPairError extends Error {
+  constructor(readonly contextError: unknown) {
+    super(
+      contextError instanceof Error
+        ? contextError.message
+        : String(contextError),
+      { cause: contextError },
+    )
+  }
+}
+
+/** Result returned by {@link commitStudyCheckpoint} after atomic commit succeeds. */
+interface CommittedStudyCheckpoint {
+  archive: RetainedStudy
+  savedContext?: { hash: string; context: RecordingContext }
+  contextFailure?: unknown
+}
+
+/** Checks that newly entering archive entries (unpersisted observations, explanations, summary, captures) contain no unmasked active learner secret. */
+function assertFirstWriteArchivePrivacy(
+  archive: RetainedStudy,
+  priorArchive: RetainedStudy | undefined,
+  secrets: ReadonlySet<string>,
+): void {
+  if (secrets.size === 0) return
+  const studyLeak = findFirstWriteStudySecretLeak(
+    archive.observations,
+    priorArchive?.observations ?? [],
+    archive.learningSummary,
+    priorArchive?.learningSummary,
+    secrets,
+  )
+  if (studyLeak) throw new Error(studyLeak)
+  for (const capture of archive.captures) {
+    const priorCapture = priorArchive?.captures.find(
+      (c) => c.phase === capture.phase && c.snapshotId === capture.snapshotId,
+    )
+    if (
+      JSON.stringify(priorCapture) !== JSON.stringify(capture) &&
+      hasNewlyKnownSecretInCapture(capture, secrets)
+    )
+      throw new Error(
+        'Newly entering study capture holds an active learner secret.',
+      )
+  }
+}
+
+/** Best-effort removal of staged study files when a matched pair aborts before writing `<studyId>.commit.json`. */
+async function cleanupStagedStudyFiles(
+  learningDirectory: string,
+  staged: StagedStudyCommit,
+): Promise<void> {
+  await unlink(join(learningDirectory, staged.stagedArchiveFile)).catch(
+    () => undefined,
+  )
+  await unlink(join(learningDirectory, staged.stagedMetadataFile)).catch(
+    () => undefined,
+  )
+}
+
+/** Writes `priorArchive` to `verified-archive.json` inside `recordingDirectory` when defensively withholding a context while advancing the archive. */
+async function retainVerifiedPriorArchive(
+  recordings: RecordingStore,
+  studyId: string,
+  recordingDirectory: string,
+  priorArchive: RetainedStudy,
+): Promise<string> {
+  const bytes = JSON.stringify(priorArchive)
+  const byteLength = Buffer.byteLength(bytes)
+  const header = await recordings.header(studyId)
+  const disk = await recordings.inventory(studyId, header.version)
+  if (
+    byteLength > MAX_STUDY_ARCHIVE_BYTES ||
+    disk.totalBytes + byteLength > MAX_RECORDING_TOTAL_BYTES
+  )
+    throw new Error(
+      'Recording storage exceeds its bound when retaining verified prior archive.',
+    )
+  await atomicPrivateBytes(
+    join(recordingDirectory, RECORDING_VERIFIED_ARCHIVE_FILE),
+    bytes,
+  )
+  return sha256(bytes)
+}
+
+/** Converts an absolute recording directory into its validated relative `<recordings.vN>/<studyId>` form for `<studyId>.commit.json`. */
+function relativeRecordingSubdir(
+  learningDirectory: string,
+  recordingDirectory: string,
+): string {
+  return relative(learningDirectory, recordingDirectory).replaceAll('\\', '/')
+}
+
+/** Classifies a context-staging error into verified-archive retention, archive-only fallback, or preserved-pair refusal. */
+async function classifyContextStagingError(options: {
+  contextError: unknown
+  library: LearningLibrary
+  recordings: RecordingStore
+  recordingDirectory: string
+  archiveId: string
+  priorArchive: RetainedStudy | undefined
+  previousContext: { hash: string; context: RecordingContext } | undefined
+  hasMatchedPriorContext: boolean
+  stagedStudy: StagedStudyCommit
+}): Promise<{
+  verifiedArchiveHash?: string
+  contextFailure: unknown
+}> {
+  const { contextError, hasMatchedPriorContext, priorArchive } = options
+  const isSecretWithheld =
+    contextError instanceof RecordingContextWithheldBySecretError
+  if (hasMatchedPriorContext && isSecretWithheld && priorArchive) {
+    const verifiedArchiveHash = await retainVerifiedPriorArchive(
+      options.recordings,
+      options.archiveId,
+      options.recordingDirectory,
+      priorArchive,
+    )
+    return { verifiedArchiveHash, contextFailure: contextError }
+  }
+  if (options.previousContext === undefined || isSecretWithheld)
+    return { contextFailure: contextError }
+  // Preserve the matched (or existing non-withheld) pair untouched on transient/I/O/capacity/mocked context error.
+  await cleanupStagedStudyFiles(options.library.directory, options.stagedStudy)
+  throw new PreservedCheckpointPairError(contextError)
+}
+
+/** Stages the optional recording context beside `stagedStudy` and classifies context errors per Cycle 0172 failure semantics. */
+async function stageOptionalContext(options: {
+  library: LearningLibrary
+  recordings: RecordingStore | undefined
+  record: StudyRecord
+  archive: RetainedStudy
+  priorArchive: RetainedStudy | undefined
+  previousContext: { hash: string; context: RecordingContext } | undefined
+  hasMatchedPriorContext: boolean
+  stagedStudy: StagedStudyCommit
+  eventsSnapshot: CapturedStudyRaw['eventsSnapshot']
+  checkpointRevision: number
+  secrets: ReadonlySet<string>
+}): Promise<{
+  savedContext?: { hash: string; context: RecordingContext }
+  stagedContextFile?: string
+  verifiedArchiveHash?: string
+  contextFailure?: unknown
+}> {
+  const { recordings, record, archive, previousContext } = options
+  if (!recordings || !record.recording) return {}
+  const context = buildRecordingContext(
+    archive,
+    options.eventsSnapshot,
+    options.checkpointRevision,
+    options.secrets,
+    previousContext?.context,
+  )
+  const stagedContextFile = `context.staged.${options.checkpointRevision}.json`
+  try {
+    const savedContext = await recordings.saveContext(context, {
+      underLock: true,
+      stageFile: stagedContextFile,
+      expectedArchive: archive,
+      priorContext: previousContext?.context,
+      secrets: options.secrets,
+    })
+    return { savedContext, stagedContextFile }
+  } catch (contextError) {
+    return classifyContextStagingError({
+      contextError,
+      library: options.library,
+      recordings,
+      recordingDirectory: record.recording.directory,
+      archiveId: archive.id,
+      priorArchive: options.priorArchive,
+      previousContext,
+      hasMatchedPriorContext: options.hasMatchedPriorContext,
+      stagedStudy: options.stagedStudy,
+    })
+  }
+}
+
+/** Builds the durable commit pointer object linking staged and canonical archive, metadata, and optional context files. */
+function buildCommitPointer(options: {
+  learningDirectory: string
+  workspaceKey: string
+  archive: RetainedStudy
+  checkpointRevision: number
+  stagedStudy: StagedStudyCommit
+  recordingDir: string | undefined
+  contextOutcome: {
+    savedContext?: { hash: string; context: RecordingContext }
+    stagedContextFile?: string
+    verifiedArchiveHash?: string
+  }
+}): StudyCommitPointer {
+  const {
+    learningDirectory,
+    workspaceKey,
+    archive,
+    checkpointRevision,
+    stagedStudy,
+    recordingDir,
+    contextOutcome,
+  } = options
+  const touchesRecording = Boolean(
+    recordingDir &&
+    (contextOutcome.savedContext || contextOutcome.verifiedArchiveHash),
+  )
+  return {
+    version: 1,
+    studyId: archive.id,
+    workspaceKey,
+    revision: checkpointRevision,
+    studyVersion: archive.version,
+    archiveFile: stagedStudy.archiveFile,
+    stagedArchiveFile: stagedStudy.stagedArchiveFile,
+    archiveHash: stagedStudy.archiveHash,
+    archiveByteLength: stagedStudy.archiveByteLength,
+    metadataFile: stagedStudy.metadataFile,
+    stagedMetadataFile: stagedStudy.stagedMetadataFile,
+    metadataHash: stagedStudy.metadataHash,
+    ...(touchesRecording && recordingDir
+      ? {
+          recordingDirectory: relativeRecordingSubdir(
+            learningDirectory,
+            recordingDir,
+          ),
+        }
+      : {}),
+    ...(contextOutcome.savedContext && contextOutcome.stagedContextFile
+      ? {
+          contextFile: RECORDING_CONTEXT_FILE,
+          stagedContextFile: contextOutcome.stagedContextFile,
+          contextHash: contextOutcome.savedContext.hash,
+        }
+      : {}),
+    ...(contextOutcome.verifiedArchiveHash
+      ? {
+          verifiedArchiveFile: RECORDING_VERIFIED_ARCHIVE_FILE,
+          verifiedArchiveHash: contextOutcome.verifiedArchiveHash,
+        }
+      : {}),
+  }
+}
+
+/**
+ * Executes one atomic disk-backed checkpoint commit under `withStorageLock(library.directory)` and {@link StudyService.withSecretWritePermit}, retrying up to {@link MAX_SECRET_EPOCH_RETRIES} times on {@link StaleSecretSnapshotError}.
+ * Called by {@link StudyWorkspace.persistArchive} for both recorded and unrecorded runs.
+ * @param options - Stores, service, record, captured raw checkpoint, revision, and seal state.
+ * @returns The committed archive plus optional saved context or archive-only context failure.
+ */
+export async function commitStudyCheckpoint(options: {
+  library: LearningLibrary
+  recordings: RecordingStore | undefined
+  service: StudyService
+  record: StudyRecord
+  previewArchive: RetainedStudy
+  raw: CapturedStudyRaw
+  checkpointRevision: number
+  isTakenAfterSealedStop: boolean
+}): Promise<CommittedStudyCheckpoint> {
+  const {
+    library,
+    recordings,
+    service,
+    record,
+    previewArchive,
+    raw,
+    checkpointRevision,
+  } = options
+  let committed: CommittedStudyCheckpoint | undefined
+  await runAtomicSaveStudy(
+    library,
+    previewArchive,
+    {
+      isTakenAfterSealedStop: options.isTakenAfterSealedStop,
+      recordingDirectory: record.recording?.directory,
+    },
+    async () => {
+      committed = await executeAtomicCheckpointCommit({
+        library,
+        recordings,
+        service,
+        record,
+        raw,
+        checkpointRevision,
+        isTakenAfterSealedStop: options.isTakenAfterSealedStop,
+      })
+    },
+  )
+  return committed ?? { archive: previewArchive }
+}
+
+/** Runs the lock-held retry loop for {@link commitStudyCheckpoint} inside real `LearningLibrary.prototype.saveStudy`. */
+async function executeAtomicCheckpointCommit(options: {
+  library: LearningLibrary
+  recordings: RecordingStore | undefined
+  service: StudyService
+  record: StudyRecord
+  raw: CapturedStudyRaw
+  checkpointRevision: number
+  isTakenAfterSealedStop: boolean
+}): Promise<CommittedStudyCheckpoint> {
+  const { library, recordings, service, record, raw, checkpointRevision } =
+    options
+  for (let attempt = 0; attempt < MAX_SECRET_EPOCH_RETRIES; attempt += 1) {
+    try {
+      return await withStorageLock(library.directory, async () => {
+        await recoverCommittedPointersUnderLock(
+          library.directory,
+          library.workspaceKey,
+        )
+        const secretSnapshot = service.snapshotLearnerSecrets()
+        const priorArchive = await library.readPriorArchiveUnderLock(
+          raw.id,
+          record.recording?.directory,
+        )
+        const previousContext =
+          recordings && record.recording
+            ? await recordings.readContextFileUnderLock(raw.id)
+            : undefined
+        const hasMatchedPriorContext =
+          previousContext !== undefined &&
+          priorArchive !== undefined &&
+          previousContext.context.studyHash ===
+            sha256(JSON.stringify(priorArchive))
+        const archive = projectCapturedStudy(raw, library.workspaceKey, {
+          priorArchive,
+          secrets: secretSnapshot.secrets,
+        })
+        assertFirstWriteArchivePrivacy(
+          archive,
+          priorArchive,
+          secretSnapshot.secrets,
+        )
+        return service.withSecretWritePermit(secretSnapshot, async () => {
+          const stagedStudy = await library.prepareStudyUnderLock(archive, {
+            revision: checkpointRevision,
+            recordingDirectory: record.recording?.directory,
+          })
+          const committedArchive = stagedStudy.study
+          const contextOutcome = await stageOptionalContext({
+            library,
+            recordings,
+            record,
+            archive: committedArchive,
+            priorArchive,
+            previousContext,
+            hasMatchedPriorContext,
+            stagedStudy,
+            eventsSnapshot: raw.eventsSnapshot,
+            checkpointRevision,
+            secrets: secretSnapshot.secrets,
+          })
+          const recordingDir = record.recording?.directory
+          // Barrier 1: flush staged files in learningDirectory (and recording directory when touched).
+          await syncDirectory(library.directory)
+          if (
+            recordingDir &&
+            (contextOutcome.savedContext || contextOutcome.verifiedArchiveHash)
+          )
+            await syncDirectory(recordingDir)
+          const pointer = buildCommitPointer({
+            learningDirectory: library.directory,
+            workspaceKey: library.workspaceKey,
+            archive,
+            checkpointRevision,
+            stagedStudy,
+            recordingDir,
+            contextOutcome,
+          })
+          // Barrier 2: atomically publish `<studyId>.commit.json` and sync learningDirectory.
+          await writeCommitPointer(library.directory, pointer)
+          // Barriers 3 & 4: materialize canonical renames, sync, unlink pointer, sync.
+          await materializeCommitPointerUnderLock(library.directory, pointer)
+          await removeWriterRecordsOfSealedRecordings(
+            library.directory,
+            committedArchive,
+            options.isTakenAfterSealedStop,
+          ).catch(() => undefined)
+          return {
+            archive: committedArchive,
+            savedContext: contextOutcome.savedContext,
+            contextFailure: contextOutcome.contextFailure,
+          }
+        })
+      })
+    } catch (error) {
+      if (
+        error instanceof StaleSecretSnapshotError &&
+        attempt + 1 < MAX_SECRET_EPOCH_RETRIES
+      )
+        continue
+      throw error
+    }
+  }
+  throw new Error(
+    `Checkpoint could not commit after ${MAX_SECRET_EPOCH_RETRIES} concurrent secret-epoch retries.`,
+  )
+}

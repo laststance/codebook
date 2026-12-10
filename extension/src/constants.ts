@@ -8,6 +8,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.51 is additive: a learner secret typed later in a run, or in another run of the same window, no longer breaks later checkpoints of the run when it collides with an earlier saved explanation, cited fact, learning summary or failed-image reason (Cycle 0172, Issue #432). A study that holds a redacted citation (`{ inspectionIndex, redacted: true }`), an indexed observation key (`inspection:<index>`), a redacted `type:` fact, a withheld HTTP method (`[masked]`), a hash-withheld capture (`hashRedacted: true`) or a redacted terminal reference (`captureHashRedacted: true`) is saved as format 28 ({@link REDACTED_CITATION_STUDY_VERSION}), which Codebook older than API 1.51 lists as saved by a newer Codebook; `codebook_explain` also accepts `inspection:<index>` references and hash-free terminal references (`captureHashRedacted: true`).
  * 1.50 is additive: a server stop of a browser run with operations (`repository-browser`, configuration version 3) whose page had drawn nothing of the requested page when its image timed out (the server paused after the page's document committed and before the browser drew anything of it, for example after it sent the headers or the head, so the browser made no frame; Cycle 0170, Task 11) has its image `absent` with {@link SERVER_STOP_PAGE_NOT_DRAWN_TEXT}, owes no image and leaves the run's outcome as its other evidence decides, instead of `failed` and partial; its observation carries `pageDrawn: false`, and a study that holds one is saved as format 27 ({@link PAGE_NOT_DRAWN_STUDY_VERSION}), which a Codebook older than API 1.50 lists as saved by a newer Codebook. A server stop image that times out on a page that had drawn, or whose paint entries could not be read in an isolated world of the main frame's document when the server paused (in the entry load, the document the entry's own navigation named, also when the browser reported its commit only after the pause; a stop before the requested page's document committed, or a document committed since), stays `failed` and the run partial, as before.
  * 1.49 is additive: a study saved from a browser run with operations (`repository-browser`, configuration version 3) keeps each pause's `pageRequests` on its observation, key for key, as study format 26 ({@link PAGE_REQUESTS_STUDY_VERSION}), and its replay shows the fact's sentence with the selected Observed moment; in a format 26 study a moment whose pause carried no fact reads "Page requests were not recorded at this moment.", and a study saved by an older Codebook holds none and shows no such line. A study none of whose observations holds the fact keeps its earlier format, and a Codebook older than API 1.49 lists a format 26 study as saved by a newer Codebook. The live fact's own minimum stays {@link PAGE_REQUESTS_MINIMUM_API}. From 1.49 both request facts, `pageRequests.requests[].path` and `apiRequest.path`, keep a path only exactly as the page sent it in plain characters and read `/[masked]` otherwise, never a path in part, by the rule of the repository-browser help's `pageRequests` section; `apiRequest` reads the request's URL with its fragment, so a learner secret that runs on into the fragment is found.
  * 1.48 is additive: each pause of a browser run with operations (`repository-browser`, configuration version 3) carries `pageRequests`, a live fact of the requests Codebook observed the page send to the application since the last operation's input (since the entry load was requested, before the first operation): `{ available, sinceOperation, requests[], omitted, settled, basis, sentence }`, where a request is `{ method, path, type, sentAfterMs, state, status?, answeredBy? }` with no query, header or body (`answeredBy` is present only when the browser's cache or a service worker gave the answer), and `sentence` is the wording the chat relays as it is. It lists the window's first eight requests sent at or before the pause's own time, and says that none was observed, never that none was sent; `available: false` means Codebook could not observe the page's requests in that editor. The fact is in the run resource's `observations[]`, the inspection resource and the snapshot resource; API 1.48 does not save it with the study, so a replay of a study it saved does not show it. `codebook://help/repository-browser` documents it as `pageRequests`.
@@ -55,7 +56,7 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.50'
+export const API_VERSION = '1.51'
 
 /** The API that first accepts `loader: "bun"` in a node-server configuration (Cycle 0152). */
 export const BUN_LOADER_API = '1.46'
@@ -2624,6 +2625,11 @@ export const ENTRY_BROWSER_STUDY_VERSION = 25
 export const PAGE_REQUESTS_STUDY_VERSION = 26
 /** The format of a version 3 study in which at least one server observation holds `pageDrawn: false`: the browser had drawn nothing of the requested page when that stop's image timed out, so the stop has no image and owes none (Cycle 0170, Task 11). It keeps every field and rule of the format the same study takes without the field (formats 7 to 26, `pageRequests` included, as {@link studyFormatOfEvidence} gives it), plus `pageDrawn`; a study none of whose observations holds it keeps that format, and the suffix `.study.v27.json` makes Codebook 0.2.165.0 and older (API 1.49 and older) list such a study as saved by a newer Codebook and keep it. */
 export const PAGE_NOT_DRAWN_STUDY_VERSION = 27
+/** The format of a study that holds any Cycle 0172 learner-secret redaction field: an indexed citation (`{ inspectionIndex, redacted: true }`), an indexed observation key (`inspection:<index>`), a redacted `type:` fact (`[masked]`), a withheld HTTP method (`[masked]`), a hash-withheld capture (`hashRedacted: true`) or a redacted terminal reference (`captureHashRedacted: true`). It keeps every field and rule of its underlying format (format 6 for configuration versions 1 and 2; formats 7 to 27, `pageRequests` and `pageDrawn` included, for configuration version 3); a study holding none of those fields keeps its earlier format, and `.study.v28.json` makes Codebook 0.2.167.0 and older list it as saved by a newer Codebook. */
+export const REDACTED_CITATION_STUDY_VERSION = 28
+/** The sentence saved on a Format 28 capture or phase whose image pixels and hash were withheld because its SHA-256 hash matched a learner secret. */
+export const CAPTURE_HASH_WITHHELD_TEXT =
+  'The captured image was withheld because its hash matched a learner secret.'
 /** The longest HTTP method token an `apiRequest` fact may name. */
 export const API_REQUEST_METHOD_LIMIT_CHARS = 16
 /** The characters of an upper-cased HTTP method token an `apiRequest` fact may name: RFC 9110 `tchar` without lower-case letters (the producer upper-cases first). */
@@ -2651,7 +2657,7 @@ export const REQUEST_PATH_QUERY_AND_FRAGMENT_LIMIT_CHARS = 16_384
 /** The fewest candidate requests an `unattributed` `several` fact may count. */
 export const API_REQUEST_SEVERAL_MIN_COUNT = 2
 /** The highest study format this Codebook reads; a saved study above it is listed as saved by a newer Codebook. */
-export const READABLE_STUDY_VERSION = PAGE_NOT_DRAWN_STUDY_VERSION
+export const READABLE_STUDY_VERSION = REDACTED_CITATION_STUDY_VERSION
 /** The replay's operation marks closer than this many pixels stack vertically instead of overlapping. */
 export const OPERATION_MARK_STACK_PX = 24
 /** Below this webview width in pixels the operation marks show their numbers only. */
@@ -2663,6 +2669,12 @@ export const CONFIGURED_STUDY_METADATA_SUFFIX = '.study.meta.v3.json'
 // Highest existing version owns a logical study, including when its bytes are corrupt.
 // A change of the saved study format that an older Codebook cannot read takes the next format number and its own `.study.v<n>.json` suffix in this table; an older Codebook then lists such a study as saved by a newer one and keeps it, instead of failing on its schema.
 export const STUDY_STORAGE_FORMATS = [
+  {
+    version: REDACTED_CITATION_STUDY_VERSION,
+    format: 'v28',
+    archiveSuffix: '.study.v28.json',
+    metadataSuffix: '.study.meta.v28.json',
+  },
   {
     version: PAGE_NOT_DRAWN_STUDY_VERSION,
     format: 'v27',

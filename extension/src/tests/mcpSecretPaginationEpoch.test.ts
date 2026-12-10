@@ -1,0 +1,416 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+
+import { LearningLibrary } from '../learningLibrary'
+import { RecordingStore } from '../recordingStore'
+import { readResource } from '../resources'
+import { sha256 } from '../runtimeSupport/utils/sha256'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { startServer } from '../server'
+import { buildRecordingContext } from '../utils/buildRecordingContext'
+import { captureStudyRaw, projectCapturedStudy } from '../utils/captureStudy'
+import { commitStudyCheckpoint } from '../utils/commitStudyCheckpoint'
+
+import { armedEntry } from './utils/entryRenderHarness'
+import {
+  hitOnLine,
+  PAGES_SERVER_RETURN_LINE,
+  pagesServerService,
+} from './utils/pagesServerRunHarness'
+
+/** Connects a real MCP SDK client over loopback HTTP to `service`. */
+async function connectMcpClient(
+  context: TestContext,
+  service: Parameters<typeof startServer>[0],
+): Promise<Client> {
+  const endpoint = await startServer(service)
+  context.after(() => endpoint.close())
+  const client = new Client({ name: 'c172-mcp-secret-test', version: '1.0' })
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(endpoint.descriptor.url), {
+      requestInit: {
+        headers: { Authorization: `Bearer ${endpoint.descriptor.token}` },
+      },
+    }),
+  )
+  context.after(() => client.close())
+  return client
+}
+
+/** Reads every page of a paged Codebook resource through `readResource`, verifying `masked` and `maskedEpoch` on every page. */
+async function collectAllPages(
+  service: Parameters<typeof readResource>[0],
+  initialUri: string,
+) {
+  let uri: string | undefined = initialUri
+  let joined = ''
+  let hash = ''
+  let pages = 0
+  let reading = ''
+  let lastEpoch: number | undefined
+  while (uri) {
+    const resource = await readResource(service, uri)
+    assert.ok('text' in resource)
+    assert.equal(resource.masked, true)
+    assert.equal(typeof resource.maskedEpoch, 'number')
+    lastEpoch = resource.maskedEpoch
+    const envelope = JSON.parse(resource.text) as {
+      content: string
+      contentHash: string
+      nextUri?: string
+      reading: string
+    }
+    joined += envelope.content
+    hash = envelope.contentHash
+    reading = envelope.reading
+    pages += 1
+    uri = envelope.nextUri
+    if (pages > 100) throw new Error('pagination did not terminate')
+  }
+  return { joined, hash, pages, reading, lastEpoch }
+}
+
+/** Starts a recorded Pages entry-load run, pauses at its server stop, and returns the live snapshot URI. */
+async function startRecordedPausedRun(context: TestContext) {
+  const run = await pagesServerService(
+    context,
+    {
+      operations: {
+        operations: [
+          {
+            kind: 'text',
+            title: 'Password',
+            selector: '#password',
+            secret: 'ask-learner',
+          },
+        ],
+        stopOperations: [0],
+        stopParticipants: ['server'],
+        controls: { '#password': { tagName: 'input', type: 'password' } },
+      },
+    },
+    { recorded: true },
+  )
+  assert.ok(run.recordings)
+  run.holdMaintenance()
+  run.harness.server!.setFrameName('getServerSideProps')
+  run.harness.server!.setScope({ count: 3 })
+  const record = run.service.record(run.receipt)
+  await armedEntry(run.harness)
+  run.harness.server!.hit(
+    hitOnLine(PAGES_SERVER_RETURN_LINE, {
+      fixture: 'get-server-side-props-before-await',
+    }),
+  )
+  await waitUntil(
+    () => run.state().state === 'paused-server',
+    'the entry pause',
+  )
+  const snapshot = run.harness.run.view().snapshots[0]!
+  const snapshotUri = run.service.uri(
+    record.id,
+    `snapshots/${encodeURIComponent(snapshot.id)}`,
+  )
+  return { ...run, record, snapshot, snapshotUri, recordings: run.recordings }
+}
+
+// Value: protects=Cycle 0172 Task 4 /learning single-pass pre-pagination: re-keys secret-colliding inspection keys to inspection:<index>, masks exact secret scalars and all strings before slicing so boundary-straddling secrets never leak and contentHash matches joined bytes, and finalizes reading prose once so secrets ['content', 'mask'] never false-positive; fails_when=a secret splits across pages, reading triggers a false refusal, or inspection:<index> is corrupted; no_claim=network transport framing
+test('/learning finalizes payload and reading prose in one pass before pagination without false-positiving on content and mask', async (context) => {
+  // Arrange: save a study with long explanation prose straddling a 4 KiB page boundary and commit its recording context.
+  const run = await startRecordedPausedRun(context)
+  const secretWord = 'willow-branch'
+  const padding = 'p'.repeat(4_090)
+  await run.service.explain({
+    ...run.receipt,
+    key: 'exp-paged',
+    snapshotUri: run.snapshotUri,
+    sourceHash: run.snapshot.source.hash,
+    valuePaths: ['value:count'],
+    interpretation: `${padding}${secretWord} tail content and mask`,
+  })
+  const raw = await captureStudyRaw(
+    run.service,
+    run.record,
+    run.library.workspaceKey,
+    [...(run.record.runtime?.view().structuralEvents ?? [])],
+  )
+  assert.ok(raw)
+  const preview = projectCapturedStudy(raw, run.library.workspaceKey, {
+    secrets: new Set<string>(),
+  })
+  const revision = run.service.beginHistory(run.record, raw.materialSignature)!
+  const committed = await commitStudyCheckpoint({
+    library: run.library,
+    recordings: run.recordings,
+    service: run.service,
+    record: run.record,
+    previewArchive: preview,
+    raw,
+    checkpointRevision: revision,
+    isTakenAfterSealedStop: false,
+  })
+  assert.ok(committed.savedContext)
+  // Register overlapping secrets including `count` (inspection key), `3` (exact scalar), `willow-branch` (straddling page boundary), `content`, `mask`, and `inspection`!
+  await run.service.registerLearnerSecrets([
+    secretWord,
+    'count',
+    '3',
+    'content',
+    'mask',
+    'inspection',
+  ])
+  const learningUri = `codebook://${run.service.instanceId}/studies/${committed.archive.id}/recording/context/${committed.savedContext.hash}/learning`
+
+  // Act
+  const { joined, hash, pages, reading } = await collectAllPages(
+    run.service,
+    learningUri,
+  )
+  const parsed = JSON.parse(joined) as {
+    observations: {
+      values: Record<string, unknown>
+      interpretations: { text: string; facts: unknown[] }[]
+    }[]
+  }
+
+  // Assert
+  assert.equal(pages >= 2, true)
+  assert.equal(hash, sha256(joined))
+  assert.equal(joined.includes(secretWord), false)
+  assert.equal(joined.includes('[[masked]'), false)
+  assert.equal(reading.includes('[masked]'), true)
+  assert.equal(reading.includes('[[masked]'), false)
+  assert.deepEqual(parsed.observations[0]?.values, {
+    'inspection:0': '[masked]',
+  })
+  assert.deepEqual(parsed.observations[0]?.interpretations[0]?.facts, [
+    { inspectionIndex: 0, redacted: true },
+  ])
+})
+
+// Value: protects=Cycle 0172 Task 4 live /inspection, live snapshots/<id>, live explanations/<id> and /context dynamic key and exact scalar projection (plus routing-envelope safety refusal); fails_when=a colliding key leaks in /inspection, snapshots/<id>, or explanations/<id>, /context fails to refuse a colliding dynamic key, or a colliding mimeType/encoding routing field slips past assertSafeRoutingEnvelope; no_claim=historical Node history resources
+test('live /inspection, snapshots/<id>, explanations/<id> project colliding keys and scalars while /context refuses leaking keys', async (context) => {
+  // Arrange
+  const run = await startRecordedPausedRun(context)
+  const explainReceipt = await run.service.explain({
+    ...run.receipt,
+    key: 'live-note',
+    snapshotUri: run.snapshotUri,
+    sourceHash: run.snapshot.source.hash,
+    valuePaths: ['value:count'],
+    interpretation: 'Observed count 3 at live pause.',
+  })
+  const library = new LearningLibrary(
+    run.library.directory,
+    run.library.workspaceKey,
+  )
+  const recordings = new RecordingStore(
+    run.library.directory,
+    run.library.workspaceKey,
+  )
+  const raw = await captureStudyRaw(
+    run.service,
+    run.record,
+    library.workspaceKey,
+    [...(run.record.runtime?.view().structuralEvents ?? [])],
+  )
+  assert.ok(raw)
+  const archive = projectCapturedStudy(raw, library.workspaceKey, {
+    secrets: new Set<string>(),
+  })
+  await library.saveStudy(archive)
+  const savedContext = await recordings.saveContext(
+    buildRecordingContext(archive, [], 1, new Set<string>()),
+  )
+  // Register `count` (collides with `value:count` key), `3` (exact scalar and `%3A` inside snapshotUri), `content`, `mask`, and `inspection`.
+  await run.service.registerLearnerSecrets([
+    'count',
+    '3',
+    'content',
+    'mask',
+    'inspection',
+  ])
+  const client = await connectMcpClient(context, run.service)
+
+  // Act: read live /inspection, live snapshots/<id>, live explanations/<id> through MCP client
+  const inspectionRes = await client.callTool({
+    name: 'codebook_read_resource',
+    arguments: { uri: `${run.snapshotUri}/inspection` },
+  })
+  const snapshotRes = await client.callTool({
+    name: 'codebook_read_resource',
+    arguments: { uri: run.snapshotUri },
+  })
+  const explanationRes = await client.callTool({
+    name: 'codebook_read_resource',
+    arguments: { uri: explainReceipt.explanationUri },
+  })
+  const contextUri = `codebook://${run.service.instanceId}/studies/${archive.id}/recording/context/${savedContext.hash}`
+  const contextRes = await client.callTool({
+    name: 'codebook_read_resource',
+    arguments: { uri: contextUri },
+  })
+
+  // Assert
+  assert.equal(inspectionRes.isError, undefined)
+  const inspectionEnvelope = (
+    inspectionRes.structuredContent as { data: { content: string } }
+  ).data
+  const inspectionBody = JSON.parse(inspectionEnvelope.content) as {
+    values: Record<string, unknown>
+  }
+  assert.deepEqual(inspectionBody.values, { 'inspection:0': '[masked]' })
+
+  assert.equal(snapshotRes.isError, undefined)
+  const snapshotData = (
+    snapshotRes.structuredContent as {
+      data: { values: Record<string, unknown> }
+    }
+  ).data
+  assert.deepEqual(snapshotData.values, { 'inspection:0': '[masked]' })
+
+  assert.equal(explanationRes.isError, undefined)
+  const explanationData = (
+    explanationRes.structuredContent as {
+      data: { capturedFacts: { path: string; value: unknown }[] }
+    }
+  ).data
+  assert.deepEqual(explanationData.capturedFacts, [
+    { path: 'inspection:0', value: '[masked]' },
+  ])
+
+  // `/context` refuses because its immutable stored key `value:count` collides with active secret `count`.
+  assert.equal(contextRes.isError, true)
+  assert.equal(
+    (contextRes.structuredContent as { error: { code: string } }).error.code,
+    'EVIDENCE_UNAVAILABLE',
+  )
+
+  // Registering a non-identifier routing envelope field value (`utf-8`) causes `/inspection` to fail closed with `EVIDENCE_UNAVAILABLE`.
+  await run.service.registerLearnerSecrets(['utf-8'])
+  const routingCollision = await client.callTool({
+    name: 'codebook_read_resource',
+    arguments: { uri: `${run.snapshotUri}/inspection` },
+  })
+  assert.equal(routingCollision.isError, true)
+  assert.equal(
+    (routingCollision.structuredContent as { error: { code: string } }).error
+      .code,
+    'EVIDENCE_UNAVAILABLE',
+  )
+})
+
+// Value: protects=Cycle 0172 Task 4 protocol.ts stale-epoch handoff guard on BOTH codebook_read_resource AND native MCP resources/read: pinned continuation pages refuse immediately on stale maskedEpoch; page 0 re-reads once and succeeds if fresh, or refuses with EVIDENCE_UNAVAILABLE if stale again at handoff; fails_when=a stale pre-masked page escapes protocol.ts or either channel behaves differently; no_claim=unpaged resources masked synchronously in protocol.ts
+test('protocol.ts refuses stale continuation pages immediately and enforces one reread + double-stale refusal on both tool and native resource channels', async (context) => {
+  // Arrange: build a multi-page `/learning` resource and connect a real MCP client.
+  const run = await startRecordedPausedRun(context)
+  await run.service.explain({
+    ...run.receipt,
+    key: 'exp-epoch',
+    snapshotUri: run.snapshotUri,
+    sourceHash: run.snapshot.source.hash,
+    valuePaths: ['value:count'],
+    interpretation: `${'x'.repeat(5_000)} epoch-check`,
+  })
+  const raw = await captureStudyRaw(
+    run.service,
+    run.record,
+    run.library.workspaceKey,
+    [...(run.record.runtime?.view().structuralEvents ?? [])],
+  )
+  assert.ok(raw)
+  const preview = projectCapturedStudy(raw, run.library.workspaceKey, {
+    secrets: new Set<string>(),
+  })
+  const revision = run.service.beginHistory(run.record, raw.materialSignature)!
+  const committed = await commitStudyCheckpoint({
+    library: run.library,
+    recordings: run.recordings,
+    service: run.service,
+    record: run.record,
+    previewArchive: preview,
+    raw,
+    checkpointRevision: revision,
+    isTakenAfterSealedStop: false,
+  })
+  assert.ok(committed.savedContext)
+  const page0Uri = `codebook://${run.service.instanceId}/studies/${committed.archive.id}/recording/context/${committed.savedContext.hash}/learning`
+  const firstPage = await readResource(run.service, page0Uri)
+  assert.ok('text' in firstPage)
+  const nextUri = (JSON.parse(firstPage.text) as { nextUri?: string }).nextUri
+  assert.ok(nextUri, 'learning resource has a continuation page')
+  const client = await connectMcpClient(context, run.service)
+
+  // Helper to simulate `secretEpoch()` advancing right after `snapshotLearnerSecrets()` during resource reads.
+  const originalEpoch = run.service.secretEpoch.bind(run.service)
+  let bumpCount = 0
+  let maxBumps = 0
+  let fakeEpoch = originalEpoch()
+  run.service.snapshotLearnerSecrets = () => ({
+    epoch: fakeEpoch,
+    secrets: new Set<string>(),
+  })
+  run.service.secretEpoch = () => {
+    if (bumpCount < maxBumps) {
+      bumpCount += 1
+      fakeEpoch += 1
+    }
+    return fakeEpoch
+  }
+
+  // Case 1: pinned continuation page with stale maskedEpoch refuses immediately on BOTH channels!
+  bumpCount = 0
+  maxBumps = 1
+  const toolContinuation = await client.callTool({
+    name: 'codebook_read_resource',
+    arguments: { uri: nextUri },
+  })
+  assert.equal(toolContinuation.isError, true)
+  assert.equal(
+    (toolContinuation.structuredContent as { error: { code: string } }).error
+      .code,
+    'EVIDENCE_UNAVAILABLE',
+  )
+  bumpCount = 0
+  maxBumps = 1
+  await assert.rejects(
+    () => client.readResource({ uri: nextUri }),
+    /learner secret was entered/i,
+  )
+
+  // Case 2: page 0 with ONE stale bump retries once and succeeds on BOTH channels!
+  bumpCount = 0
+  maxBumps = 1
+  const toolRetryOk = await client.callTool({
+    name: 'codebook_read_resource',
+    arguments: { uri: page0Uri },
+  })
+  assert.equal(toolRetryOk.isError, undefined)
+  bumpCount = 0
+  maxBumps = 1
+  const nativeRetryOk = await client.readResource({ uri: page0Uri })
+  assert.equal(nativeRetryOk.contents.length, 1)
+
+  // Case 3: page 0 with TWO stale bumps (double-stale) refuses with EVIDENCE_UNAVAILABLE on BOTH channels!
+  bumpCount = 0
+  maxBumps = 2
+  const toolDoubleStale = await client.callTool({
+    name: 'codebook_read_resource',
+    arguments: { uri: page0Uri },
+  })
+  assert.equal(toolDoubleStale.isError, true)
+  assert.equal(
+    (toolDoubleStale.structuredContent as { error: { code: string } }).error
+      .code,
+    'EVIDENCE_UNAVAILABLE',
+  )
+  bumpCount = 0
+  maxBumps = 2
+  await assert.rejects(
+    () => client.readResource({ uri: page0Uri }),
+    /changed again/i,
+  )
+})

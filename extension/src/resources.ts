@@ -61,12 +61,18 @@ import { serverRenderHelp } from './serverRenderHelp'
 import type { StudyService } from './service'
 import { DEFAULT_SOURCE_MAP_LIMITS } from './sourceMapLimits'
 import { staticPageHelp } from './staticPageHelp'
+import { declaredStopOfSnapshot } from './utils/declaredStopOfSnapshot'
 import { describeStudy } from './utils/describeStudy'
 import { maskFactString } from './utils/maskFactString'
+import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
 import { maskSavedDebugSnapshot } from './utils/maskSavedDebugSnapshot'
 import { maskSavedFacts } from './utils/maskSavedFacts'
 import { omittedDetail } from './utils/omittedDetail'
 import { pauseLabelOf } from './utils/pauseLabelOf'
+import {
+  projectLiveExplanationFactsForResource,
+  projectResourceObservationFields,
+} from './utils/projectResourceSecrets'
 import { readBoundedFile } from './utils/readBoundedFile'
 import { readExtensionHistoryResource } from './utils/readExtensionHistoryResource'
 import { readMaskedJsonPage } from './utils/readMaskedJsonPage'
@@ -140,8 +146,25 @@ export type ResourceContent =
       numberedText?: string
       /** Set when the learner's secrets are already handled: a paged JSON resource was masked before it was sliced, and a sealed source is returned as its exact bytes. The protocol layer then masks nothing in it. */
       masked?: true
+      /** Monotonic {@link StudyService.secretEpoch} captured before projecting and paging a `masked: true` resource; verified by {@link createProtocol} before response handoff. */
+      maskedEpoch?: number
     }
   | { uri: string; mimeType: string; blob: string }
+
+/** Resolves the declared inspection list for one committed snapshot of a live run, or `[]` when unavailable. */
+function stopInspectionsOfLiveSnapshot(
+  record: ReturnType<StudyService['record']>,
+  snapshotId: string,
+) {
+  const runtimeSnapshots = record.runtime?.view().snapshots ?? []
+  return record.definition
+    ? (declaredStopOfSnapshot(
+        record.definition.configuration,
+        runtimeSnapshots,
+        snapshotId,
+      )?.stop.inspections ?? [])
+    : []
+}
 
 /** Resolves only canonical instance/run resources, preserving historical captured bytes after runtime exit. @example await readResource(service, runUri) */
 export async function readResource(
@@ -329,7 +352,7 @@ export async function readResource(
         "Publish a new complete article revision containing the exact saved studyId/observationId/sourceHash link. Copy studyId from the terminal run resource and observationId from that resource's observations[].id; a debugger runtimeRunId is not a saved Study identity. Its default learning identity and full citation context stay the same. Open the linked observation or recording; replay after shutdown through the discovered recordingUri and playbackUri.",
       ],
       recovery: `Source drift, an existing Next lock, ambiguous target or missing source-map binding reject the attempt. Keep its partial evidence. ${OPEN_CITED_SOURCE_HELP} If the reader is showing saved history or Recording while the new run needs its live app, use codebook_return_current with the current presentation reader revision; saved evidence remains. Correct the prerequisite and explicitly start a new run only when you intend another execution. Cancellation releases owned resources and preserves raw tabs, drafts and user breakpoints. Never rerun application input to repair saved history or recording. Only the learner removes a saved study, in the Study workspace; an agent reports a full library and never deletes files.`,
-      retainedFormats: `Configured Study v3-v27 (a new save of a version 1 or 2 run is v6; of a version 3 run its base format, v7 to v25, ${PAGE_REQUESTS_FORMAT_CLAUSE}), books v1/v2, progress v1-v4, recordings v1/v2/v3. Version 2 intent saves recording v3 with per-stop source and participant identity. Corrupt or unsupported preferred formats fail without fallback or deletion. A study saved in a newer format is refused as saved by a newer Codebook and is kept. Direct entry offers Open article; Return to Wiki requires a saved actual origin.`,
+      retainedFormats: `Configured Study v3-v28 (a new save of a version 1 or 2 run is v6; of a version 3 run its base format, v7 to v25, ${PAGE_REQUESTS_FORMAT_CLAUSE}; or format 28 when the study stores redacted citations, indexed inspection keys, withheld HTTP methods or redacted capture hashes for a learner secret, which Codebook 0.2.167.0 and older do not open), books v1/v2, progress v1-v4, recordings v1/v2/v3. Version 2 intent saves recording v3 with per-stop source and participant identity. Corrupt or unsupported preferred formats fail without fallback or deletion. A study saved in a newer format is refused as saved by a newer Codebook and is kept. Direct entry offers Open article; Return to Wiki requires a saved actual origin.`,
     })
   if (uri === 'codebook://help/node-server') return json(nodeServerHelp())
   if (uri === 'codebook://help/node-script') return json(nodeScriptHelp())
@@ -657,7 +680,25 @@ export async function readResource(
         'NOT_FOUND',
         'No committed explanation with that ID.',
       )
-    return json(explanation)
+    const { secrets } = service.snapshotLearnerSecrets()
+    const matchedSnapshot = (record.runtime?.view().snapshots ?? []).find(
+      (candidate) =>
+        service.uri(
+          record.id,
+          `snapshots/${encodeURIComponent(candidate.id)}`,
+        ) === explanation.snapshotUri,
+    )
+    const stopInspections = matchedSnapshot
+      ? stopInspectionsOfLiveSnapshot(record, matchedSnapshot.id)
+      : []
+    return json({
+      ...explanation,
+      capturedFacts: projectLiveExplanationFactsForResource(
+        explanation.capturedFacts,
+        stopInspections,
+        secrets,
+      ),
+    })
   }
   if (suffix.startsWith('images/')) {
     if (record.profile === CHROME_EXTENSION_PROFILE)
@@ -751,6 +792,7 @@ export async function readResource(
       suffix,
     )
   if (inspectionMatch?.[1]) {
+    const secretSnapshot = service.snapshotLearnerSecrets()
     const snapshotUri = service.uri(record.id, inspectionMatch[1]),
       snapshot = service.snapshot(record, snapshotUri)
     // The declared, requested and bound places of the stop this snapshot answers, from the run itself.
@@ -759,9 +801,8 @@ export async function readResource(
         line: boundPlace.declaredLine,
         column: boundPlace.declaredColumn,
       }
-    return readMaskedJsonPage(
-      service,
-      `${snapshotUri}/inspection`,
+    const stopInspections = stopInspectionsOfLiveSnapshot(record, snapshot.id)
+    const maskedBase = maskLearnerSecretData(
       {
         snapshotUri,
         historical: true,
@@ -784,10 +825,29 @@ export async function readResource(
           declaredSource: declaredPlace,
         }),
         ...(boundPlace?.armed && { armed: boundPlace.armed }),
-        values: snapshot.values,
-        unavailableValues: snapshot.unavailableValues,
+      },
+      secretSnapshot.secrets,
+    )
+    const projectedFields = projectResourceObservationFields({
+      values: snapshot.values,
+      unavailableValues: snapshot.unavailableValues,
+      stopInspections,
+      secrets: secretSnapshot.secrets,
+      rekey: true,
+      maskStrings: true,
+    })
+    return readMaskedJsonPage(
+      service,
+      `${snapshotUri}/inspection`,
+      {
+        ...maskedBase,
+        values: projectedFields.values,
+        ...(projectedFields.unavailableValues !== undefined
+          ? { unavailableValues: projectedFields.unavailableValues }
+          : {}),
       },
       inspectionMatch[2],
+      { secretSnapshot, alreadyMaskedPayload: true },
     )
   }
   const sourceMatch =
@@ -797,13 +857,28 @@ export async function readResource(
   if (sourceMatch?.[1]) {
     const snapshotUri = service.uri(record.id, sourceMatch[1])
     const snapshot = service.snapshot(record, snapshotUri)
-    if (!sourceMatch[2])
+    if (!sourceMatch[2]) {
+      const { secrets } = service.snapshotLearnerSecrets()
+      const stopInspections = stopInspectionsOfLiveSnapshot(record, snapshot.id)
+      const projectedFields = projectResourceObservationFields({
+        values: snapshot.values,
+        unavailableValues: snapshot.unavailableValues,
+        stopInspections,
+        secrets,
+        rekey: true,
+        maskStrings: false,
+      })
       return json({
         ...snapshot,
+        values: projectedFields.values,
+        ...(projectedFields.unavailableValues !== undefined
+          ? { unavailableValues: projectedFields.unavailableValues }
+          : {}),
         snapshotUri,
         historical: true,
         sourceUri: `${snapshotUri}/source/typescript`,
       })
+    }
     const source = record.runtime?.source(snapshot.itemId, snapshot.id)
     if (!source)
       throw new StudyError(

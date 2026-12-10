@@ -1,4 +1,5 @@
 import {
+  CAPTURE_HASH_WITHHELD_TEXT,
   PANE_RETURN_PRESS_WINDOW_MS,
   PLAYBACK_PAGE_STEP_MS,
   MILLISECONDS_PER_SECOND,
@@ -230,6 +231,8 @@ export const STUDY_UI_OPTIONS = {
     label: 'Page requests: ',
     notRecorded: PAGE_REQUESTS_NOT_RECORDED_SENTENCE,
   },
+  /** Shown on a Learning summary terminal step whose `after` capture hash collided with a learner secret and had no frozen prior frame. */
+  captureHashWithheld: CAPTURE_HASH_WITHHELD_TEXT,
   /** The replay's operation row (Cycle 0070): numbered marks above the playhead, Previous and Next operation, and the caption of a seek to a mark. */
   operations: {
     groupName: 'Operations',

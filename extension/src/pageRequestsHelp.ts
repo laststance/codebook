@@ -6,6 +6,7 @@ import {
   PAGE_REQUESTS_REASON_LIMIT_CHARS,
   PAGE_NOT_DRAWN_STUDY_VERSION,
   PAGE_REQUESTS_STUDY_VERSION,
+  REDACTED_CITATION_STUDY_VERSION,
   REQUEST_PATH_QUERY_AND_FRAGMENT_LIMIT_CHARS,
 } from './constants'
 
@@ -40,15 +41,18 @@ const PAGE_NOT_DRAWN_FORMAT_BOUND = `Codebook 0.2.165.0 and older do not open a 
  */
 export const PAGE_REQUESTS_FORMAT_CLAUSE = `or format ${PAGE_REQUESTS_STUDY_VERSION} when a pause holds pageRequests (${PAGE_REQUESTS_FORMAT_BOUND}), or format ${PAGE_NOT_DRAWN_STUDY_VERSION} when a server pause holds pageDrawn: false (${PAGE_NOT_DRAWN_FORMAT_BOUND})`
 
+/** The Codebook bound of format 28, stated in {@link PAGE_REQUESTS_STUDY_FORMAT_HELP} and `retainedFormats`. */
+const REDACTED_CITATION_FORMAT_BOUND = `Codebook 0.2.167.0 and older do not open a format ${REDACTED_CITATION_STUDY_VERSION} study`
+
 /**
- * The format 26 and 27 rule, served once at the end of {@link REPOSITORY_BROWSER_START_HERE}, the first key of `codebook://help/repository-browser`, which every reader of the resource passes before any section that names a base format.
+ * The format 26, 27 and 28 rule, served once at the end of {@link REPOSITORY_BROWSER_START_HERE}, the first key of `codebook://help/repository-browser`, which every reader of the resource passes before any section that names a base format.
  *
- * Why it exists: the sections name a study's base format followed by {@link PAGE_REQUESTS_FORMAT_CLAUSE}; these sentences say what formats 26 and 27 keep, which Codebook opens each, and that a study without either field keeps its base format, as {@link studyFormatOfEvidence} and {@link baseStudyFormatOf} decide.
+ * Why it exists: the sections name a study's base format followed by {@link PAGE_REQUESTS_FORMAT_CLAUSE}; these sentences say what formats 26, 27 and 28 keep, which Codebook opens each, and that a study without those fields keeps its base format, as {@link studyFormatOfEvidence} and {@link baseStudyFormatOf} decide.
  *
  * @example
  * `… read viteApiServer. ${API_SERVER_PAGE_ROUTE_RULE} ${PAGE_REQUESTS_STUDY_FORMAT_HELP}`
  */
-export const PAGE_REQUESTS_STUDY_FORMAT_HELP = `From API 1.49 a version 3 study in which a pause holds pageRequests is saved as format ${PAGE_REQUESTS_STUDY_VERSION} (.study.v${PAGE_REQUESTS_STUDY_VERSION}.json) with every field and rule of its base format, the format each section below names before the words: ${PAGE_REQUESTS_FORMAT_CLAUSE}. Codebook 0.2.162.0 and older list a format ${PAGE_REQUESTS_STUDY_VERSION} study as saved by a newer Codebook and do not open it. A study none of whose pauses holds the fact keeps its base format and opens as before; nearly every new browser study holds it. From API 1.50 a version 3 study in which a server pause holds pageDrawn: false is saved as format ${PAGE_NOT_DRAWN_STUDY_VERSION} (.study.v${PAGE_NOT_DRAWN_STUDY_VERSION}.json) with every field and rule of the format it would otherwise take, pageRequests included; ${PAGE_NOT_DRAWN_FORMAT_BOUND}, and they list it as saved by a newer Codebook.`
+export const PAGE_REQUESTS_STUDY_FORMAT_HELP = `From API 1.49 a version 3 study in which a pause holds pageRequests is saved as format ${PAGE_REQUESTS_STUDY_VERSION} (.study.v${PAGE_REQUESTS_STUDY_VERSION}.json) with every field and rule of its base format, the format each section below names before the words: ${PAGE_REQUESTS_FORMAT_CLAUSE}. Codebook 0.2.162.0 and older list a format ${PAGE_REQUESTS_STUDY_VERSION} study as saved by a newer Codebook and do not open it. A study none of whose pauses holds the fact keeps its base format and opens as before; nearly every new browser study holds it. From API 1.50 a version 3 study in which a server pause holds pageDrawn: false is saved as format ${PAGE_NOT_DRAWN_STUDY_VERSION} (.study.v${PAGE_NOT_DRAWN_STUDY_VERSION}.json) with every field and rule of the format it would otherwise take, pageRequests included; ${PAGE_NOT_DRAWN_FORMAT_BOUND}, and they list it as saved by a newer Codebook. From API 1.51 any study (configuration version 1, 2 or 3) that holds redacted citations, indexed inspection keys, withheld HTTP methods or redacted capture hashes for a learner secret is saved as format ${REDACTED_CITATION_STUDY_VERSION} (.study.v${REDACTED_CITATION_STUDY_VERSION}.json) with every field and rule of the format it would otherwise take, pageRequests and pageDrawn included; ${REDACTED_CITATION_FORMAT_BOUND}, and they list it as saved by a newer Codebook.`
 
 /**
  * Builds the "Page requests" section of `codebook://help/repository-browser`: what the `pageRequests` fact of a pause holds, which requests it lists, what it never keeps, that a study saved from API 1.49 keeps it and its replay shows it, and the rules for what the chat says with it.

@@ -549,6 +549,8 @@ export type RuntimeControl = Readonly<{
   outputLog?: (line: { level: 'info' | 'error'; text: string }) => void
   /** Reads, read-only, the secrets the learner typed in any run of the service as they stand at each read (the service's {@link StudyService.learnerSecretsOfRuns}), so the run's request facts cut a kept path at a secret of an earlier run too; absent for a run no service started, which then knows only its own. */
   learnerSecretsOfRuns?: () => ReadonlySet<string>
+  /** Awaits exclusive secret registration on {@link StudyService}'s {@link SecretWriteGate} before a secret enters the page or response output. */
+  registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>
 }>
 export type RuntimeSource = {
   source: string
@@ -642,6 +644,8 @@ export type ConfiguredRuntimeView = {
   withheldImages?: { crossOriginFrame: number; secretNotVerified: number }
   failures: string[]
   events: RecordedEvent[]
+  /** In-memory-only structural receipts for the 13 correlation event types, never serialized to disk or exposed via MCP. */
+  structuralEvents?: readonly RecordedEvent[]
   artifactDirectory: string
   activeSessionIds: string[]
   profile: typeof REPOSITORY_BROWSER_PROFILE
@@ -865,6 +869,7 @@ export interface StudyEnvironment {
     runId: string,
     history?: NodeServerHistorySink,
     privateRoots?: CauseRoots,
+    registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>,
   ): Promise<NodeServerRuntime>
   /**
    * Creates the node-script run of a parsed configuration ({@link NodeScriptRuntime}); its {@link NodeScriptRuntime.prepare} checks the source, asks the learner to confirm, then spawns and attaches. Environments without it read node-script as not ready.

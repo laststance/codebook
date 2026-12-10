@@ -180,7 +180,10 @@ test('changed configured intent, citations, operation receipts and captured fact
   changedReceipt.operation!.afterVerified = false
   const changedFacts = structuredClone(study)
   changedFacts.observations[0]!.values['value:nextTheme'] = 'light'
-  changedFacts.observations[0]!.interpretations[0]!.facts[0]!.value = 'light'
+  changedFacts.observations[0]!.interpretations[0]!.facts[0] = {
+    path: 'value:nextTheme',
+    value: 'light',
+  }
   // Act / Assert
   await assert.rejects(
     library.saveStudy(changedIntent),

@@ -508,11 +508,11 @@ test('Codebook 0.2.101 lists a .study.v20.json archive as saved by a newer Codeb
     metadataSuffix: '.study.meta.v20.json',
   })
   assert.equal(VITE_API_SERVER_STUDY_VERSION, 20)
-  assert.equal(READABLE_STUDY_VERSION, 27)
+  assert.equal(READABLE_STUDY_VERSION, 28)
   assert.doesNotThrow(() => assertReadableStudyFormat({ version: 20 }))
   assert.throws(
-    () => assertReadableStudyFormat({ version: 28 }),
-    /saved in format 28 by a newer Codebook; this Codebook reads formats up to 27/,
+    () => assertReadableStudyFormat({ version: 29 }),
+    /saved in format 29 by a newer Codebook; this Codebook reads formats up to 28/,
   )
   assert.deepEqual({ ...archive }, { id: 'a_b', version: 20 })
   assert.equal(sidecar, undefined)

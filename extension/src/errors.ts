@@ -558,6 +558,16 @@ export class ReplayDebuggerStartError extends Error {
   }
 }
 
+/**
+ * Signals that a recording context's newly entering observations, explanations, or learning summary still held an active learner secret on first write, so the context is withheld while prior committed replay state is retained (Cycle 0172, Issue #432).
+ * @example throw new RecordingContextWithheldBySecretError('Newly entering explanation text holds an active learner secret.')
+ */
+export class RecordingContextWithheldBySecretError extends Error {
+  constructor(message: string) {
+    super(message)
+  }
+}
+
 /** Normalizes unexpected failures without pretending they succeeded; called by {@link StudyService} where a failure becomes a run's error. The MCP answers use {@link StudyService.unexpectedFailure}, which also hides private paths in the cause. @example domainError(new Error('disk')).code */
 export function domainError(error: unknown): StudyError {
   return error instanceof StudyError

@@ -847,6 +847,7 @@ export async function createEnvironment(
       runId: string,
       history?: NodeServerHistorySink,
       privateRoots?: CauseRoots,
+      registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>,
     ) {
       const node = await resolveExternalNode(
         await requireNodeRunPrerequisites('the Node server run'),
@@ -867,6 +868,7 @@ export async function createEnvironment(
         runId,
         history,
         ...(privateRoots ? { privateRoots } : {}),
+        ...(registerLearnerSecrets ? { registerLearnerSecrets } : {}),
         dependencies: createProductNodeServerRunDependencies({
           node,
           utilities: createNodeServerRunUtilities(orphanStore),

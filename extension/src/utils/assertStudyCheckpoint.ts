@@ -1,6 +1,7 @@
 import type { RetainedStudy } from '../retainedStudySchemas'
 
 import { assertOperationRecordsAdvance } from './assertOperationRecordsAdvance'
+import { isSaveDefaultImageSentence } from './savedImageReasonOf'
 import { isCheckpointFormatKept } from './studyFormatOfConfiguration'
 
 /** Preserves accepted identity/evidence when {@link LearningLibrary} advances a checkpoint under its writer lock. @example assertStudyCheckpoint(previous, next) // throws if captured facts changed */
@@ -69,7 +70,7 @@ export function assertStudyCheckpoint(
         'Configured operation identity or confirmed receipts changed.',
       )
   }
-  // A later checkpoint may append interpretations/status, never rewrite captured facts or erase a stop.
+  // A later checkpoint may append interpretations/status, never rewrite captured facts, reorder earlier interpretations, or erase a stop.
   for (const [index, previous] of prior.observations.entries()) {
     const next = study.observations[index]
     if (
@@ -77,17 +78,22 @@ export function assertStudyCheckpoint(
       JSON.stringify({ ...previous, interpretations: [] }) !==
         JSON.stringify({ ...next, interpretations: [] }) ||
       previous.interpretations.some(
-        (value) =>
-          !next.interpretations.some(
-            (candidate) => JSON.stringify(candidate) === JSON.stringify(value),
-          ),
+        (value, position) =>
+          JSON.stringify(next.interpretations[position]) !==
+          JSON.stringify(value),
       )
     )
       throw new Error('Captured observation or interpretation history changed.')
   }
   for (const previous of prior.captures) {
+    const isTerminalAbsent =
+      previous.status === 'absent' &&
+      (('hashRedacted' in previous && previous.hashRedacted === true) ||
+        !isSaveDefaultImageSentence(previous.reason))
     if (
-      (previous.status === 'captured' || previous.status === 'failed') &&
+      (previous.status === 'captured' ||
+        previous.status === 'failed' ||
+        isTerminalAbsent) &&
       !study.captures.some(
         (value) => JSON.stringify(value) === JSON.stringify(previous),
       )

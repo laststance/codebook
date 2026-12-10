@@ -216,6 +216,8 @@ export const recordingContextSchema = z.strictObject({
         rendererConfirmedMs: elapsed.optional(),
         failedMs: elapsed.optional(),
         reason: reason.optional(),
+        // Present as `true` only in Format 28 when the phase's capture hash was withheld because it matched a learner secret.
+        hashRedacted: z.literal(true).optional(),
       }),
     )
     .max(MAX_STUDY_CAPTURES_V2),

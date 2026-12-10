@@ -273,6 +273,7 @@ function namesSavedBaseFormat(sentence: string): boolean {
 const FORMAT_26_BOUND =
   'Codebook 0.2.162.0 and older do not open a format 26 study'
 
+// pregate-literal: API_VERSION=1.50 names API 1.50, the API that added format 27, which stays 1.50 after the current API moved on
 /** The bound of format 27 (API 1.50) that every sentence naming format 27 beside another format must give, in the README and the served help alike. */
 const FORMAT_27_BOUND =
   'Codebook 0.2.165.0 and older do not open a format 27 study'
@@ -318,6 +319,7 @@ function format26RuleBreaks(
       const leavesFormat26Unbounded =
         namesFormat26BesideAnother(sentence, clause) &&
         !sentence.includes(FORMAT_26_BOUND)
+      // pregate-literal: API_VERSION=1.50 names API 1.50, the API that added format 27, which stays 1.50 after the current API moved on
       // Format 27 (API 1.50) has its own bound the same way.
       const formats = [...sentence.matchAll(/\b[Ff]ormats? (\d+)/g)].map(
         (mention) => mention[1],
@@ -367,7 +369,8 @@ test('every sentence of the served repository-browser help that names the format
   context.after(() => harness.close())
   const format26Rule =
     // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
-    'From API 1.49 a version 3 study in which a pause holds pageRequests is saved as format 26 (.study.v26.json) with every field and rule of its base format, the format each section below names before the words: or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds pageDrawn: false (Codebook 0.2.165.0 and older do not open a format 27 study). Codebook 0.2.162.0 and older list a format 26 study as saved by a newer Codebook and do not open it. A study none of whose pauses holds the fact keeps its base format and opens as before; nearly every new browser study holds it. From API 1.50 a version 3 study in which a server pause holds pageDrawn: false is saved as format 27 (.study.v27.json) with every field and rule of the format it would otherwise take, pageRequests included; Codebook 0.2.165.0 and older do not open a format 27 study, and they list it as saved by a newer Codebook.'
+    // pregate-literal: API_VERSION=1.50 names API 1.50, the API that added format 27, which stays 1.50 after the current API moved on
+    'From API 1.49 a version 3 study in which a pause holds pageRequests is saved as format 26 (.study.v26.json) with every field and rule of its base format, the format each section below names before the words: or format 26 when a pause holds pageRequests (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds pageDrawn: false (Codebook 0.2.165.0 and older do not open a format 27 study). Codebook 0.2.162.0 and older list a format 26 study as saved by a newer Codebook and do not open it. A study none of whose pauses holds the fact keeps its base format and opens as before; nearly every new browser study holds it. From API 1.50 a version 3 study in which a server pause holds pageDrawn: false is saved as format 27 (.study.v27.json) with every field and rule of the format it would otherwise take, pageRequests included; Codebook 0.2.165.0 and older do not open a format 27 study, and they list it as saved by a newer Codebook. From API 1.51 any study (configuration version 1, 2 or 3) that holds redacted citations, indexed inspection keys, withheld HTTP methods or redacted capture hashes for a learner secret is saved as format 28 (.study.v28.json) with every field and rule of the format it would otherwise take, pageRequests and pageDrawn included; Codebook 0.2.167.0 and older do not open a format 28 study, and they list it as saved by a newer Codebook.'
   // Act
   const resource = await readResource(
     harness.service,
@@ -384,8 +387,8 @@ test('every sentence of the served repository-browser help that names the format
   assert.deepEqual(breaks, [])
   assert.ok(help.startHere?.endsWith(` ${format26Rule}`))
   assert.equal(text.split(format26Rule).length - 1, 1)
-  // Cycle 0170 /gstack-ship pass 1: the list of readable formats ends at 27.
-  assert.ok(help.retainedFormats?.startsWith('Configured Study v3-v27 ('))
+  // Cycle 0172: the list of readable formats ends at 28.
+  assert.ok(help.retainedFormats?.startsWith('Configured Study v3-v28 ('))
 })
 
 // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
@@ -496,9 +499,9 @@ test('the README describes the pageRequests fact, what the chat says with it, an
 
 // pregate-literal: API_VERSION=1.48 the card names the live fact's minimum API, 1.48, which stays after the current API moved on
 // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
-// Value: protects=the build serves MCP API 1.50; its 1.49 history entry (newest first) says a saved study keeps each pause's pageRequests as format 26 and the replay shows it, and that from 1.49 both request facts (pageRequests.requests[].path and apiRequest.path) keep a path only exactly as sent in plain characters and read /[masked] otherwise, never in part, with apiRequest reading the URL with its fragment (Cycle 0167 ship review, third pass: an MCP client written for 1.48 reads /[masked] where it read an escaped path), while the live fact's own minimum stays API 1.48, the bundled skill is version 1.1.0 and the README names both as current; fails_when=API_VERSION, PAGE_REQUESTS_MINIMUM_API, the 1.49 history entry, its path-rule sentence or its place above 1.48, the skill's metadata version or the README's current-API and skill-version sentences name another value; no_claim=the value of any older pin (each docs test pins the version it reads)
+// Value: protects=the build serves MCP API 1.51; its 1.49 history entry (newest first) says a saved study keeps each pause's pageRequests as format 26 and the replay shows it, and that from 1.49 both request facts (pageRequests.requests[].path and apiRequest.path) keep a path only exactly as sent in plain characters and read /[masked] otherwise, never in part, with apiRequest reading the URL with its fragment (Cycle 0167 ship review, third pass: an MCP client written for 1.48 reads /[masked] where it read an escaped path), while the live fact's own minimum stays API 1.48, the bundled skill is version 1.1.0 and the README names both as current; fails_when=API_VERSION, PAGE_REQUESTS_MINIMUM_API, the 1.49 history entry, its path-rule sentence or its place above 1.48, the skill's metadata version or the README's current-API and skill-version sentences name another value; no_claim=the value of any older pin (each docs test pins the version it reads)
 // pregate-literal: API_VERSION=1.48 the title names the live fact's minimum API, 1.48
-test('the build, the bundled skill and the README name MCP API 1.50 and skill 1.1.0 as current, and the live fact keeps its 1.48 minimum', async () => {
+test('the build, the bundled skill and the README name MCP API 1.51 and skill 1.1.0 as current, and the live fact keeps its 1.48 minimum', async () => {
   // Arrange
   const skill = await readBundledSkillFile('SKILL.md')
   const readme = await readPackaged('README.md')
@@ -518,7 +521,7 @@ test('the build, the bundled skill and the README name MCP API 1.50 and skill 1.
     "From 1.49 both request facts, `pageRequests.requests[].path` and `apiRequest.path`, keep a path only exactly as the page sent it in plain characters and read `/[masked]` otherwise, never a path in part, by the rule of the repository-browser help's `pageRequests` section; `apiRequest` reads the request's URL with its fragment, so a learner secret that runs on into the fragment is found.",
   )
   // Assert
-  assert.equal(API_VERSION, '1.50')
+  assert.equal(API_VERSION, '1.51')
   // pregate-literal: API_VERSION=1.48 the live fact's minimum API stays 1.48
   assert.equal(PAGE_REQUESTS_MINIMUM_API, '1.48')
   assert.ok(entry149 >= 0)
@@ -528,7 +531,7 @@ test('the build, the bundled skill and the README name MCP API 1.50 and skill 1.
   assert.ok(skill.includes('metadata:\n  version: "1.1.0"\n'))
   assert.ok(
     readme.includes(
-      'with **MCP API 1.50** (`codebook_status` reports the installed build). API 1.50 is additive:',
+      'with **MCP API 1.51** (`codebook_status` reports the installed build). API 1.51 is additive:',
     ),
   )
   assert.ok(readme.includes('updates to **1.1.0**'))

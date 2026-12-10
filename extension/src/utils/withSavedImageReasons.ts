@@ -5,6 +5,7 @@ import {
 import type { RecordingContext } from '../recordingSchemas'
 import type { RetainedStudy } from '../retainedStudySchemas'
 
+import { cutToSavedTextLimit } from './cutToSavedTextLimit'
 import {
   isRunImageSentence,
   isSaveDefaultImageSentence,
@@ -111,8 +112,10 @@ function missingImageSentenceOf(
 ): string | undefined {
   // Only an image the run missed (failed) or did not owe (absent) says why; a pending or captured one, or none, says nothing.
   if (image?.status !== 'failed' && image?.status !== 'absent') return undefined
-  // An empty saved sentence says nothing, and a context's reason holds at least one character.
-  return image.reason.slice(0, RECORDING_REASON_LIMIT_CHARS) || undefined
+  // An empty saved sentence says nothing, and a context's reason holds at least one character; cutToSavedTextLimit avoids splitting `[masked]` or surrogate pairs.
+  return (
+    cutToSavedTextLimit(image.reason, RECORDING_REASON_LIMIT_CHARS) || undefined
+  )
 }
 
 /**

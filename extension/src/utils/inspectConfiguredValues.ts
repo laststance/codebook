@@ -6,12 +6,14 @@ import {
 } from '../configuredStudySchemas'
 import {
   CALLBACK_SCOPE_HELP,
+  REDACTION_MASK,
   REPOSITORY_CAPTURED_TYPES,
   REPOSITORY_INSPECTION_TIMEOUT_MS,
   REPOSITORY_LITERAL_LIMIT_CHARS,
 } from '../constants'
 import type { RepositoryConfiguration } from '../repositoryConfigSchemas'
 
+import { maskLearnerSecretText } from './maskLearnerSecretText'
 import { maskStoredFact } from './maskStoredFact'
 import { redactInspectedValue } from './redactInspectedValue'
 
@@ -34,6 +36,25 @@ type EvaluateOnCallFrame = (
 /** A cause of an unavailable inspection that a required inspection's failure names ({@link requiredInspectionFailureMessage}): a getter V8 refused as a possible side effect, or a first name the paused frame does not define. */
 type FailureCause = 'sideEffectRefused' | 'notDefinedInFrame'
 
+/** Applies name, shape, env-value and learner-secret masking to one bounded inspection result; a colliding `type:` result becomes whole-value `[masked]` so Format 28 stays valid. */
+function maskCapturedInspection(
+  inspection: RepositoryConfiguration['inspections'][number],
+  value: ConfiguredObservation['values'][string],
+  maskKnownText: (text: string) => string,
+  learnerSecrets?: ReadonlySet<string>,
+): ConfiguredObservation['values'][string] | undefined {
+  const redacted = redactInspectedValue(inspection, value)
+  if (inspection.mode === 'type' && typeof redacted === 'string') {
+    const matchesEnv = maskKnownText(redacted) !== redacted
+    const matchesLearner =
+      learnerSecrets !== undefined &&
+      learnerSecrets.size > 0 &&
+      maskLearnerSecretText(redacted, learnerSecrets) !== redacted
+    if (matchesEnv || matchesLearner) return REDACTION_MASK
+  }
+  return maskStoredFact(redacted, maskKnownText, learnerSecrets)
+}
+
 /** Captures declared bounded facts for {@link ConfiguredBrowserRun}; an object or function is captured as its `{ type }` marker, because its members are not bounded, and explicit unavailability preserves other facts while the caller gates continuation. Beside the facts it lists, only when not empty, the inspections V8 refused as a possible side effect (`sideEffectRefused`) and those whose first name the paused frame does not define (`notDefinedInFrame`); both only word a required inspection's failure ({@link requiredInspectionFailureMessage}). @param maskKnownText - Masks the values a Vite run learned from its env files in a captured string; the identity for a run without such values. @param compiledImportOf - Rewrites a path whose first name is an import the compiler renamed ({@link webpackImportPathOf}); used only when that name is not in scope at the pause, and the fact keeps the declared path. @example await inspectConfiguredValues(evaluate, callFrameId, configuration.inspections, assertCurrent) */
 export async function inspectConfiguredValues(
   evaluate: EvaluateOnCallFrame,
@@ -44,6 +65,7 @@ export async function inspectConfiguredValues(
   compiledImportOf: (
     path: string,
   ) => { name: string; compiledPath: string } | undefined = () => undefined,
+  learnerSecrets?: ReadonlySet<string>,
 ) {
   const values: ConfiguredObservation['values'] = {},
     unavailableValues: ConfiguredObservation['unavailableValues'] = [],
@@ -77,10 +99,12 @@ export async function inspectConfiguredValues(
     assertCurrent()
     const bounded = boundedValueOf(response, inspection)
     if (bounded) {
-      // Known env-file values are masked by value, beside the name and shape redaction.
-      const stored = maskStoredFact(
-        redactInspectedValue(inspection, bounded.value),
+      // Known env-file values and active learner secrets are masked by value, beside the name and shape redaction.
+      const stored = maskCapturedInspection(
+        inspection,
+        bounded.value,
         maskKnownText,
+        learnerSecrets,
       )
       // A mask can be longer than the value it hides: a text grown past the stored bound stays unavailable, so the study still saves.
       if (stored === undefined)

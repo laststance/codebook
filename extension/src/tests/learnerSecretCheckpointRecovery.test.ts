@@ -1,0 +1,686 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+
+import { CAPTURE_HASH_WITHHELD_TEXT, REDACTION_MASK } from '../constants'
+import { RecordingContextWithheldBySecretError } from '../errors'
+import type { LearningLibrary } from '../learningLibrary'
+import { RecordingStore } from '../recordingStore'
+import type { RepositoryOperation } from '../repositoryConfigSchemas'
+import type { RetainedStudy } from '../retainedStudySchemas'
+import type { RecordedEvent } from '../runtimeSupport/evidence'
+import { sha256 } from '../runtimeSupport/utils/sha256'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import type { StudyRecord, StudyService } from '../service'
+import { buildRecordingContext } from '../utils/buildRecordingContext'
+import { captureStudyRaw, projectCapturedStudy } from '../utils/captureStudy'
+import {
+  commitStudyCheckpoint,
+  PreservedCheckpointPairError,
+} from '../utils/commitStudyCheckpoint'
+
+import { createOperationsStudy } from './utils/createOperationsStudy'
+import { armedEntry } from './utils/entryRenderHarness'
+import {
+  hitOnLine,
+  PAGES_SERVER_RETURN_LINE,
+  pagesServerService,
+  type PagesServerRunOptions,
+} from './utils/pagesServerRunHarness'
+
+/** The operation after the entry load in which the learner types a secret into the page. */
+const PASSWORD_OP: RepositoryOperation = {
+  kind: 'text',
+  title: 'Password',
+  selector: '#password',
+  secret: 'ask-learner',
+}
+
+/** The hit of the Pages entry stop on its return line. */
+const PAGES_SERVER_HIT = hitOnLine(PAGES_SERVER_RETURN_LINE, {
+  fixture: 'get-server-side-props-before-await',
+})
+
+/** Executes one atomic checkpoint through {@link commitStudyCheckpoint} exactly as {@link StudyWorkspace.persistArchive} does. */
+async function commitLiveCheckpoint(
+  service: StudyService,
+  record: StudyRecord,
+  library: LearningLibrary,
+  recordings: RecordingStore,
+): Promise<{
+  archive: RetainedStudy
+  savedContext?: Awaited<ReturnType<RecordingStore['saveContext']>>
+  contextFailure?: unknown
+}> {
+  const runtimeView = record.runtime?.view()
+  const eventsSnapshot = [
+    ...(runtimeView?.structuralEvents ?? runtimeView?.events ?? []),
+  ]
+  const raw = await captureStudyRaw(
+    service,
+    record,
+    library.workspaceKey,
+    eventsSnapshot,
+  )
+  assert.ok(raw, 'live run produced a raw checkpoint')
+  const revision = service.beginHistory(record, raw.materialSignature)
+  assert.ok(revision, 'checkpoint began a history revision')
+  const preview = projectCapturedStudy(raw, library.workspaceKey, {
+    secrets: service.snapshotLearnerSecrets().secrets,
+  })
+  const committed = await commitStudyCheckpoint({
+    library,
+    recordings,
+    service,
+    record,
+    previewArchive: preview,
+    raw,
+    checkpointRevision: revision,
+    isTakenAfterSealedStop: service.hasStopEndedAfterSeal(record),
+  })
+  service.reportHistory(
+    record,
+    committed.archive.materialSignature,
+    revision,
+    'saved',
+  )
+  service.recordRecordingReceipt(
+    record,
+    committed.archive.materialSignature,
+    revision,
+    committed.savedContext,
+    committed.contextFailure,
+  )
+  return committed
+}
+
+/** Starts a recorded entry-load Pages server run and pauses at the entry stop. */
+async function startPausedEntryRun(
+  context: TestContext,
+  options: PagesServerRunOptions = {},
+) {
+  const run = await pagesServerService(
+    context,
+    {
+      ...options,
+      operations: {
+        operations: [PASSWORD_OP],
+        stopOperations: [0],
+        stopParticipants: ['server'],
+        controls: { '#password': { tagName: 'input', type: 'password' } },
+      },
+    },
+    { recorded: true },
+  )
+  assert.ok(run.recordings)
+  run.holdMaintenance()
+  run.harness.server!.setFrameName('getServerSideProps')
+  run.harness.server!.setScope({ count: 3 })
+  const record = run.service.record(run.receipt)
+  await armedEntry(run.harness)
+  run.harness.server!.hit(PAGES_SERVER_HIT)
+  await waitUntil(
+    () => run.state().state === 'paused-server',
+    'the entry pause',
+  )
+  const snapshot = run.harness.run.view().snapshots[0]!
+  return { ...run, record, snapshot, recordings: run.recordings }
+}
+
+// Value: protects=Cycle 0172 Task 14 core fix (AC 1): a learner secret typed later in the run that collides with an earlier saved explanation's prose, cited fact value, and learning summary no longer stops later checkpoints; earlier persisted entries stay byte-identical and replay reopens cleanly after window reload; fails_when=checkpoint 2 fails immutability checks or alters checkpoint 1's persisted explanation; no_claim=real Next server or Chrome rendering
+test('a learner secret typed later colliding with earlier saved explanation prose, cited fact and summary no longer stops later checkpoints', async (context) => {
+  // Arrange: pause at stop 1, save an explanation + learning summary containing "maple-word" and citing value:count, and commit checkpoint 1.
+  const run = await startPausedEntryRun(context)
+  const snapshotUri = run.service.uri(
+    run.record.id,
+    `snapshots/${encodeURIComponent(run.snapshot.id)}`,
+  )
+  await run.service.explain({
+    ...run.receipt,
+    key: 'exp-before-secret',
+    snapshotUri,
+    sourceHash: run.snapshot.source.hash,
+    valuePaths: ['value:count'],
+    interpretation:
+      'Observed count 3 while preparing maple-word response on the server.',
+    learningSummary: {
+      question: 'Explain maple-word flow',
+      title: 'Server maple-word trace',
+      summary: 'The server computed count for maple-word.',
+      participants: [{ id: 'server', label: 'Server maple-word' }],
+      steps: [
+        {
+          id: 'step-1',
+          from: 'server',
+          to: 'server',
+          label: 'Inspect maple-word',
+          explanation: 'Captured count 3 at maple-word stop.',
+          evidence: 'observed',
+          reference: {
+            snapshotUri,
+            sourceHash: run.snapshot.source.hash,
+          },
+        },
+      ],
+    },
+  })
+  const first = await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+  assert.equal(first.savedContext?.context.historyRevision, 1)
+
+  // Act: continue, type "maple-word" as the learner secret, complete run, and commit checkpoint 2.
+  run.harness.setDocumentReadyState('complete')
+  await run.service.continue(
+    run.state().participants.server!.continueArguments!,
+  )
+  await run.record.preparation
+  run.service.action(
+    { ...run.receipt, key: 'pw-1', action: 'repository-operation' },
+    { learnerSecret: 'maple-word' },
+  )
+  await waitUntil(() => run.state().state === 'completed', 'the completed run')
+  const second = await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+
+  // Simulate window reload with fresh LearningLibrary and RecordingStore instances.
+  const reloadedStudy = await run.library.readStudy(first.archive.id)
+  const reloadedContext = await new RecordingStore(
+    run.library.directory,
+    run.library.workspaceKey,
+  ).readContext(first.archive.id)
+
+  // Assert: checkpoint 2 succeeded, earlier persisted interpretation & same-id summary stayed identical, and reload verified cleanly.
+  assert.equal(run.record.recordingReceipt?.status, 'saved')
+  assert.equal(second.savedContext?.context.historyRevision, 2)
+  assert.deepEqual(
+    reloadedStudy.observations[0]?.interpretations[0],
+    first.archive.observations[0]?.interpretations[0],
+  )
+  assert.deepEqual(reloadedStudy.learningSummary, first.archive.learningSummary)
+  assert.equal(
+    reloadedContext.context.studyHash,
+    sha256(JSON.stringify(reloadedStudy)),
+  )
+})
+
+// Value: protects=Cycle 0172 AC 2: adding a new explanation AFTER a learner secret is registered that cites an earlier stop's colliding inspection path (via inspection:<index>), plus cached idempotent retry receipt projection, saves as Format 28 and reopens cleanly after reload; fails_when=codebook_explain rejects inspection:<index>, cached retry leaks raw secret path, or Format 28 checkpoint fails validation; no_claim=live UI rendering
+test('adding a new explanation after a colliding secret using inspection:<index> saves as Format 28 and projects cached receipts', async (context) => {
+  // Arrange: pause at stop 1 and commit checkpoint 1 before the secret is entered.
+  const run = await startPausedEntryRun(context)
+  const snapshotUri = run.service.uri(
+    run.record.id,
+    `snapshots/${encodeURIComponent(run.snapshot.id)}`,
+  )
+  const first = await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+  // Continue and enter learner secret "count" (which collides with the declared inspection path `value:count`!).
+  run.harness.setDocumentReadyState('complete')
+  await run.service.continue(
+    run.state().participants.server!.continueArguments!,
+  )
+  await run.record.preparation
+  run.service.action(
+    { ...run.receipt, key: 'pw-count', action: 'repository-operation' },
+    { learnerSecret: 'count' },
+  )
+  await waitUntil(() => run.state().state === 'completed', 'the completed run')
+
+  // Act: explain the earlier stop using `inspection:0` AFTER `count` became a secret, then repeat with the same idempotency key.
+  const explainInput = {
+    ...run.receipt,
+    key: 'exp-after-secret',
+    snapshotUri,
+    sourceHash: run.snapshot.source.hash,
+    valuePaths: ['inspection:0'],
+    interpretation: 'Explained the stop after typing count.',
+  }
+  const receipt = await run.service.explain(explainInput)
+  const retriedReceipt = await run.service.explain(explainInput)
+  const second = await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+  const reloadedStudy = await run.library.readStudy(first.archive.id)
+  const reloadedContext = await new RecordingStore(
+    run.library.directory,
+    run.library.workspaceKey,
+  ).readContext(first.archive.id)
+
+  // Assert
+  assert.deepEqual(receipt.valuePaths, ['inspection:0'])
+  assert.deepEqual(retriedReceipt.valuePaths, ['inspection:0'])
+  assert.equal(second.archive.version, 28)
+  assert.equal(reloadedStudy.version, 28)
+  assert.deepEqual(reloadedStudy.observations[0]?.interpretations[0]?.facts, [
+    { inspectionIndex: 0, redacted: true },
+  ])
+  assert.equal(
+    reloadedStudy.observations[0]?.interpretations[0]?.text,
+    'Explained the stop after typing [masked].',
+  )
+  assert.equal(
+    reloadedContext.context.studyHash,
+    sha256(JSON.stringify(reloadedStudy)),
+  )
+})
+
+// Value: protects=Cycle 0172 AC 1 (cross-run secret in same window): a learner secret registered by another run in the same window colliding with the first run's earlier saved explanation and failed image sentence no longer stops the first run's later checkpoints; fails_when=window-wide secrets rewrite the first run's persisted explanation or fail its final checkpoint; no_claim=multi-window storage isolation
+test('a secret registered later in the same window does not break an earlier run’s subsequent checkpoints', async (context) => {
+  // Arrange: start run 1 with timed-out server stop image, explain it with "cedar-phrase", and commit checkpoint 1.
+  const run = await startPausedEntryRun(context, {
+    timedOutScreenshots: [1],
+    pagePaints: 'refused',
+  })
+  const snapshotUri = run.service.uri(
+    run.record.id,
+    `snapshots/${encodeURIComponent(run.snapshot.id)}`,
+  )
+  await run.service.explain({
+    ...run.receipt,
+    key: 'exp-run-1',
+    snapshotUri,
+    sourceHash: run.snapshot.source.hash,
+    valuePaths: ['value:count'],
+    interpretation: 'Server stopped with cedar-phrase before drawing.',
+  })
+  await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+
+  // Act: another run in the same window registers "cedar-phrase" AND "paused" as learner secrets before run 1 finishes.
+  await run.service.registerLearnerSecrets(['cedar-phrase', 'paused'])
+  run.harness.setDocumentReadyState('complete')
+  await run.service.continue(
+    run.state().participants.server!.continueArguments!,
+  )
+  await run.record.preparation
+  run.service.action(
+    { ...run.receipt, key: 'pw-other', action: 'repository-operation' },
+    { learnerSecret: 'other-secret-word' },
+  )
+  await waitUntil(() => run.state().state === 'completed', 'the completed run')
+  const finalCommit = await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+
+  // Assert
+  assert.equal(run.record.recordingReceipt?.status, 'saved')
+  assert.equal(finalCommit.savedContext?.context.historyRevision, 2)
+  assert.equal(
+    finalCommit.archive.observations[0]?.interpretations[0]?.text,
+    'Server stopped with cedar-phrase before drawing.',
+  )
+})
+
+// Value: protects=Cycle 0172 Task 3 per-identity learningSummary replacement + Codex Round 12 P1 #4 hash-free terminal reference: after a demonstrated run, adding a newer summary with a new explanationId replaces the earlier summary via first-write masking and emits captureHashRedacted: true when the after hash collides with a secret; fails_when=the old summary stays frozen across different explanationIds or the colliding after hash leaks; no_claim=UI summary interaction
+test('a newer summary explanationId replaces an earlier frozen summary via first-write masking and redacts a colliding terminal captureHash', async (context) => {
+  // Arrange: complete a run, save checkpoint 1 with summary #1, then register a substring of the after capture hash as a secret.
+  const run = await startPausedEntryRun(context)
+  const snapshotUri = run.service.uri(
+    run.record.id,
+    `snapshots/${encodeURIComponent(run.snapshot.id)}`,
+  )
+  await run.service.explain({
+    ...run.receipt,
+    key: 'summary-1',
+    snapshotUri,
+    sourceHash: run.snapshot.source.hash,
+    valuePaths: ['value:count'],
+    interpretation: 'First summary pass.',
+    learningSummary: {
+      question: 'Initial question',
+      title: 'Initial title',
+      summary: 'Initial summary before final result.',
+      participants: [{ id: 'server', label: 'Server' }],
+      steps: [
+        {
+          id: 'step-init',
+          from: 'server',
+          to: 'server',
+          label: 'Initial stop',
+          explanation: 'Paused at server.',
+          evidence: 'observed',
+          reference: {
+            snapshotUri,
+            sourceHash: run.snapshot.source.hash,
+          },
+        },
+      ],
+    },
+  })
+  await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+  run.harness.setDocumentReadyState('complete')
+  await run.service.continue(
+    run.state().participants.server!.continueArguments!,
+  )
+  await run.record.preparation
+  run.service.action(
+    { ...run.receipt, key: 'pw-fin', action: 'repository-operation' },
+    { learnerSecret: 'birch-secret' },
+  )
+  await waitUntil(() => run.state().state === 'completed', 'the completed run')
+  await run.service.stop(run.receipt)
+  const afterCommit = await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+  const afterCapture = afterCommit.archive.captures.find(
+    (capture) => capture.phase === 'after',
+  )
+  assert.ok(afterCapture && afterCapture.status === 'captured')
+  // Register an 8-char slice of the after capture's SHA-256 hash as a later secret!
+  const collidingHashSlice = afterCapture.hash.slice(0, 8)
+  await run.service.registerLearnerSecrets([collidingHashSlice])
+
+  // Act: inspect live terminalReference (now hash-free!) and save a replacement summary citing it.
+  const stateAfterSecret = run.state()
+  assert.ok(stateAfterSecret.terminalReference)
+  assert.equal(
+    'captureHashRedacted' in stateAfterSecret.terminalReference,
+    true,
+  )
+  await run.service.explain({
+    ...run.receipt,
+    key: 'summary-2',
+    snapshotUri,
+    sourceHash: run.snapshot.source.hash,
+    valuePaths: ['value:count'],
+    interpretation: 'Final summary after birch-secret.',
+    learningSummary: {
+      question: 'Final question about birch-secret',
+      title: 'Final title',
+      summary: 'Completed after birch-secret.',
+      participants: [{ id: 'server', label: 'Server' }],
+      steps: [
+        {
+          id: 'step-terminal',
+          from: 'server',
+          to: 'server',
+          label: 'Observed result',
+          explanation: 'Verified completion.',
+          evidence: 'observed',
+          reference: stateAfterSecret.terminalReference,
+        },
+      ],
+    },
+  })
+  const finalCommit = await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+
+  // Assert
+  assert.equal(finalCommit.archive.version, 28)
+  assert.equal(
+    finalCommit.archive.learningSummary?.content.question,
+    'Final question about [masked]',
+  )
+  assert.deepEqual(
+    finalCommit.archive.learningSummary?.content.steps[0]?.reference,
+    {
+      kind: 'terminal',
+      configurationHash: finalCommit.archive.configurationHash,
+      captureHashRedacted: true,
+    },
+  )
+  assert.equal(run.record.recordingReceipt?.status, 'saved')
+})
+
+// Value: protects=Cycle 0172 Codex Round 12 P1 #1 & Round 11 P1 #4: per-field phase freezing suppresses every newly entering secret pixels hash regardless of capture status (pending or failed) while keeping failed-capture masked reasons, and allows a later capture.received matching a previously frozen hash to fill rendererConfirmedMs; fails_when=a secret hash leaks on failed capture or rendererConfirmedMs cannot advance on a frozen hash; no_claim=live browser screencast delivery
+test('buildRecordingContext suppresses secret pixels hashes regardless of status and lets frozen hashes gain rendererConfirmedMs', () => {
+  // Arrange
+  const study = createOperationsStudy()
+  const afterHash = 'a'.repeat(64)
+  const failedStudy = {
+    ...study,
+    finalOutcome: 'partial' as const,
+    captures: study.captures.map((capture) =>
+      capture.phase === 'after'
+        ? {
+            phase: 'after' as const,
+            status: 'failed' as const,
+            reason: `Capture failed for ${REDACTION_MASK}.`,
+          }
+        : capture,
+    ),
+  }
+  const failedEvents: RecordedEvent[] = [
+    {
+      sequence: 1,
+      type: 'capture.requested',
+      elapsedMs: 5000,
+      wallTime: '2026-12-10T00:00:05.000Z',
+      detail: { phase: 'after' },
+    },
+    {
+      sequence: 2,
+      type: 'capture.response-received',
+      elapsedMs: 5050,
+      wallTime: '2026-12-10T00:00:05.050Z',
+      detail: { phase: 'after', hash: afterHash },
+    },
+    {
+      sequence: 3,
+      type: 'capture.failed',
+      elapsedMs: 5100,
+      wallTime: '2026-12-10T00:00:05.100Z',
+      detail: { phase: 'after', reason: `Capture failed for ${afterHash}.` },
+    },
+  ]
+
+  // Act 1: hash matches secret while capture status is `failed` -> hash & pixelsMs suppressed, masked reason preserved!
+  const failedContext = buildRecordingContext(
+    failedStudy,
+    failedEvents,
+    1,
+    new Set([afterHash]),
+  )
+  const failedPhase = failedContext.phases.find(
+    (phase) => phase.phase === 'after',
+  )
+
+  // Act 2: checkpoint 1 freezes `hash` BEFORE it became secret (rendererConfirmedMs still undefined), then checkpoint 2 adds capture.received matching frozen hash AFTER it became secret -> rendererConfirmedMs fills!
+  const priorEvents: RecordedEvent[] = [
+    {
+      sequence: 1,
+      type: 'capture.requested',
+      elapsedMs: 6000,
+      wallTime: '2026-12-10T00:00:06.000Z',
+      detail: { phase: 'after' },
+    },
+    {
+      sequence: 2,
+      type: 'capture.response-received',
+      elapsedMs: 6050,
+      wallTime: '2026-12-10T00:00:06.050Z',
+      detail: { phase: 'after', hash: afterHash },
+    },
+  ]
+  const priorContext = buildRecordingContext(
+    study,
+    priorEvents,
+    1,
+    new Set<string>(),
+  )
+  const laterEvents: RecordedEvent[] = [
+    ...priorEvents,
+    {
+      sequence: 3,
+      type: 'capture.received',
+      elapsedMs: 6150,
+      wallTime: '2026-12-10T00:00:06.150Z',
+      detail: { phase: 'after', renderer: { hash: afterHash } },
+    },
+  ]
+  const advancedContext = buildRecordingContext(
+    study,
+    laterEvents,
+    2,
+    new Set([afterHash]),
+    priorContext,
+  )
+  const advancedPhase = advancedContext.phases.find(
+    (phase) => phase.phase === 'after',
+  )
+
+  // Assert
+  assert.equal(failedPhase?.hash, undefined)
+  assert.equal(failedPhase?.pixelsMs, undefined)
+  assert.equal(failedPhase?.reason, `Capture failed for ${REDACTION_MASK}.`)
+  assert.equal(advancedPhase?.hash, afterHash)
+  assert.equal(advancedPhase?.rendererConfirmedMs, 6150)
+  assert.equal(CAPTURE_HASH_WITHHELD_TEXT.length > 0, true)
+})
+
+// Value: protects=Cycle 0172 Task 3 context-error failure semantics: (1) matched prior context + transient error preserves (archive_k, context_k) untouched via PreservedCheckpointPairError; (2) matched prior context + RecordingContextWithheldBySecretError advances archive while retaining verified-archive.json so readContext still succeeds; (3) no prior context + error advances archive-only; fails_when=a transient error breaks the prior pair or defensive secret withholding orphans prior context; no_claim=disk full OS errors
+test('commitStudyCheckpoint enforces all three context-error failure semantics including verified-archive.json retention', async (context) => {
+  // Arrange: start run, commit checkpoint 1 (establishing a matched archive_1 + context_1 pair).
+  const run = await startPausedEntryRun(context)
+  const first = await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+  assert.ok(first.savedContext)
+  // Advance run to completion so checkpoint 2 has new material.
+  run.harness.setDocumentReadyState('complete')
+  await run.service.continue(
+    run.state().participants.server!.continueArguments!,
+  )
+  await run.record.preparation
+  run.service.action(
+    { ...run.receipt, key: 'pw-err', action: 'repository-operation' },
+    { learnerSecret: 'spruce-secret' },
+  )
+  await waitUntil(() => run.state().state === 'completed', 'the completed run')
+
+  // Act 1: inject a transient error into saveContext -> PreservedCheckpointPairError leaves archive_1 & context_1 untouched!
+  const originalSaveContext = run.recordings.saveContext.bind(run.recordings)
+  run.recordings.saveContext = async () => {
+    throw new Error('Injected transient disk error')
+  }
+  await assert.rejects(
+    () =>
+      commitLiveCheckpoint(
+        run.service,
+        run.record,
+        run.library,
+        run.recordings,
+      ),
+    PreservedCheckpointPairError,
+  )
+  const afterTransientArchive = await run.library.readStudy(first.archive.id)
+  const afterTransientContext = await run.recordings.readContext(
+    first.archive.id,
+    first.savedContext.hash,
+  )
+  assert.equal(
+    sha256(JSON.stringify(afterTransientArchive)),
+    sha256(JSON.stringify(first.archive)),
+  )
+  assert.equal(afterTransientContext.hash, first.savedContext.hash)
+
+  // Act 2: inject RecordingContextWithheldBySecretError defensively -> archive advances AND prior context_1 stays readable via verified-archive.json!
+  run.recordings.saveContext = async () => {
+    throw new RecordingContextWithheldBySecretError(
+      'Injected defensive context secret refusal',
+    )
+  }
+  const withheldCommit = await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+  const afterWithheldArchive = await run.library.readStudy(first.archive.id)
+  const stillReadablePriorContext = await new RecordingStore(
+    run.library.directory,
+    run.library.workspaceKey,
+  ).readContext(first.archive.id, first.savedContext.hash)
+
+  // Assert
+  assert.ok(
+    withheldCommit.contextFailure instanceof
+      RecordingContextWithheldBySecretError,
+  )
+  assert.notEqual(
+    sha256(JSON.stringify(afterWithheldArchive)),
+    sha256(JSON.stringify(first.archive)),
+  )
+  assert.equal(stillReadablePriorContext.hash, first.savedContext.hash)
+  run.recordings.saveContext = originalSaveContext
+})
+
+// Value: protects=Cycle 0172 AC 3 registration-vs-publication race: a secret registered after projection and before write-permit acquisition causes commitStudyCheckpoint to catch StaleSecretSnapshotError, re-project with the new secret, and write masked bytes on first write; fails_when=the checkpoint writes stale unmasked bytes or aborts without retrying; no_claim=multi-process secret registration
+test('commitStudyCheckpoint retries on StaleSecretSnapshotError when a secret registers mid-checkpoint and masks it before first write', async (context) => {
+  // Arrange: pause at stop 1 and add an explanation quoting "aspen-token" BEFORE committing checkpoint 1.
+  const run = await startPausedEntryRun(context)
+  const snapshotUri = run.service.uri(
+    run.record.id,
+    `snapshots/${encodeURIComponent(run.snapshot.id)}`,
+  )
+  await run.service.explain({
+    ...run.receipt,
+    key: 'exp-race',
+    snapshotUri,
+    sourceHash: run.snapshot.source.hash,
+    valuePaths: ['value:count'],
+    interpretation: 'Unpersisted prose mentioning aspen-token.',
+  })
+  // Inject a concurrent secret registration right before withSecretWritePermit checks the epoch on attempt 1!
+  const originalPermit = run.service.withSecretWritePermit.bind(run.service)
+  let racedOnce = false
+  run.service.withSecretWritePermit = async (snapshot, work) => {
+    if (!racedOnce) {
+      racedOnce = true
+      await run.service.registerLearnerSecrets(['aspen-token'])
+    }
+    return originalPermit(snapshot, work)
+  }
+
+  // Act
+  const committed = await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+  const onDisk = await run.library.readStudy(committed.archive.id)
+
+  // Assert
+  assert.equal(racedOnce, true)
+  assert.equal(
+    onDisk.observations[0]?.interpretations[0]?.text,
+    'Unpersisted prose mentioning [masked].',
+  )
+  assert.equal(JSON.stringify(onDisk).includes('aspen-token'), false)
+})

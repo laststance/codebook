@@ -237,15 +237,15 @@ test('a format 12 study with a packageRoot validates and a preparation pause aft
   })
 })
 
-// Value: protects=R7 a study of format 28 (above the readable 27) is listed as saved by a newer Codebook and kept; fails_when=READABLE_STUDY_VERSION stays below 27 or the file is read; no_claim=the 0.2.85 binary
-test('a study saved in format 28 is listed as saved by a newer Codebook', async (context) => {
+// Value: protects=R7 a study of format 29 (above the readable 28) is listed as saved by a newer Codebook and kept; fails_when=READABLE_STUDY_VERSION stays below 28 or the file is read; no_claim=the 0.2.85 binary
+test('a study saved in format 29 is listed as saved by a newer Codebook', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-format-13-'))
   context.after(() => removeTestFolder(directory))
   const study = entryRenderStudy(12, MODULE_PREPARATION)
   await writeFile(
-    join(directory, `${study.id}.study.v28.json`),
-    JSON.stringify({ ...study, version: 28 }),
+    join(directory, `${study.id}.study.v29.json`),
+    JSON.stringify({ ...study, version: 29 }),
   )
   const library = new LearningLibrary(directory, study.workspaceKey)
   // Act
@@ -254,7 +254,7 @@ test('a study saved in format 28 is listed as saved by a newer Codebook', async 
   assert.equal(listed[0]?.format, 'newer')
   assert.equal(
     listed[0]?.reason,
-    'This study was saved in format 28 by a newer Codebook; this Codebook reads formats up to 27. Update the extension to open it. The study is kept as it is.',
+    'This study was saved in format 29 by a newer Codebook; this Codebook reads formats up to 28. Update the extension to open it. The study is kept as it is.',
   )
 })
 

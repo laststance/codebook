@@ -1,6 +1,12 @@
 import { StudyError } from '../errors'
 
-/** A path an agent sent without its `value:` or `type:` prefix, and the captured key it was saved under. */
+import {
+  canonicalInspectionKey,
+  parseInspectionIndexRef,
+  type DeclaredInspectionSpec,
+} from './format28Fields'
+
+/** A path an agent sent as a bare path or `inspection:<index>` alias, and the captured key it was saved under. */
 interface RewrittenFactPath {
   from: string
   to: string
@@ -36,24 +42,34 @@ function capturedKeyOfBarePath(
 }
 
 /**
- * Turns the value paths of a `codebook_explain` call into the captured keys of its snapshot, so an agent that leaves out the `value:` or `type:` prefix is taken at its word when only one captured fact has that path; called by {@link StudyService.explain} after it read the snapshot and before it computes the call's idempotency signature.
- * A path that already carries a prefix, and a bare path no captured fact has, are left as they are; the caller then answers an uncaptured path as before.
+ * Turns the value paths of a `codebook_explain` call into the captured keys of its snapshot, resolving bare paths and snapshot-scoped `inspection:<index>` references before validation and idempotency checks; called by {@link StudyService.explain}.
+ * A path that already carries a `value:` or `type:` prefix, an out-of-range `inspection:<index>`, and a bare path no captured fact has are left as they are so the caller refuses uncaptured paths cleanly.
  * @param valuePaths - The paths as the agent sent them.
  * @param capturedFacts - The snapshot's captured facts by key (`value:<path>` or `type:<path>`).
+ * @param stopInspections - Declared inspections of the snapshot's stop, used to resolve `inspection:<index>` aliases.
  * @returns The keys to save under, in the order sent, and every path that was rewritten.
  * @throws An `INVALID_REFERENCE` {@link StudyError} naming both keys when a bare path is the path of a captured `value:` fact and of a captured `type:` fact.
  * @example
  * resolveCapturedFactPaths(['nextTheme'], { 'value:nextTheme': 'dark' })
  * // => { paths: ['value:nextTheme'], rewritten: [{ from: 'nextTheme', to: 'value:nextTheme' }] }
- * resolveCapturedFactPaths(['value:nextTheme', 'missing'], { 'value:nextTheme': 'dark' })
- * // => { paths: ['value:nextTheme', 'missing'], rewritten: [] }
+ * resolveCapturedFactPaths(['inspection:0'], { 'value:debugLabel': 'ok' }, [{ mode: 'value', path: 'debugLabel' }])
+ * // => { paths: ['value:debugLabel'], rewritten: [{ from: 'inspection:0', to: 'value:debugLabel' }] }
  */
 export function resolveCapturedFactPaths(
   valuePaths: readonly string[],
   capturedFacts: Readonly<Record<string, unknown>>,
+  stopInspections?: readonly DeclaredInspectionSpec[],
 ): { paths: string[]; rewritten: RewrittenFactPath[] } {
   const rewritten: RewrittenFactPath[] = []
   const paths = valuePaths.map((path, index) => {
+    const inspectionIndex = parseInspectionIndexRef(path)
+    if (inspectionIndex !== undefined) {
+      const inspection = stopInspections?.[inspectionIndex]
+      if (!inspection) return path
+      const key = canonicalInspectionKey(inspection)
+      rewritten.push({ from: path, to: key })
+      return key
+    }
     // A path with a prefix is a key already.
     if (path.includes(':')) return path
     const key = capturedKeyOfBarePath(path, index, capturedFacts)

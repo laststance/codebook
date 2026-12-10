@@ -1,3 +1,4 @@
+import type { ConfiguredStudy } from '../configuredStudySchemas'
 import {
   PAGE_NOT_DRAWN_STUDY_VERSION,
   PAGE_REQUESTS_NOT_RECORDED_SENTENCE,
@@ -12,6 +13,7 @@ import {
   type PauseNameParts,
 } from './describePauseName'
 import type { PageRequestsFact } from './pageRequestsFact'
+import { effectiveEvidenceFormatOf } from './studyFormatOfConfiguration'
 
 /** The fields of a saved observation this projection reads; format 8 adds `execution` and the indexes, a format 7 study has none of them. */
 type PauseFields = {
@@ -181,13 +183,17 @@ export function apiRequestSentenceOf(observation: object): {
  */
 export function pageRequestsNoteOf(
   observation: { pageRequests?: PageRequestsFact },
-  studyVersion: number,
+  study:
+    | number
+    | Pick<ConfiguredStudy, 'version' | 'configuration' | 'observations'>,
 ): { pageRequestsSentence?: string } {
   if (observation.pageRequests)
     return { pageRequestsSentence: observation.pageRequests.sentence }
-  // A moment without the fact in a format 26 or 27 study was not recorded; an older study never kept the fact, so it says nothing.
-  return studyVersion === PAGE_REQUESTS_STUDY_VERSION ||
-    studyVersion === PAGE_NOT_DRAWN_STUDY_VERSION
+  const effectiveVersion =
+    typeof study === 'number' ? study : effectiveEvidenceFormatOf(study)
+  // A moment without the fact in a format 26 or 27 study (or format 28 layered over 26 or 27) was not recorded; an older study never kept the fact, so it says nothing.
+  return effectiveVersion === PAGE_REQUESTS_STUDY_VERSION ||
+    effectiveVersion === PAGE_NOT_DRAWN_STUDY_VERSION
     ? { pageRequestsSentence: PAGE_REQUESTS_NOT_RECORDED_SENTENCE }
     : {}
 }

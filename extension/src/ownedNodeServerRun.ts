@@ -210,6 +210,8 @@ type NodeServerRunInput = {
   history?: NodeServerHistorySink
   /** The private roots the service hides everywhere (storage, learning directory, workspace, home), frozen for this run: used for the server's output and the response body, so both read the same placeholders as the history, which hides with the same snapshot; absent in tests, where the workspace and the home directory are used. */
   privateRoots?: CauseRoots
+  /** Awaits exclusive secret registration on {@link StudyService}'s {@link SecretWriteGate} before secrets enter the run's output or requests. */
+  registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>
   dependencies: NodeServerRunDependencies
 }
 
@@ -322,6 +324,19 @@ class OwnedNodeServerRun implements NodeServerRuntime {
 
   get learnerSecrets(): ReadonlySet<string> | undefined {
     return this.input.configuration.signIn ? this.secrets : undefined
+  }
+
+  /**
+   * Adds values to the run's secrets immediately and, when wired to {@link StudyService}, awaits exclusive window-wide registration on {@link SecretWriteGate}.
+   * @param values - The typed secret or the cookie mask values; empty strings are ignored.
+   * @returns `undefined` when no async registration callback is wired, else a promise settling once registration completes.
+   */
+  private registerSecrets(values: Iterable<string>): Promise<void> | undefined {
+    const nonEmpty = [...values].filter((value) => value !== '')
+    if (nonEmpty.length === 0) return undefined
+    this.addSecrets(nonEmpty)
+    if (!this.input.registerLearnerSecrets) return undefined
+    return this.input.registerLearnerSecrets(nonEmpty).then(() => undefined)
   }
 
   /**
@@ -784,7 +799,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     this.cookies = undefined
     this.declaredRequestOpened = false
     this.signInStartedMs = this.clock.now()
-    this.addSecrets([secret])
+    const registered = this.registerSecrets([secret])
+    if (registered) await registered
     this.signInView = { state: 'signing-in' }
     this.openRequestWindow(key, host, port, declared, { openHistory: false })
     const handle = this.startSender(
@@ -821,15 +837,19 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   }
 
   /** The sign-in response headers arrived: the session's cookies and every form of their values join the mask set. The output stays held, because the declared response may rotate the session. */
-  private onSignInHeaders(values: readonly string[], token: number): void {
-    if (token !== this.requestToken || this.requestPhase !== 'sign-in') return
+  private onSignInHeaders(
+    values: readonly string[],
+    token: number,
+  ): Promise<void> | undefined {
+    if (token !== this.requestToken || this.requestPhase !== 'sign-in')
+      return undefined
     this.cookies = applySetCookies(
       values,
       Date.now(),
       this.cookies,
       this.input.configuration.signIn?.path,
     )
-    this.addSecrets(cookieMaskValues(this.cookies.seenValues))
+    return this.registerSecrets(cookieMaskValues(this.cookies.seenValues))
   }
 
   /** The sign-in response arrived: the debugger's attribution window closes, then a session sends the declared request with its cookie, anything else ends the request. */
@@ -879,16 +899,27 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   }
 
   /** The declared request's response headers arrived: cookies they set (a rotated session) join the mask set before the body is cut, and only then is the held server output published, masked with the values of both responses. */
-  private onDeclaredSetCookie(values: readonly string[], token: number): void {
-    if (token !== this.requestToken) return
+  private onDeclaredSetCookie(
+    values: readonly string[],
+    token: number,
+  ): Promise<void> | undefined {
+    if (token !== this.requestToken) return undefined
     this.cookies = applySetCookies(
       values,
       Date.now(),
       this.cookies,
       this.input.configuration.signIn?.path,
     )
-    this.addSecrets(cookieMaskValues(this.cookies.seenValues))
-    this.endOutputHold('release')
+    const registered = this.registerSecrets(
+      cookieMaskValues(this.cookies.seenValues),
+    )
+    if (!registered) {
+      this.endOutputHold('release')
+      return undefined
+    }
+    return registered.then(() => {
+      this.endOutputHold('release')
+    })
   }
 
   /** Sends the declared request with the session cookie; every failure from here on ends the request (D14), and nothing is awaited by the receipt. */

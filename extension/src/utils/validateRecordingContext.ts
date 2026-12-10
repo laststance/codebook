@@ -5,6 +5,7 @@ import {
 } from '../recordingSchemas'
 
 import { describeStudy } from './describeStudy'
+import { assertNoFormat28FieldsBelow28 } from './format28Fields'
 import { isCrossRuntimeStudy } from './isCrossRuntimeStudy'
 import { recordingOperationOf } from './recordingOperationOf'
 import { validateConfiguredStudyEvidence } from './validateConfiguredStudyEvidence'
@@ -17,6 +18,7 @@ export function validateRecordingContext(
   const context = retainedRecordingContextSchema.parse(value),
     study = context.study
   validateConfiguredStudyEvidence(study, workspaceKey)
+  assertNoFormat28FieldsBelow28(study, context.phases)
   if (
     isCrossRuntimeStudy(study) !==
     (context.version === CROSS_RUNTIME_RECORDING_VERSION)
@@ -121,6 +123,16 @@ export function validateRecordingContext(
     )
       throw new Error('Pause confirmation precedes its pixels or observation.')
     if (
+      phase.hashRedacted === true &&
+      (phase.hash !== undefined ||
+        phase.pixelsMs !== undefined ||
+        phase.pauseVerifiedMs !== undefined ||
+        phase.rendererConfirmedMs !== undefined)
+    )
+      throw new Error(
+        'Hash-redacted recording phase cannot retain hash or pixel timestamps.',
+      )
+    if (
       phase.rendererConfirmedMs !== undefined &&
       (phase.pixelsMs === undefined ||
         phase.rendererConfirmedMs < phase.pixelsMs)
@@ -129,13 +141,28 @@ export function validateRecordingContext(
   }
   for (const step of study.learningSummary?.content.steps ?? []) {
     const reference = step.reference
-    if (!reference || !('captureHash' in reference)) continue
+    if (!reference) continue
+    if ('captureHash' in reference) {
+      if (
+        !context.phases.some(
+          (phase) =>
+            phase.phase === 'after' &&
+            phase.rendererConfirmedMs !== undefined &&
+            phase.hash === reference.captureHash,
+        )
+      )
+        throw new Error(
+          'Learning summary result frame changed or lacks renderer confirmation.',
+        )
+      continue
+    }
     if (
+      'captureHashRedacted' in reference &&
       !context.phases.some(
         (phase) =>
           phase.phase === 'after' &&
-          phase.rendererConfirmedMs !== undefined &&
-          phase.hash === reference.captureHash,
+          (phase.hashRedacted === true ||
+            phase.rendererConfirmedMs !== undefined),
       )
     )
       throw new Error(

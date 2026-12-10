@@ -1,10 +1,9 @@
 import type { Stats } from 'node:fs'
-import { lstat, mkdir, realpath, unlink } from 'node:fs/promises'
+import { lstat, realpath, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import {
-  PRIVATE_DIRECTORY_MODE,
   STORAGE_LOCK_RELEASE_ATTEMPTS,
   STORAGE_LOCK_RELEASE_RETRY_DELAY_MS,
   STORAGE_LOCK_TAKE_BACK_ATTEMPTS,
@@ -16,6 +15,7 @@ import { currentStorageOwner } from './currentStorageOwner'
 import { describeKeptStorageLock } from './describeKeptStorageLock'
 import { describeNoStorageFolder } from './describeNoStorageFolder'
 import { describeRefusedStorageLock } from './describeRefusedStorageLock'
+import { ensureDurableDirectory } from './ensureDurableDirectory'
 import { isSameStorageMachine } from './isSameStorageMachine'
 import { placeStorageLock } from './placeStorageLock'
 import {
@@ -273,10 +273,7 @@ async function takeBackOwnLeftover(
  * @example await makeStorageFolder('/storage/learning')
  */
 async function makeStorageFolder(directory: string): Promise<void> {
-  const refusedCreation: unknown = await mkdir(directory, {
-    recursive: true,
-    mode: PRIVATE_DIRECTORY_MODE,
-  }).then(
+  const refusedCreation: unknown = await ensureDurableDirectory(directory).then(
     () => undefined,
     (error: unknown) => error,
   )
