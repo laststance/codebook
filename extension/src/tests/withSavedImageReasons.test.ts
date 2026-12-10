@@ -22,6 +22,9 @@ const ABSENT_SENTENCE =
 /** The sentence the saved study keeps for a stop image the secret frame gate withheld (describeWithheldImage, a frame from another origin). */
 const WITHHELD_SENTENCE =
   'An image was withheld while a frame from another origin, whose content Codebook cannot read, was on screen after a secret was typed.'
+/** The sentence a run assigns to a server stop's image the page did not deliver within 3 s (SERVER_STOP_IMAGE_UNAVAILABLE_TEXT), as the saved study keeps it. */
+const SERVER_TIMEOUT_SENTENCE =
+  'The page drew no image while the server was paused at this stop within 3 s; the stop keeps its source and values, and the run goes on and ends partial.'
 /** The sentence a stop's image entry keeps when its required inspection failed before the run asked for its image. */
 const INSPECTION_FAILURE_SENTENCE =
   'Required inspection value:mode is unavailable; captured facts remain readable.'
@@ -116,6 +119,46 @@ function olderCrossRuntimeRecording(
         type: 'capture.requested',
         elapsedMs: 1500,
         detail: { phase: 'paused-server', pause: SERVER_PAUSE },
+      },
+      ...serverJournal,
+    ),
+    1,
+    (text) => text,
+  )
+  const stored = validateRecordingContext(
+    JSON.parse(JSON.stringify(built)),
+    study.workspaceKey,
+  )
+  return { study, stored }
+}
+
+/**
+ * Builds the shared cross-runtime study saved as a partial run whose server stop's image entry is `serverImage`, with a replay context stored for it from a journal of Codebook 0.2.166.0 or older in which a learner secret typed before the stop (`paused`) masked the phase name of the stop's capture entries: they name `[masked]-server`, so the stored phase of the stop holds no `requestedMs`, no `hash` and no `reason` although the run asked for its image at 1,500 ms.
+ * The context is built by today's builder from that journal, which gives the shape 0.2.166.0 stored, and read back from its JSON as the store reads its file.
+ * @param serverImage - The server stop's image entry in the saved study.
+ * @param serverJournal - Further journal entries of the server stop's image, after its request, with the masked phase name.
+ * @returns The saved study and the stored context.
+ * @example olderMaskedPhaseRecording(failedEntry).stored.phases[3] // => { phase: 'paused-server', snapshotId: 'server-session:1' }
+ */
+function olderMaskedPhaseRecording(
+  serverImage: ConfiguredStudy['captures'][number],
+  ...serverJournal: Pick<RecordedEvent, 'type' | 'elapsedMs' | 'detail'>[]
+) {
+  const crossRuntime = createCrossRuntimeStudy()
+  const study: ConfiguredStudy = {
+    ...crossRuntime,
+    finalOutcome: 'partial',
+    captures: crossRuntime.captures.map((capture) =>
+      capture.snapshotId === SERVER_STOP_ID ? serverImage : capture,
+    ),
+  }
+  const built = buildRecordingContext(
+    study,
+    journal(
+      {
+        type: 'capture.requested',
+        elapsedMs: 1500,
+        detail: { phase: '[masked]-server', pause: SERVER_PAUSE },
       },
       ...serverJournal,
     ),
@@ -497,8 +540,8 @@ test('a stop whose captured image the journal names under a masked phase takes n
   assert.equal(atStop.missing, undefined)
 })
 
-// Value: protects=/gstack-ship pass 2 of Cycle 0171 (the read-time sentence is for a failed entry only): a stop whose image the run never asked for and whose saved image entry is absent (an image the run did not owe) takes no reason at read time, so the replay at the stop's commit (4,000 ms) shows the film's frame (received at 3,500 ms) and no sentence; fails_when=an absent entry also gives "No image of this stop was taken." or its own sentence to a phase without requestedMs; no_claim=which run saves an absent image without an image request (no current writer does: the run asks for every stop image it takes or excuses), and a real run; a regression check, green on 3c2ff9f37 and now
-test('a stop whose image was never requested and whose saved image is absent takes no sentence, and the replay shows the film’s frame there', () => {
+// Value: protects=/gstack-ship pass 2 of Cycle 0171 (the read-time sentence that no image was taken is for a failed entry only) and pass 3 (only a sentence a run assigns to a capture's error is read without a stored request): a stop whose image the run never asked for and whose saved image entry is absent with a text that is no such sentence takes no reason at read time, so the replay at the stop's commit (4,000 ms) shows the film's frame (received at 3,500 ms) and no sentence; fails_when=such an absent entry gives "No image of this stop was taken." or its own text to a phase without requestedMs; no_claim=an absent entry with a run's own sentence (the withheld case below takes it), which run saves an absent image without an image request (no current writer does: the run asks for every stop image it takes or excuses), and a real run; a regression check, green on 3c2ff9f37, d950a6854 and now
+test('a stop whose image was never requested and whose saved image is absent with a text that is no run sentence takes no sentence, and the replay shows the film’s frame there', () => {
   // Arrange
   const crossRuntime = createCrossRuntimeStudy()
   const study: ConfiguredStudy = {
@@ -537,6 +580,110 @@ test('a stop whose image was never requested and whose saved image is absent tak
   assert.equal(atStop.observation?.id, SERVER_STOP_ID)
   assert.equal(atStop.frame?.elapsedMs, 3500)
   assert.equal(atStop.missing, undefined)
+})
+
+// Value: protects=/gstack-ship pass 3 of Cycle 0171 (Codex structured P1-1 = outside voice 2; every reader found it): in a recording of Codebook 0.2.166.0 or older whose journal masked the stop's phase name (the learner typed "paused" before the stop, so capture.requested and capture.unavailable name "[masked]-server" and the stored phase holds no requestedMs), a stop whose image timed out (saved failed with Codebook's server timeout sentence) reads that sentence at read time, and the replay at the stop's commit (4,000 ms) shows it and not the frame the film received at 3,500 ms; fails_when=the phase reads "No image of this stop was taken." (as on d950a6854), which hides the saved reason, or no reason (the earlier frame shows beside the stop's values); no_claim=the cutoff without a stored request (the stop's commit, projectRecording's released fallback, so a frame received after the lost request is replaced too), the store's read path, and a real 0.2.166 journal (written by hand with the masked phase name)
+test('in an older recording whose journal masked the stop’s phase name, a stop whose image timed out reads its saved timeout sentence, shown in place of the film’s earlier frame', () => {
+  // Arrange
+  const { study, stored } = olderMaskedPhaseRecording(
+    {
+      phase: 'paused-server',
+      snapshotId: SERVER_STOP_ID,
+      status: 'failed',
+      reason: SERVER_TIMEOUT_SENTENCE,
+    },
+    {
+      type: 'capture.unavailable',
+      elapsedMs: 3900,
+      detail: {
+        phase: '[masked]-server',
+        pause: SERVER_PAUSE,
+        timeoutMs: 3000,
+      },
+    },
+  )
+  // Act
+  const read = withSavedImageReasons(stored, study.captures)
+  const atStop = projectRecording(
+    filmOf(study, stored.version, [3500]),
+    read,
+    4000,
+  )
+  // Assert
+  assert.deepEqual(stored.phases[3], {
+    phase: 'paused-server',
+    snapshotId: SERVER_STOP_ID,
+  })
+  assert.deepEqual(read.phases[3], {
+    phase: 'paused-server',
+    snapshotId: SERVER_STOP_ID,
+    reason: SERVER_TIMEOUT_SENTENCE,
+  })
+  assert.equal(atStop.observation?.id, SERVER_STOP_ID)
+  assert.equal(atStop.frame, undefined)
+  assert.equal(atStop.missing, SERVER_TIMEOUT_SENTENCE)
+})
+
+// Value: protects=/gstack-ship pass 3 of Cycle 0171 (Codex structured P1-1 = outside voice 2) and the README's "A stop whose image was withheld shows its withheld sentence there too, in a recording of any version": in a recording of Codebook 0.2.166.0 or older whose journal masked the stop's phase name (capture.requested and capture.withheld name "[masked]-server", so the stored phase holds no requestedMs), a stop whose image the secret frame gate withheld (saved absent with the gate's sentence) reads that sentence, and the replay at the stop's commit (4,000 ms) shows it and not the frame the film received at 3,500 ms; fails_when=the phase takes no reason (as on d950a6854: the earlier frame shows beside the stop's values) or reads "No image of this stop was taken."; no_claim=the cutoff without a stored request (the stop's commit), the film's own withheld gap (left out of this film), the store's read path, and a real 0.2.166 journal (written by hand)
+test('in an older recording whose journal masked the stop’s phase name, a stop whose image was withheld reads its withheld sentence, shown in place of the film’s earlier frame', () => {
+  // Arrange
+  const { study, stored } = olderMaskedPhaseRecording(
+    {
+      phase: 'paused-server',
+      snapshotId: SERVER_STOP_ID,
+      status: 'absent',
+      reason: WITHHELD_SENTENCE,
+    },
+    {
+      type: 'capture.withheld',
+      elapsedMs: 1600,
+      detail: {
+        phase: '[masked]-server',
+        pause: SERVER_PAUSE,
+        reason: 'cross-origin-frame',
+      },
+    },
+  )
+  // Act
+  const read = withSavedImageReasons(stored, study.captures)
+  const atStop = projectRecording(
+    filmOf(study, stored.version, [3500]),
+    read,
+    4000,
+  )
+  // Assert
+  assert.deepEqual(stored.phases[3], {
+    phase: 'paused-server',
+    snapshotId: SERVER_STOP_ID,
+  })
+  assert.deepEqual(read.phases[3], {
+    phase: 'paused-server',
+    snapshotId: SERVER_STOP_ID,
+    reason: WITHHELD_SENTENCE,
+  })
+  assert.equal(atStop.observation?.id, SERVER_STOP_ID)
+  assert.equal(atStop.frame, undefined)
+  assert.equal(atStop.missing, WITHHELD_SENTENCE)
+})
+
+// Value: protects=Issue 429 Task 3, kept by fixing cycle 3 of Cycle 0171: a stop whose stored phase holds its image request (requestedMs, 1,500 ms) and no reason, and whose saved image entry is failed with Codebook's server timeout sentence, reads that sentence; this stands for the two recordings the native check N3 replays (saved by Codebook 0.2.165.0 or the first candidate bbc08c29, a server stop whose image is failed and whose stored context phase has no reason); fails_when=the rule for a phase without requestedMs reaches this phase, or the sentence is dropped; no_claim=the recordings themselves (the context is built by today's builder from a journal without the capture.unavailable entry), the replay's drawing (the older-recording replay test above covers the cutoff at the request); a regression check, green on d950a6854 and now
+test('a stop whose stored phase holds its image request and whose saved image failed with the server timeout sentence reads that sentence', () => {
+  // Arrange
+  const { study, stored } = olderCrossRuntimeRecording({
+    phase: 'paused-server',
+    snapshotId: SERVER_STOP_ID,
+    status: 'failed',
+    reason: SERVER_TIMEOUT_SENTENCE,
+  })
+  // Act
+  const read = withSavedImageReasons(stored, study.captures)
+  // Assert
+  assert.deepEqual(read.phases[3], {
+    phase: 'paused-server',
+    requestedMs: 1500,
+    snapshotId: SERVER_STOP_ID,
+    reason: SERVER_TIMEOUT_SENTENCE,
+  })
 })
 
 // Value: protects=Issue 429 Task 3: only a stop's phase without an image takes a saved sentence: a phase whose image the recording holds (a hash) and a phase of no stop (the result image) stay as stored even beside a failed entry; fails_when=a stop with recorded pixels or the after phase takes a reason, which would hide frames the recording holds; no_claim=how a study comes to hold a failed entry beside recorded pixels

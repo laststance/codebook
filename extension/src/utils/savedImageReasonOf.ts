@@ -9,8 +9,14 @@ import {
 import { WITHHOLD_REASON_OF_VERDICT } from '../runtimeSupport/secretFrameGate'
 import { describeWithheldImage } from '../runtimeSupport/utils/describeWithheldImage'
 
+/** {@link captureStudy}'s two default sentences, for an image entry whose capture has no sentence of its own; members of {@link OWN_IMAGE_SENTENCES}, and the only ones no run assigns to a capture's `error`. */
+const SAVE_DEFAULT_SENTENCES: ReadonlySet<string> = new Set([
+  IMAGE_CAPTURE_PENDING_TEXT,
+  NO_CONFIRMED_IMAGE_TEXT,
+])
+
 /**
- * Codebook's own sentences about an image, the closed set a saved image entry's reason keeps its bytes for: every constant {@link ConfiguredBrowserRun} assigns to a capture's `error` (a stop image the page did not deliver in time, browser and server; a server stop whose page had drawn nothing yet; a pause before the application could be drawn; the withheld sentence of each verdict of {@link WITHHOLD_REASON_OF_VERDICT}) and {@link captureStudy}'s two defaults. A sentence built with run data (a failed capture's error text, a required inspection's failure message) is no member.
+ * Codebook's own sentences about an image, the closed set a saved image entry's reason keeps its bytes for: every constant {@link ConfiguredBrowserRun} assigns to a capture's `error` (a stop image the page did not deliver in time, browser and server; a server stop whose page had drawn nothing yet; a pause before the application could be drawn; the withheld sentence of each verdict of {@link WITHHOLD_REASON_OF_VERDICT}) and {@link captureStudy}'s two defaults ({@link SAVE_DEFAULT_SENTENCES}). A sentence built with run data (a failed capture's error text, a required inspection's failure message) is no member. The one list both {@link savedImageReasonOf} and {@link isRunImageSentence} read.
  */
 const OWN_IMAGE_SENTENCES: ReadonlySet<string> = new Set([
   STOP_IMAGE_UNAVAILABLE_TEXT,
@@ -18,9 +24,24 @@ const OWN_IMAGE_SENTENCES: ReadonlySet<string> = new Set([
   SERVER_STOP_PAGE_NOT_DRAWN_TEXT,
   STOP_IMAGE_APPLICATION_NOT_YET_AVAILABLE_TEXT,
   ...Object.values(WITHHOLD_REASON_OF_VERDICT).map(describeWithheldImage),
-  IMAGE_CAPTURE_PENDING_TEXT,
-  NO_CONFIRMED_IMAGE_TEXT,
+  ...SAVE_DEFAULT_SENTENCES,
 ])
+
+/**
+ * Says whether a saved image entry's reason is one of the sentences a run assigns to a capture's `error`: a member of {@link OWN_IMAGE_SENTENCES} other than {@link captureStudy}'s two defaults.
+ *
+ * Why it exists: such a sentence says by itself why a stop's image is missing (it timed out, the page had drawn nothing yet, the application was not yet available, the image was withheld), and a run writes it only once it asked for that image. A recording of Codebook 0.2.166.0 or older can keep a stop's phase without its image request (a learner secret typed before the stop masked the journal's phase name, or the journal dropped capture entries at its size limit), so the replay reads the saved sentence in place of "No image of this stop was taken." (Cycle 0171, `/gstack-ship` pass 3, Codex structured P1-1). Equality with a closed set of constants, which no learner text decides. Called by {@link withSavedImageReasons} for a stop's phase without `requestedMs`.
+ * @param reason - A saved image entry's reason.
+ * @returns
+ * - `true` for a sentence a run assigns to a capture's `error`
+ * - `false` for {@link captureStudy}'s two defaults and for any other text (a required inspection's failure, a failed capture's error text)
+ * @example
+ * isRunImageSentence(SERVER_STOP_IMAGE_UNAVAILABLE_TEXT) // => true
+ * isRunImageSentence('No confirmed image for this phase.') // => false
+ */
+export function isRunImageSentence(reason: string): boolean {
+  return OWN_IMAGE_SENTENCES.has(reason) && !SAVE_DEFAULT_SENTENCES.has(reason)
+}
 
 /**
  * Gives the reason a saved study's image entry keeps: a text that equals one of Codebook's own image sentences as it is, any other text masked by the learner's secrets.
