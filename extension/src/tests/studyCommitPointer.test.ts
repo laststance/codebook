@@ -1367,6 +1367,42 @@ test('ensureDurableDirectory retries failed parent syncs, readCheckpoint preserv
   assert.equal(syncedOnRetry.includes(parentDir), true)
   assert.equal(syncedOnRetry.includes(childDir), true)
 
+  // Act & Assert 1b (Codex P2): an older parent sync that started before a sibling mkdir completed cannot clear the sibling's pending parent marker when the older sync finishes.
+  const raceParent = join(root, 'race-parent')
+  const siblingA = join(raceParent, 'a')
+  const siblingB = join(raceParent, 'b')
+  await ensureDurableDirectory(raceParent, root)
+  let releaseSyncA!: () => void
+  const syncAGate = new Promise<void>((resolve) => {
+    releaseSyncA = resolve
+  })
+  let syncAEntered!: () => void
+  const syncAEnteredPromise = new Promise<void>((resolve) => {
+    syncAEntered = resolve
+  })
+  const callA = ensureDurableDirectory(siblingA, raceParent, async (dir) => {
+    if (dir === raceParent) {
+      syncAEntered()
+      await syncAGate
+    }
+  })
+  await syncAEnteredPromise
+  let failSyncBOnce = true
+  const callB = ensureDurableDirectory(siblingB, raceParent, async (dir) => {
+    if (dir === raceParent && failSyncBOnce) {
+      failSyncBOnce = false
+      releaseSyncA()
+      await callA
+      throw new Error('simulated sibling B parent sync failure')
+    }
+  })
+  await assert.rejects(() => callB, /simulated sibling B parent sync failure/)
+  const syncedOnBRetry: string[] = []
+  await ensureDurableDirectory(siblingB, raceParent, async (dir) => {
+    syncedOnBRetry.push(dir)
+  })
+  assert.equal(syncedOnBRetry.includes(raceParent), true)
+
   // Arrange 2 (Major #18): active stable pointer whose archive is intact but both canonical & staged metadata are absent.
   const libDir = await mkdtemp(join(tmpdir(), 'codebook-missing-meta-ptr-'))
   context.after(() => removeTestFolder(libDir))
