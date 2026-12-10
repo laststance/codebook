@@ -54,7 +54,7 @@ export async function replaySavedServerStop(
     (observation) => observation.participant === participant,
   )
   const recordingContext = validateRecordingContext(
-    buildRecordingContext(decoded, [], 1),
+    buildRecordingContext(decoded, [], 1, (text) => text),
     decoded.workspaceKey,
   )
   const projection = projectRecording(

@@ -118,8 +118,9 @@ test('a copy of the typed secret is masked in the saved study, the recording con
   assert.ok(archive)
   const recordingContext = buildRecordingContext(
     archive,
-    service.maskLearnerSecretsInData(harness.run.view().events),
+    harness.run.view().events,
     1,
+    (text) => service.maskLearnerSecretsInText(text),
   )
   const journal = await readEvidenceText(harness.run.view().artifactDirectory)
   // Assert

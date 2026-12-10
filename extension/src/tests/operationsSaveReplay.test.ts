@@ -120,7 +120,7 @@ test('a study saved by 0.2.70.0 with one operation opens and has no operations',
   // Act
   const decoded = decodeConfiguredStudy(study, study.workspaceKey)
   const context = validateRecordingContext(
-    buildRecordingContext(decoded, [], 1),
+    buildRecordingContext(decoded, [], 1, (text) => text),
     study.workspaceKey,
   )
   // Assert
@@ -402,11 +402,11 @@ test('the recording context lists four operations with time and final effect, an
   const decoded = decodeConfiguredStudy(study, study.workspaceKey)
   // Act
   const context = validateRecordingContext(
-    buildRecordingContext(decoded, [], 1),
+    buildRecordingContext(decoded, [], 1, (text) => text),
     study.workspaceKey,
   )
   const tampered = {
-    ...buildRecordingContext(decoded, [], 1),
+    ...buildRecordingContext(decoded, [], 1, (text) => text),
     operations: [
       {
         index: 1,
@@ -462,6 +462,7 @@ test('the replay projects one mark per operation with its state and a time insid
       decodeConfiguredStudy(study, study.workspaceKey),
       [],
       1,
+      (text) => text,
     ),
     study.workspaceKey,
   )
@@ -488,6 +489,7 @@ test('the replay mark of a press carries its canonical key and the marks of othe
       decodeConfiguredStudy(study, study.workspaceKey),
       [],
       1,
+      (text) => text,
     ),
     study.workspaceKey,
   )
@@ -582,7 +584,7 @@ test('seeking to each of four operations and back returns the identical frame, s
   }
   const decoded = decodeConfiguredStudy(study, study.workspaceKey)
   const context = validateRecordingContext(
-    buildRecordingContext(decoded, [], 1),
+    buildRecordingContext(decoded, [], 1, (text) => text),
     study.workspaceKey,
   )
   const index = recordingOf(study, [1200, 1400, 3000])

@@ -141,7 +141,7 @@ test('a name the paused frame holds is read as declared even when the module imp
   })
 })
 
-// Value: protects=a declared name that is no import keeps today's behavior: one evaluation, unavailable when the frame lacks it, with no probe; fails_when=every inspection pays a probe or an unrelated name is rewritten; no_claim=the wording of the required-inspection failure
+// Value: protects=a declared name that is no import keeps today's behavior: one evaluation, unavailable when the frame lacks it, with no probe; since the review round of Issue 429 it is also listed as not defined in the frame (notDefinedInFrame), which words a required inspection's failure; fails_when=every inspection pays a probe or an unrelated name is rewritten; no_claim=the wording of the required-inspection failure, which requiredInspectionFailureMessage.test.ts covers
 test('a missing name that is no import stays unavailable without a probe', async () => {
   // Arrange
   const requests: string[] = []
@@ -165,11 +165,12 @@ test('a missing name that is no import stays unavailable without a probe', async
         reason: 'Evaluation unavailable or rejected for possible side effects.',
       },
     ],
+    notDefinedInFrame: ['value:client'],
   })
   assert.equal(requests.length, 1)
 })
 
-// Value: protects=a `type:` inspection of a name the paused frame does not define is unavailable like the `value:` one; fails_when=`typeof missingName` answers "undefined" and the run saves it as an observed type; why_new=Cycle 0105 hosted review (typeof of an undeclared name); seam=inspectConfiguredValues with no compiled rewrite; no_claim=a declared binding that holds undefined, which is still the type "undefined"
+// Value: protects=a `type:` inspection of a name the paused frame does not define is unavailable like the `value:` one, and listed as not defined in the frame (notDefinedInFrame) since the review round of Issue 429; fails_when=`typeof missingName` answers "undefined" and the run saves it as an observed type; why_new=Cycle 0105 hosted review (typeof of an undeclared name); seam=inspectConfiguredValues with no compiled rewrite; no_claim=a declared binding that holds undefined, which is still the type "undefined"
 test('a type inspection of a name the paused frame lacks is unavailable, not the type undefined', async () => {
   // Arrange
   const requests: string[] = []
@@ -192,5 +193,6 @@ test('a type inspection of a name the paused frame lacks is unavailable, not the
         reason: 'Evaluation unavailable or rejected for possible side effects.',
       },
     ],
+    notDefinedInFrame: ['type:missingName'],
   })
 })

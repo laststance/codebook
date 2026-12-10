@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import { EVENT_DETAIL_LIMIT_BYTES } from '../constants'
 import { cutTextToFit } from '../utils/cutTextToFit'
+import { maskJournalDetail } from '../utils/maskJournalDetail'
 import { maskLearnerSecretData } from '../utils/maskLearnerSecretData'
 
 import { NANOSECONDS_PER_MILLISECOND } from './constants'
@@ -113,7 +114,7 @@ export class Evidence {
   /**
    * Stamps an event with its sequence and receipt times and serializes it once, for {@link Evidence.record} and {@link Evidence.recordFailure}.
    * @param type - The event's type.
-   * @param detail - The event's detail, serialized as it is now.
+   * @param detail - The event's detail, serialized as it is now and masked by the learner's secrets; a capture entry's top-level phase name and an unavailable image's reason code keep their bytes ({@link maskJournalDetail}).
    * @returns The event, its journal line and that line's size in bytes.
    * @example this.receiptOf('input.accepted', { operationId: 'op' }).bytes // => 142
    */
@@ -123,8 +124,9 @@ export class Evidence {
       elapsedMs: this.elapsedMs(),
       wallTime: new Date().toISOString(),
       type,
-      // A learner's secret never reaches the journal, whatever text carried it.
-      detail: maskLearnerSecretData(
+      // A learner's secret never reaches the journal, whatever text carried it; a capture entry keeps Codebook's own phase name and reason code (Cycle 0171).
+      detail: maskJournalDetail(
+        type,
         detail,
         this.learnerSecrets?.() ?? NO_SECRETS,
       ),

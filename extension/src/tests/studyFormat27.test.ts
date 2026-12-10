@@ -212,7 +212,7 @@ test('the replay at a server stop whose page had not drawn shows the not-drawn s
       detail: {},
     },
   ]
-  const context = buildRecordingContext(study, events, 1)
+  const context = buildRecordingContext(study, events, 1, (text) => text)
   const earlierFrame = {
     type: 'frame' as const,
     sequence: 1,
@@ -298,7 +298,7 @@ test('the replay at a server stop without an image shows a frame recorded during
       detail: {},
     },
   ]
-  const context = buildRecordingContext(study, events, 1)
+  const context = buildRecordingContext(study, events, 1, (text) => text)
   const earlierFrame = {
     type: 'frame' as const,
     sequence: 1,
@@ -414,7 +414,7 @@ function imageRequestedBeforeCommit(frames: number[]) {
       detail: {},
     },
   ]
-  const context = buildRecordingContext(study, events, 1)
+  const context = buildRecordingContext(study, events, 1, (text) => text)
   const index: RecordingIndex = {
     header: {
       version: context.version,
@@ -490,6 +490,34 @@ test('the replay at a stop without an image replaces a frame recorded before its
   assert.equal(afterPause.frame?.elapsedMs, 900)
 })
 
+// Value: protects=the released rule at a stop without its own image, kept by Issue 429's decision to close Task 2 by evidence (/gstack-ship fixing cycle 2 of Cycle 0171: the pause time is withdrawn): the replay at the stop shows what the run received from the stop's image request on and the stop's sentence before that; with only a frame the run received after the pause (700 ms) and before the image request (1,000 ms) the stop's commit (4,100 ms) shows the not-drawn sentence and no frame, and with a later frame received exactly at the request it shows that frame and no sentence; fails_when=a cutoff earlier than the image request returns (a pause time, so the frame received at 900 ms shows beside the stop's values), or the cutoff moves past the request (the frame received at 1,000 ms is hidden); no_claim=when the browser drew either frame: the recording holds no time that orders a frame against the pause within the capture and delivery latency (Chromium stamps a screencast frame when DevTools processes it), so a frame received at or after the request may still show the page from before the pause; a regression check, green on c297ba357 and now; the journal and the films are written by hand
+test('the replay at a stop without an image shows what the run received from the image request on, and the stop’s sentence before it', () => {
+  // Arrange
+  const beforeRequestOnly = imageRequestedBeforeCommit([900])
+  const atRequest = imageRequestedBeforeCommit([900, 1000])
+  // Act
+  const atCommitBeforeRequestOnly = projectRecording(
+    beforeRequestOnly.index,
+    beforeRequestOnly.context,
+    4100,
+  )
+  const atCommitAtRequest = projectRecording(
+    atRequest.index,
+    atRequest.context,
+    4100,
+  )
+  // Assert
+  assert.equal(
+    atCommitBeforeRequestOnly.observation?.id,
+    beforeRequestOnly.server.id,
+  )
+  assert.equal(atCommitBeforeRequestOnly.frame, undefined)
+  assert.equal(atCommitBeforeRequestOnly.missing, NOT_DRAWN_SENTENCE)
+  assert.equal(atCommitAtRequest.observation?.id, atRequest.server.id)
+  assert.equal(atCommitAtRequest.frame?.elapsedMs, 1000)
+  assert.equal(atCommitAtRequest.missing, undefined)
+})
+
 // Value: protects=Cycle 0170 /gstack-ship pass 3 (outside voice, verified read-only): a learner secret such as "drawn" masks the journal's reason code to page-not-[masked], so the replay takes the not-drawn sentence from the saved observation's pageDrawn: false, and a demonstrated run's stop never reads that the run "ends partial"; fails_when=the replay context words the reason from the journal text alone, which falls back to the timed-out sentence; no_claim=the masker itself (it masks every journal string that holds a learner secret)
 test('the replay at a not-drawn server stop shows the not-drawn sentence when a learner secret masked the journal reason', () => {
   // Arrange: the server stop committed at 4000 ms without an image, its journal reason masked by the secret "drawn"
@@ -525,7 +553,7 @@ test('the replay at a not-drawn server stop shows the not-drawn sentence when a 
       detail: {},
     },
   ]
-  const context = buildRecordingContext(study, events, 1)
+  const context = buildRecordingContext(study, events, 1, (text) => text)
   const index: RecordingIndex = {
     header: {
       version: context.version,

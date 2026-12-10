@@ -163,7 +163,7 @@ test('changing a configured operation title never renames its captured article o
   )
   // Act
   const descriptor = describeStudy(input.study),
-    saved = buildRecordingContext(input.study, [], 1),
+    saved = buildRecordingContext(input.study, [], 1, (text) => text),
     recorded = describeStudy(saved.study)
   // Assert
   assert.equal(descriptor.title, 'Interface')
@@ -321,7 +321,7 @@ test('only the exact current configured snapshot enables Continue while another 
 test('configured replay shows an explicit pre-observation placeholder and never borrows live Continue authority', () => {
   // Arrange
   const input = configuredProjectionInput(true),
-    context = buildRecordingContext(input.study, [], 1),
+    context = buildRecordingContext(input.study, [], 1, (text) => text),
     observed = input.study.observations[0]!
   const bundle: PlaybackBundle = {
     studyId: input.study.id,
@@ -479,7 +479,7 @@ test('a stop the debugger moved carries its declared line beside the line it pau
 test('a replay at a later stop the debugger moved names that stop’s own declared line', () => {
   // Arrange: a saved context whose second stop, declared on line 3 of the same file, paused on line 4; the replay shows it at its recorded time.
   const input = configuredProjectionInput(),
-    context = buildRecordingContext(input.study, [], 1),
+    context = buildRecordingContext(input.study, [], 1, (text) => text),
     first = context.study.observations[0]!,
     second = {
       ...first,

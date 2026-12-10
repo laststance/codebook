@@ -39,24 +39,27 @@ const interpretationDetailSchema = z.object({
 type PhaseRecord = RecordedEvent & { detail: z.infer<typeof phaseDetailSchema> }
 
 /**
- * Gives when a phase's image was missed and why: a failed capture's reason, or for an image that was never taken (`capture.unavailable`) the sentence its capture reads ({@link unavailableImageReasonOf}).
- * Why it exists: the replay shows that reason at the stop instead of an earlier frame ({@link projectRecording}), and before Cycle 0170 only `capture.failed` kept one, so a server stop whose page had drawn nothing showed the frame of an earlier page. Called by {@link buildRecordingContext} for each phase entry.
+ * Gives when a phase's image was missed and why: a failed capture's reason, masked by the learner's secrets, or for an image that was never taken (`capture.unavailable`) the sentence its capture reads ({@link unavailableImageReasonOf}).
+ * Why it exists: the replay shows that reason at the stop instead of an earlier frame ({@link projectRecording}), and before Cycle 0170 only `capture.failed` kept one, so a server stop whose page had drawn nothing showed the frame of an earlier page. A failed capture's reason is the only free text the context copies from the journal, so it alone passes the masker; the unavailable sentences are constants chosen by code. Called by {@link buildRecordingContext} for each phase entry.
  * @param records - The capture entries of the phase and pause.
  * @param phase - The capture phase.
  * @param pageDrawn - The pause's saved observation's `pageDrawn`; `undefined` when it holds none or the phase has no observation.
- * @returns `failedMs` and `reason` (cut to {@link RECORDING_REASON_LIMIT_CHARS}), each `undefined` when the image was not missed.
- * @example missedImageOf([{ type: 'capture.unavailable', elapsedMs: 3995, detail: { phase: 'paused-server', reason: 'page-not-drawn' } }], 'paused-server', false).reason // => 'The browser had not drawn the requested page yet: …'
+ * @param maskText - Masks the learner's secrets in a text; applied before the cut, so the cut never leaves part of a secret.
+ * @returns `failedMs` and `reason` (masked, then cut to {@link RECORDING_REASON_LIMIT_CHARS}), each `undefined` when the image was not missed.
+ * @example missedImageOf([{ type: 'capture.unavailable', elapsedMs: 3995, detail: { phase: 'paused-server', reason: 'page-not-drawn' } }], 'paused-server', false, (text) => text).reason // => 'The browser had not drawn the requested page yet: …'
  */
 function missedImageOf(
   records: readonly PhaseRecord[],
   phase: string,
   pageDrawn: false | undefined,
+  maskText: (text: string) => string,
 ): { failedMs: number | undefined; reason: string | undefined } {
   const failed = records.find((event) => event.type === 'capture.failed'),
     unavailable = records.find((event) => event.type === 'capture.unavailable')
-  // A failed capture keeps its own error; an image never taken keeps the sentence its capture reads.
+  const failedReason = failed?.detail.reason
+  // A failed capture keeps its own error, masked; an image never taken keeps the sentence its capture reads.
   const reason =
-    failed?.detail.reason ??
+    (failedReason === undefined ? undefined : maskText(failedReason)) ??
     (unavailable &&
       unavailableImageReasonOf(phase, unavailable.detail.reason, pageDrawn))
   return {
@@ -65,11 +68,21 @@ function missedImageOf(
   }
 }
 
-/** Joins committed study facts to their own receipt times for {@link RecordingStore}; later interpretations never backdate. @example buildRecordingContext(study, events, 3).historyRevision // 3 */
+/**
+ * Joins committed study facts to their own receipt times for {@link RecordingStore}; later interpretations never backdate.
+ * Why the journal comes as it was journaled: the context joins on the journal's generated fields (an entry's `type`, a capture's `phase` and `pause`, an explanation's `snapshotId`), and a learner secret entered later in the run (`requested`, `paused`, `server`) masked them at the next save, so the stop lost its image request or its phase, the store refused the new context ("Recorded phase availability changed.") and the replay was left without its recorded source and values (Cycle 0171, `/gstack-ship` pass 1, Codex structured P1 and outside voice 1). The only free text the context copies from the journal, a failed capture's reason, passes `maskText`; every other value it takes is a number, a hash its schema checks by pattern, or an identity compared with the saved study, which is masked already. Called by {@link StudyService.saveRecordingContext} at each saved checkpoint.
+ * @param input - The saved study of the checkpoint.
+ * @param events - The run's journal, as the run journaled it (the journal masks learner secrets known at each write).
+ * @param historyRevision - The checkpoint's history revision.
+ * @param maskText - Masks the learner's secrets in a text ({@link StudyService.maskLearnerSecretsInText}).
+ * @returns The context the recording store saves beside the study.
+ * @example buildRecordingContext(study, events, 3, (text) => service.maskLearnerSecretsInText(text)).historyRevision // 3
+ */
 export function buildRecordingContext(
   input: RetainedStudy,
   events: readonly RecordedEvent[],
   historyRevision: number,
+  maskText: (text: string) => string,
 ): RecordingContext {
   const study = decodeRetainedStudy(input, input.workspaceKey),
     { captures: _captures, ...compact } = study
@@ -101,7 +114,7 @@ export function buildRecordingContext(
       const confirmed = records.find(
           (event) => event.type === 'capture.received',
         ),
-        missed = missedImageOf(records, phase, observation?.pageDrawn)
+        missed = missedImageOf(records, phase, observation?.pageDrawn, maskText)
       const pauseMatches =
         observation &&
         pixels &&

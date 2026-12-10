@@ -603,7 +603,9 @@ async function saveWebStudy(
   }
   const writer = await store.start(binding, 0)
   await writer.finish(5000)
-  const saved = await store.saveContext(buildRecordingContext(study, [], 1))
+  const saved = await store.saveContext(
+    buildRecordingContext(study, [], 1, (text) => text),
+  )
   return { study, store, contextHash: saved.hash }
 }
 

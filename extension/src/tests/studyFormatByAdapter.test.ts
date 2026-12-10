@@ -106,7 +106,7 @@ test('a format-5 cross-runtime vite-dev study decodes and its recording context 
   // Act
   const decoded = decodeConfiguredStudy(study, study.workspaceKey)
   const context = validateRecordingContext(
-    buildRecordingContext(decoded, [], 1),
+    buildRecordingContext(decoded, [], 1, (text) => text),
     study.workspaceKey,
   )
   // Assert
@@ -227,7 +227,7 @@ test('a vite-dev study is saved as .study.v5.json, reopens and seeks to its brow
   await library.saveStudy(study)
   const reopened = await library.readStudy(study.id)
   const recordingContext = validateRecordingContext(
-    buildRecordingContext(reopened, [], 1),
+    buildRecordingContext(reopened, [], 1, (text) => text),
     study.workspaceKey,
   )
   const projection = projectRecording(index, recordingContext, 2000)

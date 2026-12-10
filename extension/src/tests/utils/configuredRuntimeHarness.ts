@@ -2103,6 +2103,17 @@ export async function configuredRuntimeHarness(
             result: { value: evaluateInspection(parameters?.expression) },
           }
         } catch (error) {
+          // V8 answers what the evaluation threw with its class and message: an EvalError stands in for its side-effect refusal under throwOnSideEffect, and a name the scope does not hold throws its ReferenceError (`revenue is not defined`). That error comes from the evaluation's own context, so its shape is read, not its class.
+          const thrown =
+            typeof error === 'object' &&
+            error !== null &&
+            'name' in error &&
+            'message' in error
+              ? {
+                  className: String(error.name),
+                  message: String(error.message),
+                }
+              : undefined
           return {
             result: { type: 'undefined' },
             exceptionDetails: {
@@ -2110,14 +2121,13 @@ export async function configuredRuntimeHarness(
               text: 'Unavailable test local',
               lineNumber: 0,
               columnNumber: currentColumn - 1,
-              // An EvalError stands in for V8's side-effect refusal under throwOnSideEffect, which names itself this way.
-              ...(error instanceof EvalError
+              ...(thrown
                 ? {
                     exception: {
                       type: 'object' as const,
                       subtype: 'error' as const,
-                      className: 'EvalError',
-                      description: `EvalError: ${error.message}`,
+                      className: thrown.className,
+                      description: `${thrown.className}: ${thrown.message}`,
                     },
                   }
                 : {}),

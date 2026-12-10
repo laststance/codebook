@@ -234,7 +234,7 @@ test('recording context retains server history and rejects a browser phase attac
   // Arrange
   const study = createCrossRuntimeStudy()
   // Act
-  const context = buildRecordingContext(study, [], 1)
+  const context = buildRecordingContext(study, [], 1, (text) => text)
   const verified = validateRecordingContext(context, study.workspaceKey)
   // Assert
   assert.equal(verified.study.version, 4)
@@ -286,7 +286,7 @@ test('completed cross-runtime learning requires historical native debugger state
 test('seeking across browser and server history shows matching values and clears uncaptured intervals', () => {
   // Arrange
   const study = createCrossRuntimeStudy(),
-    context = buildRecordingContext(study, [], 1)
+    context = buildRecordingContext(study, [], 1, (text) => text)
   const index: RecordingIndex = {
     header: {
       version: 3,
@@ -370,7 +370,7 @@ test('cross-runtime films reopen with their own format and cannot be relabeled a
     true,
   )
   await writer.finish(8000)
-  await store.saveContext(buildRecordingContext(study, [], 1))
+  await store.saveContext(buildRecordingContext(study, [], 1, (text) => text))
   const reopened = new RecordingStore(directory, study.workspaceKey),
     index = await reopened.read(study.id),
     recording = await reopened.readContext(study.id)

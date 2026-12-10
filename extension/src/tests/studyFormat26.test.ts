@@ -316,7 +316,7 @@ test('a format 26 study reopened after a window reload keeps each pause’s page
   const library = new LearningLibrary(directory, study.workspaceKey)
   const reopened = await library.readStudy(study.id)
   const recording = validateRecordingContext(
-    buildRecordingContext(reopened, [], 1),
+    buildRecordingContext(reopened, [], 1, (text) => text),
     study.workspaceKey,
   )
   const listed = (await library.list()).map((entry) => entry.format)
@@ -573,7 +573,7 @@ test('a format 26 study with eight observations holding the longest fact gives a
   // Arrange
   const study = eightStopStudy(longestPageRequestsFact())
   // Act
-  const recording = buildRecordingContext(study, [], 1)
+  const recording = buildRecordingContext(study, [], 1, (text) => text)
   const bytes = Buffer.byteLength(JSON.stringify(recording))
   // Assert
   assert.equal(recording.study.observations.length, 8)

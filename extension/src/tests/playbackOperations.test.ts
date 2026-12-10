@@ -19,7 +19,12 @@ import {
  */
 function operationsPlayer(how: 'complete' | 'failed-at-3' = 'complete') {
   const study = createOperationsStudy(how)
-  const context: RecordingContext = buildRecordingContext(study, [], 1)
+  const context: RecordingContext = buildRecordingContext(
+    study,
+    [],
+    1,
+    (text) => text,
+  )
   const index: RecordingIndex = {
     header: {
       version: 3,

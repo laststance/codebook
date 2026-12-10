@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.167.0] - 2026-12-10 (development candidate)
+
+Cycle 0171 ([Issue #429](https://github.com/laststance/codebook/issues/429)), a bug-fix cycle. **A run that fails because a required value's name is not defined at a stop inside a callback now says why, a recording saved by an older Codebook says why a stop has no image, and a value typed as a secret no longer rewrites Codebook's own words in what a run stores (MCP API 1.50 unchanged).**
+
+### Fixed
+
+- **A required value outside a callback's scope is explained.** A stop inside a callback (a function passed to `map`, `forEach` or `then`, or an event handler) reads that callback's parameters, the bindings its own body declares and the names of the enclosing functions that the callback's own code uses, so an outer name the callback does not use can be unavailable there. When such a name is a required value, the run ends at that stop and its failure now says so and names the ways out. Require a name the callback uses, declare the outer value optional (`required:false`), or declare a stop on a line of the enclosing function for it.
+- **A recording saved by Codebook 0.2.165.0 or older says why a stop has no image.** Reopened in this version, a stop whose image timed out shows the saved study's sentence for that image in the Application pane, where it showed a frame recorded before Codebook asked for the stop's image.
+- **A stop whose image was withheld shows its withheld sentence in the replay,** in a recording of any version.
+- **A stop at which the run took no image at all says so in the replay.** A stop whose required value failed first says "No image of this stop was taken." in place of a frame recorded before the stop, in a recording of any version.
+- **A value you type as a secret no longer rewrites Codebook's own words.** Codebook's own words stay as they are when a value you type equals a word in them: in the run's journal a stop's capture phase name (`paused-server` when you type `paused`) and the reason code of an image that was never taken, so the replay keeps that stop's image request and reason, and in the saved study Codebook's own sentences about a stop's image, so a value you type later in the run does not rewrite them. One limit remains: when a value you type later also occurs in an explanation, a fact it quotes, or a failed image's own error text, that the run saved before, the run's later checkpoints are refused, and what the run saved until then stays readable.
+
 ## [0.2.166.0] - 2026-12-10 (development candidate)
 
 Cycle 0170 ([Issue #427](https://github.com/laststance/codebook/issues/427)), a bug-fix cycle. **The Wiki publisher removes nothing: each run's scratch folder stays, and a candidate you did not publish stays where it is. Set Up AI Chat checks a newer window's skill copy by the references its receipt names, and refuses a linked folder in the installation. A server stop that pauses before the page draws anything no longer makes the run partial (MCP API 1.50).**

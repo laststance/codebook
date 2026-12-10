@@ -3518,9 +3518,9 @@ test('a required inspection the debugger refuses as a possible side effect fails
   )
 })
 
-// Value: protects=a required inspection that throws for another reason (a name not in scope, a TypeError) keeps the plain unavailability text and is never told it is a getter; fails_when=every throw is worded as a refused getter, misleading an agent whose path is simply wrong; no_claim=the real V8 refusal, which the native check observes
-test('a required inspection that throws without a side-effect refusal keeps the plain unavailability wording', async (context) => {
-  // Arrange: reading nextTheme throws a plain error, as an expression with a name not in scope does.
+// Value: protects=a required inspection whose read throws V8's undeclared-name error (`ReferenceError: nextTheme is not defined`, not a side-effect refusal) is never told it is a getter and keeps the plain unavailability text, followed since Issue 429 (criterion 2, narrowed by the review round's ocr1 finding to a name the paused frame does not define) by the sentence on what a stop inside a callback reads; fails_when=every throw is worded as a refused getter, misleading an agent whose path is simply wrong, or the plain text loses the callback sentence for a name the frame does not define; no_claim=the real V8 refusal and its real ReferenceError, which the native check observes: the stand-in debugger answers the getter's ReferenceError with its class and message as V8 does; an in-scope failure (a TypeError, an unbounded value) keeps the plain text, which requiredInspectionFailureMessage.test.ts covers
+test('a required inspection whose name the paused frame does not define is not told it is a getter, and its plain unavailability wording is followed by the callback sentence', async (context) => {
+  // Arrange: reading nextTheme throws V8's undeclared-name error (ReferenceError: nextTheme is not defined), as a name the paused frame does not define does, and no side-effect refusal.
   const { run } = await configuredRuntimeHarness(context, undefined, [], {
     mappings: 'AAAA',
     fixture: { source: 'setTheme(nextTheme);\n', citationEndLine: 2 },
@@ -3541,8 +3541,40 @@ test('a required inspection that throws without a side-effect refusal keeps the 
   // Assert
   assert.equal(
     run.view().failures[0],
-    'Error: Required inspection value:nextTheme is unavailable; captured facts remain readable.',
+    "Error: Required inspection value:nextTheme is unavailable; captured facts remain readable. A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it.",
   )
+})
+
+// Value: protects=a chat that requires an outer value at a stop inside a callback whose code does not use it learning from the run's failure why the value is unavailable and what to require instead (Issue 429, criterion 2; Devin Local run 6f290e55 required value:revenue.length inside the revenue.map callback); fails_when=the run's failure reason ends after "readable." without the callback sentence, or the run does not pass the read's not-defined list to the failure's wording; no_claim=V8's real scope pruning: the stand-in debugger holds only the callback's names (month, as the frame of a real callback that never uses revenue does) and answers the read of revenue with V8's `ReferenceError: revenue is not defined`, its class and message, and the native check observes the real frame
+test('a run whose stop inside a callback requires an outer value the paused frame does not hold fails saying what a stop inside a callback reads', async (context) => {
+  // Arrange: the stop is inside the forEach callback on line 2 and requires revenue.length; the paused frame holds the callback's month but no revenue.
+  const { run } = await configuredRuntimeHarness(context, undefined, [], {
+    mappings: 'AAAA;AACA;AACA',
+    fixture: {
+      source:
+        'revenue.forEach((month) => {\n  setHeight(month.revenue);\n});\n',
+      citationEndLine: 3,
+      declaredLine: 2,
+    },
+    inspections: [{ path: 'revenue.length', mode: 'value', required: true }],
+    inspectionScope: { month: { revenue: 2_000 } },
+  })
+  await run.prepare()
+
+  // Act
+  run.action('one', 'repository-click')
+  await waitUntil(
+    () => run.view().status === 'failed',
+    'required outer value missing inside the callback',
+  )
+  await run.stop()
+
+  // Assert
+  assert.equal(
+    run.view().failures[0],
+    "Error: Required inspection value:revenue.length is unavailable; captured facts remain readable. A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it.",
+  )
+  assert.equal(run.view().finalOutcome, 'not-demonstrated')
 })
 
 // Cycle 0044 (0042-N11-3): red while a required value that the stopped line itself declares ended the run with "is unavailable" and no word about why.

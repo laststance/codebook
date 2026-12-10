@@ -138,7 +138,7 @@ test('the study 0.2.72.0 wrote decodes and its recording context validates', asy
   // Act
   const decoded = decodeConfiguredStudy(golden, golden.workspaceKey)
   const context = validateRecordingContext(
-    buildRecordingContext(decoded, [], 1),
+    buildRecordingContext(decoded, [], 1, (text) => text),
     golden.workspaceKey,
   )
   // Assert

@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 
 import { LearningLibrary } from '../../learningLibrary'
+import { RecordingStore } from '../../recordingStore'
 import { RepositoryBookStore } from '../../repositoryBook'
 import type { RuntimeControl } from '../../runtime'
 import { StudyService } from '../../service'
@@ -120,7 +121,8 @@ export async function pagesServerRun(
  * Why it exists: the run resource, the error details, Save and Stop are service behaviours. The service's shutdown is registered before the harness exists: node:test runs after hooks in registration order, so the service drains its recording writes before the harness stops its run and removes its folder (removing it first raced those writes into ENOTEMPTY under load).
  * @param context - The test; its end shuts the service down first.
  * @param extra - Harness options handed to {@link pagesServerRun}.
- * @returns The harness, the service, the start receipt and `state()`, which reads the run resource as the agent does.
+ * @param hosting - `recorded: true` gives the service a {@link RecordingStore} in the library folder before the run starts, as the editor does, so the run is recorded and {@link StudyService.saveRecordingContext} saves its replay context.
+ * @returns The harness, the service, the start receipt, `state()`, which reads the run resource as the agent does, and the library and recording store (`recordings` is `undefined` unless `recorded`).
  * @example
  * const { harness, state } = await pagesServerService(context)
  * state().state // => 'preparing'
@@ -128,6 +130,7 @@ export async function pagesServerRun(
 export async function pagesServerService(
   context: TestContext,
   extra: PagesServerRunOptions = {},
+  hosting: { recorded?: boolean } = {},
 ) {
   let service: StudyService | undefined, books: RepositoryBookStore | undefined
   context.after(async () => {
@@ -179,6 +182,11 @@ export async function pagesServerService(
     join(harness.directory, '.service'),
   )
   service.repository = books
+  // The store is set before the start: the service reserves the run's recording in its preparation.
+  const recordings = hosting.recorded
+    ? new RecordingStore(library.directory, library.workspaceKey)
+    : undefined
+  if (recordings) service.recordings = recordings
   const receipt = service.start({
     instanceId: service.instanceId,
     profile: 'repository-browser',
@@ -190,6 +198,8 @@ export async function pagesServerService(
     receipt,
     harness,
     books,
+    library,
+    recordings,
     /** Stops the service's maintenance timer, which releases a completed run within 250 ms; a test that reads or captures the completed run calls it first. @example run.holdMaintenance() */
     holdMaintenance: (): void => clearInterval(service['maintenance']),
     /** Reads the run resource as the agent does. @example state().participants.server?.continueArguments */
