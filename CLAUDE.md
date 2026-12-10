@@ -599,12 +599,13 @@ Single-context: one root `GLOSSARY.md`, created lazily. Product outcomes live in
 
 ## Compaction hook
 
-[`.claude/settings.json`](.claude/settings.json) registers `SessionStart` with matcher `compact` (startup, resume ignored) running [`.claude/restore-product-context.mjs`](.claude/restore-product-context.mjs); `.claude/` shares only these two files and the hook's test.
+[`.claude/settings.json`](.claude/settings.json) registers `SessionStart` with matcher `compact` (startup, resume ignored) and [`.agents/hooks.json`](.agents/hooks.json) registers Antigravity `PreInvocation`, both running [`.claude/restore-product-context.mjs`](.claude/restore-product-context.mjs); `.claude/` shares only its settings, hook and test, and `.agents/` shares only `hooks.json`.
 
 - Command (Node) prints ≤ 10,000 characters: re-entry rule first ([Mandatory entry](#mandatory-entry) 2), scope and pause sentence, then this file's `## Mandatory entry` and `## Standing directions` verbatim. Why: Claude Code injects longer hook context only as 2,000-character preview + file path.
+  - Antigravity has no compaction-only event: on `PreInvocation`, the hook incrementally scans `transcriptPath` (`transcript.jsonl`) for a new `DONE` `CHECKPOINT` `step_index`, tracks its byte offset and last seen checkpoint in `artifactDirectoryPath/scratch/restore-product-context-state.json`, and returns `injectSteps` (`systemMessage`) once per compaction (`{}` otherwise).
   - Sections outgrowing limit → prints rule, points to AGENTS.md.
   - Missing or renamed section (CRLF line ends, trailing spaces after heading tolerated) → rule still printed; names what's missing on stderr; exit 0.
   - Restores no editing gate or Stop continuation.
 - Collaborators: each enables hooks, trusts project, checks fresh `/compact` shows `CODEBOOK: RESTORE PRODUCT CONTEXT AFTER COMPACTION` (proves delivery, not reading or understanding).
 - Files alone establish no activation.
-- Test: `node --test .claude/restore-product-context.test.mjs` (CI too): rule within first 2,000 characters, whole output ≤ 10,000, both sections verbatim; missing/renamed section = no error (exit 0, above); any other failure (e.g. unreadable AGENTS.md, malformed hook input) exits nonzero with stderr, no fail-closed guarantee.
+- Test: `node --test .claude/restore-product-context.test.mjs` (CI too): rule within first 2,000 characters, whole output ≤ 10,000, both sections verbatim, Antigravity checkpoint detection and deduplication; missing/renamed section = no error (exit 0, above); any other failure (e.g. unreadable AGENTS.md, malformed hook input) exits nonzero with stderr, no fail-closed guarantee.
