@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.168.0] - 2026-12-11 (development candidate)
+
+Cycle 0172 ([Issue #432](https://github.com/laststance/codebook/issues/432)), a bug-fix cycle. **A secret you type later in a run, or in another run of the same window, no longer stops the run's later checkpoints from saving when it also appears in earlier saved text, facts or error messages (study format 28, MCP API 1.51).**
+
+### Fixed
+
+- **A secret you type later no longer stops later checkpoints from saving.** When a value you type later in a run (or in another run of the same editor window) also appears in an earlier saved explanation, a cited fact (its value, `type:` result, `{ type }` marker or inspection path), a learning summary or a failed image's error text, earlier saved entries keep their recorded bytes while later checkpoints continue saving and reopen cleanly in replay after a window reload.
+- **Newly saved entries hide colliding values, keys, HTTP methods and image hashes.** When a newly entering explanation or observation collides with a secret you typed, its values read `[masked]`, its colliding inspection keys use `inspection:<index>` (which `codebook_explain` also accepts), colliding HTTP methods in recorded page or API requests read `[masked]`, and a capture whose hash collides with a secret is stored without that hash (`hashRedacted: true`, with `captureHashRedacted: true` for terminal references) and displays "The captured image was withheld because its hash matched a learner secret." in replay.
+- **A paged MCP resource read stops safely if a secret is typed mid-page.** When a new learner secret is typed between pages of a run's `/learning` or `/inspection` resource, the stale continuation page answers `EVIDENCE_UNAVAILABLE` so the chat starts fresh from page 1 under the new secret set.
+
+### Changed
+
+- **A study that stores those secret redactions is saved as study format 28 (`.study.v28.json`, MCP API 1.51)** and keeps every fact of its underlying format, formats 26 and 27 included. Codebook 0.2.167.0 and older list it as saved by a newer Codebook and keep it on disk; a study without those redactions keeps its earlier format.
+
 ## [0.2.167.0] - 2026-12-10 (development candidate)
 
 Cycle 0171 ([Issue #429](https://github.com/laststance/codebook/issues/429)), a bug-fix cycle. **A run that fails because a required value's name is not defined at a stop inside a callback now says why, a recording saved by an older Codebook says why a stop has no image, and a value typed as a secret no longer rewrites Codebook's own words in what a run stores (MCP API 1.50 unchanged).**
