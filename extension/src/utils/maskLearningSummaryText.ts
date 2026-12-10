@@ -5,8 +5,10 @@ import {
 } from '../constants'
 import type { LearningSummary } from '../learningSummarySchemas'
 
-import { cutToSavedTextLimit } from './cutToSavedTextLimit'
-import { secretSafeTruncationSuffix } from './formatMaskedBoundedText'
+import {
+  cutMaskedTextSafely,
+  secretSafeTruncationSuffix,
+} from './formatMaskedBoundedText'
 
 /** Reference to one mutable prose field inside a cloned {@link LearningSummary}, for deterministic byte-budget shrinking. */
 interface SummaryProseField {
@@ -63,39 +65,29 @@ function proseFieldsOf(summary: LearningSummary): SummaryProseField[] {
   ]
 }
 
-/** Cuts masked summary prose to `limitChars` without re-introducing a colliding truncation marker or returning an empty string when `text` is non-empty. */
-function cutSummaryText(
-  text: string,
-  limitChars: number,
-  suffix: string,
-): string {
-  const cut = cutToSavedTextLimit(text, limitChars, suffix)
-  if (cut === '' && text.length > 0 && limitChars >= REDACTION_MASK.length)
-    return REDACTION_MASK
-  return cut
-}
-
 /** Shrinks one prose field strictly below its current serialized UTF-8 byte length while preserving schema non-emptiness and secret safety. */
 function shrinkFieldStrictly(
   text: string,
   suffix: string,
   minChars: number,
+  maskText: (text: string) => string,
 ): string {
   const beforeBytes = serializedStringBytes(text)
   let limitChars = Math.max(minChars, Math.floor(text.length / 2))
   while (limitChars > minChars) {
-    const candidate = cutSummaryText(text, limitChars, suffix)
+    const candidate = cutMaskedTextSafely(text, limitChars, suffix, maskText)
     if (candidate.length > 0 && serializedStringBytes(candidate) < beforeBytes)
       return candidate
     limitChars = Math.max(minChars, Math.floor(limitChars / 2))
   }
-  return cutSummaryText(text, minChars, suffix)
+  return cutMaskedTextSafely(text, minChars, suffix, maskText)
 }
 
 /** Shrinks the largest prose fields until the serialized {@link LearningSummary} fits {@link LEARNING_SUMMARY_LIMITS.bytes}. */
 function fitSummaryByteLimit(
   summary: LearningSummary,
   suffix: string,
+  maskText: (text: string) => string,
 ): LearningSummary {
   if (
     Buffer.byteLength(JSON.stringify(summary), 'utf8') <=
@@ -121,7 +113,7 @@ function fitSummaryByteLimit(
       }
     }
     if (!largest) break
-    const next = shrinkFieldStrictly(largest.read(), suffix, minChars)
+    const next = shrinkFieldStrictly(largest.read(), suffix, minChars, maskText)
     if (serializedStringBytes(next) >= largestBytes) break
     largest.write(next)
   }
@@ -143,44 +135,25 @@ export function maskLearningSummaryText(
   maskText: (text: string) => string,
 ): LearningSummary {
   const suffix = secretSafeTruncationSuffix(maskText)
+  const cut = (value: string, limitChars: number): string =>
+    cutMaskedTextSafely(maskText(value), limitChars, suffix, maskText)
   const masked: LearningSummary = {
     ...summary,
-    question: cutSummaryText(
-      maskText(summary.question),
-      MAX_EXPLANATION_CHARS,
-      suffix,
-    ),
-    title: cutSummaryText(
-      maskText(summary.title),
-      LEARNING_SUMMARY_LIMITS.titleChars,
-      suffix,
-    ),
-    summary: cutSummaryText(
-      maskText(summary.summary),
-      MAX_EXPLANATION_CHARS,
-      suffix,
-    ),
+    question: cut(summary.question, MAX_EXPLANATION_CHARS),
+    title: cut(summary.title, LEARNING_SUMMARY_LIMITS.titleChars),
+    summary: cut(summary.summary, MAX_EXPLANATION_CHARS),
     participants: summary.participants.map((participant) => ({
       ...participant,
-      label: cutSummaryText(
-        maskText(participant.label),
+      label: cut(
+        participant.label,
         LEARNING_SUMMARY_LIMITS.participantLabelChars,
-        suffix,
       ),
     })),
     steps: summary.steps.map((step) => ({
       ...step,
-      label: cutSummaryText(
-        maskText(step.label),
-        LEARNING_SUMMARY_LIMITS.stepLabelChars,
-        suffix,
-      ),
-      explanation: cutSummaryText(
-        maskText(step.explanation),
-        MAX_EXPLANATION_CHARS,
-        suffix,
-      ),
+      label: cut(step.label, LEARNING_SUMMARY_LIMITS.stepLabelChars),
+      explanation: cut(step.explanation, MAX_EXPLANATION_CHARS),
     })),
   }
-  return fitSummaryByteLimit(masked, suffix)
+  return fitSummaryByteLimit(masked, suffix, maskText)
 }

@@ -1,6 +1,7 @@
-import { CAPTURE_UNAVAILABLE_REASON } from '../constants'
+import { CAPTURE_UNAVAILABLE_REASON, REDACTION_MASK } from '../constants'
 import { capturePhaseSchema } from '../studySchemas'
 
+import { hasUnmaskedLearnerSecret } from './hasNewlyKnownSecretInObservation'
 import { maskLearnerSecretData } from './maskLearnerSecretData'
 
 /** The type prefix of the capture entries ({@link ConfiguredBrowserRun}'s `capture.requested`, `capture.unavailable`, `capture.withheld`, `capture.response-received`, `capture.received`, `capture.failed`), the entries {@link buildRecordingContext} joins on their top-level `phase`; only they keep that phase. */
@@ -84,6 +85,29 @@ function isUnavailableReasonCode(value: string): boolean {
  * maskJournalDetail('capture.failed', { phase: 'paused-server', reason: 'page-not-drawn' }, new Set(['drawn'])) // => { phase: 'paused-server', reason: 'page-not-[masked]' }
  * maskJournalDetail('viewport.sent', { phase: 'paused-server' }, new Set(['paused'])) // => { phase: '[masked]-server' }
  */
+/** Redacts colliding capture SHA-256 digests on `capture.response-received` / `capture.received` journal entries (internal correlation reads `Evidence.structuralEvents`). */
+function redactedCaptureHashFields(
+  type: string,
+  masked: object,
+  secrets: ReadonlySet<string>,
+): Record<string, unknown> {
+  if (type === 'capture.response-received') {
+    const hash: unknown = Reflect.get(masked, 'hash')
+    return typeof hash === 'string' && hasUnmaskedLearnerSecret(hash, secrets)
+      ? { hash: REDACTION_MASK }
+      : {}
+  }
+  if (type === 'capture.received') {
+    const renderer: unknown = Reflect.get(masked, 'renderer')
+    if (!isJsonObject(renderer)) return {}
+    const hash: unknown = Reflect.get(renderer, 'hash')
+    return typeof hash === 'string' && hasUnmaskedLearnerSecret(hash, secrets)
+      ? { renderer: { ...renderer, hash: REDACTION_MASK } }
+      : {}
+  }
+  return {}
+}
+
 export function maskJournalDetail(
   type: string,
   detail: unknown,
@@ -91,7 +115,7 @@ export function maskJournalDetail(
 ): unknown {
   const masked = maskLearnerSecretData(detail, secrets)
   // With no secret nothing was masked; only an object's own top-level codes can be kept.
-  if (masked === detail || !isJsonObject(detail) || !isJsonObject(masked))
+  if (secrets.size === 0 || !isJsonObject(detail) || !isJsonObject(masked))
     return masked
   return {
     ...masked,
@@ -103,5 +127,7 @@ export function maskJournalDetail(
     ...(type === CAPTURE_UNAVAILABLE_TYPE
       ? keptCode(detail, masked, 'reason', isUnavailableReasonCode)
       : {}),
+    // Mask colliding capture hashes on disk (`events.jsonl`) so secret substrings never escape through `IDENTIFIER_KEY`.
+    ...redactedCaptureHashFields(type, masked, secrets),
   }
 }

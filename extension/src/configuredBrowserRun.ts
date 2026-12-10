@@ -448,6 +448,7 @@ import { pausePlace } from './utils/pausePlace'
 import { placeAfterDeclaringLine } from './utils/placeAfterDeclaringLine'
 import { preparedInputsOf } from './utils/preparedInputsOf'
 import { prepareRepositoryInputs } from './utils/prepareRepositoryInputs'
+import { projectRuntimeViewForDisk } from './utils/projectRuntimeViewForDisk'
 import { publishedStopFiles } from './utils/publishedStopFiles'
 import { reactServerCopyModulePath } from './utils/reactServerCopyModulePath'
 import { readApiProcessState } from './utils/readApiProcessState'
@@ -19990,7 +19991,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /** Saves private run/definition evidence without changing public storage or learner understanding. @example await this.persist() */
   private async persist(): Promise<void> {
     await this.evidence.save('runtime.json', {
-      ...this.view(),
+      ...projectRuntimeViewForDisk(this.view(), this.windowLearnerSecrets()),
       host: this.options.host,
     })
     await this.evidence.flush()

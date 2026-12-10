@@ -1,5 +1,6 @@
 import { lstat, unlink } from 'node:fs/promises'
 import { join, relative } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import {
   MAX_RECORDING_TOTAL_BYTES,
@@ -62,10 +63,11 @@ interface CommittedStudyCheckpoint {
   contextFailure?: unknown
 }
 
-/** Says whether a captured image's hash was already persisted on disk in `priorContextPhases`. */
+/** Says whether a captured image's hash was already persisted on disk in `priorContextPhases` (allowing `snapshotId === undefined` fallback only for the first capture of each phase, matching {@link buildRecordingContext}). */
 function isCaptureHashAlreadyPersistedInContext(
   capture: RetainedStudy['captures'][number],
   priorContextPhases: readonly RecordingContext['phases'][number][] | undefined,
+  allowUndefinedSnapshotFallback: boolean,
 ): boolean {
   if (capture.status !== 'captured' || !priorContextPhases) return false
   return priorContextPhases.some(
@@ -73,7 +75,7 @@ function isCaptureHashAlreadyPersistedInContext(
       entry.phase === capture.phase &&
       entry.hash === capture.hash &&
       (entry.snapshotId === capture.snapshotId ||
-        entry.snapshotId === undefined),
+        (allowUndefinedSnapshotFallback && entry.snapshotId === undefined)),
   )
 }
 
@@ -84,13 +86,20 @@ function assertFirstWriteCapturesPrivacy(
   priorContextPhases: readonly RecordingContext['phases'][number][] | undefined,
   secrets: ReadonlySet<string>,
 ): void {
+  const seenPhases = new Set<RetainedStudy['captures'][number]['phase']>()
   for (const capture of captures) {
+    const allowUndefinedFallback = !seenPhases.has(capture.phase)
+    seenPhases.add(capture.phase)
     const priorCapture = priorCaptures?.find(
       (c) => c.phase === capture.phase && c.snapshotId === capture.snapshotId,
     )
     if (
       JSON.stringify(priorCapture) !== JSON.stringify(capture) &&
-      !isCaptureHashAlreadyPersistedInContext(capture, priorContextPhases) &&
+      !isCaptureHashAlreadyPersistedInContext(
+        capture,
+        priorContextPhases,
+        allowUndefinedFallback,
+      ) &&
       hasNewlyKnownSecretInCapture(capture, secrets)
     )
       throw new Error(
@@ -237,15 +246,15 @@ async function stageOptionalContext(options: {
 }> {
   const { recordings, record, archive, previousContext } = options
   if (!recordings || !record.recording) return {}
-  const context = buildRecordingContext(
-    archive,
-    options.eventsSnapshot,
-    options.checkpointRevision,
-    options.secrets,
-    previousContext?.context,
-  )
   const stagedContextFile = `context.staged.${options.checkpointRevision}.json`
   try {
+    const context = buildRecordingContext(
+      archive,
+      options.eventsSnapshot,
+      options.checkpointRevision,
+      options.secrets,
+      previousContext?.context,
+    )
     const savedContext = await recordings.saveContext(context, {
       underLock: true,
       stageFile: stagedContextFile,
@@ -382,6 +391,28 @@ export async function commitStudyCheckpoint(options: {
   return committed ?? { archive: previewArchive }
 }
 
+/** Says whether a retry's projected archive and `checkpointRevision` match an already-committed `(priorArchive, previousContext)` pair on disk. */
+function isAlreadyCommittedRevision(
+  archive: RetainedStudy,
+  priorArchive: RetainedStudy | undefined,
+  previousContext: { hash: string; context: RecordingContext } | undefined,
+  hasMatchedPriorContext: boolean,
+  checkpointRevision: number,
+): boolean {
+  if (
+    priorArchive === undefined ||
+    previousContext === undefined ||
+    !hasMatchedPriorContext ||
+    previousContext.context.historyRevision !== checkpointRevision
+  )
+    return false
+  // Normalize via JSON round-trip (matching `prepareStudyUnderLock`'s disk serialization) so explicit `undefined` optional properties do not defeat equality.
+  const normalizedArchive: unknown = JSON.parse(
+    JSON.stringify({ ...archive, savedAt: priorArchive.savedAt }),
+  )
+  return isDeepStrictEqual(normalizedArchive, priorArchive)
+}
+
 /** Runs the lock-held retry loop for {@link commitStudyCheckpoint} inside real `LearningLibrary.prototype.saveStudy`. */
 async function executeAtomicCheckpointCommit(options: {
   library: LearningLibrary
@@ -421,6 +452,17 @@ async function executeAtomicCheckpointCommit(options: {
           priorContextPhases: previousContext?.context.phases,
           secrets: secretSnapshot.secrets,
         })
+        // If a previous attempt already published this exact `(checkpointRevision, archive)` pair (e.g., Barrier 3/4 failed after pointer write and recovery finished it), treat the retry as idempotent.
+        if (
+          isAlreadyCommittedRevision(
+            archive,
+            priorArchive,
+            previousContext,
+            hasMatchedPriorContext,
+            checkpointRevision,
+          )
+        )
+          return { archive: priorArchive!, savedContext: previousContext }
         assertFirstWriteArchivePrivacy(
           archive,
           priorArchive,

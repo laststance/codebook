@@ -14,14 +14,21 @@ import {
 } from '../constants'
 import type { LearningSummary } from '../learningSummarySchemas'
 import { Evidence } from '../runtimeSupport/evidence'
+import { configuredStops } from '../utils/configuredStops'
 import { cutToSavedTextLimit } from '../utils/cutToSavedTextLimit'
 import { formatMaskedBoundedText } from '../utils/formatMaskedBoundedText'
-import { hasUnmaskedLearnerSecret } from '../utils/hasNewlyKnownSecretInObservation'
+import {
+  findFirstWriteStudySecretLeak,
+  hasUnmaskedLearnerSecret,
+} from '../utils/hasNewlyKnownSecretInObservation'
 import { isExactSecretScalar } from '../utils/isExactSecretScalar'
+import { maskJournalDetail } from '../utils/maskJournalDetail'
 import { maskLearningSummaryText } from '../utils/maskLearningSummaryText'
 import { maskRunSecrets, maskRunSecretsDeep } from '../utils/maskRunSecrets'
 import { maskStoredFact } from '../utils/maskStoredFact'
+import { projectUnpersistedObservation } from '../utils/projectUnpersistedObservation'
 
+import { createOperationsStudy } from './utils/createOperationsStudy'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 // Value: protects=Cycle 0172 Task 1 order-independent interval-union masking for equal-length overlapping secrets and adjacent non-overlapping matches; fails_when=insertion order changes the output or adjacent non-overlapping matches merge into one mask; no_claim=encoding expansion (covered by learnerSecretMaskingForms.test.ts)
@@ -375,4 +382,137 @@ test('hasUnmaskedLearnerSecret detects JSON-escaped variants of secrets with quo
   assert.equal(hasUnmaskedLearnerSecret('json p\\"w leaked', secrets), true)
   assert.equal(hasUnmaskedLearnerSecret('json a\\\\b leaked', secrets), true)
   assert.equal(hasUnmaskedLearnerSecret('json [masked] clean', secrets), false)
+})
+
+// Value: protects=Pass 1 Red Team #1: IDENTIFIER_KEY is anchored so colon-delimited inspection keys like value:sessionId/apiKey/tokenHash/callbackUri are masked by maskRunSecretsDeep while genuine camelCase Codebook identifier keys keep generated shapes; fails_when=value:sessionId bypasses masking; no_claim=MCP resource integration (tested in mcpSecretPaginationEpoch.test.ts)
+test('maskRunSecretsDeep masks hex values under colon-delimited inspection keys while keeping camelCase generated identifiers', () => {
+  // Arrange
+  const payload = {
+    sessionId: 'deadbeef01234567',
+    values: {
+      'value:sessionId': 'deadbeef01234567',
+      'value:apiKey': 'deadbeef89abcdef',
+      'value:tokenHash': 'deadbeef11223344',
+      'value:callbackUri': 'codebook://runs/deadbeef',
+    },
+  }
+  const secrets = new Set(['deadbeef'])
+
+  // Act
+  const masked = maskRunSecretsDeep(payload, secrets)
+
+  // Assert
+  assert.equal(masked.sessionId, 'deadbeef01234567')
+  assert.equal(masked.values['value:sessionId'], '[masked]01234567')
+  assert.equal(masked.values['value:apiKey'], '[masked]89abcdef')
+  assert.equal(masked.values['value:tokenHash'], '[masked]11223344')
+  assert.equal(masked.values['value:callbackUri'], 'codebook://runs/[masked]')
+})
+
+// Value: protects=Pass 1 Codex Adv #11 & Red Team #7: maskRunSecrets converges when [masked] insertion synthesizes another active secret across the boundary, and truncation never synthesizes an ellipsis-ending secret like "abc…" in formatMaskedBoundedText or maskLearningSummaryText; fails_when=a[ma or abc… survives masking or truncation; no_claim=multi-codepoint grapheme boundaries
+test('maskRunSecrets and bounded truncation never synthesize active learner secrets across mask or suffix seams', () => {
+  // Arrange
+  const boundarySecrets = new Set(['pass', 'a[ma'])
+  const ellipsisSecrets = new Set(['abc…'])
+  const summary: LearningSummary = {
+    question: 'Explain the flow.',
+    title: 'ab'.repeat(1) + 'c' + 'x'.repeat(180),
+    summary: 'a'.repeat(50),
+    participants: [{ id: 'p1', label: 'Browser' }],
+    steps: [
+      {
+        id: 's1',
+        from: 'p1',
+        to: 'p1',
+        label: 'Step',
+        explanation: 'abc' + 'y'.repeat(100),
+        evidence: 'observed',
+      },
+    ],
+  }
+
+  // Act
+  const maskedBoundary = maskRunSecrets('apass', boundarySecrets)
+  // `limitChars = 16` = `'abc'.length (3) + '… [truncated]'.length (13)` so appending the suffix synthesizes `'abc…'` right across the seam.
+  const boundedEllipsis = formatMaskedBoundedText(
+    `abc${'x'.repeat(20)}`,
+    ellipsisSecrets,
+    16,
+  )
+  const maskedSummary = maskLearningSummaryText(summary, (text) =>
+    maskRunSecrets(text, ellipsisSecrets),
+  )
+
+  // Assert
+  assert.equal(maskedBoundary, '[masked]')
+  assert.equal(hasUnmaskedLearnerSecret(maskedBoundary, boundarySecrets), false)
+  assert.equal(boundedEllipsis, 'abcxxxxxxxxxxxxx')
+  assert.equal(
+    hasUnmaskedLearnerSecret(boundedEllipsis, ellipsisSecrets),
+    false,
+  )
+  assert.equal(
+    hasUnmaskedLearnerSecret(maskedSummary.title, ellipsisSecrets),
+    false,
+  )
+  assert.equal(
+    hasUnmaskedLearnerSecret(
+      maskedSummary.steps[0]?.explanation ?? '',
+      ellipsisSecrets,
+    ),
+    false,
+  )
+})
+
+// Value: protects=Pass 1 Red Team #5: maskJournalDetail redacts colliding 64-hex capture hashes in capture.response-received and capture.received for events.jsonl on disk while leaving closed-set phase names intact; fails_when=a colliding capture hash reaches events.jsonl unmasked; no_claim=live browser capture wiring
+test('maskJournalDetail redacts colliding capture hashes on capture.response-received and capture.received', () => {
+  // Arrange
+  const collidingHash = 'deadbeef'.repeat(8)
+  const secrets = new Set(['deadbeef'])
+
+  // Act
+  const responseReceived = maskJournalDetail(
+    'capture.response-received',
+    { phase: 'after', hash: collidingHash },
+    secrets,
+  ) as { phase: string; hash: string }
+  const received = maskJournalDetail(
+    'capture.received',
+    { phase: 'after', renderer: { hash: collidingHash } },
+    secrets,
+  ) as { phase: string; renderer: { hash: string } }
+
+  // Assert
+  assert.equal(responseReceived.phase, 'after')
+  assert.equal(responseReceived.hash, REDACTION_MASK)
+  assert.equal(received.phase, 'after')
+  assert.equal(received.renderer.hash, REDACTION_MASK)
+})
+
+// Value: protects=Pass 1 Codex Adv #6: closed-set inspection:<index> slot keys do not trip first-write privacy guards when both the declared path name and "inspection:0" are active learner secrets; fails_when=a second secret named "inspection:0" permanently blocks checkpoints; no_claim=explanation receipt masking (covered in learnerSecretCheckpointRecovery.test.ts)
+test('closed-set inspection:0 keys pass first-write observation privacy even when inspection:0 is also a learner secret', () => {
+  // Arrange
+  const study = createOperationsStudy()
+  const observation = study.observations[0]!
+  const stopInspections = configuredStops(study.configuration)[0]!.inspections
+  const firstInspection = stopInspections[0]!
+  const secrets = new Set([firstInspection.path, 'inspection:0'])
+
+  // Act
+  const projected = projectUnpersistedObservation(
+    observation,
+    stopInspections,
+    secrets,
+  )
+  const leak = findFirstWriteStudySecretLeak(
+    [projected],
+    [],
+    undefined,
+    undefined,
+    secrets,
+  )
+
+  // Assert
+  assert.ok(Object.hasOwn(projected.values, 'inspection:0'))
+  assert.equal(leak, undefined)
 })

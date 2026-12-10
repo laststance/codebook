@@ -1,4 +1,7 @@
-import { RECORDING_FRAME_PAGE_SIZE } from '../constants'
+import {
+  CAPTURE_HASH_WITHHELD_TEXT,
+  RECORDING_FRAME_PAGE_SIZE,
+} from '../constants'
 import { StudyError } from '../errors'
 import { LearningLibrary } from '../learningLibrary'
 import type { RecordingContext } from '../recordingSchemas'
@@ -8,10 +11,13 @@ import type { StudyService } from '../service'
 import { declaredStopOfSnapshot } from './declaredStopOfSnapshot'
 import { describeBoundPlace, type BoundPlace } from './describeBoundPlace'
 import { explanationPlace, type ExplanationPlace } from './explanationPlace'
+import { hasUnmaskedLearnerSecret } from './hasNewlyKnownSecretInObservation'
+import { maskLearnerSecretData } from './maskLearnerSecretData'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
 import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
 import { maskSavedFacts } from './maskSavedFacts'
 import {
+  assertSafeUnpagedResourceUri,
   maskAllStringsInValue,
   projectLearningSummaryTerminalRefs,
   projectResourceObservationFields,
@@ -170,11 +176,89 @@ function savedObservationResource(
   }
 }
 
-/** Projects a verified recording context for `/context` (checking dynamic keys, masking exact secret scalars / `{ type }` markers, masking `source.scriptUrl`, and redacting colliding summary terminal `captureHash`, leaving `masked: undefined` for `protocol.ts`'s final mask). */
-function projectContextForResource(
-  context: RecordingContext,
+/** Projects one recording context phase for `/context`, redacting any persisted `hash` that collides with an active secret and masking free-text `reason`. */
+function projectContextPhaseForResource<
+  Phase extends RecordingContext['phases'][number],
+>(phase: Phase, secrets: ReadonlySet<string>): Phase {
+  if (
+    phase.hash !== undefined &&
+    hasUnmaskedLearnerSecret(phase.hash, secrets)
+  ) {
+    return {
+      phase: phase.phase,
+      ...(phase.requestedMs !== undefined
+        ? { requestedMs: phase.requestedMs }
+        : {}),
+      ...(phase.snapshotId !== undefined
+        ? { snapshotId: phase.snapshotId }
+        : {}),
+      hashRedacted: true as const,
+      reason: CAPTURE_HASH_WITHHELD_TEXT,
+    } as Phase
+  }
+  return phase.reason !== undefined
+    ? { ...phase, reason: maskLearnerSecretText(phase.reason, secrets) }
+    : phase
+}
+
+/** Projects one saved observation of `/context` in a single pass so `masked: true` never double-masks emitted `[masked]` tokens or leaks `*Id`/`*Key` hex values. */
+function projectContextObservationForResource(
+  study: SavedStudy,
+  observation: SavedObservation,
   secrets: ReadonlySet<string>,
-): RecordingContext {
+): SavedObservation {
+  const stopInspections =
+    declaredStopOfSnapshot(
+      study.configuration,
+      study.observations,
+      observation.id,
+    )?.stop.inspections ?? []
+  const unavailableValues =
+    'unavailableValues' in observation
+      ? observation.unavailableValues
+      : undefined
+  const projectedFields = projectResourceObservationFields({
+    values: observation.values,
+    unavailableValues,
+    stopInspections,
+    secrets,
+    rekey: false,
+    maskStrings: true,
+  })
+  const maskedObs = maskLearnerSecretData(
+    { ...observation, values: {}, interpretations: [] },
+    secrets,
+  )
+  return {
+    ...maskedObs,
+    source: {
+      ...observation.source,
+      scriptUrl: maskLearnerSecretText(observation.source.scriptUrl, secrets),
+    },
+    values: projectedFields.values,
+    ...(projectedFields.unavailableValues !== undefined && {
+      unavailableValues: projectedFields.unavailableValues,
+    }),
+    interpretations: observation.interpretations.map((interpretation) => {
+      const { facts, ...interpRest } = interpretation
+      return {
+        ...maskLearnerSecretData(interpRest, secrets),
+        facts: projectSavedCitedFactsForResource(
+          facts,
+          stopInspections,
+          secrets,
+          { rekey: false, maskStrings: true },
+        ),
+      }
+    }),
+  }
+}
+
+/** Projects a verified recording context for `/context` in one single pass (redacting colliding `phases[].hash` and summary terminal `captureHash`, masking exact secret scalars, `{ type }` markers, `source.scriptUrl`, and prose) ready for `masked: true`. */
+function projectContextForResource<Context extends RecordingContext>(
+  context: Context,
+  secrets: ReadonlySet<string>,
+): Context {
   if (secrets.size === 0) return context
   const learningSummary =
     'learningSummary' in context.study && context.study.learningSummary
@@ -186,57 +270,28 @@ function projectContextForResource(
           ),
         }
       : undefined
-  return {
-    ...context,
-    study: {
-      ...context.study,
+  const { phases, study, ...restContext } = context
+  const maskedContextRest = maskLearnerSecretData(restContext, secrets)
+  const maskedStudyRest = maskLearnerSecretData(
+    {
+      ...study,
       ...(learningSummary ? { learningSummary } : {}),
-      observations: context.study.observations.map((observation) => {
-        const stopInspections =
-          declaredStopOfSnapshot(
-            context.study.configuration,
-            context.study.observations,
-            observation.id,
-          )?.stop.inspections ?? []
-        const projectedFields = projectResourceObservationFields({
-          values: observation.values,
-          unavailableValues:
-            'unavailableValues' in observation
-              ? observation.unavailableValues
-              : undefined,
-          stopInspections,
-          secrets,
-          rekey: false,
-          maskStrings: false,
-        })
-        return {
-          ...observation,
-          source: {
-            ...observation.source,
-            scriptUrl: maskLearnerSecretText(
-              observation.source.scriptUrl,
-              secrets,
-            ),
-          },
-          values: projectedFields.values,
-          ...(projectedFields.unavailableValues !== undefined && {
-            unavailableValues: projectedFields.unavailableValues,
-          }),
-          interpretations: observation.interpretations.map(
-            (interpretation) => ({
-              ...interpretation,
-              facts: projectSavedCitedFactsForResource(
-                interpretation.facts,
-                stopInspections,
-                secrets,
-                { rekey: false, maskStrings: false },
-              ),
-            }),
-          ),
-        }
-      }),
+      observations: [],
     },
-  }
+    secrets,
+  )
+  return {
+    ...maskedContextRest,
+    phases: phases.map((phase) =>
+      projectContextPhaseForResource(phase, secrets),
+    ),
+    study: {
+      ...maskedStudyRest,
+      observations: study.observations.map((observation) =>
+        projectContextObservationForResource(study, observation, secrets),
+      ),
+    },
+  } as Context
 }
 
 /** Projects one saved observation of `/learning` in a single pass before pagination: re-keying secret keys to `inspection:<index>`, masking exact secret scalars and `{ type }` markers, and masking all strings once without double-masking `[masked]`. */
@@ -293,6 +348,16 @@ function finalizedLearningPayload(
   context: RecordingContext,
   secrets: ReadonlySet<string>,
 ) {
+  const projectedSummary =
+    'learningSummary' in context.study && context.study.learningSummary
+      ? {
+          ...context.study.learningSummary,
+          content: projectLearningSummaryTerminalRefs(
+            context.study.learningSummary.content,
+            secrets,
+          ),
+        }
+      : undefined
   const outer = {
     studyId,
     contextHash,
@@ -300,10 +365,7 @@ function finalizedLearningPayload(
     studyHash: context.studyHash,
     materialSignature: context.materialSignature,
     historical: true,
-    learningSummary:
-      'learningSummary' in context.study
-        ? context.study.learningSummary
-        : undefined,
+    learningSummary: projectedSummary,
     interpretationAvailability: context.interpretationAvailability,
     pausedIntervals: context.pausedIntervals,
   }
@@ -415,11 +477,14 @@ export async function readRecordingResource(
       // Sample learner secrets after disk I/O completes so secrets registered mid-read are never missed.
       const secretSnapshot = service.snapshotLearnerSecrets()
       const context = maskSavedContext(saved.context)
-      if (!selection)
+      if (!selection) {
+        assertSafeUnpagedResourceUri(uri, secretSnapshot.secrets)
         return {
           ...json(projectContextForResource(context, secretSnapshot.secrets)),
+          masked: true,
           maskedEpoch: secretSnapshot.epoch,
         }
+      }
       return readMaskedJsonPage(
         service,
         `${base}/context/${contextHash}/learning`,

@@ -125,9 +125,9 @@ const GENERATED_VALUE_KEYS: ReadonlySet<string> = new Set([
   'reference',
 ])
 
-/** Keys of generated identifiers: `id`, `key`, `hash`, `uri` and every camelCase key ending in one (`runId`, `sessionId`, `runUri`, `sourceHash`, `idempotencyKey`). */
+/** Keys of generated identifiers: `id`, `key`, `hash`, `uri` and every camelCase key ending in one (`runId`, `sessionId`, `runUri`, `sourceHash`, `idempotencyKey`); anchored so colon-delimited inspection keys (`value:sessionId`) never qualify. */
 const IDENTIFIER_KEY =
-  /^(?:id|key|hash|uri)$|(?:Id|Ids|Key|Keys|Hash|Hashes|Uri|Uris)$/
+  /^(?:id|key|hash|uri|[a-z][A-Za-z0-9]*(?:Id|Ids|Key|Keys|Hash|Hashes|Uri|Uris))$/
 
 /** Generated shapes of Codebook's own identifiers: hex segments (UUID, run id, `<uuid>_<uuid>` study id, 64-hex hash, `<session>:<generation>` snapshot id; the first segment at least 8 digits), a `codebook://` URI without a query (allowing `%3A` from percent-encoded `<participant>:<index>` snapshot ids), and a repository item (`repository/<book>/<node>`). */
 const GENERATED_IDENTIFIER_SHAPES: readonly RegExp[] = [
@@ -182,22 +182,27 @@ function keepIdentifier(
   return value
 }
 
-/** Internal single-pass masker reusing an already-filtered non-empty secret list across recursive deep walks. */
+/** Internal masker reusing an already-filtered non-empty secret list across recursive deep walks, looping if a `[masked]` boundary synthesizes another active secret (strictly shrinking non-`[masked]` characters each pass). */
 function maskRunSecretsWithActive(
   text: string,
   active: readonly string[],
 ): string {
   if (active.length === 0 || text.length === 0) return text
-  const spans = collectSecretSpans(text, active)
-  if (spans.length === 0) return text
-  const merged = mergeOverlappingSpans(spans)
-  let cursor = 0
-  let masked = ''
-  for (const span of merged) {
-    masked += text.slice(cursor, span.start) + REDACTION_MASK
-    cursor = span.end
+  let current = text
+  while (true) {
+    const spans = collectSecretSpans(current, active)
+    if (spans.length === 0) return current
+    const merged = mergeOverlappingSpans(spans)
+    let cursor = 0
+    let masked = ''
+    for (const span of merged) {
+      masked += current.slice(cursor, span.start) + REDACTION_MASK
+      cursor = span.end
+    }
+    const next = masked + current.slice(cursor)
+    if (next === current) return current
+    current = next
   }
-  return masked + text.slice(cursor)
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   RECORDING_REASON_LIMIT_CHARS,
   REDACTION_MASK,
 } from '../constants'
+import { RecordingContextWithheldBySecretError } from '../errors'
 import {
   retainedRecordingContextSchema,
   recordingHashSchema,
@@ -270,8 +271,47 @@ function suppressedHashPhaseEntry(options: {
   }
 }
 
+/** Says whether `study`'s learning summary holds a terminal reference step requiring a verified or redacted `after` phase. */
+function hasTerminalSummaryStep(study: RetainedStudy): boolean {
+  return Boolean(
+    study.learningSummary?.content.steps.some(
+      (step) =>
+        step.reference !== undefined &&
+        'kind' in step.reference &&
+        step.reference.kind === 'terminal',
+    ),
+  )
+}
+
+/** Handles a suppressed phase hash, throwing {@link RecordingContextWithheldBySecretError} when an unredacted archived `after` capture cannot satisfy a terminal summary step. */
+function buildSuppressedFreshPhase(options: {
+  study: RetainedStudy
+  phase: ContextPhase['phase']
+  requestedMs: number | undefined
+  snapshotId: string | undefined
+  archiveHashWithheld: boolean
+  missed: { failedMs?: number; reason?: string }
+}): ContextPhase {
+  if (
+    options.phase === 'after' &&
+    !options.archiveHashWithheld &&
+    hasTerminalSummaryStep(options.study)
+  )
+    throw new RecordingContextWithheldBySecretError(
+      'Newly entering after-capture hash collides with an active learner secret while the saved archive holds the unredacted capture.',
+    )
+  return suppressedHashPhaseEntry({
+    phase: options.phase,
+    requestedMs: options.requestedMs,
+    snapshotId: options.snapshotId,
+    archiveHashWithheld: options.archiveHashWithheld,
+    missed: options.missed,
+  })
+}
+
 /** Builds a fresh (non-frozen-hash) phase entry, withholding any newly entering pixel hash that collides with active secrets. */
 function freshPhaseEntry(options: {
+  study: RetainedStudy
   phase: ContextPhase['phase']
   observation: RetainedStudy['observations'][number] | undefined
   records: readonly PhaseRecord[]
@@ -281,6 +321,7 @@ function freshPhaseEntry(options: {
   archiveHashWithheld: boolean
 }): ContextPhase {
   const {
+    study,
     phase,
     observation,
     records,
@@ -302,7 +343,8 @@ function freshPhaseEntry(options: {
     archiveHashWithheld ||
     (candidateHash !== undefined && policy.isSecretHash(candidateHash))
   if (suppressHash)
-    return suppressedHashPhaseEntry({
+    return buildSuppressedFreshPhase({
+      study,
       phase,
       requestedMs,
       snapshotId: observation?.id,
@@ -375,6 +417,7 @@ function buildPhaseEntry(options: {
       requestedMs,
     })
   return freshPhaseEntry({
+    study,
     phase,
     observation,
     records,

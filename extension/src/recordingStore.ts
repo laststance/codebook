@@ -210,10 +210,11 @@ function assertPairedFormat28Captures(
   context: RecordingContext,
 ): void {
   for (const capture of study.captures) {
-    const matchingPhase = findExactMatchingPhase(
+    const matchingPhase = findMatchingPriorPhase(
       context.phases,
       capture.phase,
       capture.snapshotId,
+      false,
     )
     const captureWithheld = isCaptureHashWithheld(study.version, capture)
     const phaseWithheld = matchingPhase?.hashRedacted === true
@@ -229,14 +230,20 @@ function assertPairedFormat28Captures(
   assertWithheldPhasesHaveCaptures(study, context.phases)
 }
 
-/** Finds an exact matching phase entry by `phase` and `snapshotId` without letting an `undefined` snapshot match distinct pauses. */
-function findExactMatchingPhase(
+/** Finds the matching prior phase entry for `(phase, snapshotId)`, permitting the `snapshotId === undefined` fallback only for the first occurrence (`index === 0`) of each phase, matching {@link buildRecordingContext}. */
+function findMatchingPriorPhase(
   phases: RecordingContext['phases'] | undefined,
   phase: RecordingContext['phases'][number]['phase'],
   snapshotId: string | undefined,
+  allowUndefinedSnapshotFallback: boolean,
 ): RecordingContext['phases'][number] | undefined {
-  return phases?.find(
+  const exact = phases?.find(
     (entry) => entry.phase === phase && entry.snapshotId === snapshotId,
+  )
+  if (exact || !allowUndefinedSnapshotFallback || snapshotId === undefined)
+    return exact
+  return phases?.find(
+    (entry) => entry.phase === phase && entry.snapshotId === undefined,
   )
 }
 
@@ -270,10 +277,18 @@ function assertFirstWritePhasePrivacy(
   previousPhases: RecordingContext['phases'] | undefined,
   secrets: ReadonlySet<string>,
 ): void {
+  const seenPhases = new Set<RecordingContext['phases'][number]['phase']>()
   for (const phase of phases) {
+    const allowUndefinedFallback = !seenPhases.has(phase.phase)
+    seenPhases.add(phase.phase)
     assertOneFirstWritePhasePrivacy(
       phase,
-      findExactMatchingPhase(previousPhases, phase.phase, phase.snapshotId),
+      findMatchingPriorPhase(
+        previousPhases,
+        phase.phase,
+        phase.snapshotId,
+        allowUndefinedFallback,
+      ),
       secrets,
     )
   }
@@ -1232,7 +1247,7 @@ export class RecordingStore {
     }
   }
 
-  /** Matches `context.studyHash` against the verified primary archive, `verified-archive.json`, or retained strictly-older-format archives of `studyId`. */
+  /** Matches `context.studyHash` against the verified primary archive, or a verified monotonic checkpoint ancestor (`verified-archive.json` or a retained strictly-older-format archive of `studyId`). */
   private async matchArchiveForContext(
     studyId: string,
     recordingVersion: RecordingHeader['version'],
@@ -1243,25 +1258,34 @@ export class RecordingStore {
     const matches = (candidate: RetainedStudy): boolean => {
       const { captures: _captures, ...compact } = candidate
       return (
+        candidate.id === studyId &&
         context.studyHash === sha256(JSON.stringify(candidate)) &&
         isDeepStrictEqual(context.study, compact)
       )
+    }
+    const isAncestorOfPrimary = (candidate: RetainedStudy): boolean => {
+      try {
+        assertStudyCheckpoint(candidate, primary)
+        return true
+      } catch {
+        return false
+      }
     }
     if (matches(primary)) {
       assertPairedFormat28Captures(primary, context)
       return primary
     }
-    // Check retained verified-archive.json (written on defensive secret context withholding).
+    // Check retained verified-archive.json (written on defensive secret context withholding), verifying checkpoint lineage against `primary`.
     const verified = await this.readVerifiedArchiveCandidate(
       studyId,
       recordingVersion,
       expectedVerifiedHash,
     )
-    if (verified && matches(verified)) {
+    if (verified && matches(verified) && isAncestorOfPrimary(verified)) {
       assertPairedFormat28Captures(verified, context)
       return verified
     }
-    // Check retained strictly-older-format archives of this study in the learning directory.
+    // Check retained strictly-older-format archives of this study in the learning directory, verifying checkpoint lineage against `primary`.
     for (const storage of STUDY_STORAGE_FORMATS) {
       if (storage.version >= primary.version) continue
       const path = join(
@@ -1273,7 +1297,7 @@ export class RecordingStore {
         studyId,
         storage.version,
       )
-      if (candidate && matches(candidate)) {
+      if (candidate && matches(candidate) && isAncestorOfPrimary(candidate)) {
         assertPairedFormat28Captures(candidate, context)
         return candidate
       }

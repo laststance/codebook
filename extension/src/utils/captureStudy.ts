@@ -201,19 +201,21 @@ function isTerminalPersistedCapture(
   )
 }
 
-/** Says whether `priorContextPhases` already persisted the exact `hash` for `(phase, snapshotId)` on disk. */
+/** Says whether `priorContextPhases` already persisted the exact `hash` for `(phase, snapshotId)` on disk (matching `snapshotId === undefined` only for the first capture of each phase, matching {@link buildRecordingContext}). */
 function isCaptureHashFrozenInPriorContext(
   priorContextPhases: readonly RecordingContext['phases'][number][] | undefined,
   phase: ConfiguredStudy['captures'][number]['phase'],
   snapshotId: string | undefined,
   hash: string,
+  allowUndefinedSnapshotFallback: boolean,
 ): boolean {
   return Boolean(
     priorContextPhases?.some(
       (entry) =>
         entry.phase === phase &&
         entry.hash === hash &&
-        (entry.snapshotId === snapshotId || entry.snapshotId === undefined),
+        (entry.snapshotId === snapshotId ||
+          (allowUndefinedSnapshotFallback && entry.snapshotId === undefined)),
     ),
   )
 }
@@ -224,6 +226,7 @@ function projectCaptureEntry(
   priorCaptures: readonly ConfiguredStudy['captures'][number][],
   secrets: ReadonlySet<string>,
   priorContextPhases?: readonly RecordingContext['phases'][number][],
+  allowUndefinedSnapshotFallback = false,
 ): ConfiguredStudy['captures'][number] {
   const prior = priorCaptures.find(
     (entry) =>
@@ -245,6 +248,7 @@ function projectCaptureEntry(
         rawCapture.phase,
         rawCapture.snapshotId,
         rawCapture.hash,
+        allowUndefinedSnapshotFallback,
       )
     if (collides && !alreadyInContext) {
       return {
@@ -852,14 +856,20 @@ export function projectCapturedStudy(
 ): RetainedStudy {
   const secrets = options.secrets ?? new Set<string>()
   const priorArchive = options.priorArchive
-  const captures = raw.captures.map((entry) =>
-    projectCaptureEntry(
+  const seenCapturePhases = new Set<
+    ConfiguredStudy['captures'][number]['phase']
+  >()
+  const captures = raw.captures.map((entry) => {
+    const allowUndefinedFallback = !seenCapturePhases.has(entry.phase)
+    seenCapturePhases.add(entry.phase)
+    return projectCaptureEntry(
       entry,
       priorArchive?.captures ?? [],
       secrets,
       options.priorContextPhases,
-    ),
-  )
+      allowUndefinedFallback,
+    )
+  })
   const observations = raw.observations.map((entry) =>
     projectObservationEntry(entry, priorArchive?.observations ?? [], secrets),
   )

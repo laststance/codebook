@@ -1,5 +1,8 @@
+import { REDACTION_MASK } from '../constants'
+
 import {
   canonicalInspectionKey,
+  parseInspectionIndexRef,
   type DeclaredInspectionSpec,
 } from './format28Fields'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
@@ -15,12 +18,14 @@ import { maskLearnerSecretText } from './maskLearnerSecretText'
  * projectExplanationReceipt({ explanationUri: 'codebook://…', valuePaths: ['value:debugLabel'] }, [{ mode: 'value', path: 'debugLabel' }], new Set(['debugLabel'])).valuePaths
  * // => ['inspection:0']
  */
-/** Projects one receipt `valuePath` entry against `secrets`, preferring a safe `inspection:<index>` alias and falling back to masking if no safe alias exists. */
+/** Projects one receipt `valuePath` entry against `secrets`, keeping validated `inspection:<index>` tokens idempotent and falling back to masking if no safe alias exists. */
 function projectReceiptPath(
   path: string,
   stopInspections: readonly DeclaredInspectionSpec[] | undefined,
   secrets: ReadonlySet<string>,
 ): string {
+  if (parseInspectionIndexRef(path) !== undefined)
+    return secrets.has(path) ? REDACTION_MASK : path
   const masked = maskLearnerSecretText(path, secrets)
   if (masked === path) return path
   const index = stopInspections

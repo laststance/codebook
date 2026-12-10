@@ -254,6 +254,7 @@ import {
   type NodeTestHistoryState,
 } from './utils/projectNodeTestOutcome'
 import { projectPageLoadStatus } from './utils/projectPageLoadStatus'
+import { projectLiveExplanationForOutput } from './utils/projectResourceSecrets'
 import { readerNotFollowingRunRefusal } from './utils/readerNotFollowingRunRefusal'
 import { readLibraryPackageName } from './utils/readLibraryPackageName'
 import type { RepositoryAdapterReadiness } from './utils/readRepositoryAdapterReadiness'
@@ -3060,7 +3061,11 @@ export class StudyService {
         await record.runtime!.evidence.flush()
         await record.runtime!.evidence.save(
           `agent-explanation-${explanation.id}.json`,
-          explanation,
+          projectLiveExplanationForOutput(
+            explanation,
+            stopInspections ?? [],
+            this.learnerSecretsOfRuns(),
+          ),
         )
         record.runtime!.evidence.record('agent.explanation-saved', {
           id: explanation.id,
@@ -3072,6 +3077,7 @@ export class StudyService {
         })
         await record.runtime!.evidence.flush()
         record.explanations.set(explanation.id, explanation)
+        // Project once at resolution time (idempotent via `projectReceiptPath` when cached retries re-project under later secrets) so same-key callers without secrets still share the exact pending promise reference.
         return projectReceipt({
           explanationUri: this.uri(record.id, `explanations/${explanation.id}`),
           valuePaths,
@@ -3089,9 +3095,7 @@ export class StudyService {
       accepted.isSavingLearningSummary = false
     }
     void result.then(saveEnded, saveEnded)
-    return this.learnerSecretsOfRuns().size === 0
-      ? result
-      : result.then(projectReceipt)
+    return result
   }
 
   /**

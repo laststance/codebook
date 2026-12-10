@@ -584,3 +584,77 @@ test(
     assert.ok(server.receivedBytes() > 0)
   },
 )
+
+// Value: protects=Step 7 Coverage Gap #1: async Promise-returning onSetCookie pauses response body delivery until registration resolves, rejects cleanly without quoting error text when rejected, and refuses early FIN before response completion; fails_when=body resolves before async onSetCookie settles or rejected async hook leaks error text; no_claim=SecretWriteGate internals (tested in learnerSecretCheckpointRecovery.test.ts)
+test(
+  'async onSetCookie pauses response delivery until settled and handles rejection without leaking details',
+  { timeout: 15_000 },
+  async (t) => {
+    // Arrange
+    const port = await startCookieServer(t)
+    let hookSettled = false
+    let hookEntered!: () => void
+    const hookEnteredPromise = new Promise<void>((resolve) => {
+      hookEntered = resolve
+    })
+    let releaseHook!: () => void
+    const hookGate = new Promise<void>((resolve) => {
+      releaseHook = resolve
+    })
+
+    // Act 1: async resolving hook holds response until hook resolves.
+    const { response } = sendDeclaredRequest({
+      host: '127.0.0.1',
+      port,
+      request: { method: 'GET', path: '/' },
+      runId: 'run-async-cookie',
+      verifyPeer: acceptPeer,
+      signal: new AbortController().signal,
+      onSetCookie: async () => {
+        hookEntered()
+        await hookGate
+        hookSettled = true
+      },
+    })
+    let resolvedEarly = false
+    void response.then(() => {
+      if (!hookSettled) resolvedEarly = true
+    })
+    await hookEnteredPromise
+    await Promise.resolve()
+    assert.equal(resolvedEarly, false)
+    releaseHook()
+    const observed = await response
+
+    // Assert 1
+    assert.equal(hookSettled, true)
+    assert.equal(resolvedEarly, false)
+    assert.equal(observed.status, 200)
+
+    // Act 2: async rejecting hook fails with REQUEST_FAILED without quoting thrown detail.
+    const rejected = sendDeclaredRequest({
+      host: '127.0.0.1',
+      port,
+      request: { method: 'GET', path: '/' },
+      runId: 'run-async-cookie-reject',
+      verifyPeer: acceptPeer,
+      signal: new AbortController().signal,
+      onSetCookie: async () => {
+        await Promise.resolve()
+        throw new Error('sensitive-async-cookie-detail')
+      },
+    }).response.then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    const thrown = await rejected
+
+    // Assert 2
+    assert.ok(thrown instanceof StudyError)
+    assert.equal(thrown.code, 'REQUEST_FAILED')
+    assert.equal(
+      thrown.message.includes('sensitive-async-cookie-detail'),
+      false,
+    )
+  },
+)

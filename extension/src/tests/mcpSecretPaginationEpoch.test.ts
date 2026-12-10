@@ -4,6 +4,7 @@ import { test, type TestContext } from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
+import { CAPTURE_HASH_WITHHELD_TEXT, REDACTION_MASK } from '../constants'
 import { LearningLibrary } from '../learningLibrary'
 import { RecordingStore } from '../recordingStore'
 import { readResource } from '../resources'
@@ -14,6 +15,7 @@ import { buildRecordingContext } from '../utils/buildRecordingContext'
 import { captureStudyRaw, projectCapturedStudy } from '../utils/captureStudy'
 import { commitStudyCheckpoint } from '../utils/commitStudyCheckpoint'
 
+import { createOperationsStudy } from './utils/createOperationsStudy'
 import { armedEntry } from './utils/entryRenderHarness'
 import {
   hitOnLine,
@@ -464,11 +466,196 @@ test('unpaged /context attaches maskedEpoch and live snapshots mask source.scrip
 
   assert.ok('text' in unpagedContext)
   assert.equal(unpagedContext.maskedEpoch, run.service.secretEpoch())
+  assert.equal(unpagedContext.masked, true)
   const parsedContext = JSON.parse(unpagedContext.text) as {
     study: { observations: { source: { scriptUrl: string } }[] }
   }
   assert.equal(
     parsedContext.study.observations[0]?.source.scriptUrl.includes(urlSecret),
     false,
+  )
+})
+
+// Value: protects=Pass 1 Codex Adv #1/#2/#9, Codex Struct #3/#4/#5, Red Team #1, Adv Native #5, Specialist #2: unpaged snapshots/<id>, explanations/<id>, and /context perform single-pass masking (masked: true, never double-masking [masked] into [[masked]ed] under secret "mask"/"ed"), redact colliding phases[].hash in /context, mask value:*Id hex values, /learning emits captureHashRedacted: true instead of malformed captureHash, and protocol.ts refuses when secretEpoch moves right before MCP handoff; fails_when=any unpaged resource double-masks [masked] or leaks phases[].hash or value:sessionId or serves stale epoch at handoff; no_claim=live browser screencast capture
+test('unpaged MCP resources stay single-pass without double-masking, redact colliding /context phase hashes and /learning terminal hashes, and verify epoch synchronously at MCP handoff', async (context) => {
+  // Arrange
+  const run = await startRecordedPausedRun(context)
+  const explainReceipt = await run.service.explain({
+    ...run.receipt,
+    key: 'exp-1',
+    snapshotUri: run.snapshotUri,
+    sourceHash: run.snapshot.source.hash,
+    valuePaths: [Object.keys(run.snapshot.values)[0]!],
+    interpretation: 'Observed mask and ed in stop explanation.',
+  })
+  const baseStudy = {
+    ...createOperationsStudy(),
+    workspaceKey: run.library.workspaceKey,
+  }
+  const existingAfter = baseStudy.captures.find(
+    (entry) => entry.phase === 'after' && entry.status === 'captured',
+  )
+  assert.ok(existingAfter && existingAfter.status === 'captured')
+  const collidingPhaseHash = existingAfter.hash
+  const collidingHexSecret = collidingPhaseHash.slice(0, 8)
+  // Add a live `value:sessionId` hex value so live `snapshots/<id>` proves anchored `IDENTIFIER_KEY` masking.
+  run.snapshot.values['value:sessionId'] = `${collidingHexSecret}01234567`
+  const committedInterpretation = baseStudy.observations[0]!.interpretations[0]!
+  const savedStudyWithSummary = {
+    ...baseStudy,
+    learningSummary: {
+      explanationId: committedInterpretation.id,
+      createdAt: committedInterpretation.createdAt,
+      content: {
+        question: 'Explain mask and ed.',
+        title: 'Flow summary',
+        summary: 'Summary with mask and ed.',
+        participants: [{ id: 'p1', label: 'Browser' }],
+        steps: [
+          {
+            id: 's1',
+            from: 'p1',
+            to: 'p1',
+            label: 'After',
+            explanation: 'Confirmed result.',
+            evidence: 'observed' as const,
+            reference: {
+              kind: 'terminal' as const,
+              configurationHash: baseStudy.configurationHash,
+              captureHash: collidingPhaseHash,
+            },
+          },
+        ],
+      },
+    },
+  }
+  await run.library.saveStudy(savedStudyWithSummary)
+  await run.recordings.start(
+    {
+      studyId: savedStudyWithSummary.id,
+      workspaceKey: savedStudyWithSummary.workspaceKey,
+      instanceId: savedStudyWithSummary.instanceId,
+      runId: savedStudyWithSummary.runId,
+      runtimeId: savedStudyWithSummary.runId,
+      profile: savedStudyWithSummary.profile,
+      sourceBuild: {
+        revision: 'test-rev',
+        dirty: false,
+        sourceHash: sha256('test-source'),
+      },
+    },
+    0,
+    3,
+  )
+  const baseContext = buildRecordingContext(
+    savedStudyWithSummary,
+    [],
+    1,
+    new Set<string>(),
+  )
+  assert.equal(baseContext.version, 3)
+  const finalizedContext = {
+    ...baseContext,
+    phases: baseContext.phases.map((phase) =>
+      phase.phase === 'after'
+        ? {
+            ...phase,
+            requestedMs: 5,
+            hash: collidingPhaseHash,
+            pixelsMs: 10,
+            rendererConfirmedMs: 20,
+          }
+        : phase,
+    ),
+  }
+  const savedContext = await run.recordings.saveContext(finalizedContext)
+
+  await run.service.registerLearnerSecrets(['mask', 'ask', collidingHexSecret])
+  const client = await connectMcpClient(context, run.service)
+  const contextUri = `codebook://${run.service.instanceId}/studies/${savedStudyWithSummary.id}/recording/context/${savedContext.hash}`
+  const learningUri = `${contextUri}/learning`
+
+  // Act 1: read all three unpaged resources + paged /learning over real MCP client.
+  const snapTool = await client.callTool({
+    name: 'codebook_read_resource',
+    arguments: { uri: run.snapshotUri },
+  })
+  const expTool = await client.callTool({
+    name: 'codebook_read_resource',
+    arguments: { uri: explainReceipt.explanationUri },
+  })
+  const ctxNative = await client.readResource({ uri: contextUri })
+  const learningPages = await collectAllPages(run.service, learningUri)
+
+  // Assert 1: ZERO `[[masked]ed]` double-masking, value:sessionId hex masked, /context phases[].hash redacted, /learning terminal ref uses captureHashRedacted: true!
+  assert.equal(snapTool.isError, undefined)
+  const snapText = (snapTool.content as { text: string }[])[0]!.text
+  assert.equal(snapText.includes('[[masked]'), false)
+  assert.equal(snapText.includes(collidingHexSecret), false)
+  const snapParsed = JSON.parse(snapText) as {
+    values: Record<string, unknown>
+  }
+  assert.equal(snapParsed.values['value:sessionId'], '[masked]01234567')
+
+  assert.equal(expTool.isError, undefined)
+  const expText = (expTool.content as { text: string }[])[0]!.text
+  assert.equal(expText.includes('[[masked]'), false)
+
+  const ctxText = (ctxNative.contents[0] as { text: string }).text
+  assert.equal(ctxText.includes('[[masked]'), false)
+  assert.equal(ctxText.includes(collidingHexSecret), false)
+  const ctxParsed = JSON.parse(ctxText) as {
+    phases: {
+      phase: string
+      hash?: string
+      hashRedacted?: true
+      reason?: string
+    }[]
+  }
+  const afterPhase = ctxParsed.phases.find((phase) => phase.phase === 'after')
+  assert.equal(afterPhase?.hash, undefined)
+  assert.equal(afterPhase?.hashRedacted, true)
+  assert.equal(afterPhase?.reason, CAPTURE_HASH_WITHHELD_TEXT)
+
+  const learningParsed = JSON.parse(learningPages.joined) as {
+    learningSummary?: {
+      content: {
+        steps: {
+          reference?: { captureHash?: string; captureHashRedacted?: true }
+        }[]
+      }
+    }
+  }
+  const terminalRef =
+    learningParsed.learningSummary?.content.steps[0]?.reference
+  assert.equal(terminalRef?.captureHash, undefined)
+  assert.equal(terminalRef?.captureHashRedacted, true)
+
+  // Act 2: simulate secretEpoch advancing right after resourceToolResult returns and before maskToolResult hands off to MCP.
+  const originalSecretEpoch = run.service.secretEpoch.bind(run.service)
+  let epochCalls = 0
+  run.service.secretEpoch = () => {
+    epochCalls += 1
+    // First call is inside resourceToolResult (passes); second call is inside maskToolResult synchronous handoff (bumped!).
+    return epochCalls >= 2 ? originalSecretEpoch() + 1 : originalSecretEpoch()
+  }
+  const handoffStale = await client.callTool({
+    name: 'codebook_read_resource',
+    arguments: { uri: run.snapshotUri },
+  })
+  run.service.secretEpoch = originalSecretEpoch
+
+  // Assert 2: maskToolResult catches the synchronous handoff epoch drift and refuses with EVIDENCE_UNAVAILABLE!
+  assert.equal(handoffStale.isError, true)
+  assert.equal(
+    (handoffStale.structuredContent as { error: { code: string } }).error.code,
+    'EVIDENCE_UNAVAILABLE',
+  )
+  assert.equal(
+    REDACTION_MASK.length > 0 &&
+      !(handoffStale.content as { text: string }[])[0]!.text.includes(
+        collidingHexSecret,
+      ),
+    true,
   )
 })

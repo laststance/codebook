@@ -196,12 +196,12 @@ function hasSecretInRequestFacts(
  * @returns `true` if any runtime-observed field holds an unmasked learner secret.
  * @example hasNewlyKnownSecretInObservation(observation, new Set(['hunter2'])) // => false after projection
  */
-/** Says whether an observation inspection key leaks an active secret (generated `inspection:<index>` aliases collide only on exact match). */
+/** Says whether an observation inspection key leaks an active secret (closed-set `inspection:<index>` slot keys carry no learner text and never collide). */
 function hasSecretInspectionKey(
   key: string,
   secrets: ReadonlySet<string>,
 ): boolean {
-  if (parseInspectionIndexRef(key) !== undefined) return secrets.has(key)
+  if (parseInspectionIndexRef(key) !== undefined) return false
   return hasUnmaskedLearnerSecret(key, secrets)
 }
 

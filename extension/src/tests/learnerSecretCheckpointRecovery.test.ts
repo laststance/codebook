@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { CAPTURE_HASH_WITHHELD_TEXT, REDACTION_MASK } from '../constants'
@@ -17,9 +19,12 @@ import {
   commitStudyCheckpoint,
   PreservedCheckpointPairError,
 } from '../utils/commitStudyCheckpoint'
+import { projectRuntimeViewForDisk } from '../utils/projectRuntimeViewForDisk'
+import { SecretWriteGate } from '../utils/secretWriteGate'
 
 import { createOperationsStudy } from './utils/createOperationsStudy'
 import { armedEntry } from './utils/entryRenderHarness'
+import { createHarness as createNodeServerRunHarness } from './utils/nodeServerRunHarness'
 import {
   hitOnLine,
   PAGES_SERVER_RETURN_LINE,
@@ -824,4 +829,317 @@ test('projectCapturedStudy keeps a capture paired with a hash already frozen in 
     capturedAfter.hash,
   )
   assert.equal(nextAfterPhase?.hash, capturedAfter.hash)
+})
+
+// Value: protects=Pass 1 Codex Adv #5, Codex Struct #1/#8, Red Team #5, Adv Native #4, Specialist #1/#3: codebook_explain projects receipts once (preserving inspection:0 even when "inspection" is also a learner secret) and projects agent-explanation-<id>.json on disk so numeric/boolean exact scalars and colliding captureHash never leak to disk, while projectRuntimeViewForDisk protects runtime.json; fails_when=valuePaths becomes [masked]:0 or numeric PIN/captureHash lands on disk unmasked; no_claim=live browser CDP delivery
+test('codebook_explain keeps inspection:0 under secret "inspection" and redacts disk explanation and runtime.json', async (context) => {
+  // Arrange
+  const run = await startPausedEntryRun(context)
+  const snapshot = run.record.runtime!.view().snapshots[0]!
+  const snapshotUri = run.service.uri(
+    run.record.id,
+    `snapshots/${encodeURIComponent(snapshot.id)}`,
+  )
+  const firstKey = Object.keys(snapshot.values)[0]!
+  snapshot.values[firstKey] = 432109
+  snapshot.values['value:sessionId'] = 'cafe1234deadbeef'
+  // Register both the declared inspection path name AND "inspection" AND numeric PIN "432109" AND hex substring "cafe1234".
+  await run.service.registerLearnerSecrets([
+    firstKey.replace(/^(?:value|type):/, ''),
+    'inspection',
+    '432109',
+    'cafe1234',
+  ])
+
+  // Act 1: fresh explain + idempotent retry.
+  const freshReceipt = await run.service.explain({
+    ...run.receipt,
+    key: 'exp-1',
+    snapshotUri,
+    sourceHash: snapshot.source.hash,
+    valuePaths: ['inspection:0'],
+    interpretation: 'Checked the declared stop.',
+  })
+  const retryReceipt = await run.service.explain({
+    ...run.receipt,
+    key: 'exp-1',
+    snapshotUri,
+    sourceHash: snapshot.source.hash,
+    valuePaths: ['inspection:0'],
+    interpretation: 'Checked the declared stop.',
+  })
+  const explanationId = freshReceipt.explanationUri.split('/').at(-1)!
+  const diskExplanationText = await readFile(
+    join(
+      run.record.runtime!.evidence.directory,
+      `agent-explanation-${explanationId}.json`,
+    ),
+    'utf8',
+  )
+
+  // Act 2: project runtime view for runtime.json on disk.
+  const viewWithSecretCapture = {
+    ...run.record.runtime!.view(),
+    captures: {
+      ...run.record.runtime!.view().captures,
+      after: {
+        status: 'captured' as const,
+        file: 'after.png',
+        renderer: { epoch: 'epoch-1', id: 1, hash: 'cafe1234'.repeat(8) },
+      },
+    },
+  }
+  const diskView = projectRuntimeViewForDisk(
+    viewWithSecretCapture,
+    run.service.snapshotLearnerSecrets().secrets,
+  )
+
+  // Assert
+  assert.deepEqual(freshReceipt.valuePaths, ['inspection:0'])
+  assert.deepEqual(retryReceipt.valuePaths, ['inspection:0'])
+  assert.equal(diskExplanationText.includes('432109'), false)
+  assert.equal(diskExplanationText.includes('"[masked]"'), true)
+  assert.equal(diskView.snapshots[0]?.values['inspection:0'], REDACTION_MASK)
+  assert.equal(
+    diskView.snapshots[0]?.values['value:sessionId'],
+    '[masked]deadbeef',
+  )
+  assert.equal(diskView.captures.after?.renderer?.hash, REDACTION_MASK)
+})
+
+// Value: protects=Pass 1 Codex Adv #3: retrying commitStudyCheckpoint at the same checkpointRevision after Barrier 3/4 failed (and recovery already committed the pair) returns idempotently instead of failing assertContextAdvancesPrior on a newer savedAt; fails_when=retry rejects with context mismatch or revision conflict; no_claim=OS power-loss simulation
+test('commitStudyCheckpoint treats retrying an already-committed revision as idempotent after recovery', async (context) => {
+  // Arrange
+  const run = await startPausedEntryRun(context)
+  const raw = await captureStudyRaw(
+    run.service,
+    run.record,
+    run.library.workspaceKey,
+    [...(run.record.runtime?.structuralEvents?.() ?? [])],
+  )
+  assert.ok(raw)
+  const preview = projectCapturedStudy(raw, run.library.workspaceKey, {
+    secrets: new Set<string>(),
+  })
+  const revision = run.service.beginHistory(run.record, raw.materialSignature)!
+  const first = await commitStudyCheckpoint({
+    library: run.library,
+    recordings: run.recordings,
+    service: run.service,
+    record: run.record,
+    previewArchive: preview,
+    raw,
+    checkpointRevision: revision,
+    isTakenAfterSealedStop: false,
+  })
+  assert.ok(first.savedContext)
+  // Wait > 2 ms so a fresh `new Date().toISOString()` generates a different `savedAt` timestamp.
+  await new Promise((resolve) => setTimeout(resolve, 5))
+
+  // Act: retry the exact same `(checkpointRevision, raw)` as if Barrier 4 threw after Barrier 2 published the pointer.
+  const retried = await commitStudyCheckpoint({
+    library: run.library,
+    recordings: run.recordings,
+    service: run.service,
+    record: run.record,
+    previewArchive: preview,
+    raw,
+    checkpointRevision: revision,
+    isTakenAfterSealedStop: false,
+  })
+
+  // Assert
+  assert.equal(retried.archive.savedAt, first.archive.savedAt)
+  assert.equal(retried.savedContext?.hash, first.savedContext.hash)
+})
+
+// Value: protects=Pass 1 Specialist #6, Red Team #8, Adv Native #6: buildRecordingContext throws RecordingContextWithheldBySecretError inside stageOptionalContext when archive froze an unredacted after capture earlier and a later secret collides during learningSummary save; and snapshotId===undefined fallback applies only to index 0 of a capture phase across captureStudy, buildRecordingContext, and RecordingStore; fails_when=stageOptionalContext throws PreservedCheckpointPairError or index 1 reuses an undefined-snapshotId phase hash; no_claim=live browser capture timing
+test('stageOptionalContext catches secret-withheld terminal after-hash and aligns index-0 snapshotId fallback', async (context) => {
+  // Arrange
+  const study = createOperationsStudy()
+  const afterCapture = study.captures.find(
+    (entry) => entry.phase === 'after' && entry.status === 'captured',
+  )
+  assert.ok(afterCapture && afterCapture.status === 'captured')
+  const collidingSecret = afterCapture.hash.slice(0, 8)
+  const committedInterpretation = study.observations[0]!.interpretations[0]!
+  const studyWithRedactedTerminalSummary: RetainedStudy = {
+    ...study,
+    version: 28,
+    learningSummary: {
+      explanationId: committedInterpretation.id,
+      createdAt: committedInterpretation.createdAt,
+      content: {
+        question: 'Explain the flow.',
+        title: 'Summary',
+        summary: 'Summary text.',
+        participants: [{ id: 'p1', label: 'Browser' }],
+        steps: [
+          {
+            id: 's1',
+            from: 'p1',
+            to: 'p1',
+            label: 'Result',
+            explanation: 'Observed result.',
+            evidence: 'observed',
+            reference: {
+              kind: 'terminal',
+              configurationHash: study.configurationHash,
+              captureHashRedacted: true,
+            },
+          },
+        ],
+      },
+    },
+  }
+  const events: RecordedEvent[] = [
+    {
+      sequence: 1,
+      type: 'capture.requested',
+      elapsedMs: 10,
+      wallTime: '2026-12-10T00:00:00.010Z',
+      detail: { phase: 'after' },
+    },
+    {
+      sequence: 2,
+      type: 'capture.response-received',
+      elapsedMs: 20,
+      wallTime: '2026-12-10T00:00:00.020Z',
+      detail: { phase: 'after', hash: afterCapture.hash },
+    },
+  ]
+
+  // Act & Assert 1: fresh after-phase colliding with secret while archive kept raw `after` capture throws RecordingContextWithheldBySecretError (not plain validation Error).
+  assert.throws(
+    () =>
+      buildRecordingContext(
+        studyWithRedactedTerminalSummary,
+        events,
+        2,
+        new Set([collidingSecret]),
+      ),
+    RecordingContextWithheldBySecretError,
+  )
+
+  // Act & Assert 2: RecordingStore.saveContext first-write phase privacy accepts index 0 inheriting a hash frozen under snapshotId === undefined (Adv Native #6).
+  const run = await startPausedEntryRun(context)
+  const committed1 = await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+  assert.ok(committed1.savedContext)
+  const baseSavedContext = committed1.savedContext.context
+  assert.equal(baseSavedContext.version, 3)
+  const firstPause = committed1.archive.observations[0]!
+  const pauseHash = 'beefcafe'.repeat(8)
+  const priorPhaseUndefined = {
+    ...baseSavedContext,
+    phases: [
+      {
+        phase: firstPause.capturePhase,
+        requestedMs: 5,
+        pixelsMs: 8,
+        hash: pauseHash,
+      },
+      ...baseSavedContext.phases.filter(
+        (phase) => phase.phase !== firstPause.capturePhase,
+      ),
+    ],
+  }
+  const nextContextWithAssignedId = {
+    ...baseSavedContext,
+    historyRevision: baseSavedContext.historyRevision + 1,
+    phases: baseSavedContext.phases.map((phase) =>
+      phase.snapshotId === firstPause.id
+        ? { ...phase, requestedMs: 5, pixelsMs: 8, hash: pauseHash }
+        : phase,
+    ),
+  }
+  const saved = await run.recordings.saveContext(nextContextWithAssignedId, {
+    expectedArchive: committed1.archive,
+    priorContext: priorPhaseUndefined,
+    secrets: new Set(['beefcafe']),
+  })
+  assert.equal(saved.context.historyRevision, 2)
+})
+
+// Value: protects=Pass 1 Codex Struct #2, Red Team #6 & Step 7 Coverage Gap #1: OwnedNodeServerRun waits for async registerLearnerSecrets on SecretWriteGate before exposing typed sign-in secrets on run.learnerSecrets (keeping secretEpoch and service secret sets atomic), refuses concurrent sendRequest during registration, and holds output until async cookie registration completes; fails_when=learnerSecrets exposes a secret before secretEpoch advances or concurrent sendRequest bypasses registration; no_claim=real OS network sockets (tested in sendDeclaredRequest.test.ts)
+test('OwnedNodeServerRun waits for SecretWriteGate registration before exposing signIn secrets and refuses re-entrant requests', async (context) => {
+  // Arrange
+  const gate = new SecretWriteGate()
+  const registeredSecrets = new Set<string>()
+  let releasePermit!: () => void
+  let permitEntered!: () => void
+  const permitEnteredPromise = new Promise<void>((resolve) => {
+    permitEntered = resolve
+  })
+  const permitHeld = new Promise<void>((resolve) => {
+    releasePermit = resolve
+  })
+  let registerEntered!: () => void
+  const registerEnteredPromise = new Promise<void>((resolve) => {
+    registerEntered = resolve
+  })
+  const typedSignInValue = 'maple-password'
+  const secondSignInValue = 'birch-password'
+  const harness = createNodeServerRunHarness({
+    signIn: {
+      path: '/login',
+      fields: { email: 'learner@example.test' },
+      secretField: 'password',
+      secret: 'ask-learner',
+    },
+    registerLearnerSecrets: (values) => {
+      registerEntered()
+      return gate.registerSecrets(() => {
+        let grew = false
+        for (const value of values) {
+          if (!registeredSecrets.has(value)) {
+            registeredSecrets.add(value)
+            grew = true
+          }
+        }
+        return grew
+      })
+    },
+  })
+  context.after(() => harness.run.stop())
+  await harness.run.prepare()
+
+  // Hold a checkpoint write permit at epoch 0 so registerLearnerSecrets blocks on SecretWriteGate.
+  const writerPromise = gate.withWritePermit(0, async () => {
+    permitEntered()
+    await permitHeld
+  })
+  await permitEnteredPromise
+
+  // Act 1: trigger sign-in while write permit is held.
+  const signInPromise = harness.run.sendRequest('req-sign-in-1', {
+    secret: typedSignInValue,
+  })
+  await registerEnteredPromise
+
+  // Assert 1: while epoch is still 0 (writer active), run.learnerSecrets must NOT expose the secret yet!
+  assert.equal(gate.currentEpoch(), 0)
+  assert.equal(harness.run.learnerSecrets?.has(typedSignInValue), false)
+
+  // Assert 2: re-entrant sendRequest while registeringSignInSecret is active is refused cleanly.
+  await assert.rejects(
+    () =>
+      harness.run.sendRequest('req-sign-in-2', {
+        secret: secondSignInValue,
+      }),
+    /already|sign-in|progress|ready/i,
+  )
+
+  // Act 2: release the write permit so SecretWriteGate advances epoch and populates run.learnerSecrets atomically.
+  releasePermit()
+  await writerPromise
+  await signInPromise
+
+  // Assert 3: epoch advanced AND run.learnerSecrets now holds the secret.
+  assert.equal(gate.currentEpoch(), 1)
+  assert.equal(harness.run.learnerSecrets?.has(typedSignInValue), true)
 })

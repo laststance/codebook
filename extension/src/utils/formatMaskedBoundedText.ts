@@ -16,8 +16,33 @@ export function secretSafeTruncationSuffix(
 }
 
 /**
+ * Cuts an already-masked string to `limitChars` using `suffix`, falling back to an empty suffix whenever joining `prefix + suffix` synthesizes an active learner secret across the seam.
+ * @param masked - Text already masked by `maskText`.
+ * @param limitChars - Maximum UTF-16 code units allowed.
+ * @param suffix - Preferred secret-safe truncation suffix.
+ * @param maskText - Masking function used to detect seam synthesis.
+ * @returns A bounded string free of unmasked active secrets.
+ * @example cutMaskedTextSafely('abcxyz', 4, '…', (text) => text.replaceAll('abc…', '[masked]')) // => 'abcx'
+ */
+export function cutMaskedTextSafely(
+  masked: string,
+  limitChars: number,
+  suffix: string,
+  maskText: (text: string) => string,
+): string {
+  const bounded = cutToSavedTextLimit(masked, limitChars, suffix)
+  const safe =
+    suffix.length > 0 && maskText(bounded) !== bounded
+      ? cutToSavedTextLimit(masked, limitChars, '')
+      : bounded
+  if (safe === '' && masked.length > 0 && limitChars >= REDACTION_MASK.length)
+    return REDACTION_MASK
+  return safe
+}
+
+/**
  * Masks learner secrets in a text and then cuts the masked result to the saved schema character bound using a secret-safe truncation suffix.
- * Why it exists: replacing a short secret with `[masked]` can lengthen valid text past its saved schema limit, cutting before masking can leave an unmasked secret fragment, and appending `'… [truncated]'` unconditionally would re-introduce short secrets such as `'run'` or `'a'`. Called whenever newly masked prose, failure reasons, URLs or debugger text enter a saved archive or recording context.
+ * Why it exists: replacing a short secret with `[masked]` can lengthen valid text past its saved schema limit, cutting before masking can leave an unmasked secret fragment, and appending `'… [truncated]'` unconditionally would re-introduce short secrets such as `'run'` or `'a'` or synthesize a boundary secret such as `'abc…'`. Called whenever newly masked prose, failure reasons, URLs or debugger text enter a saved archive or recording context.
  * @param text - The original unmasked text.
  * @param secrets - The active learner secrets.
  * @param limitChars - The maximum number of UTF-16 code units allowed by the target schema field.
@@ -36,12 +61,5 @@ export function formatMaskedBoundedText(
     maskLearnerSecretText(value, secrets)
   const masked = maskText(text)
   const suffix = secretSafeTruncationSuffix(maskText)
-  const bounded = cutToSavedTextLimit(masked, limitChars, suffix)
-  if (
-    bounded === '' &&
-    masked.length > 0 &&
-    limitChars >= REDACTION_MASK.length
-  )
-    return REDACTION_MASK
-  return bounded
+  return cutMaskedTextSafely(masked, limitChars, suffix, maskText)
 }

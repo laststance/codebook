@@ -71,8 +71,8 @@ import { maskSavedFacts } from './utils/maskSavedFacts'
 import { omittedDetail } from './utils/omittedDetail'
 import { pauseLabelOf } from './utils/pauseLabelOf'
 import {
-  projectLearningSummaryTerminalRefs,
-  projectLiveExplanationFactsForResource,
+  assertSafeUnpagedResourceUri,
+  projectLiveExplanationForOutput,
   projectResourceObservationFields,
 } from './utils/projectResourceSecrets'
 import { readBoundedFile } from './utils/readBoundedFile'
@@ -693,22 +693,16 @@ export async function readResource(
     const stopInspections = matchedSnapshot
       ? stopInspectionsOfLiveSnapshot(record, matchedSnapshot.id)
       : []
-    const projectedSummary = projectLearningSummaryTerminalRefs(
-      explanation.learningSummary,
-      secretSnapshot.secrets,
-    )
+    assertSafeUnpagedResourceUri(uri, secretSnapshot.secrets)
     return {
-      ...json({
-        ...explanation,
-        ...(projectedSummary !== undefined
-          ? { learningSummary: projectedSummary }
-          : {}),
-        capturedFacts: projectLiveExplanationFactsForResource(
-          explanation.capturedFacts,
+      ...json(
+        projectLiveExplanationForOutput(
+          explanation,
           stopInspections,
           secretSnapshot.secrets,
         ),
-      }),
+      ),
+      masked: true,
       maskedEpoch: secretSnapshot.epoch,
     }
   }
@@ -871,6 +865,7 @@ export async function readResource(
     const snapshot = service.snapshot(record, snapshotUri)
     if (!sourceMatch[2]) {
       const secretSnapshot = service.snapshotLearnerSecrets()
+      assertSafeUnpagedResourceUri(uri, secretSnapshot.secrets)
       const stopInspections = stopInspectionsOfLiveSnapshot(record, snapshot.id)
       const projectedFields = projectResourceObservationFields({
         values: snapshot.values,
@@ -878,30 +873,43 @@ export async function readResource(
         stopInspections,
         secrets: secretSnapshot.secrets,
         rekey: true,
-        maskStrings: false,
+        maskStrings: true,
       })
+      const {
+        values: _values,
+        unavailableValues: _unavailableValues,
+        source: snapshotSource,
+        ...restSnapshot
+      } = snapshot
+      const maskedRest = maskLearnerSecretData(
+        {
+          ...restSnapshot,
+          snapshotUri,
+          historical: true,
+          sourceUri: `${snapshotUri}/source/typescript`,
+        },
+        secretSnapshot.secrets,
+      )
       const projectedSource =
         secretSnapshot.secrets.size > 0
           ? {
-              ...snapshot.source,
+              ...snapshotSource,
               scriptUrl: maskLearnerSecretText(
-                snapshot.source.scriptUrl,
+                snapshotSource.scriptUrl,
                 secretSnapshot.secrets,
               ),
             }
-          : snapshot.source
+          : snapshotSource
       return {
         ...json({
-          ...snapshot,
+          ...maskedRest,
           source: projectedSource,
           values: projectedFields.values,
           ...(projectedFields.unavailableValues !== undefined
             ? { unavailableValues: projectedFields.unavailableValues }
             : {}),
-          snapshotUri,
-          historical: true,
-          sourceUri: `${snapshotUri}/source/typescript`,
         }),
+        masked: true,
         maskedEpoch: secretSnapshot.epoch,
       }
     }

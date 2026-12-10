@@ -33,6 +33,7 @@ import {
   readWithCommitConsistency,
   RECORDING_VERIFIED_ARCHIVE_FILE,
   recoverCommittedPointersUnderLock,
+  resolveCommitMember,
   type StudyCommitPointer,
   writeCommitPointer,
 } from '../utils/studyCommitPointer'
@@ -530,7 +531,43 @@ test('commit pointer validates exact filenames, rejects recording symlinks and b
     EvidenceIntegrityError,
   )
 
-  // Assert 4: concurrent pointer unlink mid-readFromPointer retries cleanly onto canonical read (R3-P1-3)
+  // Assert 4: commit pointer rejects missing metadata on checkpointed formats, combining contextFile + verifiedArchiveFile, or unused recordingDirectory (Red Team #3)
+  await assert.rejects(
+    () =>
+      writeCommitPointer(directory, {
+        version: 1,
+        studyId: study.id,
+        workspaceKey: study.workspaceKey,
+        revision: 1,
+        studyVersion: study.version,
+        archiveFile: `${study.id}.study.v${study.version}.json`,
+        stagedArchiveFile: `${study.id}.staged.1.archive.json`,
+        archiveHash: sha256('archive'),
+        archiveByteLength: 7,
+      }),
+    /Metadata commit pointer fields/i,
+  )
+  await assert.rejects(
+    () =>
+      writeCommitPointer(directory, {
+        version: 1,
+        studyId: study.id,
+        workspaceKey: study.workspaceKey,
+        revision: 1,
+        studyVersion: study.version,
+        archiveFile: `${study.id}.study.v${study.version}.json`,
+        stagedArchiveFile: `${study.id}.staged.1.archive.json`,
+        archiveHash: sha256('archive'),
+        archiveByteLength: 7,
+        metadataFile: `${study.id}.study.meta.v${study.version}.json`,
+        stagedMetadataFile: `${study.id}.staged.1.meta.json`,
+        metadataHash: sha256('meta'),
+        recordingDirectory: `recordings.v3/${study.id}`,
+      }),
+    /Recording commit pointer fields/i,
+  )
+
+  // Assert 5: concurrent pointer unlink mid-readFromPointer retries cleanly onto canonical read (R3-P1-3)
   const pointer: StudyCommitPointer = {
     version: 1,
     studyId: study.id,
@@ -541,6 +578,9 @@ test('commit pointer validates exact filenames, rejects recording symlinks and b
     stagedArchiveFile: `${study.id}.staged.1.archive.json`,
     archiveHash: sha256('archive'),
     archiveByteLength: 7,
+    metadataFile: `${study.id}.study.meta.v${study.version}.json`,
+    stagedMetadataFile: `${study.id}.staged.1.meta.json`,
+    metadataHash: sha256('meta'),
   }
   await writeCommitPointer(directory, pointer)
   let pointerReads = 0
@@ -593,5 +633,209 @@ test('RecordingStore.readContext enforces sidecar validation and propagates Newe
   await assert.rejects(
     () => recordings.readContext(study.id, savedContext.hash),
     NewerStudyFormatError,
+  )
+})
+
+// Value: protects=Pass 1 Codex Adv #4/#8/#10, Codex Struct #6/#7, Red Team #2/#3/#4, Adv Native #1/#2/#3/#7, Specialist #4/#5: same-hash archive re-commit preserves canonical mtimeMs across pointer and canonical reads; resolveCommitMember rechecks canonical after staged miss; reconcile() skips corrupt pointer-only and corrupt-pointer-beside-canonical studies; newerFormatOf protects unmaterialized newer-format pointer-only studies in removeStudy/studyFiles; downgrade pointers and forged non-ancestor verified-archive.json are rejected; abandoned staged contexts in pointer-free recording dirs are swept; fails_when=any of these crash-recovery or forward-compatibility invariants breaks; no_claim=OS power-loss simulation
+test('same-hash re-commit, canonical recheck, reconcile isolation, newer-format pointer protection, lineage validation, and abandoned context sweep all hold', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-p1-storage-'))
+  context.after(() => removeTestFolder(directory))
+  const studyA = createOperationsStudy()
+  const library = new LearningLibrary(directory, studyA.workspaceKey)
+  const recordings = new RecordingStore(directory, studyA.workspaceKey)
+  await library.saveStudy(studyA)
+  await recordings.start(
+    recordingBindingOf(studyA),
+    0,
+    CROSS_RUNTIME_RECORDING_VERSION,
+  )
+  const ctx1 = await recordings.saveContext(
+    buildRecordingContext(studyA, [], 1, new Set<string>()),
+  )
+
+  // Act & Assert 1: same-hash archive re-commit keeps catalog modifiedMs exact on BOTH active pointer read and post-materialization canonical read!
+  await new Promise((resolve) => setTimeout(resolve, 15))
+  const stagedSame = await withStorageLock(directory, () =>
+    library.prepareStudyUnderLock(studyA, { revision: 2 }),
+  )
+  const samePointer: StudyCommitPointer = {
+    version: 1,
+    studyId: studyA.id,
+    workspaceKey: studyA.workspaceKey,
+    revision: 2,
+    studyVersion: stagedSame.study.version,
+    archiveFile: stagedSame.archiveFile,
+    stagedArchiveFile: stagedSame.stagedArchiveFile,
+    archiveHash: stagedSame.archiveHash,
+    archiveByteLength: stagedSame.archiveByteLength,
+    metadataFile: stagedSame.metadataFile,
+    stagedMetadataFile: stagedSame.stagedMetadataFile,
+    metadataHash: stagedSame.metadataHash,
+  }
+  await writeCommitPointer(directory, samePointer)
+  const whilePointerListed = (await library.list()).find(
+    (entry) => entry.id === studyA.id,
+  )
+  assert.equal(whilePointerListed?.metadata, 'validated')
+  await withStorageLock(directory, () =>
+    materializeCommitPointerUnderLock(directory, samePointer),
+  )
+  const afterMaterializeListed = (await library.list()).find(
+    (entry) => entry.id === studyA.id,
+  )
+  const afterMaterializeCheckpoint = await library.readCheckpoint(studyA.id)
+  assert.equal(afterMaterializeListed?.metadata, 'validated')
+  assert.equal(afterMaterializeCheckpoint.status, 'saved')
+  // Unused staged archive copy is cleaned up after Barrier 4.
+  const leftoverStaged = await readFile(
+    join(directory, stagedSame.stagedArchiveFile),
+  ).catch(() => undefined)
+  assert.equal(leftoverStaged, undefined)
+
+  // Act & Assert 2: resolveCommitMember succeeds when canonical holds committed bytes even when staged path does not exist.
+  const resolved = await resolveCommitMember(
+    join(directory, stagedSame.archiveFile),
+    join(directory, `${studyA.id}.staged.999.archive.json`),
+    stagedSame.archiveHash,
+    1024 * 1024,
+  )
+  assert.equal(resolved.source, 'canonical')
+
+  // Act & Assert 3: RecordingStore.matchArchiveForContext rejects a forged verified-archive.json that is not a monotonic ancestor of primary!
+  const forgedStudy = {
+    ...studyA,
+    createdAt: '2020-01-01T00:00:00.000Z',
+  }
+  const forgedBytes = JSON.stringify(forgedStudy)
+  await writeFile(
+    join(
+      directory,
+      'recordings.v3',
+      studyA.id,
+      RECORDING_VERIFIED_ARCHIVE_FILE,
+    ),
+    forgedBytes,
+  )
+  const forgedContext = buildRecordingContext(
+    forgedStudy,
+    [],
+    9,
+    new Set<string>(),
+  )
+  await writeFile(
+    join(directory, 'recordings.v3', studyA.id, RECORDING_CONTEXT_FILE),
+    JSON.stringify(forgedContext),
+  )
+  await assert.rejects(
+    () => recordings.readContext(studyA.id),
+    /differs from the saved study checkpoint/i,
+  )
+  // Restore valid context & remove forged verified-archive.json.
+  await unlink(
+    join(
+      directory,
+      'recordings.v3',
+      studyA.id,
+      RECORDING_VERIFIED_ARCHIVE_FILE,
+    ),
+  )
+  await writeFile(
+    join(directory, 'recordings.v3', studyA.id, RECORDING_CONTEXT_FILE),
+    JSON.stringify(ctx1.context),
+  )
+
+  // Act & Assert 4: abandoned context.staged.<rev>.json in a pointer-free recording directory is swept by global recovery!
+  const abandonedStagePath = join(
+    directory,
+    'recordings.v3',
+    studyA.id,
+    'context.staged.42.json',
+  )
+  await writeFile(abandonedStagePath, '{}')
+  await withStorageLock(directory, () =>
+    recoverCommittedPointersUnderLock(directory, studyA.workspaceKey),
+  )
+  const swept = await readFile(abandonedStagePath).catch(() => undefined)
+  assert.equal(swept, undefined)
+
+  // Act & Assert 5: corrupt pointer-only study does NOT crash reconcile(), and healthy sibling study is still repaired!
+  const corruptOnlyId =
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  await writeFile(commitPointerPath(directory, corruptOnlyId), '{corrupt')
+  await unlink(
+    join(directory, `${studyA.id}.study.meta.v${studyA.version}.json`),
+  )
+  await library.reconcile()
+  const repairedCheckpoint = await library.readCheckpoint(studyA.id)
+  assert.equal(repairedCheckpoint.status, 'saved')
+  await unlink(commitPointerPath(directory, corruptOnlyId))
+
+  // Act & Assert 6: unmaterialized newer-format commit pointer (v29) is untouched by recovery and refuses removeStudy + studyFiles with NewerStudyFormatError!
+  const newerId =
+    'cccccccc-cccc-4ccc-8ccc-cccccccccccc_dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+  const newerStagedArchive = `${newerId}.staged.1.archive.json`
+  const newerStagedMeta = `${newerId}.staged.1.meta.json`
+  await writeFile(join(directory, newerStagedArchive), '{"version":29}')
+  await writeFile(join(directory, newerStagedMeta), '{"version":29}')
+  await writeCommitPointer(directory, {
+    version: 1,
+    studyId: newerId,
+    workspaceKey: studyA.workspaceKey,
+    revision: 1,
+    studyVersion: 29,
+    archiveFile: `${newerId}.study.v29.json`,
+    stagedArchiveFile: newerStagedArchive,
+    archiveHash: sha256('{"version":29}'),
+    archiveByteLength: 14,
+    metadataFile: `${newerId}.study.meta.v29.json`,
+    stagedMetadataFile: newerStagedMeta,
+    metadataHash: sha256('{"version":29}'),
+  })
+  await withStorageLock(directory, () =>
+    recoverCommittedPointersUnderLock(directory, studyA.workspaceKey),
+  )
+  assert.ok(
+    await readCommitPointerIfPresent(directory, newerId, studyA.workspaceKey),
+  )
+  await assert.rejects(() => library.studyFiles(newerId), NewerStudyFormatError)
+  const removal = await library.removeStudy(newerId, async () => {
+    throw new Error('moveToTrash must never be called for newer pointer study')
+  })
+  assert.equal(removal.outcome, 'nothing-moved')
+  assert.match(removal.cause, /newer/i)
+
+  // Act & Assert 7: a lower-version downgrade commit pointer against existing canonical studyA is rejected on recovery and read!
+  const downgradeStagedArchive = `${studyA.id}.staged.9.archive.json`
+  const downgradeStagedMeta = `${studyA.id}.staged.9.meta.json`
+  const downgradeArchiveBytes = JSON.stringify({ ...studyA, version: 6 })
+  const downgradeMetaBytes = JSON.stringify({ version: 6 })
+  await writeFile(
+    join(directory, downgradeStagedArchive),
+    downgradeArchiveBytes,
+  )
+  await writeFile(join(directory, downgradeStagedMeta), downgradeMetaBytes)
+  await writeCommitPointer(directory, {
+    version: 1,
+    studyId: studyA.id,
+    workspaceKey: studyA.workspaceKey,
+    revision: 9,
+    studyVersion: 6,
+    archiveFile: `${studyA.id}.study.v6.json`,
+    stagedArchiveFile: downgradeStagedArchive,
+    archiveHash: sha256(downgradeArchiveBytes),
+    archiveByteLength: Buffer.byteLength(downgradeArchiveBytes),
+    metadataFile: `${studyA.id}.study.meta.v6.json`,
+    stagedMetadataFile: downgradeStagedMeta,
+    metadataHash: sha256(downgradeMetaBytes),
+  })
+  await assert.rejects(
+    () =>
+      withStorageLock(directory, () =>
+        recoverCommittedPointersUnderLock(directory, studyA.workspaceKey, {
+          targetStudyId: studyA.id,
+        }),
+      ),
+    EvidenceIntegrityError,
   )
 })

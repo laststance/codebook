@@ -16,17 +16,18 @@ import {
 } from './format28Fields'
 import { hasUnmaskedLearnerSecret } from './hasNewlyKnownSecretInObservation'
 import { isExactSecretScalar } from './isExactSecretScalar'
+import { maskLearnerSecretData } from './maskLearnerSecretData'
 import { maskLearnerSecretJsonText } from './maskLearnerSecretJsonText'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
 import { maskRunSecrets } from './maskRunSecrets'
 
-/** Says whether a dynamic inspection key is safe to expose under `secrets` without disclosing an active learner secret. */
+/** Says whether a dynamic inspection key is safe to expose under `secrets` without disclosing an active learner secret (closed-set `inspection:<index>` slot keys carry no learner text). */
 function isSafeDynamicInspectionKey(
   key: string,
   secrets: ReadonlySet<string>,
 ): boolean {
   if (secrets.size === 0) return true
-  if (parseInspectionIndexRef(key) !== undefined) return !secrets.has(key)
+  if (parseInspectionIndexRef(key) !== undefined) return true
   return !hasUnmaskedLearnerSecret(key, secrets)
 }
 
@@ -42,10 +43,7 @@ function projectDynamicInspectionKey(
     const index = stopInspections.findIndex(
       (inspection) => canonicalInspectionKey(inspection) === key,
     )
-    if (index >= 0) {
-      const alias = `inspection:${index}`
-      if (!secrets.has(alias)) return alias
-    }
+    if (index >= 0) return `inspection:${index}`
   }
   throw new StudyError(
     'EVIDENCE_UNAVAILABLE',
@@ -180,11 +178,12 @@ export function projectSavedCitedFactsForResource(
   })
 }
 
-/** Projects live `Explanation.capturedFacts` entries (`{ path, value }`) against `secrets`, re-keying colliding paths to `inspection:<index>` and masking exact secret scalars and `{ type }` markers. */
-export function projectLiveExplanationFactsForResource(
+/** Projects live `Explanation.capturedFacts` entries (`{ path, value }`) against `secrets`, re-keying colliding paths to `inspection:<index>` and masking exact secret scalars, `{ type }` markers, and string values in one pass. */
+function projectLiveExplanationFactsForResource(
   facts: readonly { path: string; value: ConfiguredFactValue }[],
   stopInspections: readonly DeclaredInspectionSpec[],
   secrets: ReadonlySet<string>,
+  maskStrings = true,
 ): { path: string; value: ConfiguredFactValue }[] {
   if (secrets.size === 0) return [...facts]
   return facts.map((fact) => ({
@@ -198,9 +197,62 @@ export function projectLiveExplanationFactsForResource(
       fact.value,
       fact.path.startsWith('type:'),
       secrets,
-      false,
+      maskStrings,
     ),
   }))
+}
+
+/**
+ * Projects a live {@link Explanation} in one pass for either disk storage (`agent-explanation-<id>.json`) or MCP `explanations/<id>` responses.
+ * Why it exists: keeps exact numeric/boolean secret scalars, `{ type }` markers, colliding inspection keys, and colliding terminal `captureHash` values redacted without double-masking `[masked]` tokens. Called by {@link StudyService.explain} and {@link readResource}.
+ * @param explanation - Live explanation object.
+ * @param stopInspections - Declared inspections of the explained snapshot's stop.
+ * @param secrets - Active window-wide learner secrets.
+ * @returns The single-pass projected explanation ready for serialization with `masked: true`.
+ */
+export function projectLiveExplanationForOutput<
+  ExplanationShape extends {
+    capturedFacts: { path: string; value: ConfiguredFactValue }[]
+    learningSummary?: LearningSummary
+  },
+>(
+  explanation: ExplanationShape,
+  stopInspections: readonly DeclaredInspectionSpec[],
+  secrets: ReadonlySet<string>,
+): ExplanationShape {
+  if (secrets.size === 0) return explanation
+  const { capturedFacts, learningSummary, ...rest } = explanation
+  const projectedSummary = projectLearningSummaryTerminalRefs(
+    learningSummary,
+    secrets,
+  )
+  const maskedRest = maskLearnerSecretData(rest, secrets)
+  const maskedSummary =
+    projectedSummary !== undefined
+      ? maskLearnerSecretData(projectedSummary, secrets)
+      : undefined
+  return {
+    ...maskedRest,
+    ...(maskedSummary !== undefined ? { learningSummary: maskedSummary } : {}),
+    capturedFacts: projectLiveExplanationFactsForResource(
+      capturedFacts,
+      stopInspections,
+      secrets,
+      true,
+    ),
+  } as ExplanationShape
+}
+
+/** Refuses an unpaged pre-masked resource URI if the full URI itself equals an active learner secret. */
+export function assertSafeUnpagedResourceUri(
+  uri: string,
+  secrets: ReadonlySet<string>,
+): void {
+  if (secrets.size > 0 && secrets.has(uri))
+    throw new StudyError(
+      'EVIDENCE_UNAVAILABLE',
+      'A resource URI matches an active learner secret and cannot be served safely.',
+    )
 }
 
 /** Projects a learning summary's terminal step references so any `captureHash` colliding with `secrets` is emitted as `captureHashRedacted: true` before `protocol.ts`'s `GENERATED_VALUE_KEYS` skips `reference` whole. */

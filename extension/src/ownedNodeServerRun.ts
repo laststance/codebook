@@ -328,16 +328,20 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   }
 
   /**
-   * Adds values to the run's secrets immediately and, when wired to {@link StudyService}, awaits exclusive window-wide registration on {@link SecretWriteGate}.
+   * Registers newly entered values on {@link SecretWriteGate} before exposing them on `this.secrets` so `service.learnerSecretsOfRuns()` never publishes a new secret ahead of `secretEpoch`.
    * @param values - The typed secret or the cookie mask values; empty strings are ignored.
-   * @returns `undefined` when no async registration callback is wired, else a promise settling once registration completes.
+   * @returns `undefined` when no async registration callback is wired, else a promise settling once registration completes and `this.secrets` is updated.
    */
   private registerSecrets(values: Iterable<string>): Promise<void> | undefined {
     const nonEmpty = [...values].filter((value) => value !== '')
     if (nonEmpty.length === 0) return undefined
-    this.addSecrets(nonEmpty)
-    if (!this.input.registerLearnerSecrets) return undefined
-    return this.input.registerLearnerSecrets(nonEmpty).then(() => undefined)
+    if (!this.input.registerLearnerSecrets) {
+      this.addSecrets(nonEmpty)
+      return undefined
+    }
+    return this.input.registerLearnerSecrets(nonEmpty).then(() => {
+      this.addSecrets(nonEmpty)
+    })
   }
 
   /**
@@ -936,6 +940,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       return undefined
     }
     return registered.then(() => {
+      if (token !== this.requestToken) return
       this.endOutputHold('release')
     })
   }
