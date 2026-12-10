@@ -1708,12 +1708,20 @@ export class RecordingStore {
         (format) => format.version === version,
       )!,
       directory = join(this.learningDirectory, storage.directory)
-    await ensureDurableDirectory(directory, this.learningDirectory)
-    const standing = await lstat(directory)
-    if (!standing.isDirectory())
+    // Match `makeStorageFolder` so a symlink or non-directory at the recording root always surfaces `describeNoStorageFolder` instead of a generic creation or sync refusal.
+    const refusedCreation: unknown = await ensureDurableDirectory(
+      directory,
+      this.learningDirectory,
+    ).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    const standing = await lstat(directory).catch(() => undefined)
+    if (standing && !standing.isDirectory())
       throw new Error(
         describeNoStorageFolder('Recording root', directory, standing),
       )
+    if (refusedCreation !== undefined) throw refusedCreation
   }
 }
 
