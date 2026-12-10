@@ -105,3 +105,73 @@ export class SecretWriteGate {
     }
   }
 }
+
+/** Control hooks providing a secret snapshot and shared write permit when {@link ConfiguredBrowserRun} runs inside {@link StudyService}. */
+interface SecretWriteGateControl<
+  Snapshot extends { readonly secrets: ReadonlySet<string> },
+> {
+  readonly snapshotLearnerSecrets?: () => Snapshot
+  readonly withSecretWritePermit?: (
+    snapshot: Snapshot,
+    work: () => Promise<void>,
+  ) => Promise<void>
+}
+
+/** Retries `work` under `withPermit` up to `maxAttempts` times whenever {@link StaleSecretSnapshotError} fires; called by {@link runUnderSecretWriteGate}. */
+async function retrySecretWritePermit<
+  Snapshot extends { readonly secrets: ReadonlySet<string> },
+>(
+  snapshot: () => Snapshot,
+  withPermit: (snapshot: Snapshot, work: () => Promise<void>) => Promise<void>,
+  extraSecrets: ReadonlySet<string>,
+  maxAttempts: number,
+  work: (secrets: ReadonlySet<string>) => Promise<void>,
+): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    const current = snapshot()
+    const merged = new Set<string>([...extraSecrets, ...current.secrets])
+    try {
+      await withPermit(current, () => work(merged))
+      return
+    } catch (error) {
+      const canRetry =
+        error instanceof StaleSecretSnapshotError && attempt + 1 < maxAttempts
+      if (!canRetry) throw error
+    }
+  }
+}
+
+/**
+ * Runs a private-evidence disk write under {@link SecretWriteGate} when `control` supplies both hooks, retrying up to `maxAttempts` times on {@link StaleSecretSnapshotError}, or falls back to `fallbackSecrets()` for standalone runs without a service gate.
+ * Why it exists: {@link ConfiguredBrowserRun} persists private evidence files (`runtime.json`, `snapshot.json`) under the same stale-epoch retry policy as durable checkpoints while keeping retry and fallback branching cohesive and unit-testable.
+ * @param control - Optional service control exposing `snapshotLearnerSecrets` and `withSecretWritePermit`.
+ * @param extraSecrets - Run-local secrets merged with the window snapshot.
+ * @param fallbackSecrets - Returns the secret set when no gate control is attached.
+ * @param maxAttempts - Maximum attempts before propagating {@link StaleSecretSnapshotError}.
+ * @param work - Disk-write callback receiving the merged secret set.
+ * @returns Resolves once `work` finishes under a valid permit (or standalone fallback).
+ * @example await runUnderSecretWriteGate(control, localSecrets, () => windowSecrets, 8, (secrets) => save(secrets))
+ */
+export async function runUnderSecretWriteGate<
+  Snapshot extends { readonly secrets: ReadonlySet<string> },
+>(
+  control: SecretWriteGateControl<Snapshot> | undefined,
+  extraSecrets: ReadonlySet<string>,
+  fallbackSecrets: () => ReadonlySet<string>,
+  maxAttempts: number,
+  work: (secrets: ReadonlySet<string>) => Promise<void>,
+): Promise<void> {
+  const snapshot = control?.snapshotLearnerSecrets
+  const withPermit = control?.withSecretWritePermit
+  if (!snapshot || !withPermit) {
+    await work(fallbackSecrets())
+    return
+  }
+  await retrySecretWritePermit(
+    snapshot,
+    withPermit,
+    extraSecrets,
+    maxAttempts,
+    work,
+  )
+}

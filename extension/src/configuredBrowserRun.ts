@@ -547,7 +547,7 @@ import {
 import { sealAppLibraryStop } from './utils/sealAppLibraryStop'
 import { sealLibraryStop, type LibraryStopLayer } from './utils/sealLibraryStop'
 import { sealPagesServerStop } from './utils/sealPagesServerStop'
-import { StaleSecretSnapshotError } from './utils/secretWriteGate'
+import { runUnderSecretWriteGate } from './utils/secretWriteGate'
 import { selfDeclaredInspectionHint } from './utils/selfDeclaredInspectionHint'
 import {
   createPackedLibraryFiles,
@@ -20019,30 +20019,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private async writeWithSecretPermit(
     work: (secrets: ReadonlySet<string>) => Promise<void>,
   ): Promise<void> {
-    const snapshotFn = this.options.control?.snapshotLearnerSecrets
-    const permitFn = this.options.control?.withSecretWritePermit
-    if (!snapshotFn || !permitFn) {
-      await work(this.windowLearnerSecrets())
-      return
-    }
-    for (let attempt = 0; ; attempt += 1) {
-      const secretSnapshot = snapshotFn()
-      const secrets = new Set<string>([
-        ...this.learnerSecrets,
-        ...secretSnapshot.secrets,
-      ])
-      try {
-        await permitFn(secretSnapshot, () => work(secrets))
-        return
-      } catch (error) {
-        if (
-          error instanceof StaleSecretSnapshotError &&
-          attempt + 1 < MAX_SECRET_EPOCH_RETRIES
-        )
-          continue
-        throw error
-      }
-    }
+    await runUnderSecretWriteGate(
+      this.options.control,
+      this.learnerSecrets,
+      () => this.windowLearnerSecrets(),
+      MAX_SECRET_EPOCH_RETRIES,
+      work,
+    )
   }
   /** Saves private run/definition evidence without changing public storage or learner understanding. @example await this.persist() */
   private async persist(): Promise<void> {

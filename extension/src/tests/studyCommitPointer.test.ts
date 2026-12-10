@@ -23,6 +23,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { buildRecordingContext } from '../utils/buildRecordingContext'
 import { ensureDurableDirectory } from '../utils/ensureDurableDirectory'
 import {
+  runUnderSecretWriteGate,
   SecretWriteGate,
   StaleSecretSnapshotError,
 } from '../utils/secretWriteGate'
@@ -95,6 +96,115 @@ test('SecretWriteGate serializes exclusive registration against shared write per
   await assert.rejects(staleDuringWait, StaleSecretSnapshotError)
   assert.deepEqual(order, ['permit-1-start', 'permit-1-end', 'register-secret'])
   assert.equal(await gate.withWritePermit(1, async () => 'fresh'), 'fresh')
+})
+
+// Value: protects=runUnderSecretWriteGate falls back without a control gate, retries on StaleSecretSnapshotError with merged window + local secrets, rethrows once attempts exhaust, and never retries unrelated errors; fails_when=fallback skips work, a stale epoch skips retry, retries past maxAttempts, or swallows a non-stale write error; no_claim=live browser file-system scheduling
+test('runUnderSecretWriteGate handles standalone fallback, retries stale epochs with refreshed secrets, and stops at the attempt cap or non-stale errors', async () => {
+  // Arrange
+  let epoch = 0
+  const windowSecrets = new Set<string>(['first-value'])
+  const seenOnWrite: string[][] = []
+
+  // Act & Assert 0: standalone runs without both gate hooks use fallbackSecrets directly.
+  await runUnderSecretWriteGate(
+    undefined,
+    new Set(['local-value']),
+    () => new Set(['fallback-value']),
+    3,
+    async (secrets) => {
+      seenOnWrite.push([...secrets].sort())
+    },
+  )
+  await runUnderSecretWriteGate(
+    {
+      snapshotLearnerSecrets: () => ({ epoch: 0, secrets: new Set<string>() }),
+    },
+    new Set(),
+    () => new Set(['partial-fallback']),
+    3,
+    async (secrets) => {
+      seenOnWrite.push([...secrets].sort())
+    },
+  )
+  assert.deepEqual(seenOnWrite, [['fallback-value'], ['partial-fallback']])
+  seenOnWrite.length = 0
+
+  // Act 1: first permit throws StaleSecretSnapshotError after a new secret enters; second succeeds with both secrets merged.
+  await runUnderSecretWriteGate(
+    {
+      snapshotLearnerSecrets: () => ({
+        epoch,
+        secrets: new Set(windowSecrets),
+      }),
+      withSecretWritePermit: async (snap, work) => {
+        if (snap.epoch === 0) {
+          epoch = 1
+          windowSecrets.add('second-value')
+          throw new StaleSecretSnapshotError(0, 1)
+        }
+        await work()
+      },
+    },
+    new Set(['local-value']),
+    () => new Set(),
+    3,
+    async (secrets) => {
+      seenOnWrite.push([...secrets].sort())
+    },
+  )
+
+  // Assert 1
+  assert.deepEqual(seenOnWrite, [
+    ['first-value', 'local-value', 'second-value'],
+  ])
+
+  // Act & Assert 2: exhausting maxAttempts propagates StaleSecretSnapshotError.
+  let exhaustedCalls = 0
+  await assert.rejects(
+    () =>
+      runUnderSecretWriteGate(
+        {
+          snapshotLearnerSecrets: () => ({
+            epoch: 0,
+            secrets: new Set<string>(),
+          }),
+          withSecretWritePermit: async () => {
+            exhaustedCalls += 1
+            throw new StaleSecretSnapshotError(0, 1)
+          },
+        },
+        new Set(),
+        () => new Set(),
+        2,
+        async () => {},
+      ),
+    StaleSecretSnapshotError,
+  )
+  assert.equal(exhaustedCalls, 2)
+
+  // Act & Assert 3: non-stale errors propagate on the first attempt without retrying.
+  let nonStaleCalls = 0
+  await assert.rejects(
+    () =>
+      runUnderSecretWriteGate(
+        {
+          snapshotLearnerSecrets: () => ({
+            epoch: 0,
+            secrets: new Set<string>(),
+          }),
+          withSecretWritePermit: async () => {
+            nonStaleCalls += 1
+            throw new Error('disk write failed')
+          },
+        },
+        new Set(),
+        () => new Set(),
+        3,
+        async () => {},
+      ),
+    /disk write failed/,
+  )
+  assert.equal(nonStaleCalls, 1)
 })
 
 // Value: protects=Cycle 0172 Task 3 ensureDurableDirectory syncs ancestor chain even when directories already existed before this process arrived; fails_when=existing directories throw or fail to become durable; no_claim=kernel disk-controller durability guarantees
