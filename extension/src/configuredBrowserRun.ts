@@ -91,6 +91,7 @@ import {
   REPOSITORY_SCRIPT_DIAGNOSTIC_LIMIT,
   SECRET_FRAME_SOURCE_URL,
   STOP_IMAGE_APPLICATION_NOT_YET_AVAILABLE_TEXT,
+  CAPTURE_UNAVAILABLE_REASON,
   PAGE_DOCUMENT_READ_TIMEOUT_MS,
   PAGE_PAINT_ENTRIES_EXPRESSION,
   PAGE_PAINT_READ_TIMEOUT_MS,
@@ -19011,7 +19012,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.evidence.record('capture.unavailable', {
         phase,
         pause,
-        reason: 'application-not-yet-available',
+        // The journal keeps this code's bytes under any learner secret ({@link maskJournalDetail} reads the same closed set).
+        reason: CAPTURE_UNAVAILABLE_REASON.applicationNotYetAvailable,
       })
       return
     }
@@ -19037,7 +19039,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
             phase,
             pause,
             timeoutMs: CAPTURE_TIMEOUT_MS,
-            reason: 'page-not-drawn',
+            reason: CAPTURE_UNAVAILABLE_REASON.pageNotDrawn,
           })
           return
         }
