@@ -34,11 +34,6 @@ const interpretationDetailSchema = z.object({
   id: z.uuid(),
   snapshotId: z.string(),
 })
-/** The detail of a `snapshot.committed` entry; a journal written before Cycle 0171 names no `pausedWallMs`. */
-const committedSnapshotDetailSchema = z.object({
-  snapshotId: z.string(),
-  pausedWallMs: z.number().finite().positive().optional(),
-})
 
 /** One capture entry of a phase and pause, with its detail read by {@link phaseDetailSchema}. */
 type PhaseRecord = RecordedEvent & { detail: z.infer<typeof phaseDetailSchema> }
@@ -74,37 +69,8 @@ function missedImageOf(
 }
 
 /**
- * Gives the wall time at which the run first received a stop's pause, for that stop's phase whose image was never taken: the `pausedWallMs` of the stop's `snapshot.committed` entry, when it is no later than the wall time of the stop's commit (the observation's `capturedAt`).
- * Why it exists: at a stop without an image the replay shows a frame the browser captured from the pause on and replaces an earlier one with the stop's reason ({@link projectRecording}). The decision takes the browser's own capture time of the frame, not the time the run received it: a frame drawn before the pause can arrive after it (Cycle 0171, `/gstack-ship` pass 1, outside voice), so a pause time on the run's journal clock let it show at the stop. A phase with an image keeps no pause time, because Codebook 0.2.166 and older refuse the key (decision D2). A pause time later than the commit's wall time is written by a run whose machine's wall clock stepped back between the pause's receipt and the commit; it is not kept, so that stop keeps the released rule of the image request, and the context never carries the pair {@link validateRecordingContext} refuses (Cycle 0171, `/gstack-ship` fixing cycle 1). Called by {@link buildRecordingContext} for each phase entry.
- * @param events - The run's journal.
- * @param observation - The phase's observation, with its id and the wall time of its commit; `undefined` for a phase of no stop.
- * @param hasPixels - Whether the phase's image arrived (`capture.response-received`).
- * @returns
- * - The `pausedWallMs` the stop's `snapshot.committed` entry names, for a stop's phase without pixels, when it is at or before the observation's `capturedAt`
- * - `undefined` for a phase of no stop, a phase with pixels, a journal whose entry names no `pausedWallMs` (a run of Codebook 0.2.166 or older), or a pause time later than the commit's wall time (or a `capturedAt` that parses as no time)
- * @example pausedWallMsOf([{ type: 'snapshot.committed', elapsedMs: 4600, detail: { snapshotId: 'server-session:1', pausedWallMs: Date.parse('2026-09-20T00:00:01.000Z') } }], { id: 'server-session:1', capturedAt: '2026-09-20T00:00:04.600Z' }, false) // => Date.parse('2026-09-20T00:00:01.000Z'); with capturedAt '2026-09-20T00:00:00.900Z' it gives undefined
- */
-function pausedWallMsOf(
-  events: readonly RecordedEvent[],
-  observation: { id: string; capturedAt: string } | undefined,
-  hasPixels: boolean,
-): number | undefined {
-  // Only a stop's phase without an image keeps its pause time.
-  if (!observation || hasPixels) return undefined
-  const journaled = events
-    .filter((event) => event.type === 'snapshot.committed')
-    .map((event) => committedSnapshotDetailSchema.safeParse(event.detail).data)
-    .find((committed) => committed?.snapshotId === observation.id)?.pausedWallMs
-  // A pause time later than the commit's wall time (the wall clock stepped back between them) is not kept; written as "at or before" so that a capturedAt that parses as no number keeps none too, as the validator refuses it.
-  return journaled !== undefined &&
-    journaled <= Date.parse(observation.capturedAt)
-    ? journaled
-    : undefined
-}
-
-/**
  * Joins committed study facts to their own receipt times for {@link RecordingStore}; later interpretations never backdate.
- * Why the journal comes as it was journaled: the context joins on the journal's generated fields (an entry's `type`, a capture's `phase`, `pause` and `snapshotId`), and a learner secret entered later in the run (`committed`, `paused`, `server`) masked them at the next save, so the stop lost its pause time, its image request or its phase, the store refused the new context ("Recorded phase availability changed.") and the replay was left without its recorded source and values (Cycle 0171, `/gstack-ship` pass 1, Codex structured P1 and outside voice 1). The only free text the context copies from the journal, a failed capture's reason, passes `maskText`; every other value it takes is a number, a hash its schema checks by pattern, or an identity compared with the saved study, which is masked already. A stop's pause wall time is written only when it is no later than the wall time of the stop's commit, so a run whose wall clock stepped back between the two keeps the image-request rule at that stop instead of writing a context the store refuses ({@link pausedWallMsOf}). Called by {@link StudyService.saveRecordingContext} at each saved checkpoint.
+ * Why the journal comes as it was journaled: the context joins on the journal's generated fields (an entry's `type`, a capture's `phase` and `pause`, an explanation's `snapshotId`), and a learner secret entered later in the run (`requested`, `paused`, `server`) masked them at the next save, so the stop lost its image request or its phase, the store refused the new context ("Recorded phase availability changed.") and the replay was left without its recorded source and values (Cycle 0171, `/gstack-ship` pass 1, Codex structured P1 and outside voice 1). The only free text the context copies from the journal, a failed capture's reason, passes `maskText`; every other value it takes is a number, a hash its schema checks by pattern, or an identity compared with the saved study, which is masked already. Called by {@link StudyService.saveRecordingContext} at each saved checkpoint.
  * @param input - The saved study of the checkpoint.
  * @param events - The run's journal, as the run journaled it (the journal masks learner secrets known at each write).
  * @param historyRevision - The checkpoint's history revision.
@@ -155,7 +121,6 @@ export function buildRecordingContext(
         isDeepStrictEqual(observation.pause, pixels.detail.pause)
       phases.push({
         phase,
-        pausedWallMs: pausedWallMsOf(events, observation, pixels !== undefined),
         requestedMs: request?.elapsedMs,
         pixelsMs: pixels?.elapsedMs,
         hash: pixels?.detail.hash,

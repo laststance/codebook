@@ -298,32 +298,40 @@ test('the README describes module-evaluation pauses, preparation labels, the not
   assert.equal(section.includes('never at module scope'), false)
 })
 
-// Value: protects=Issue 429 Task 6, clauses (b) and (c), the review round's withheld clause (ocr4) and /gstack-ship fixing cycle 1 (outside voice 2): the README's replay sentences for a stop without an image say that a frame the browser drew at or after the moment Codebook received the stop's pause shows, that a stop whose image was withheld shows its withheld sentence there too in a recording of any version, that a recording of Codebook 0.2.166.0 or older (no pause time) shows a frame only from the image request on, that a recording of 0.2.165.0 or older now shows the stop's reason too, and that Codebook 0.2.166.0, and 0.2.165.0 or older for a study it can read, show a recording of 0.2.167.0 with such a stop (other than one whose pixels arrived before its capture failed) without its recorded source and values, show the Book's links to it as unavailable and serve its recording resource without a context (fixing cycle 1, specialist 2 = adversarial-native 1: their readContext refuses the phase key for every caller, so repositoryBook.ts words the link "Recording unavailable: …" and readRecordingResource.ts gives no contextUri, as c297ba357 and fa7e52a12 read), in the paragraph's one version spelling (the review round's version sentences, ocr4); fails_when=a clause leaves the Server renders section, the Cycle 0170 sentence that replaced every frame of the inspection stays, the earlier sentence that let any frame recorded during the pause show (whose time the run gave as the frame's arrival) stays, or the sentence that said 0.2.166 and older open such a study as before (untrue of 0.2.165.0 for a format 27 study) returns; no_claim=the replay's behaviour (studyFormat27.test.ts and the Task 3 tests) and an older Codebook binary, which no test runs
-test('the README says which frame the replay shows at a stop without an image in new and older recordings, and what older Codebook shows of a new one', async () => {
+// Value: protects=Issue 429 Task 3 and the review round's withheld clause (ocr4), with Task 2 closed by evidence in /gstack-ship fixing cycle 2 (the pause time is withdrawn): the README's replay sentences for a stop without an image state the released rule (the stop's reason instead of an earlier frame; a frame recorded once Codebook asked for the stop's image still shows, one recorded between the pause and that request is replaced too), that a stop whose image was withheld shows its withheld sentence there too in a recording of any version, and that a recording of Codebook 0.2.165.0 or older now shows the stop's reason too, each worded by when Codebook received a frame; and the paragraph about a stop the paused page cannot draw in time states the same cutoff (it said the replay shows the frame recorded before that stop, untrue since Codebook 0.2.166.0); fails_when=a clause leaves the Server renders section, the timeout paragraph loses the cutoff, or a sentence of the withdrawn pause time returns (a frame the browser drew at or after the moment Codebook received the stop's pause; a recording of 0.2.166.0 or older holding no time of the pause; an older Codebook showing a recording of this version without its recorded source and values, which is untrue once no context key is added); no_claim=the replay's behaviour (studyFormat27.test.ts and the Task 3 tests) and an older Codebook binary, which no test runs
+test('the README says which frame the replay shows at a stop without an image, in new recordings and in those of 0.2.165.0 or older', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
   const start = readme.indexOf('## Server renders in a Next.js app')
   const section = readme.slice(start, readme.indexOf('\n## ', start + 1))
   // Act
   const missing = [
-    "shows that reason in the Application pane for the stop's paused interval, unless the recording holds a frame the browser drew at or after the moment Codebook received the stop's pause, which then shows from its own time",
+    "shows that reason in the Application pane for the stop's paused interval instead of an earlier frame",
+    "A frame recorded once Codebook asked for the stop's image still shows from its own time; one recorded between the pause and that request, while Codebook reads the stop's values, is replaced too",
     'A stop whose image was withheld shows its withheld sentence there too, in a recording of any version',
-    "A recording saved by Codebook 0.2.166.0 or older holds no time of the pause, so at such a stop it shows a frame only from the moment Codebook asked for the stop's image",
-    'A recording saved by Codebook 0.2.165.0 or older now shows that reason too, where it showed a frame from before the pause',
-    "Codebook 0.2.166.0, and 0.2.165.0 or older for a study it can read, play the film of a recording that Codebook 0.2.167.0 saved with a stop that has no image, other than one whose pixels arrived before its capture failed, but show it without its recorded source and values, show the Book's links to it as unavailable, and serve its recording resource without a context; the saved study itself opens as before",
+    "A recording saved by Codebook 0.2.165.0 or older now shows that reason too, where it showed a frame recorded before Codebook asked for the stop's image",
   ].filter((phrase) => !section.includes(phrase))
   // Assert
   assert.ok(start > -1)
   assert.deepEqual(missing, [])
+  assert.ok(
+    readme.includes(
+      "the run goes on and ends partial; the replay shows that reason at the stop, unless the recording holds a frame Codebook received from the moment it asked for the stop's image, which then shows from its own time",
+    ),
+  )
+  assert.equal(
+    readme.includes('the replay shows the frame recorded before that stop'),
+    false,
+  )
   assert.equal(
     section.includes(
-      "one recorded between the pause and that request, while Codebook reads the stop's values, is replaced too",
+      'a frame the browser drew at or after the moment Codebook received the stop',
     ),
     false,
   )
+  assert.equal(section.includes('holds no time of the pause'), false)
   assert.equal(
-    section.includes('Codebook 0.2.166 and older play the film'),
+    section.includes('without its recorded source and values'),
     false,
   )
-  assert.equal(section.includes("a frame from the stop's own pause"), false)
 })

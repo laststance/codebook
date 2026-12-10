@@ -71,7 +71,7 @@ async function saveCheckpoint(
  * Runs the entry load's Pages server stop in a recorded service, saves a checkpoint at the pause, continues it, has the learner type `secret` in the next operation and saves the result's checkpoint; the editor saves the same two checkpoints.
  * @param context - The test.
  * @param secret - What the learner types after the first checkpoint.
- * @param image - `timed out`: the page draws no image within 3 s and the paint read is refused, so the stop's image reads failed with the server sentence and the stop keeps its pause time; `captured`: the stop's image arrives.
+ * @param image - `timed out`: the page draws no image within 3 s and the paint read is refused, so the stop's image reads failed with the server sentence; `captured`: the stop's image arrives.
  * @returns The second context save's receipt, the stop's phase in the first saved context, and `readStored`, which reads the stop's phase and the history revision of the context stored at the end.
  * @example const saved = await serverStopSavedAroundSecret(context, 'committed', 'timed out')
  */
@@ -137,9 +137,9 @@ async function serverStopSavedAroundSecret(
   }
 }
 
-// Value: protects=/gstack-ship pass 1 of Cycle 0171 (Codex structured P1 = outside voice 1, the reviewer's probe checks/probe-mask-type.out): a learner secret typed after a server stop without an image was saved, whose word occurs in a generated field the replay context joins on (committed in the entry type snapshot.committed, requested in capture.requested), leaves the next context save accepted, and the stop's phase there keeps its phase, image request, pause wall time and reason as the first save held them; fails_when=the service masks the whole journal before it builds the context (snapshot.[masked] drops the pause time, capture.[masked] the request, saveContext refuses with "Recorded phase availability changed." and the replay is left without source and values); no_claim=the secrets paused and server at a stop without an image (each server stop's sentence holds both words, so the study writer masks the saved sentence at the next checkpoint and the library refuses it: reported apart), a secret typed before the stop (the journal masks the phase at write, the same in every save), a real Next server or Chrome (the stand-in page and server pause on command), and the replay's drawing
+// Value: protects=/gstack-ship pass 1 of Cycle 0171 (Codex structured P1 = outside voice 1, the reviewer's probe checks/probe-mask-type.out): a learner secret typed after a server stop without an image was saved, whose word occurs in a generated journal field (requested in the entry type capture.requested, which the replay context joins on; committed in snapshot.committed, which it no longer reads since fixing cycle 2 withdrew the pause time), leaves the next context save accepted, and the stop's phase there keeps its phase, image request and reason as the first save held them; fails_when=the service masks the whole journal before it builds the context (capture.[masked] drops the request, saveContext refuses with "Recorded phase availability changed." and the replay is left without source and values); no_claim=the secrets paused and server at a stop without an image (each server stop's sentence holds both words, so the study writer masks the saved sentence at the next checkpoint and the library refuses it: reported apart), a secret typed before the stop (the journal masks the phase at write, the same in every save), a real Next server or Chrome (the stand-in page and server pause on command), and the replay's drawing
 for (const secret of ['committed', 'requested'] as const)
-  test(`a learner secret "${secret}" typed after a server stop without an image was saved keeps that stop's phase, image request and pause time in the next saved context`, async (context) => {
+  test(`a learner secret "${secret}" typed after a server stop without an image was saved keeps that stop's phase, image request and reason in the next saved context`, async (context) => {
     // Arrange and Act
     const { secondReceipt, firstPhase, readStored } =
       await serverStopSavedAroundSecret(context, secret, 'timed out')
@@ -153,25 +153,14 @@ for (const secret of ['committed', 'requested'] as const)
     assert.equal(stored.revision, 2)
     assert.equal(firstPhase?.phase, 'paused-server')
     assert.equal(typeof firstPhase?.requestedMs, 'number')
-    assert.equal(typeof firstPhase?.pausedWallMs, 'number')
     assert.equal(firstPhase?.reason, SERVER_UNAVAILABLE_SENTENCE)
     assert.deepEqual(
-      [
-        stored.phase?.phase,
-        stored.phase?.requestedMs,
-        stored.phase?.pausedWallMs,
-        stored.phase?.reason,
-      ],
-      [
-        firstPhase?.phase,
-        firstPhase?.requestedMs,
-        firstPhase?.pausedWallMs,
-        firstPhase?.reason,
-      ],
+      [stored.phase?.phase, stored.phase?.requestedMs, stored.phase?.reason],
+      [firstPhase?.phase, firstPhase?.requestedMs, firstPhase?.reason],
     )
   })
 
-// Value: protects=/gstack-ship pass 1 of Cycle 0171 (Codex structured P1 = outside voice 1): a learner secret typed after a server stop was saved, whose word occurs in the stop's generated phase name paused-server (paused, server), leaves the next context save accepted, and the stop's phase there keeps its image request, its pixels' time and hash; fails_when=the service masks the whole journal before it builds the context (paused-[masked] or [masked]-server joins no capture entry, the phase loses its request and pixels, saveContext refuses with "Recorded phase availability changed."); no_claim=a stop without an image for these two secrets (the library refuses the study checkpoint first: reported apart), the pause time (a stop whose image arrived keeps none, decision D2), and a real Next server or Chrome
+// Value: protects=/gstack-ship pass 1 of Cycle 0171 (Codex structured P1 = outside voice 1): a learner secret typed after a server stop was saved, whose word occurs in the stop's generated phase name paused-server (paused, server), leaves the next context save accepted, and the stop's phase there keeps its image request, its pixels' time and hash; fails_when=the service masks the whole journal before it builds the context (paused-[masked] or [masked]-server joins no capture entry, the phase loses its request and pixels, saveContext refuses with "Recorded phase availability changed."); no_claim=a stop without an image for these two secrets (the library refuses the study checkpoint first: reported apart), and a real Next server or Chrome
 for (const secret of ['paused', 'server'] as const)
   test(`a learner secret "${secret}" typed after a server stop was saved keeps that stop's phase, image request and pixels in the next saved context`, async (context) => {
     // Arrange and Act
@@ -189,7 +178,6 @@ for (const secret of ['paused', 'server'] as const)
     assert.equal(typeof firstPhase?.requestedMs, 'number')
     assert.equal(typeof firstPhase?.pixelsMs, 'number')
     assert.match(firstPhase?.hash ?? '', /^[a-f0-9]{64}$/)
-    assert.equal(firstPhase?.pausedWallMs, undefined)
     assert.deepEqual(
       [
         stored.phase?.phase,
@@ -206,8 +194,8 @@ for (const secret of ['paused', 'server'] as const)
     )
   })
 
-// Value: protects=/gstack-ship pass 1 of Cycle 0171 (Codex structured P1 = outside voice 1), the one free text the replay context copies from the journal: a failed capture's reason that holds a learner secret is masked in the context by the masker the builder is given, while the entry's type, phase and pause, read as journaled, still join the reason, the image request and the pause time to the stop; fails_when=the builder copies the reason unmasked from the journal as journaled (the secret reaches the stored context), or masks the generated fields it joins on; no_claim=the service's masker itself (maskLearnerSecretText stands in for StudyService.maskLearnerSecretsInText, which calls it with every run's secrets) and a real run's failure text; the journal is written by hand
-test("a failed capture's reason that holds a learner secret is masked in the replay context, and the stop keeps its request and pause time", () => {
+// Value: protects=/gstack-ship pass 1 of Cycle 0171 (Codex structured P1 = outside voice 1), the one free text the replay context copies from the journal: a failed capture's reason that holds a learner secret is masked in the context by the masker the builder is given, while the entry's type, phase and pause, read as journaled, still join the reason and the image request to the stop; fails_when=the builder copies the reason unmasked from the journal as journaled (the secret reaches the stored context), or masks the generated fields it joins on; no_claim=the service's masker itself (maskLearnerSecretText stands in for StudyService.maskLearnerSecretsInText, which calls it with every run's secrets) and a real run's failure text; the journal is written by hand
+test("a failed capture's reason that holds a learner secret is masked in the replay context, and the stop keeps its request", () => {
   // Arrange: the server stop of the shared cross-runtime study, whose screenshot failed with a text that holds the secret
   const crossRuntime = createCrossRuntimeStudy()
   const study: ConfiguredStudy = {
@@ -248,16 +236,6 @@ test("a failed capture's reason that holds a learner secret is masked in the rep
         reason: 'Screenshot refused while the field showed tulip-meadow.',
       },
     },
-    {
-      sequence: 3,
-      type: 'snapshot.committed',
-      elapsedMs: 4000,
-      wallTime: '2026-09-20T00:00:04.000Z',
-      detail: {
-        snapshotId: 'server-session:1',
-        pausedWallMs: Date.parse('2026-09-20T00:00:01.000Z'),
-      },
-    },
   ]
   // Act
   const built = buildRecordingContext(study, events, 1, (text) =>
@@ -272,7 +250,6 @@ test("a failed capture's reason that holds a learner secret is masked in the rep
     ),
     {
       phase: 'paused-server',
-      pausedWallMs: 1_789_862_401_000,
       requestedMs: 1500,
       snapshotId: 'server-session:1',
       failedMs: 1600,

@@ -853,7 +853,7 @@ type EntryNavigation = { document?: FrameDocument }
 type EventReceipt = {
   /** The receipt's place in the order the run received events: a count that only grows, so it orders two receipts whatever the wall clock does between them. */
   order: number
-  /** The wall time, in epoch milliseconds: the cut-off of a pause's `pageRequests` fact, whose requests carry wall times, and the `pausedWallMs` of the pause's `snapshot.committed` entry, which the replay compares with the browser's own capture time of a frame at a stop without an image (Cycle 0171). */
+  /** The wall time, in epoch milliseconds: the cut-off of a pause's `pageRequests` fact, whose requests carry wall times. */
   wallMs: number
   /** The main frame's committed document the run knew then; `undefined` before any commit since the entry was requested. */
   mainFrameDocument: FrameDocument | undefined
@@ -17853,7 +17853,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Seals actual configured values and renderer pixels only while the exact source-bound pause remains current, called by {@link onEvent} for an accepted debugger stop.
    * When the observation is committed it publishes, in one synchronous step, the snapshot, the status `paused-<participant>` and the ready snapshot that offers the continuation; until then the run's status is the one before the stop, so a read of the run never finds a paused state without its observation.
    * @param pause - The identity the pause gate gave the accepted stop.
-   * @param stoppedEvent - The adapter's `stopped` event of the pause. Its first receipt ({@link firstReceiptOf}) and the first receipt of the inspector's pause the stop is bound to give the pause's own receipt, the earlier of the two in the order the run received them ({@link pauseReceiptOf}), whose wall time cuts off the pause's `pageRequests` fact and is the `pausedWallMs` the stop's `snapshot.committed` entry names; a server stop's paint read is bound to the main frame's document noted then ({@link documentAtPauseOf}).
+   * @param stoppedEvent - The adapter's `stopped` event of the pause. Its first receipt ({@link firstReceiptOf}) and the first receipt of the inspector's pause the stop is bound to give the pause's own receipt, the earlier of the two in the order the run received them ({@link pauseReceiptOf}), whose wall time cuts off the pause's `pageRequests` fact; a server stop's paint read is bound to the main frame's document noted then ({@link documentAtPauseOf}).
    * @throws The failure that ends the run when the pause changed, its binding or frame is refused, or the evidence cannot be saved; a failed image or required inspection is thrown after the snapshot was committed, so its facts stay readable. A stop's image the page drew nothing for in time is not thrown: the stop commits and stays paused, its capture reads `failed` with {@link STOP_IMAGE_UNAVAILABLE_TEXT} (a server stop's with {@link SERVER_STOP_IMAGE_UNAVAILABLE_TEXT}), and the run goes on ({@link screenshotOrUnavailable}).
    * @example
    * ```ts
@@ -18076,8 +18076,6 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     const receipt = this.evidence.record('snapshot.committed', {
       snapshotId: `${pause.sessionId}:${pause.generation}`,
-      // The wall time the run first received the pause, before its inspection and its image request: at a stop without an image the replay shows a frame the browser drew from then on, by the browser's own capture time (Cycle 0171).
-      pausedWallMs: pauseReceipt.wallMs,
     })
     const snapshot: ConfiguredRuntimeSnapshot = {
       id: `${pause.sessionId}:${pause.generation}`,

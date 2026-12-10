@@ -34,7 +34,6 @@ const SERVER_PAUSE = { sessionId: 'server-session', generation: 1, threadId: 1 }
  * @param study - The saved study the recording belongs to.
  * @param version - The recording format, which the replay context's `version` must match.
  * @param frames - The recorded times of the film's stream frames.
- * @param drawnAt - When the browser captured each frame, as ISO wall times in the order of `frames`, carried as the frame's `browserTimestamp` in seconds; a frame past the list's end names no capture time.
  * @returns The film's verified index, which ends at 8,000 ms.
  * @example filmOf(study, stored.version, [3500]).entries[0]?.elapsedMs // => 3500
  */
@@ -42,7 +41,6 @@ function filmOf(
   study: ConfiguredStudy,
   version: RecordingIndex['header']['version'],
   frames: number[],
-  drawnAt: readonly string[] = [],
 ): RecordingIndex {
   return {
     header: {
@@ -64,23 +62,16 @@ function filmOf(
       sampleIntervalMs: 50,
       owner: { pid: 1, hostname: 'test', sessionId: study.instanceId },
     },
-    entries: frames.map((elapsedMs, order) => {
-      const capturedAt = drawnAt[order]
-      return {
-        type: 'frame' as const,
-        sequence: order + 1,
-        elapsedMs,
-        hash: sha256(`frame at ${elapsedMs} ms`),
-        byteLength: 68,
-        width: 1,
-        height: 1,
-        kind: 'stream' as const,
-        // A frame the list names a capture time for carries it in seconds, as the screencast does.
-        ...(capturedAt === undefined
-          ? {}
-          : { browserTimestamp: Date.parse(capturedAt) / 1_000 }),
-      }
-    }),
+    entries: frames.map((elapsedMs, order) => ({
+      type: 'frame' as const,
+      sequence: order + 1,
+      elapsedMs,
+      hash: sha256(`frame at ${elapsedMs} ms`),
+      byteLength: 68,
+      width: 1,
+      height: 1,
+      kind: 'stream' as const,
+    })),
     status: 'finalized',
     endMs: 8000,
     lastVerifiedMs: 8000,
@@ -405,7 +396,7 @@ test('with two observations of a phase an image entry that names no stop gives n
   ])
 })
 
-// Value: protects=review round of Cycle 0171 (ocr3, Medium): a stop whose required inspection failed before the run asked for its image (its saved image entry is failed with the inspection's failure; its phase holds no requestedMs) takes no reason at read time, so the replay at the stop still shows the frame the film recorded during its pause; fails_when=the inspection failure becomes the stop's reason, so the replay shows it in place of the page and, with no requestedMs, cuts off at the commit and hides the frame recorded at 3,500 ms; no_claim=the store's read path (it calls this helper) and a real run: the context is built by today's builder from a journal that holds no capture entry of the stop and no pause time (as a run of 0.2.166 or older writes it), the study is saved as partial as the other cases here, and the film is written by hand
+// Value: protects=review round of Cycle 0171 (ocr3, Medium): a stop whose required inspection failed before the run asked for its image (its saved image entry is failed with the inspection's failure; its phase holds no requestedMs) takes no reason at read time, so the replay at the stop still shows the frame the film recorded during its pause; fails_when=the inspection failure becomes the stop's reason, so the replay shows it in place of the page and, with no requestedMs, cuts off at the commit and hides the frame recorded at 3,500 ms; no_claim=the store's read path (it calls this helper) and a real run: the context is built by today's builder from a journal that holds no capture entry of the stop (as a run whose required inspection failed writes it), the study is saved as partial as the other cases here, and the film is written by hand
 test('a stop whose image was never requested takes no saved sentence, and the replay at the stop still shows the frame of its pause', () => {
   // Arrange
   const crossRuntime = createCrossRuntimeStudy()
@@ -444,59 +435,6 @@ test('a stop whose image was never requested takes no saved sentence, and the re
   })
   assert.equal(atStop.observation?.id, SERVER_STOP_ID)
   assert.equal(atStop.frame?.elapsedMs, 3500)
-  assert.equal(atStop.missing, undefined)
-})
-
-// Value: protects=/gstack-ship pass 1 of Cycle 0171 (specialist testing finding): a stop whose required inspection failed before the run asked for its image, in a run of this version (its snapshot.committed entry names pausedWallMs; the journal holds no capture entry of the stop), gets a phase with the pause time and no requestedMs, and that context passes validation, takes no reason at read time, and the replay at the stop shows the frame the browser drew during its pause; fails_when=validation refuses a pause time without an image request (the recording of every such run would lose its recorded source and values), or the phase takes a reason; no_claim=a real run: the journal and the film are written by hand and the study is saved as partial
-test('a stop whose image was never requested keeps its pause time, passes validation and shows the frame of its pause', () => {
-  // Arrange
-  const crossRuntime = createCrossRuntimeStudy()
-  const study: ConfiguredStudy = {
-    ...crossRuntime,
-    finalOutcome: 'partial',
-    captures: crossRuntime.captures.map((capture) =>
-      capture.snapshotId === SERVER_STOP_ID
-        ? {
-            phase: 'paused-server',
-            snapshotId: SERVER_STOP_ID,
-            status: 'failed',
-            reason: INSPECTION_FAILURE_SENTENCE,
-          }
-        : capture,
-    ),
-  }
-  const built = buildRecordingContext(
-    study,
-    journal({
-      type: 'snapshot.committed',
-      elapsedMs: 4000,
-      detail: {
-        snapshotId: SERVER_STOP_ID,
-        pausedWallMs: Date.parse('2026-09-20T00:00:03.700Z'),
-      },
-    }),
-    1,
-    (text) => text,
-  )
-  // Act
-  const stored = validateRecordingContext(
-    JSON.parse(JSON.stringify(built)),
-    study.workspaceKey,
-  )
-  const read = withSavedImageReasons(stored, study.captures)
-  const atStop = projectRecording(
-    filmOf(study, stored.version, [3800], ['2026-09-20T00:00:03.800Z']),
-    read,
-    4000,
-  )
-  // Assert
-  assert.deepEqual(read.phases[3], {
-    phase: 'paused-server',
-    pausedWallMs: 1_789_862_403_700,
-    snapshotId: SERVER_STOP_ID,
-  })
-  assert.equal(atStop.observation?.id, SERVER_STOP_ID)
-  assert.equal(atStop.frame?.elapsedMs, 3800)
   assert.equal(atStop.missing, undefined)
 })
 
@@ -589,8 +527,8 @@ test('the replay of an older recording at a stop whose saved image failed shows 
   assert.equal(atStop.missing, FAILED_SENTENCE)
 })
 
-// Value: protects=review round of Cycle 0171 (ocr4, Medium), kept by one rule: a stop whose image the run asked for and the secret frame gate withheld (journal capture.requested, then capture.withheld; the study saves the image absent with the gate's sentence; the phase holds requestedMs and pausedWallMs, as this version writes it, and no reason) takes the gate's sentence at read time, so the replay at the stop shows it in place of a frame the browser drew before the pause (received at 500 ms, captured at wall time 00:00:00.500; the pause at 00:00:01.000) and shows a frame drawn during the pause (received at 1,200 ms, captured at 00:00:01.200); fails_when=the withheld stop takes no reason (the frame from before its pause shows beside its values), the helper is limited to contexts without a pause time, or the sentence also replaces the frame drawn after pausedWallMs; no_claim=the store's read path, the film's own withheld gap (the recorder writes it when the screenshot is answered, after the request, so at the commit a real film usually shows that gap, which these films leave out), and a real run: the journal and the films are written by hand and the study is saved as partial
-test('a stop whose image was withheld after its request takes the withheld sentence, shown at the stop for a frame from before its pause and not for one from during it', () => {
+// Value: protects=review round of Cycle 0171 (ocr4, Medium), kept by one rule: a stop whose image the run asked for and the secret frame gate withheld (journal capture.requested, then capture.withheld; the study saves the image absent with the gate's sentence; the phase holds requestedMs and no reason) takes the gate's sentence at read time, so the replay at the stop shows it in place of a frame the run received before the image request (500 ms; the request at 1,500 ms) and shows a frame received after the request (1,600 ms), by the released rule; fails_when=the withheld stop takes no reason (the frame from before its request shows beside its values), or the sentence also replaces the frame received after the request; no_claim=when the browser drew either frame, the store's read path, the film's own withheld gap (the recorder writes it when the screenshot is answered, after the request, so at the commit a real film usually shows that gap, which these films leave out), and a real run: the journal and the films are written by hand and the study is saved as partial
+test('a stop whose image was withheld after its request takes the withheld sentence, shown at the stop for a frame from before its request and not for one from after it', () => {
   // Arrange
   const crossRuntime = createCrossRuntimeStudy()
   const study: ConfiguredStudy = {
@@ -627,14 +565,6 @@ test('a stop whose image was withheld after its request takes the withheld sente
                 reason: 'cross-origin-frame',
               },
             },
-            {
-              type: 'snapshot.committed',
-              elapsedMs: 4000,
-              detail: {
-                snapshotId: SERVER_STOP_ID,
-                pausedWallMs: Date.parse('2026-09-20T00:00:01.000Z'),
-              },
-            },
           ),
           1,
           (text) => text,
@@ -645,33 +575,27 @@ test('a stop whose image was withheld after its request takes the withheld sente
   )
   // Act
   const read = withSavedImageReasons(stored, study.captures)
-  const beforePauseOnly = projectRecording(
-    filmOf(study, stored.version, [500], ['2026-09-20T00:00:00.500Z']),
+  const beforeRequestOnly = projectRecording(
+    filmOf(study, stored.version, [500]),
     read,
     4000,
   )
-  const duringPause = projectRecording(
-    filmOf(
-      study,
-      stored.version,
-      [500, 1200],
-      ['2026-09-20T00:00:00.500Z', '2026-09-20T00:00:01.200Z'],
-    ),
+  const afterRequest = projectRecording(
+    filmOf(study, stored.version, [500, 1600]),
     read,
     4000,
   )
   // Assert
   assert.deepEqual(read.phases[3], {
     phase: 'paused-server',
-    pausedWallMs: 1_789_862_401_000,
     requestedMs: 1500,
     snapshotId: SERVER_STOP_ID,
     reason: WITHHELD_SENTENCE,
   })
-  assert.equal(beforePauseOnly.observation?.id, SERVER_STOP_ID)
-  assert.equal(beforePauseOnly.frame, undefined)
-  assert.equal(beforePauseOnly.missing, WITHHELD_SENTENCE)
-  assert.equal(duringPause.observation?.id, SERVER_STOP_ID)
-  assert.equal(duringPause.frame?.elapsedMs, 1200)
-  assert.equal(duringPause.missing, undefined)
+  assert.equal(beforeRequestOnly.observation?.id, SERVER_STOP_ID)
+  assert.equal(beforeRequestOnly.frame, undefined)
+  assert.equal(beforeRequestOnly.missing, WITHHELD_SENTENCE)
+  assert.equal(afterRequest.observation?.id, SERVER_STOP_ID)
+  assert.equal(afterRequest.frame?.elapsedMs, 1600)
+  assert.equal(afterRequest.missing, undefined)
 })

@@ -9,30 +9,6 @@ import { isCrossRuntimeStudy } from './isCrossRuntimeStudy'
 import { recordingOperationOf } from './recordingOperationOf'
 import { validateConfiguredStudyEvidence } from './validateConfiguredStudyEvidence'
 
-/**
- * Refuses a phase's pause time (`pausedWallMs`) that the run could not have written: one beside the phase's pixels, on a phase of no stop, or later than the wall time of the stop's commit (the observation's `capturedAt`).
- * Why it exists: the run notes the wall time at which it first received a stop's pause before it commits the stop, whose `snapshot.committed` entry stamps the observation's `capturedAt`, and writes it only on a phase without pixels (Cycle 0171), so these refusals reject what the run cannot write while the machine's wall clock does not step back between the two; when it did step back, {@link buildRecordingContext} writes no pause time on that phase (the stop keeps the image-request rule), so a context the run saves never meets the refusal against the commit, which only an edited context reaches. A pause time later than the commit could only hide frames: the replay shows a frame the browser captured from that time on at a stop without an image ({@link projectRecording}). A pause time that is too early cannot be refused: a queued pause can be received before an earlier stop's commit, so no earlier bound holds for every run. The image request is not compared: it is a time on the run's journal clock, another clock. Called by {@link validateRecordingContext} for each phase.
- * @param phase - One phase entry of the context.
- * @param observation - The observation the phase's `snapshotId` names; `undefined` for a phase of no stop.
- * @throws When `pausedWallMs` sits beside a `hash`, on a phase without a `snapshotId`, or later than the observation's `capturedAt` (or the `capturedAt` reads as no time).
- * @example assertPauseTimeFits({ phase: 'paused-server', snapshotId: 'server-session:1', pausedWallMs: Date.parse('2026-09-20T00:00:01.000Z') }, { capturedAt: '2026-09-20T00:00:04.600Z' }) // returns; with the pause at 00:00:04.700Z it throws
- */
-function assertPauseTimeFits(
-  phase: RecordingContext['phases'][number],
-  observation: { capturedAt: string } | undefined,
-): void {
-  const pausedWallMs = phase.pausedWallMs
-  // A phase without a pause time is as every context before Cycle 0171 wrote it.
-  if (pausedWallMs === undefined) return
-  if (phase.hash !== undefined)
-    throw new Error('Recording pause time sits beside its pixels.')
-  if (phase.snapshotId === undefined || !observation)
-    throw new Error('Recording pause time lacks its observation.')
-  // Written as "not at or before" so that a commit time that parses as no number refuses too.
-  if (!(pausedWallMs <= Date.parse(observation.capturedAt)))
-    throw new Error('Recording pause time follows its observation.')
-}
-
 /** Rejects mismatched identities, source hashes and impossible availability before recording context reaches playback. @example validateRecordingContext(value, key).studyId */
 export function validateRecordingContext(
   value: unknown,
@@ -150,7 +126,6 @@ export function validateRecordingContext(
         phase.rendererConfirmedMs < phase.pixelsMs)
     )
       throw new Error('Renderer confirmation precedes its pixels.')
-    assertPauseTimeFits(phase, observation)
   }
   for (const step of study.learningSummary?.content.steps ?? []) {
     const reference = step.reference
