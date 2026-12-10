@@ -773,7 +773,7 @@ export class RecordingStore {
 
   /**
    * Pins the latest context by content hash; an old URI fails explicitly instead of returning new bytes under it.
-   * The answer adds the saved study's reason to each stop whose image the run asked for and did not get and whose stored phase has none ({@link withSavedImageReasons}), as a context of 0.2.165 or older lacks it for an image that timed out; a stop whose image was never requested (its required inspection failed first) keeps its phase as stored. The stored file and the returned `hash` (its bytes' hash) stay as they are.
+   * The answer adds the saved study's reason to each stop whose image the run asked for and did not get and whose stored phase has none ({@link withSavedImageReasons}), as a context of 0.2.165 or older lacks it for an image that timed out; a stop whose image was never requested (its required inspection failed first) and whose saved image entry is `failed` takes Codebook's sentence {@link STOP_IMAGE_NOT_TAKEN_TEXT} instead of that entry's failure text. The stored file and the returned `hash` (its bytes' hash) stay as they are.
    * @example await store.readContext(studyId, expectedHash)
    */
   async readContext(
