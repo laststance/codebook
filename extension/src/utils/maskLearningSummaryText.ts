@@ -76,9 +76,12 @@ function cutSummaryText(
 }
 
 /** Shrinks one prose field strictly below its current serialized UTF-8 byte length while preserving schema non-emptiness and secret safety. */
-function shrinkFieldStrictly(text: string, suffix: string): string {
+function shrinkFieldStrictly(
+  text: string,
+  suffix: string,
+  minChars: number,
+): string {
   const beforeBytes = serializedStringBytes(text)
-  const minChars = suffix.length > 0 ? 1 : REDACTION_MASK.length
   let limitChars = Math.max(minChars, Math.floor(text.length / 2))
   while (limitChars > minChars) {
     const candidate = cutSummaryText(text, limitChars, suffix)
@@ -118,7 +121,7 @@ function fitSummaryByteLimit(
       }
     }
     if (!largest) break
-    const next = shrinkFieldStrictly(largest.read(), suffix)
+    const next = shrinkFieldStrictly(largest.read(), suffix, minChars)
     if (serializedStringBytes(next) >= largestBytes) break
     largest.write(next)
   }

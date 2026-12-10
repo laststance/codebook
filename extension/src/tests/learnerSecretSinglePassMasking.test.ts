@@ -128,8 +128,9 @@ test('formatMaskedBoundedText masks before bounding so secret expansion never ov
 
 // Value: protects=Cycle 0172 Task 1 exact schema-constant bounds and UTF-8 byte shrinking in maskLearningSummaryText without dropping participants, steps, ids, from/to, evidence, or references; fails_when=multibyte CJK prose exceeds LEARNING_SUMMARY_LIMITS.bytes or drops structural fields; no_claim=terminal reference hash redaction (covered by studyFormat28.test.ts)
 test('maskLearningSummaryText enforces exact schema limits and shrinks multibyte UTF-8 prose without dropping structure', () => {
-  // Arrange
+  // Arrange: 24 steps of multibyte CJK prose exceed LEARNING_SUMMARY_LIMITS.bytes (128 KiB) even after per-field character caps, forcing byte-budget shrinking.
   const longCjk = 'あ'.repeat(4_000)
+  const stepCount = 24
   const summary: LearningSummary = {
     question: `${'q'.repeat(MAX_EXPLANATION_CHARS - 10)}maple-leaf`,
     title: `${'t'.repeat(LEARNING_SUMMARY_LIMITS.titleChars)}maple-leaf`,
@@ -138,15 +139,20 @@ test('maskLearningSummaryText enforces exact schema limits and shrinks multibyte
       { id: 'browser', label: 'Browser maple-leaf' },
       { id: 'server', label: 'Server handler' },
     ],
-    steps: Array.from({ length: 6 }, (_, index) => ({
+    steps: Array.from({ length: stepCount }, (_, index) => ({
       id: `step-${index + 1}`,
       from: 'browser',
       to: 'server',
       label: `Step ${index + 1} maple-leaf`,
-      explanation: `${'漢'.repeat(1_500)} maple-leaf`,
+      explanation: `${'漢'.repeat(3_500)} maple-leaf`,
       evidence: 'source-derived' as const,
     })),
   }
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(summary), 'utf8') >
+      LEARNING_SUMMARY_LIMITS.bytes,
+    'fixture genuinely exceeds the 128 KiB serialized byte limit before shrinking',
+  )
 
   // Act
   const masked = maskLearningSummaryText(summary, (text) =>
@@ -163,10 +169,10 @@ test('maskLearningSummaryText enforces exact schema limits and shrinks multibyte
     true,
   )
   assert.equal(masked.participants.length, 2)
-  assert.equal(masked.steps.length, 6)
+  assert.equal(masked.steps.length, stepCount)
   assert.deepEqual(
     masked.steps.map((step) => [step.id, step.from, step.to, step.evidence]),
-    Array.from({ length: 6 }, (_, index) => [
+    Array.from({ length: stepCount }, (_, index) => [
       `step-${index + 1}`,
       'browser',
       'server',
