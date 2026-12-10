@@ -85,13 +85,14 @@ function unrequestedImageSentenceOf(
   image: SavedImages[number] | undefined,
 ): string | undefined {
   const saved = missingImageSentenceOf(image)
-  if (saved === undefined) return undefined
   // A sentence a run writes only after it asked for the image says why it is missing, whether or not the stored phase kept the request.
-  if (isRunImageSentence(saved)) return saved
-  // Any other text of a failed entry is a failure before the image request (a required inspection), which says nothing about the page.
+  if (saved !== undefined && isRunImageSentence(saved)) return saved
+  // Any other text of a failed entry, an empty one included, is a failure before the image request (a required inspection), which says nothing about the page.
   if (image?.status === 'failed') return STOP_IMAGE_NOT_TAKEN_TEXT
-  // An absent entry's text is always a sentence of Codebook's own; Codebook 0.2.166.0 and older saved it masked by the learner's secrets, so it is read as saved. A default sentence names no cause and adds nothing.
-  return isSaveDefaultImageSentence(saved) ? undefined : saved
+  // An absent entry's text is always a sentence of Codebook's own; Codebook 0.2.166.0 and older saved it masked by the learner's secrets, so it is read as saved. A default sentence names no cause and adds nothing, like no sentence at all.
+  return saved === undefined || isSaveDefaultImageSentence(saved)
+    ? undefined
+    : saved
 }
 
 /**

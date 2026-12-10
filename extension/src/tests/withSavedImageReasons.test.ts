@@ -485,6 +485,48 @@ test('a stop whose image was never requested and whose saved image failed says t
   assert.equal(atStop.missing, 'No image of this stop was taken.')
 })
 
+// Value: protects=the final-range check of Cycle 0171 (the second focused Codex check, P2): a failed image entry whose saved reason is empty (the saved format allows it; no run writes one) on a stop without a stored image request still reads "No image of this stop was taken.", as it did before the absent-entry rule of 9156f0ea4, so the replay at the stop's commit (4,000 ms) shows that sentence in place of the film's earlier frame (received at 3,500 ms); fails_when=the empty reason returns early and the film's frame shows (red on 9156f0ea4); no_claim=an absent entry with an empty reason (it adds nothing, like a default sentence), a phase that holds its image request (an empty saved sentence adds nothing there, its own test), and a real run
+test('a stop whose image was never requested and whose saved image failed with an empty reason says that no image was taken, in place of the film’s earlier frame', () => {
+  // Arrange
+  const crossRuntime = createCrossRuntimeStudy()
+  const study: ConfiguredStudy = {
+    ...crossRuntime,
+    finalOutcome: 'partial',
+    captures: crossRuntime.captures.map((capture) =>
+      capture.snapshotId === SERVER_STOP_ID
+        ? {
+            phase: 'paused-server',
+            snapshotId: SERVER_STOP_ID,
+            status: 'failed',
+            reason: '',
+          }
+        : capture,
+    ),
+  }
+  const stored = validateRecordingContext(
+    JSON.parse(
+      JSON.stringify(buildRecordingContext(study, [], 1, (text) => text)),
+    ),
+    study.workspaceKey,
+  )
+  // Act
+  const read = withSavedImageReasons(stored, study.captures)
+  const atStop = projectRecording(
+    filmOf(study, stored.version, [3500]),
+    read,
+    4000,
+  )
+  // Assert
+  assert.deepEqual(read.phases[3], {
+    phase: 'paused-server',
+    snapshotId: SERVER_STOP_ID,
+    reason: 'No image of this stop was taken.',
+  })
+  assert.equal(atStop.observation?.id, SERVER_STOP_ID)
+  assert.equal(atStop.frame, undefined)
+  assert.equal(atStop.missing, 'No image of this stop was taken.')
+})
+
 // Value: protects=/gstack-ship pass 2 of Cycle 0171 (Codex review of the item 2 sketch, answer-v2): a stop whose image the recording holds although a learner secret masked the journal's phase name at write (the journal's capture entries name "[masked]-server", so the built phase holds no requestedMs, hash or reason) and whose saved image entry is captured takes no reason at read time, so the replay at the stop's commit (4,000 ms) shows the film's frame (received at 3,500 ms) and no sentence; fails_when=the read-time sentence reaches every phase without requestedMs, so the stop's own captured image is hidden behind "No image of this stop was taken."; no_claim=the masker itself (the masked phase name is written by hand) and a real run; a regression check, green on 3c2ff9f37 and now
 test('a stop whose captured image the journal names under a masked phase takes no sentence, and the replay shows the film’s frame there', () => {
   // Arrange
