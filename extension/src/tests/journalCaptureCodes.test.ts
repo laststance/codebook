@@ -172,6 +172,34 @@ for (const { secret, detail } of [
     assert.deepEqual(evidence.events[0]?.detail, detail)
   })
 
+// Value: protects=/gstack-ship pass 3 of Cycle 0171 (Codex structured P2-2 = adversarial native 4): only a capture entry, which the replay context joins on its phase, keeps a top-level capture phase name, so an entry of another type with the same phase is masked as on c297ba357 while the capture entry beside it keeps its phase; fails_when=the journal keeps the phase of every entry type (viewport.sent keeps paused-server under the secret paused, the condition entry keeps after under the secret after); no_claim=which other entry types Codebook writes with a phase (the fixing cycle 2 report lists them), and that a viewport entry's phase can hold learner text (none does: it is Codebook's own word, kept or not)
+for (const { secret, phase, otherType, maskedPhase } of [
+  {
+    secret: 'paused',
+    phase: 'paused-server',
+    otherType: 'viewport.sent',
+    maskedPhase: '[masked]-server',
+  },
+  {
+    secret: 'after',
+    phase: 'after',
+    otherType: 'condition.text-held-on-one-of-several',
+    maskedPhase: '[masked]',
+  },
+] as const)
+  test(`a ${otherType} entry's top-level phase ${phase} is masked under the learner secret "${secret}" while a capture entry keeps it`, async (context) => {
+    // Arrange
+    const evidence = await evidenceMaskedBy(context, secret)
+    // Act
+    evidence.record('capture.requested', { phase, pause: SERVER_PAUSE })
+    evidence.record(otherType, { phase })
+    // Assert
+    assert.deepEqual(
+      [detailOf(evidence, 0).phase, detailOf(evidence, 1).phase],
+      [phase, maskedPhase],
+    )
+  })
+
 // Value: protects=the privacy side of fixing cycle 2's journal rule (regression): only a top-level phase that is a capture phase's name keeps its bytes, so a top-level phase that holds other text with the learner secret is masked; fails_when=a phase is kept because it starts or ends like a capture phase (paused-servers) or holds the secret beside other words; no_claim=which entry types Codebook writes with such a phase (the report's list of writers)
 test('a top-level phase that holds other text with the learner secret is masked in the journal', async (context) => {
   // Arrange

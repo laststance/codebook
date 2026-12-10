@@ -3,6 +3,9 @@ import { capturePhaseSchema } from '../studySchemas'
 
 import { maskLearnerSecretData } from './maskLearnerSecretData'
 
+/** The type prefix of the capture entries ({@link ConfiguredBrowserRun}'s `capture.requested`, `capture.unavailable`, `capture.withheld`, `capture.response-received`, `capture.received`, `capture.failed`), the entries {@link buildRecordingContext} joins on their top-level `phase`; only they keep that phase. */
+const CAPTURE_TYPE_PREFIX = 'capture.'
+
 /** The journal entry type whose top-level `reason` may be one of {@link CAPTURE_UNAVAILABLE_REASON}'s codes; every other entry's `reason` is free text. */
 const CAPTURE_UNAVAILABLE_TYPE = 'capture.unavailable'
 
@@ -68,9 +71,9 @@ function isUnavailableReasonCode(value: string): boolean {
 }
 
 /**
- * Masks the learner's secrets in a journal entry's detail, and keeps two of Codebook's own codes there: the entry's top-level `phase` when it names a capture phase, and a `capture.unavailable` entry's top-level `reason` when it is a reason code.
+ * Masks the learner's secrets in a journal entry's detail, and keeps two of Codebook's own codes there: a capture entry's top-level `phase` when it names a capture phase, and a `capture.unavailable` entry's top-level `reason` when it is a reason code.
  *
- * Why it exists: the journal masks every string by value (ENG-4), and a secret the learner typed before a stop (`paused`, `server`) turned the capture entries' `paused-server` into `[masked]-server`, so the replay context, which joins capture entries on their phase, lost the stop's image request and reason, and the replay showed a frame from before the pause (Cycle 0171, `/gstack-ship` pass 2, outside voice 2). A code is kept only at that position and only when it is a member of its closed set, which no learner text decides; a `phase` below the top level, any other top-level `phase`, a free-text `reason` (`capture.failed`) and every other string are masked as before. Called by {@link Evidence} for every journal entry.
+ * Why it exists: the journal masks every string by value (ENG-4), and a secret the learner typed before a stop (`paused`, `server`) turned the capture entries' `paused-server` into `[masked]-server`, so the replay context, which joins capture entries on their phase, lost the stop's image request and reason, and the replay showed a frame from before the pause (Cycle 0171, `/gstack-ship` pass 2, outside voice 2). A code is kept only at that position, only on the entries that own it (a type that begins with `capture.`; pass 3, Codex structured P2-2) and only when it is a member of its closed set, which no learner text decides; a `phase` below the top level, the top-level `phase` of any other entry type (`viewport.sent`, `condition.text-held-on-one-of-several`), any other top-level `phase`, a free-text `reason` (`capture.failed`) and every other string are masked as before. Called by {@link Evidence} for every journal entry.
  * @param type - The entry's type.
  * @param detail - The entry's detail as its caller journaled it.
  * @param secrets - The learner's secrets of the run.
@@ -79,6 +82,7 @@ function isUnavailableReasonCode(value: string): boolean {
  * maskJournalDetail('capture.requested', { phase: 'paused-server', note: 'paused' }, new Set(['paused'])) // => { phase: 'paused-server', note: '[masked]' }
  * maskJournalDetail('capture.unavailable', { phase: 'paused-server', reason: 'page-not-drawn' }, new Set(['drawn'])) // => { phase: 'paused-server', reason: 'page-not-drawn' }
  * maskJournalDetail('capture.failed', { phase: 'paused-server', reason: 'page-not-drawn' }, new Set(['drawn'])) // => { phase: 'paused-server', reason: 'page-not-[masked]' }
+ * maskJournalDetail('viewport.sent', { phase: 'paused-server' }, new Set(['paused'])) // => { phase: '[masked]-server' }
  */
 export function maskJournalDetail(
   type: string,
@@ -91,7 +95,10 @@ export function maskJournalDetail(
     return masked
   return {
     ...masked,
-    ...keptCode(detail, masked, 'phase', isCapturePhase),
+    // Only a capture entry, which the replay context joins on its phase, keeps the phase name.
+    ...(type.startsWith(CAPTURE_TYPE_PREFIX)
+      ? keptCode(detail, masked, 'phase', isCapturePhase)
+      : {}),
     // Only an image that was never taken journals a reason code; every other entry's reason is free text and stays masked.
     ...(type === CAPTURE_UNAVAILABLE_TYPE
       ? keptCode(detail, masked, 'reason', isUnavailableReasonCode)
