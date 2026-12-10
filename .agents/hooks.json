@@ -1,0 +1,11 @@
+{
+  "restore-product-context": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ../.claude/restore-product-context.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

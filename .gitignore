@@ -27,3 +27,8 @@ extension/.eslintcache
 !/.claude/settings.json
 !/.claude/restore-product-context.mjs
 !/.claude/restore-product-context.test.mjs
+
+# Share only the Antigravity hook registration; keep other local agent files private.
+!/.agents/
+/.agents/*
+!/.agents/hooks.json

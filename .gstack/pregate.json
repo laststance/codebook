@@ -10,6 +10,9 @@
     ".claude/restore-product-context.mjs": [
       ".claude/restore-product-context.test.mjs"
     ],
+    ".agents/hooks.json": [
+      ".claude/restore-product-context.test.mjs"
+    ],
     "extension/test-timings.json": [
       "extension/scripts/tests/testShards.test.mjs"
     ],
