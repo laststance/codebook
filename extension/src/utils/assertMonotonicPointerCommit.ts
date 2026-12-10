@@ -1,6 +1,8 @@
 import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
+import { configuredStudyMetadataSchema } from '../configuredStudySchemas'
 import {
   MAX_RECORDING_CONTEXT_BYTES,
   MAX_STUDY_ARCHIVE_BYTES,
@@ -8,15 +10,27 @@ import {
   STUDY_STORAGE_FORMATS,
 } from '../constants'
 import { EvidenceIntegrityError } from '../errors'
-import { retainedRecordingContextSchema } from '../recordingSchemas'
-import type { RetainedStudy } from '../retainedStudySchemas'
+import {
+  retainedRecordingContextSchema,
+  type RecordingContext,
+} from '../recordingSchemas'
+import {
+  retainedStudyMetadataSchema,
+  type RetainedStudy,
+} from '../retainedStudySchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
+import {
+  assertContextAdvancesPrior,
+  assertPairedFormat28Captures,
+} from './assertContextAdvancesPrior'
+import { assertReadableStudyFormat } from './assertReadableStudyFormat'
 import { assertStudyCheckpoint } from './assertStudyCheckpoint'
 import { decodeRetainedStudy } from './decodeRetainedStudy'
 import { newerStudyArchive } from './newerStudyArchive'
 import { readBoundedFile } from './readBoundedFile'
 import { systemErrorCode } from './systemErrorCode'
+import { validateRecordingContext } from './validateRecordingContext'
 
 /** Returns the highest canonical `.study.v<n>.json` archive version present in `learningDirectory` for `studyId` (across both readable and newer formats), or `undefined`. */
 export async function highestCanonicalArchiveVersion(
@@ -74,36 +88,64 @@ async function readExistingCanonicalArchive(
   return undefined
 }
 
-/** Verifies staged recording context validity, `studyHash` binding, and monotonic `historyRevision` against any existing canonical `context.json`. */
-async function assertMonotonicPointerContext(
-  contextBytes: Buffer,
-  contextCanonicalPath: string,
-  expectedStudyHash: string,
+/**
+ * Verifies that `stagedStudy` monotonically advances any existing canonical archive of `studyId`.
+ * Why it exists: shared by {@link assertMonotonicPointerCommit} during recovery and {@link LearningLibrary} pointer-backed reads so a stale or tampered same-format rollback pointer can neither materialize nor be served on read.
+ * @param learningDirectory - The workspace learning directory.
+ * @param studyId - The study id.
+ * @param workspaceKey - Expected workspace key.
+ * @param archiveHash - SHA-256 of the staged/pointer archive bytes.
+ * @param stagedStudy - Decoded candidate study archive.
+ * @throws {@link EvidenceIntegrityError} when an existing canonical archive is invalid or not an ancestor of `stagedStudy`.
+ * @example await assertAdvancesExistingCanonicalArchive(dir, study.id, study.workspaceKey, hash, study)
+ */
+export async function assertAdvancesExistingCanonicalArchive(
+  learningDirectory: string,
   studyId: string,
   workspaceKey: string,
+  archiveHash: string,
+  stagedStudy: RetainedStudy,
 ): Promise<void> {
-  const staged = retainedRecordingContextSchema.parse(
-    JSON.parse(contextBytes.toString()),
+  const existing = await readExistingCanonicalArchive(
+    learningDirectory,
+    studyId,
+    workspaceKey,
   )
-  if (
-    staged.studyId !== studyId ||
-    staged.workspaceKey !== workspaceKey ||
-    staged.studyHash !== expectedStudyHash
-  )
+  if (!existing || existing.hash === archiveHash) return
+  try {
+    assertStudyCheckpoint(existing.study, stagedStudy)
+  } catch (error) {
     throw new EvidenceIntegrityError(
-      'Committed recording context disagrees with its commit pointer.',
+      `Commit pointer violates checkpoint monotonicity: ${String(error)}`,
     )
+  }
+}
+
+/**
+ * Verifies that a staged recording context monotonically advances any existing canonical `context.json` on disk, failing closed if the existing canonical context is non-regular, oversized, corrupt, or rolled back.
+ * Why it exists: shared by {@link assertMonotonicPointerCommit} during recovery and {@link RecordingStore} pointer-backed reads so a stale or tampered staged context cannot roll back or diverge from canonical `context.json`.
+ * @param contextBytes - Raw bytes of the candidate staged context.
+ * @param staged - Validated candidate {@link RecordingContext}.
+ * @param contextCanonicalPath - Path to canonical `context.json` inside the recording directory.
+ * @throws {@link EvidenceIntegrityError} on invalid existing canonical context or monotonicity violation.
+ * @example await assertPointerContextAdvancesCanonical(bytes, stagedContext, canonicalPath)
+ */
+export async function assertPointerContextAdvancesCanonical(
+  contextBytes: Buffer,
+  staged: RecordingContext,
+  contextCanonicalPath: string,
+): Promise<void> {
   const existingStat = await lstat(contextCanonicalPath).catch(
     (error: unknown) => {
       if (systemErrorCode(error) === 'ENOENT') return undefined
       throw error
     },
   )
-  if (
-    !existingStat?.isFile() ||
-    existingStat.size > MAX_RECORDING_CONTEXT_BYTES
-  )
-    return
+  if (!existingStat) return
+  if (!existingStat.isFile() || existingStat.size > MAX_RECORDING_CONTEXT_BYTES)
+    throw new EvidenceIntegrityError(
+      'Existing canonical recording context is invalid.',
+    )
   const existingBytes = await readBoundedFile(
     contextCanonicalPath,
     MAX_RECORDING_CONTEXT_BYTES,
@@ -112,9 +154,79 @@ async function assertMonotonicPointerContext(
   const existing = retainedRecordingContextSchema.parse(
     JSON.parse(existingBytes.toString()),
   )
-  if (staged.historyRevision < existing.historyRevision)
+  try {
+    assertContextAdvancesPrior(existing, staged)
+  } catch (error) {
     throw new EvidenceIntegrityError(
-      'Committed recording context rolls back an existing history revision.',
+      `Committed recording context violates monotonicity: ${String(error)}`,
+    )
+  }
+}
+
+/** Verifies staged recording context schema, semantic validity, archive correspondence, and append-only monotonicity against any existing canonical `context.json`. */
+async function assertMonotonicPointerContext(
+  contextBytes: Buffer,
+  contextCanonicalPath: string,
+  expectedStudyHash: string,
+  stagedStudy: RetainedStudy,
+  studyId: string,
+  workspaceKey: string,
+): Promise<void> {
+  const staged = validateRecordingContext(
+    JSON.parse(contextBytes.toString()),
+    workspaceKey,
+  )
+  const { captures: _captures, ...compact } = stagedStudy
+  if (
+    staged.studyId !== studyId ||
+    staged.workspaceKey !== workspaceKey ||
+    staged.studyHash !== expectedStudyHash ||
+    !isDeepStrictEqual(staged.study, compact)
+  )
+    throw new EvidenceIntegrityError(
+      'Committed recording context disagrees with its commit pointer.',
+    )
+  assertPairedFormat28Captures(stagedStudy, staged)
+  await assertPointerContextAdvancesCanonical(
+    contextBytes,
+    staged,
+    contextCanonicalPath,
+  )
+}
+
+/** Verifies that staged catalog metadata is a valid readable sidecar whose identity, checkpointed fields, and archive seal match `stagedStudy`. */
+function assertPointerMetadataMatchesArchive(options: {
+  metadataBytes: Buffer
+  studyId: string
+  workspaceKey: string
+  studyVersion: number
+  archiveHash: string
+  archiveByteLength: number
+  archiveMtimeMs?: number
+  stagedStudy: RetainedStudy
+}): void {
+  const parsed: unknown = JSON.parse(options.metadataBytes.toString())
+  assertReadableStudyFormat(parsed)
+  const metadata = retainedStudyMetadataSchema.parse(parsed)
+  const { archive, ...checkpointedFields } = metadata
+  const expectedFields = configuredStudyMetadataSchema
+    .omit({ archive: true })
+    .strip()
+    .parse(options.stagedStudy)
+  const mtimeMismatch =
+    options.archiveMtimeMs !== undefined &&
+    archive.modifiedMs !== options.archiveMtimeMs
+  if (
+    metadata.version !== options.studyVersion ||
+    metadata.id !== options.studyId ||
+    metadata.workspaceKey !== options.workspaceKey ||
+    JSON.stringify(checkpointedFields) !== JSON.stringify(expectedFields) ||
+    archive.hash !== options.archiveHash ||
+    archive.byteLength !== options.archiveByteLength ||
+    mtimeMismatch
+  )
+    throw new EvidenceIntegrityError(
+      'Committed study metadata disagrees with its archive.',
     )
 }
 
@@ -143,34 +255,19 @@ function decodePointerArchive(
   return stagedStudy
 }
 
-/** Verifies that `stagedStudy` monotonically advances any existing canonical archive of `studyId`. */
-async function assertAdvancesExistingCanonicalArchive(
-  learningDirectory: string,
-  studyId: string,
-  workspaceKey: string,
-  archiveHash: string,
-  stagedStudy: RetainedStudy,
-): Promise<void> {
-  const existing = await readExistingCanonicalArchive(
-    learningDirectory,
-    studyId,
-    workspaceKey,
+/** Wraps metadata/context validation failures into {@link EvidenceIntegrityError}. */
+function wrapPointerValidationError(label: string, error: unknown): never {
+  if (error instanceof EvidenceIntegrityError) throw error
+  throw new EvidenceIntegrityError(
+    `Committed ${label} failed validation: ${String(error)}`,
   )
-  if (!existing || existing.hash === archiveHash) return
-  try {
-    assertStudyCheckpoint(existing.study, stagedStudy)
-  } catch (error) {
-    throw new EvidenceIntegrityError(
-      `Commit pointer violates checkpoint monotonicity: ${String(error)}`,
-    )
-  }
 }
 
 /**
- * Verifies that materializing a readable commit pointer never downgrades an existing archive format or rolls back an existing canonical archive or recording context.
- * Why it exists: a stale or tampered `<studyId>.commit.json` whose staged hashes are internally self-consistent must never overwrite a newer canonical archive or context during roll-forward recovery. Called by {@link materializeCommitPointerUnderLock}.
+ * Verifies that materializing a readable commit pointer never downgrades an existing archive format, overwrites canonical metadata with unvalidated bytes, or rolls back an existing canonical archive or recording context.
+ * Why it exists: a stale or tampered `<studyId>.commit.json` whose staged hashes are internally self-consistent must never overwrite a newer canonical archive, metadata sidecar, or context during roll-forward recovery. Called by {@link materializeCommitPointerUnderLock}.
  * @param options - Directory, pointer identity, and resolved member bytes/paths.
- * @throws {@link EvidenceIntegrityError} on any version downgrade, decode failure, or checkpoint rollback.
+ * @throws {@link EvidenceIntegrityError} on any version downgrade, metadata mismatch, decode failure, or checkpoint rollback.
  */
 export async function assertMonotonicPointerCommit(options: {
   learningDirectory: string
@@ -178,11 +275,21 @@ export async function assertMonotonicPointerCommit(options: {
   workspaceKey: string
   studyVersion: number
   archiveHash: string
+  archiveByteLength?: number
+  archiveMtimeMs?: number
   archiveBytes: Buffer
+  metadataBytes?: Buffer
   contextBytes?: Buffer
   contextCanonicalPath?: string
 }): Promise<void> {
   if (options.studyVersion > READABLE_STUDY_VERSION) return
+  if (
+    options.archiveByteLength !== undefined &&
+    options.archiveBytes.length !== options.archiveByteLength
+  )
+    throw new EvidenceIntegrityError(
+      'Committed study archive byte length disagrees with its commit pointer.',
+    )
   const highestExisting = await highestCanonicalArchiveVersion(
     options.learningDirectory,
     options.studyId,
@@ -204,19 +311,33 @@ export async function assertMonotonicPointerCommit(options: {
     options.archiveHash,
     stagedStudy,
   )
+  if (options.metadataBytes) {
+    try {
+      assertPointerMetadataMatchesArchive({
+        metadataBytes: options.metadataBytes,
+        studyId: options.studyId,
+        workspaceKey: options.workspaceKey,
+        studyVersion: options.studyVersion,
+        archiveHash: options.archiveHash,
+        archiveByteLength: options.archiveBytes.length,
+        archiveMtimeMs: options.archiveMtimeMs,
+        stagedStudy,
+      })
+    } catch (error) {
+      wrapPointerValidationError('study metadata', error)
+    }
+  }
   if (!options.contextBytes || !options.contextCanonicalPath) return
   try {
     await assertMonotonicPointerContext(
       options.contextBytes,
       options.contextCanonicalPath,
       options.archiveHash,
+      stagedStudy,
       options.studyId,
       options.workspaceKey,
     )
   } catch (error) {
-    if (error instanceof EvidenceIntegrityError) throw error
-    throw new EvidenceIntegrityError(
-      `Committed recording context failed validation: ${String(error)}`,
-    )
+    wrapPointerValidationError('recording context', error)
   }
 }

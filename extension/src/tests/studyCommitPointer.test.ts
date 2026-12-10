@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  chmod,
   mkdtemp,
   readFile,
   rename,
@@ -29,6 +30,7 @@ import {
   assertRealRecordingDirectory,
   commitPointerPath,
   materializeCommitPointerUnderLock,
+  newerCommitPointerVersionOf,
   readCommitPointerIfPresent,
   readWithCommitConsistency,
   RECORDING_VERIFIED_ARCHIVE_FILE,
@@ -838,4 +840,241 @@ test('same-hash re-commit, canonical recheck, reconcile isolation, newer-format 
       ),
     EvidenceIntegrityError,
   )
+  await assert.rejects(() => library.readStudy(studyA.id))
+  const downgradeListed = (await library.list()).find(
+    (entry) => entry.id === studyA.id,
+  )
+  assert.equal(downgradeListed?.outcome, 'unverified')
+  await unlink(commitPointerPath(directory, studyA.id))
+})
+
+// Value: protects=Pass 2 Codex Adv #1/#2/#3, Codex Struct P1-1, Specialist #2/#3, Red Team #3/#4/#7, Adv Native #2/#4: pointer recovery and pointer-backed reads reject same-format archive rollbacks, same-revision divergent context overwrites, higher-revision context history drops, forged catalog metadata, and non-regular canonical context.json; future version > 1 and extended version:1 studyVersion > 28 pointers classify as NewerStudyFormatError / format:'newer' across recovery, list, readStudy, studyFiles, and removeStudy; and unreadable EACCES pointers propagate I/O errors before deletion; fails_when=any rollback, forged metadata, future-pointer misclassification, or unreadable-pointer deletion succeeds; no_claim=Windows ACL semantics
+test('pointer recovery and reads reject same-format rollbacks, forged metadata, divergent contexts, and classify future or unreadable pointers safely', async (context) => {
+  // Arrange: commit a study with two valid checkpoints (rev 1 -> rev 2 appending a second interpretation on obs 0) so rev 1 is a valid same-format rollback candidate.
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-p2-pointer-'))
+  context.after(() => removeTestFolder(directory))
+  const baseStudy = createOperationsStudy()
+  const firstObs = baseStudy.observations[0]!
+  const priorInterp = firstObs.interpretations[0]!
+  const fullStudy = {
+    ...baseStudy,
+    observations: baseStudy.observations.map((obs, index) =>
+      index === 0
+        ? {
+            ...obs,
+            interpretations: [
+              ...obs.interpretations,
+              {
+                ...priorInterp,
+                id: '99999999-9999-4999-8999-999999999999',
+                text: 'Second explanation advancing the same-format study checkpoint.',
+              },
+            ],
+          }
+        : obs,
+    ),
+  }
+  const library = new LearningLibrary(directory, fullStudy.workspaceKey)
+  const recordings = new RecordingStore(directory, fullStudy.workspaceKey)
+  await recordings.start(
+    recordingBindingOf(fullStudy),
+    0,
+    CROSS_RUNTIME_RECORDING_VERSION,
+  )
+  const stagedRev1 = await withStorageLock(directory, () =>
+    library.prepareStudyUnderLock(baseStudy, { revision: 1 }),
+  )
+  await library.saveStudy(fullStudy)
+  const rev2Context = buildRecordingContext(fullStudy, [], 2, new Set<string>())
+  const savedRev2Context = await recordings.saveContext(rev2Context)
+  const recordingSubdir = `recordings.v${CROSS_RUNTIME_RECORDING_VERSION}/${fullStudy.id}`
+  const recordingDir = join(directory, recordingSubdir)
+
+  // Act & Assert 1: same-format rollback pointer (rev 1 staged against canonical rev 2) is rejected by BOTH recovery AND pointer-backed reads (`readStudy`, `readCheckpoint`, `list`).
+  const rollbackPointer: StudyCommitPointer = {
+    version: 1,
+    studyId: fullStudy.id,
+    workspaceKey: fullStudy.workspaceKey,
+    revision: 1,
+    studyVersion: stagedRev1.study.version,
+    archiveFile: stagedRev1.archiveFile,
+    stagedArchiveFile: stagedRev1.stagedArchiveFile,
+    archiveHash: stagedRev1.archiveHash,
+    archiveByteLength: stagedRev1.archiveByteLength,
+    metadataFile: stagedRev1.metadataFile,
+    stagedMetadataFile: stagedRev1.stagedMetadataFile,
+    metadataHash: stagedRev1.metadataHash,
+  }
+  await writeCommitPointer(directory, rollbackPointer)
+  await assert.rejects(
+    () =>
+      withStorageLock(directory, () =>
+        materializeCommitPointerUnderLock(directory, rollbackPointer),
+      ),
+    EvidenceIntegrityError,
+  )
+  await assert.rejects(
+    () => library.readStudy(fullStudy.id),
+    EvidenceIntegrityError,
+  )
+  await assert.rejects(
+    () => library.readCheckpoint(fullStudy.id),
+    EvidenceIntegrityError,
+  )
+  const rollbackListEntry = (await library.list()).find(
+    (entry) => entry.id === fullStudy.id,
+  )
+  assert.equal(rollbackListEntry?.outcome, 'unverified')
+  await unlink(commitPointerPath(directory, fullStudy.id))
+
+  // Act & Assert 2: forged staged metadata beside valid canonical archive hash is rejected by materializeCommitPointerUnderLock.
+  const canonicalArchiveBytes = await readFile(
+    join(directory, `${fullStudy.id}.study.v${fullStudy.version}.json`),
+  )
+  const forgedMetaFile = `${fullStudy.id}.staged.3.meta.json`
+  const forgedMetaBytes = JSON.stringify({ version: 99 })
+  await writeFile(join(directory, forgedMetaFile), forgedMetaBytes)
+  const forgedMetaPointer: StudyCommitPointer = {
+    version: 1,
+    studyId: fullStudy.id,
+    workspaceKey: fullStudy.workspaceKey,
+    revision: 3,
+    studyVersion: fullStudy.version,
+    archiveFile: `${fullStudy.id}.study.v${fullStudy.version}.json`,
+    stagedArchiveFile: `${fullStudy.id}.staged.3.archive.json`,
+    archiveHash: sha256(canonicalArchiveBytes),
+    archiveByteLength: canonicalArchiveBytes.length,
+    metadataFile: `${fullStudy.id}.study.meta.v${fullStudy.version}.json`,
+    stagedMetadataFile: forgedMetaFile,
+    metadataHash: sha256(forgedMetaBytes),
+  }
+  await assert.rejects(
+    () =>
+      withStorageLock(directory, () =>
+        materializeCommitPointerUnderLock(directory, forgedMetaPointer),
+      ),
+    EvidenceIntegrityError,
+  )
+
+  // Act & Assert 3: same-revision divergent staged context is rejected by BOTH recovery AND RecordingStore.readContext pointer read.
+  const divergentContext = {
+    ...savedRev2Context.context,
+    phases: savedRev2Context.context.phases.map((phase, index) =>
+      index === 0 ? { ...phase, reason: 'divergent-same-revision' } : phase,
+    ),
+  }
+  const divergentContextFile = 'context.staged.2.json'
+  const divergentContextBytes = Buffer.from(JSON.stringify(divergentContext))
+  await writeFile(
+    join(recordingDir, divergentContextFile),
+    divergentContextBytes,
+  )
+  const canonicalMetaBytes = await readFile(
+    join(directory, `${fullStudy.id}.study.meta.v${fullStudy.version}.json`),
+  )
+  const divergentCtxPointer: StudyCommitPointer = {
+    version: 1,
+    studyId: fullStudy.id,
+    workspaceKey: fullStudy.workspaceKey,
+    revision: 2,
+    studyVersion: fullStudy.version,
+    archiveFile: `${fullStudy.id}.study.v${fullStudy.version}.json`,
+    stagedArchiveFile: `${fullStudy.id}.staged.2.archive.json`,
+    archiveHash: sha256(canonicalArchiveBytes),
+    archiveByteLength: canonicalArchiveBytes.length,
+    metadataFile: `${fullStudy.id}.study.meta.v${fullStudy.version}.json`,
+    stagedMetadataFile: `${fullStudy.id}.staged.2.meta.json`,
+    metadataHash: sha256(canonicalMetaBytes),
+    recordingDirectory: recordingSubdir,
+    contextFile: RECORDING_CONTEXT_FILE,
+    stagedContextFile: divergentContextFile,
+    contextHash: sha256(divergentContextBytes),
+  }
+  await writeCommitPointer(directory, divergentCtxPointer)
+  await assert.rejects(
+    () =>
+      withStorageLock(directory, () =>
+        materializeCommitPointerUnderLock(directory, divergentCtxPointer),
+      ),
+    EvidenceIntegrityError,
+  )
+  await assert.rejects(
+    () => recordings.readContext(fullStudy.id),
+    EvidenceIntegrityError,
+  )
+  await unlink(commitPointerPath(directory, fullStudy.id))
+
+  // Act & Assert 4: future version: 2 pointer AND extended version: 1 studyVersion: 29 pointer (with new field + recordings.v4) classify as NewerStudyFormatError / format:'newer' everywhere and never delete.
+  const futureV2Id =
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const extendedV1Id =
+    'cccccccc-cccc-4ccc-8ccc-cccccccccccc_dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+  await writeFile(
+    commitPointerPath(directory, futureV2Id),
+    JSON.stringify({
+      version: 2,
+      studyId: futureV2Id,
+      workspaceKey: fullStudy.workspaceKey,
+      studyVersion: 30,
+      extraField: true,
+    }),
+  )
+  await writeFile(
+    commitPointerPath(directory, extendedV1Id),
+    JSON.stringify({
+      version: 1,
+      studyId: extendedV1Id,
+      workspaceKey: fullStudy.workspaceKey,
+      revision: 1,
+      studyVersion: 29,
+      recordingDirectory: `recordings.v4/${extendedV1Id}`,
+      extraFutureField: 'v29-only',
+    }),
+  )
+  for (const [id, expectedVersion] of [
+    [futureV2Id, 30],
+    [extendedV1Id, 29],
+  ] as const) {
+    await assert.rejects(
+      () =>
+        withStorageLock(directory, () =>
+          recoverCommittedPointersUnderLock(directory, fullStudy.workspaceKey, {
+            targetStudyId: id,
+          }),
+        ),
+      (error: unknown) =>
+        error instanceof NewerStudyFormatError &&
+        error.savedFormat === expectedVersion,
+    )
+    await assert.rejects(() => library.readStudy(id), NewerStudyFormatError)
+    await assert.rejects(() => library.studyFiles(id), NewerStudyFormatError)
+    const listed = (await library.list()).find((entry) => entry.id === id)
+    assert.equal(listed?.format, 'newer')
+    const removal = await library.removeStudy(id, async () => {
+      throw new Error('moveToTrash must never run for future pointer')
+    })
+    assert.equal(removal.outcome, 'nothing-moved')
+  }
+
+  // Act & Assert 5 (POSIX): unreadable EACCES commit pointer propagates I/O error instead of returning undefined and allowing deletion.
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const pointerPath = commitPointerPath(directory, futureV2Id)
+    await chmod(pointerPath, 0o000)
+    context.after(() => chmod(pointerPath, 0o600).catch(() => undefined))
+    await assert.rejects(() =>
+      newerCommitPointerVersionOf(
+        directory,
+        futureV2Id,
+        fullStudy.workspaceKey,
+      ),
+    )
+    const unreadableRemoval = await library.removeStudy(
+      futureV2Id,
+      async () => {
+        throw new Error('moveToTrash must never run when pointer is unreadable')
+      },
+    )
+    assert.equal(unreadableRemoval.outcome, 'nothing-moved')
+    await chmod(pointerPath, 0o600)
+  }
 })

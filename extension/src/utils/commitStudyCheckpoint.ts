@@ -4,7 +4,9 @@ import { isDeepStrictEqual } from 'node:util'
 
 import {
   MAX_RECORDING_TOTAL_BYTES,
+  MAX_SECRET_EPOCH_RETRIES,
   MAX_STUDY_ARCHIVE_BYTES,
+  MAX_UI_TEXT_CHARS,
   RECORDING_CONTEXT_FILE,
 } from '../constants'
 import { RecordingContextWithheldBySecretError } from '../errors'
@@ -22,6 +24,7 @@ import type { StudyRecord, StudyService } from '../service'
 import { atomicPrivateBytes } from './atomicPrivateBytes'
 import { buildRecordingContext } from './buildRecordingContext'
 import { projectCapturedStudy, type CapturedStudyRaw } from './captureStudy'
+import { formatMaskedBoundedText } from './formatMaskedBoundedText'
 import {
   findFirstWriteStudySecretLeak,
   hasNewlyKnownSecretInCapture,
@@ -40,9 +43,6 @@ import {
 import { syncDirectory } from './syncDirectory'
 import { systemErrorCode } from './systemErrorCode'
 import { withStorageLock } from './withStorageLock'
-
-/** Maximum number of stale-epoch retries when a concurrent secret registration advances `secretEpoch` before commit. */
-const MAX_SECRET_EPOCH_RETRIES = 8
 
 /** Error thrown when a matched `(archive_k, meta_k, context_k)` pair must stay untouched after a transient/I/O/mocked context error. */
 export class PreservedCheckpointPairError extends Error {
@@ -391,13 +391,14 @@ export async function commitStudyCheckpoint(options: {
   return committed ?? { archive: previewArchive }
 }
 
-/** Says whether a retry's projected archive and `checkpointRevision` match an already-committed `(priorArchive, previousContext)` pair on disk. */
+/** Says whether a retry's projected archive and `checkpointRevision` match an already-committed `(priorArchive, previousContext)` pair on disk, including when a later secret re-masked an already-committed non-terminal reason. */
 function isAlreadyCommittedRevision(
   archive: RetainedStudy,
   priorArchive: RetainedStudy | undefined,
   previousContext: { hash: string; context: RecordingContext } | undefined,
   hasMatchedPriorContext: boolean,
   checkpointRevision: number,
+  secrets: ReadonlySet<string>,
 ): boolean {
   if (
     priorArchive === undefined ||
@@ -406,9 +407,20 @@ function isAlreadyCommittedRevision(
     previousContext.context.historyRevision !== checkpointRevision
   )
     return false
+  const reasonMatchesRemaskedPrior =
+    !priorArchive.terminal &&
+    priorArchive.reason !== undefined &&
+    archive.reason !== undefined &&
+    archive.reason !== priorArchive.reason &&
+    formatMaskedBoundedText(priorArchive.reason, secrets, MAX_UI_TEXT_CHARS) ===
+      archive.reason
   // Normalize via JSON round-trip (matching `prepareStudyUnderLock`'s disk serialization) so explicit `undefined` optional properties do not defeat equality.
   const normalizedArchive: unknown = JSON.parse(
-    JSON.stringify({ ...archive, savedAt: priorArchive.savedAt }),
+    JSON.stringify({
+      ...archive,
+      savedAt: priorArchive.savedAt,
+      ...(reasonMatchesRemaskedPrior ? { reason: priorArchive.reason } : {}),
+    }),
   )
   return isDeepStrictEqual(normalizedArchive, priorArchive)
 }
@@ -452,7 +464,7 @@ async function executeAtomicCheckpointCommit(options: {
           priorContextPhases: previousContext?.context.phases,
           secrets: secretSnapshot.secrets,
         })
-        // If a previous attempt already published this exact `(checkpointRevision, archive)` pair (e.g., Barrier 3/4 failed after pointer write and recovery finished it), treat the retry as idempotent.
+        // If a previous attempt already published this exact `(checkpointRevision, archive)` pair (e.g., Barrier 3/4 failed after pointer write and recovery finished it), complete Barrier 4 durability + sealed writer cleanup and treat the retry as idempotent.
         if (
           isAlreadyCommittedRevision(
             archive,
@@ -460,9 +472,17 @@ async function executeAtomicCheckpointCommit(options: {
             previousContext,
             hasMatchedPriorContext,
             checkpointRevision,
+            secretSnapshot.secrets,
           )
-        )
+        ) {
+          await syncDirectory(library.directory)
+          await removeWriterRecordsOfSealedRecordings(
+            library.directory,
+            priorArchive!,
+            options.isTakenAfterSealedStop,
+          ).catch(() => undefined)
           return { archive: priorArchive!, savedContext: previousContext }
+        }
         assertFirstWriteArchivePrivacy(
           archive,
           priorArchive,

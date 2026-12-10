@@ -239,9 +239,11 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private response?: NodeServerResponse
   private requestFailure?: NodeServerView['requestFailure']
   // The optional sign-in (a run without `signIn` never touches any of these).
-  /** The learner's typed secret and the session cookie forms, in memory only; every sink the run owns masks them. */
-  private readonly secrets = new Set<string>()
-  /** The expanded masking forms of {@link OwnedNodeServerRun.secrets}, rebuilt only when the set changes. */
+  /** The learner's typed secret and session cookie forms applied immediately to this run's local sinks (stdout/stderr, events, stop captures) before `SecretWriteGate` settles. */
+  private readonly localSecrets = new Set<string>()
+  /** The subset of {@link OwnedNodeServerRun.localSecrets} already registered on {@link SecretWriteGate}, exposed window-wide through {@link learnerSecrets} only once `secretEpoch` has advanced. */
+  private readonly publishedSecrets = new Set<string>()
+  /** The expanded masking forms of {@link OwnedNodeServerRun.localSecrets}, rebuilt only when the set changes. */
   private maskCache?: MaskCache
   private signInView: NodeServerSignInView = { state: 'none' }
   /** True from the moment the sign-in window opens until the DECLARED response's headers (or the end of the exchange) settle what the output may show: a rotated session value may be printed before those headers. */
@@ -317,47 +319,51 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private record(type: string, detail?: unknown): void {
     this.input.record(
       type,
-      this.secrets.size === 0
+      this.localSecrets.size === 0
         ? detail
-        : maskLearnerSecretData(detail, this.secrets),
+        : maskLearnerSecretData(detail, this.localSecrets),
     )
   }
 
   get learnerSecrets(): ReadonlySet<string> | undefined {
-    return this.input.configuration.signIn ? this.secrets : undefined
+    return this.input.configuration.signIn ? this.publishedSecrets : undefined
   }
 
   /**
-   * Registers newly entered values on {@link SecretWriteGate} before exposing them on `this.secrets` so `service.learnerSecretsOfRuns()` never publishes a new secret ahead of `secretEpoch`.
+   * Adds newly entered values to {@link localSecrets} synchronously (protecting local output and events even on timeout or registration failure) and exposes them on {@link publishedSecrets} only after {@link SecretWriteGate} settles so `service.learnerSecretsOfRuns()` never publishes a secret ahead of `secretEpoch`.
    * @param values - The typed secret or the cookie mask values; empty strings are ignored.
-   * @returns `undefined` when no async registration callback is wired, else a promise settling once registration completes and `this.secrets` is updated.
+   * @returns `undefined` when no async registration callback is wired, else a promise settling once registration completes and {@link publishedSecrets} is updated.
    */
   private registerSecrets(values: Iterable<string>): Promise<void> | undefined {
     const nonEmpty = [...values].filter((value) => value !== '')
     if (nonEmpty.length === 0) return undefined
+    this.addLocalSecrets(nonEmpty)
     if (!this.input.registerLearnerSecrets) {
-      this.addSecrets(nonEmpty)
+      this.addPublishedSecrets(nonEmpty)
       return undefined
     }
     return this.input.registerLearnerSecrets(nonEmpty).then(() => {
-      this.addSecrets(nonEmpty)
+      this.addPublishedSecrets(nonEmpty)
     })
   }
 
-  /**
-   * Adds values to the run's secrets; the masking forms are rebuilt only when the set grew.
-   * @param values - The typed secret or the cookie mask values; empty strings are ignored.
-   */
-  private addSecrets(values: readonly string[]): void {
-    const before = this.secrets.size
-    for (const value of values) if (value !== '') this.secrets.add(value)
-    if (this.secrets.size !== before) this.maskCache = undefined
+  /** Adds values to this run's local masking set; the masking forms are rebuilt only when the set grew. */
+  private addLocalSecrets(values: readonly string[]): void {
+    const before = this.localSecrets.size
+    for (const value of values) if (value !== '') this.localSecrets.add(value)
+    if (this.localSecrets.size !== before) this.maskCache = undefined
   }
 
-  /** The cached masking forms of the run's secrets (raw, percent-, form-, HTML- and JSON-escaped). */
+  /** Adds registered values to the window-wide published secret set exposed via {@link learnerSecrets}. */
+  private addPublishedSecrets(values: readonly string[]): void {
+    for (const value of values)
+      if (value !== '') this.publishedSecrets.add(value)
+  }
+
+  /** The cached masking forms of the run's local secrets (raw, percent-, form-, HTML- and JSON-escaped). */
   private maskForms(): MaskCache {
     if (!this.maskCache) {
-      const forms = expandLearnerSecretForms(this.secrets, true)
+      const forms = expandLearnerSecretForms(this.localSecrets, true)
       this.maskCache = {
         forms,
         longestChars: Math.max(0, ...[...forms].map((form) => form.length)),
@@ -372,7 +378,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
    * @returns The text itself when the run holds no secret.
    */
   private maskText(text: string): string {
-    if (this.secrets.size === 0) return text
+    if (this.localSecrets.size === 0) return text
     return maskRunSecrets(text, this.maskForms().forms)
   }
 
@@ -383,10 +389,11 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       holdback: () =>
         this.awaitingSignInHeaders
           ? Number.POSITIVE_INFINITY
-          : this.secrets.size === 0
+          : this.localSecrets.size === 0
             ? 0
             : this.maskForms().longestChars,
-      forms: () => (this.secrets.size === 0 ? [] : [...this.maskForms().forms]),
+      forms: () =>
+        this.localSecrets.size === 0 ? [] : [...this.maskForms().forms],
       onWithheld: (bytes): void =>
         this.record('node-server.output-withheld', { bytes }),
     }

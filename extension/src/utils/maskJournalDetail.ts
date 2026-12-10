@@ -85,13 +85,21 @@ function isUnavailableReasonCode(value: string): boolean {
  * maskJournalDetail('capture.failed', { phase: 'paused-server', reason: 'page-not-drawn' }, new Set(['drawn'])) // => { phase: 'paused-server', reason: 'page-not-[masked]' }
  * maskJournalDetail('viewport.sent', { phase: 'paused-server' }, new Set(['paused'])) // => { phase: '[masked]-server' }
  */
-/** Redacts colliding capture SHA-256 digests on `capture.response-received` / `capture.received` journal entries (internal correlation reads `Evidence.structuralEvents`). */
+/** Journal event types carrying a top-level capture frame SHA-256 `hash` field that must be redacted on secret collision. */
+const TOP_LEVEL_CAPTURE_HASH_EVENTS = new Set([
+  'capture.response-received',
+  'viewport.sent',
+  'viewport.acknowledged',
+  'viewport.stream-received',
+])
+
+/** Redacts colliding capture SHA-256 digests on capture and viewport journal entries (internal correlation reads `Evidence.structuralEvents`). */
 function redactedCaptureHashFields(
   type: string,
   masked: object,
   secrets: ReadonlySet<string>,
 ): Record<string, unknown> {
-  if (type === 'capture.response-received') {
+  if (TOP_LEVEL_CAPTURE_HASH_EVENTS.has(type)) {
     const hash: unknown = Reflect.get(masked, 'hash')
     return typeof hash === 'string' && hasUnmaskedLearnerSecret(hash, secrets)
       ? { hash: REDACTION_MASK }

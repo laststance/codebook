@@ -1,4 +1,8 @@
-import { REDACTION_MASK, REPOSITORY_INSPECTION_LIMIT } from '../constants'
+import {
+  MAX_MASK_RESCAN_PASSES,
+  REDACTION_MASK,
+  REPOSITORY_INSPECTION_LIMIT,
+} from '../constants'
 
 /** One matched secret range `[start, end)` in the original unmasked text. */
 interface SecretSpan {
@@ -182,14 +186,14 @@ function keepIdentifier(
   return value
 }
 
-/** Internal masker reusing an already-filtered non-empty secret list across recursive deep walks, looping if a `[masked]` boundary synthesizes another active secret (strictly shrinking non-`[masked]` characters each pass). */
+/** Internal masker reusing an already-filtered non-empty secret list across recursive deep walks, looping up to {@link MAX_MASK_RESCAN_PASSES} passes if a `[masked]` boundary synthesizes another active secret and conservatively returning {@link REDACTION_MASK} if matches still remain. */
 function maskRunSecretsWithActive(
   text: string,
   active: readonly string[],
 ): string {
   if (active.length === 0 || text.length === 0) return text
   let current = text
-  while (true) {
+  for (let pass = 0; pass < MAX_MASK_RESCAN_PASSES; pass += 1) {
     const spans = collectSecretSpans(current, active)
     if (spans.length === 0) return current
     const merged = mergeOverlappingSpans(spans)
@@ -203,6 +207,9 @@ function maskRunSecretsWithActive(
     if (next === current) return current
     current = next
   }
+  return collectSecretSpans(current, active).length === 0
+    ? current
+    : REDACTION_MASK
 }
 
 /**
@@ -241,7 +248,7 @@ export function maskRunSecretsDeep<T>(
   return maskValue(value, secrets, nonEmptySecrets(secrets), keep) as T
 }
 
-/** Masks an `ExplanationReceipt.valuePaths` array while keeping validated generated `inspection:<index>` tokens intact unless the full token equals a secret. */
+/** Masks an `ExplanationReceipt.valuePaths` array while keeping validated generated `inspection:<index>` slot aliases intact. */
 function maskValuePathsEntry(
   entries: readonly unknown[],
   secrets: ReadonlySet<string>,
@@ -249,13 +256,13 @@ function maskValuePathsEntry(
   keep: ((record: object) => boolean) | undefined,
 ): unknown[] {
   return entries.map((entry) =>
-    isGeneratedInspectionRef(entry) && !secrets.has(entry)
+    isGeneratedInspectionRef(entry)
       ? entry
       : maskValue(entry, secrets, active, keep),
   )
 }
 
-/** Masks `unavailableValues` / `capturedFacts` entries while preserving generated `inspection:<index>` `path` tokens unless the full token equals a secret. */
+/** Masks `unavailableValues` / `capturedFacts` entries while preserving generated `inspection:<index>` `path` slot aliases. */
 function maskInspectionPathRecords(
   entries: readonly unknown[],
   secrets: ReadonlySet<string>,
@@ -269,7 +276,7 @@ function maskInspectionPathRecords(
     return Object.fromEntries(
       Object.entries(entry).map(([field, item]) => [
         field,
-        field === 'path' && isGeneratedInspectionRef(item) && !secrets.has(item)
+        field === 'path' && isGeneratedInspectionRef(item)
           ? item
           : isGeneratedIdentifier(field, item)
             ? keepIdentifier(item, secrets, active)

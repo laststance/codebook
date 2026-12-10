@@ -658,4 +658,22 @@ test('unpaged MCP resources stay single-pass without double-masking, redact coll
       ),
     true,
   )
+
+  // Act 3 & Assert 3 (Pass 2 Codex Struct P1-2 & Red Team #5): /context masks phases[].snapshotId when an active learner secret equals that snapshotId.
+  const pauseSnapshotId = savedStudyWithSummary.observations[0]!.id
+  await run.service.registerLearnerSecrets([pauseSnapshotId])
+  const ctxWithSnapshotIdSecret = await client.readResource({ uri: contextUri })
+  const ctxSnapshotSecretText = (
+    ctxWithSnapshotIdSecret.contents[0] as { text: string }
+  ).text
+  assert.equal(ctxSnapshotSecretText.includes(pauseSnapshotId), false)
+  const ctxSnapshotSecretParsed = JSON.parse(ctxSnapshotSecretText) as {
+    phases: { snapshotId?: string }[]
+  }
+  assert.equal(
+    ctxSnapshotSecretParsed.phases.some(
+      (phase) => phase.snapshotId === REDACTION_MASK,
+    ),
+    true,
+  )
 })

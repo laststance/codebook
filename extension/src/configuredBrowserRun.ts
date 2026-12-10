@@ -448,7 +448,10 @@ import { pausePlace } from './utils/pausePlace'
 import { placeAfterDeclaringLine } from './utils/placeAfterDeclaringLine'
 import { preparedInputsOf } from './utils/preparedInputsOf'
 import { prepareRepositoryInputs } from './utils/prepareRepositoryInputs'
-import { projectRuntimeViewForDisk } from './utils/projectRuntimeViewForDisk'
+import {
+  projectRuntimeViewForDisk,
+  projectSnapshotForDisk,
+} from './utils/projectRuntimeViewForDisk'
 import { publishedStopFiles } from './utils/publishedStopFiles'
 import { reactServerCopyModulePath } from './utils/reactServerCopyModulePath'
 import { readApiProcessState } from './utils/readApiProcessState'
@@ -18175,11 +18178,17 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           archivedModule.sourceMap,
         )
       }
+      const diskSnapshot = projectSnapshotForDisk(
+        snapshot,
+        this.definition.configuration,
+        [...this.snapshots, snapshot],
+        this.windowLearnerSecrets(),
+      )
       await this.evidence.save(
         `snapshot-${stop.participant}-${pause.generation}.json`,
-        snapshot,
+        diskSnapshot,
       )
-      await this.evidence.save('snapshot.json', snapshot)
+      await this.evidence.save('snapshot.json', diskSnapshot)
     } catch (error) {
       current()
       this.snapshot = snapshot

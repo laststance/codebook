@@ -19,7 +19,13 @@ import {
   commitStudyCheckpoint,
   PreservedCheckpointPairError,
 } from '../utils/commitStudyCheckpoint'
-import { projectRuntimeViewForDisk } from '../utils/projectRuntimeViewForDisk'
+import { maskJournalDetail } from '../utils/maskJournalDetail'
+import { maskRunSecrets } from '../utils/maskRunSecrets'
+import { projectExplanationReceipt } from '../utils/projectExplanationReceipt'
+import {
+  projectRuntimeViewForDisk,
+  projectSnapshotForDisk,
+} from '../utils/projectRuntimeViewForDisk'
 import { SecretWriteGate } from '../utils/secretWriteGate'
 
 import { createOperationsStudy } from './utils/createOperationsStudy'
@@ -877,22 +883,54 @@ test('codebook_explain keeps inspection:0 under secret "inspection" and redacts 
     'utf8',
   )
 
-  // Act 2: project runtime view for runtime.json on disk.
+  // Act 2: project runtime view for runtime.json on disk (including embedded participant snapshot and pre-secret capture/viewport events).
+  const collidingDigest = 'cafe1234'.repeat(8)
+  const baseView = run.record.runtime!.view()
   const viewWithSecretCapture = {
-    ...run.record.runtime!.view(),
+    ...baseView,
     captures: {
-      ...run.record.runtime!.view().captures,
+      ...baseView.captures,
       after: {
         status: 'captured' as const,
         file: 'after.png',
-        renderer: { epoch: 'epoch-1', id: 1, hash: 'cafe1234'.repeat(8) },
+        renderer: { epoch: 'epoch-1', id: 1, hash: collidingDigest },
       },
     },
+    events: [
+      ...baseView.events,
+      {
+        sequence: baseView.events.length + 1,
+        type: 'capture.response-received',
+        elapsedMs: 10,
+        wallTime: '2026-12-10T00:00:00.010Z',
+        detail: { phase: 'after', hash: collidingDigest },
+      },
+      {
+        sequence: baseView.events.length + 2,
+        type: 'viewport.sent',
+        elapsedMs: 11,
+        wallTime: '2026-12-10T00:00:00.011Z',
+        detail: {
+          epoch: 'epoch-1',
+          id: 1,
+          hash: collidingDigest,
+          phase: 'after',
+        },
+      },
+    ],
   }
+  const activeSecrets = run.service.snapshotLearnerSecrets().secrets
   const diskView = projectRuntimeViewForDisk(
     viewWithSecretCapture,
-    run.service.snapshotLearnerSecrets().secrets,
+    activeSecrets,
   )
+  const diskSnapshot = projectSnapshotForDisk(
+    baseView.snapshots[0]!,
+    baseView.definition.configuration,
+    baseView.snapshots,
+    activeSecrets,
+  )
+  const serializedDiskView = JSON.stringify(diskView)
 
   // Assert
   assert.deepEqual(freshReceipt.valuePaths, ['inspection:0'])
@@ -904,7 +942,46 @@ test('codebook_explain keeps inspection:0 under secret "inspection" and redacts 
     diskView.snapshots[0]?.values['value:sessionId'],
     '[masked]deadbeef',
   )
+  assert.equal(
+    diskView.participants.server?.snapshot?.values['inspection:0'],
+    REDACTION_MASK,
+  )
+  assert.equal(
+    diskView.participants.server?.snapshot?.values['value:sessionId'],
+    '[masked]deadbeef',
+  )
+  assert.equal(diskSnapshot.values['inspection:0'], REDACTION_MASK)
   assert.equal(diskView.captures.after?.renderer?.hash, REDACTION_MASK)
+  assert.equal(serializedDiskView.includes('432109'), false)
+  assert.equal(serializedDiskView.includes('cafe1234'), false)
+  // Verify viewport.sent, viewport.acknowledged, and viewport.stream-received redact colliding hashes in events.jsonl.
+  for (const eventType of [
+    'viewport.sent',
+    'viewport.acknowledged',
+    'viewport.stream-received',
+  ]) {
+    const maskedEvent = maskJournalDetail(
+      eventType,
+      { hash: collidingDigest, phase: 'after' },
+      new Set(['cafe1234']),
+    ) as { hash: string }
+    assert.equal(maskedEvent.hash, REDACTION_MASK)
+  }
+  // Verify pathological boundary-rescan masking is bounded in O(N) time and never leaks unmasked secret.
+  const pathological = `${'x'.repeat(50_000)}${REDACTION_MASK}`
+  assert.equal(
+    maskRunSecrets(pathological, new Set([`x${REDACTION_MASK}`])),
+    REDACTION_MASK,
+  )
+  // Verify validated inspection:<index> slot aliases stay intact in receipt and deep masking even if learner enters 'inspection:0'.
+  assert.deepEqual(
+    projectExplanationReceipt(
+      { explanationUri: 'codebook://i/e/1', valuePaths: ['value:count'] },
+      [{ mode: 'value', path: 'count' }],
+      new Set(['count', 'inspection:0']),
+    ).valuePaths,
+    ['inspection:0'],
+  )
 })
 
 // Value: protects=Pass 1 Codex Adv #3: retrying commitStudyCheckpoint at the same checkpointRevision after Barrier 3/4 failed (and recovery already committed the pair) returns idempotently instead of failing assertContextAdvancesPrior on a newer savedAt; fails_when=retry rejects with context mismatch or revision conflict; no_claim=OS power-loss simulation
@@ -1142,4 +1219,40 @@ test('OwnedNodeServerRun waits for SecretWriteGate registration before exposing 
   // Assert 3: epoch advanced AND run.learnerSecrets now holds the secret.
   assert.equal(gate.currentEpoch(), 1)
   assert.equal(harness.run.learnerSecrets?.has(typedSignInValue), true)
+
+  // Act 3 & Assert 4 (Pass 2 Red Team #6): when registerLearnerSecrets rejects on a subsequent request, localSecrets still masks live server stdout immediately even though publishedSecrets omits the rejected value.
+  const rejectedSecretValue = 'cedar-cookie-secret'
+  const harnessReject = createNodeServerRunHarness({
+    signIn: {
+      path: '/login',
+      fields: { email: 'learner@example.test' },
+      secretField: 'password',
+      secret: 'ask-learner',
+    },
+    registerLearnerSecrets: async () => {
+      throw new Error('simulated-gate-rejection')
+    },
+  })
+  context.after(() => harnessReject.run.stop())
+  await harnessReject.run.prepare()
+  await assert.rejects(
+    () =>
+      harnessReject.run.sendRequest('req-sign-in-reject', {
+        secret: rejectedSecretValue,
+      }),
+    /simulated-gate-rejection|sign-in|request/i,
+  )
+  assert.equal(
+    harnessReject.run.learnerSecrets?.has(rejectedSecretValue),
+    false,
+  )
+  await harnessReject.emitOutput(`echo ${rejectedSecretValue}\n`)
+  assert.equal(
+    JSON.stringify(harnessReject.run.view()).includes(rejectedSecretValue),
+    false,
+  )
+  assert.equal(
+    JSON.stringify(harnessReject.events).includes(rejectedSecretValue),
+    false,
+  )
 })

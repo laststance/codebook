@@ -71,13 +71,18 @@ import {
 } from './recordingSchemas'
 import type { RetainedStudy } from './retainedStudySchemas'
 import { sha256 } from './runtimeSupport/utils/sha256'
+import {
+  assertContextAdvancesPrior,
+  assertPairedFormat28Captures,
+  findMatchingPriorPhase,
+} from './utils/assertContextAdvancesPrior'
+import { assertPointerContextAdvancesCanonical } from './utils/assertMonotonicPointerCommit'
 import { assertStudyCheckpoint } from './utils/assertStudyCheckpoint'
 import { atomicPrivateWrite } from './utils/atomicPrivateWrite'
 import { currentStorageOwner } from './utils/currentStorageOwner'
 import { decodeRetainedStudy } from './utils/decodeRetainedStudy'
 import { describeNoStorageFolder } from './utils/describeNoStorageFolder'
 import { ensureDurableDirectory } from './utils/ensureDurableDirectory'
-import { isCaptureHashWithheld } from './utils/format28Fields'
 import {
   fullLibraryMessage,
   type StudyRemovalAvailability,
@@ -182,71 +187,6 @@ export interface SaveContextOptions {
   secrets?: ReadonlySet<string>
 }
 
-/** Verifies that every `hashRedacted: true` recording phase has a matching `hashRedacted: true` archive capture. */
-function assertWithheldPhasesHaveCaptures(
-  study: RetainedStudy,
-  phases: RecordingContext['phases'],
-): void {
-  for (const phase of phases) {
-    if (phase.hashRedacted !== true) continue
-    const matchingCapture = study.captures.find(
-      (capture) =>
-        capture.phase === phase.phase &&
-        capture.snapshotId === phase.snapshotId,
-    )
-    if (
-      !matchingCapture ||
-      !isCaptureHashWithheld(study.version, matchingCapture)
-    )
-      throw new Error(
-        'Hash-redacted recording phase lacks matching hash-redacted archive capture.',
-      )
-  }
-}
-
-/** Verifies that archive capture `hashRedacted` flags agree bidirectionally with the paired recording context's phases. */
-function assertPairedFormat28Captures(
-  study: RetainedStudy,
-  context: RecordingContext,
-): void {
-  for (const capture of study.captures) {
-    const matchingPhase = findMatchingPriorPhase(
-      context.phases,
-      capture.phase,
-      capture.snapshotId,
-      false,
-    )
-    const captureWithheld = isCaptureHashWithheld(study.version, capture)
-    const phaseWithheld = matchingPhase?.hashRedacted === true
-    if (captureWithheld && !phaseWithheld)
-      throw new Error(
-        'Recording phase disagrees with hash-redacted archive capture.',
-      )
-    if (phaseWithheld && !captureWithheld)
-      throw new Error(
-        'Hash-redacted recording phase lacks matching hash-redacted archive capture.',
-      )
-  }
-  assertWithheldPhasesHaveCaptures(study, context.phases)
-}
-
-/** Finds the matching prior phase entry for `(phase, snapshotId)`, permitting the `snapshotId === undefined` fallback only for the first occurrence (`index === 0`) of each phase, matching {@link buildRecordingContext}. */
-function findMatchingPriorPhase(
-  phases: RecordingContext['phases'] | undefined,
-  phase: RecordingContext['phases'][number]['phase'],
-  snapshotId: string | undefined,
-  allowUndefinedSnapshotFallback: boolean,
-): RecordingContext['phases'][number] | undefined {
-  const exact = phases?.find(
-    (entry) => entry.phase === phase && entry.snapshotId === snapshotId,
-  )
-  if (exact || !allowUndefinedSnapshotFallback || snapshotId === undefined)
-    return exact
-  return phases?.find(
-    (entry) => entry.phase === phase && entry.snapshotId === undefined,
-  )
-}
-
 /** Verifies that one newly entering recording phase hash or free-text reason does not collide with `secrets`. */
 function assertOneFirstWritePhasePrivacy(
   phase: RecordingContext['phases'][number],
@@ -320,82 +260,6 @@ function assertFirstWriteContextPrivacy(
       'Newly entering study reason holds an active learner secret.',
     )
   assertFirstWritePhasePrivacy(context.phases, previous?.phases, secrets)
-}
-
-/** Verifies that every previously defined recording phase field stays unchanged in `context`. */
-function assertRecordedPhasesAdvance(
-  previousPhases: RecordingContext['phases'],
-  nextPhases: RecordingContext['phases'],
-): void {
-  for (const prior of previousPhases) {
-    const next = nextPhases.find(
-      (value) =>
-        value.phase === prior.phase &&
-        (prior.snapshotId === undefined ||
-          value.snapshotId === prior.snapshotId),
-    )
-    if (
-      !next ||
-      Object.entries(prior).some(
-        ([key, value]) =>
-          value !== undefined &&
-          !isDeepStrictEqual(value, Reflect.get(next, key)),
-      )
-    )
-      throw new Error('Recorded phase availability changed.')
-  }
-}
-
-/** Verifies that every previously recorded observation and its interpretation prefix stay unchanged in `context`. */
-function assertRecordedObservationsAdvance(
-  previousObservations: RecordingContext['study']['observations'],
-  nextObservations: RecordingContext['study']['observations'],
-): void {
-  for (const prior of previousObservations) {
-    const next = nextObservations.find((value) => value.id === prior.id)
-    if (
-      !next ||
-      !isDeepStrictEqual(
-        { ...prior, interpretations: [] },
-        { ...next, interpretations: [] },
-      ) ||
-      prior.interpretations.some(
-        (value, position) =>
-          !isDeepStrictEqual(value, next.interpretations[position]),
-      )
-    )
-      throw new Error('Recording context rewrites captured facts.')
-  }
-}
-
-/** Verifies append-only immutability of a new context against a previously committed context on disk. */
-function assertContextAdvancesPrior(
-  previous: RecordingContext,
-  context: RecordingContext,
-): void {
-  if (context.historyRevision < previous.historyRevision)
-    throw new Error('Older recording context cannot replace a later revision.')
-  if (
-    context.historyRevision === previous.historyRevision &&
-    !isDeepStrictEqual(context, previous)
-  )
-    throw new Error('Recording context revision already names different bytes.')
-  assertStudyCheckpoint(
-    { ...previous.study, captures: [] },
-    { ...context.study, captures: [] },
-  )
-  for (const prior of previous.interpretationAvailability)
-    if (
-      !context.interpretationAvailability.some((value) =>
-        isDeepStrictEqual(prior, value),
-      )
-    )
-      throw new Error('Recorded interpretation availability changed.')
-  assertRecordedPhasesAdvance(previous.phases, context.phases)
-  assertRecordedObservationsAdvance(
-    previous.study.observations,
-    context.study.observations,
-  )
 }
 
 /** Owns bounded local filmstrips for {@link StudyWorkspace}; reads never restore runtime authority. @example const store = new RecordingStore(learningDirectory, workspaceKey) */
@@ -1212,12 +1076,21 @@ export class RecordingStore {
       pointer.contextHash!,
       MAX_RECORDING_CONTEXT_BYTES,
     )
-    return this.parseContextBytesForHeader(
+    const parsed = this.parseContextBytesForHeader(
       member.bytes,
       studyId,
       header,
       expectedHash,
     )
+    // Enforce context monotonicity on staged pointer reads so a stale rollback pointer rejected by recovery is never served.
+    if (member.source === 'staged') {
+      await assertPointerContextAdvancesCanonical(
+        member.bytes,
+        parsed.context,
+        join(recordingDir, pointer.contextFile!),
+      )
+    }
+    return parsed
   }
 
   /** Canonical read path when no `<studyId>.commit.json` pointer exists; enforces sidecar validation and never swallows `NewerStudyFormatError` or integrity errors. */

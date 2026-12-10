@@ -53,7 +53,10 @@ import type {
   StepUnderstandingFile,
 } from './stepUnderstandingSchemas'
 import { type StudyCatalogEntry } from './studySchemas'
-import { highestCanonicalArchiveVersion } from './utils/assertMonotonicPointerCommit'
+import {
+  assertAdvancesExistingCanonicalArchive,
+  highestCanonicalArchiveVersion,
+} from './utils/assertMonotonicPointerCommit'
 import { assertReadableStudyFormat } from './utils/assertReadableStudyFormat'
 import { assertStudyCheckpoint } from './utils/assertStudyCheckpoint'
 import { atomicPrivateBytes } from './utils/atomicPrivateBytes'
@@ -586,6 +589,21 @@ export class LearningLibrary {
     }
     const unread = this.entryListedUnread(pointerEntry, archiveMember.stat)
     if (unread) return unread
+    // Enforce same-format checkpoint ancestry on staged pointer reads so a stale rollback pointer rejected by recovery cannot be listed as validated.
+    if (archiveMember.source === 'staged') {
+      const stagedStudy = this.parseArchiveBytes(
+        archiveMember.bytes,
+        entry.id,
+        storage.version,
+      )
+      await assertAdvancesExistingCanonicalArchive(
+        this.directory,
+        entry.id,
+        this.workspaceKey,
+        pointer.archiveHash,
+        stagedStudy,
+      )
+    }
     if (
       !pointer.metadataFile ||
       !pointer.stagedMetadataFile ||
@@ -1168,6 +1186,16 @@ export class LearningLibrary {
       identity,
       storage.version,
     )
+    // Enforce same-format checkpoint ancestry on staged pointer reads so a stale rollback pointer rejected by recovery is never served.
+    if (member.source === 'staged') {
+      await assertAdvancesExistingCanonicalArchive(
+        this.directory,
+        identity,
+        this.workspaceKey,
+        pointer.archiveHash,
+        study,
+      )
+    }
     return { study, storage, path: member.path, stat: member.stat }
   }
 
@@ -2266,6 +2294,47 @@ export class LearningLibrary {
     )
   }
 
+  /** Resolves one `<id>.commit.json` file into a catalog listing entry (preserving newer-format pointers as `newer` and corrupt pointer-only studies as `v28`). */
+  private async entryOfPointer(
+    id: string,
+    existing: LibraryEntry | undefined,
+  ): Promise<LibraryEntry | undefined> {
+    try {
+      const pointer = await readCommitPointerIfPresent(
+        this.directory,
+        id,
+        this.workspaceKey,
+      )
+      if (!pointer) return undefined
+      const storage = STUDY_STORAGE_FORMATS.find(
+        (format) => format.version === pointer.studyVersion,
+      )
+      return {
+        id,
+        path: join(this.directory, pointer.archiveFile),
+        format: storage ? storage.format : 'newer',
+        version: pointer.studyVersion,
+      }
+    } catch (error) {
+      if (error instanceof NewerStudyFormatError) {
+        return {
+          id,
+          path: commitPointerPath(this.directory, id),
+          format: 'newer',
+          version: error.savedFormat,
+        }
+      }
+      // Count corrupt pointer-only studies so they stay visible and occupy a slot rather than vanishing silently.
+      if (existing) return undefined
+      return {
+        id,
+        path: commitPointerPath(this.directory, id),
+        format: 'v28',
+        version: REDACTED_CITATION_STUDY_VERSION,
+      }
+    }
+  }
+
   /** Overlays active `<id>.commit.json` pointer entries onto {@link entriesOfNames} so pointer-only studies count in `list`, `admits`, and `usage`. */
   private async entriesWithPointers(names: string[]): Promise<LibraryEntry[]> {
     const byId = new Map(
@@ -2274,34 +2343,9 @@ export class LearningLibrary {
     for (const name of names) {
       const id = commitPointerStudyIdOf(name)
       if (!id) continue
-      try {
-        const pointer = await readCommitPointerIfPresent(
-          this.directory,
-          id,
-          this.workspaceKey,
-        )
-        if (!pointer) continue
-        const storage = STUDY_STORAGE_FORMATS.find(
-          (format) => format.version === pointer.studyVersion,
-        )
-        const entry: LibraryEntry = {
-          id,
-          path: join(this.directory, pointer.archiveFile),
-          format: storage ? storage.format : 'newer',
-          version: pointer.studyVersion,
-        }
-        if (this.ownsStudyOver(entry, byId.get(id))) byId.set(id, entry)
-      } catch {
-        // Count corrupt pointer-only studies so they stay visible and occupy a slot rather than vanishing silently.
-        if (!byId.has(id)) {
-          byId.set(id, {
-            id,
-            path: commitPointerPath(this.directory, id),
-            format: 'v28',
-            version: REDACTED_CITATION_STUDY_VERSION,
-          })
-        }
-      }
+      const existing = byId.get(id)
+      const entry = await this.entryOfPointer(id, existing)
+      if (entry && this.ownsStudyOver(entry, existing)) byId.set(id, entry)
     }
     return [...byId.values()]
   }

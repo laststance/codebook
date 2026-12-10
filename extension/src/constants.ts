@@ -3582,6 +3582,12 @@ export const SUMMARY_CHOICE_DROPPED_NOTICE_PREFIX =
 /** The text that replaces a secret value or a secret-named value in every captured fact, variable, snapshot, output and cause ({@link redactSecretText}). */
 export const REDACTION_MASK = '[masked]'
 
+/** Maximum boundary-convergence rescan passes in {@link maskRunSecrets} before redacting the remaining text conservatively so pathological secrets overlapping `[masked]` cannot stall the extension host in quadratic time. */
+export const MAX_MASK_RESCAN_PASSES = 8
+
+/** Maximum stale-epoch retries for disk writes guarded by {@link SecretWriteGate} ({@link commitStudyCheckpoint} and explanation persistence). */
+export const MAX_SECRET_EPOCH_RETRIES = 8
+
 /** The fewest characters of a credential token an Authorization-shaped string needs ({@link isAuthorizationShape}): a shorter word after `Basic`, `Token` or `Negotiate` reads as prose (`Token expired`, `Basic usage`), not as a credential; a longer plain word (`Basic information`) reads as prose too, unless the token has a digit, a symbol or both letter cases. */
 export const AUTHORIZATION_CREDENTIAL_MIN_CHARS = 8
 

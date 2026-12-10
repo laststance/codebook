@@ -39,6 +39,7 @@ import {
   MAINTENANCE_INTERVAL_MS,
   MAX_EXPLANATIONS,
   MAX_RUNS,
+  MAX_SECRET_EPOCH_RETRIES,
   MAX_UI_TEXT_CHARS,
   EXTENSION_CLICK_ACTION,
   NODE_SERVER_ACTION,
@@ -204,6 +205,7 @@ import {
   explanationPlace,
   type ExplanationPlace,
 } from './utils/explanationPlace'
+import type { DeclaredInspectionSpec } from './utils/format28Fields'
 import type { CodebookDiagnostic } from './utils/formatCodebookDiagnostic'
 import {
   fullLibraryMessage,
@@ -1009,6 +1011,38 @@ export class StudyService {
       }
       return work()
     })
+  }
+
+  /** Persists `agent-explanation-<id>.json` under a shared {@link SecretWriteGate} permit with bounded stale-epoch retries so a concurrent secret registration in another run never overtakes the write. */
+  private async saveExplanationWithSecretPermit(
+    evidence: NonNullable<StudyRecord['runtime']>['evidence'],
+    explanation: Explanation,
+    stopInspections: readonly DeclaredInspectionSpec[],
+  ): Promise<void> {
+    for (let attempt = 0; ; attempt += 1) {
+      const secretSnapshot = this.snapshotLearnerSecrets()
+      try {
+        await this.withSecretWritePermit(secretSnapshot, async () => {
+          await evidence.save(
+            `agent-explanation-${explanation.id}.json`,
+            projectLiveExplanationForOutput(
+              explanation,
+              stopInspections,
+              secretSnapshot.secrets,
+            ),
+          )
+          await evidence.flush()
+        })
+        return
+      } catch (error) {
+        if (
+          error instanceof StaleSecretSnapshotError &&
+          attempt + 1 < MAX_SECRET_EPOCH_RETRIES
+        )
+          continue
+        throw error
+      }
+    }
   }
 
   /**
@@ -3059,13 +3093,10 @@ export class StudyService {
     const result = Promise.resolve().then(async () => {
       try {
         await record.runtime!.evidence.flush()
-        await record.runtime!.evidence.save(
-          `agent-explanation-${explanation.id}.json`,
-          projectLiveExplanationForOutput(
-            explanation,
-            stopInspections ?? [],
-            this.learnerSecretsOfRuns(),
-          ),
+        await this.saveExplanationWithSecretPermit(
+          record.runtime!.evidence,
+          explanation,
+          stopInspections ?? [],
         )
         record.runtime!.evidence.record('agent.explanation-saved', {
           id: explanation.id,

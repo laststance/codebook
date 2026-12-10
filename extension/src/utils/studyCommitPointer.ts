@@ -350,7 +350,55 @@ async function optionalCommitPointerStat(
   return { path, stat }
 }
 
-/** Reads and validates `<studyId>.commit.json` if present; returns `undefined` if absent or vanished concurrently, and throws {@link EvidenceIntegrityError} on corrupt pointer. */
+/** Returns an integer property of `record` when present, else `undefined`. */
+function integerPropertyOf(
+  record: Record<string, unknown>,
+  key: string,
+): number | undefined {
+  const value = record[key]
+  return typeof value === 'number' && Number.isInteger(value)
+    ? value
+    : undefined
+}
+
+/** Returns `parsed` as a plain object when it matches `(studyId, expectedWorkspaceKey)`, else `undefined`. */
+function pointerRecordForStudy(
+  parsed: unknown,
+  studyId: string,
+  expectedWorkspaceKey: string | undefined,
+): Record<string, unknown> | undefined {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+    return undefined
+  const record = parsed as Record<string, unknown>
+  if (record.studyId !== studyId) return undefined
+  if (
+    expectedWorkspaceKey !== undefined &&
+    record.workspaceKey !== expectedWorkspaceKey
+  )
+    return undefined
+  return record
+}
+
+/** Extracts the future study format version when a parsed pointer belongs to `(studyId, expectedWorkspaceKey)` and uses either a future pointer schema (`version > 1`) or a newer study format (`version === 1` with `studyVersion > READABLE_STUDY_VERSION`, even with newly added fields or recording roots). */
+function futurePointerVersionFromParsed(
+  parsed: unknown,
+  studyId: string,
+  expectedWorkspaceKey: string | undefined,
+): number | undefined {
+  const record = pointerRecordForStudy(parsed, studyId, expectedWorkspaceKey)
+  if (!record) return undefined
+  const pointerVersion = integerPropertyOf(record, 'version')
+  const studyVersion = integerPropertyOf(record, 'studyVersion')
+  const futureStudyVersion =
+    studyVersion !== undefined && studyVersion > READABLE_STUDY_VERSION
+      ? studyVersion
+      : undefined
+  if (pointerVersion !== undefined && pointerVersion > 1)
+    return futureStudyVersion ?? READABLE_STUDY_VERSION + 1
+  return pointerVersion === 1 ? futureStudyVersion : undefined
+}
+
+/** Reads and validates `<studyId>.commit.json` if present; returns `undefined` if absent or vanished concurrently, throws {@link NewerStudyFormatError} for future pointer schemas or extended future-format pointers, and throws {@link EvidenceIntegrityError} on corrupt pointer. */
 export async function readCommitPointerIfPresent(
   learningDirectory: string,
   studyId: string,
@@ -374,24 +422,41 @@ export async function readCommitPointerIfPresent(
       `Study commit pointer is corrupt: ${String(error)}`,
     )
   }
+  let parsed: unknown
   try {
-    const pointer = studyCommitPointerSchema.parse(JSON.parse(raw.toString()))
-    if (
-      pointer.studyId !== studyId ||
-      (expectedWorkspaceKey !== undefined &&
-        pointer.workspaceKey !== expectedWorkspaceKey)
-    )
-      throw new Error('Commit pointer belongs to another study or workspace.')
-    return pointer
+    parsed = JSON.parse(raw.toString())
   } catch (error) {
     throw new EvidenceIntegrityError(
       `Study commit pointer is corrupt: ${String(error)}`,
     )
   }
+  const validated = studyCommitPointerSchema.safeParse(parsed)
+  if (!validated.success) {
+    const newerVersion = futurePointerVersionFromParsed(
+      parsed,
+      studyId,
+      expectedWorkspaceKey,
+    )
+    if (newerVersion !== undefined)
+      throw new NewerStudyFormatError(newerVersion)
+    throw new EvidenceIntegrityError(
+      `Study commit pointer is corrupt: ${String(validated.error)}`,
+    )
+  }
+  const pointer = validated.data
+  if (
+    pointer.studyId !== studyId ||
+    (expectedWorkspaceKey !== undefined &&
+      pointer.workspaceKey !== expectedWorkspaceKey)
+  )
+    throw new EvidenceIntegrityError(
+      'Study commit pointer is corrupt: Error: Commit pointer belongs to another study or workspace.',
+    )
+  return pointer
 }
 
 /**
- * Returns the newer study format version referenced by `<studyId>.commit.json` if it exceeds {@link READABLE_STUDY_VERSION} (or uses a future pointer schema `version > 1`), or `undefined` when absent, readable, or corrupt.
+ * Returns the newer study format version referenced by `<studyId>.commit.json` if it exceeds {@link READABLE_STUDY_VERSION} (or uses a future pointer schema `version > 1`), or `undefined` when absent, readable, or malformed JSON. Propagates real file I/O failures (e.g., `EACCES`, `EIO`) so deletion never proceeds without establishing pointer ownership.
  * Called by {@link LearningLibrary.newerFormatOf} so `removeStudy` and `studyFiles` never delete a newer Codebook's pointer-only study.
  */
 export async function newerCommitPointerVersionOf(
@@ -404,40 +469,21 @@ export async function newerCommitPointerVersionOf(
     studyId,
   )
   if (!stat?.isFile()) return undefined
+  let raw: Buffer
+  try {
+    raw = await readBoundedFile(path, STUDY_COMMIT_POINTER_LIMIT_BYTES)
+  } catch (error) {
+    if (await isVanishedRegularFile(path, error)) return undefined
+    if (error instanceof EvidenceIntegrityError) return undefined
+    throw error
+  }
   let parsed: unknown
   try {
-    const raw = await readBoundedFile(path, STUDY_COMMIT_POINTER_LIMIT_BYTES)
     parsed = JSON.parse(raw.toString())
   } catch {
     return undefined
   }
-  const validated = studyCommitPointerSchema.safeParse(parsed)
-  if (validated.success) {
-    return validated.data.studyId === studyId &&
-      validated.data.workspaceKey === expectedWorkspaceKey &&
-      validated.data.studyVersion > READABLE_STUDY_VERSION
-      ? validated.data.studyVersion
-      : undefined
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
-    return undefined
-  const record = parsed as Record<string, unknown>
-  if (
-    typeof record.version === 'number' &&
-    Number.isInteger(record.version) &&
-    record.version > 1 &&
-    record.studyId === studyId &&
-    record.workspaceKey === expectedWorkspaceKey
-  ) {
-    const studyVersion =
-      typeof record.studyVersion === 'number' &&
-      Number.isInteger(record.studyVersion) &&
-      record.studyVersion > READABLE_STUDY_VERSION
-        ? record.studyVersion
-        : READABLE_STUDY_VERSION + 1
-    return studyVersion
-  }
-  return undefined
+  return futurePointerVersionFromParsed(parsed, studyId, expectedWorkspaceKey)
 }
 
 /** Reads `path` when it is a bounded regular file whose SHA-256 equals `expectedHash`; returns `undefined` if vanished concurrently. */
@@ -633,7 +679,10 @@ export async function materializeCommitPointerUnderLock(
     workspaceKey: pointer.workspaceKey,
     studyVersion: pointer.studyVersion,
     archiveHash: pointer.archiveHash,
+    archiveByteLength: pointer.archiveByteLength,
+    archiveMtimeMs: resolved.archive.stat.mtimeMs,
     archiveBytes: resolved.archive.bytes,
+    metadataBytes: resolved.metadata?.bytes,
     contextBytes: resolved.context?.bytes,
     contextCanonicalPath: resolved.contextCanonical,
   })
@@ -727,11 +776,17 @@ async function recoverOnePointerUnderLock(
   studyId: string,
   expectedWorkspaceKey: string | undefined,
 ): Promise<'changed' | 'none' | 'newer'> {
-  const pointer = await readCommitPointerIfPresent(
-    learningDirectory,
-    studyId,
-    expectedWorkspaceKey,
-  )
+  let pointer: StudyCommitPointer | undefined
+  try {
+    pointer = await readCommitPointerIfPresent(
+      learningDirectory,
+      studyId,
+      expectedWorkspaceKey,
+    )
+  } catch (error) {
+    if (error instanceof NewerStudyFormatError) return 'newer'
+    throw error
+  }
   if (!pointer) return 'none'
   if (pointer.studyVersion > READABLE_STUDY_VERSION) return 'newer'
   await materializeCommitPointerUnderLock(learningDirectory, pointer)

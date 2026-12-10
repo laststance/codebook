@@ -656,5 +656,69 @@ test(
       thrown.message.includes('sensitive-async-cookie-detail'),
       false,
     )
+
+    // Act 3: server closes connection with early FIN (aborted before full Content-Length body) while async onSetCookie is pending.
+    let triggerServerFin!: () => void
+    const triggerServerFinPromise = new Promise<void>((resolve) => {
+      triggerServerFin = resolve
+    })
+    let serverSocketEnded!: () => void
+    const serverSocketEndedPromise = new Promise<void>((resolve) => {
+      serverSocketEnded = resolve
+    })
+    let releaseEarlyFinHook!: () => void
+    const earlyFinHookGate = new Promise<void>((resolve) => {
+      releaseEarlyFinHook = resolve
+    })
+    let earlyFinHookEntered!: () => void
+    const earlyFinHookEnteredPromise = new Promise<void>((resolve) => {
+      earlyFinHookEntered = resolve
+    })
+    const earlyFinServer = createServer((_request, response) => {
+      response.setHeader('content-length', '200')
+      response.setHeader('set-cookie', 'sid=a; Path=/')
+      response.writeHead(200)
+      response.write('partial')
+      void triggerServerFinPromise.then(() => {
+        response.socket?.end(() => {
+          serverSocketEnded()
+        })
+      })
+    })
+    await new Promise<void>((resolve) =>
+      earlyFinServer.listen(0, '127.0.0.1', () => resolve()),
+    )
+    t.after(
+      () =>
+        new Promise<void>((resolve) => earlyFinServer.close(() => resolve())),
+    )
+    const earlyFinAddress = earlyFinServer.address()
+    assert.ok(earlyFinAddress && typeof earlyFinAddress === 'object')
+    const earlyFinPort = earlyFinAddress.port
+    const earlyFinResult = sendDeclaredRequest({
+      host: '127.0.0.1',
+      port: earlyFinPort,
+      request: { method: 'GET', path: '/' },
+      runId: 'run-async-cookie-early-fin',
+      verifyPeer: acceptPeer,
+      signal: new AbortController().signal,
+      onSetCookie: async () => {
+        earlyFinHookEntered()
+        triggerServerFin()
+        await serverSocketEndedPromise
+        await earlyFinHookGate
+      },
+    }).response.then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    await earlyFinHookEnteredPromise
+    await serverSocketEndedPromise
+    releaseEarlyFinHook()
+    const earlyFinError = await earlyFinResult
+
+    // Assert 3
+    assert.ok(earlyFinError instanceof StudyError)
+    assert.equal(earlyFinError.code, 'REQUEST_FAILED')
   },
 )

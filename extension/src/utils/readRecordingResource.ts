@@ -176,7 +176,7 @@ function savedObservationResource(
   }
 }
 
-/** Projects one recording context phase for `/context`, redacting any persisted `hash` that collides with an active secret and masking free-text `reason`. */
+/** Projects one recording context phase for `/context`, redacting any persisted `hash` that collides with an active secret and masking identifier-aware `snapshotId` and string fields (`phase`, `reason`). */
 function projectContextPhaseForResource<
   Phase extends RecordingContext['phases'][number],
 >(phase: Phase, secrets: ReadonlySet<string>): Phase {
@@ -184,21 +184,22 @@ function projectContextPhaseForResource<
     phase.hash !== undefined &&
     hasUnmaskedLearnerSecret(phase.hash, secrets)
   ) {
-    return {
-      phase: phase.phase,
-      ...(phase.requestedMs !== undefined
-        ? { requestedMs: phase.requestedMs }
-        : {}),
-      ...(phase.snapshotId !== undefined
-        ? { snapshotId: phase.snapshotId }
-        : {}),
-      hashRedacted: true as const,
-      reason: CAPTURE_HASH_WITHHELD_TEXT,
-    } as Phase
+    return maskLearnerSecretData(
+      {
+        phase: phase.phase,
+        ...(phase.requestedMs !== undefined
+          ? { requestedMs: phase.requestedMs }
+          : {}),
+        ...(phase.snapshotId !== undefined
+          ? { snapshotId: phase.snapshotId }
+          : {}),
+        hashRedacted: true as const,
+        reason: CAPTURE_HASH_WITHHELD_TEXT,
+      },
+      secrets,
+    ) as Phase
   }
-  return phase.reason !== undefined
-    ? { ...phase, reason: maskLearnerSecretText(phase.reason, secrets) }
-    : phase
+  return maskLearnerSecretData(phase, secrets)
 }
 
 /** Projects one saved observation of `/context` in a single pass so `masked: true` never double-masks emitted `[masked]` tokens or leaks `*Id`/`*Key` hex values. */
