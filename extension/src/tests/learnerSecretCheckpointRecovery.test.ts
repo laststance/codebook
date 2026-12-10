@@ -1067,6 +1067,15 @@ test('commitStudyCheckpoint treats retrying an already-committed revision as ide
   })
   assert.equal(committedOverlap.archive.reason, '[masked]-beta gamma')
   await run.service.registerLearnerSecrets(['alpha-beta', 'gamma', '…'])
+  const projectedOverlap = projectCapturedStudy(
+    rawWithOverlappingReason,
+    run.library.workspaceKey,
+    {
+      secrets: run.service.snapshotLearnerSecrets().secrets,
+      priorArchive: committedOverlap.archive,
+    },
+  )
+  assert.equal(projectedOverlap.reason, '[masked]-beta gamma')
   const retriedOverlap = await commitStudyCheckpoint({
     library: run.library,
     recordings: run.recordings,
