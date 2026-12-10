@@ -691,7 +691,7 @@ test('commitStudyCheckpoint keeps saving later archive checkpoints when existing
   )
   await run.service.explain({
     ...run.receipt,
-    key: 'exp-after-corrupt-context',
+    key: 'corrupt-1',
     snapshotUri,
     sourceHash: run.snapshot.source.hash,
     valuePaths: ['value:count'],
@@ -712,6 +712,28 @@ test('commitStudyCheckpoint keeps saving later archive checkpoints when existing
   assert.equal(reread.observations[0]?.interpretations.length, 1)
   assert.ok(committed.contextFailure !== undefined)
   assert.equal(await readFile(contextPath, 'utf8'), '')
+
+  // Assert 2 (Codex P1): a malformed header.json (distinct from corrupt context.json) still rejects rather than silently advancing archive-only and orphaning a valid context.
+  const headerRun = await startPausedEntryRun(context)
+  const headerFirst = await commitLiveCheckpoint(
+    headerRun.service,
+    headerRun.record,
+    headerRun.library,
+    headerRun.recordings,
+  )
+  assert.ok(headerFirst.savedContext)
+  await writeFile(
+    join(headerRun.record.recording!.directory, 'header.json'),
+    '{',
+  )
+  await assert.rejects(() =>
+    commitLiveCheckpoint(
+      headerRun.service,
+      headerRun.record,
+      headerRun.library,
+      headerRun.recordings,
+    ),
+  )
 })
 
 // Value: protects=Cycle 0172 AC 3 registration-vs-publication race: a secret registered after projection and before write-permit acquisition causes commitStudyCheckpoint to catch StaleSecretSnapshotError, re-project with the new secret, and write masked bytes on first write; fails_when=the checkpoint writes stale unmasked bytes or aborts without retrying; no_claim=multi-process secret registration

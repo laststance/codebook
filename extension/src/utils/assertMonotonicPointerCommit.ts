@@ -337,11 +337,21 @@ async function assertCanonicalMetadataNotNewer(
     throw error
   })
   if (!stat?.isFile()) return
-  const bytes = await readBoundedFile(
-    metadataCanonicalPath,
-    STUDY_METADATA_LIMIT_BYTES,
-  ).catch(() => undefined)
-  if (!bytes) return
+  let bytes: Buffer
+  try {
+    bytes = await readBoundedFile(
+      metadataCanonicalPath,
+      STUDY_METADATA_LIMIT_BYTES,
+    )
+  } catch (error) {
+    // Only a concurrent unlink between lstat and read means absent; an oversized or unreadable regular sidecar refuses promotion so a newer-format sidecar is never overwritten.
+    const vanished = await lstat(metadataCanonicalPath).then(
+      () => false,
+      (statError) => systemErrorCode(statError) === 'ENOENT',
+    )
+    if (vanished) return
+    throw error
+  }
   let parsed: unknown
   try {
     parsed = JSON.parse(bytes.toString('utf8'))

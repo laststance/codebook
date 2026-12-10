@@ -8,7 +8,10 @@ import {
   MAX_STUDY_ARCHIVE_BYTES,
   RECORDING_CONTEXT_FILE,
 } from '../constants'
-import { RecordingContextWithheldBySecretError } from '../errors'
+import {
+  CorruptRecordingContextError,
+  RecordingContextWithheldBySecretError,
+} from '../errors'
 import {
   runAtomicSaveStudy,
   type LearningLibrary,
@@ -240,9 +243,10 @@ async function readPriorContextUnderLock(
       priorContextCorruptError: undefined,
     }
   } catch (error) {
-    // Transient filesystem/permission failures stay fatal; corrupt JSON/schema leaves the file untouched while allowing archive checkpoints to save.
-    if (systemErrorCode(error) !== '') throw error
-    return { previousContext: undefined, priorContextCorruptError: error }
+    // Only context.json parse/schema corruption (after valid header and file I/O) allows archive-only saving while preserving the corrupt file intact; header corruption and I/O failures stay fatal.
+    if (error instanceof CorruptRecordingContextError)
+      return { previousContext: undefined, priorContextCorruptError: error }
+    throw error
   }
 }
 

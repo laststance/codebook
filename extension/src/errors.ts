@@ -568,6 +568,16 @@ export class RecordingContextWithheldBySecretError extends Error {
   }
 }
 
+/**
+ * Signals that an existing `context.json` file's bytes failed JSON parsing or schema validation after recording header validation and file I/O succeeded, allowing archive-only checkpoints to keep saving while preserving the corrupt file intact (Cycle 0172, Issue #432).
+ * @example throw new CorruptRecordingContextError(new SyntaxError('Unexpected end of JSON input'))
+ */
+export class CorruptRecordingContextError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
+
 /** Normalizes unexpected failures without pretending they succeeded; called by {@link StudyService} where a failure becomes a run's error. The MCP answers use {@link StudyService.unexpectedFailure}, which also hides private paths in the cause. @example domainError(new Error('disk')).code */
 export function domainError(error: unknown): StudyError {
   return error instanceof StudyError

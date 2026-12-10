@@ -11,13 +11,16 @@ import { systemErrorCode } from './systemErrorCode'
 const syncedDirectoryKeys = new Set<string>()
 /** Maps resolved directory paths to their last cached key so creating a child entry invalidates the parent's cache before `mkdir`. */
 const syncedKeyByPath = new Map<string, string>()
-/** Directories whose child entries were created (or queued) and whose {@link syncDirectory} has not yet succeeded, preserved across retries even after `mkdir` already created the child. */
-const pendingSyncDirectories = new Set<string>()
+/** Monotonic counter incremented on every directory creation batch so a concurrent sync cannot clear a newer mutation's pending marker. */
+let directoryMutationGeneration = 0
+/** Latest mutation generation requiring a flush for each directory path, cleared only when a sync covers that exact generation. */
+const pendingSyncGeneration = new Map<string, number>()
 
-/** Marks directories needing a flush and invalidates any cached clean state before `mkdir` mutates their entries. */
+/** Marks directories needing a flush at a fresh mutation generation and invalidates any cached clean state before `mkdir` mutates their entries. */
 function markPendingSync(dirs: Iterable<string>): void {
+  directoryMutationGeneration += 1
   for (const dir of dirs) {
-    pendingSyncDirectories.add(dir)
+    pendingSyncGeneration.set(dir, directoryMutationGeneration)
     const cachedKey = syncedKeyByPath.get(dir)
     if (cachedKey !== undefined) {
       syncedDirectoryKeys.delete(cachedKey)
@@ -29,10 +32,34 @@ function markPendingSync(dirs: Iterable<string>): void {
 /** Collects every pending-sync directory that is an ancestor of (or equal to) `target`. */
 function pendingAncestorsOf(target: string): string[] {
   const matches: string[] = []
-  for (const pending of pendingSyncDirectories) {
+  for (const pending of pendingSyncGeneration.keys()) {
     if (isInsideDurableRoot(target, pending)) matches.push(pending)
   }
   return matches
+}
+
+/** Clears pending sync markers only if no newer mutation generation arrived during the flush, then caches `cacheKey` only when clean. */
+function completeDirectorySync(
+  dir: string,
+  resolvedPath: string,
+  dirGen: number | undefined,
+  resolvedGen: number | undefined,
+  cacheKey: string | undefined,
+): void {
+  if (dirGen !== undefined && pendingSyncGeneration.get(dir) === dirGen)
+    pendingSyncGeneration.delete(dir)
+  if (
+    resolvedGen !== undefined &&
+    pendingSyncGeneration.get(resolvedPath) === resolvedGen
+  )
+    pendingSyncGeneration.delete(resolvedPath)
+  const stillPending =
+    pendingSyncGeneration.has(dir) || pendingSyncGeneration.has(resolvedPath)
+  if (!stillPending && cacheKey !== undefined) {
+    syncedDirectoryKeys.add(cacheKey)
+    syncedKeyByPath.set(dir, cacheKey)
+    syncedKeyByPath.set(resolvedPath, cacheKey)
+  }
 }
 
 /** Says whether `target` equals or sits inside `stopAt`. */
@@ -178,14 +205,10 @@ export async function ensureDurableDirectory(
       syncedDirectoryKeys.has(cacheKey)
     )
       continue
+    const dirGen = pendingSyncGeneration.get(dir)
+    const resolvedGen = pendingSyncGeneration.get(resolved.path)
     await syncDir(resolved.path)
-    pendingSyncDirectories.delete(dir)
-    pendingSyncDirectories.delete(resolved.path)
-    if (cacheKey !== undefined) {
-      syncedDirectoryKeys.add(cacheKey)
-      syncedKeyByPath.set(dir, cacheKey)
-      syncedKeyByPath.set(resolved.path, cacheKey)
-    }
+    completeDirectorySync(dir, resolved.path, dirGen, resolvedGen, cacheKey)
   }
 }
 

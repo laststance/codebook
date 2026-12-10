@@ -1432,4 +1432,13 @@ test('ensureDurableDirectory retries failed parent syncs, readCheckpoint preserv
     NewerStudyFormatError,
   )
   assert.equal(await readFile(canonicalMetaPath, 'utf8'), newerSidecarText)
+
+  // Act & Assert 4 (Codex P1): an oversized canonical metadata sidecar (> STUDY_METADATA_LIMIT_BYTES) refuses promotion instead of being treated as absent and overwritten.
+  const oversizedText = 'x'.repeat(200_000)
+  await writeFile(canonicalMetaPath, oversizedText)
+  await assert.rejects(
+    () => materializeCommitPointerUnderLock(newerMetaDir, newerMetaPointer),
+    EvidenceIntegrityError,
+  )
+  assert.equal(await readFile(canonicalMetaPath, 'utf8'), oversizedText)
 })

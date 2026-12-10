@@ -731,9 +731,10 @@ test('registering a new learner secret between pages invalidates the prior nextU
     `snapshots/${encodeURIComponent(run.snapshot.id)}`,
   )
   for (let index = 0; index < 4; index += 1) {
+    const explainKey = `p${index}`
     await run.service.explain({
       ...run.receipt,
-      key: `page-epoch-exp-${index}`,
+      key: explainKey,
       snapshotUri,
       sourceHash: run.snapshot.source.hash,
       valuePaths: ['value:count'],

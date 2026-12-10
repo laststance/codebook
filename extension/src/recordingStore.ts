@@ -48,6 +48,7 @@ import {
   STUDY_STORAGE_FORMATS,
 } from './constants'
 import {
+  CorruptRecordingContextError,
   EvidenceIntegrityError,
   NewerStudyFormatError,
   RecordingContextWithheldBySecretError,
@@ -794,7 +795,18 @@ export class RecordingStore {
       throw error
     })
     if (!exists) return undefined
-    return this.readContextFile(studyId)
+    const bytes = await this.file(
+      studyId,
+      RECORDING_CONTEXT_FILE,
+      MAX_RECORDING_CONTEXT_BYTES,
+      header.version,
+    )
+    try {
+      return this.parseContextBytesForHeader(bytes, studyId, header)
+    } catch (error) {
+      // Tag only context byte decode/validation corruption; header errors and file I/O errors above stay untagged and fatal.
+      throw new CorruptRecordingContextError(error)
+    }
   }
 
   /** Commits exact saved-study context after archive persistence (or stages under caller-held lock); append-only later annotations cannot alter the sealed film. @example await store.saveContext(context) */
