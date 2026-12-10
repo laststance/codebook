@@ -1472,7 +1472,8 @@ export class RecordingStore {
           // Only this store's own temporary file may leave the folder between the listing and this look: its write renamed it into place (a context saved while the run's stop reads its sealed recording back) or removed it. The entry's own name tells; any other missing entry is a lost file of the recording.
           if (
             systemErrorCode(error) === 'ENOENT' &&
-            this.isTemporaryRecordingFile(entry.name)
+            (this.isTemporaryRecordingFile(entry.name) ||
+              entry.name === RECORDING_VERIFIED_ARCHIVE_FILE)
           )
             return { vanished: error }
           throw error
@@ -1522,7 +1523,8 @@ export class RecordingStore {
     return (
       join(directory, name) === error.path &&
       (ATOMIC_TEMPORARY_NAME_PATTERN.test(name) ||
-        STAGED_CONTEXT_FILE_PATTERN.test(name))
+        STAGED_CONTEXT_FILE_PATTERN.test(name) ||
+        name === RECORDING_VERIFIED_ARCHIVE_FILE)
     )
   }
 

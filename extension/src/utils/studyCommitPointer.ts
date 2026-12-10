@@ -24,6 +24,7 @@ import { repositoryHashSchema } from '../sourceSchemas'
 
 import { assertMonotonicPointerCommit } from './assertMonotonicPointerCommit'
 import { atomicPrivateWrite } from './atomicPrivateWrite'
+import { openWithoutFollowing } from './openWithoutFollowing'
 import { readBoundedFile } from './readBoundedFile'
 import { syncDirectory } from './syncDirectory'
 import { systemErrorCode } from './systemErrorCode'
@@ -486,28 +487,44 @@ export async function newerCommitPointerVersionOf(
   return futurePointerVersionFromParsed(parsed, studyId, expectedWorkspaceKey)
 }
 
-/** Reads `path` when it is a bounded regular file whose SHA-256 equals `expectedHash`; returns `undefined` if vanished concurrently. */
+/** Says whether an open failure indicates a missing, linked, replaced, or non-regular member path. */
+function isMissingOrNonRegularMemberError(error: unknown): boolean {
+  const code = systemErrorCode(error)
+  return (
+    code === 'ENOENT' ||
+    code === 'ELOOP' ||
+    code === 'ENOTREG' ||
+    code === 'EREPLACED' ||
+    code === 'EISDIR'
+  )
+}
+
+/** Reads `path` through one descriptor (without following symlinks) so `stat` and bounded bytes come from the exact same inode; returns `undefined` if missing, non-regular, oversized, or hash-mismatched. */
 async function readVerifiedMember(
   path: string,
   expectedHash: string,
   maxBytes: number,
   source: 'canonical' | 'staged',
 ): Promise<ResolvedCommitMember | undefined> {
-  const stat = await lstat(path).catch((error) => {
-    if (systemErrorCode(error) === 'ENOENT') return undefined
+  const handle = await openWithoutFollowing(path).catch((error: unknown) => {
+    if (isMissingOrNonRegularMemberError(error)) return undefined
     throw error
   })
-  if (!stat || !stat.isFile() || stat.size > maxBytes) return undefined
-  let bytes: Buffer
+  if (!handle) return undefined
   try {
-    bytes = await readBoundedFile(path, maxBytes)
-  } catch (error) {
-    if (await isVanishedRegularFile(path, error)) return undefined
-    throw error
+    const stat = await handle.stat()
+    if (!stat.isFile() || stat.size > maxBytes) return undefined
+    const buffer = Buffer.alloc(stat.size + 1)
+    const result = await handle.read(buffer, 0, buffer.length, 0)
+    if (result.bytesRead > maxBytes || result.bytesRead !== stat.size)
+      return undefined
+    const bytes = buffer.subarray(0, result.bytesRead)
+    return sha256(bytes) === expectedHash
+      ? { path, bytes, stat, source }
+      : undefined
+  } finally {
+    await handle.close()
   }
-  return sha256(bytes) === expectedHash
-    ? { path, bytes, stat, source }
-    : undefined
 }
 
 /**
@@ -683,6 +700,7 @@ export async function materializeCommitPointerUnderLock(
     archiveMtimeMs: resolved.archive.stat.mtimeMs,
     archiveBytes: resolved.archive.bytes,
     metadataBytes: resolved.metadata?.bytes,
+    metadataCanonicalPath: resolved.metadataCanonical,
     contextBytes: resolved.context?.bytes,
     contextCanonicalPath: resolved.contextCanonical,
   })

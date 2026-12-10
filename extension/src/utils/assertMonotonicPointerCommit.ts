@@ -7,6 +7,7 @@ import {
   MAX_RECORDING_CONTEXT_BYTES,
   MAX_STUDY_ARCHIVE_BYTES,
   READABLE_STUDY_VERSION,
+  STUDY_METADATA_LIMIT_BYTES,
   STUDY_STORAGE_FORMATS,
 } from '../constants'
 import { EvidenceIntegrityError, NewerStudyFormatError } from '../errors'
@@ -326,6 +327,30 @@ function wrapPointerValidationError(label: string, error: unknown): never {
   )
 }
 
+/** Refuses to overwrite an existing canonical metadata sidecar that belongs to a newer Codebook format (keeping both pointer and newer sidecar intact). */
+async function assertCanonicalMetadataNotNewer(
+  metadataCanonicalPath: string | undefined,
+): Promise<void> {
+  if (!metadataCanonicalPath) return
+  const stat = await lstat(metadataCanonicalPath).catch((error: unknown) => {
+    if (systemErrorCode(error) === 'ENOENT') return undefined
+    throw error
+  })
+  if (!stat?.isFile()) return
+  const bytes = await readBoundedFile(
+    metadataCanonicalPath,
+    STUDY_METADATA_LIMIT_BYTES,
+  ).catch(() => undefined)
+  if (!bytes) return
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(bytes.toString('utf8'))
+  } catch {
+    return
+  }
+  assertReadableStudyFormat(parsed)
+}
+
 /**
  * Verifies that materializing a readable commit pointer never downgrades an existing archive format, overwrites canonical metadata with unvalidated bytes, or rolls back an existing canonical archive or recording context.
  * Why it exists: a stale or tampered `<studyId>.commit.json` whose staged hashes are internally self-consistent must never overwrite a newer canonical archive, metadata sidecar, or context during roll-forward recovery. Called by {@link materializeCommitPointerUnderLock}.
@@ -342,6 +367,7 @@ export async function assertMonotonicPointerCommit(options: {
   archiveMtimeMs?: number
   archiveBytes: Buffer
   metadataBytes?: Buffer
+  metadataCanonicalPath?: string
   contextBytes?: Buffer
   contextCanonicalPath?: string
 }): Promise<void> {
@@ -375,6 +401,7 @@ export async function assertMonotonicPointerCommit(options: {
     stagedStudy,
   )
   if (options.metadataBytes) {
+    await assertCanonicalMetadataNotNewer(options.metadataCanonicalPath)
     try {
       assertPointerMetadataMatchesArchive({
         metadataBytes: options.metadataBytes,

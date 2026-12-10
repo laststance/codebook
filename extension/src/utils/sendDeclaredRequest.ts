@@ -285,9 +285,14 @@ export function sendDeclaredRequest(input: DeclaredRequestInput): {
       'then' in cookieResult &&
       typeof cookieResult.then === 'function'
     ) {
-      let closedEarly = false
       const onEarlyClose = (): void => {
-        if (!incoming.complete) closedEarly = true
+        if (!incoming.complete)
+          fail(
+            new StudyError(
+              'REQUEST_FAILED',
+              'The server closed the connection before a complete response arrived.',
+            ),
+          )
       }
       incoming.once('close', onEarlyClose)
       incoming.pause()
@@ -295,11 +300,7 @@ export function sendDeclaredRequest(input: DeclaredRequestInput): {
         () => {
           incoming.off('close', onEarlyClose)
           if (settled) return
-          if (
-            closedEarly ||
-            incoming.aborted ||
-            (incoming.destroyed && !incoming.complete)
-          ) {
+          if (incoming.aborted || (incoming.destroyed && !incoming.complete)) {
             fail(
               new StudyError(
                 'REQUEST_FAILED',

@@ -223,6 +223,29 @@ async function classifyContextStagingError(options: {
   throw new PreservedCheckpointPairError(contextError)
 }
 
+/** Reads the existing recording context under the storage lock, preserving transient OS/I/O failures while classifying corrupt/invalid context JSON so archive-only checkpoints continue saving. */
+async function readPriorContextUnderLock(
+  recordings: RecordingStore | undefined,
+  record: StudyRecord,
+  studyId: string,
+): Promise<{
+  previousContext: { hash: string; context: RecordingContext } | undefined
+  priorContextCorruptError: unknown
+}> {
+  if (!recordings || !record.recording)
+    return { previousContext: undefined, priorContextCorruptError: undefined }
+  try {
+    return {
+      previousContext: await recordings.readContextFileUnderLock(studyId),
+      priorContextCorruptError: undefined,
+    }
+  } catch (error) {
+    // Transient filesystem/permission failures stay fatal; corrupt JSON/schema leaves the file untouched while allowing archive checkpoints to save.
+    if (systemErrorCode(error) !== '') throw error
+    return { previousContext: undefined, priorContextCorruptError: error }
+  }
+}
+
 /** Stages the optional recording context beside `stagedStudy` and classifies context errors per Cycle 0172 failure semantics. */
 async function stageOptionalContext(options: {
   library: LearningLibrary
@@ -231,6 +254,7 @@ async function stageOptionalContext(options: {
   archive: RetainedStudy
   priorArchive: RetainedStudy | undefined
   previousContext: { hash: string; context: RecordingContext } | undefined
+  priorContextCorruptError: unknown
   hasMatchedPriorContext: boolean
   stagedStudy: StagedStudyCommit
   eventsSnapshot: CapturedStudyRaw['eventsSnapshot']
@@ -244,6 +268,8 @@ async function stageOptionalContext(options: {
 }> {
   const { recordings, record, archive, previousContext } = options
   if (!recordings || !record.recording) return {}
+  if (options.priorContextCorruptError !== undefined)
+    return { contextFailure: options.priorContextCorruptError }
   const stagedContextFile = `context.staged.${options.checkpointRevision}.json`
   try {
     const context = buildRecordingContext(
@@ -436,10 +462,8 @@ async function executeAtomicCheckpointCommit(options: {
           raw.id,
           record.recording?.directory,
         )
-        const previousContext =
-          recordings && record.recording
-            ? await recordings.readContextFileUnderLock(raw.id)
-            : undefined
+        const { previousContext, priorContextCorruptError } =
+          await readPriorContextUnderLock(recordings, record, raw.id)
         const hasMatchedPriorContext =
           previousContext !== undefined &&
           priorArchive !== undefined &&
@@ -487,6 +511,7 @@ async function executeAtomicCheckpointCommit(options: {
             archive: committedArchive,
             priorArchive,
             previousContext,
+            priorContextCorruptError,
             hasMatchedPriorContext,
             stagedStudy,
             eventsSnapshot: raw.eventsSnapshot,

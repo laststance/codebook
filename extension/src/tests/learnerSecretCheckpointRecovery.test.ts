@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
@@ -650,6 +650,68 @@ test('commitStudyCheckpoint enforces all three context-error failure semantics i
   )
   assert.equal(stillReadablePriorContext.hash, first.savedContext.hash)
   run.recordings.saveContext = originalSaveContext
+
+  // Act 3 & Assert 3 (Minor #4): when NO prior context exists, a saveContext failure still saves the archive cleanly and reports contextFailure.
+  const noPriorRun = await startPausedEntryRun(context)
+  noPriorRun.recordings.saveContext = async () => {
+    throw new Error('Injected initial context write error')
+  }
+  const archiveOnlyCommit = await commitLiveCheckpoint(
+    noPriorRun.service,
+    noPriorRun.record,
+    noPriorRun.library,
+    noPriorRun.recordings,
+  )
+  const savedArchiveOnly = await noPriorRun.library.readStudy(
+    archiveOnlyCommit.archive.id,
+  )
+  assert.equal(savedArchiveOnly.id, archiveOnlyCommit.archive.id)
+  assert.match(
+    String(archiveOnlyCommit.contextFailure),
+    /Injected initial context write error/,
+  )
+})
+
+// Value: protects=PR #433 Major #9: a corrupted or empty existing context.json on disk no longer blocks saving subsequent study archive checkpoints while preserving the corrupt file and diagnostic; fails_when=commitStudyCheckpoint rejects before staging the archive when context.json is corrupt; no_claim=auto-repairing corrupt context files
+test('commitStudyCheckpoint keeps saving later archive checkpoints when existing context.json is corrupt', async (context) => {
+  // Arrange: save checkpoint 1 cleanly, then corrupt context.json on disk.
+  const run = await startPausedEntryRun(context)
+  const first = await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+  assert.ok(first.savedContext)
+  const contextPath = join(run.record.recording!.directory, 'context.json')
+  await writeFile(contextPath, '')
+  const snapshotUri = run.service.uri(
+    run.record.id,
+    `snapshots/${encodeURIComponent(run.snapshot.id)}`,
+  )
+  await run.service.explain({
+    ...run.receipt,
+    key: 'exp-after-corrupt-context',
+    snapshotUri,
+    sourceHash: run.snapshot.source.hash,
+    valuePaths: ['value:count'],
+    interpretation:
+      'Explanation saved even though existing context.json is empty.',
+  })
+
+  // Act
+  const committed = await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+
+  // Assert: archive advanced with the new explanation, contextFailure is reported, and the corrupt context.json stayed untouched.
+  const reread = await run.library.readStudy(first.archive.id)
+  assert.equal(reread.observations[0]?.interpretations.length, 1)
+  assert.ok(committed.contextFailure !== undefined)
+  assert.equal(await readFile(contextPath, 'utf8'), '')
 })
 
 // Value: protects=Cycle 0172 AC 3 registration-vs-publication race: a secret registered after projection and before write-permit acquisition causes commitStudyCheckpoint to catch StaleSecretSnapshotError, re-project with the new secret, and write masked bytes on first write; fails_when=the checkpoint writes stale unmasked bytes or aborts without retrying; no_claim=multi-process secret registration
@@ -1272,29 +1334,33 @@ test('OwnedNodeServerRun waits for SecretWriteGate registration before exposing 
   })
   await permitEnteredPromise
 
-  // Act 1: trigger sign-in while write permit is held.
-  const signInPromise = harness.run.sendRequest('req-sign-in-1', {
-    secret: typedSignInValue,
-  })
-  await registerEnteredPromise
+  // Act 1 & Assert 1-2: always release the held write permit in finally so a failing assertion never leaves signInPromise hanging.
+  let signInPromise: Promise<unknown>
+  try {
+    signInPromise = harness.run.sendRequest('req-sign-in-1', {
+      secret: typedSignInValue,
+    })
+    await registerEnteredPromise
 
-  // Assert 1: while epoch is still 0 (writer active), run.learnerSecrets must NOT expose the secret yet!
-  assert.equal(gate.currentEpoch(), 0)
-  assert.equal(harness.run.learnerSecrets?.has(typedSignInValue), false)
+    // Assert 1: while epoch is still 0 (writer active), run.learnerSecrets must NOT expose the secret yet!
+    assert.equal(gate.currentEpoch(), 0)
+    assert.equal(harness.run.learnerSecrets?.has(typedSignInValue), false)
 
-  // Assert 2: re-entrant sendRequest while registeringSignInSecret is active is refused cleanly.
-  await assert.rejects(
-    () =>
-      harness.run.sendRequest('req-sign-in-2', {
-        secret: secondSignInValue,
-      }),
-    /already|sign-in|progress|ready/i,
-  )
+    // Assert 2: re-entrant sendRequest while registeringSignInSecret is active is refused cleanly.
+    await assert.rejects(
+      () =>
+        harness.run.sendRequest('req-sign-in-2', {
+          secret: secondSignInValue,
+        }),
+      /already|sign-in|progress|ready/i,
+    )
+  } finally {
+    releasePermit()
+  }
 
-  // Act 2: release the write permit so SecretWriteGate advances epoch and populates run.learnerSecrets atomically.
-  releasePermit()
+  // Act 2: wait for the released write permit and sign-in registration to finish.
   await writerPromise
-  await signInPromise
+  await signInPromise!
 
   // Assert 3: epoch advanced AND run.learnerSecrets now holds the secret.
   assert.equal(gate.currentEpoch(), 1)

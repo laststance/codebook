@@ -42,6 +42,10 @@ import {
 } from '../utils/studyCommitPointer'
 import { withStorageLock } from '../utils/withStorageLock'
 
+import {
+  createLinkIfAllowed,
+  LINK_NOT_ALLOWED,
+} from './utils/createLinkIfAllowed'
 import { createOperationsStudy } from './utils/createOperationsStudy'
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -630,18 +634,7 @@ test('commit pointer validates exact filenames, rejects recording symlinks and b
     /filenames must match/i,
   )
 
-  // Assert 3: symlinked recording study directory is rejected by assertRealRecordingDirectory (R3-P1-2)
-  const symlinkStudyId =
-    '77777777-7777-4777-8777-777777777777_88888888-8888-4888-8888-888888888888'
-  await symlink(outside, join(directory, 'recordings.v3', symlinkStudyId))
-  await assert.rejects(
-    () =>
-      assertRealRecordingDirectory(
-        directory,
-        `recordings.v3/${symlinkStudyId}`,
-      ),
-    EvidenceIntegrityError,
-  )
+  // Assert 3 moved to its own symlink-capable test below using createLinkIfAllowed so unprivileged Windows runs skip only the symlink check.
 
   // Assert 4: commit pointer rejects missing metadata on checkpointed formats, combining contextFile + verifiedArchiveFile, or unused recordingDirectory (Red Team #3)
   await assert.rejects(
@@ -1313,4 +1306,130 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
       /not a directory/i,
     )
   }
+})
+
+// Value: protects=PR #433 Minor #19: symlinked recording study directories are rejected by assertRealRecordingDirectory while skipping cleanly only when the OS user lacks symlink privileges; fails_when=a symlinked recording folder passes validation or breaks unprivileged Windows suites; no_claim=junction points on Windows without symlink rights
+test('assertRealRecordingDirectory rejects symlinked recording study folders', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-ptr-symlink-'))
+  const outside = await mkdtemp(join(tmpdir(), 'codebook-ptr-outside-'))
+  context.after(() => removeTestFolder(directory))
+  context.after(() => removeTestFolder(outside))
+  await ensureDurableDirectory(join(directory, 'recordings.v3'), directory)
+  const symlinkStudyId =
+    '77777777-7777-4777-8777-777777777777_88888888-8888-4888-8888-888888888888'
+  if (
+    !(await createLinkIfAllowed(
+      outside,
+      join(directory, 'recordings.v3', symlinkStudyId),
+    ))
+  )
+    return context.skip(LINK_NOT_ALLOWED)
+
+  // Act & Assert
+  await assert.rejects(
+    () =>
+      assertRealRecordingDirectory(
+        directory,
+        `recordings.v3/${symlinkStudyId}`,
+      ),
+    EvidenceIntegrityError,
+  )
+})
+
+// Value: protects=PR #433 Major #10, Major #18, Minor #6 & Minor #7: failed parent directory sync retries on next ensureDurableDirectory even after child already exists, missing metadata on a stable commit pointer returns failed checkpoint with readable study, and roll-forward never overwrites a newer-format canonical metadata sidecar; fails_when=parent sync is skipped on retry, readCheckpoint rejects a readable archive when only metadata is missing, or roll-forward overwrites a newer sidecar; no_claim=hardware write-cache persistence
+test('ensureDurableDirectory retries failed parent syncs, readCheckpoint preserves readable archive on missing pointer metadata, and roll-forward protects newer canonical metadata', async (context) => {
+  // Arrange 1 (Major #10): warm cache on parent P, then fail syncDir(P) while creating child C.
+  const root = await mkdtemp(join(tmpdir(), 'codebook-parent-sync-retry-'))
+  context.after(() => removeTestFolder(root))
+  const parentDir = join(root, 'parent')
+  const childDir = join(parentDir, 'child')
+  await ensureDurableDirectory(parentDir, root)
+  const syncedOnRetry: string[] = []
+  let failParentOnce = true
+
+  // Act 1: attempt 1 creates childDir then fails syncing parentDir; attempt 2 retries with childDir already existing.
+  await assert.rejects(
+    () =>
+      ensureDurableDirectory(childDir, parentDir, async (dir) => {
+        if (dir === parentDir && failParentOnce) {
+          failParentOnce = false
+          throw new Error('simulated parent sync failure')
+        }
+      }),
+    /simulated parent sync failure/,
+  )
+  await ensureDurableDirectory(childDir, parentDir, async (dir) => {
+    syncedOnRetry.push(dir)
+  })
+
+  // Assert 1: retry MUST still sync parentDir even though childDir already existed!
+  assert.equal(syncedOnRetry.includes(parentDir), true)
+  assert.equal(syncedOnRetry.includes(childDir), true)
+
+  // Arrange 2 (Major #18): active stable pointer whose archive is intact but both canonical & staged metadata are absent.
+  const libDir = await mkdtemp(join(tmpdir(), 'codebook-missing-meta-ptr-'))
+  context.after(() => removeTestFolder(libDir))
+  const study = createOperationsStudy()
+  const library = new LearningLibrary(libDir, study.workspaceKey)
+  const staged = await library.prepareStudyUnderLock(study, { revision: 1 })
+  const pointer: StudyCommitPointer = {
+    version: 1,
+    studyId: study.id,
+    workspaceKey: study.workspaceKey,
+    revision: 1,
+    studyVersion: staged.study.version,
+    archiveFile: staged.archiveFile,
+    stagedArchiveFile: staged.stagedArchiveFile,
+    archiveHash: staged.archiveHash,
+    archiveByteLength: staged.archiveByteLength,
+    metadataFile: staged.metadataFile,
+    stagedMetadataFile: staged.stagedMetadataFile,
+    metadataHash: staged.metadataHash,
+  }
+  await writeCommitPointer(libDir, pointer)
+  await unlink(join(libDir, staged.stagedMetadataFile))
+
+  // Act 2
+  const checkpoint = await library.readCheckpoint(study.id)
+
+  // Assert 2: returns the verified study with status 'failed' instead of rejecting!
+  assert.equal(checkpoint.status, 'failed')
+  assert.equal(checkpoint.study.id, study.id)
+
+  // Arrange 3 (Minor #7): on a fresh library dir, stage a v8 commit then place a newer-format canonical metadata sidecar on disk -> roll-forward must reject with NewerStudyFormatError and preserve both!
+  const newerMetaDir = await mkdtemp(join(tmpdir(), 'codebook-newer-meta-ptr-'))
+  context.after(() => removeTestFolder(newerMetaDir))
+  const newerMetaLib = new LearningLibrary(newerMetaDir, study.workspaceKey)
+  const stagedAgain = await newerMetaLib.prepareStudyUnderLock(study, {
+    revision: 2,
+  })
+  const newerMetaPointer: StudyCommitPointer = {
+    version: 1,
+    studyId: study.id,
+    workspaceKey: study.workspaceKey,
+    revision: 2,
+    studyVersion: stagedAgain.study.version,
+    archiveFile: stagedAgain.archiveFile,
+    stagedArchiveFile: stagedAgain.stagedArchiveFile,
+    archiveHash: stagedAgain.archiveHash,
+    archiveByteLength: stagedAgain.archiveByteLength,
+    metadataFile: stagedAgain.metadataFile,
+    stagedMetadataFile: stagedAgain.stagedMetadataFile,
+    metadataHash: stagedAgain.metadataHash,
+  }
+  await writeCommitPointer(newerMetaDir, newerMetaPointer)
+  const newerSidecarText = JSON.stringify({
+    version: 99,
+    id: study.id,
+  })
+  const canonicalMetaPath = join(newerMetaDir, stagedAgain.metadataFile)
+  await writeFile(canonicalMetaPath, newerSidecarText)
+
+  // Act & Assert 3
+  await assert.rejects(
+    () => materializeCommitPointerUnderLock(newerMetaDir, newerMetaPointer),
+    NewerStudyFormatError,
+  )
+  assert.equal(await readFile(canonicalMetaPath, 'utf8'), newerSidecarText)
 })

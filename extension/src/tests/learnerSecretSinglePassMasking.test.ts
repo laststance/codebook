@@ -520,3 +520,91 @@ test('closed-set inspection:0 keys pass first-write observation privacy even whe
   assert.ok(Object.hasOwn(projected.values, 'inspection:0'))
   assert.equal(leak, undefined)
 })
+
+// Value: protects=PR #433 Major #11 & Minor #12: streaming interval merge collapses massive overlapping matches in one pass without heap blowup, keeps adjacent non-overlapping matches separate, and projectUnpersistedObservation masks apiRequest.sentence when operationTitle collides with a learner secret; fails_when=overlapping matches explode span allocations, adjacent matches merge incorrectly, or apiRequest.sentence leaks a colliding operationTitle; no_claim=live browser response streaming
+test('maskRunSecrets merges repetitive overlapping matches online and projectUnpersistedObservation masks colliding apiRequest sentences', () => {
+  // Arrange: 12 overlapping secrets against a large repetitive string + adjacent non-overlapping input + partial [masked] overlap.
+  const overlappingSecrets = new Set(
+    Array.from({ length: 12 }, (_, offset) => 'a'.repeat(4 + offset)),
+  )
+  const largeRepetitive = 'a'.repeat(131_072)
+
+  // Act 1
+  const collapsed = maskRunSecrets(largeRepetitive, overlappingSecrets)
+  const adjacent = maskRunSecrets('abab', new Set(['ab']))
+  const withTokenOverlap = maskRunSecrets(
+    'zzx[masked]yzz',
+    new Set(['x[ma', 'ed]y']),
+  )
+
+  // Assert 1
+  assert.equal(collapsed, '[masked]')
+  assert.equal(adjacent, '[masked][masked]')
+  assert.equal(withTokenOverlap, 'zz[masked]zz')
+
+  // Arrange 2 (CWE-312 Minor #12): attributed apiRequest whose sentence carries an operation title colliding with a learner secret.
+  const study = createOperationsStudy()
+  const baseObservation = study.observations[0]!
+  const stopInspections = configuredStops(study.configuration)[0]!.inspections
+  const observationWithApi = {
+    ...baseObservation,
+    apiRequest: {
+      state: 'attributed' as const,
+      operation: 1,
+      basis: 'time-window' as const,
+      method: 'POST',
+      path: '/api/orders',
+      sentence:
+        'Handled POST /api/orders after operation 1 (Submit secret-title).',
+    },
+  }
+  const titleOnlySecrets = new Set(['secret-title'])
+  const methodAndTitleSecrets = new Set(['POST', 'secret-title'])
+
+  // Act 2
+  const projectedKeepMethod = projectUnpersistedObservation(
+    observationWithApi,
+    stopInspections,
+    titleOnlySecrets,
+    'Submit secret-title',
+  )
+  const projectedMaskMethod = projectUnpersistedObservation(
+    observationWithApi,
+    stopInspections,
+    methodAndTitleSecrets,
+    'Submit secret-title',
+  )
+
+  // Assert 2
+  assert.equal(
+    projectedKeepMethod.apiRequest?.state === 'attributed' &&
+      projectedKeepMethod.apiRequest.sentence.includes('secret-title'),
+    false,
+  )
+  assert.equal(
+    projectedMaskMethod.apiRequest?.state === 'attributed' &&
+      projectedMaskMethod.apiRequest.method === '[masked]' &&
+      !projectedMaskMethod.apiRequest.sentence.includes('secret-title'),
+    true,
+  )
+  assert.equal(
+    findFirstWriteStudySecretLeak(
+      [projectedKeepMethod],
+      [],
+      undefined,
+      undefined,
+      titleOnlySecrets,
+    ),
+    undefined,
+  )
+  assert.equal(
+    findFirstWriteStudySecretLeak(
+      [observationWithApi],
+      [],
+      undefined,
+      undefined,
+      titleOnlySecrets,
+    ) !== undefined,
+    true,
+  )
+})

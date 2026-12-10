@@ -717,10 +717,13 @@ test(
     )
     await earlyFinHookEnteredPromise
     await serverSocketEndedPromise
-    releaseEarlyFinHook()
-    const earlyFinError = await earlyFinResult
-
-    // Assert 3
+    // Assert 3 (Minor #16): response rejects immediately on premature FIN without waiting for onSetCookie to finish.
+    let earlyFinError: unknown
+    try {
+      earlyFinError = await earlyFinResult
+    } finally {
+      releaseEarlyFinHook()
+    }
     assert.ok(earlyFinError instanceof StudyError)
     assert.equal(earlyFinError.code, 'REQUEST_FAILED')
   },

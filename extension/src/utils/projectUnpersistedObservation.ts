@@ -13,7 +13,6 @@ import {
 } from '../constants'
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 
-import { cutToSavedTextLimit } from './cutToSavedTextLimit'
 import { describeApiRequestSentence } from './describeApiRequestSentence'
 import { describePageRequests } from './describePageRequests'
 import {
@@ -168,7 +167,7 @@ function projectPath(path: string, secrets: ReadonlySet<string>): string {
   return maskLearnerSecretText(path, secrets) !== path ? '/[masked]' : path
 }
 
-/** Projects `apiRequest` method/path and regenerates its sentence when either changed. */
+/** Projects `apiRequest` method/path/sentence and regenerates its sentence when method or path changed, always masking the stored sentence against active secrets. */
 function projectApiRequest(
   fact: ConfiguredObservation['apiRequest'],
   operationTitle: string | undefined,
@@ -177,18 +176,30 @@ function projectApiRequest(
   if (!fact || fact.state !== 'attributed') return fact
   const method = projectMethod(fact.method, secrets)
   const path = projectPath(fact.path, secrets)
-  if (method === fact.method && path === fact.path) return fact
-  const sentence = cutToSavedTextLimit(
-    describeApiRequestSentence({
-      state: 'attributed',
-      method,
-      path,
-      operation: fact.operation,
-      title: operationTitle ?? '',
-      ...(fact.proxyPath !== undefined ? { proxyPath: fact.proxyPath } : {}),
-    }),
+  const rawSentence =
+    method === fact.method && path === fact.path
+      ? fact.sentence
+      : describeApiRequestSentence({
+          state: 'attributed',
+          method,
+          path,
+          operation: fact.operation,
+          title: operationTitle ?? '',
+          ...(fact.proxyPath !== undefined
+            ? { proxyPath: fact.proxyPath }
+            : {}),
+        })
+  const sentence = formatMaskedBoundedText(
+    rawSentence,
+    secrets,
     MAX_UI_TEXT_CHARS,
   )
+  if (
+    method === fact.method &&
+    path === fact.path &&
+    sentence === fact.sentence
+  )
+    return fact
   return { ...fact, method, path, sentence }
 }
 

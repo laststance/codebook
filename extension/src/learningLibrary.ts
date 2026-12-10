@@ -113,6 +113,25 @@ import { unconfirmedWritersInLocalTime } from './utils/unconfirmedWritersInLocal
 import { withoutStudyReferences } from './utils/withoutStudyReferences'
 import { withStorageLock } from './utils/withStorageLock'
 
+/** Internal marker error thrown when a commit pointer disappears or advances while metadata is resolved, signaling {@link readWithCommitConsistency} to retry instead of classifying the checkpoint as failed. */
+class CommitPointerDriftError extends Error {
+  constructor(cause: unknown) {
+    super(`Commit pointer changed while loading metadata: ${String(cause)}`)
+  }
+}
+
+/** Says whether two commit-pointer reads still identify the same committed `(revision, archiveHash)` pair. */
+function isSameCommitPointer(
+  latest: StudyCommitPointer | undefined,
+  expected: StudyCommitPointer,
+): boolean {
+  return (
+    latest !== undefined &&
+    latest.revision === expected.revision &&
+    latest.archiveHash === expected.archiveHash
+  )
+}
+
 /** Moves one file or directory of a saved study to the system Trash; injected into {@link LearningLibrary.removeStudy} so the library stays free of the editor API. @example const moveToTrash: StudyMover = (path) => workspace.fs.delete(Uri.file(path), { recursive: true, useTrash: true }) */
 export type StudyMover = (path: string) => Promise<void>
 
@@ -1319,7 +1338,11 @@ export class LearningLibrary {
       return { study, status: 'saved' }
     } catch (error) {
       // A sidecar of a newer format is that Codebook's note of the study, not an incomplete checkpoint: Retry storage must not write over it.
-      if (error instanceof NewerStudyFormatError) throw error
+      if (
+        error instanceof NewerStudyFormatError ||
+        error instanceof CommitPointerDriftError
+      )
+        throw error
       return {
         study,
         status: 'failed',
@@ -1334,6 +1357,49 @@ export class LearningLibrary {
     pointer: StudyCommitPointer,
   ): ReturnType<LearningLibrary['readCheckpoint']> {
     return this.checkpointFromPointer(studyIdSchema.parse(id), pointer)
+  }
+
+  /** Loads and validates catalog metadata for an active commit pointer, throwing {@link CommitPointerDriftError} if the pointer changed concurrently so {@link readWithCommitConsistency} can retry. */
+  private async loadPointerMetadata(
+    identity: string,
+    pointer: StudyCommitPointer,
+    study: RetainedStudy,
+    studyVersion: number,
+    stat: Pick<ArchiveStat, 'size' | 'mtimeMs'>,
+  ): Promise<{
+    metadata: ReturnType<LearningLibrary['parseMetadataBytes']>
+    stat: Pick<ArchiveStat, 'size' | 'mtimeMs'>
+  }> {
+    try {
+      const metaMember = await resolveCommitMember(
+        join(this.directory, pointer.metadataFile!),
+        join(this.directory, pointer.stagedMetadataFile!),
+        pointer.metadataHash!,
+        STUDY_METADATA_LIMIT_BYTES,
+      )
+      return {
+        metadata: assertPointerMetadataMatchesArchive({
+          metadataBytes: metaMember.bytes,
+          studyId: study.id,
+          workspaceKey: this.workspaceKey,
+          studyVersion,
+          archiveHash: pointer.archiveHash,
+          archiveByteLength: pointer.archiveByteLength,
+          archiveMtimeMs: stat.mtimeMs,
+          stagedStudy: study,
+        }),
+        stat,
+      }
+    } catch (error) {
+      const latest = await readCommitPointerIfPresent(
+        this.directory,
+        identity,
+        this.workspaceKey,
+      ).catch(() => pointer)
+      if (!isSameCommitPointer(latest, pointer))
+        throw new CommitPointerDriftError(error)
+      throw error
+    }
   }
 
   /** Qualifies one study's checkpoint directly from an active `<studyId>.commit.json` pointer. */
@@ -1357,25 +1423,9 @@ export class LearningLibrary {
         reason:
           'History checkpoint incomplete; retry storage. Commit pointer lacks catalog metadata.',
       }
-    const metaMember = await resolveCommitMember(
-      join(this.directory, pointer.metadataFile),
-      join(this.directory, pointer.stagedMetadataFile),
-      pointer.metadataHash,
-      STUDY_METADATA_LIMIT_BYTES,
+    return this.qualifyCheckpointMetadata(study, () =>
+      this.loadPointerMetadata(identity, pointer, study, storage.version, stat),
     )
-    return this.qualifyCheckpointMetadata(study, async () => ({
-      metadata: assertPointerMetadataMatchesArchive({
-        metadataBytes: metaMember.bytes,
-        studyId: study.id,
-        workspaceKey: this.workspaceKey,
-        studyVersion: storage.version,
-        archiveHash: pointer.archiveHash,
-        archiveByteLength: pointer.archiveByteLength,
-        archiveMtimeMs: stat.mtimeMs,
-        stagedStudy: study,
-      }),
-      stat,
-    }))
   }
 
   /**
@@ -2316,6 +2366,14 @@ export class LearningLibrary {
     )
   }
 
+  /** Re-resolves a study's canonical entry from the library directory after its commit pointer disappeared mid-listing. */
+  private async canonicalEntryForStudy(
+    id: string,
+  ): Promise<LibraryEntry | undefined> {
+    const names = await readdir(this.directory).catch(() => [])
+    return this.entriesOfNames(names).find((candidate) => candidate.id === id)
+  }
+
   /** Resolves one `<id>.commit.json` file into a catalog listing entry (preserving newer-format pointers as `newer` and corrupt pointer-only studies as `v28`). */
   private async entryOfPointer(
     id: string,
@@ -2327,7 +2385,8 @@ export class LearningLibrary {
         id,
         this.workspaceKey,
       )
-      if (!pointer) return undefined
+      if (!pointer)
+        return existing ? undefined : this.canonicalEntryForStudy(id)
       const storage = STUDY_STORAGE_FORMATS.find(
         (format) => format.version === pointer.studyVersion,
       )

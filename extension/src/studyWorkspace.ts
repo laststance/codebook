@@ -10544,6 +10544,12 @@ export class StudyWorkspace {
           record.runtime?.view().events ??
           []),
       ]
+      const previewPriorArchive =
+        record === this.currentRecord() && this.activeArchive?.id === id
+          ? this.activeArchive
+          : this.selectedArchive?.id === id
+            ? this.selectedArchive
+            : undefined
       let capturedRaw: CapturedStudyRaw | undefined
       const archive = await captureStudy(
         service,
@@ -10551,6 +10557,7 @@ export class StudyWorkspace {
         this.library!.workspaceKey,
         {
           eventsSnapshot,
+          priorArchive: previewPriorArchive,
           onCapturedRaw: (raw) => {
             capturedRaw = raw
           },
@@ -10640,7 +10647,12 @@ export class StudyWorkspace {
     this.report('history-not-saved', unsavedHistoryLine(error))
   }
 
-  /** Persists one queued checkpoint atomically (or via legacy fallback when handed over without `raw`) and refreshes catalog/selection state. */
+  /**
+   * Persists one queued checkpoint atomically (or via legacy fallback when handed over without `raw`) and refreshes catalog/selection state; called by {@link persistArchive}.
+   * @param id - The study id.
+   * @param checkpoint - The queued checkpoint taken from `pendingArchives`.
+   * @example await this.persistOneCheckpoint(id, checkpoint)
+   */
   private async persistOneCheckpoint(
     id: string,
     checkpoint: UnsavedStudyArchive,
@@ -10693,7 +10705,13 @@ export class StudyWorkspace {
     )
   }
 
-  /** Syncs in-memory active/selected archive caches and clears resolved history errors after a current checkpoint saves. */
+  /**
+   * Syncs in-memory active/selected archive caches and clears resolved history errors after a current checkpoint saves; called by {@link finishSavedCheckpoint}.
+   * @param id - The study id.
+   * @param record - The live study record.
+   * @param committedArchive - The durable archive committed to disk.
+   * @example this.syncSavedArchiveState(id, record, committedArchive)
+   */
   private syncSavedArchiveState(
     id: string,
     record: StudyRecord,
@@ -10708,7 +10726,14 @@ export class StudyWorkspace {
     }
   }
 
-  /** Updates reader caches, catalog, receipts and error lines after a checkpoint durable write completes. */
+  /**
+   * Updates reader caches, catalog, receipts and error lines after a checkpoint durable write completes; called by {@link persistOneCheckpoint}.
+   * @param id - The study id.
+   * @param checkpoint - The queued checkpoint that just saved.
+   * @param committedArchive - The durable archive committed to disk.
+   * @param afterHistorySaved - Callback recording the recording-context receipt after catalog refresh.
+   * @example await this.finishSavedCheckpoint(id, checkpoint, archive, async () => {})
+   */
   private async finishSavedCheckpoint(
     id: string,
     checkpoint: UnsavedStudyArchive,

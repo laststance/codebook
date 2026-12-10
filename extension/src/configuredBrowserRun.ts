@@ -18194,6 +18194,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         )
       }
       await this.writeWithSecretPermit(async (secrets) => {
+        current()
         const diskSnapshot = projectSnapshotForDisk(
           snapshot,
           this.definition.configuration,

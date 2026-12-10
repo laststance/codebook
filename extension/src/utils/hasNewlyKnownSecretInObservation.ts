@@ -177,6 +177,8 @@ function hasSecretInRequestFacts(
     observation.apiRequest?.state === 'attributed'
       ? observation.apiRequest
       : undefined
+  if (attributed && hasUnmaskedLearnerSecret(attributed.sentence, secrets))
+    return true
   const pageRequests = observation.pageRequests?.available
     ? observation.pageRequests.requests
     : []

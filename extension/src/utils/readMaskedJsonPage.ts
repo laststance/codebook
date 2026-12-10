@@ -55,7 +55,7 @@ export function readMaskedJsonPage(
     JSON_PAGE_READING_TEXT,
     snapshot.secrets,
   )
-  const resource = readJsonPage(baseUri, payload, page, reading)
+  const resource = readJsonPage(baseUri, payload, page, reading, snapshot.epoch)
   if (!('text' in resource)) return resource
   assertSafeRoutingEnvelope(resource, snapshot.secrets)
   return { ...resource, masked: true, maskedEpoch: snapshot.epoch }

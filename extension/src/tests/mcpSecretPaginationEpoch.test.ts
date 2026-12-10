@@ -378,6 +378,7 @@ test('protocol.ts refuses stale continuation pages immediately and enforces one 
   )
   bumpCount = 0
   maxBumps = 1
+  fakeEpoch = originalEpoch()
   await assert.rejects(
     () => client.readResource({ uri: nextUri }),
     /learner secret was entered/i,
@@ -719,4 +720,79 @@ test('unpaged MCP resources stay single-pass without double-masking, redact coll
     () => client.readResource({ uri: eventsUri }),
     /learner secret/i,
   )
+})
+
+// Value: protects=PR #433 Minor #13: registering a new learner secret between pages of a paged JSON resource invalidates the prior nextUri cursor with EVIDENCE_UNAVAILABLE even when the secret text does not occur in the payload bytes; fails_when=a stale continuation cursor still serves page 2 after secretEpoch advances; no_claim=non-paged unmasked resources
+test('registering a new learner secret between pages invalidates the prior nextUri even when payload bytes are unchanged', async (context) => {
+  // Arrange: build a multi-page saved /learning resource at epoch 0.
+  const run = await startRecordedPausedRun(context)
+  const snapshotUri = run.service.uri(
+    run.record.id,
+    `snapshots/${encodeURIComponent(run.snapshot.id)}`,
+  )
+  for (let index = 0; index < 4; index += 1) {
+    await run.service.explain({
+      ...run.receipt,
+      key: `page-epoch-exp-${index}`,
+      snapshotUri,
+      sourceHash: run.snapshot.source.hash,
+      valuePaths: ['value:count'],
+      interpretation: `Unrelated explanation ${index}: ${'w'.repeat(11_000)}`,
+    })
+  }
+  const raw = await captureStudyRaw(
+    run.service,
+    run.record,
+    run.library.workspaceKey,
+  )
+  assert.ok(raw)
+  const preview = projectCapturedStudy(raw, run.library.workspaceKey, {
+    secrets: run.service.snapshotLearnerSecrets().secrets,
+  })
+  const revision = run.service.beginHistory(run.record, raw.materialSignature)!
+  const committed = await commitStudyCheckpoint({
+    library: run.library,
+    recordings: run.recordings,
+    service: run.service,
+    record: run.record,
+    previewArchive: preview,
+    raw,
+    checkpointRevision: revision,
+    isTakenAfterSealedStop: false,
+  })
+  assert.ok(committed.savedContext)
+  const page0Uri = `codebook://${run.service.instanceId}/studies/${committed.archive.id}/recording/context/${committed.savedContext.hash}/learning`
+  const client = await connectMcpClient(context, run.service)
+  const firstRes = await client.callTool({
+    name: 'codebook_read_resource',
+    arguments: { uri: page0Uri },
+  })
+  assert.equal(firstRes.isError, undefined)
+  const firstData = (
+    firstRes.structuredContent as {
+      data: { nextUri?: string; contentHash: string }
+    }
+  ).data
+  assert.ok(firstData.nextUri)
+
+  // Act: register a brand-new secret that never appears anywhere in the /learning payload, then read the old nextUri!
+  await run.service.registerLearnerSecrets(['zzz-absent-secret-value'])
+  const staleToolPage = await client.callTool({
+    name: 'codebook_read_resource',
+    arguments: { uri: firstData.nextUri },
+  })
+
+  // Assert: old nextUri is refused with EVIDENCE_UNAVAILABLE on both channels, while restarting from page 0 succeeds across all pages!
+  assert.equal(staleToolPage.isError, true)
+  assert.equal(
+    (staleToolPage.structuredContent as { error: { code: string } }).error.code,
+    'EVIDENCE_UNAVAILABLE',
+  )
+  await assert.rejects(
+    () => client.readResource({ uri: firstData.nextUri! }),
+    /changed between pages/i,
+  )
+  const restarted = await collectAllPages(run.service, page0Uri)
+  assert.equal(restarted.pages > 1, true)
+  assert.equal(sha256(restarted.joined), restarted.hash)
 })

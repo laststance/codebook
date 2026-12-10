@@ -49,69 +49,110 @@ export function isInsideMaskToken(
   return false
 }
 
-/** Finds the index of the first sorted disjoint mask token with `token.end > start`, or `tokens.length`. */
-function firstOverlappingTokenIndex(
-  tokens: readonly SecretSpan[],
-  start: number,
-): number {
-  let low = 0
-  let high = tokens.length
-  while (low < high) {
-    const mid = (low + high) >> 1
-    if (tokens[mid]!.end <= start) low = mid + 1
-    else high = mid
-  }
-  return low
-}
-
-/** Appends a secret span and every existing `[masked]` token it strictly overlaps so partial overlaps union into one clean `[masked]` instead of slicing a token in half. */
-function appendSpanWithOverlappedMaskTokens(
-  spans: SecretSpan[],
+/**
+ * Advances `tokenCursor` past mask tokens ending at or before `start`, returning `undefined` if `[start, end)` lies wholly inside an existing `[masked]` token, or the union span covering any strictly overlapped `[masked]` tokens.
+ */
+function expandSpanWithOverlappedMaskTokens(
   start: number,
   end: number,
   maskTokens: readonly SecretSpan[],
-): void {
-  spans.push({ start, end })
-  let tokenIndex = firstOverlappingTokenIndex(maskTokens, start)
-  while (tokenIndex < maskTokens.length) {
-    const token = maskTokens[tokenIndex]!
-    if (token.start >= end) break
-    spans.push(token)
-    tokenIndex += 1
+  tokenCursor: number,
+): { span: SecretSpan | undefined; nextCursor: number } {
+  let cursor = tokenCursor
+  while (cursor < maskTokens.length && maskTokens[cursor]!.end <= start)
+    cursor += 1
+  let spanStart = start
+  let spanEnd = end
+  let scan = cursor
+  while (scan < maskTokens.length) {
+    const token = maskTokens[scan]!
+    if (token.start >= spanEnd) break
+    if (start >= token.start && end <= token.end)
+      return { span: undefined, nextCursor: cursor }
+    if (token.start < spanStart) spanStart = token.start
+    if (token.end > spanEnd) spanEnd = token.end
+    scan += 1
   }
+  return { span: { start: spanStart, end: spanEnd }, nextCursor: cursor }
 }
 
-/** Collects every unmasked occurrence of every non-empty secret in the original text (skipping spans wholly enclosed inside an existing `[masked]` token and expanding partial overlaps to include the whole `[masked]` token). */
-function collectSecretSpans(
+/** Appends `span` to an already-sorted disjoint list, merging strictly overlapping ranges in place while keeping adjacent ranges separate. */
+function appendMergedSpan(spans: SecretSpan[], span: SecretSpan): void {
+  const previous = spans.at(-1)
+  if (previous && span.start < previous.end)
+    previous.end = Math.max(previous.end, span.end)
+  else spans.push({ start: span.start, end: span.end })
+}
+
+/** Scans one secret left-to-right and merges strictly overlapping occurrences online so repetitive inputs allocate O(output spans) instead of O(matches). */
+function collectMergedSpansForSecret(
   text: string,
-  secrets: readonly string[],
+  secret: string,
+  maskTokens: readonly SecretSpan[],
 ): SecretSpan[] {
   const spans: SecretSpan[] = []
-  const maskTokens = findMaskTokenSpans(text)
-  for (const secret of secrets) {
-    let index = text.indexOf(secret)
-    // Advance by one UTF-16 code unit so overlapping matches of the same or other secrets are all found.
-    while (index !== -1) {
-      const end = index + secret.length
-      if (!isInsideMaskToken(index, end, maskTokens))
-        appendSpanWithOverlappedMaskTokens(spans, index, end, maskTokens)
-      index = text.indexOf(secret, index + 1)
-    }
+  let tokenCursor = 0
+  let index = text.indexOf(secret)
+  while (index !== -1) {
+    const expanded = expandSpanWithOverlappedMaskTokens(
+      index,
+      index + secret.length,
+      maskTokens,
+      tokenCursor,
+    )
+    tokenCursor = expanded.nextCursor
+    if (expanded.span) appendMergedSpan(spans, expanded.span)
+    index = text.indexOf(secret, index + 1)
   }
   return spans
 }
 
-/** Merges strictly overlapping spans into ordered disjoint ranges; adjacent non-overlapping matches stay separate. */
-function mergeOverlappingSpans(spans: readonly SecretSpan[]): SecretSpan[] {
-  const sorted = [...spans].sort(
-    (left, right) => left.start - right.start || right.end - left.end,
-  )
+/** Merges two sorted disjoint span lists in linear O(M + N) time, unioning strictly overlapping ranges and keeping adjacent ranges separate. */
+function mergeDisjointSpanLists(
+  left: readonly SecretSpan[],
+  right: readonly SecretSpan[],
+): SecretSpan[] {
+  if (left.length === 0) return [...right]
+  if (right.length === 0) return [...left]
   const merged: SecretSpan[] = []
-  for (const span of sorted) {
-    const previous = merged.at(-1)
-    if (previous && span.start < previous.end)
-      previous.end = Math.max(previous.end, span.end)
-    else merged.push({ start: span.start, end: span.end })
+  let leftIndex = 0
+  let rightIndex = 0
+  while (leftIndex < left.length && rightIndex < right.length) {
+    const leftSpan = left[leftIndex]!
+    const rightSpan = right[rightIndex]!
+    const takeLeft =
+      leftSpan.start < rightSpan.start ||
+      (leftSpan.start === rightSpan.start && leftSpan.end >= rightSpan.end)
+    if (takeLeft) {
+      appendMergedSpan(merged, leftSpan)
+      leftIndex += 1
+    } else {
+      appendMergedSpan(merged, rightSpan)
+      rightIndex += 1
+    }
+  }
+  while (leftIndex < left.length) appendMergedSpan(merged, left[leftIndex++]!)
+  while (rightIndex < right.length)
+    appendMergedSpan(merged, right[rightIndex++]!)
+  return merged
+}
+
+/** Collects and merges every unmasked occurrence of every non-empty secret in `text` without materializing an unmerged span array. */
+function collectMergedSecretSpans(
+  text: string,
+  secrets: readonly string[],
+): SecretSpan[] {
+  const maskTokens = findMaskTokenSpans(text)
+  let merged: SecretSpan[] = []
+  for (const secret of secrets) {
+    const secretSpans = collectMergedSpansForSecret(text, secret, maskTokens)
+    merged = mergeDisjointSpanLists(merged, secretSpans)
+    if (
+      merged.length === 1 &&
+      merged[0]!.start === 0 &&
+      merged[0]!.end === text.length
+    )
+      break
   }
   return merged
 }
@@ -194,9 +235,8 @@ function maskRunSecretsWithActive(
   if (active.length === 0 || text.length === 0) return text
   let current = text
   for (let pass = 0; pass < MAX_MASK_RESCAN_PASSES; pass += 1) {
-    const spans = collectSecretSpans(current, active)
-    if (spans.length === 0) return current
-    const merged = mergeOverlappingSpans(spans)
+    const merged = collectMergedSecretSpans(current, active)
+    if (merged.length === 0) return current
     let cursor = 0
     let masked = ''
     for (const span of merged) {
@@ -207,7 +247,7 @@ function maskRunSecretsWithActive(
     if (next === current) return current
     current = next
   }
-  return collectSecretSpans(current, active).length === 0
+  return collectMergedSecretSpans(current, active).length === 0
     ? current
     : REDACTION_MASK
 }

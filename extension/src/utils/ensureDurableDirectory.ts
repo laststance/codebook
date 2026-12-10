@@ -9,6 +9,31 @@ import { systemErrorCode } from './systemErrorCode'
 
 /** Process-wide cache of already-synced directory inodes (`dev:ino:path`), populated only after {@link syncDirectory} succeeds. */
 const syncedDirectoryKeys = new Set<string>()
+/** Maps resolved directory paths to their last cached key so creating a child entry invalidates the parent's cache before `mkdir`. */
+const syncedKeyByPath = new Map<string, string>()
+/** Directories whose child entries were created (or queued) and whose {@link syncDirectory} has not yet succeeded, preserved across retries even after `mkdir` already created the child. */
+const pendingSyncDirectories = new Set<string>()
+
+/** Marks directories needing a flush and invalidates any cached clean state before `mkdir` mutates their entries. */
+function markPendingSync(dirs: Iterable<string>): void {
+  for (const dir of dirs) {
+    pendingSyncDirectories.add(dir)
+    const cachedKey = syncedKeyByPath.get(dir)
+    if (cachedKey !== undefined) {
+      syncedDirectoryKeys.delete(cachedKey)
+      syncedKeyByPath.delete(dir)
+    }
+  }
+}
+
+/** Collects every pending-sync directory that is an ancestor of (or equal to) `target`. */
+function pendingAncestorsOf(target: string): string[] {
+  const matches: string[] = []
+  for (const pending of pendingSyncDirectories) {
+    if (isInsideDurableRoot(target, pending)) matches.push(pending)
+  }
+  return matches
+}
 
 /** Says whether `target` equals or sits inside `stopAt`. */
 function isInsideDurableRoot(
@@ -69,16 +94,18 @@ async function collectMissingDirectories(
   }
 }
 
-/** Combines `directoryChain` and newly created directories top-down without duplicates. */
+/** Combines `directoryChain`, newly created directories, and any still-pending ancestor directories top-down without duplicates. */
 function orderedDirsToSync(
   baseChain: readonly string[],
   existingParent: string | undefined,
   createdDirs: readonly string[],
+  pendingAncestors: readonly string[],
 ): string[] {
   const combined = new Set<string>()
   if (existingParent !== undefined) combined.add(existingParent)
   for (const dir of baseChain) combined.add(dir)
   for (const dir of createdDirs) combined.add(dir)
+  for (const dir of pendingAncestors) combined.add(dir)
   return [...combined].sort((left, right) => left.length - right.length)
 }
 
@@ -113,19 +140,24 @@ async function resolveSyncTarget(
 export async function ensureDurableDirectory(
   directoryPath: string,
   durableRoot?: string,
+  syncDir: (dir: string) => Promise<void> = syncDirectory,
 ): Promise<void> {
   const target = resolve(directoryPath)
   const stopAt = durableRoot ? resolve(durableRoot) : undefined
   const { existingParent, createdDirs } =
     await collectMissingDirectories(target)
+  const newlyDirty: string[] = [...createdDirs]
+  if (existingParent !== undefined) newlyDirty.push(existingParent)
+  if (newlyDirty.length > 0) markPendingSync(newlyDirty)
   await mkdir(target, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  const pendingAncestors = pendingAncestorsOf(target)
   const createdSet = new Set<string>(createdDirs)
-  const forceSync = new Set<string>(createdDirs)
-  if (existingParent !== undefined) forceSync.add(existingParent)
+  const forceSync = new Set<string>([...newlyDirty, ...pendingAncestors])
   const dirs = orderedDirsToSync(
     directoryChain(target, durableRoot),
     existingParent,
     createdDirs,
+    pendingAncestors,
   )
   for (const dir of dirs) {
     const mustBeRealDir =
@@ -146,8 +178,14 @@ export async function ensureDurableDirectory(
       syncedDirectoryKeys.has(cacheKey)
     )
       continue
-    await syncDirectory(resolved.path)
-    if (cacheKey !== undefined) syncedDirectoryKeys.add(cacheKey)
+    await syncDir(resolved.path)
+    pendingSyncDirectories.delete(dir)
+    pendingSyncDirectories.delete(resolved.path)
+    if (cacheKey !== undefined) {
+      syncedDirectoryKeys.add(cacheKey)
+      syncedKeyByPath.set(dir, cacheKey)
+      syncedKeyByPath.set(resolved.path, cacheKey)
+    }
   }
 }
 
