@@ -777,13 +777,18 @@ export async function captureStudyRaw(
   }
 }
 
-/** Resolves the terminal/status reason, preserving an already-persisted terminal reason or masking a fresh one. */
+/** Resolves the terminal/status reason, preserving an already-persisted reason when the study is already terminal or carries the exact same cryptographic `materialSignature` (which hashes `terminalReason` and `cleanupError`), or masking a fresh one. */
 function resolvedStudyReason(
   rawReason: string | undefined,
+  materialSignature: string,
   priorArchive: RetainedStudy | undefined,
   secrets: ReadonlySet<string>,
 ): string | undefined {
-  if (priorArchive?.terminal && priorArchive.reason !== undefined)
+  if (
+    priorArchive?.reason !== undefined &&
+    (priorArchive.terminal ||
+      priorArchive.materialSignature === materialSignature)
+  )
     return priorArchive.reason
   if (!rawReason) return undefined
   return (
@@ -827,7 +832,12 @@ function optionalStudyFields(
   learningSummary: ConfiguredStudy['learningSummary'],
   secrets: ReadonlySet<string>,
 ) {
-  const reason = resolvedStudyReason(raw.rawReason, priorArchive, secrets)
+  const reason = resolvedStudyReason(
+    raw.rawReason,
+    raw.materialSignature,
+    priorArchive,
+    secrets,
+  )
   return {
     ...(raw.viteVersion ? { viteVersion: raw.viteVersion } : {}),
     ...(raw.expoVersion ? { expoVersion: raw.expoVersion } : {}),

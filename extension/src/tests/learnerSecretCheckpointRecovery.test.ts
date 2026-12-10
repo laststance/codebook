@@ -1042,9 +1042,10 @@ test('commitStudyCheckpoint treats retrying an already-committed revision as ide
   assert.equal(retried.archive.savedAt, first.archive.savedAt)
   assert.equal(retried.savedContext?.hash, first.savedContext.hash)
 
-  // Act 2 & Assert 2: overlapping earlier secret (`alpha`) and newly registered secrets (`alpha-beta`, `gamma`) on a non-terminal reason retry still match idempotently while an unrelated reason fails as a revision conflict.
+  // Act 2 & Assert 2: overlapping earlier secret (`alpha`) and newly registered secrets (`alpha-beta`, `gamma`, and `…`) on a non-terminal reason retry with the same cryptographic materialSignature still match idempotently while a different reason (distinct materialSignature, even sharing a visible suffix) fails as a revision conflict.
   const rawWithOverlappingReason = {
     ...raw,
+    materialSignature: sha256(`${raw.materialSignature}:alpha-beta-gamma`),
     rawReason: 'alpha-beta gamma',
   }
   await run.service.registerLearnerSecrets(['alpha'])
@@ -1065,7 +1066,7 @@ test('commitStudyCheckpoint treats retrying an already-committed revision as ide
     isTakenAfterSealedStop: false,
   })
   assert.equal(committedOverlap.archive.reason, '[masked]-beta gamma')
-  await run.service.registerLearnerSecrets(['alpha-beta', 'gamma'])
+  await run.service.registerLearnerSecrets(['alpha-beta', 'gamma', '…'])
   const retriedOverlap = await commitStudyCheckpoint({
     library: run.library,
     recordings: run.recordings,
@@ -1077,6 +1078,7 @@ test('commitStudyCheckpoint treats retrying an already-committed revision as ide
     isTakenAfterSealedStop: false,
   })
   assert.equal(retriedOverlap.archive.savedAt, committedOverlap.archive.savedAt)
+  assert.equal(retriedOverlap.archive.reason, '[masked]-beta gamma')
   await assert.rejects(
     () =>
       commitStudyCheckpoint({
@@ -1085,7 +1087,13 @@ test('commitStudyCheckpoint treats retrying an already-committed revision as ide
         service: run.service,
         record: run.record,
         previewArchive: previewOverlap,
-        raw: { ...raw, rawReason: 'connection closed' },
+        raw: {
+          ...raw,
+          materialSignature: sha256(
+            `${raw.materialSignature}:connection-gamma`,
+          ),
+          rawReason: 'connection gamma',
+        },
         checkpointRevision: revOverlap,
         isTakenAfterSealedStop: false,
       }),
