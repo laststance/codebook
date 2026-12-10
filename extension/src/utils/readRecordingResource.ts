@@ -8,10 +8,12 @@ import type { StudyService } from '../service'
 import { declaredStopOfSnapshot } from './declaredStopOfSnapshot'
 import { describeBoundPlace, type BoundPlace } from './describeBoundPlace'
 import { explanationPlace, type ExplanationPlace } from './explanationPlace'
+import { maskLearnerSecretText } from './maskLearnerSecretText'
 import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
 import { maskSavedFacts } from './maskSavedFacts'
 import {
   maskAllStringsInValue,
+  projectLearningSummaryTerminalRefs,
   projectResourceObservationFields,
   projectSavedCitedFactsForResource,
 } from './projectResourceSecrets'
@@ -168,16 +170,27 @@ function savedObservationResource(
   }
 }
 
-/** Projects a verified recording context for `/context` (checking dynamic keys and masking exact secret scalars / `{ type }` markers, leaving `masked: undefined` for `protocol.ts`'s final mask). */
+/** Projects a verified recording context for `/context` (checking dynamic keys, masking exact secret scalars / `{ type }` markers, masking `source.scriptUrl`, and redacting colliding summary terminal `captureHash`, leaving `masked: undefined` for `protocol.ts`'s final mask). */
 function projectContextForResource(
   context: RecordingContext,
   secrets: ReadonlySet<string>,
 ): RecordingContext {
   if (secrets.size === 0) return context
+  const learningSummary =
+    'learningSummary' in context.study && context.study.learningSummary
+      ? {
+          ...context.study.learningSummary,
+          content: projectLearningSummaryTerminalRefs(
+            context.study.learningSummary.content,
+            secrets,
+          ),
+        }
+      : undefined
   return {
     ...context,
     study: {
       ...context.study,
+      ...(learningSummary ? { learningSummary } : {}),
       observations: context.study.observations.map((observation) => {
         const stopInspections =
           declaredStopOfSnapshot(
@@ -198,6 +211,13 @@ function projectContextForResource(
         })
         return {
           ...observation,
+          source: {
+            ...observation.source,
+            scriptUrl: maskLearnerSecretText(
+              observation.source.scriptUrl,
+              secrets,
+            ),
+          },
           values: projectedFields.values,
           ...(projectedFields.unavailableValues !== undefined && {
             unavailableValues: projectedFields.unavailableValues,
@@ -391,11 +411,15 @@ export async function readRecordingResource(
   try {
     if (suffix?.startsWith('context/')) {
       const [, contextHash, selection, ...page] = suffix.split('/')
-      const secretSnapshot = service.snapshotLearnerSecrets()
       const saved = await store.readContext(studyId, contextHash)
+      // Sample learner secrets after disk I/O completes so secrets registered mid-read are never missed.
+      const secretSnapshot = service.snapshotLearnerSecrets()
       const context = maskSavedContext(saved.context)
       if (!selection)
-        return json(projectContextForResource(context, secretSnapshot.secrets))
+        return {
+          ...json(projectContextForResource(context, secretSnapshot.secrets)),
+          maskedEpoch: secretSnapshot.epoch,
+        }
       return readMaskedJsonPage(
         service,
         `${base}/context/${contextHash}/learning`,

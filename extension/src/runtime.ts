@@ -644,8 +644,6 @@ export type ConfiguredRuntimeView = {
   withheldImages?: { crossOriginFrame: number; secretNotVerified: number }
   failures: string[]
   events: RecordedEvent[]
-  /** In-memory-only structural receipts for the 13 correlation event types, never serialized to disk or exposed via MCP. */
-  structuralEvents?: readonly RecordedEvent[]
   artifactDirectory: string
   activeSessionIds: string[]
   profile: typeof REPOSITORY_BROWSER_PROFILE
@@ -719,6 +717,8 @@ export interface StudyRuntime {
   readonly learnerSecrets?: ReadonlySet<string>
   prepare(): Promise<void>
   view(): RuntimeView
+  /** In-memory-only structural receipts for the 13 correlation event types; never included in {@link view}, `runtime.json` or MCP responses. */
+  structuralEvents?(): readonly RecordedEvent[]
   /**
    * The masked output tail of the run's own API server, whatever the run's state; empty without one.
    * Called by the service for a preparation failure, which happens before the view carries the tail.

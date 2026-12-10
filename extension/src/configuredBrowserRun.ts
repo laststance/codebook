@@ -220,7 +220,7 @@ import type { BrowserViewportFactory } from './runtimeSupport/browserViewport'
 import { Cdp } from './runtimeSupport/cdp'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import { CAPTURE_TIMEOUT_MS, RESUME_COMMANDS } from './runtimeSupport/constants'
-import { Evidence } from './runtimeSupport/evidence'
+import { Evidence, type RecordedEvent } from './runtimeSupport/evidence'
 import {
   HostBrowser,
   type HostConfiguration,
@@ -13139,9 +13139,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.apiMaskedSecrets().has('s3cr3t-db-pass') // => true
    */
   private apiMaskedSecrets(): ReadonlySet<string> {
+    const windowSecrets = this.windowLearnerSecrets()
     return this.apiEnvValues.length === 0
-      ? this.learnerSecretValues
-      : new Set([...this.apiEnvValues, ...this.learnerSecretValues])
+      ? windowSecrets
+      : new Set([...this.apiEnvValues, ...windowSecrets])
   }
 
   /** Journals the API's masked output within a fixed bound ({@link createApiServerOutputJournal}), so a chatty API cannot use up the run's shared evidence. */
@@ -14921,6 +14922,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const operation = declaredOperationsOf(configuration)[index - 1]!
     const record = this.operationRecords[index - 1]!
     this.moveForward(record, { state: 'sending' })
+    // Register any supplied ask-learner secret through SecretWriteGate before async page/debugger awaits so epoch advances immediately.
+    if (learnerSecret !== undefined)
+      await this.registerLearnerSecret(learnerSecret)
     await this.verifySources()
     await this.armStopsOfOperation(index)
     for (const stop of this.armedServerStops()) {
@@ -18139,7 +18143,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         scriptId: executedModule.script!.scriptId,
         scriptUrl: formatMaskedBoundedText(
           executedModule.script!.url,
-          captureSecrets,
+          this.windowLearnerSecrets(),
           REFERENCE_LENGTH_LIMIT,
         ),
         generated: {
@@ -19556,10 +19560,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       ...this.withheldImagesView(),
       failures: this.failures.map(this.maskRunText),
       events: this.evidence.events,
-      structuralEvents: this.evidence.structuralEvents,
       artifactDirectory: this.evidence.directory,
       activeSessionIds: [...this.activeSessions],
     }
+  }
+
+  /** Returns the in-memory-only 13-event structural stream without exposing it on serializable {@link view} or `runtime.json`. */
+  structuralEvents(): readonly RecordedEvent[] {
+    return this.evidence.structuralEvents
   }
   /**
    * Names the action the run offers now: the one click of versions 1 and 2 while nothing was reserved, or `repository-operation` for a version 3 run that is `ready` with an operation left.

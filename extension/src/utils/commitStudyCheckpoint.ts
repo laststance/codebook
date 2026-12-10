@@ -1,4 +1,4 @@
-import { unlink } from 'node:fs/promises'
+import { lstat, unlink } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 
 import {
@@ -24,10 +24,12 @@ import { projectCapturedStudy, type CapturedStudyRaw } from './captureStudy'
 import {
   findFirstWriteStudySecretLeak,
   hasNewlyKnownSecretInCapture,
+  hasNewlyKnownSecretInStudyReason,
 } from './hasNewlyKnownSecretInObservation'
 import { removeWriterRecordsOfSealedRecordings } from './removeWriterRecordsOfSealedRecordings'
 import { StaleSecretSnapshotError } from './secretWriteGate'
 import {
+  assertRealRecordingDirectory,
   materializeCommitPointerUnderLock,
   RECORDING_VERIFIED_ARCHIVE_FILE,
   recoverCommittedPointersUnderLock,
@@ -35,6 +37,7 @@ import {
   writeCommitPointer,
 } from './studyCommitPointer'
 import { syncDirectory } from './syncDirectory'
+import { systemErrorCode } from './systemErrorCode'
 import { withStorageLock } from './withStorageLock'
 
 /** Maximum number of stale-epoch retries when a concurrent secret registration advances `secretEpoch` before commit. */
@@ -59,10 +62,48 @@ interface CommittedStudyCheckpoint {
   contextFailure?: unknown
 }
 
-/** Checks that newly entering archive entries (unpersisted observations, explanations, summary, captures) contain no unmasked active learner secret. */
+/** Says whether a captured image's hash was already persisted on disk in `priorContextPhases`. */
+function isCaptureHashAlreadyPersistedInContext(
+  capture: RetainedStudy['captures'][number],
+  priorContextPhases: readonly RecordingContext['phases'][number][] | undefined,
+): boolean {
+  if (capture.status !== 'captured' || !priorContextPhases) return false
+  return priorContextPhases.some(
+    (entry) =>
+      entry.phase === capture.phase &&
+      entry.hash === capture.hash &&
+      (entry.snapshotId === capture.snapshotId ||
+        entry.snapshotId === undefined),
+  )
+}
+
+/** Checks that newly entering archive captures contain no unmasked active learner secret unless the exact hash was already persisted in `priorContextPhases`. */
+function assertFirstWriteCapturesPrivacy(
+  captures: RetainedStudy['captures'],
+  priorCaptures: RetainedStudy['captures'] | undefined,
+  priorContextPhases: readonly RecordingContext['phases'][number][] | undefined,
+  secrets: ReadonlySet<string>,
+): void {
+  for (const capture of captures) {
+    const priorCapture = priorCaptures?.find(
+      (c) => c.phase === capture.phase && c.snapshotId === capture.snapshotId,
+    )
+    if (
+      JSON.stringify(priorCapture) !== JSON.stringify(capture) &&
+      !isCaptureHashAlreadyPersistedInContext(capture, priorContextPhases) &&
+      hasNewlyKnownSecretInCapture(capture, secrets)
+    )
+      throw new Error(
+        'Newly entering study capture holds an active learner secret.',
+      )
+  }
+}
+
+/** Checks that newly entering archive entries (unpersisted observations, explanations, summary, study reason, captures) contain no unmasked active learner secret. */
 function assertFirstWriteArchivePrivacy(
   archive: RetainedStudy,
   priorArchive: RetainedStudy | undefined,
+  priorContextPhases: readonly RecordingContext['phases'][number][] | undefined,
   secrets: ReadonlySet<string>,
 ): void {
   if (secrets.size === 0) return
@@ -74,18 +115,22 @@ function assertFirstWriteArchivePrivacy(
     secrets,
   )
   if (studyLeak) throw new Error(studyLeak)
-  for (const capture of archive.captures) {
-    const priorCapture = priorArchive?.captures.find(
-      (c) => c.phase === capture.phase && c.snapshotId === capture.snapshotId,
+  if (
+    hasNewlyKnownSecretInStudyReason(
+      archive.reason,
+      priorArchive?.reason,
+      secrets,
     )
-    if (
-      JSON.stringify(priorCapture) !== JSON.stringify(capture) &&
-      hasNewlyKnownSecretInCapture(capture, secrets)
+  )
+    throw new Error(
+      'Newly entering study reason holds an active learner secret.',
     )
-      throw new Error(
-        'Newly entering study capture holds an active learner secret.',
-      )
-  }
+  assertFirstWriteCapturesPrivacy(
+    archive.captures,
+    priorArchive?.captures,
+    priorContextPhases,
+    secrets,
+  )
 }
 
 /** Best-effort removal of staged study files when a matched pair aborts before writing `<studyId>.commit.json`. */
@@ -112,17 +157,20 @@ async function retainVerifiedPriorArchive(
   const byteLength = Buffer.byteLength(bytes)
   const header = await recordings.header(studyId)
   const disk = await recordings.inventory(studyId, header.version)
+  const existingPath = join(recordingDirectory, RECORDING_VERIFIED_ARCHIVE_FILE)
+  const existingStat = await lstat(existingPath).catch((error) => {
+    if (systemErrorCode(error) === 'ENOENT') return undefined
+    throw error
+  })
+  const existingBytes = existingStat?.isFile() ? existingStat.size : 0
   if (
     byteLength > MAX_STUDY_ARCHIVE_BYTES ||
-    disk.totalBytes + byteLength > MAX_RECORDING_TOTAL_BYTES
+    disk.totalBytes - existingBytes + byteLength > MAX_RECORDING_TOTAL_BYTES
   )
     throw new Error(
       'Recording storage exceeds its bound when retaining verified prior archive.',
     )
-  await atomicPrivateBytes(
-    join(recordingDirectory, RECORDING_VERIFIED_ARCHIVE_FILE),
-    bytes,
-  )
+  await atomicPrivateBytes(existingPath, bytes)
   return sha256(bytes)
 }
 
@@ -311,6 +359,17 @@ export async function commitStudyCheckpoint(options: {
     checkpointRevision,
   } = options
   let committed: CommittedStudyCheckpoint | undefined
+  const runCommit = async (): Promise<void> => {
+    committed = await executeAtomicCheckpointCommit({
+      library,
+      recordings,
+      service,
+      record,
+      raw,
+      checkpointRevision,
+      isTakenAfterSealedStop: options.isTakenAfterSealedStop,
+    })
+  }
   await runAtomicSaveStudy(
     library,
     previewArchive,
@@ -318,17 +377,7 @@ export async function commitStudyCheckpoint(options: {
       isTakenAfterSealedStop: options.isTakenAfterSealedStop,
       recordingDirectory: record.recording?.directory,
     },
-    async () => {
-      committed = await executeAtomicCheckpointCommit({
-        library,
-        recordings,
-        service,
-        record,
-        raw,
-        checkpointRevision,
-        isTakenAfterSealedStop: options.isTakenAfterSealedStop,
-      })
-    },
+    () => (recordings ? recordings.trackExternalWrite(runCommit) : runCommit()),
   )
   return committed ?? { archive: previewArchive }
 }
@@ -345,12 +394,13 @@ async function executeAtomicCheckpointCommit(options: {
 }): Promise<CommittedStudyCheckpoint> {
   const { library, recordings, service, record, raw, checkpointRevision } =
     options
-  for (let attempt = 0; attempt < MAX_SECRET_EPOCH_RETRIES; attempt += 1) {
+  for (let attempt = 0; ; attempt += 1) {
     try {
       return await withStorageLock(library.directory, async () => {
         await recoverCommittedPointersUnderLock(
           library.directory,
           library.workspaceKey,
+          { targetStudyId: raw.id },
         )
         const secretSnapshot = service.snapshotLearnerSecrets()
         const priorArchive = await library.readPriorArchiveUnderLock(
@@ -368,11 +418,13 @@ async function executeAtomicCheckpointCommit(options: {
             sha256(JSON.stringify(priorArchive))
         const archive = projectCapturedStudy(raw, library.workspaceKey, {
           priorArchive,
+          priorContextPhases: previousContext?.context.phases,
           secrets: secretSnapshot.secrets,
         })
         assertFirstWriteArchivePrivacy(
           archive,
           priorArchive,
+          previousContext?.context.phases,
           secretSnapshot.secrets,
         )
         return service.withSecretWritePermit(secretSnapshot, async () => {
@@ -395,13 +447,18 @@ async function executeAtomicCheckpointCommit(options: {
             secrets: secretSnapshot.secrets,
           })
           const recordingDir = record.recording?.directory
-          // Barrier 1: flush staged files in learningDirectory (and recording directory when touched).
+          // Barrier 1: flush staged files in learningDirectory (and real recording directory when touched).
           await syncDirectory(library.directory)
           if (
             recordingDir &&
             (contextOutcome.savedContext || contextOutcome.verifiedArchiveHash)
-          )
-            await syncDirectory(recordingDir)
+          ) {
+            const realRecordingDir = await assertRealRecordingDirectory(
+              library.directory,
+              relativeRecordingSubdir(library.directory, recordingDir),
+            )
+            await syncDirectory(realRecordingDir)
+          }
           const pointer = buildCommitPointer({
             learningDirectory: library.directory,
             workspaceKey: library.workspaceKey,
@@ -436,7 +493,4 @@ async function executeAtomicCheckpointCommit(options: {
       throw error
     }
   }
-  throw new Error(
-    `Checkpoint could not commit after ${MAX_SECRET_EPOCH_RETRIES} concurrent secret-epoch retries.`,
-  )
 }

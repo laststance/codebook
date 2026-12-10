@@ -51,9 +51,10 @@ async function commitLiveCheckpoint(
   savedContext?: Awaited<ReturnType<RecordingStore['saveContext']>>
   contextFailure?: unknown
 }> {
-  const runtimeView = record.runtime?.view()
   const eventsSnapshot = [
-    ...(runtimeView?.structuralEvents ?? runtimeView?.events ?? []),
+    ...(record.runtime?.structuralEvents?.() ??
+      record.runtime?.view().events ??
+      []),
   ]
   const raw = await captureStudyRaw(
     service,
@@ -683,4 +684,144 @@ test('commitStudyCheckpoint retries on StaleSecretSnapshotError when a secret re
     'Unpersisted prose mentioning [masked].',
   )
   assert.equal(JSON.stringify(onDisk).includes('aspen-token'), false)
+})
+
+// Value: protects=Cycle 0172 review fixes (R1-P1-1 & R4-P1-1): structuralEvents never leaks onto ConfiguredRuntimeView (runtime.json), and registering a secret colliding with the after capture hash preserves materialSignature while projecting terminalReference as captureHashRedacted: true; fails_when=view() exposes structuralEvents or a secret mutates materialSignature; no_claim=live browser DOM rendering
+test('runtime.view() omits structuralEvents and colliding after-capture secrets keep materialSignature invariant', async (context) => {
+  // Arrange
+  const run = await startPausedEntryRun(context)
+  const snapshotUri = run.service.uri(
+    run.record.id,
+    `snapshots/${encodeURIComponent(run.snapshot.id)}`,
+  )
+  await run.service.explain({
+    ...run.receipt,
+    key: 'exp-sig',
+    snapshotUri,
+    sourceHash: run.snapshot.source.hash,
+    valuePaths: ['value:count'],
+    interpretation: 'Observed count before finishing run.',
+  })
+  run.harness.setDocumentReadyState('complete')
+  await run.service.continue(
+    run.state().participants.server!.continueArguments!,
+  )
+  await run.record.preparation
+  run.service.action(
+    { ...run.receipt, key: 'pw-sig', action: 'repository-operation' },
+    { learnerSecret: 'maple-secret' },
+  )
+  await waitUntil(() => run.state().state === 'completed', 'the completed run')
+  await run.service.stop(run.receipt)
+  const stateBefore = run.state()
+  const view = run.record.runtime?.view()
+  assert.ok(view)
+  assert.equal('structuralEvents' in view, false)
+  assert.ok((run.record.runtime?.structuralEvents?.().length ?? 0) > 0)
+  assert.ok(
+    stateBefore.terminalReference &&
+      'captureHash' in stateBefore.terminalReference,
+  )
+  const captureHashPrefix = stateBefore.terminalReference.captureHash.slice(
+    0,
+    8,
+  )
+
+  // Act: register a secret matching the after capture hash
+  await run.service.registerLearnerSecrets([captureHashPrefix])
+  const stateAfter = run.state()
+
+  // Assert: materialSignature is invariant, while terminalReference redacts the hash!
+  assert.equal(stateAfter.materialSignature, stateBefore.materialSignature)
+  assert.deepEqual(stateAfter.terminalReference, {
+    kind: 'terminal',
+    configurationHash: stateBefore.terminalReference.configurationHash,
+    captureHashRedacted: true,
+  })
+})
+
+// Value: protects=Cycle 0172 review fix (R3-P1-7): when context_1 already persisted a phase hash while archive_1.captures was pending, registering a secret colliding with that hash keeps archive_2.captures paired as captured instead of deadlocking assertPairedFormat28Captures; fails_when=archive_2 switches to hashRedacted while context_2 keeps frozen hash; no_claim=live CDP image capture timing
+test('projectCapturedStudy keeps a capture paired with a hash already frozen in priorContextPhases', async (context) => {
+  // Arrange
+  const run = await startPausedEntryRun(context)
+  const committed1 = await commitLiveCheckpoint(
+    run.service,
+    run.record,
+    run.library,
+    run.recordings,
+  )
+  assert.ok(committed1.savedContext)
+  run.harness.setDocumentReadyState('complete')
+  await run.service.continue(
+    run.state().participants.server!.continueArguments!,
+  )
+  await run.record.preparation
+  run.service.action(
+    { ...run.receipt, key: 'pw-pair', action: 'repository-operation' },
+    { learnerSecret: 'larch-secret' },
+  )
+  await waitUntil(() => run.state().state === 'completed', 'the completed run')
+  await run.service.stop(run.receipt)
+  const raw = await captureStudyRaw(
+    run.service,
+    run.record,
+    run.library.workspaceKey,
+    [...(run.record.runtime?.structuralEvents?.() ?? [])],
+  )
+  assert.ok(raw)
+  const capturedAfter = raw.captures.find(
+    (entry) => entry.phase === 'after' && entry.status === 'captured',
+  )
+  assert.ok(capturedAfter && capturedAfter.status === 'captured')
+  const priorArchivePending = {
+    ...committed1.archive,
+    captures: committed1.archive.captures.map((entry) =>
+      entry.phase === 'after'
+        ? {
+            phase: 'after' as const,
+            status: 'pending' as const,
+            reason: 'Image capture is still pending.',
+          }
+        : entry,
+    ),
+  }
+  const baseContext = committed1.savedContext.context
+  assert.equal(baseContext.version, 3)
+  const priorContextWithHash = {
+    ...baseContext,
+    phases: baseContext.phases.map((phase) =>
+      phase.phase === 'after'
+        ? { ...phase, hash: capturedAfter.hash, pixelsMs: 10 }
+        : phase,
+    ),
+  }
+  const collidingSecret = capturedAfter.hash.slice(0, 8)
+
+  // Act
+  const projected = projectCapturedStudy(raw, run.library.workspaceKey, {
+    priorArchive: priorArchivePending,
+    priorContextPhases: priorContextWithHash.phases,
+    secrets: new Set([collidingSecret]),
+  })
+  const nextContext = buildRecordingContext(
+    projected,
+    raw.eventsSnapshot,
+    2,
+    new Set([collidingSecret]),
+    priorContextWithHash,
+  )
+
+  // Assert
+  const projectedAfter = projected.captures.find(
+    (entry) => entry.phase === 'after',
+  )
+  const nextAfterPhase = nextContext.phases.find(
+    (entry) => entry.phase === 'after',
+  )
+  assert.equal(projectedAfter?.status, 'captured')
+  assert.equal(
+    projectedAfter?.status === 'captured' ? projectedAfter.hash : undefined,
+    capturedAfter.hash,
+  )
+  assert.equal(nextAfterPhase?.hash, capturedAfter.hash)
 })

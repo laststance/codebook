@@ -15,6 +15,26 @@ import { maskLearnerSecretText } from './maskLearnerSecretText'
  * projectExplanationReceipt({ explanationUri: 'codebook://…', valuePaths: ['value:debugLabel'] }, [{ mode: 'value', path: 'debugLabel' }], new Set(['debugLabel'])).valuePaths
  * // => ['inspection:0']
  */
+/** Projects one receipt `valuePath` entry against `secrets`, preferring a safe `inspection:<index>` alias and falling back to masking if no safe alias exists. */
+function projectReceiptPath(
+  path: string,
+  stopInspections: readonly DeclaredInspectionSpec[] | undefined,
+  secrets: ReadonlySet<string>,
+): string {
+  const masked = maskLearnerSecretText(path, secrets)
+  if (masked === path) return path
+  const index = stopInspections
+    ? stopInspections.findIndex(
+        (inspection) => canonicalInspectionKey(inspection) === path,
+      )
+    : -1
+  if (index >= 0) {
+    const alias = `inspection:${index}`
+    if (!secrets.has(alias)) return alias
+  }
+  return masked
+}
+
 export function projectExplanationReceipt<
   Receipt extends { explanationUri: string; valuePaths: string[] },
 >(
@@ -22,16 +42,12 @@ export function projectExplanationReceipt<
   stopInspections: readonly DeclaredInspectionSpec[] | undefined,
   secrets: ReadonlySet<string>,
 ): Receipt {
-  if (secrets.size === 0 || !stopInspections?.length) return receipt
+  if (secrets.size === 0) return receipt
   let didChange = false
   const projected = receipt.valuePaths.map((path) => {
-    if (maskLearnerSecretText(path, secrets) === path) return path
-    const index = stopInspections.findIndex(
-      (inspection) => canonicalInspectionKey(inspection) === path,
-    )
-    if (index < 0) return path
-    didChange = true
-    return `inspection:${index}`
+    const next = projectReceiptPath(path, stopInspections, secrets)
+    if (next !== path) didChange = true
+    return next
   })
   return didChange ? { ...receipt, valuePaths: projected } : receipt
 }

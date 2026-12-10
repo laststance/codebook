@@ -1,7 +1,12 @@
-import { LEARNING_SUMMARY_LIMITS, MAX_EXPLANATION_CHARS } from '../constants'
+import {
+  LEARNING_SUMMARY_LIMITS,
+  MAX_EXPLANATION_CHARS,
+  REDACTION_MASK,
+} from '../constants'
 import type { LearningSummary } from '../learningSummarySchemas'
 
 import { cutToSavedTextLimit } from './cutToSavedTextLimit'
+import { secretSafeTruncationSuffix } from './formatMaskedBoundedText'
 
 /** Reference to one mutable prose field inside a cloned {@link LearningSummary}, for deterministic byte-budget shrinking. */
 interface SummaryProseField {
@@ -58,28 +63,45 @@ function proseFieldsOf(summary: LearningSummary): SummaryProseField[] {
   ]
 }
 
-/** Shrinks one prose field strictly below its current serialized UTF-8 byte length, bottoming out at `'…'`. */
-function shrinkFieldStrictly(text: string): string {
+/** Cuts masked summary prose to `limitChars` without re-introducing a colliding truncation marker or returning an empty string when `text` is non-empty. */
+function cutSummaryText(
+  text: string,
+  limitChars: number,
+  suffix: string,
+): string {
+  const cut = cutToSavedTextLimit(text, limitChars, suffix)
+  if (cut === '' && text.length > 0 && limitChars >= REDACTION_MASK.length)
+    return REDACTION_MASK
+  return cut
+}
+
+/** Shrinks one prose field strictly below its current serialized UTF-8 byte length while preserving schema non-emptiness and secret safety. */
+function shrinkFieldStrictly(text: string, suffix: string): string {
   const beforeBytes = serializedStringBytes(text)
-  let limitChars = Math.max(1, Math.floor(text.length / 2))
-  while (limitChars >= 1) {
-    const candidate = cutToSavedTextLimit(text, limitChars)
-    if (serializedStringBytes(candidate) < beforeBytes) return candidate
-    if (limitChars === 1) return candidate
-    limitChars = Math.max(1, Math.floor(limitChars / 2))
+  const minChars = suffix.length > 0 ? 1 : REDACTION_MASK.length
+  let limitChars = Math.max(minChars, Math.floor(text.length / 2))
+  while (limitChars > minChars) {
+    const candidate = cutSummaryText(text, limitChars, suffix)
+    if (candidate.length > 0 && serializedStringBytes(candidate) < beforeBytes)
+      return candidate
+    limitChars = Math.max(minChars, Math.floor(limitChars / 2))
   }
-  return cutToSavedTextLimit(text, 1)
+  return cutSummaryText(text, minChars, suffix)
 }
 
 /** Shrinks the largest prose fields until the serialized {@link LearningSummary} fits {@link LEARNING_SUMMARY_LIMITS.bytes}. */
-function fitSummaryByteLimit(summary: LearningSummary): LearningSummary {
+function fitSummaryByteLimit(
+  summary: LearningSummary,
+  suffix: string,
+): LearningSummary {
   if (
     Buffer.byteLength(JSON.stringify(summary), 'utf8') <=
     LEARNING_SUMMARY_LIMITS.bytes
   )
     return summary
   const fields = proseFieldsOf(summary)
-  // Every iteration strictly shrinks the largest prose field with length > 1, so the loop always terminates.
+  const minChars = suffix.length > 0 ? 1 : REDACTION_MASK.length
+  // Every iteration strictly shrinks the largest prose field above `minChars`, so the loop always terminates.
   while (
     Buffer.byteLength(JSON.stringify(summary), 'utf8') >
     LEARNING_SUMMARY_LIMITS.bytes
@@ -88,7 +110,7 @@ function fitSummaryByteLimit(summary: LearningSummary): LearningSummary {
     let largestBytes = 0
     for (const field of fields) {
       const value = field.read()
-      if (value.length <= 1) continue
+      if (value.length <= minChars) continue
       const bytes = serializedStringBytes(value)
       if (bytes > largestBytes) {
         largest = field
@@ -96,7 +118,7 @@ function fitSummaryByteLimit(summary: LearningSummary): LearningSummary {
       }
     }
     if (!largest) break
-    const next = shrinkFieldStrictly(largest.read())
+    const next = shrinkFieldStrictly(largest.read(), suffix)
     if (serializedStringBytes(next) >= largestBytes) break
     largest.write(next)
   }
@@ -117,38 +139,45 @@ export function maskLearningSummaryText(
   summary: LearningSummary,
   maskText: (text: string) => string,
 ): LearningSummary {
+  const suffix = secretSafeTruncationSuffix(maskText)
   const masked: LearningSummary = {
     ...summary,
-    question: cutToSavedTextLimit(
+    question: cutSummaryText(
       maskText(summary.question),
       MAX_EXPLANATION_CHARS,
+      suffix,
     ),
-    title: cutToSavedTextLimit(
+    title: cutSummaryText(
       maskText(summary.title),
       LEARNING_SUMMARY_LIMITS.titleChars,
+      suffix,
     ),
-    summary: cutToSavedTextLimit(
+    summary: cutSummaryText(
       maskText(summary.summary),
       MAX_EXPLANATION_CHARS,
+      suffix,
     ),
     participants: summary.participants.map((participant) => ({
       ...participant,
-      label: cutToSavedTextLimit(
+      label: cutSummaryText(
         maskText(participant.label),
         LEARNING_SUMMARY_LIMITS.participantLabelChars,
+        suffix,
       ),
     })),
     steps: summary.steps.map((step) => ({
       ...step,
-      label: cutToSavedTextLimit(
+      label: cutSummaryText(
         maskText(step.label),
         LEARNING_SUMMARY_LIMITS.stepLabelChars,
+        suffix,
       ),
-      explanation: cutToSavedTextLimit(
+      explanation: cutSummaryText(
         maskText(step.explanation),
         MAX_EXPLANATION_CHARS,
+        suffix,
       ),
     })),
   }
-  return fitSummaryByteLimit(masked)
+  return fitSummaryByteLimit(masked, suffix)
 }

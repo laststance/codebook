@@ -58,6 +58,7 @@ function isServerPauseBeforeFirstDraw(
   return (
     effectiveEvidenceFormatOf(study) === PAGE_NOT_DRAWN_STUDY_VERSION &&
     capture.status === 'absent' &&
+    !isCaptureHashWithheld(study.version, capture) &&
     capture.phase === 'paused-server' &&
     study.observations.some(
       (observation) =>
@@ -81,6 +82,7 @@ function assertUndrawnPausesKeepNoImage(study: ConfiguredStudy): void {
       !study.captures.some(
         (capture) =>
           capture.status === 'absent' &&
+          !isCaptureHashWithheld(study.version, capture) &&
           capture.phase === observation.capturePhase &&
           // A study of one observation may name its image by phase alone, as the completeness check below allows.
           (capture.snapshotId === observation.id ||

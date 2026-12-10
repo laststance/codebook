@@ -135,7 +135,7 @@ test('/learning finalizes payload and reading prose in one pass before paginatio
     run.service,
     run.record,
     run.library.workspaceKey,
-    [...(run.record.runtime?.view().structuralEvents ?? [])],
+    [...(run.record.runtime?.structuralEvents?.() ?? [])],
   )
   assert.ok(raw)
   const preview = projectCapturedStudy(raw, run.library.workspaceKey, {
@@ -215,7 +215,7 @@ test('live /inspection, snapshots/<id>, explanations/<id> project colliding keys
     run.service,
     run.record,
     library.workspaceKey,
-    [...(run.record.runtime?.view().structuralEvents ?? [])],
+    [...(run.record.runtime?.structuralEvents?.() ?? [])],
   )
   assert.ok(raw)
   const archive = projectCapturedStudy(raw, library.workspaceKey, {
@@ -319,7 +319,7 @@ test('protocol.ts refuses stale continuation pages immediately and enforces one 
     run.service,
     run.record,
     run.library.workspaceKey,
-    [...(run.record.runtime?.view().structuralEvents ?? [])],
+    [...(run.record.runtime?.structuralEvents?.() ?? [])],
   )
   assert.ok(raw)
   const preview = projectCapturedStudy(raw, run.library.workspaceKey, {
@@ -412,5 +412,63 @@ test('protocol.ts refuses stale continuation pages immediately and enforces one 
   await assert.rejects(
     () => client.readResource({ uri: page0Uri }),
     /changed again/i,
+  )
+})
+
+// Value: protects=Cycle 0172 review fixes (R4-P1-2 & R4-P1-3): unpaged /context and live snapshots/<id> attach maskedEpoch sampled after disk I/O and mask source.scriptUrl even inside sealed source records; fails_when=source.scriptUrl leaks an active secret or unpaged /context lacks maskedEpoch; no_claim=paged continuation resources
+test('unpaged /context attaches maskedEpoch and live snapshots mask source.scriptUrl', async (context) => {
+  // Arrange
+  const run = await startRecordedPausedRun(context)
+  const raw = await captureStudyRaw(
+    run.service,
+    run.record,
+    run.library.workspaceKey,
+    [...(run.record.runtime?.structuralEvents?.() ?? [])],
+  )
+  assert.ok(raw)
+  const preview = projectCapturedStudy(raw, run.library.workspaceKey, {
+    secrets: new Set<string>(),
+  })
+  const revision = run.service.beginHistory(run.record, raw.materialSignature)!
+  const committed = await commitStudyCheckpoint({
+    library: run.library,
+    recordings: run.recordings,
+    service: run.service,
+    record: run.record,
+    previewArchive: preview,
+    raw,
+    checkpointRevision: revision,
+    isTakenAfterSealedStop: false,
+  })
+  assert.ok(committed.savedContext)
+  // Pick a distinct segment from snapshot.source.scriptUrl (e.g. filename) as an active learner secret.
+  const urlParts = run.snapshot.source.scriptUrl.split('/').filter(Boolean)
+  const urlSecret = urlParts.at(-1)!
+  await run.service.registerLearnerSecrets([urlSecret])
+
+  // Act
+  const liveSnapshot = await readResource(run.service, run.snapshotUri)
+  const unpagedContext = await readResource(
+    run.service,
+    `codebook://${run.service.instanceId}/studies/${committed.archive.id}/recording/context/${committed.savedContext.hash}`,
+  )
+
+  // Assert
+  assert.ok('text' in liveSnapshot)
+  assert.equal(typeof liveSnapshot.maskedEpoch, 'number')
+  const parsedSnapshot = JSON.parse(liveSnapshot.text) as {
+    source: { scriptUrl: string }
+  }
+  assert.equal(parsedSnapshot.source.scriptUrl.includes(urlSecret), false)
+  assert.equal(parsedSnapshot.source.scriptUrl.includes('[masked]'), true)
+
+  assert.ok('text' in unpagedContext)
+  assert.equal(unpagedContext.maskedEpoch, run.service.secretEpoch())
+  const parsedContext = JSON.parse(unpagedContext.text) as {
+    study: { observations: { source: { scriptUrl: string } }[] }
+  }
+  assert.equal(
+    parsedContext.study.observations[0]?.source.scriptUrl.includes(urlSecret),
+    false,
   )
 })

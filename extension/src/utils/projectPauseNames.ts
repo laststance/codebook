@@ -172,7 +172,7 @@ export function apiRequestSentenceOf(observation: object): {
  * Reads the sentence of the page requests Codebook had observed by one Observed moment of a saved study, for the Study pane's line under the selected moment.
  * Called by {@link StudyWorkspace} when it lists the Observed moments; only a format 26 or 27 study can hold the fact, so only there does a moment without it say so.
  * @param observation - The observation as saved.
- * @param studyVersion - The saved study's format number.
+ * @param study - The saved study (or its format number).
  * @returns
  * - `{ pageRequestsSentence: <the saved sentence> }` when the observation holds the fact, available or not
  * - `{ pageRequestsSentence: 'Page requests were not recorded at this moment.' }` for an observation without it in a format 26 or 27 study

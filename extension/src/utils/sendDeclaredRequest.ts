@@ -285,13 +285,37 @@ export function sendDeclaredRequest(input: DeclaredRequestInput): {
       'then' in cookieResult &&
       typeof cookieResult.then === 'function'
     ) {
+      let closedEarly = false
+      const onEarlyClose = (): void => {
+        if (!incoming.complete) closedEarly = true
+      }
+      incoming.once('close', onEarlyClose)
       incoming.pause()
       void Promise.resolve(cookieResult).then(
         () => {
-          incoming.resume()
+          incoming.off('close', onEarlyClose)
+          if (settled) return
+          if (
+            closedEarly ||
+            incoming.aborted ||
+            (incoming.destroyed && !incoming.complete)
+          ) {
+            fail(
+              new StudyError(
+                'REQUEST_FAILED',
+                'The server closed the connection before a complete response arrived.',
+              ),
+            )
+            return
+          }
+          // Attach body/end/close listeners BEFORE resuming so buffered chunks or synchronous end cannot be missed.
           startReadingBody()
+          incoming.resume()
         },
-        () => failCookieHook(),
+        () => {
+          incoming.off('close', onEarlyClose)
+          failCookieHook()
+        },
       )
       return
     }

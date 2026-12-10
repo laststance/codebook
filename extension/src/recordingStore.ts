@@ -84,6 +84,8 @@ import {
 } from './utils/fullLibraryMessage'
 import {
   findFirstWriteStudySecretLeak,
+  hasNewlyKnownSecretInFreeTextReason,
+  hasNewlyKnownSecretInStudyReason,
   hasUnmaskedLearnerSecret,
 } from './utils/hasNewlyKnownSecretInObservation'
 import { hasOwnWriterRecordFolder } from './utils/hasOwnWriterRecordFolder'
@@ -99,6 +101,8 @@ import { recordingOwnerRecordPath } from './utils/recordingOwnerRecordPath'
 import { recordingPhases } from './utils/recordingPhases'
 import { savedStudyLimit } from './utils/savedStudyLimit'
 import {
+  assertRealRecordingDirectory,
+  drainSerializedAndLockHeldWrites,
   readWithCommitConsistency,
   RECORDING_VERIFIED_ARCHIVE_FILE,
   recoverCommittedPointersUnderLock,
@@ -114,9 +118,9 @@ import { validateRecordingContext } from './utils/validateRecordingContext'
 import { withSavedImageReasons } from './utils/withSavedImageReasons'
 import { withStorageLock } from './utils/withStorageLock'
 
-/** The name of a temporary file an atomic write of a recording's header, context or seal makes beside its file before it renames it into place ({@link atomicPrivateWrite}): the file's name, a lowercase `randomUUID()` (version 4 with the RFC variant: its third group starts with `4`, its fourth with `8`, `9`, `a` or `b`), and `.tmp`. */
+/** The name of a temporary file an atomic write of a recording's header, context, staged context, verified archive, or seal makes beside its file before it renames it into place ({@link atomicPrivateWrite}): the file's name, a lowercase `randomUUID()` (version 4 with the RFC variant: its third group starts with `4`, its fourth with `8`, `9`, `a` or `b`), and `.tmp`. */
 const ATOMIC_TEMPORARY_NAME_PATTERN =
-  /^(?:header|context|sealed)\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/
+  /^(?:header|context|sealed|verified-archive|context\.staged\.(?:0|[1-9]\d*))\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/
 
 const defaultLimits = {
   slots: MAX_SAVED_STUDIES,
@@ -178,18 +182,38 @@ export interface SaveContextOptions {
   secrets?: ReadonlySet<string>
 }
 
-/** Verifies that archive capture `hashRedacted` flags agree with the paired recording context's phases. */
+/** Verifies that every `hashRedacted: true` recording phase has a matching `hashRedacted: true` archive capture. */
+function assertWithheldPhasesHaveCaptures(
+  study: RetainedStudy,
+  phases: RecordingContext['phases'],
+): void {
+  for (const phase of phases) {
+    if (phase.hashRedacted !== true) continue
+    const matchingCapture = study.captures.find(
+      (capture) =>
+        capture.phase === phase.phase &&
+        capture.snapshotId === phase.snapshotId,
+    )
+    if (
+      !matchingCapture ||
+      !isCaptureHashWithheld(study.version, matchingCapture)
+    )
+      throw new Error(
+        'Hash-redacted recording phase lacks matching hash-redacted archive capture.',
+      )
+  }
+}
+
+/** Verifies that archive capture `hashRedacted` flags agree bidirectionally with the paired recording context's phases. */
 function assertPairedFormat28Captures(
   study: RetainedStudy,
   context: RecordingContext,
 ): void {
   for (const capture of study.captures) {
-    const matchingPhase = context.phases.find(
-      (phase) =>
-        phase.phase === capture.phase &&
-        (capture.snapshotId === undefined
-          ? phase.snapshotId === undefined
-          : phase.snapshotId === capture.snapshotId),
+    const matchingPhase = findExactMatchingPhase(
+      context.phases,
+      capture.phase,
+      capture.snapshotId,
     )
     const captureWithheld = isCaptureHashWithheld(study.version, capture)
     const phaseWithheld = matchingPhase?.hashRedacted === true
@@ -202,45 +226,60 @@ function assertPairedFormat28Captures(
         'Hash-redacted recording phase lacks matching hash-redacted archive capture.',
       )
   }
+  assertWithheldPhasesHaveCaptures(study, context.phases)
 }
 
-/** Finds a matching phase entry by `phase` and optional `snapshotId`. */
-function findMatchingPhase(
+/** Finds an exact matching phase entry by `phase` and `snapshotId` without letting an `undefined` snapshot match distinct pauses. */
+function findExactMatchingPhase(
   phases: RecordingContext['phases'] | undefined,
   phase: RecordingContext['phases'][number]['phase'],
   snapshotId: string | undefined,
 ): RecordingContext['phases'][number] | undefined {
   return phases?.find(
-    (entry) =>
-      entry.phase === phase &&
-      (entry.snapshotId === undefined || entry.snapshotId === snapshotId),
+    (entry) => entry.phase === phase && entry.snapshotId === snapshotId,
   )
 }
 
-/** Verifies that no newly entering recording phase hash collides with an active learner secret. */
-function assertFirstWritePhaseHashPrivacy(
+/** Verifies that one newly entering recording phase hash or free-text reason does not collide with `secrets`. */
+function assertOneFirstWritePhasePrivacy(
+  phase: RecordingContext['phases'][number],
+  priorPhase: RecordingContext['phases'][number] | undefined,
+  secrets: ReadonlySet<string>,
+): void {
+  if (
+    phase.hash !== undefined &&
+    phase.hash !== priorPhase?.hash &&
+    hasUnmaskedLearnerSecret(phase.hash, secrets)
+  )
+    throw new RecordingContextWithheldBySecretError(
+      'Newly entering recording phase hash holds an active learner secret.',
+    )
+  if (
+    phase.reason !== undefined &&
+    phase.reason !== priorPhase?.reason &&
+    hasNewlyKnownSecretInFreeTextReason(phase.reason, secrets)
+  )
+    throw new RecordingContextWithheldBySecretError(
+      'Newly entering recording phase reason holds an active learner secret.',
+    )
+}
+
+/** Verifies that no newly entering recording phase hash or free-text phase reason collides with an active learner secret. */
+function assertFirstWritePhasePrivacy(
   phases: RecordingContext['phases'],
   previousPhases: RecordingContext['phases'] | undefined,
   secrets: ReadonlySet<string>,
 ): void {
   for (const phase of phases) {
-    const priorPhase = findMatchingPhase(
-      previousPhases,
-      phase.phase,
-      phase.snapshotId,
+    assertOneFirstWritePhasePrivacy(
+      phase,
+      findExactMatchingPhase(previousPhases, phase.phase, phase.snapshotId),
+      secrets,
     )
-    if (
-      phase.hash !== undefined &&
-      priorPhase?.hash === undefined &&
-      hasUnmaskedLearnerSecret(phase.hash, secrets)
-    )
-      throw new RecordingContextWithheldBySecretError(
-        'Newly entering recording phase hash holds an active learner secret.',
-      )
   }
 }
 
-/** Checks that newly entering observations, explanations, learning summary, and phase hashes carry no unmasked active learner secret on first write. */
+/** Checks that newly entering observations, explanations, learning summary, study reason, phase hashes, and phase reasons carry no unmasked active learner secret on first write. */
 function assertFirstWriteContextPrivacy(
   context: RecordingContext,
   previous: RecordingContext | undefined,
@@ -255,7 +294,17 @@ function assertFirstWriteContextPrivacy(
     secrets,
   )
   if (studyLeak) throw new RecordingContextWithheldBySecretError(studyLeak)
-  assertFirstWritePhaseHashPrivacy(context.phases, previous?.phases, secrets)
+  if (
+    hasNewlyKnownSecretInStudyReason(
+      context.study.reason,
+      previous?.study.reason,
+      secrets,
+    )
+  )
+    throw new RecordingContextWithheldBySecretError(
+      'Newly entering study reason holds an active learner secret.',
+    )
+  assertFirstWritePhasePrivacy(context.phases, previous?.phases, secrets)
 }
 
 /** Verifies that every previously defined recording phase field stays unchanged in `context`. */
@@ -869,6 +918,13 @@ export class RecordingStore {
     input: RecordingContext,
     options?: SaveContextOptions,
   ): Promise<{ hash: string; context: RecordingContext }> {
+    if (
+      options?.stageFile !== undefined &&
+      !STAGED_CONTEXT_FILE_PATTERN.test(options.stageFile)
+    )
+      return Promise.reject(
+        new Error('Invalid staged recording context filename.'),
+      )
     const serialized = JSON.stringify(input)
     if (Buffer.byteLength(serialized) > MAX_RECORDING_CONTEXT_BYTES)
       return Promise.reject(
@@ -890,6 +946,7 @@ export class RecordingStore {
         await recoverCommittedPointersUnderLock(
           this.learningDirectory,
           this.workspaceKey,
+          { targetStudyId: context.studyId },
         )
         return this.saveContextUnderLock(context, options)
       }),
@@ -920,14 +977,14 @@ export class RecordingStore {
     assertPairedFormat28Captures(archive, context)
   }
 
-  /** Resolves the prior persisted context when standalone callers did not supply `options.priorContext`. */
+  /** Resolves the prior persisted context when callers did not explicitly pass `options.priorContext`. */
   private async resolvePriorContextUnderLock(
     studyId: string,
     recordingDir: string,
     options?: SaveContextOptions,
   ): Promise<RecordingContext | undefined> {
-    if (options?.priorContext !== undefined || options?.underLock === true)
-      return options?.priorContext
+    if (options !== undefined && 'priorContext' in options)
+      return options.priorContext
     const existing = await lstat(
       join(recordingDir, RECORDING_CONTEXT_FILE),
     ).catch((error) => {
@@ -1047,7 +1104,7 @@ export class RecordingStore {
     }
   }
 
-  /** Reads and validates context + matching archive directly from an active `<studyId>.commit.json` pointer. */
+  /** Reads and validates context + matching verified archive directly from an active `<studyId>.commit.json` pointer. */
   private async readContextFromPointer(
     studyId: string,
     pointer: StudyCommitPointer,
@@ -1067,21 +1124,19 @@ export class RecordingStore {
             expectedHash,
           )
         : await this.readContextFile(studyId, expectedHash)
-    const archiveMember = await resolveCommitMember(
-      join(this.learningDirectory, pointer.archiveFile),
-      join(this.learningDirectory, pointer.stagedArchiveFile),
-      pointer.archiveHash,
-      MAX_STUDY_ARCHIVE_BYTES,
-    )
-    const pointerArchive = decodeRetainedStudy(
-      JSON.parse(archiveMember.bytes.toString()),
+    const checkpoint = await new LearningLibrary(
+      this.learningDirectory,
       this.workspaceKey,
-    )
+    ).readCheckpointForPointer(studyId, pointer)
+    if (checkpoint.status !== 'saved')
+      throw new Error(
+        'Recording context differs from the saved study checkpoint. Reload after its matching context is saved.',
+      )
     const matched = await this.matchArchiveForContext(
       studyId,
       header.version,
       saved.context,
-      pointerArchive,
+      checkpoint.study,
       pointer.verifiedArchiveHash,
     )
     return {
@@ -1115,16 +1170,26 @@ export class RecordingStore {
     return { hash, context }
   }
 
-  /** Resolves context bytes from the pointer's context member and validates them against `header` and `expectedHash`. */
+  /** Resolves context bytes from the pointer's context member after verifying real directory identity and header format alignment. */
   private async readContextFromPointerMember(
     studyId: string,
     header: RecordingHeader,
     pointer: StudyCommitPointer,
     expectedHash?: string,
   ): Promise<{ hash: string; context: RecordingContext }> {
-    const recordingDir = join(
+    const storage = RECORDING_STORAGE_FORMATS.find(
+      (format) => format.version === header.version,
+    )
+    if (
+      !storage ||
+      pointer.recordingDirectory !== `${storage.directory}/${studyId}`
+    )
+      throw new Error(
+        'Recording commit pointer disagrees with recording format.',
+      )
+    const recordingDir = await assertRealRecordingDirectory(
       this.learningDirectory,
-      pointer.recordingDirectory!,
+      pointer.recordingDirectory,
     )
     const member = await resolveCommitMember(
       join(recordingDir, pointer.contextFile!),
@@ -1140,7 +1205,7 @@ export class RecordingStore {
     )
   }
 
-  /** Canonical read path when no `<studyId>.commit.json` pointer exists. */
+  /** Canonical read path when no `<studyId>.commit.json` pointer exists; enforces sidecar validation and never swallows `NewerStudyFormatError` or integrity errors. */
   private async readContextCanonical(
     studyId: string,
     expectedHash?: string,
@@ -1150,16 +1215,16 @@ export class RecordingStore {
     const checkpoint = await new LearningLibrary(
       this.learningDirectory,
       this.workspaceKey,
-    )
-      .readCheckpoint(studyId)
-      .catch(() => undefined)
-    const primary =
-      checkpoint?.status === 'saved' ? checkpoint.study : undefined
+    ).readCheckpoint(studyId)
+    if (checkpoint.status !== 'saved')
+      throw new Error(
+        'Recording context differs from the saved study checkpoint. Reload after its matching context is saved.',
+      )
     const matched = await this.matchArchiveForContext(
       studyId,
       header.version,
       saved.context,
-      primary,
+      checkpoint.study,
     )
     return {
       hash: saved.hash,
@@ -1167,12 +1232,12 @@ export class RecordingStore {
     }
   }
 
-  /** Matches `context.studyHash` against the primary archive, `verified-archive.json`, or retained older-format archives of `studyId`. */
+  /** Matches `context.studyHash` against the verified primary archive, `verified-archive.json`, or retained strictly-older-format archives of `studyId`. */
   private async matchArchiveForContext(
     studyId: string,
     recordingVersion: RecordingHeader['version'],
     context: RecordingContext,
-    primary: RetainedStudy | undefined,
+    primary: RetainedStudy,
     expectedVerifiedHash?: string,
   ): Promise<RetainedStudy> {
     const matches = (candidate: RetainedStudy): boolean => {
@@ -1182,7 +1247,7 @@ export class RecordingStore {
         isDeepStrictEqual(context.study, compact)
       )
     }
-    if (primary && matches(primary)) {
+    if (matches(primary)) {
       assertPairedFormat28Captures(primary, context)
       return primary
     }
@@ -1196,13 +1261,18 @@ export class RecordingStore {
       assertPairedFormat28Captures(verified, context)
       return verified
     }
-    // Check retained older-format archives of this study in the learning directory.
+    // Check retained strictly-older-format archives of this study in the learning directory.
     for (const storage of STUDY_STORAGE_FORMATS) {
+      if (storage.version >= primary.version) continue
       const path = join(
         this.learningDirectory,
         `${studyId}${storage.archiveSuffix}`,
       )
-      const candidate = await this.readArchiveCandidateFile(path)
+      const candidate = await this.readArchiveCandidateFile(
+        path,
+        studyId,
+        storage.version,
+      )
       if (candidate && matches(candidate)) {
         assertPairedFormat28Captures(candidate, context)
         return candidate
@@ -1234,19 +1304,25 @@ export class RecordingStore {
     return decodeRetainedStudy(JSON.parse(bytes.toString()), this.workspaceKey)
   }
 
-  /** Attempts to read and decode one retained archive file candidate, returning `undefined` on ENOENT or decode mismatch. */
+  /** Attempts to read and decode one retained older-format archive file candidate, returning `undefined` on ENOENT, identity/version mismatch, or decode error. */
   private async readArchiveCandidateFile(
     path: string,
+    expectedStudyId: string,
+    expectedVersion: number,
   ): Promise<RetainedStudy | undefined> {
     const stat = await lstat(path).catch(() => undefined)
     if (!stat || !stat.isFile() || stat.size > MAX_STUDY_ARCHIVE_BYTES)
       return undefined
     try {
       const bytes = await readBoundedFile(path, MAX_STUDY_ARCHIVE_BYTES)
-      return decodeRetainedStudy(
+      const decoded = decodeRetainedStudy(
         JSON.parse(bytes.toString()),
         this.workspaceKey,
       )
+      return decoded.id === expectedStudyId &&
+        decoded.version === expectedVersion
+        ? decoded
+        : undefined
     } catch {
       return undefined
     }
@@ -1268,10 +1344,17 @@ export class RecordingStore {
     return this.parseContextBytesForHeader(bytes, studyId, header, expectedHash)
   }
 
-  /** Drains metadata writes (including active lock-held writes) during workspace retirement; individual failed receipts remain failed. @example await store.flush() */
-  async flush(): Promise<void> {
-    await this.writes
-    await Promise.allSettled([...this.lockHeldWrites])
+  /** Tracks an external lock-held atomic checkpoint commit (Barriers 1–4) so {@link flush} drains it completely before workspace retirement. */
+  trackExternalWrite<Value>(work: () => Promise<Value>): Promise<Value> {
+    return trackLockHeldPromise(this.lockHeldWrites, work)
+  }
+
+  /** Drains metadata writes (including active lock-held and external atomic checkpoint writes) during workspace retirement; individual failed receipts remain failed. @example await store.flush() */
+  flush(): Promise<void> {
+    return drainSerializedAndLockHeldWrites(
+      () => this.writes,
+      this.lockHeldWrites,
+    )
   }
 
   /** Reads only replay navigation; a damaged preference never migrates or resets learner decisions. @example await store.readPreference() */

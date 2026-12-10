@@ -13,12 +13,14 @@ import {
   MAX_UI_TEXT_CHARS,
   NO_CONFIRMED_IMAGE_TEXT,
   OPERATIONS_CONFIG_VERSION,
+  REDACTED_CITATION_STUDY_VERSION,
   REDACTION_MASK,
   REPOSITORY_BROWSER_ACTION,
   REPOSITORY_BROWSER_PROFILE,
 } from '../constants'
 import { EvidenceIntegrityError, StudyError } from '../errors'
 import type { LibraryRunFacts } from '../libraryRunFactsSchema'
+import type { RecordingContext } from '../recordingSchemas'
 import { readResource } from '../resources'
 import type { RetainedStudy } from '../retainedStudySchemas'
 import type { RecordedEvent } from '../runtimeSupport/evidence'
@@ -112,6 +114,8 @@ export interface CapturedStudyRaw {
 interface CaptureStudyOptions {
   /** Authoritative prior archive read from disk under the storage lock. */
   priorArchive?: RetainedStudy
+  /** Authoritative prior recording-context phases read from disk under the storage lock so already-frozen hashes stay paired with captures. */
+  priorContextPhases?: readonly RecordingContext['phases'][number][]
   /** Frozen secret snapshot for this projection attempt. */
   secrets?: ReadonlySet<string>
   /** Immutable structural events captured synchronously with the checkpoint. */
@@ -197,11 +201,29 @@ function isTerminalPersistedCapture(
   )
 }
 
-/** Projects one capture entry, preserving terminal persisted captures verbatim and withholding newly entering secret hashes as Format 28 `hashRedacted: true`. */
+/** Says whether `priorContextPhases` already persisted the exact `hash` for `(phase, snapshotId)` on disk. */
+function isCaptureHashFrozenInPriorContext(
+  priorContextPhases: readonly RecordingContext['phases'][number][] | undefined,
+  phase: ConfiguredStudy['captures'][number]['phase'],
+  snapshotId: string | undefined,
+  hash: string,
+): boolean {
+  return Boolean(
+    priorContextPhases?.some(
+      (entry) =>
+        entry.phase === phase &&
+        entry.hash === hash &&
+        (entry.snapshotId === snapshotId || entry.snapshotId === undefined),
+    ),
+  )
+}
+
+/** Projects one capture entry, preserving terminal persisted captures verbatim (and hashes already frozen in `priorContextPhases`) and withholding newly entering secret hashes as Format 28 `hashRedacted: true`. */
 function projectCaptureEntry(
   rawCapture: RawCapturedImage,
   priorCaptures: readonly ConfiguredStudy['captures'][number][],
   secrets: ReadonlySet<string>,
+  priorContextPhases?: readonly RecordingContext['phases'][number][],
 ): ConfiguredStudy['captures'][number] {
   const prior = priorCaptures.find(
     (entry) =>
@@ -214,10 +236,17 @@ function projectCaptureEntry(
       ? { phase: rawCapture.phase, snapshotId: rawCapture.snapshotId }
       : { phase: rawCapture.phase }
   if (rawCapture.status === 'captured') {
-    if (
-      secrets.size > 0 &&
-      hasUnmaskedLearnerSecret(rawCapture.hash, secrets)
-    ) {
+    const collides =
+      secrets.size > 0 && hasUnmaskedLearnerSecret(rawCapture.hash, secrets)
+    const alreadyInContext =
+      collides &&
+      isCaptureHashFrozenInPriorContext(
+        priorContextPhases,
+        rawCapture.phase,
+        rawCapture.snapshotId,
+        rawCapture.hash,
+      )
+    if (collides && !alreadyInContext) {
       return {
         ...identity,
         status: 'absent',
@@ -651,30 +680,33 @@ function optionalRuntimeFields(
   }
 }
 
-/** Snapshots the live runtime's structural events (falling back to regular events when absent). */
+/** Snapshots the live runtime's in-memory structural events (falling back to regular view events when absent). */
 function snapshotRuntimeEvents(
-  runtime: ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined,
+  runtime: StudyRecord['runtime'],
+  runtimeView:
+    ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined,
 ): readonly RecordedEvent[] {
-  const source = runtime?.structuralEvents ?? runtime?.events
+  const source = runtime?.structuralEvents?.() ?? runtimeView?.events
   return source ? [...source] : []
 }
 
 /** Builds the canonical sealed configuration and immutable event list for one live checkpoint capture. */
 function prepareRawCaptureInputs(
   record: Extract<StudyRecord, { profile: typeof REPOSITORY_BROWSER_PROFILE }>,
-  runtime: ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined,
+  runtimeView:
+    ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined,
   eventsSnapshotOverride?: readonly RecordedEvent[],
 ) {
   const eventsSnapshot =
-    eventsSnapshotOverride ?? snapshotRuntimeEvents(runtime)
-  record.canonicalTextStates ??= [...(runtime?.preparedTextStates ?? [])]
+    eventsSnapshotOverride ?? snapshotRuntimeEvents(record.runtime, runtimeView)
+  record.canonicalTextStates ??= [...(runtimeView?.preparedTextStates ?? [])]
   const canonicalConfiguration = withCanonicalPackageRoot(
     redactPreparedConfiguration(
       record.configuration,
       record.canonicalTextStates,
       'canonical',
     ),
-    runtime?.nextPackageRoot,
+    runtimeView?.nextPackageRoot,
   )
   return { eventsSnapshot, canonicalConfiguration }
 }
@@ -813,12 +845,20 @@ function optionalStudyFields(
 export function projectCapturedStudy(
   raw: CapturedStudyRaw,
   workspaceKey: string,
-  options: Pick<CaptureStudyOptions, 'priorArchive' | 'secrets'> = {},
+  options: Pick<
+    CaptureStudyOptions,
+    'priorArchive' | 'priorContextPhases' | 'secrets'
+  > = {},
 ): RetainedStudy {
   const secrets = options.secrets ?? new Set<string>()
   const priorArchive = options.priorArchive
   const captures = raw.captures.map((entry) =>
-    projectCaptureEntry(entry, priorArchive?.captures ?? [], secrets),
+    projectCaptureEntry(
+      entry,
+      priorArchive?.captures ?? [],
+      secrets,
+      options.priorContextPhases,
+    ),
   )
   const observations = raw.observations.map((entry) =>
     projectObservationEntry(entry, priorArchive?.observations ?? [], secrets),
@@ -829,10 +869,10 @@ export function projectCapturedStudy(
     captures,
     secrets,
   )
-  const holdsFormat28 = hasFormat28Fields(
-    { observations, learningSummary },
-    captures,
-  )
+  // Keep Format 28 monotonically when a prior Format 28 study replaces its `captureHashRedacted` learning summary with a newer summary.
+  const holdsFormat28 =
+    hasFormat28Fields({ observations, learningSummary }, captures) ||
+    priorArchive?.version === REDACTED_CITATION_STUDY_VERSION
   const studyVersion = studyFormatOfEvidence(
     raw.canonicalConfiguration,
     observations,

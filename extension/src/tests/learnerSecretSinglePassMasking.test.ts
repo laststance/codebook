@@ -308,3 +308,65 @@ test('hasUnmaskedLearnerSecret ignores secret spans inside [masked] and flags un
     true,
   )
 })
+
+// Value: protects=Cycle 0172 review fix (R1-P1-2): partial overlap between a secret and an existing [masked] token expands to cover the whole [masked] token in one pass so masking stays clean and idempotent; fails_when=[masked] is sliced in half or re-masking changes output; no_claim=HTML entity encoding
+test('maskRunSecrets merges partial overlaps with existing [masked] tokens cleanly and stays idempotent', () => {
+  // Arrange
+  const secrets = new Set(['ed]tail', 'head[ma'])
+  const input = 'head[masked]tail'
+
+  // Act
+  const once = maskRunSecrets(input, secrets)
+  const twice = maskRunSecrets(once, secrets)
+
+  // Assert
+  assert.equal(once, '[masked]')
+  assert.equal(twice, '[masked]')
+})
+
+// Value: protects=Cycle 0172 review fix (R1-P1-3): truncation suffixes never re-introduce short active learner secrets such as "run" or "a" after masking in formatMaskedBoundedText or maskLearningSummaryText; fails_when=REPLAY_DEBUG_TRUNCATION_MARKER leaks "run" or "a" into bounded saved text; no_claim=non-ASCII grapheme clustering
+test('formatMaskedBoundedText and maskLearningSummaryText never re-introduce short secrets via truncation suffixes', () => {
+  // Arrange
+  const secrets = new Set(['run', 'a'])
+  const longText = 'z'.repeat(80)
+  const summary: LearningSummary = {
+    question: 'Explain the flow.',
+    title: 'z'.repeat(180),
+    summary: 'z'.repeat(500),
+    participants: [{ id: 'p1', label: 'Browser' }],
+    steps: [
+      {
+        id: 's1',
+        from: 'p1',
+        to: 'p1',
+        label: 'Step',
+        explanation: 'z'.repeat(500),
+        evidence: 'observed',
+      },
+    ],
+  }
+
+  // Act
+  const bounded = formatMaskedBoundedText(longText, secrets, 30)
+  const maskedSummary = maskLearningSummaryText(summary, (text) =>
+    maskRunSecrets(text, secrets),
+  )
+
+  // Assert
+  assert.ok(bounded.length <= 30)
+  assert.equal(bounded.includes('run'), false)
+  assert.equal(bounded.includes('a'), false)
+  assert.equal(maskedSummary.title.includes('run'), false)
+  assert.equal(maskedSummary.title.includes('a'), false)
+})
+
+// Value: protects=Cycle 0172 review fix (R3-P1-6): hasUnmaskedLearnerSecret catches JSON-escaped forms of secrets containing quotes or backslashes; fails_when=JSON-escaped secret substrings slip past first-write privacy guards; no_claim=URL percent-encoding
+test('hasUnmaskedLearnerSecret detects JSON-escaped variants of secrets with quotes and backslashes', () => {
+  // Arrange
+  const secrets = new Set(['p"w', 'a\\b'])
+
+  // Act & Assert
+  assert.equal(hasUnmaskedLearnerSecret('json p\\"w leaked', secrets), true)
+  assert.equal(hasUnmaskedLearnerSecret('json a\\\\b leaked', secrets), true)
+  assert.equal(hasUnmaskedLearnerSecret('json [masked] clean', secrets), false)
+})

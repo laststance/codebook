@@ -30,7 +30,7 @@ export function hasUnmaskedLearnerSecret(
   secrets: ReadonlySet<string>,
 ): boolean {
   if (secrets.size === 0 || text === '') return false
-  const forms = expandLearnerSecretForms(secrets, false)
+  const forms = expandLearnerSecretForms(secrets, true)
   const tokens = findMaskTokenSpans(text)
   for (const form of forms) {
     if (form === '' || form === REDACTION_MASK) continue
@@ -151,16 +151,15 @@ function hasSecretInDebugger(
   )
 }
 
-/** Says whether a `{ method, path }` request record holds an unmasked learner secret. */
+/** Says whether a `{ method, path }` request record holds an unmasked learner secret (treating the masked placeholder `'/[masked]'` as already masked). */
 function hasSecretMethodPath(
   entry: { method: string; path: string } | undefined,
   secrets: ReadonlySet<string>,
 ): boolean {
   if (!entry) return false
-  return (
-    hasUnmaskedLearnerSecret(entry.method, secrets) ||
-    hasUnmaskedLearnerSecret(entry.path, secrets)
-  )
+  const pathHasSecret =
+    entry.path !== '/[masked]' && hasUnmaskedLearnerSecret(entry.path, secrets)
+  return hasUnmaskedLearnerSecret(entry.method, secrets) || pathHasSecret
 }
 
 /** Says whether runtime-observed request facts on an unpersisted observation hold an unmasked learner secret. */
@@ -168,6 +167,12 @@ function hasSecretInRequestFacts(
   observation: ConfiguredObservation,
   secrets: ReadonlySet<string>,
 ): boolean {
+  if (
+    observation.pageRequests &&
+    !observation.pageRequests.available &&
+    hasUnmaskedLearnerSecret(observation.pageRequests.sentence, secrets)
+  )
+    return true
   const attributed =
     observation.apiRequest?.state === 'attributed'
       ? observation.apiRequest
@@ -278,6 +283,30 @@ export function findFirstWriteStudySecretLeak(
   return undefined
 }
 
+/** Says whether a newly entering free-text image/phase reason (outside closed-set Codebook sentences) holds an unmasked active learner secret. */
+export function hasNewlyKnownSecretInFreeTextReason(
+  reason: string | undefined,
+  secrets: ReadonlySet<string>,
+): boolean {
+  if (secrets.size === 0 || reason === undefined) return false
+  return (
+    !isRunImageSentence(reason) &&
+    !isSaveDefaultImageSentence(reason) &&
+    hasUnmaskedLearnerSecret(reason, secrets)
+  )
+}
+
+/** Says whether a newly entering study-level `reason` (different from `priorReason`) holds an unmasked active learner secret. */
+export function hasNewlyKnownSecretInStudyReason(
+  reason: string | undefined,
+  priorReason: string | undefined,
+  secrets: ReadonlySet<string>,
+): boolean {
+  if (secrets.size === 0 || reason === undefined || reason === priorReason)
+    return false
+  return hasUnmaskedLearnerSecret(reason, secrets)
+}
+
 /** Says whether a newly entering capture entry holds an unmasked learner secret in its hash or free-text reason. */
 export function hasNewlyKnownSecretInCapture(
   capture: ConfiguredStudy['captures'][number],
@@ -286,9 +315,5 @@ export function hasNewlyKnownSecretInCapture(
   if (secrets.size === 0) return false
   if (capture.status === 'captured')
     return hasUnmaskedLearnerSecret(capture.hash, secrets)
-  return (
-    !isRunImageSentence(capture.reason) &&
-    !isSaveDefaultImageSentence(capture.reason) &&
-    hasUnmaskedLearnerSecret(capture.reason, secrets)
-  )
+  return hasNewlyKnownSecretInFreeTextReason(capture.reason, secrets)
 }

@@ -1056,8 +1056,8 @@ function studyClient(
           options.captureHashWithheld,
         )
         if (!operationLink) return withheld
-        const both = document.createElement('span')
-        both.append(withheld, ' ', operationLink)
+        const both = document.createElement('div')
+        both.append(withheld, operationLink)
         return both
       }
       return operationLink ?? learningStepWithoutEvidence()

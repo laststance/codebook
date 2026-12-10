@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import {
+  mkdtemp,
+  readFile,
+  rename,
+  symlink,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -8,6 +15,7 @@ import {
   CROSS_RUNTIME_RECORDING_VERSION,
   RECORDING_CONTEXT_FILE,
 } from '../constants'
+import { EvidenceIntegrityError, NewerStudyFormatError } from '../errors'
 import { LearningLibrary } from '../learningLibrary'
 import { RecordingStore } from '../recordingStore'
 import { sha256 } from '../runtimeSupport/utils/sha256'
@@ -18,8 +26,10 @@ import {
   StaleSecretSnapshotError,
 } from '../utils/secretWriteGate'
 import {
+  assertRealRecordingDirectory,
   commitPointerPath,
   materializeCommitPointerUnderLock,
+  readCommitPointerIfPresent,
   readWithCommitConsistency,
   RECORDING_VERIFIED_ARCHIVE_FILE,
   recoverCommittedPointersUnderLock,
@@ -403,5 +413,185 @@ test('lock-held staging and commit complete without deadlocking a concurrent Rec
   assert.equal(
     (await recordings.readContext(studyA.id, savedContextHash)).hash,
     savedContextHash,
+  )
+})
+
+// Value: protects=Cycle 0172 review fix (R3-P0-1): a single corrupt commit pointer does not block saving unrelated studies, preserves its own staged files, fails closed for its own targetStudyId, and can be deleted via LearningLibrary.removeStudy; fails_when=one corrupt pointer bricks the entire workspace or blocks its own removal; no_claim=OS Trash availability
+test('corrupt commit pointer isolates per-study recovery without blocking unrelated writes or its own removal', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-corrupt-iso-'))
+  context.after(() => removeTestFolder(directory))
+  const corruptStudy = createOperationsStudy()
+  const otherInstance = '55555555-5555-4555-8555-555555555555'
+  const otherRun = '66666666-6666-4666-8666-666666666666'
+  const healthyStudy = {
+    ...corruptStudy,
+    instanceId: otherInstance,
+    runId: otherRun,
+    id: `${otherInstance}_${otherRun}`,
+    observations: corruptStudy.observations.map((obs) => ({
+      ...obs,
+      snapshotUri: obs.snapshotUri
+        .replace(corruptStudy.instanceId, otherInstance)
+        .replace(corruptStudy.runId, otherRun),
+    })),
+  }
+  const library = new LearningLibrary(directory, corruptStudy.workspaceKey)
+  await library.saveStudy(corruptStudy)
+  const pointerFile = commitPointerPath(directory, corruptStudy.id)
+  const stagedFile = join(directory, `${corruptStudy.id}.staged.9.archive.json`)
+  await writeFile(pointerFile, '{corrupt-json')
+  await writeFile(stagedFile, '{"preserved":true}')
+
+  // Act 1: saving an unrelated healthy study succeeds while corruptStudy's staged file stays preserved.
+  await library.saveStudy(healthyStudy)
+  const healthyOnDisk = await library.readStudy(healthyStudy.id)
+  const stagedStillExists = await readCommitPointerIfPresent(
+    directory,
+    corruptStudy.id,
+  ).catch(() => 'corrupt-still-on-disk')
+
+  // Act 2: targeting corruptStudy itself fails closed.
+  await assert.rejects(
+    () =>
+      recoverCommittedPointersUnderLock(directory, corruptStudy.workspaceKey, {
+        targetStudyId: corruptStudy.id,
+      }),
+    EvidenceIntegrityError,
+  )
+
+  // Act 3: removeStudy deletes corruptStudy cleanly (skipping pointer recovery for itself).
+  const moved: string[] = []
+  const removal = await library.removeStudy(corruptStudy.id, async (path) => {
+    moved.push(path)
+    await unlink(path)
+  })
+
+  // Assert
+  assert.equal(healthyOnDisk.id, healthyStudy.id)
+  assert.equal(stagedStillExists, 'corrupt-still-on-disk')
+  assert.equal(removal.outcome, 'moved')
+  assert.ok(moved.includes(pointerFile))
+  assert.ok(moved.includes(stagedFile))
+})
+
+// Value: protects=Cycle 0172 review fixes (R3-P1-1, R3-P1-2, R3-P1-3, R3-P2-1): commit pointer schemas reject mismatched filenames, saveContext rejects invalid stageFile names, symlinks in recording directories fail closed, and concurrent pointer removal during readFromPointer retries cleanly; fails_when=foreign filenames or symlinks pass validation or concurrent unlink throws spurious EvidenceIntegrityError; no_claim=Windows junctions
+test('commit pointer validates exact filenames, rejects recording symlinks and bad stageFile, and retries on concurrent pointer unlink', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-pointer-hardening-'))
+  const outside = await mkdtemp(join(tmpdir(), 'codebook-symlink-outside-'))
+  context.after(() => removeTestFolder(directory))
+  context.after(() => removeTestFolder(outside))
+  const study = createOperationsStudy()
+  const recordings = new RecordingStore(directory, study.workspaceKey)
+  await recordings.start(
+    recordingBindingOf(study),
+    0,
+    CROSS_RUNTIME_RECORDING_VERSION,
+  )
+  const validContext = buildRecordingContext(study, [], 1, new Set<string>())
+
+  // Assert 1: saveContext rejects traversal or non-staged stageFile names (R3-P2-1)
+  await assert.rejects(
+    () =>
+      recordings.saveContext(validContext, {
+        stageFile: '../escape.json',
+      }),
+    /Invalid staged recording context filename/i,
+  )
+
+  // Assert 2: writeCommitPointer rejects mismatched archiveFile / stagedArchiveFile (R3-P1-1)
+  await assert.rejects(
+    () =>
+      writeCommitPointer(directory, {
+        version: 1,
+        studyId: study.id,
+        workspaceKey: study.workspaceKey,
+        revision: 1,
+        studyVersion: study.version,
+        archiveFile: 'progress.repository.json',
+        stagedArchiveFile: `${study.id}.staged.1.archive.json`,
+        archiveHash: sha256('a'),
+        archiveByteLength: 1,
+      }),
+    /filenames must match/i,
+  )
+
+  // Assert 3: symlinked recording study directory is rejected by assertRealRecordingDirectory (R3-P1-2)
+  const symlinkStudyId =
+    '77777777-7777-4777-8777-777777777777_88888888-8888-4888-8888-888888888888'
+  await symlink(outside, join(directory, 'recordings.v3', symlinkStudyId))
+  await assert.rejects(
+    () =>
+      assertRealRecordingDirectory(
+        directory,
+        `recordings.v3/${symlinkStudyId}`,
+      ),
+    EvidenceIntegrityError,
+  )
+
+  // Assert 4: concurrent pointer unlink mid-readFromPointer retries cleanly onto canonical read (R3-P1-3)
+  const pointer: StudyCommitPointer = {
+    version: 1,
+    studyId: study.id,
+    workspaceKey: study.workspaceKey,
+    revision: 1,
+    studyVersion: study.version,
+    archiveFile: `${study.id}.study.v${study.version}.json`,
+    stagedArchiveFile: `${study.id}.staged.1.archive.json`,
+    archiveHash: sha256('archive'),
+    archiveByteLength: 7,
+  }
+  await writeCommitPointer(directory, pointer)
+  let pointerReads = 0
+  const result = await readWithCommitConsistency({
+    learningDirectory: directory,
+    studyId: study.id,
+    workspaceKey: study.workspaceKey,
+    resolvePaths: async () => ({}),
+    readFromPointer: async () => {
+      pointerReads += 1
+      await unlink(commitPointerPath(directory, study.id))
+      throw new EvidenceIntegrityError('Staged file renamed away mid-read')
+    },
+    readCanonical: async () => 'canonical-after-pointer-finished',
+  })
+  assert.equal(pointerReads, 1)
+  assert.equal(result, 'canonical-after-pointer-finished')
+})
+
+// Value: protects=Cycle 0172 review fix (R3-P1-4): RecordingStore.readContext enforces catalog sidecar validation and propagates NewerStudyFormatError instead of falling back to an unverified primary archive; fails_when=a missing sidecar or newer-format archive is silently bypassed; no_claim=pointer-only reads covered separately
+test('RecordingStore.readContext enforces sidecar validation and propagates NewerStudyFormatError', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-ctx-sidecar-'))
+  context.after(() => removeTestFolder(directory))
+  const study = createOperationsStudy()
+  const library = new LearningLibrary(directory, study.workspaceKey)
+  const recordings = new RecordingStore(directory, study.workspaceKey)
+  await recordings.start(
+    recordingBindingOf(study),
+    0,
+    CROSS_RUNTIME_RECORDING_VERSION,
+  )
+  await library.saveStudy(study)
+  const savedContext = await recordings.saveContext(
+    buildRecordingContext(study, [], 1, new Set<string>()),
+  )
+
+  // Act & Assert 1: deleting the catalog sidecar causes readContext to refuse (never bypassing checkpoint.status === 'saved').
+  await unlink(join(directory, `${study.id}.study.meta.v${study.version}.json`))
+  await assert.rejects(
+    () => recordings.readContext(study.id, savedContext.hash),
+    /differs from the saved study checkpoint/i,
+  )
+
+  // Act & Assert 2: a newer-format archive beside the study propagates NewerStudyFormatError.
+  await writeFile(
+    join(directory, `${study.id}.study.v99.json`),
+    JSON.stringify({ version: 99 }),
+  )
+  await assert.rejects(
+    () => recordings.readContext(study.id, savedContext.hash),
+    NewerStudyFormatError,
   )
 })

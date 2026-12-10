@@ -10539,9 +10539,10 @@ export class StudyWorkspace {
       status: 'pending',
     })
     try {
-      const runtimeView = record.runtime?.view()
       const eventsSnapshot = [
-        ...(runtimeView?.structuralEvents ?? runtimeView?.events ?? []),
+        ...(record.runtime?.structuralEvents?.() ??
+          record.runtime?.view().events ??
+          []),
       ]
       let capturedRaw: CapturedStudyRaw | undefined
       const archive = await captureStudy(

@@ -124,16 +124,21 @@ function missedImageOf(
   }
 }
 
-/** Finds the matching prior phase entry from `previousContext`, preserving repeated pause identities by `snapshotId`. */
+/** Finds the matching prior phase entry from `previousContext`, preferring exact `snapshotId` match and falling back to an unowned (`snapshotId === undefined`) prior entry only for the first observation of a phase. */
 function findPriorPhase(
   previousContext: RecordingContext | undefined,
   phase: ContextPhase['phase'],
   snapshotId: string | undefined,
+  allowUndefinedSnapshotFallback: boolean,
 ): ContextPhase | undefined {
-  return previousContext?.phases.find(
-    (prior) =>
-      prior.phase === phase &&
-      (prior.snapshotId === undefined || prior.snapshotId === snapshotId),
+  if (!previousContext) return undefined
+  const exact = previousContext.phases.find(
+    (prior) => prior.phase === phase && prior.snapshotId === snapshotId,
+  )
+  if (exact || snapshotId === undefined || !allowUndefinedSnapshotFallback)
+    return exact
+  return previousContext.phases.find(
+    (prior) => prior.phase === phase && prior.snapshotId === undefined,
   )
 }
 
@@ -226,7 +231,7 @@ function frozenHashPhaseEntry(options: {
         observation,
         prior.pixelsMs,
         pixels?.detail.pause,
-        true,
+        pixels === undefined,
       ),
     rendererConfirmedMs:
       prior.rendererConfirmedMs ??
@@ -246,15 +251,22 @@ function suppressedHashPhaseEntry(options: {
 }): ContextPhase {
   const { phase, requestedMs, snapshotId, archiveHashWithheld, missed } =
     options
+  if (archiveHashWithheld) {
+    return {
+      phase,
+      requestedMs,
+      snapshotId,
+      hashRedacted: true as const,
+      failedMs: undefined,
+      reason: CAPTURE_HASH_WITHHELD_TEXT,
+    }
+  }
   return {
     phase,
     requestedMs,
     snapshotId,
-    ...(archiveHashWithheld ? { hashRedacted: true as const } : {}),
     failedMs: missed.failedMs,
-    reason:
-      missed.reason ??
-      (archiveHashWithheld ? CAPTURE_HASH_WITHHELD_TEXT : undefined),
+    reason: missed.reason,
   }
 }
 
@@ -404,9 +416,9 @@ export function buildRecordingContext(
       (observation) => observation.capturePhase === phase,
     )
     // A repeated phase has one receipt per captured pause; never borrow the first pause's pixels.
-    for (const observation of observations.length
-      ? observations
-      : [undefined]) {
+    const targets = observations.length ? observations : [undefined]
+    for (let index = 0; index < targets.length; index += 1) {
+      const observation = targets[index]
       const records = events.flatMap((event) => {
         const parsed = phaseDetailSchema.safeParse(event.detail)
         return parsed.success &&
@@ -424,7 +436,12 @@ export function buildRecordingContext(
           observation,
           records,
           policy,
-          prior: findPriorPhase(previousContext, phase, observation?.id),
+          prior: findPriorPhase(
+            previousContext,
+            phase,
+            observation?.id,
+            index === 0,
+          ),
         }),
       )
     }

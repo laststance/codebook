@@ -67,6 +67,8 @@ export function resolveCapturedFactPaths(
       const inspection = stopInspections?.[inspectionIndex]
       if (!inspection) return path
       const key = canonicalInspectionKey(inspection)
+      // Leave uncaptured `inspection:<index>` aliases as sent so refusal errors never echo a secret-bearing canonical key.
+      if (!Object.hasOwn(capturedFacts, key)) return path
       rewritten.push({ from: path, to: key })
       return key
     }

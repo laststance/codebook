@@ -27,16 +27,57 @@ export function findMaskTokenSpans(text: string): SecretSpan[] {
   return spans
 }
 
-/** Says whether `[start, end)` is wholly covered by one existing {@link REDACTION_MASK} token. */
+/** Says whether `[start, end)` is wholly covered by one sorted disjoint {@link REDACTION_MASK} token (binary search, O(log m)). */
 export function isInsideMaskToken(
   start: number,
   end: number,
   tokens: readonly SecretSpan[],
 ): boolean {
-  return tokens.some((token) => start >= token.start && end <= token.end)
+  let low = 0
+  let high = tokens.length - 1
+  while (low <= high) {
+    const mid = (low + high) >> 1
+    const token = tokens[mid]!
+    if (start >= token.start && end <= token.end) return true
+    if (start < token.start) high = mid - 1
+    else low = mid + 1
+  }
+  return false
 }
 
-/** Collects every unmasked occurrence of every non-empty secret in the original text (skipping spans wholly enclosed inside an existing `[masked]` token so re-masking is idempotent and never leaks substrings of `[masked]`). */
+/** Finds the index of the first sorted disjoint mask token with `token.end > start`, or `tokens.length`. */
+function firstOverlappingTokenIndex(
+  tokens: readonly SecretSpan[],
+  start: number,
+): number {
+  let low = 0
+  let high = tokens.length
+  while (low < high) {
+    const mid = (low + high) >> 1
+    if (tokens[mid]!.end <= start) low = mid + 1
+    else high = mid
+  }
+  return low
+}
+
+/** Appends a secret span and every existing `[masked]` token it strictly overlaps so partial overlaps union into one clean `[masked]` instead of slicing a token in half. */
+function appendSpanWithOverlappedMaskTokens(
+  spans: SecretSpan[],
+  start: number,
+  end: number,
+  maskTokens: readonly SecretSpan[],
+): void {
+  spans.push({ start, end })
+  let tokenIndex = firstOverlappingTokenIndex(maskTokens, start)
+  while (tokenIndex < maskTokens.length) {
+    const token = maskTokens[tokenIndex]!
+    if (token.start >= end) break
+    spans.push(token)
+    tokenIndex += 1
+  }
+}
+
+/** Collects every unmasked occurrence of every non-empty secret in the original text (skipping spans wholly enclosed inside an existing `[masked]` token and expanding partial overlaps to include the whole `[masked]` token). */
 function collectSecretSpans(
   text: string,
   secrets: readonly string[],
@@ -49,7 +90,7 @@ function collectSecretSpans(
     while (index !== -1) {
       const end = index + secret.length
       if (!isInsideMaskToken(index, end, maskTokens))
-        spans.push({ start: index, end })
+        appendSpanWithOverlappedMaskTokens(spans, index, end, maskTokens)
       index = text.indexOf(secret, index + 1)
     }
   }
@@ -124,34 +165,28 @@ function isGeneratedIdentifier(key: string, value: unknown): boolean {
  * @example
  * keepIdentifier(['0123abcd', 'hunter2'], new Set(['hunter2'])) // => ['0123abcd', '[masked]']
  */
-function keepIdentifier(value: unknown, secrets: ReadonlySet<string>): unknown {
+function keepIdentifier(
+  value: unknown,
+  secrets: ReadonlySet<string>,
+  active: readonly string[],
+): unknown {
   if (typeof value === 'string') {
     if (secrets.has(value)) return REDACTION_MASK
     return GENERATED_IDENTIFIER_SHAPES.some((shape) => shape.test(value))
       ? value
-      : maskRunSecrets(value, secrets)
+      : maskRunSecretsWithActive(value, active)
   }
   if (Array.isArray(value))
-    return value.map((entry) => keepIdentifier(entry, secrets))
+    return value.map((entry) => keepIdentifier(entry, secrets, active))
   // A generated-value key holds an object that is kept whole.
   return value
 }
 
-/**
- * Replaces every exact occurrence of each run secret in a text by the redaction mask.
- *
- * Why it exists: a value the learner typed through ask-learner has no recognizable shape, so a copy of it in a preview, an error message or a log can only be hidden by its value (ENG-4). Called by every serialization of a run (inspection values, debugger previews, errors, MCP results, saved studies) through {@link maskRunSecretsDeep}.
- * @param text - Any text that may hold a copy of a secret.
- * @param secrets - The run-scoped secret values; empty strings are ignored.
- * @returns The text with each secret replaced; the longest secret is replaced first.
- * @example
- * maskRunSecrets('failed for hunter2', new Set(['hunter2'])) // => 'failed for [masked]'
- */
-export function maskRunSecrets(
+/** Internal single-pass masker reusing an already-filtered non-empty secret list across recursive deep walks. */
+function maskRunSecretsWithActive(
   text: string,
-  secrets: ReadonlySet<string>,
+  active: readonly string[],
 ): string {
-  const active = nonEmptySecrets(secrets)
   if (active.length === 0 || text.length === 0) return text
   const spans = collectSecretSpans(text, active)
   if (spans.length === 0) return text
@@ -163,6 +198,23 @@ export function maskRunSecrets(
     cursor = span.end
   }
   return masked + text.slice(cursor)
+}
+
+/**
+ * Replaces every exact occurrence of each run secret in a text by the redaction mask in one single interval-union pass.
+ *
+ * Why it exists: a value the learner typed through ask-learner has no recognizable shape, so a copy of it in a preview, an error message or a log can only be hidden by its value (ENG-4). Called by every serialization of a run (inspection values, debugger previews, errors, MCP results, saved studies) through {@link maskRunSecretsDeep}.
+ * @param text - Any text that may hold a copy of a secret.
+ * @param secrets - The run-scoped secret values; empty strings are ignored.
+ * @returns The text with overlapping secret spans merged into one `[masked]` token in a single order-independent pass.
+ * @example
+ * maskRunSecrets('failed for hunter2', new Set(['hunter2'])) // => 'failed for [masked]'
+ */
+export function maskRunSecrets(
+  text: string,
+  secrets: ReadonlySet<string>,
+): string {
+  return maskRunSecretsWithActive(text, nonEmptySecrets(secrets))
 }
 
 /**
@@ -215,7 +267,7 @@ function maskInspectionPathRecords(
         field === 'path' && isGeneratedInspectionRef(item) && !secrets.has(item)
           ? item
           : isGeneratedIdentifier(field, item)
-            ? keepIdentifier(item, secrets)
+            ? keepIdentifier(item, secrets, active)
             : maskValue(item, secrets, active, keep),
       ]),
     )
@@ -240,7 +292,7 @@ function maskObjectEntry(
     return maskInspectionPathRecords(entry, secrets, active, keep)
   // Generated identifiers keep their bytes; everything else is masked.
   return isGeneratedIdentifier(key, entry)
-    ? keepIdentifier(entry, secrets)
+    ? keepIdentifier(entry, secrets, active)
     : maskValue(entry, secrets, active, keep)
 }
 
@@ -251,7 +303,7 @@ function maskValue(
   keep: ((record: object) => boolean) | undefined,
 ): unknown {
   if (typeof value === 'string')
-    return active.length ? maskRunSecrets(value, secrets) : value
+    return active.length ? maskRunSecretsWithActive(value, active) : value
   if (Array.isArray(value))
     return value.map((entry) => maskValue(entry, secrets, active, keep))
   if (value === null || typeof value !== 'object' || keep?.(value)) return value

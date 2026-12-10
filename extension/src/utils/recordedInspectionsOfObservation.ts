@@ -80,13 +80,20 @@ export function recordedInspectionsOfObservation(
 ): readonly ReplayRecordedInspection[] | undefined {
   // Without a recorded debugger snapshot the stop shows no native values, so its inspections have no scope to join.
   if (!observation?.debugger) return undefined
-  const known = inspectionsByValues.get(observation.values)
-  if (known) return known.length ? known : undefined
+  const hasIndexedKey = Object.keys(observation.values).some(
+    (key) => parseInspectionIndexRef(key) !== undefined,
+  )
+  // Avoid caching a fallback `value` guess when `stopInspections` was omitted on an observation holding Format 28 `inspection:<index>` keys.
+  const useCache = !(hasIndexedKey && stopInspections === undefined)
+  if (useCache) {
+    const known = inspectionsByValues.get(observation.values)
+    if (known) return known.length ? known : undefined
+  }
   const inspections = Object.entries(
     maskSavedFacts(observation.values),
   ).flatMap(
     ([name, fact]) => inspectionOfFact(name, fact, stopInspections) ?? [],
   )
-  inspectionsByValues.set(observation.values, inspections)
+  if (useCache) inspectionsByValues.set(observation.values, inspections)
   return inspections.length ? inspections : undefined
 }

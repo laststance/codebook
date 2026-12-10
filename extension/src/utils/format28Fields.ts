@@ -82,7 +82,6 @@ function observationHasWithheldMethod(
 /** Says whether an observation holds any Format 28 field (indexed citation, indexed key, redacted `type:` value, or withheld HTTP method). */
 function observationHasFormat28Fields(
   observation: ConfiguredObservation,
-  stopInspections?: readonly DeclaredInspectionSpec[],
 ): boolean {
   if (
     observation.interpretations.some((interpretation) =>
@@ -100,12 +99,9 @@ function observationHasFormat28Fields(
   )
     return true
   if (
-    Object.entries(observation.values).some(([key, value]) => {
-      if (value !== REDACTION_MASK) return false
-      if (key.startsWith('type:')) return true
-      const index = parseInspectionIndexRef(key)
-      return index !== undefined && stopInspections?.[index]?.mode === 'type'
-    })
+    Object.entries(observation.values).some(
+      ([key, value]) => value === REDACTION_MASK && key.startsWith('type:'),
+    )
   )
     return true
   return observationHasWithheldMethod(observation)
@@ -145,10 +141,10 @@ export function hasFormat28Fields(
 }
 
 /**
- * Enforces Format 28 field rules on a full archive: Format 28 fields exist if and only if `study.version === 28`, and `hashRedacted: true` is valid only on an `absent` capture.
+ * Enforces Format 28 field rules on a full archive: Format 28 fields are forbidden below version 28, a Format 28 archive holds at least one Format 28 field (or a revised `learningSummary` after an earlier `captureHashRedacted` summary kept Format 28 monotonically), and `hashRedacted: true` is valid only on an `absent` capture with {@link CAPTURE_HASH_WITHHELD_TEXT}.
  * Called by {@link decodeConfiguredStudy}.
  * @param study - The full decoded configured study.
- * @throws When Format 28 fields appear in another format, a Format 28 archive holds none, or `hashRedacted` appears on a non-`absent` capture.
+ * @throws When Format 28 fields appear in another format, a summary-less Format 28 archive holds none, or `hashRedacted` appears on a non-`absent` capture.
  * @example assertArchiveFormat28Fields(study)
  */
 export function assertArchiveFormat28Fields(study: ConfiguredStudy): void {
@@ -165,13 +161,48 @@ export function assertArchiveFormat28Fields(study: ConfiguredStudy): void {
       'Only an absent capture with the hash-withheld reason may carry hashRedacted.',
     )
   const holdsFormat28 = hasFormat28Fields(study, study.captures)
-  if (holdsFormat28 === (study.version === REDACTED_CITATION_STUDY_VERSION))
+  if (study.version !== REDACTED_CITATION_STUDY_VERSION) {
+    if (holdsFormat28)
+      throw new Error(
+        'Only a study of format 28 keeps redacted citations, indexed keys, withheld methods or redacted capture hashes.',
+      )
     return
-  throw new Error(
-    holdsFormat28
-      ? 'Only a study of format 28 keeps redacted citations, indexed keys, withheld methods or redacted capture hashes.'
-      : 'A study of format 28 holds at least one format 28 redaction field.',
+  }
+  // A Format 28 study whose sole Format 28 field was a `captureHashRedacted` learning summary stays Format 28 monotonically if a later explanation revises `learningSummary`.
+  if (!holdsFormat28 && study.learningSummary === undefined)
+    throw new Error(
+      'A study of format 28 holds at least one format 28 redaction field.',
+    )
+}
+
+/** Validates Format 28 invariants on a recording context: forbids Format 28 fields below 28, requires at least one Format 28 field (or revised `learningSummary`) on Format 28, and ensures every `hashRedacted: true` phase holds no hash, timestamps, `failedMs`, or altered reason. */
+export function assertRecordingContextFormat28Fields(
+  study: Pick<ConfiguredStudy, 'version' | 'observations' | 'learningSummary'>,
+  phases: readonly RecordingContext['phases'][number][],
+): void {
+  assertNoFormat28FieldsBelow28(study, phases)
+  for (const phase of phases) {
+    if (phase.hashRedacted !== true) continue
+    if (
+      phase.hash !== undefined ||
+      phase.pixelsMs !== undefined ||
+      phase.pauseVerifiedMs !== undefined ||
+      phase.rendererConfirmedMs !== undefined ||
+      phase.failedMs !== undefined ||
+      phase.reason !== CAPTURE_HASH_WITHHELD_TEXT
+    )
+      throw new Error(
+        'Hash-redacted recording phase cannot retain hash, timestamps, or altered reason.',
+      )
+  }
+  if (
+    study.version === REDACTED_CITATION_STUDY_VERSION &&
+    !hasFormat28Fields(study, undefined, phases) &&
+    study.learningSummary === undefined
   )
+    throw new Error(
+      'A study of format 28 holds at least one format 28 redaction field.',
+    )
 }
 
 /**

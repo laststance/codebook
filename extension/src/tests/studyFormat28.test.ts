@@ -601,3 +601,77 @@ test('a Format 28 study and its recording context reopen cleanly across fresh li
   )
   assert.equal(reopenedContext.context.study.version, 28)
 })
+
+// Value: protects=Cycle 0172 review fix (R1-P1-4 & R2-P2-4): revising a Format 28 study's learningSummary to drop captureHashRedacted stays Format 28 monotonically without tripping decodeConfiguredStudy or validateRecordingContext, while hashRedacted phases reject retained failedMs or altered reason; fails_when=summary revision fails Format 28 validation or tampered hashRedacted phase passes; no_claim=live UI rendering
+test('Format 28 allows a revised learningSummary monotonically and rejects tampered hashRedacted context phases', () => {
+  // Arrange: Format 28 archive whose learningSummary no longer carries captureHashRedacted (after a newer summary replaced it)
+  const base = createOperationsStudy()
+  const explanation = base.observations[0]!.interpretations[0]!
+  const revisedFormat28: ConfiguredStudy = {
+    ...base,
+    version: 28,
+    learningSummary: {
+      explanationId: explanation.id,
+      createdAt: explanation.createdAt,
+      content: {
+        question: 'Explain the invoice creation flow.',
+        title: 'Revised summary',
+        summary: 'Revised summary without captureHashRedacted.',
+        participants: [{ id: 'browser', label: 'Browser' }],
+        steps: [
+          {
+            id: 'step-1',
+            from: 'browser',
+            to: 'browser',
+            label: 'Revised step',
+            explanation: 'Updated explanation after summary replacement.',
+            evidence: 'source-derived',
+            reference: {
+              snapshotUri: base.observations[0]!.snapshotUri,
+              sourceHash: base.observations[0]!.source.hash,
+            },
+          },
+        ],
+      },
+    },
+  }
+
+  // Act
+  const decoded = decodeConfiguredStudy(revisedFormat28, base.workspaceKey)
+  const context = buildRecordingContext(decoded, [], 1, new Set<string>())
+  const validatedContext = validateRecordingContext(context, base.workspaceKey)
+
+  // Assert: monotonic Format 28 archive and context both validate cleanly
+  assert.equal(decoded.version, 28)
+  assert.equal(validatedContext.study.version, 28)
+
+  // Assert: tampered hashRedacted phase carrying failedMs or altered reason is rejected by validateRecordingContext
+  const withheldStudy = format28HashWithheldStudy()
+  const withheldContext = buildRecordingContext(
+    withheldStudy,
+    [],
+    1,
+    new Set<string>(),
+  )
+  const withFailedMs = {
+    ...withheldContext,
+    phases: withheldContext.phases.map((phase) =>
+      phase.hashRedacted === true ? { ...phase, failedMs: 42 } : phase,
+    ),
+  }
+  const withAlteredReason = {
+    ...withheldContext,
+    phases: withheldContext.phases.map((phase) =>
+      phase.hashRedacted === true ? { ...phase, reason: 'Tampered' } : phase,
+    ),
+  }
+  assert.throws(
+    () => validateRecordingContext(withFailedMs, withheldStudy.workspaceKey),
+    /hash-redacted recording phase/i,
+  )
+  assert.throws(
+    () =>
+      validateRecordingContext(withAlteredReason, withheldStudy.workspaceKey),
+    /hash-redacted recording phase/i,
+  )
+})

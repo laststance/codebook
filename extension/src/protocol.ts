@@ -305,14 +305,13 @@ const PINNED_CONTINUATION_PAGE_URI = /\/pages\/[a-f0-9]{64}\/(?:0|[1-9]\d*)$/
  * @returns Resource content verified against the current secret epoch.
  * @throws {@link StudyError} (`EVIDENCE_UNAVAILABLE`) when a concurrent learner-secret registration makes a pre-masked page stale.
  */
-/** Says whether a pre-masked text resource was built under an older learner-secret epoch than `service` currently holds. */
+/** Says whether a secret-projected text resource was built under an older learner-secret epoch than `service` currently holds. */
 function isStaleMaskedResource(
   resource: ResourceContent,
   service: StudyService,
 ): boolean {
   return (
     'text' in resource &&
-    Boolean(resource.masked) &&
     resource.maskedEpoch !== undefined &&
     resource.maskedEpoch !== service.secretEpoch()
   )

@@ -3072,10 +3072,10 @@ export class StudyService {
         })
         await record.runtime!.evidence.flush()
         record.explanations.set(explanation.id, explanation)
-        return {
+        return projectReceipt({
           explanationUri: this.uri(record.id, `explanations/${explanation.id}`),
           valuePaths,
-        }
+        })
       } catch (error) {
         throw this.explanationFailure(record, error)
       }
@@ -3974,7 +3974,7 @@ export class StudyService {
       const context = buildRecordingContext(
         archive,
         // Prefer unmasked structural events when available so secrets entered later cannot corrupt event-join fields.
-        view?.structuralEvents ?? view?.events ?? [],
+        record.runtime?.structuralEvents?.() ?? view?.events ?? [],
         historyRevision,
         this.snapshotLearnerSecrets().secrets,
       )
@@ -4721,12 +4721,7 @@ export class StudyService {
                 record,
                 record.definition,
               ),
-              ...(maskLearnerSecretText(
-                runtime.captures.after.renderer.hash,
-                this.learnerSecretsOfRuns(),
-              ) !== runtime.captures.after.renderer.hash
-                ? { captureHashRedacted: true as const }
-                : { captureHash: runtime.captures.after.renderer.hash }),
+              captureHash: runtime.captures.after.renderer.hash,
             }
           : undefined,
       explanations: [...record.explanations.values()].map((value) =>
@@ -4864,8 +4859,22 @@ export class StudyService {
               (runtime?.preparationHeldMs ?? 0) -
               observedAtMs,
           )
+    const projectedTerminalReference =
+      material.terminalReference &&
+      maskLearnerSecretText(
+        material.terminalReference.captureHash,
+        this.learnerSecretsOfRuns(),
+      ) !== material.terminalReference.captureHash
+        ? {
+            kind: 'terminal' as const,
+            configurationHash: material.terminalReference.configurationHash,
+            captureHashRedacted: true as const,
+          }
+        : material.terminalReference
     return {
       ...material,
+      // Project colliding terminal `captureHash` ONLY on the returned state view so `materialSignature` stays invariant across later secret registrations.
+      terminalReference: projectedTerminalReference,
       // Present while the run lacks a learning summary: the step to save one while explain still accepts a new key, the spent budget once it does not; gone once an explanation with a learning summary is saved.
       saveLearningSummary: learningSummaryAdvice(
         lacksLearningSummary,

@@ -65,11 +65,13 @@ import { declaredStopOfSnapshot } from './utils/declaredStopOfSnapshot'
 import { describeStudy } from './utils/describeStudy'
 import { maskFactString } from './utils/maskFactString'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
+import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
 import { maskSavedDebugSnapshot } from './utils/maskSavedDebugSnapshot'
 import { maskSavedFacts } from './utils/maskSavedFacts'
 import { omittedDetail } from './utils/omittedDetail'
 import { pauseLabelOf } from './utils/pauseLabelOf'
 import {
+  projectLearningSummaryTerminalRefs,
   projectLiveExplanationFactsForResource,
   projectResourceObservationFields,
 } from './utils/projectResourceSecrets'
@@ -680,7 +682,7 @@ export async function readResource(
         'NOT_FOUND',
         'No committed explanation with that ID.',
       )
-    const { secrets } = service.snapshotLearnerSecrets()
+    const secretSnapshot = service.snapshotLearnerSecrets()
     const matchedSnapshot = (record.runtime?.view().snapshots ?? []).find(
       (candidate) =>
         service.uri(
@@ -691,14 +693,24 @@ export async function readResource(
     const stopInspections = matchedSnapshot
       ? stopInspectionsOfLiveSnapshot(record, matchedSnapshot.id)
       : []
-    return json({
-      ...explanation,
-      capturedFacts: projectLiveExplanationFactsForResource(
-        explanation.capturedFacts,
-        stopInspections,
-        secrets,
-      ),
-    })
+    const projectedSummary = projectLearningSummaryTerminalRefs(
+      explanation.learningSummary,
+      secretSnapshot.secrets,
+    )
+    return {
+      ...json({
+        ...explanation,
+        ...(projectedSummary !== undefined
+          ? { learningSummary: projectedSummary }
+          : {}),
+        capturedFacts: projectLiveExplanationFactsForResource(
+          explanation.capturedFacts,
+          stopInspections,
+          secretSnapshot.secrets,
+        ),
+      }),
+      maskedEpoch: secretSnapshot.epoch,
+    }
   }
   if (suffix.startsWith('images/')) {
     if (record.profile === CHROME_EXTENSION_PROFILE)
@@ -858,26 +870,40 @@ export async function readResource(
     const snapshotUri = service.uri(record.id, sourceMatch[1])
     const snapshot = service.snapshot(record, snapshotUri)
     if (!sourceMatch[2]) {
-      const { secrets } = service.snapshotLearnerSecrets()
+      const secretSnapshot = service.snapshotLearnerSecrets()
       const stopInspections = stopInspectionsOfLiveSnapshot(record, snapshot.id)
       const projectedFields = projectResourceObservationFields({
         values: snapshot.values,
         unavailableValues: snapshot.unavailableValues,
         stopInspections,
-        secrets,
+        secrets: secretSnapshot.secrets,
         rekey: true,
         maskStrings: false,
       })
-      return json({
-        ...snapshot,
-        values: projectedFields.values,
-        ...(projectedFields.unavailableValues !== undefined
-          ? { unavailableValues: projectedFields.unavailableValues }
-          : {}),
-        snapshotUri,
-        historical: true,
-        sourceUri: `${snapshotUri}/source/typescript`,
-      })
+      const projectedSource =
+        secretSnapshot.secrets.size > 0
+          ? {
+              ...snapshot.source,
+              scriptUrl: maskLearnerSecretText(
+                snapshot.source.scriptUrl,
+                secretSnapshot.secrets,
+              ),
+            }
+          : snapshot.source
+      return {
+        ...json({
+          ...snapshot,
+          source: projectedSource,
+          values: projectedFields.values,
+          ...(projectedFields.unavailableValues !== undefined
+            ? { unavailableValues: projectedFields.unavailableValues }
+            : {}),
+          snapshotUri,
+          historical: true,
+          sourceUri: `${snapshotUri}/source/typescript`,
+        }),
+        maskedEpoch: secretSnapshot.epoch,
+      }
     }
     const source = record.runtime?.source(snapshot.itemId, snapshot.id)
     if (!source)

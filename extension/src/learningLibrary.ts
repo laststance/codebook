@@ -88,6 +88,7 @@ import {
 import {
   commitPointerPath,
   commitPointerStudyIdOf,
+  drainSerializedAndLockHeldWrites,
   readCommitPointerIfPresent,
   readWithCommitConsistency,
   recoverCommittedPointersUnderLock,
@@ -439,8 +440,6 @@ export class LearningLibrary {
   private writes: Promise<unknown> = Promise.resolve()
   /** Active lock-held operations that bypass `this.writes` to avoid deadlocking a caller that already holds the storage lock; awaited only by {@link flush}. */
   private readonly lockHeldWrites = new Set<Promise<unknown>>()
-  /** Single-use directory listing reused from {@link recoverCommittedPointersUnderLock} when nothing changed, so `reconcile()` lists the library directory once. */
-  private lockedDirectoryNames: string[] | undefined
   /**
    * @param directory - The private directory that holds this workspace's learning.
    * @param workspaceKey - The hash of the workspace the learning belongs to.
@@ -484,7 +483,9 @@ export class LearningLibrary {
     entry: LibraryEntry,
   ): Promise<StudyCatalogEntry | undefined> {
     if (entry.format === 'newer') {
-      const stat = await this.archiveStatIfPresent(entry.path)
+      const stat =
+        (await this.archiveStatIfPresent(entry.path)) ??
+        (await this.optionalStat(commitPointerPath(this.directory, entry.id)))
       return stat
         ? this.newerEntry(entry.id, stat.mtime, entry.version)
         : undefined
@@ -539,21 +540,40 @@ export class LearningLibrary {
     }
   }
 
-  /** Builds a catalog entry directly from an active `<studyId>.commit.json` pointer using the shared member resolver. */
+  /** Builds a `newer` catalog entry from an active commit pointer without reading or hashing its archive bytes. */
+  private async newerPointerCatalogEntry(
+    studyId: string,
+    pointer: StudyCommitPointer,
+  ): Promise<StudyCatalogEntry> {
+    const stat =
+      (await this.optionalStat(join(this.directory, pointer.archiveFile))) ??
+      (await this.optionalStat(
+        join(this.directory, pointer.stagedArchiveFile),
+      )) ??
+      (await this.optionalStat(commitPointerPath(this.directory, studyId)))
+    return this.newerEntry(
+      studyId,
+      stat ? stat.mtime : new Date(0),
+      pointer.studyVersion,
+    )
+  }
+
+  /** Builds a catalog entry directly from an active `<studyId>.commit.json` pointer using the shared member resolver, never reading full bytes of a newer-format study. */
   private async catalogEntryFromPointer(
     entry: LibraryEntry,
     pointer: StudyCommitPointer,
   ): Promise<StudyCatalogEntry> {
+    const storage = STUDY_STORAGE_FORMATS.find(
+      (format) => format.version === pointer.studyVersion,
+    )
+    if (!storage) return this.newerPointerCatalogEntry(entry.id, pointer)
     const archiveMember = await resolveCommitMember(
       join(this.directory, pointer.archiveFile),
       join(this.directory, pointer.stagedArchiveFile),
       pointer.archiveHash,
       MAX_STUDY_ARCHIVE_BYTES,
     )
-    const storage = STUDY_STORAGE_FORMATS.find(
-      (format) => format.version === pointer.studyVersion,
-    )
-    const format: ArchiveFormat = storage ? storage.format : 'newer'
+    const format: ArchiveFormat = storage.format
     const pointerEntry: LibraryEntry = {
       id: entry.id,
       path: archiveMember.path,
@@ -1233,6 +1253,14 @@ export class LearningLibrary {
     }
   }
 
+  /** Qualifies a study checkpoint directly from an already-read `<studyId>.commit.json` pointer without re-entering {@link readWithCommitConsistency}; called by {@link RecordingStore.readContext}. */
+  readCheckpointForPointer(
+    id: string,
+    pointer: StudyCommitPointer,
+  ): ReturnType<LearningLibrary['readCheckpoint']> {
+    return this.checkpointFromPointer(studyIdSchema.parse(id), pointer)
+  }
+
   /** Qualifies one study's checkpoint directly from an active `<studyId>.commit.json` pointer. */
   private async checkpointFromPointer(
     identity: string,
@@ -1399,22 +1427,26 @@ export class LearningLibrary {
     limitBytes: number = STEP_UNDERSTANDING_LIMIT_BYTES,
   ): Promise<StepUnderstandingFile> {
     const identity = studyIdSchema.parse(studyId)
-    return this.locked(async () => {
-      const archives = await this.existingPaths(
-        STUDY_STORAGE_FORMATS.map(
-          (storage) => `${identity}${storage.archiveSuffix}`,
-        ),
-      )
-      // A study whose archive is gone (removed meanwhile) takes no step file.
-      if (!archives.length) throw new Error(STUDY_ARCHIVE_UNAVAILABLE_MESSAGE)
-      return updateStepUnderstandingFile(
-        join(this.directory, `${identity}${STEP_UNDERSTANDING_STUDY_SUFFIX}`),
-        identity,
-        change,
-        currentSteps,
-        limitBytes,
-      )
-    })
+    return this.locked(
+      async () => {
+        const archives = await this.existingPaths(
+          STUDY_STORAGE_FORMATS.map(
+            (storage) => `${identity}${storage.archiveSuffix}`,
+          ),
+        )
+        // A study whose archive is gone (removed meanwhile) takes no step file.
+        if (!archives.length) throw new Error(STUDY_ARCHIVE_UNAVAILABLE_MESSAGE)
+        return updateStepUnderstandingFile(
+          join(this.directory, `${identity}${STEP_UNDERSTANDING_STUDY_SUFFIX}`),
+          identity,
+          change,
+          currentSteps,
+          limitBytes,
+        )
+      },
+      undefined,
+      { targetStudyId: identity },
+    )
   }
 
   /** Saves reader navigation without touching learner decisions or reviving live control on reload. @example await library.select(selection) */
@@ -1672,27 +1704,31 @@ export class LearningLibrary {
     const atomicCommit = atomicSaveStudyHandlers.get(input)
     if (atomicCommit) {
       atomicSaveStudyHandlers.delete(input)
-      return atomicCommit()
+      return trackLockHeldPromise(this.lockHeldWrites, atomicCommit)
     }
     const study = decodeRetainedStudy(input, this.workspaceKey)
-    return this.locked(async () => {
-      const storage = await this.admitStudyWriteUnderLock(
-        study,
-        checkpoint.recordingDirectory,
-      )
-      await atomicPrivateWrite(
-        join(this.directory, `${study.id}${storage.archiveSuffix}`),
-        study,
-        MAX_STUDY_ARCHIVE_BYTES,
-      )
-      await this.writeMetadata(study)
-      // The study's sealed recording no longer waits once an archive taken after the seal is saved; a record that cannot be removed only keeps the recording from other windows while its writer runs.
-      await removeWriterRecordsOfSealedRecordings(
-        this.directory,
-        study,
-        checkpoint.isTakenAfterSealedStop === true,
-      ).catch(() => undefined)
-    })
+    return this.locked(
+      async () => {
+        const storage = await this.admitStudyWriteUnderLock(
+          study,
+          checkpoint.recordingDirectory,
+        )
+        await atomicPrivateWrite(
+          join(this.directory, `${study.id}${storage.archiveSuffix}`),
+          study,
+          MAX_STUDY_ARCHIVE_BYTES,
+        )
+        await this.writeMetadata(study)
+        // The study's sealed recording no longer waits once an archive taken after the seal is saved; a record that cannot be removed only keeps the recording from other windows while its writer runs.
+        await removeWriterRecordsOfSealedRecordings(
+          this.directory,
+          study,
+          checkpoint.isTakenAfterSealedStop === true,
+        ).catch(() => undefined)
+      },
+      undefined,
+      { targetStudyId: study.id },
+    )
   }
 
   /**
@@ -1813,6 +1849,7 @@ export class LearningLibrary {
             (error) => {
               releaseFailure = error
             },
+            { skipStudyId: identity },
           ),
         )
         // A rejection means the steps never settled: the lock was not taken, or something failed before or in them.
@@ -2100,8 +2137,8 @@ export class LearningLibrary {
 
   /** Explicit Retry repairs current archive sidecars while unsupported historical bytes and a study a newer Codebook saved under a known file name, its archive or its catalog sidecar, stay untouched; the library directory is listed once for all studies. @example await library.reconcile() */
   reconcile(): Promise<void> {
-    return this.locked(async () => {
-      for (const entry of await this.entries()) {
+    return this.locked(async (recoveredNames) => {
+      for (const entry of await this.entries(recoveredNames)) {
         // Only a study whose newest archive has a known format with a checkpoint goes on: a study listed as `newer` by its file name never reaches the read below.
         if (!this.keepsCheckpoint(entry.format)) continue
         // Explicit Retry verifies content too; a matching stat cannot repair or certify a wrong checkpoint hash. The listing found no newer archive for this study, so the read is told of none; a newer format inside a known file is found by the read itself.
@@ -2118,10 +2155,12 @@ export class LearningLibrary {
     })
   }
 
-  /** Drains accepted writes (including active lock-held writes) at reader retirement; each caller still observes its own rejected write. @example await library.flush() */
-  async flush(): Promise<void> {
-    await this.writes
-    await Promise.allSettled([...this.lockHeldWrites])
+  /** Drains accepted writes (including active lock-held and atomic checkpoint writes) at reader retirement; each caller still observes its own rejected write. @example await library.flush() */
+  flush(): Promise<void> {
+    return drainSerializedAndLockHeldWrites(
+      () => this.writes,
+      this.lockHeldWrites,
+    )
   }
 
   /** Creates only private extension storage with durable ancestor directory fsync; called by reads and mutations. @example await this.initialize() */
@@ -2158,11 +2197,14 @@ export class LearningLibrary {
 
   /**
    * Coalesces the archive file names and active `<id>.commit.json` pointers of the library directory into one entry per study, before the retained-study count limit is applied; called by every admission, count and read, and by {@link reconcile}.
+   * @param prelistedNames - Optional listing already read under the storage lock.
    * @returns One entry per study with the path, the format and the format number of its newest archive or commit pointer.
    * @example await this.entries() // => [{ id, path: '/…/<id>.study.v3.json', format: 'v3', version: 3 }]
    */
-  private async entries(): Promise<LibraryEntry[]> {
-    return this.entriesWithPointers(await this.libraryNames())
+  private async entries(prelistedNames?: string[]): Promise<LibraryEntry[]> {
+    return this.entriesWithPointers(
+      prelistedNames ?? (await this.libraryNames()),
+    )
   }
 
   /** Overlays active `<id>.commit.json` pointer entries onto {@link entriesOfNames} so pointer-only studies count in `list`, `admits`, and `usage`. */
@@ -2207,11 +2249,6 @@ export class LearningLibrary {
 
   /** Reads the file names of the library directory once, creating the directory first; called by {@link entries} and by {@link list}, which also looks for what is left of studies without an archive among them. @example await this.libraryNames() // => ['<id>.study.meta.v3.json', '<id>.study.v3.json'] */
   private async libraryNames(): Promise<string[]> {
-    if (this.lockedDirectoryNames !== undefined) {
-      const names = this.lockedDirectoryNames
-      this.lockedDirectoryNames = undefined
-      return names
-    }
     await this.initialize()
     return readdir(this.directory)
   }
@@ -2388,8 +2425,9 @@ export class LearningLibrary {
    * @example this.locked(() => save())
    */
   private locked<Value>(
-    operation: () => Promise<Value>,
+    operation: (recoveredNames?: string[]) => Promise<Value>,
     onReleaseFailure?: (error: unknown) => void,
+    recoveryOptions?: { skipStudyId?: string; targetStudyId?: string },
   ): Promise<Value> {
     const pending = this.writes.then(async () => {
       await this.initialize()
@@ -2399,15 +2437,9 @@ export class LearningLibrary {
           const recovery = await recoverCommittedPointersUnderLock(
             this.directory,
             this.workspaceKey,
+            recoveryOptions,
           )
-          this.lockedDirectoryNames = recovery.changed
-            ? undefined
-            : recovery.names
-          try {
-            return await operation()
-          } finally {
-            this.lockedDirectoryNames = undefined
-          }
+          return operation(recovery.changed ? undefined : recovery.names)
         },
         undefined,
         undefined,

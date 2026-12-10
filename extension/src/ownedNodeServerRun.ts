@@ -233,6 +233,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private request?: NodeServerSentRequest
   private requestAbort = new AbortController()
   private requestToken = 0
+  private registeringSignInSecret = false
   private requestEnded = false
   private cancelWall?: () => void
   private response?: NodeServerResponse
@@ -748,7 +749,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
    */
   private assertReadyForRequest(): ReadyForRequest {
     this.core.assertNoLearnerPause()
-    if (this.request)
+    if (this.request || this.registeringSignInSecret)
       throw new StudyError(
         'REQUEST_ALREADY_SENT',
         'This run already sent its request; read the run for its outcome.',
@@ -790,7 +791,26 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         undefined,
         { question: 'secret' },
       )
-    const { host, port } = ready
+    const registered = this.registerSecrets([secret])
+    let activeReady = ready
+    if (registered) {
+      this.registeringSignInSecret = true
+      try {
+        await registered
+      } finally {
+        this.registeringSignInSecret = false
+      }
+      // Re-check lifecycle and readiness after awaiting SecretWriteGate so a run stopped or paused meanwhile opens no timers or sockets.
+      try {
+        activeReady = this.assertReadyForRequest()
+      } catch (error) {
+        throw error instanceof StudyError ? withPhase(error, 'sign-in') : error
+      }
+      const refusal = this.core.requestRefusalNow()
+      if (refusal)
+        throw withPhase(new StudyError('RUN_NOT_READY', refusal), 'sign-in')
+    }
+    const { host, port } = activeReady
     const declared = this.input.configuration.request
     const token = ++this.requestToken
     // Output is held before anything is learned, and the typed secret is masked before it is written.
@@ -799,14 +819,12 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     this.cookies = undefined
     this.declaredRequestOpened = false
     this.signInStartedMs = this.clock.now()
-    const registered = this.registerSecrets([secret])
-    if (registered) await registered
     this.signInView = { state: 'signing-in' }
     this.openRequestWindow(key, host, port, declared, { openHistory: false })
     const handle = this.startSender(
       token,
       this.senderInput(
-        ready,
+        activeReady,
         {
           method: 'POST',
           path: signIn.path,

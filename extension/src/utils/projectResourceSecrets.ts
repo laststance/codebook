@@ -4,6 +4,7 @@ import type {
 } from '../configuredStudySchemas'
 import { REDACTION_MASK } from '../constants'
 import { StudyError } from '../errors'
+import type { LearningSummary } from '../learningSummarySchemas'
 import type { ResourceContent } from '../resources'
 
 import { expandLearnerSecretForms } from './expandLearnerSecretForms'
@@ -202,13 +203,49 @@ export function projectLiveExplanationFactsForResource(
   }))
 }
 
+/** Projects a learning summary's terminal step references so any `captureHash` colliding with `secrets` is emitted as `captureHashRedacted: true` before `protocol.ts`'s `GENERATED_VALUE_KEYS` skips `reference` whole. */
+export function projectLearningSummaryTerminalRefs(
+  summary: LearningSummary,
+  secrets: ReadonlySet<string>,
+): LearningSummary
+export function projectLearningSummaryTerminalRefs(
+  summary: LearningSummary | undefined,
+  secrets: ReadonlySet<string>,
+): LearningSummary | undefined
+export function projectLearningSummaryTerminalRefs(
+  summary: LearningSummary | undefined,
+  secrets: ReadonlySet<string>,
+): LearningSummary | undefined {
+  if (!summary || secrets.size === 0) return summary
+  return {
+    ...summary,
+    steps: summary.steps.map((step) => {
+      const reference = step.reference
+      if (
+        !reference ||
+        !('captureHash' in reference) ||
+        !hasUnmaskedLearnerSecret(reference.captureHash, secrets)
+      )
+        return step
+      return {
+        ...step,
+        reference: {
+          kind: 'terminal' as const,
+          configurationHash: reference.configurationHash,
+          captureHashRedacted: true as const,
+        },
+      }
+    }),
+  }
+}
+
 /** Masks every string leaf in a JSON-like value in one single pass without exempting identifier-shaped keys (used for `/learning` so pre-pagination masking matches `main`'s content-string privacy bar). */
 export function maskAllStringsInValue<T>(
   value: T,
   secrets: ReadonlySet<string>,
 ): T {
   if (secrets.size === 0 || value === undefined) return value
-  const forms = expandLearnerSecretForms(secrets, false)
+  const forms = expandLearnerSecretForms(secrets, true)
   const walk = (entry: unknown): unknown => {
     if (typeof entry === 'string') return maskRunSecrets(entry, forms)
     if (Array.isArray(entry)) return entry.map(walk)

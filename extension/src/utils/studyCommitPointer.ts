@@ -1,16 +1,18 @@
 import type { BigIntStats, Stats } from 'node:fs'
 import { lstat, readdir, rename, unlink } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import { z } from 'zod'
 
 import {
   MAX_RECORDING_CONTEXT_BYTES,
   MAX_STUDY_ARCHIVE_BYTES,
+  RECORDING_CONTEXT_FILE,
   RECORDING_STORAGE_FORMATS,
   STUDY_METADATA_LIMIT_BYTES,
+  STUDY_STORAGE_FORMATS,
 } from '../constants'
-import { EvidenceIntegrityError } from '../errors'
+import { EvidenceIntegrityError, StudyError } from '../errors'
 import { studyIdSchema } from '../legacyStudySchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { repositoryHashSchema } from '../sourceSchemas'
@@ -37,13 +39,25 @@ export const STAGED_CONTEXT_FILE_PATTERN =
 export const STAGED_STUDY_FILE_PATTERN =
   /^(.+)\.staged\.(0|[1-9]\d*)\.(archive|meta)\.json$/
 
+/** Matches ASCII control characters disallowed in plain filenames. */
+const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/
+
 const safeBasenameSchema = z
   .string()
   .min(1)
   .max(255)
-  .refine((name) => basename(name) === name && !name.includes('..'), {
-    message: 'Use a plain filename without path separators.',
-  })
+  .refine(
+    (name) =>
+      name !== '.' &&
+      name !== '..' &&
+      !name.includes('/') &&
+      !name.includes('\\') &&
+      !CONTROL_CHAR_PATTERN.test(name) &&
+      basename(name) === name,
+    {
+      message: 'Use a plain filename without path separators.',
+    },
+  )
 
 const recordingSubdirSchema = z.string().refine((value) => {
   const parts = value.split('/')
@@ -60,10 +74,70 @@ function isAllPresentOrAbsent(values: readonly unknown[]): boolean {
   return values.every((value) => (value !== undefined) === firstPresent)
 }
 
+/** Returns the expected canonical archive and optional metadata filenames for `(studyId, studyVersion)`. */
+function expectedStudyFilesOf(
+  studyId: string,
+  studyVersion: number,
+): { archiveFile: string; metadataFile: string | undefined } {
+  const storage = STUDY_STORAGE_FORMATS.find(
+    (format) => format.version === studyVersion,
+  )
+  if (!storage) {
+    return {
+      archiveFile: `${studyId}.study.v${studyVersion}.json`,
+      metadataFile: `${studyId}.study.meta.v${studyVersion}.json`,
+    }
+  }
+  return {
+    archiveFile: `${studyId}${storage.archiveSuffix}`,
+    metadataFile: storage.metadataSuffix
+      ? `${studyId}${storage.metadataSuffix}`
+      : undefined,
+  }
+}
+
+/** Validates that every filename in a commit pointer matches the exact study identity, version, and revision. */
+function isCommitPointerFilenamesValid(pointer: {
+  studyId: string
+  revision: number
+  studyVersion: number
+  archiveFile: string
+  stagedArchiveFile: string
+  metadataFile?: string
+  stagedMetadataFile?: string
+  contextFile?: string
+  stagedContextFile?: string
+}): boolean {
+  const expected = expectedStudyFilesOf(pointer.studyId, pointer.studyVersion)
+  if (
+    pointer.archiveFile !== expected.archiveFile ||
+    pointer.stagedArchiveFile !==
+      `${pointer.studyId}.staged.${pointer.revision}.archive.json`
+  )
+    return false
+  if (
+    pointer.metadataFile !== undefined &&
+    (expected.metadataFile === undefined ||
+      pointer.metadataFile !== expected.metadataFile ||
+      pointer.stagedMetadataFile !==
+        `${pointer.studyId}.staged.${pointer.revision}.meta.json`)
+  )
+    return false
+  return (
+    pointer.contextFile === undefined ||
+    (pointer.contextFile === RECORDING_CONTEXT_FILE &&
+      pointer.stagedContextFile === `context.staged.${pointer.revision}.json`)
+  )
+}
+
 /** Validates cross-field invariants of a {@link StudyCommitPointer}. */
 function validateCommitPointer(
   pointer: {
     studyId: string
+    revision: number
+    studyVersion: number
+    archiveFile: string
+    stagedArchiveFile: string
     metadataFile?: string
     stagedMetadataFile?: string
     metadataHash?: string
@@ -77,6 +151,10 @@ function validateCommitPointer(
   context: z.RefinementCtx,
 ): void {
   const checks: [boolean, string][] = [
+    [
+      isCommitPointerFilenamesValid(pointer),
+      'Commit pointer filenames must match studyId, studyVersion, and revision.',
+    ],
     [
       isAllPresentOrAbsent([
         pointer.metadataFile,
@@ -168,7 +246,53 @@ export function commitPointerStudyIdOf(filename: string): string | undefined {
   return parsed.success ? parsed.data : undefined
 }
 
-/** Reads and validates `<studyId>.commit.json` if present; throws {@link EvidenceIntegrityError} on corrupt pointer. */
+/** Says whether a failed bounded read occurred only because `path` vanished concurrently (ENOENT). */
+async function isVanishedRegularFile(
+  path: string,
+  error: unknown,
+): Promise<boolean> {
+  if (systemErrorCode(error) === 'ENOENT') return true
+  if (!(error instanceof StudyError) || error.code !== 'EVIDENCE_UNAVAILABLE')
+    return false
+  const stat = await lstat(path).catch((statError) =>
+    systemErrorCode(statError) === 'ENOENT' ? undefined : 'other',
+  )
+  return stat === undefined
+}
+
+/**
+ * Verifies that both `<recordings.vN>` and `<recordings.vN>/<studyId>` under `learningDirectory` are real directories (never symbolic links) before reading, renaming, or sweeping inside them.
+ * @param learningDirectory - The workspace learning directory.
+ * @param recordingDirectory - Validated relative `<recordings.vN>/<studyId>` path from a commit pointer.
+ * @returns The resolved real recording directory path.
+ * @throws {@link EvidenceIntegrityError} if either path component is missing, invalid, or a symbolic link.
+ */
+export async function assertRealRecordingDirectory(
+  learningDirectory: string,
+  recordingDirectory: string,
+): Promise<string> {
+  const parsed = recordingSubdirSchema.safeParse(recordingDirectory)
+  if (!parsed.success)
+    throw new EvidenceIntegrityError(
+      `Invalid recording directory path: ${recordingDirectory}.`,
+    )
+  const [rootName, studyId] = parsed.data.split('/')
+  const rootPath = join(learningDirectory, rootName!)
+  const rootStat = await lstat(rootPath).catch(() => undefined)
+  if (!rootStat?.isDirectory())
+    throw new EvidenceIntegrityError(
+      `Recording root is not a real directory: ${rootPath}.`,
+    )
+  const dirPath = join(rootPath, studyId!)
+  const dirStat = await lstat(dirPath).catch(() => undefined)
+  if (!dirStat?.isDirectory())
+    throw new EvidenceIntegrityError(
+      `Recording location is not a real directory: ${dirPath}.`,
+    )
+  return dirPath
+}
+
+/** Reads and validates `<studyId>.commit.json` if present; returns `undefined` if absent or vanished concurrently, and throws {@link EvidenceIntegrityError} on corrupt pointer. */
 export async function readCommitPointerIfPresent(
   learningDirectory: string,
   studyId: string,
@@ -184,8 +308,16 @@ export async function readCommitPointerIfPresent(
     throw new EvidenceIntegrityError(
       `Study commit pointer is not a regular file: ${path}.`,
     )
+  let raw: Buffer
   try {
-    const raw = await readBoundedFile(path, STUDY_COMMIT_POINTER_LIMIT_BYTES)
+    raw = await readBoundedFile(path, STUDY_COMMIT_POINTER_LIMIT_BYTES)
+  } catch (error) {
+    if (await isVanishedRegularFile(path, error)) return undefined
+    throw new EvidenceIntegrityError(
+      `Study commit pointer is corrupt: ${String(error)}`,
+    )
+  }
+  try {
     const pointer = studyCommitPointerSchema.parse(JSON.parse(raw.toString()))
     if (
       pointer.studyId !== studyId ||
@@ -201,7 +333,7 @@ export async function readCommitPointerIfPresent(
   }
 }
 
-/** Reads `path` when it is a bounded regular file whose SHA-256 equals `expectedHash`. */
+/** Reads `path` when it is a bounded regular file whose SHA-256 equals `expectedHash`; returns `undefined` if vanished concurrently. */
 async function readVerifiedMember(
   path: string,
   expectedHash: string,
@@ -213,7 +345,13 @@ async function readVerifiedMember(
     throw error
   })
   if (!stat || !stat.isFile() || stat.size > maxBytes) return undefined
-  const bytes = await readBoundedFile(path, maxBytes)
+  let bytes: Buffer
+  try {
+    bytes = await readBoundedFile(path, maxBytes)
+  } catch (error) {
+    if (await isVanishedRegularFile(path, error)) return undefined
+    throw error
+  }
   return sha256(bytes) === expectedHash
     ? { path, bytes, stat, source }
     : undefined
@@ -328,7 +466,10 @@ async function resolvePointerBundle(
     STUDY_METADATA_LIMIT_BYTES,
   )
   const recordingDir = pointer.recordingDirectory
-    ? join(learningDirectory, pointer.recordingDirectory)
+    ? await assertRealRecordingDirectory(
+        learningDirectory,
+        pointer.recordingDirectory,
+      )
     : undefined
   const context = await resolveOptionalPointerMember(
     recordingDir,
@@ -385,6 +526,16 @@ export async function materializeCommitPointerUnderLock(
     resolved.contextCanonical
   )
     await rename(resolved.contextStaged, resolved.contextCanonical)
+  // Remove an obsolete verified-archive.json once a newer paired context is materialized.
+  if (
+    resolved.recordingDir &&
+    resolved.context &&
+    !pointer.verifiedArchiveFile
+  ) {
+    await unlink(
+      join(resolved.recordingDir, RECORDING_VERIFIED_ARCHIVE_FILE),
+    ).catch(() => undefined)
+  }
   // Barrier 3: ensure canonical renames hit disk before unlinking the commit pointer.
   await syncDirectory(learningDirectory)
   if (resolved.recordingDir && resolved.context)
@@ -398,13 +549,32 @@ export async function materializeCommitPointerUnderLock(
   await syncDirectory(learningDirectory)
 }
 
-/** Sweeps abandoned `context.staged.<rev>.json` files inside one recording directory while under the storage lock (when no active commit pointer exists for `studyId`). */
+/** Says whether a study currently has any `<studyId>.commit.json` file on disk (valid or corrupt). */
+async function hasAnyCommitPointerFile(
+  learningDirectory: string,
+  studyId: string,
+): Promise<boolean> {
+  const stat = await lstat(commitPointerPath(learningDirectory, studyId)).catch(
+    (error) => {
+      if (systemErrorCode(error) === 'ENOENT') return undefined
+      return 'error' as const
+    },
+  )
+  return stat !== undefined
+}
+
+/** Sweeps abandoned `context.staged.<rev>.json` files inside one real recording directory while under the storage lock (when no active or corrupt commit pointer exists for `studyId`). */
 export async function sweepAbandonedStagedContextsUnderLock(
   learningDirectory: string,
   recordingDirectory: string,
   studyId: string,
 ): Promise<void> {
-  if (await readCommitPointerIfPresent(learningDirectory, studyId)) return
+  if (await hasAnyCommitPointerFile(learningDirectory, studyId)) return
+  const rootStat = await lstat(dirname(recordingDirectory)).catch(
+    () => undefined,
+  )
+  const dirStat = await lstat(recordingDirectory).catch(() => undefined)
+  if (!rootStat?.isDirectory() || !dirStat?.isDirectory()) return
   const entries = await readdir(recordingDirectory).catch(() => [])
   for (const name of entries) {
     if (!STAGED_CONTEXT_FILE_PATTERN.test(name)) continue
@@ -412,17 +582,62 @@ export async function sweepAbandonedStagedContextsUnderLock(
   }
 }
 
+/** Attempts to roll forward one `<studyId>.commit.json` pointer, returning `true` when it changed disk or throwing on corruption. */
+async function recoverOnePointerUnderLock(
+  learningDirectory: string,
+  studyId: string,
+  expectedWorkspaceKey: string | undefined,
+): Promise<boolean> {
+  const pointer = await readCommitPointerIfPresent(
+    learningDirectory,
+    studyId,
+    expectedWorkspaceKey,
+  )
+  if (!pointer) return false
+  await materializeCommitPointerUnderLock(learningDirectory, pointer)
+  if (pointer.recordingDirectory) {
+    await sweepAbandonedStagedContextsUnderLock(
+      learningDirectory,
+      join(learningDirectory, pointer.recordingDirectory),
+      studyId,
+    )
+  }
+  return true
+}
+
+/** Sweeps abandoned staged archive/meta files in `names` whose study neither failed pointer recovery nor was skipped. */
+async function sweepUnownedStagedStudyFiles(
+  learningDirectory: string,
+  names: readonly string[],
+  preservedStudyIds: ReadonlySet<string>,
+): Promise<boolean> {
+  let changed = false
+  for (const name of names) {
+    const match = STAGED_STUDY_FILE_PATTERN.exec(name)
+    if (!match?.[1] || preservedStudyIds.has(match[1])) continue
+    await unlink(join(learningDirectory, name)).catch(() => undefined)
+    changed = true
+  }
+  return changed
+}
+
 /**
- * Rolls forward every `<studyId>.commit.json` pointer in `learningDirectory` and sweeps abandoned `*.staged.*.(archive|meta).json` files left before a pointer commit.
- * Called at the start of every lock-held write in {@link LearningLibrary} and {@link StudyWorkspace.persistArchive}.
+ * Rolls forward valid `<studyId>.commit.json` pointers in `learningDirectory` while isolating per-study pointer corruption so one corrupt study never blocks unrelated writes or its own removal, and sweeps abandoned `*.staged.*.(archive|meta).json` files for unblocked studies.
+ * Called at the start of every lock-held write in {@link LearningLibrary}, {@link RecordingStore}, and {@link commitStudyCheckpoint}.
  * @param learningDirectory - The workspace learning directory.
  * @param expectedWorkspaceKey - Optional workspace key to verify against pointers.
- * @example await recoverCommittedPointersUnderLock(learningDirectory, workspaceKey)
+ * @param options - Optional `skipStudyId` (for study removal) and `targetStudyId` (to fail closed when the targeted study's own pointer is corrupt).
+ * @example await recoverCommittedPointersUnderLock(learningDirectory, workspaceKey, { targetStudyId: study.id })
  */
 export async function recoverCommittedPointersUnderLock(
   learningDirectory: string,
   expectedWorkspaceKey?: string,
-): Promise<{ changed: boolean; names: string[] }> {
+  options?: { skipStudyId?: string; targetStudyId?: string },
+): Promise<{
+  changed: boolean
+  names: string[]
+  failedStudyIds: ReadonlySet<string>
+}> {
   const names = await readdir(learningDirectory).catch((error) => {
     if (systemErrorCode(error) === 'ENOENT') return []
     throw error
@@ -431,31 +646,35 @@ export async function recoverCommittedPointersUnderLock(
     const id = commitPointerStudyIdOf(name)
     return id ? [id] : []
   })
+  const failedStudies = new Map<string, unknown>()
   let changed = false
   for (const studyId of pointerIds) {
-    const pointer = await readCommitPointerIfPresent(
-      learningDirectory,
-      studyId,
-      expectedWorkspaceKey,
-    )
-    if (!pointer) continue
-    await materializeCommitPointerUnderLock(learningDirectory, pointer)
-    changed = true
-    if (pointer.recordingDirectory) {
-      await sweepAbandonedStagedContextsUnderLock(
-        learningDirectory,
-        join(learningDirectory, pointer.recordingDirectory),
-        studyId,
+    if (studyId === options?.skipStudyId) continue
+    try {
+      if (
+        await recoverOnePointerUnderLock(
+          learningDirectory,
+          studyId,
+          expectedWorkspaceKey,
+        )
       )
+        changed = true
+    } catch (error) {
+      failedStudies.set(studyId, error)
     }
   }
-  // Sweep abandoned staged archive/meta files from interrupted writes that never reached Barrier 2.
-  for (const name of names) {
-    if (!STAGED_STUDY_FILE_PATTERN.test(name)) continue
-    await unlink(join(learningDirectory, name)).catch(() => undefined)
+  const preservedIds = new Set(failedStudies.keys())
+  if (options?.skipStudyId !== undefined) preservedIds.add(options.skipStudyId)
+  if (
+    await sweepUnownedStagedStudyFiles(learningDirectory, names, preservedIds)
+  )
     changed = true
-  }
-  return { changed, names }
+  if (
+    options?.targetStudyId !== undefined &&
+    failedStudies.has(options.targetStudyId)
+  )
+    throw failedStudies.get(options.targetStudyId)
+  return { changed, names, failedStudyIds: new Set(failedStudies.keys()) }
 }
 
 /** Compares two optional BigIntStats for exact identity (dev, ino, size, mtimeNs). */
@@ -548,8 +767,69 @@ export function trackLockHeldPromise<Value>(
 }
 
 /**
+ * Drains both a serialized `writes` promise chain and any active lock-held writes until both settle with no new work queued.
+ * Shared by {@link LearningLibrary.flush} and {@link RecordingStore.flush}.
+ */
+export async function drainSerializedAndLockHeldWrites(
+  currentWrites: () => Promise<unknown>,
+  lockHeldWrites: ReadonlySet<Promise<unknown>>,
+): Promise<void> {
+  while (true) {
+    const writes = currentWrites()
+    const lockHeld = [...lockHeldWrites]
+    await writes
+    if (lockHeld.length > 0) await Promise.allSettled(lockHeld)
+    if (currentWrites() === writes && lockHeldWrites.size === 0) return
+  }
+}
+
+/** Attempts one pointer-backed read; returns `{ retry: true }` only when the commit pointer vanished or changed mid-read. */
+async function tryReadFromActivePointer<Value>(
+  pointerFile: string,
+  options: {
+    learningDirectory: string
+    studyId: string
+    workspaceKey?: string
+    readFromPointer: (pointer: StudyCommitPointer) => Promise<Value>
+  },
+): Promise<
+  | { handled: false }
+  | { handled: true; retry: true }
+  | { handled: true; retry: false; value: Value }
+> {
+  const beforeStat = await optionalBigIntStat(pointerFile)
+  let pointer: StudyCommitPointer | undefined
+  try {
+    pointer = await readCommitPointerIfPresent(
+      options.learningDirectory,
+      options.studyId,
+      options.workspaceKey,
+    )
+  } catch (error) {
+    const afterStat = await optionalBigIntStat(pointerFile)
+    if (afterStat === undefined || !sameBigIntStat(beforeStat, afterStat))
+      return { handled: true, retry: true }
+    throw error
+  }
+  if (!pointer) return { handled: false }
+  try {
+    return {
+      handled: true,
+      retry: false,
+      value: await options.readFromPointer(pointer),
+    }
+  } catch (error) {
+    const afterStat = await optionalBigIntStat(pointerFile)
+    // Retry when a concurrent commit finished (unlinking or replacing the pointer) while reading its staged files.
+    if (!sameBigIntStat(beforeStat, afterStat))
+      return { handled: true, retry: true }
+    throw error
+  }
+}
+
+/**
  * Runs a canonical fallback read with pre/post `(commitPointer, archiveStat, auxStat)` consistency verification and up to 3 retries on concurrent commit drift; if a commit pointer appears, hands off to `readFromPointer`.
- * Also retries when `readCanonical` throws during a concurrent commit (pointer appeared or archive/aux stat drifted).
+ * Also retries when `readCanonical` or `readFromPointer` fails due to a concurrent commit advancing or finishing mid-read.
  * @param options - Paths to snapshot before/after and callbacks for pointer vs canonical reads.
  * @returns The consistent read result.
  * @throws When drift persists across all attempts, or when an error occurs without concurrent drift.
@@ -568,12 +848,11 @@ export async function readWithCommitConsistency<Value>(options: {
     options.studyId,
   )
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    const pointer = await readCommitPointerIfPresent(
-      options.learningDirectory,
-      options.studyId,
-      options.workspaceKey,
-    )
-    if (pointer) return options.readFromPointer(pointer)
+    const pointerAttempt = await tryReadFromActivePointer(pointerFile, options)
+    if (pointerAttempt.handled) {
+      if (!pointerAttempt.retry) return pointerAttempt.value
+      continue
+    }
     const before = await snapshotCanonicalStats(
       pointerFile,
       options.resolvePaths,
