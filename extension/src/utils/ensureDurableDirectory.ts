@@ -177,6 +177,8 @@ export async function ensureDurableDirectory(
   if (existingParent !== undefined) newlyDirty.push(existingParent)
   if (newlyDirty.length > 0) markPendingSync(newlyDirty)
   await mkdir(target, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  // Publish a fresh generation AFTER mkdir finishes so no concurrent sync started before mkdir completed can clear this mutation's marker.
+  if (newlyDirty.length > 0) markPendingSync(newlyDirty)
   const pendingAncestors = pendingAncestorsOf(target)
   const createdSet = new Set<string>(createdDirs)
   const forceSync = new Set<string>([...newlyDirty, ...pendingAncestors])
