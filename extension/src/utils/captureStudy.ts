@@ -1,5 +1,7 @@
 import { configuredObservationSchema } from '../configuredStudySchemas'
 import {
+  IMAGE_CAPTURE_PENDING_TEXT,
+  NO_CONFIRMED_IMAGE_TEXT,
   REPOSITORY_BROWSER_ACTION,
   REPOSITORY_BROWSER_PROFILE,
 } from '../constants'
@@ -17,6 +19,7 @@ import { maskLearningSummaryText } from './maskLearningSummaryText'
 import { observationOfFormat } from './observationOfFormat'
 import { projectSavedOperations } from './projectSavedOperations'
 import { redactPreparedConfiguration } from './redactPreparedConfiguration'
+import { savedImageReasonOf } from './savedImageReasonOf'
 import { savedPageRequestsOf } from './savedPageRequestsOf'
 import {
   studyFormatOfEvidence,
@@ -202,11 +205,13 @@ export async function captureStudy(
               : capture.status === 'pending'
                 ? 'pending'
                 : 'absent',
-          reason: service.maskLearnerSecretsInText(
+          // Codebook's own sentence is saved as it is, so a secret typed later cannot rewrite a saved entry; any other text is masked (Cycle 0171).
+          reason: savedImageReasonOf(
             capture.error ??
               (capture.status === 'pending'
-                ? 'Capturing this observation…'
-                : 'No confirmed image for this phase.'),
+                ? IMAGE_CAPTURE_PENDING_TEXT
+                : NO_CONFIRMED_IMAGE_TEXT),
+            (text) => service.maskLearnerSecretsInText(text),
           ),
         })
     }

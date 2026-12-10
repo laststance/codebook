@@ -1,0 +1,44 @@
+import {
+  IMAGE_CAPTURE_PENDING_TEXT,
+  NO_CONFIRMED_IMAGE_TEXT,
+  SERVER_STOP_IMAGE_UNAVAILABLE_TEXT,
+  SERVER_STOP_PAGE_NOT_DRAWN_TEXT,
+  STOP_IMAGE_APPLICATION_NOT_YET_AVAILABLE_TEXT,
+  STOP_IMAGE_UNAVAILABLE_TEXT,
+} from '../constants'
+import { WITHHOLD_REASON_OF_VERDICT } from '../runtimeSupport/secretFrameGate'
+import { describeWithheldImage } from '../runtimeSupport/utils/describeWithheldImage'
+
+/**
+ * Codebook's own sentences about an image, the closed set a saved image entry's reason keeps its bytes for: every constant {@link ConfiguredBrowserRun} assigns to a capture's `error` (a stop image the page did not deliver in time, browser and server; a server stop whose page had drawn nothing yet; a pause before the application could be drawn; the withheld sentence of each verdict of {@link WITHHOLD_REASON_OF_VERDICT}) and {@link captureStudy}'s two defaults. A sentence built with run data (a failed capture's error text, a required inspection's failure message) is no member.
+ */
+const OWN_IMAGE_SENTENCES: ReadonlySet<string> = new Set([
+  STOP_IMAGE_UNAVAILABLE_TEXT,
+  SERVER_STOP_IMAGE_UNAVAILABLE_TEXT,
+  SERVER_STOP_PAGE_NOT_DRAWN_TEXT,
+  STOP_IMAGE_APPLICATION_NOT_YET_AVAILABLE_TEXT,
+  ...Object.values(WITHHOLD_REASON_OF_VERDICT).map(describeWithheldImage),
+  IMAGE_CAPTURE_PENDING_TEXT,
+  NO_CONFIRMED_IMAGE_TEXT,
+])
+
+/**
+ * Gives the reason a saved study's image entry keeps: a text that equals one of Codebook's own image sentences as it is, any other text masked by the learner's secrets.
+ *
+ * Why it exists: every checkpoint masks the saved reasons with the secrets known then, and a later checkpoint must keep a `failed` entry byte for byte ({@link assertStudyCheckpoint}). A stop image that timed out saves Codebook's own sentence, which holds words such as `server` and `paused`; a learner who typed one of them later in the run made the next checkpoint rewrite that sentence, the library refused it ("Confirmed or failed image history changed.") and the learner's later work was not saved (Cycle 0171, `/gstack-ship` pass 2, outside voice 1). Codebook's own sentence holds no learner text, so it is kept by equality with the closed set {@link OWN_IMAGE_SENTENCES}, which no learner text decides; a failed capture's free-text error is masked as before. Called by {@link captureStudy} for each image entry it saves without pixels.
+ * @param reason - The capture's error, or {@link captureStudy}'s default sentence.
+ * @param maskText - Masks the learner's secrets in a text ({@link StudyService.maskLearnerSecretsInText}).
+ * @returns
+ * - The reason itself, when it equals one of Codebook's own image sentences
+ * - `maskText(reason)` otherwise
+ * @example
+ * savedImageReasonOf(SERVER_STOP_IMAGE_UNAVAILABLE_TEXT, (text) => text.replaceAll('server', '[masked]')) // => SERVER_STOP_IMAGE_UNAVAILABLE_TEXT
+ * savedImageReasonOf('Error: refused for server', (text) => text.replaceAll('server', '[masked]')) // => 'Error: refused for [masked]'
+ */
+export function savedImageReasonOf(
+  reason: string,
+  maskText: (text: string) => string,
+): string {
+  // Codebook's own sentence is kept whole; any other text may hold a learner's secret.
+  return OWN_IMAGE_SENTENCES.has(reason) ? reason : maskText(reason)
+}

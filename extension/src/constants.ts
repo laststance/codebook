@@ -3267,6 +3267,10 @@ export const CAPTURE_UNAVAILABLE_REASON = {
   applicationNotYetAvailable: 'application-not-yet-available',
   pageNotDrawn: 'page-not-drawn',
 } as const
+/** The reason a saved study's image entry reads while that image is still being captured and its capture has no sentence of its own ({@link captureStudy}'s default for a `pending` image). */
+export const IMAGE_CAPTURE_PENDING_TEXT = 'Capturing this observation…'
+/** The reason a saved study's image entry reads when its phase has no confirmed image and its capture has no sentence of its own ({@link captureStudy}'s default for a `failed` or `absent` image). */
+export const NO_CONFIRMED_IMAGE_TEXT = 'No confirmed image for this phase.'
 /** The longest a pause no debugger stop announced may last for its resume to count as the debug adapter's own; the adapter resumes its pauses within milliseconds, and a pause that outlasts the wait for a stop's own pause is taken as announced, so this bound is that wait's bound ({@link CAPTURE_TIMEOUT_MS}) and follows it. */
 export const REPOSITORY_ADAPTER_PAUSE_LIMIT_MS = CAPTURE_TIMEOUT_MS
 /** The longest a page pause may last in a run that declares no browser stop before the run ends as "Unowned browser stop remained paused": the debug adapter resumes a pause of its own within milliseconds, and nobody else may pause the page of such a run. A pause in the page's stub of a declared server stop's module has {@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS} instead, because the adapter first reports that pause as a stop, which the run then resumes itself. */

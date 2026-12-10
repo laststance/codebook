@@ -248,7 +248,7 @@ test('the bundled skill declares flows as operations, keeps secrets with the lea
   assert.ok(paragraph.includes('warm a slow route in `before`'))
 })
 
-// Value: protects=the packaged README tells learners about operations, ask-learner, the version 1 and 2 masking change, the journal's own words a typed value never masks (Cycle 0171, /gstack-ship fixing cycle 2) and isError for a failed run; fails_when=a sentence leaves the README; no_claim=the behavior itself
+// Value: protects=the packaged README tells learners about operations, ask-learner, the version 1 and 2 masking change, Codebook's own words a typed value never masks in the journal and the saved study (Cycle 0171, /gstack-ship fixing cycle 2) and isError for a failed run; fails_when=a sentence leaves the README; no_claim=the behavior itself
 test('the README names operations, ask-learner, the masking behavior change and isError for a failed browser run', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -262,6 +262,11 @@ test('the README names operations, ask-learner, the masking behavior change and 
   assert.ok(
     section.includes(
       "Codebook's own words stay as they are when a value you type equals a word in them: in the run's journal a stop's capture phase name (`paused-server` when you type `paused`) and the reason code of an image that was never taken, so the replay keeps that stop's image request and reason",
+    ),
+  )
+  assert.ok(
+    section.includes(
+      "and in the saved study Codebook's own sentences about a stop's image, so a value you type later in the run does not stop the run's later checkpoints from being saved.",
     ),
   )
   assert.ok(section.includes('`[pending]`'))
