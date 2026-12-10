@@ -1041,6 +1041,56 @@ test('commitStudyCheckpoint treats retrying an already-committed revision as ide
   // Assert
   assert.equal(retried.archive.savedAt, first.archive.savedAt)
   assert.equal(retried.savedContext?.hash, first.savedContext.hash)
+
+  // Act 2 & Assert 2: overlapping earlier secret (`alpha`) and newly registered secrets (`alpha-beta`, `gamma`) on a non-terminal reason retry still match idempotently while an unrelated reason fails as a revision conflict.
+  const rawWithOverlappingReason = {
+    ...raw,
+    rawReason: 'alpha-beta gamma',
+  }
+  await run.service.registerLearnerSecrets(['alpha'])
+  const previewOverlap = projectCapturedStudy(
+    rawWithOverlappingReason,
+    run.library.workspaceKey,
+    { secrets: run.service.snapshotLearnerSecrets().secrets },
+  )
+  const revOverlap = revision + 1
+  const committedOverlap = await commitStudyCheckpoint({
+    library: run.library,
+    recordings: run.recordings,
+    service: run.service,
+    record: run.record,
+    previewArchive: previewOverlap,
+    raw: rawWithOverlappingReason,
+    checkpointRevision: revOverlap,
+    isTakenAfterSealedStop: false,
+  })
+  assert.equal(committedOverlap.archive.reason, '[masked]-beta gamma')
+  await run.service.registerLearnerSecrets(['alpha-beta', 'gamma'])
+  const retriedOverlap = await commitStudyCheckpoint({
+    library: run.library,
+    recordings: run.recordings,
+    service: run.service,
+    record: run.record,
+    previewArchive: previewOverlap,
+    raw: rawWithOverlappingReason,
+    checkpointRevision: revOverlap,
+    isTakenAfterSealedStop: false,
+  })
+  assert.equal(retriedOverlap.archive.savedAt, committedOverlap.archive.savedAt)
+  await assert.rejects(
+    () =>
+      commitStudyCheckpoint({
+        library: run.library,
+        recordings: run.recordings,
+        service: run.service,
+        record: run.record,
+        previewArchive: previewOverlap,
+        raw: { ...raw, rawReason: 'connection closed' },
+        checkpointRevision: revOverlap,
+        isTakenAfterSealedStop: false,
+      }),
+    PreservedCheckpointPairError,
+  )
 })
 
 // Value: protects=Pass 1 Specialist #6, Red Team #8, Adv Native #6: buildRecordingContext throws RecordingContextWithheldBySecretError inside stageOptionalContext when archive froze an unredacted after capture earlier and a later secret collides during learningSummary save; and snapshotId===undefined fallback applies only to index 0 of a capture phase across captureStudy, buildRecordingContext, and RecordingStore; fails_when=stageOptionalContext throws PreservedCheckpointPairError or index 1 reuses an undefined-snapshotId phase hash; no_claim=live browser capture timing

@@ -8,6 +8,8 @@ import {
   MAX_STUDY_ARCHIVE_BYTES,
   MAX_UI_TEXT_CHARS,
   RECORDING_CONTEXT_FILE,
+  REDACTION_MASK,
+  REPLAY_DEBUG_TRUNCATION_MARKER,
 } from '../constants'
 import { RecordingContextWithheldBySecretError } from '../errors'
 import {
@@ -391,7 +393,57 @@ export async function commitStudyCheckpoint(options: {
   return committed ?? { archive: previewArchive }
 }
 
-/** Says whether a non-terminal archive's `reason` differs from `priorArchive.reason` solely because a later secret re-masked the same `rawReason` (including when truncation lengths or markers shifted). */
+/** Strips a trailing truncation marker (`… [truncated]` or `…`) when `text` ended at a truncation boundary. */
+function stripTruncationSuffix(text: string): {
+  body: string
+  truncated: boolean
+} {
+  if (text.endsWith(REPLAY_DEBUG_TRUNCATION_MARKER))
+    return {
+      body: text.slice(0, -REPLAY_DEBUG_TRUNCATION_MARKER.length),
+      truncated: true,
+    }
+  if (text.endsWith('…')) return { body: text.slice(0, -1), truncated: true }
+  return { body: text, truncated: false }
+}
+
+/** Matches literal segments between `[masked]` tokens sequentially against `rawReason`, anchored at start and (when untruncated) at end. */
+function literalSegmentsMatchInOrder(
+  segments: readonly string[],
+  rawReason: string,
+  truncated: boolean,
+): boolean {
+  let cursor = 0
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index]!
+    if (segment === '') continue
+    const found =
+      index === 0
+        ? rawReason.startsWith(segment)
+          ? 0
+          : -1
+        : rawReason.indexOf(segment, cursor)
+    if (found < 0) return false
+    cursor = found + segment.length
+  }
+  const trailing = segments.at(-1)!
+  return truncated || trailing === '' || rawReason.endsWith(trailing)
+}
+
+/** Says whether `priorReason` is a mask-and-truncation projection of `rawReason` (even when an earlier secret overlapped a later secret). */
+function isMaskProjectionOfRaw(
+  priorReason: string,
+  rawReason: string,
+): boolean {
+  const { body, truncated } = stripTruncationSuffix(priorReason)
+  const segments = body.split(REDACTION_MASK)
+  if (segments.every((segment) => segment === '')) return false
+  if (segments.length === 1)
+    return truncated ? rawReason.startsWith(body) : rawReason === body
+  return literalSegmentsMatchInOrder(segments, rawReason, truncated)
+}
+
+/** Says whether a non-terminal archive's `reason` differs from `priorArchive.reason` solely because a later secret re-masked the same `rawReason` (including when overlapping secrets or truncation boundaries shifted). */
 function isRemaskedNonTerminalReason(
   archive: RetainedStudy,
   priorArchive: RetainedStudy,
@@ -412,8 +464,7 @@ function isRemaskedNonTerminalReason(
     return true
   return (
     rawReason !== undefined &&
-    formatMaskedBoundedText(rawReason, new Set(), MAX_UI_TEXT_CHARS) ===
-      priorArchive.reason &&
+    isMaskProjectionOfRaw(priorArchive.reason, rawReason) &&
     formatMaskedBoundedText(rawReason, secrets, MAX_UI_TEXT_CHARS) ===
       archive.reason
   )
