@@ -195,3 +195,46 @@ test('a failed capture whose free-text error holds the learner secret is saved m
     },
   )
 })
+
+// Value: protects=/gstack-ship pass 2 of Cycle 0171 (Codex structured P2-4): the service saves the replay context with its own learner-secret masker, so a failed capture's free-text reason that the journal kept unmasked (it was journaled before the service knew the secret) is masked in the context the service stores; fails_when=StudyService.saveRecordingContext hands buildRecordingContext another masker (an identity one) and the stored context keeps the secret; no_claim=a real run's failure text and journal (the stand-in runtime journals the two entries by hand), and the secret's encoded forms (learnerSecretMaskingForms.test.ts)
+test("a failed capture's free-text reason that holds a learner secret is masked in the replay context the service saves", async (context) => {
+  // Arrange
+  const { service, receipt, record, runtime, store, library } =
+    await pausedStandInRun(context)
+  const pause = runtime.snapshot!.pause
+  runtime.evidence.record('capture.requested', {
+    phase: 'paused-browser',
+    pause,
+  })
+  runtime.evidence.record('capture.failed', {
+    phase: 'paused-browser',
+    pause,
+    reason: FAILED_CAPTURE_ERROR,
+  })
+  runtime.captures['paused-browser'] = {
+    status: 'failed',
+    error: FAILED_CAPTURE_ERROR,
+  }
+  runtime.learnerSecrets.add('tulip-meadow')
+  await service.stop(receipt)
+  const study = await saveStudyCheckpoint(service, record, library)
+  // Act
+  await service.saveRecordingContext(
+    record,
+    study,
+    record.historyReceipt!.revision,
+  )
+  // Assert
+  assert.equal(
+    record.recordingReceipt?.status,
+    'saved',
+    `the context save failed: ${record.recordingReceipt?.reason}`,
+  )
+  const stored = await store.readContext(study.id)
+  assert.equal(
+    stored.context.phases.find((phase) => phase.phase === 'paused-browser')
+      ?.reason,
+    MASKED_FAILED_CAPTURE_ERROR,
+  )
+  assert.equal(JSON.stringify(stored.context).includes('tulip-meadow'), false)
+})
