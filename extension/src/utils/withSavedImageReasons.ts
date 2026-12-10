@@ -5,7 +5,10 @@ import {
 import type { RecordingContext } from '../recordingSchemas'
 import type { RetainedStudy } from '../retainedStudySchemas'
 
-import { isRunImageSentence } from './savedImageReasonOf'
+import {
+  isRunImageSentence,
+  isSaveDefaultImageSentence,
+} from './savedImageReasonOf'
 
 /** One phase entry of a recording context, of any recording format. */
 type RecordingPhase = RecordingContext['phases'][number]
@@ -71,7 +74,8 @@ function holdsNoImageOrReason(phase: RecordingPhase): boolean {
  * @returns
  * - The entry's `reason`, for a `failed` or `absent` entry whose reason is a sentence a run assigns to a capture's `error`
  * - {@link STOP_IMAGE_NOT_TAKEN_TEXT} for a `failed` entry with any other text
- * - `undefined` for an `absent` entry with any other text, a `pending` or `captured` entry, and no entry
+ * - The entry's `reason` as saved, for an `absent` entry with any other text than {@link captureStudy}'s two defaults (a sentence Codebook 0.2.166.0 or older saved masked by a learner's secret)
+ * - `undefined` for an `absent` entry with a default sentence, a `pending` or `captured` entry, and no entry
  * @example
  * unrequestedImageSentenceOf({ phase: 'paused-server', status: 'failed', reason: SERVER_STOP_IMAGE_UNAVAILABLE_TEXT }) // => SERVER_STOP_IMAGE_UNAVAILABLE_TEXT
  * unrequestedImageSentenceOf({ phase: 'paused-server', status: 'failed', reason: 'Required inspection value:mode is unavailable; …' }) // => 'No image of this stop was taken.'
@@ -81,10 +85,13 @@ function unrequestedImageSentenceOf(
   image: SavedImages[number] | undefined,
 ): string | undefined {
   const saved = missingImageSentenceOf(image)
+  if (saved === undefined) return undefined
   // A sentence a run writes only after it asked for the image says why it is missing, whether or not the stored phase kept the request.
-  if (saved !== undefined && isRunImageSentence(saved)) return saved
+  if (isRunImageSentence(saved)) return saved
   // Any other text of a failed entry is a failure before the image request (a required inspection), which says nothing about the page.
-  return image?.status === 'failed' ? STOP_IMAGE_NOT_TAKEN_TEXT : undefined
+  if (image?.status === 'failed') return STOP_IMAGE_NOT_TAKEN_TEXT
+  // An absent entry's text is always a sentence of Codebook's own; Codebook 0.2.166.0 and older saved it masked by the learner's secrets, so it is read as saved. A default sentence names no cause and adds nothing.
+  return isSaveDefaultImageSentence(saved) ? undefined : saved
 }
 
 /**
@@ -115,8 +122,8 @@ function missingImageSentenceOf(
  * @param observations - The saved study's observations.
  * @returns
  * - The `reason` of the stop's `failed` or `absent` image entry, cut to {@link RECORDING_REASON_LIMIT_CHARS}, when the phase belongs to a stop, holds `requestedMs` and has no `hash` and no `reason`
- * - Without `requestedMs`: that `reason` when it is a sentence a run assigns to a capture's `error` ({@link isRunImageSentence}), else {@link STOP_IMAGE_NOT_TAKEN_TEXT} when the stop's entry is `failed`
- * - `undefined` for every other phase, for a `pending` or `captured` entry (and an `absent` one without `requestedMs` whose text is no such sentence), for a stop without an entry, and for an empty saved sentence
+ * - Without `requestedMs`: that `reason` when it is a sentence a run assigns to a capture's `error` ({@link isRunImageSentence}), else {@link STOP_IMAGE_NOT_TAKEN_TEXT} when the stop's entry is `failed`, else an `absent` entry's text as saved unless it is a default sentence
+ * - `undefined` for every other phase, for a `pending` or `captured` entry (and an `absent` one without `requestedMs` whose text is a default sentence of {@link captureStudy}), for a stop without an entry, and for an empty saved sentence
  * @example
  * savedReasonOf({ phase: 'paused-server', snapshotId: 'server-session:1', requestedMs: 1500 }, captures, observations) // => 'The page did not deliver an image of this stop in time.'
  * savedReasonOf({ phase: 'paused-server', snapshotId: 'server-session:1' }, captures, observations) // => 'No image of this stop was taken.', beside a failed entry

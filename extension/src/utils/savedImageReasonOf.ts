@@ -44,6 +44,20 @@ export function isRunImageSentence(reason: string): boolean {
 }
 
 /**
+ * Says whether a saved image entry's reason is one of {@link captureStudy}'s two default sentences, which say that an image is missing and nothing about why.
+ *
+ * Why it exists: an `absent` entry's reason is always a sentence of Codebook's own, and Codebook 0.2.166.0 and older saved it masked by the learner's secrets, so its exact text cannot be matched; a default sentence is the one kind that names no cause. Called by {@link withSavedImageReasons} for a stop whose stored phase holds no image request (Cycle 0171, the final-range check).
+ * @param reason - A saved image entry's reason.
+ * @returns `true` for "Capturing this observation…" and "No confirmed image for this phase."; `false` for any other text.
+ * @example
+ * isSaveDefaultImageSentence('No confirmed image for this phase.') // => true
+ * isSaveDefaultImageSentence('The page drew no image while the [masked] was paused at this stop within 3 s; …') // => false
+ */
+export function isSaveDefaultImageSentence(reason: string): boolean {
+  return SAVE_DEFAULT_SENTENCES.has(reason)
+}
+
+/**
  * Gives the reason a saved study's image entry keeps: a text that equals one of Codebook's own image sentences as it is, any other text masked by the learner's secrets.
  *
  * Why it exists: every checkpoint masks the saved reasons with the secrets known then, and a later checkpoint must keep a `failed` entry byte for byte ({@link assertStudyCheckpoint}). A stop image that timed out saves Codebook's own sentence, which holds words such as `server` and `paused`; a learner who typed one of them later in the run made the next checkpoint rewrite that sentence, the library refused it ("Confirmed or failed image history changed.") and the learner's later work was not saved (Cycle 0171, `/gstack-ship` pass 2, outside voice 1). Codebook's own sentence holds no learner text, so it is kept by equality with the closed set {@link OWN_IMAGE_SENTENCES}, which no learner text decides; a failed capture's free-text error is masked as before. Called by {@link captureStudy} for each image entry it saves without pixels.

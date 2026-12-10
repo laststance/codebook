@@ -540,8 +540,8 @@ test('a stop whose captured image the journal names under a masked phase takes n
   assert.equal(atStop.missing, undefined)
 })
 
-// Value: protects=/gstack-ship pass 2 of Cycle 0171 (the read-time sentence that no image was taken is for a failed entry only) and pass 3 (only a sentence a run assigns to a capture's error is read without a stored request): a stop whose image the run never asked for and whose saved image entry is absent with a text that is no such sentence takes no reason at read time, so the replay at the stop's commit (4,000 ms) shows the film's frame (received at 3,500 ms) and no sentence; fails_when=such an absent entry gives "No image of this stop was taken." or its own text to a phase without requestedMs; no_claim=an absent entry with a run's own sentence (the withheld case below takes it), which run saves an absent image without an image request (no current writer does: the run asks for every stop image it takes or excuses), and a real run; a regression check, green on 3c2ff9f37, d950a6854 and now
-test('a stop whose image was never requested and whose saved image is absent with a text that is no run sentence takes no sentence, and the replay shows the film’s frame there', () => {
+// Value: protects=/gstack-ship pass 2 of Cycle 0171 (the read-time sentence that no image was taken is for a failed entry only) and the final-range check (an absent entry reads its saved text unless it is a default sentence): a stop whose image the run never asked for and whose saved image entry is absent with the save default sentence ("No confirmed image for this phase.", which names no cause) takes no reason at read time, so the replay at the stop's commit (4,000 ms) shows the film's frame (received at 3,500 ms) and no sentence; fails_when=such an absent entry gives "No image of this stop was taken." or the default sentence to a phase without requestedMs; no_claim=an absent entry with a sentence that names a cause (the withheld and masked cases below take it), which run saves an absent image without an image request (no current writer does: the run asks for every stop image it takes or excuses), and a real run; a regression check, green on 3c2ff9f37, d950a6854, 07e5d3a3c and now
+test('a stop whose image was never requested and whose saved image is absent with the save default sentence takes no sentence, and the replay shows the film’s frame there', () => {
   // Arrange
   const crossRuntime = createCrossRuntimeStudy()
   const study: ConfiguredStudy = {
@@ -553,7 +553,7 @@ test('a stop whose image was never requested and whose saved image is absent wit
             phase: 'paused-server',
             snapshotId: SERVER_STOP_ID,
             status: 'absent',
-            reason: ABSENT_SENTENCE,
+            reason: 'No confirmed image for this phase.',
           }
         : capture,
     ),
@@ -664,6 +664,50 @@ test('in an older recording whose journal masked the stop’s phase name, a stop
   assert.equal(atStop.observation?.id, SERVER_STOP_ID)
   assert.equal(atStop.frame, undefined)
   assert.equal(atStop.missing, WITHHELD_SENTENCE)
+})
+
+// Value: protects=the final-range check of Cycle 0171 (focused Codex check, P1): Codebook 0.2.166.0 and older masked a saved image sentence with the learner's secrets, so a secret typed before the stop (`paused`) masked both the journal's phase name (the stored phase holds no requestedMs) and the saved not-drawn sentence ("… the server [masked] at this stop …"), which no longer equals a run's sentence; that absent entry still reads its saved text at read time, as saved (nothing masked is restored), and the replay at the stop's commit (4,000 ms) shows it in place of the film's earlier frame (received at 3,500 ms); fails_when=the masked sentence gives the stop no reason (red on 07e5d3a3c, where the film's frame showed) or the unmasked sentence is restored; no_claim=a failed entry with a masked timeout sentence (it reads "No image of this stop was taken.", the test of a failed entry with other text), a real recording of 0.2.166.0 (the stored context is built by today's builder from a hand-written masked journal), and a real run
+test('in an older recording a secret masked the stop’s phase name and its saved not-drawn sentence: the stop reads that sentence as it was saved, shown in place of the film’s earlier frame', () => {
+  // Arrange
+  const maskedNotDrawnSentence =
+    'The browser had not drawn the requested page yet: the server [masked] at this stop before the page had anything to draw. The stop keeps its source and values, and no image is taken or borrowed from another moment.'
+  const { study, stored } = olderMaskedPhaseRecording(
+    {
+      phase: 'paused-server',
+      snapshotId: SERVER_STOP_ID,
+      status: 'absent',
+      reason: maskedNotDrawnSentence,
+    },
+    {
+      type: 'capture.unavailable',
+      elapsedMs: 1600,
+      detail: {
+        phase: '[masked]-server',
+        pause: SERVER_PAUSE,
+        reason: 'page-not-drawn',
+      },
+    },
+  )
+  // Act
+  const read = withSavedImageReasons(stored, study.captures)
+  const atStop = projectRecording(
+    filmOf(study, stored.version, [3500]),
+    read,
+    4000,
+  )
+  // Assert
+  assert.deepEqual(stored.phases[3], {
+    phase: 'paused-server',
+    snapshotId: SERVER_STOP_ID,
+  })
+  assert.deepEqual(read.phases[3], {
+    phase: 'paused-server',
+    snapshotId: SERVER_STOP_ID,
+    reason: maskedNotDrawnSentence,
+  })
+  assert.equal(atStop.observation?.id, SERVER_STOP_ID)
+  assert.equal(atStop.frame, undefined)
+  assert.equal(atStop.missing, maskedNotDrawnSentence)
 })
 
 // Value: protects=Issue 429 Task 3, kept by fixing cycle 3 of Cycle 0171: a stop whose stored phase holds its image request (requestedMs, 1,500 ms) and no reason, and whose saved image entry is failed with Codebook's server timeout sentence, reads that sentence; this stands for the two recordings the native check N3 replays (saved by Codebook 0.2.165.0 or the first candidate bbc08c29, a server stop whose image is failed and whose stored context phase has no reason); fails_when=the rule for a phase without requestedMs reaches this phase, or the sentence is dropped; no_claim=the recordings themselves (the context is built by today's builder from a journal without the capture.unavailable entry), the replay's drawing (the older-recording replay test above covers the cutoff at the request); a regression check, green on d950a6854 and now

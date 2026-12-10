@@ -70,12 +70,13 @@ test('a server stop whose page had drawn nothing journals snapshot.committed and
   const stopPhase = JSON.parse(
     JSON.stringify(built.phases.find((phase) => phase.snapshotId === stopId)),
   )
-  assert.deepEqual(Object.keys(stopPhase), [
+  // The released reader checks key names, never their order.
+  assert.deepEqual(Object.keys(stopPhase).sort(), [
+    'failedMs',
     'phase',
+    'reason',
     'requestedMs',
     'snapshotId',
-    'failedMs',
-    'reason',
   ])
   assert.deepEqual(
     Object.keys(stopPhase).filter((key) => !RELEASED_PHASE_KEYS.includes(key)),
