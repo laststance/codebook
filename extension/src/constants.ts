@@ -3258,6 +3258,15 @@ export const STOP_IMAGE_APPLICATION_NOT_YET_AVAILABLE_TEXT =
   'The application is not available yet: this pause happened while Codebook prepared the run, before the page could be drawn. The stop keeps its source and values, and no image is taken or borrowed from a later frame.'
 /** What the replay says at a stop the run never asked an image of, whose saved image entry is `failed` (a required inspection failed before the request): Codebook's own sentence, not the entry's text, which for a failed inspection is the failure the chat reads ({@link withSavedImageReasons}, Cycle 0171, `/gstack-ship` pass 2, Codex structured P1-2). */
 export const STOP_IMAGE_NOT_TAKEN_TEXT = 'No image of this stop was taken.'
+
+/**
+ * The reason codes a run journals as a `capture.unavailable` entry's `reason` ({@link ConfiguredBrowserRun}'s capture writes exactly these two): a pause while Codebook prepared the run, before any page could be drawn, and a server stop whose page had drawn nothing yet. An image the page did not deliver in time journals no reason.
+ * Why a closed set: the journal masks a learner's secrets by value, so a secret such as `drawn` turned `page-not-drawn` into `page-not-[masked]`; a code of this set keeps its bytes there ({@link maskJournalDetail}), as it is Codebook's own word and never the learner's (Cycle 0171, `/gstack-ship` fixing cycle 2).
+ */
+export const CAPTURE_UNAVAILABLE_REASON = {
+  applicationNotYetAvailable: 'application-not-yet-available',
+  pageNotDrawn: 'page-not-drawn',
+} as const
 /** The longest a pause no debugger stop announced may last for its resume to count as the debug adapter's own; the adapter resumes its pauses within milliseconds, and a pause that outlasts the wait for a stop's own pause is taken as announced, so this bound is that wait's bound ({@link CAPTURE_TIMEOUT_MS}) and follows it. */
 export const REPOSITORY_ADAPTER_PAUSE_LIMIT_MS = CAPTURE_TIMEOUT_MS
 /** The longest a page pause may last in a run that declares no browser stop before the run ends as "Unowned browser stop remained paused": the debug adapter resumes a pause of its own within milliseconds, and nobody else may pause the page of such a run. A pause in the page's stub of a declared server stop's module has {@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS} instead, because the adapter first reports that pause as a stop, which the run then resumes itself. */
