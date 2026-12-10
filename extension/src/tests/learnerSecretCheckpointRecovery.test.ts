@@ -20,7 +20,7 @@ import {
   PreservedCheckpointPairError,
 } from '../utils/commitStudyCheckpoint'
 import { maskJournalDetail } from '../utils/maskJournalDetail'
-import { maskRunSecrets } from '../utils/maskRunSecrets'
+import { maskRunSecrets, maskRunSecretsDeep } from '../utils/maskRunSecrets'
 import { projectExplanationReceipt } from '../utils/projectExplanationReceipt'
 import {
   projectRuntimeViewForDisk,
@@ -973,7 +973,7 @@ test('codebook_explain keeps inspection:0 under secret "inspection" and redacts 
     maskRunSecrets(pathological, new Set([`x${REDACTION_MASK}`])),
     REDACTION_MASK,
   )
-  // Verify validated inspection:<index> slot aliases stay intact in receipt and deep masking even if learner enters 'inspection:0'.
+  // Verify validated inspection:<index> slot aliases stay intact in receipt AND deep masking even if learner enters 'inspection:0'.
   assert.deepEqual(
     projectExplanationReceipt(
       { explanationUri: 'codebook://i/e/1', valuePaths: ['value:count'] },
@@ -981,6 +981,19 @@ test('codebook_explain keeps inspection:0 under secret "inspection" and redacts 
       new Set(['count', 'inspection:0']),
     ).valuePaths,
     ['inspection:0'],
+  )
+  assert.deepEqual(
+    maskRunSecretsDeep(
+      {
+        valuePaths: ['inspection:0'],
+        capturedFacts: [{ path: 'inspection:0', value: 'ok' }],
+      },
+      new Set(['inspection:0']),
+    ),
+    {
+      valuePaths: ['inspection:0'],
+      capturedFacts: [{ path: 'inspection:0', value: 'ok' }],
+    },
   )
 })
 

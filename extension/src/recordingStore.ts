@@ -44,9 +44,14 @@ import {
   RECORDING_TERMINAL_RESERVE_BYTES,
   PLAYBACK_PREFERENCE_FILE,
   PLAYBACK_PREFERENCE_LIMIT_BYTES,
+  READABLE_STUDY_VERSION,
   STUDY_STORAGE_FORMATS,
 } from './constants'
-import { RecordingContextWithheldBySecretError } from './errors'
+import {
+  EvidenceIntegrityError,
+  NewerStudyFormatError,
+  RecordingContextWithheldBySecretError,
+} from './errors'
 import { LearningLibrary } from './learningLibrary'
 import { studyIdSchema } from './legacyStudySchemas'
 import {
@@ -983,26 +988,47 @@ export class RecordingStore {
     }
   }
 
+  /** Verifies that a pointer-committed recording context matches the pointer's own archive hash, compact study, and Format 28 capture pairing directly (without falling back to older verified/retained archives). */
+  private assertPointerContextMatchesArchive(
+    study: RetainedStudy,
+    context: RecordingContext,
+    archiveHash: string,
+  ): void {
+    const { captures: _captures, ...compact } = study
+    if (
+      context.studyHash !== archiveHash ||
+      !isDeepStrictEqual(context.study, compact)
+    )
+      throw new EvidenceIntegrityError(
+        'Committed recording context disagrees with its commit pointer.',
+      )
+    assertPairedFormat28Captures(study, context)
+  }
+
   /** Reads and validates context + matching verified archive directly from an active `<studyId>.commit.json` pointer. */
   private async readContextFromPointer(
     studyId: string,
     pointer: StudyCommitPointer,
     expectedHash?: string,
   ): Promise<{ hash: string; context: RecordingContext }> {
+    if (pointer.studyVersion > READABLE_STUDY_VERSION)
+      throw new NewerStudyFormatError(pointer.studyVersion)
     if (expectedHash) recordingHashSchema.parse(expectedHash)
     const header = await this.header(studyId)
-    const saved =
+    const hasPointerContext = Boolean(
       pointer.recordingDirectory &&
       pointer.contextFile &&
       pointer.stagedContextFile &&
-      pointer.contextHash
-        ? await this.readContextFromPointerMember(
-            studyId,
-            header,
-            pointer,
-            expectedHash,
-          )
-        : await this.readContextFile(studyId, expectedHash)
+      pointer.contextHash,
+    )
+    const saved = hasPointerContext
+      ? await this.readContextFromPointerMember(
+          studyId,
+          header,
+          pointer,
+          expectedHash,
+        )
+      : await this.readContextFile(studyId, expectedHash)
     const checkpoint = await new LearningLibrary(
       this.learningDirectory,
       this.workspaceKey,
@@ -1011,6 +1037,20 @@ export class RecordingStore {
       throw new Error(
         'Recording context differs from the saved study checkpoint. Reload after its matching context is saved.',
       )
+    if (hasPointerContext) {
+      this.assertPointerContextMatchesArchive(
+        checkpoint.study,
+        saved.context,
+        pointer.archiveHash,
+      )
+      return {
+        hash: saved.hash,
+        context: withSavedImageReasons(
+          saved.context,
+          checkpoint.study.captures,
+        ),
+      }
+    }
     const matched = await this.matchArchiveForContext(
       studyId,
       header.version,

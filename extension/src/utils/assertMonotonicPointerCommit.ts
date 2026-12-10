@@ -9,7 +9,7 @@ import {
   READABLE_STUDY_VERSION,
   STUDY_STORAGE_FORMATS,
 } from '../constants'
-import { EvidenceIntegrityError } from '../errors'
+import { EvidenceIntegrityError, NewerStudyFormatError } from '../errors'
 import {
   retainedRecordingContextSchema,
   type RecordingContext,
@@ -79,11 +79,22 @@ async function readExistingCanonicalArchive(
         `Existing canonical study archive is invalid (${studyId}).`,
       )
     const bytes = await readBoundedFile(path, MAX_STUDY_ARCHIVE_BYTES)
-    const study = decodeRetainedStudy(
-      JSON.parse(bytes.toString()),
-      workspaceKey,
-    )
-    return { study, hash: sha256(bytes) }
+    try {
+      const study = decodeRetainedStudy(
+        JSON.parse(bytes.toString()),
+        workspaceKey,
+      )
+      return { study, hash: sha256(bytes) }
+    } catch (error) {
+      if (
+        error instanceof NewerStudyFormatError ||
+        error instanceof EvidenceIntegrityError
+      )
+        throw error
+      throw new EvidenceIntegrityError(
+        `Existing canonical study archive is invalid (${studyId}): ${String(error)}`,
+      )
+    }
   }
   return undefined
 }
@@ -151,9 +162,26 @@ export async function assertPointerContextAdvancesCanonical(
     MAX_RECORDING_CONTEXT_BYTES,
   )
   if (sha256(existingBytes) === sha256(contextBytes)) return
-  const existing = retainedRecordingContextSchema.parse(
-    JSON.parse(existingBytes.toString()),
-  )
+  let existing: RecordingContext
+  try {
+    const parsedExisting: unknown = JSON.parse(existingBytes.toString())
+    if (
+      parsedExisting &&
+      typeof parsedExisting === 'object' &&
+      'study' in parsedExisting
+    )
+      assertReadableStudyFormat(parsedExisting.study)
+    existing = retainedRecordingContextSchema.parse(parsedExisting)
+  } catch (error) {
+    if (
+      error instanceof NewerStudyFormatError ||
+      error instanceof EvidenceIntegrityError
+    )
+      throw error
+    throw new EvidenceIntegrityError(
+      `Existing canonical recording context is invalid: ${String(error)}`,
+    )
+  }
   try {
     assertContextAdvancesPrior(existing, staged)
   } catch (error) {
@@ -194,8 +222,15 @@ async function assertMonotonicPointerContext(
   )
 }
 
-/** Verifies that staged catalog metadata is a valid readable sidecar whose identity, checkpointed fields, and archive seal match `stagedStudy`. */
-function assertPointerMetadataMatchesArchive(options: {
+/**
+ * Verifies that staged or pointer-referenced catalog metadata is a valid readable sidecar whose identity, checkpointed fields, and archive seal match `stagedStudy`.
+ * Why it exists: shared by {@link assertMonotonicPointerCommit} during recovery and {@link LearningLibrary} pointer-backed reads (`catalogEntryFromPointer`, `checkpointFromPointer`) so forged metadata on a readable-version pointer is rejected consistently with {@link EvidenceIntegrityError} rather than certified as `validated` or misclassified as `newer`.
+ * @param options - Metadata bytes, study/workspace identity, archive seal facts, and decoded `stagedStudy`.
+ * @returns The validated metadata record.
+ * @throws {@link EvidenceIntegrityError} on any parse, version, identity, checkpoint-field, or seal mismatch.
+ * @example assertPointerMetadataMatchesArchive({ metadataBytes, studyId, workspaceKey, studyVersion, archiveHash, archiveByteLength, archiveMtimeMs, stagedStudy })
+ */
+export function assertPointerMetadataMatchesArchive(options: {
   metadataBytes: Buffer
   studyId: string
   workspaceKey: string
@@ -204,10 +239,33 @@ function assertPointerMetadataMatchesArchive(options: {
   archiveByteLength: number
   archiveMtimeMs?: number
   stagedStudy: RetainedStudy
-}): void {
-  const parsed: unknown = JSON.parse(options.metadataBytes.toString())
-  assertReadableStudyFormat(parsed)
-  const metadata = retainedStudyMetadataSchema.parse(parsed)
+}) {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(options.metadataBytes.toString())
+  } catch (error) {
+    throw new EvidenceIntegrityError(
+      `Committed study metadata failed JSON parsing: ${String(error)}`,
+    )
+  }
+  // Reject any version mismatch directly as integrity corruption before `assertReadableStudyFormat` so a forged `{ version: 99 }` sidecar on a readable-version pointer never masquerades as a newer Codebook study.
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !('version' in parsed) ||
+    parsed.version !== options.studyVersion
+  )
+    throw new EvidenceIntegrityError(
+      'Committed study metadata version disagrees with its commit pointer.',
+    )
+  let metadata: ReturnType<typeof retainedStudyMetadataSchema.parse>
+  try {
+    metadata = retainedStudyMetadataSchema.parse(parsed)
+  } catch (error) {
+    throw new EvidenceIntegrityError(
+      `Committed study metadata failed schema validation: ${String(error)}`,
+    )
+  }
   const { archive, ...checkpointedFields } = metadata
   const expectedFields = configuredStudyMetadataSchema
     .omit({ archive: true })
@@ -217,7 +275,6 @@ function assertPointerMetadataMatchesArchive(options: {
     options.archiveMtimeMs !== undefined &&
     archive.modifiedMs !== options.archiveMtimeMs
   if (
-    metadata.version !== options.studyVersion ||
     metadata.id !== options.studyId ||
     metadata.workspaceKey !== options.workspaceKey ||
     JSON.stringify(checkpointedFields) !== JSON.stringify(expectedFields) ||
@@ -228,6 +285,7 @@ function assertPointerMetadataMatchesArchive(options: {
     throw new EvidenceIntegrityError(
       'Committed study metadata disagrees with its archive.',
     )
+  return metadata
 }
 
 /** Decodes staged archive bytes and verifies that its identity and format version match the commit pointer. */

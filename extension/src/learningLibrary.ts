@@ -28,6 +28,7 @@ import {
   STUDY_ARCHIVE_UNAVAILABLE_MESSAGE,
 } from './constants'
 import {
+  EvidenceIntegrityError,
   NewerStudyFormatError,
   StudyArchiveUnavailableError,
   StudyRemovedWithItsRecordingError,
@@ -55,6 +56,7 @@ import type {
 import { type StudyCatalogEntry } from './studySchemas'
 import {
   assertAdvancesExistingCanonicalArchive,
+  assertPointerMetadataMatchesArchive,
   highestCanonicalArchiveVersion,
 } from './utils/assertMonotonicPointerCommit'
 import { assertReadableStudyFormat } from './utils/assertReadableStudyFormat'
@@ -580,6 +582,10 @@ export class LearningLibrary {
       pointer.archiveHash,
       MAX_STUDY_ARCHIVE_BYTES,
     )
+    if (archiveMember.bytes.length !== pointer.archiveByteLength)
+      throw new EvidenceIntegrityError(
+        'Committed study archive byte length disagrees with its commit pointer.',
+      )
     const format: ArchiveFormat = storage.format
     const pointerEntry: LibraryEntry = {
       id: entry.id,
@@ -589,19 +595,19 @@ export class LearningLibrary {
     }
     const unread = this.entryListedUnread(pointerEntry, archiveMember.stat)
     if (unread) return unread
+    const archiveStudy = this.parseArchiveBytes(
+      archiveMember.bytes,
+      entry.id,
+      storage.version,
+    )
     // Enforce same-format checkpoint ancestry on staged pointer reads so a stale rollback pointer rejected by recovery cannot be listed as validated.
     if (archiveMember.source === 'staged') {
-      const stagedStudy = this.parseArchiveBytes(
-        archiveMember.bytes,
-        entry.id,
-        storage.version,
-      )
       await assertAdvancesExistingCanonicalArchive(
         this.directory,
         entry.id,
         this.workspaceKey,
         pointer.archiveHash,
-        stagedStudy,
+        archiveStudy,
       )
     }
     if (
@@ -622,12 +628,16 @@ export class LearningLibrary {
       STUDY_METADATA_LIMIT_BYTES,
     )
     try {
-      const metadata = this.parseMetadataBytes(
-        metaMember.bytes,
-        entry.id,
-        pointer.studyVersion,
-      )
-      this.assertArchiveUnchanged(metadata.archive, archiveMember.stat)
+      const metadata = assertPointerMetadataMatchesArchive({
+        metadataBytes: metaMember.bytes,
+        studyId: entry.id,
+        workspaceKey: this.workspaceKey,
+        studyVersion: pointer.studyVersion,
+        archiveHash: pointer.archiveHash,
+        archiveByteLength: pointer.archiveByteLength,
+        archiveMtimeMs: archiveMember.stat.mtimeMs,
+        stagedStudy: archiveStudy,
+      })
       return {
         id: entry.id,
         profile: metadata.profile,
@@ -1181,6 +1191,10 @@ export class LearningLibrary {
       pointer.archiveHash,
       MAX_STUDY_ARCHIVE_BYTES,
     )
+    if (member.bytes.length !== pointer.archiveByteLength)
+      throw new EvidenceIntegrityError(
+        'Committed study archive byte length disagrees with its commit pointer.',
+      )
     const study = this.parseArchiveBytes(
       member.bytes,
       identity,
@@ -1347,11 +1361,16 @@ export class LearningLibrary {
       STUDY_METADATA_LIMIT_BYTES,
     )
     return this.qualifyCheckpointMetadata(study, async () => ({
-      metadata: this.parseMetadataBytes(
-        metaMember.bytes,
-        study.id,
-        storage.version,
-      ),
+      metadata: assertPointerMetadataMatchesArchive({
+        metadataBytes: metaMember.bytes,
+        studyId: study.id,
+        workspaceKey: this.workspaceKey,
+        studyVersion: storage.version,
+        archiveHash: pointer.archiveHash,
+        archiveByteLength: pointer.archiveByteLength,
+        archiveMtimeMs: stat.mtimeMs,
+        stagedStudy: study,
+      }),
       stat,
     }))
   }

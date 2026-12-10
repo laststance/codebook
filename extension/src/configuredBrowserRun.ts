@@ -54,6 +54,7 @@ import {
   MAX_EVENTS,
   MAX_QUEUED_EVIDENCE_BYTES,
   MAX_RETAINED_EVENT_BYTES,
+  MAX_SECRET_EPOCH_RETRIES,
   MILLISECONDS_PER_SECOND,
   OPERATION_SETTLE_BOUND_MS,
   REFERENCE_LENGTH_LIMIT,
@@ -546,6 +547,7 @@ import {
 import { sealAppLibraryStop } from './utils/sealAppLibraryStop'
 import { sealLibraryStop, type LibraryStopLayer } from './utils/sealLibraryStop'
 import { sealPagesServerStop } from './utils/sealPagesServerStop'
+import { StaleSecretSnapshotError } from './utils/secretWriteGate'
 import { selfDeclaredInspectionHint } from './utils/selfDeclaredInspectionHint'
 import {
   createPackedLibraryFiles,
@@ -18178,17 +18180,20 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           archivedModule.sourceMap,
         )
       }
-      const diskSnapshot = projectSnapshotForDisk(
-        snapshot,
-        this.definition.configuration,
-        [...this.snapshots, snapshot],
-        this.windowLearnerSecrets(),
-      )
-      await this.evidence.save(
-        `snapshot-${stop.participant}-${pause.generation}.json`,
-        diskSnapshot,
-      )
-      await this.evidence.save('snapshot.json', diskSnapshot)
+      await this.writeWithSecretPermit(async (secrets) => {
+        const diskSnapshot = projectSnapshotForDisk(
+          snapshot,
+          this.definition.configuration,
+          [...this.snapshots, snapshot],
+          secrets,
+        )
+        await this.evidence.save(
+          `snapshot-${stop.participant}-${pause.generation}.json`,
+          diskSnapshot,
+        )
+        await this.evidence.save('snapshot.json', diskSnapshot)
+        await this.evidence.flush()
+      })
     } catch (error) {
       current()
       this.snapshot = snapshot
@@ -19997,13 +20002,44 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         })),
     )
   }
+  /** Persists private evidence files under {@link SecretWriteGate} with bounded stale-epoch retries so a concurrent secret registration in another run never overtakes projection or disk writes. */
+  private async writeWithSecretPermit(
+    work: (secrets: ReadonlySet<string>) => Promise<void>,
+  ): Promise<void> {
+    const snapshotFn = this.options.control?.snapshotLearnerSecrets
+    const permitFn = this.options.control?.withSecretWritePermit
+    if (!snapshotFn || !permitFn) {
+      await work(this.windowLearnerSecrets())
+      return
+    }
+    for (let attempt = 0; ; attempt += 1) {
+      const secretSnapshot = snapshotFn()
+      const secrets = new Set<string>([
+        ...this.learnerSecrets,
+        ...secretSnapshot.secrets,
+      ])
+      try {
+        await permitFn(secretSnapshot, () => work(secrets))
+        return
+      } catch (error) {
+        if (
+          error instanceof StaleSecretSnapshotError &&
+          attempt + 1 < MAX_SECRET_EPOCH_RETRIES
+        )
+          continue
+        throw error
+      }
+    }
+  }
   /** Saves private run/definition evidence without changing public storage or learner understanding. @example await this.persist() */
   private async persist(): Promise<void> {
-    await this.evidence.save('runtime.json', {
-      ...projectRuntimeViewForDisk(this.view(), this.windowLearnerSecrets()),
-      host: this.options.host,
+    await this.writeWithSecretPermit(async (secrets) => {
+      await this.evidence.save('runtime.json', {
+        ...projectRuntimeViewForDisk(this.view(), secrets),
+        host: this.options.host,
+      })
+      await this.evidence.flush()
     })
-    await this.evidence.flush()
   }
   /**
    * Starts the pause hold, the deadline of a pause that is kept for the learner, called when a declared stop is accepted ({@link onEvent}), when a stack refresh confirmed the retained pause ({@link verifyStackRefresh}) and by {@link renewPauseHold}.

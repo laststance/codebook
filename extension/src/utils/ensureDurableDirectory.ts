@@ -104,8 +104,12 @@ export async function ensureDurableDirectory(
     createdDirs,
   )
   for (const dir of dirs) {
-    const stat = await lstat(dir, { bigint: true }).catch(() => undefined)
-    if (!stat?.isDirectory()) continue
+    const stat = await lstat(dir, { bigint: true })
+    if (!stat.isDirectory()) {
+      if (forceSync.has(dir))
+        throw new Error(`Durable storage path is not a directory: ${dir}.`)
+      continue
+    }
     const cacheKey =
       stat.ino !== 0n ? `${stat.dev}:${stat.ino}:${dir}` : undefined
     if (

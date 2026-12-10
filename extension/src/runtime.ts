@@ -551,6 +551,16 @@ export type RuntimeControl = Readonly<{
   learnerSecretsOfRuns?: () => ReadonlySet<string>
   /** Awaits exclusive secret registration on {@link StudyService}'s {@link SecretWriteGate} before a secret enters the page or response output. */
   registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>
+  /** Snapshots active window-wide learner secrets paired with the current monotonic secret epoch. */
+  snapshotLearnerSecrets?: () => {
+    readonly epoch: number
+    readonly secrets: ReadonlySet<string>
+  }
+  /** Runs a disk evidence write under a shared {@link SecretWriteGate} permit for `snapshot.epoch`, refusing with {@link StaleSecretSnapshotError} if a secret entered meanwhile. */
+  withSecretWritePermit?: <Value>(
+    snapshot: { readonly epoch: number; readonly secrets: ReadonlySet<string> },
+    work: () => Promise<Value>,
+  ) => Promise<Value>
 }>
 export type RuntimeSource = {
   source: string

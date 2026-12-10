@@ -680,9 +680,10 @@ test(
       response.writeHead(200)
       response.write('partial')
       void triggerServerFinPromise.then(() => {
-        response.socket?.end(() => {
+        response.socket?.once('close', () => {
           serverSocketEnded()
         })
+        response.socket?.end()
       })
     })
     await new Promise<void>((resolve) =>
@@ -706,6 +707,8 @@ test(
         earlyFinHookEntered()
         triggerServerFin()
         await serverSocketEndedPromise
+        // Yield one I/O turn so the client socket processes the premature FIN while `incoming` is paused inside onSetCookie.
+        await new Promise<void>((resolve) => setImmediate(resolve))
         await earlyFinHookGate
       },
     }).response.then(

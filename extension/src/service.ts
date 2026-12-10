@@ -5799,6 +5799,9 @@ export class StudyService {
             learnerSecretsOfRuns: () => this.learnerSecretsOfRuns(),
             registerLearnerSecrets: (values) =>
               this.registerLearnerSecrets(values),
+            snapshotLearnerSecrets: () => this.snapshotLearnerSecrets(),
+            withSecretWritePermit: (snapshot, work) =>
+              this.withSecretWritePermit(snapshot, work),
           },
         )
         const acquired = record.runtime.view()

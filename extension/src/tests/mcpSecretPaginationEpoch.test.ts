@@ -676,4 +676,30 @@ test('unpaged MCP resources stay single-pass without double-masking, redact coll
     ),
     true,
   )
+
+  // Act 4 & Assert 4 (Pass 3 Red Team #1 & Specialist #1): live /runs/<run>/events/0 redacts pre-secret capture and viewport 64-hex digests via maskJournalDetail and enforces maskedEpoch.
+  const preSecretDigest = 'dead9999'.repeat(8)
+  run.record.runtime!.evidence.record('capture.response-received', {
+    phase: 'after',
+    hash: preSecretDigest,
+  })
+  run.record.runtime!.evidence.record('viewport.sent', {
+    epoch: 'epoch-1',
+    id: 2,
+    hash: preSecretDigest,
+    phase: 'after',
+  })
+  await run.service.registerLearnerSecrets(['dead9999'])
+  const eventsUri = `codebook://${run.service.instanceId}/runs/${run.record.id}/events/0`
+  const eventsNative = await client.readResource({ uri: eventsUri })
+  const eventsText = (eventsNative.contents[0] as { text: string }).text
+  assert.equal(eventsText.includes('dead9999'), false)
+  assert.equal(eventsText.includes('[[masked]'), false)
+  const eventsParsed = JSON.parse(eventsText) as {
+    events: { type: string; detail?: { hash?: string } }[]
+  }
+  const viewportEvent = eventsParsed.events.find(
+    (entry) => entry.type === 'viewport.sent',
+  )
+  assert.equal(viewportEvent?.detail?.hash, REDACTION_MASK)
 })

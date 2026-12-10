@@ -29,6 +29,7 @@ import {
   findFirstWriteStudySecretLeak,
   hasNewlyKnownSecretInCapture,
   hasNewlyKnownSecretInStudyReason,
+  hasUnmaskedLearnerSecret,
 } from './hasNewlyKnownSecretInObservation'
 import { removeWriterRecordsOfSealedRecordings } from './removeWriterRecordsOfSealedRecordings'
 import { StaleSecretSnapshotError } from './secretWriteGate'
@@ -391,6 +392,33 @@ export async function commitStudyCheckpoint(options: {
   return committed ?? { archive: previewArchive }
 }
 
+/** Says whether a non-terminal archive's `reason` differs from `priorArchive.reason` solely because a later secret re-masked the same `rawReason` (including when truncation lengths or markers shifted). */
+function isRemaskedNonTerminalReason(
+  archive: RetainedStudy,
+  priorArchive: RetainedStudy,
+  rawReason: string | undefined,
+  secrets: ReadonlySet<string>,
+): boolean {
+  if (
+    priorArchive.terminal ||
+    priorArchive.reason === undefined ||
+    archive.reason === undefined ||
+    archive.reason === priorArchive.reason
+  )
+    return false
+  if (
+    formatMaskedBoundedText(priorArchive.reason, secrets, MAX_UI_TEXT_CHARS) ===
+    archive.reason
+  )
+    return true
+  return (
+    rawReason !== undefined &&
+    hasUnmaskedLearnerSecret(priorArchive.reason, secrets) &&
+    formatMaskedBoundedText(rawReason, secrets, MAX_UI_TEXT_CHARS) ===
+      archive.reason
+  )
+}
+
 /** Says whether a retry's projected archive and `checkpointRevision` match an already-committed `(priorArchive, previousContext)` pair on disk, including when a later secret re-masked an already-committed non-terminal reason. */
 function isAlreadyCommittedRevision(
   archive: RetainedStudy,
@@ -398,6 +426,7 @@ function isAlreadyCommittedRevision(
   previousContext: { hash: string; context: RecordingContext } | undefined,
   hasMatchedPriorContext: boolean,
   checkpointRevision: number,
+  rawReason: string | undefined,
   secrets: ReadonlySet<string>,
 ): boolean {
   if (
@@ -407,13 +436,12 @@ function isAlreadyCommittedRevision(
     previousContext.context.historyRevision !== checkpointRevision
   )
     return false
-  const reasonMatchesRemaskedPrior =
-    !priorArchive.terminal &&
-    priorArchive.reason !== undefined &&
-    archive.reason !== undefined &&
-    archive.reason !== priorArchive.reason &&
-    formatMaskedBoundedText(priorArchive.reason, secrets, MAX_UI_TEXT_CHARS) ===
-      archive.reason
+  const reasonMatchesRemaskedPrior = isRemaskedNonTerminalReason(
+    archive,
+    priorArchive,
+    rawReason,
+    secrets,
+  )
   // Normalize via JSON round-trip (matching `prepareStudyUnderLock`'s disk serialization) so explicit `undefined` optional properties do not defeat equality.
   const normalizedArchive: unknown = JSON.parse(
     JSON.stringify({
@@ -472,6 +500,7 @@ async function executeAtomicCheckpointCommit(options: {
             previousContext,
             hasMatchedPriorContext,
             checkpointRevision,
+            raw.rawReason,
             secretSnapshot.secrets,
           )
         ) {

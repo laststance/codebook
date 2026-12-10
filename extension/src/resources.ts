@@ -18,6 +18,7 @@ import {
   EVENT_DETAIL_LIMIT_BYTES,
   EVENT_PAGE_SIZE,
   IMAGE_LIMIT_BYTES,
+  REDACTION_MASK,
   REPOSITORY_RUN_TIMEOUT_MS,
   SOURCE_LIMIT_BYTES,
   NODE_TEST_MINIMUM_VITEST_MAJOR,
@@ -63,7 +64,9 @@ import { DEFAULT_SOURCE_MAP_LIMITS } from './sourceMapLimits'
 import { staticPageHelp } from './staticPageHelp'
 import { declaredStopOfSnapshot } from './utils/declaredStopOfSnapshot'
 import { describeStudy } from './utils/describeStudy'
+import { hasUnmaskedLearnerSecret } from './utils/hasNewlyKnownSecretInObservation'
 import { maskFactString } from './utils/maskFactString'
+import { maskJournalDetail } from './utils/maskJournalDetail'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
 import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
 import { maskSavedDebugSnapshot } from './utils/maskSavedDebugSnapshot'
@@ -166,6 +169,33 @@ function stopInspectionsOfLiveSnapshot(
         snapshotId,
       )?.stop.inspections ?? [])
     : []
+}
+
+/** Projects one run event for `/runs/<run>/events/<cursor>` in a single pass: redacts colliding capture/viewport digests via {@link maskJournalDetail} before size omission, redacts colliding `omittedDetail.sha256`, and masks non-detail event strings. */
+function projectEventForResource<
+  Event extends { type: string; detail?: unknown },
+>(event: Event, secrets: ReadonlySet<string>): Event {
+  const { detail, ...rest } = event
+  const maskedRest =
+    secrets.size > 0 ? maskLearnerSecretData(rest, secrets) : rest
+  const maskedDetail =
+    detail === undefined || secrets.size === 0
+      ? detail
+      : maskJournalDetail(event.type, detail, secrets)
+  if (
+    maskedDetail === undefined ||
+    Buffer.byteLength(JSON.stringify(maskedDetail)) <= EVENT_DETAIL_LIMIT_BYTES
+  ) {
+    return { ...maskedRest, detail: maskedDetail } as Event
+  }
+  const omitted = omittedDetail(maskedDetail)
+  return {
+    ...maskedRest,
+    detail:
+      secrets.size > 0 && hasUnmaskedLearnerSecret(omitted.sha256, secrets)
+        ? { ...omitted, sha256: REDACTION_MASK }
+        : omitted,
+  } as Event
 }
 
 /** Resolves only canonical instance/run resources, preserving historical captured bytes after runtime exit. @example await readResource(service, runUri) */
@@ -578,6 +608,8 @@ export async function readResource(
         'INVALID_REFERENCE',
         'Event cursor must be a nonnegative sequence number.',
       )
+    const secretSnapshot = service.snapshotLearnerSecrets()
+    assertSafeUnpagedResourceUri(uri, secretSnapshot.secrets)
     const cursor = Number(cursorText),
       events =
         record.profile === NODE_TEST_PROFILE ||
@@ -590,21 +622,20 @@ export async function readResource(
       .filter((event) => event.sequence > cursor)
       .slice(0, EVENT_PAGE_SIZE)
     const last = page.at(-1)?.sequence ?? cursor
-    return json({
-      events: page.map((event) => ({
-        ...event,
-        detail:
-          Buffer.byteLength(JSON.stringify(event.detail)) >
-          EVENT_DETAIL_LIMIT_BYTES
-            ? omittedDetail(event.detail)
-            : event.detail,
-      })),
-      nextUri: events.some((event) => event.sequence > last)
-        ? service.uri(record.id, `events/${last}`)
-        : undefined,
-      afterSequence: cursor,
-      lastSequence: last,
-    })
+    return {
+      ...json({
+        events: page.map((event) =>
+          projectEventForResource(event, secretSnapshot.secrets),
+        ),
+        nextUri: events.some((event) => event.sequence > last)
+          ? service.uri(record.id, `events/${last}`)
+          : undefined,
+        afterSequence: cursor,
+        lastSequence: last,
+      }),
+      masked: true,
+      maskedEpoch: secretSnapshot.epoch,
+    }
   }
   const nodeStopMatch =
     /^node-stops\/(0|[1-9]\d*)(?:\/source\/typescript)?(?:\/pages\/([a-f0-9]{64})\/(0|[1-9]\d*))?$/.exec(

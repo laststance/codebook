@@ -927,7 +927,7 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
   assert.equal(rollbackListEntry?.outcome, 'unverified')
   await unlink(commitPointerPath(directory, fullStudy.id))
 
-  // Act & Assert 2: forged staged metadata beside valid canonical archive hash is rejected by materializeCommitPointerUnderLock.
+  // Act & Assert 2: forged staged metadata beside valid canonical archive hash (both `{ version: 99 }` and schema-valid forged outcome/archive.hash) is rejected consistently by recovery, readCheckpoint, AND library.list (never certified validated or misclassified as newer).
   const canonicalArchiveBytes = await readFile(
     join(directory, `${fullStudy.id}.study.v${fullStudy.version}.json`),
   )
@@ -948,6 +948,7 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
     stagedMetadataFile: forgedMetaFile,
     metadataHash: sha256(forgedMetaBytes),
   }
+  await writeCommitPointer(directory, forgedMetaPointer)
   await assert.rejects(
     () =>
       withStorageLock(directory, () =>
@@ -955,8 +956,56 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
       ),
     EvidenceIntegrityError,
   )
+  const forgedV99List = (await library.list()).find(
+    (entry) => entry.id === fullStudy.id,
+  )
+  assert.equal(forgedV99List?.outcome, 'unverified')
+  assert.notEqual(forgedV99List?.format, 'newer')
+  const forgedV99Checkpoint = await library.readCheckpoint(fullStudy.id)
+  assert.equal(forgedV99Checkpoint.status, 'failed')
+  await unlink(commitPointerPath(directory, fullStudy.id))
 
-  // Act & Assert 3: same-revision divergent staged context is rejected by BOTH recovery AND RecordingStore.readContext pointer read.
+  // Schema-valid forged staged metadata with matching archive size/mtime but forged finalOutcome & archive.hash is rejected by recovery, list(), and readCheckpoint()!
+  const canonicalMetaOriginal = JSON.parse(
+    await readFile(
+      join(directory, `${fullStudy.id}.study.meta.v${fullStudy.version}.json`),
+      'utf8',
+    ),
+  ) as Record<string, unknown>
+  const forgedValidMetaFile = `${fullStudy.id}.staged.4.meta.json`
+  const forgedValidMetaBytes = JSON.stringify({
+    ...canonicalMetaOriginal,
+    finalOutcome: 'not-demonstrated',
+    archive: {
+      ...(canonicalMetaOriginal.archive as Record<string, unknown>),
+      hash: '0'.repeat(64),
+    },
+  })
+  await writeFile(join(directory, forgedValidMetaFile), forgedValidMetaBytes)
+  const forgedValidMetaPointer: StudyCommitPointer = {
+    ...forgedMetaPointer,
+    revision: 4,
+    stagedArchiveFile: `${fullStudy.id}.staged.4.archive.json`,
+    stagedMetadataFile: forgedValidMetaFile,
+    metadataHash: sha256(forgedValidMetaBytes),
+  }
+  await writeCommitPointer(directory, forgedValidMetaPointer)
+  await assert.rejects(
+    () =>
+      withStorageLock(directory, () =>
+        materializeCommitPointerUnderLock(directory, forgedValidMetaPointer),
+      ),
+    EvidenceIntegrityError,
+  )
+  const forgedValidList = (await library.list()).find(
+    (entry) => entry.id === fullStudy.id,
+  )
+  assert.equal(forgedValidList?.outcome, 'unverified')
+  const forgedValidCheckpoint = await library.readCheckpoint(fullStudy.id)
+  assert.equal(forgedValidCheckpoint.status, 'failed')
+  await unlink(commitPointerPath(directory, fullStudy.id))
+
+  // Act & Assert 3: same-revision divergent staged context, higher-revision context dropping prior pausedIntervals/phases, and mismatched pointer context archive are rejected by BOTH recovery AND RecordingStore.readContext pointer read.
   const divergentContext = {
     ...savedRev2Context.context,
     phases: savedRev2Context.context.phases.map((phase, index) =>
@@ -1003,6 +1052,70 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
     EvidenceIntegrityError,
   )
   await unlink(commitPointerPath(directory, fullStudy.id))
+
+  // Higher-revision context (historyRevision: 3) that alters prior interpretationAvailability is rejected by BOTH recovery AND pointer read!
+  const droppedHistoryContext = {
+    ...savedRev2Context.context,
+    historyRevision: 3,
+    interpretationAvailability:
+      savedRev2Context.context.interpretationAvailability.map((entry, index) =>
+        index === 0
+          ? { ...entry, elapsedMs: fullStudy.observations[0]!.elapsedMs + 500 }
+          : entry,
+      ),
+  }
+  const droppedHistoryFile = 'context.staged.3.json'
+  const droppedHistoryBytes = Buffer.from(JSON.stringify(droppedHistoryContext))
+  await writeFile(join(recordingDir, droppedHistoryFile), droppedHistoryBytes)
+  const droppedHistoryPointer: StudyCommitPointer = {
+    ...divergentCtxPointer,
+    revision: 3,
+    stagedArchiveFile: `${fullStudy.id}.staged.3.archive.json`,
+    stagedMetadataFile: `${fullStudy.id}.staged.3.meta.json`,
+    stagedContextFile: droppedHistoryFile,
+    contextHash: sha256(droppedHistoryBytes),
+  }
+  await writeCommitPointer(directory, droppedHistoryPointer)
+  await assert.rejects(
+    () =>
+      withStorageLock(directory, () =>
+        materializeCommitPointerUnderLock(directory, droppedHistoryPointer),
+      ),
+    EvidenceIntegrityError,
+  )
+  await assert.rejects(
+    () => recordings.readContext(fullStudy.id),
+    EvidenceIntegrityError,
+  )
+  await unlink(commitPointerPath(directory, fullStudy.id))
+
+  // Schema-valid version:1 studyVersion:29 pointer on recordings.v3 throws NewerStudyFormatError (not ZodError) in RecordingStore.readContext!
+  const validFutureV1Id =
+    'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee_ffffffff-ffff-4fff-8fff-ffffffffffff'
+  await writeCommitPointer(directory, {
+    version: 1,
+    studyId: validFutureV1Id,
+    workspaceKey: fullStudy.workspaceKey,
+    revision: 1,
+    studyVersion: 29,
+    archiveFile: `${validFutureV1Id}.study.v29.json`,
+    stagedArchiveFile: `${validFutureV1Id}.staged.1.archive.json`,
+    archiveHash: sha256('{"version":29}'),
+    archiveByteLength: 14,
+    metadataFile: `${validFutureV1Id}.study.meta.v29.json`,
+    stagedMetadataFile: `${validFutureV1Id}.staged.1.meta.json`,
+    metadataHash: sha256('{"version":29}'),
+    recordingDirectory: `recordings.v3/${validFutureV1Id}`,
+    contextFile: RECORDING_CONTEXT_FILE,
+    stagedContextFile: 'context.staged.1.json',
+    contextHash: sha256('{"version":3}'),
+  })
+  await assert.rejects(
+    () => recordings.readContext(validFutureV1Id),
+    (error: unknown) =>
+      error instanceof NewerStudyFormatError && error.savedFormat === 29,
+  )
+  await unlink(commitPointerPath(directory, validFutureV1Id))
 
   // Act & Assert 4: future version: 2 pointer AND extended version: 1 studyVersion: 29 pointer (with new field + recordings.v4) classify as NewerStudyFormatError / format:'newer' everywhere and never delete.
   const futureV2Id =

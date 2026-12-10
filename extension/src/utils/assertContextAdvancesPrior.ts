@@ -163,6 +163,13 @@ export function assertContextAdvancesPrior(
       )
     )
       throw new Error('Recorded interpretation availability changed.')
+  for (const prior of previous.pausedIntervals ?? [])
+    if (
+      !(context.pausedIntervals ?? []).some((value) =>
+        isDeepStrictEqual(prior, value),
+      )
+    )
+      throw new Error('Recorded paused interval changed.')
   assertRecordedPhasesAdvance(previous.phases, context.phases)
   assertRecordedObservationsAdvance(
     previous.study.observations,
