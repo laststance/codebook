@@ -14958,12 +14958,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         prepared = await prepare()
       }
       const hooks = this.operationHooks(index, operation)
-      // Every image path is gated from before the secret is typed (ENG-5); a control that is no safe password control gets no input.
-      if (prepared.isSecret && operation.kind === 'text') {
-        if (learnerSecret !== undefined)
-          await this.registerLearnerSecret(learnerSecret)
-        await this.armSecretGate(index, operation.selector, learnerSecret)
-      }
+      await this.armSecretGateIfRequired(
+        index,
+        operation,
+        prepared,
+        learnerSecret,
+      )
       await prepared.send({
         ...hooks,
         beforeInput: () => {
@@ -14979,6 +14979,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       throw this.refusalOfOperationFailure(index, error, hookFailure)
     }
     this.settleOperation(index)
+  }
+
+  /** Arms the secret frame gate (and ensures `learnerSecret` is registered) before typing into a secret text control. */
+  private async armSecretGateIfRequired(
+    index: number,
+    operation: RepositoryOperation,
+    prepared: PreparedOperation,
+    learnerSecret: string | undefined,
+  ): Promise<void> {
+    if (!prepared.isSecret || operation.kind !== 'text') return
+    if (learnerSecret !== undefined)
+      await this.registerLearnerSecret(learnerSecret)
+    await this.armSecretGate(index, operation.selector, learnerSecret)
   }
 
   /**

@@ -13,9 +13,8 @@ import {
 
 import { currentStorageOwner } from './currentStorageOwner'
 import { describeKeptStorageLock } from './describeKeptStorageLock'
-import { describeNoStorageFolder } from './describeNoStorageFolder'
 import { describeRefusedStorageLock } from './describeRefusedStorageLock'
-import { ensureDurableDirectory } from './ensureDurableDirectory'
+import { ensureDurableStorageFolder } from './ensureDurableDirectory'
 import { isSameStorageMachine } from './isSameStorageMachine'
 import { placeStorageLock } from './placeStorageLock'
 import {
@@ -273,16 +272,7 @@ async function takeBackOwnLeftover(
  * @example await makeStorageFolder('/storage/learning')
  */
 async function makeStorageFolder(directory: string): Promise<void> {
-  const refusedCreation: unknown = await ensureDurableDirectory(directory).then(
-    () => undefined,
-    (error: unknown) => error,
-  )
-  const standing = await lstat(directory).catch(() => undefined)
-  if (standing && !standing.isDirectory())
-    throw new Error(
-      describeNoStorageFolder('Learning storage', directory, standing),
-    )
-  if (refusedCreation !== undefined) throw refusedCreation
+  await ensureDurableStorageFolder('Learning storage', directory)
 }
 
 /**

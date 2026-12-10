@@ -3,6 +3,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 
 import { PRIVATE_DIRECTORY_MODE } from '../constants'
 
+import { describeNoStorageFolder } from './describeNoStorageFolder'
 import { syncDirectory } from './syncDirectory'
 import { systemErrorCode } from './systemErrorCode'
 
@@ -148,4 +149,31 @@ export async function ensureDurableDirectory(
     await syncDirectory(resolved.path)
     if (cacheKey !== undefined) syncedDirectoryKeys.add(cacheKey)
   }
+}
+
+/**
+ * Ensures a private storage folder exists durably and refuses any symlink or non-directory at `directoryPath` using {@link describeNoStorageFolder}.
+ * Why it exists: {@link withStorageLock} and {@link RecordingStore} share identical non-directory refusal semantics so learners see actionable guidance rather than generic filesystem or sync errors.
+ * @param subject - Storage folder label ("Learning storage" or "Recording root").
+ * @param directoryPath - The storage folder to create and flush.
+ * @param durableRoot - Optional known-durable ancestor root to flush from.
+ * @throws An Error worded by {@link describeNoStorageFolder} when a symlink or non-directory stands at `directoryPath`, or any underlying creation/sync failure.
+ * @example await ensureDurableStorageFolder('Recording root', '/storage/learning/recordings.v3', '/storage/learning')
+ */
+export async function ensureDurableStorageFolder(
+  subject: string,
+  directoryPath: string,
+  durableRoot?: string,
+): Promise<void> {
+  const refusedCreation: unknown = await ensureDurableDirectory(
+    directoryPath,
+    durableRoot,
+  ).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  const standing = await lstat(directoryPath).catch(() => undefined)
+  if (standing && !standing.isDirectory())
+    throw new Error(describeNoStorageFolder(subject, directoryPath, standing))
+  if (refusedCreation !== undefined) throw refusedCreation
 }

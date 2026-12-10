@@ -87,7 +87,7 @@ import { atomicPrivateWrite } from './utils/atomicPrivateWrite'
 import { currentStorageOwner } from './utils/currentStorageOwner'
 import { decodeRetainedStudy } from './utils/decodeRetainedStudy'
 import { describeNoStorageFolder } from './utils/describeNoStorageFolder'
-import { ensureDurableDirectory } from './utils/ensureDurableDirectory'
+import { ensureDurableStorageFolder } from './utils/ensureDurableDirectory'
 import {
   fullLibraryMessage,
   type StudyRemovalAvailability,
@@ -1160,6 +1160,37 @@ export class RecordingStore {
     }
   }
 
+  /** Checks whether `candidate` matches `context.study` and `context.studyHash` for `studyId`. */
+  private archiveMatchesContext(
+    studyId: string,
+    context: RecordingContext,
+    candidate: RetainedStudy,
+  ): boolean {
+    const { captures: _captures, ...compact } = candidate
+    return (
+      candidate.id === studyId &&
+      context.studyHash === sha256(JSON.stringify(candidate)) &&
+      isDeepStrictEqual(context.study, compact)
+    )
+  }
+
+  /** Checks whether an optional candidate archive matches `context` and forms a valid monotonic checkpoint ancestor of `primary`. */
+  private isVerifiedAncestorForContext(
+    studyId: string,
+    context: RecordingContext,
+    primary: RetainedStudy,
+    candidate: RetainedStudy | undefined,
+  ): candidate is RetainedStudy {
+    if (!candidate || !this.archiveMatchesContext(studyId, context, candidate))
+      return false
+    try {
+      assertStudyCheckpoint(candidate, primary)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   /** Matches `context.studyHash` against the verified primary archive, or a verified monotonic checkpoint ancestor (`verified-archive.json` or a retained strictly-older-format archive of `studyId`). */
   private async matchArchiveForContext(
     studyId: string,
@@ -1168,23 +1199,7 @@ export class RecordingStore {
     primary: RetainedStudy,
     expectedVerifiedHash?: string,
   ): Promise<RetainedStudy> {
-    const matches = (candidate: RetainedStudy): boolean => {
-      const { captures: _captures, ...compact } = candidate
-      return (
-        candidate.id === studyId &&
-        context.studyHash === sha256(JSON.stringify(candidate)) &&
-        isDeepStrictEqual(context.study, compact)
-      )
-    }
-    const isAncestorOfPrimary = (candidate: RetainedStudy): boolean => {
-      try {
-        assertStudyCheckpoint(candidate, primary)
-        return true
-      } catch {
-        return false
-      }
-    }
-    if (matches(primary)) {
+    if (this.archiveMatchesContext(studyId, context, primary)) {
       assertPairedFormat28Captures(primary, context)
       return primary
     }
@@ -1194,7 +1209,9 @@ export class RecordingStore {
       recordingVersion,
       expectedVerifiedHash,
     )
-    if (verified && matches(verified) && isAncestorOfPrimary(verified)) {
+    if (
+      this.isVerifiedAncestorForContext(studyId, context, primary, verified)
+    ) {
       assertPairedFormat28Captures(verified, context)
       return verified
     }
@@ -1210,7 +1227,9 @@ export class RecordingStore {
         studyId,
         storage.version,
       )
-      if (candidate && matches(candidate) && isAncestorOfPrimary(candidate)) {
+      if (
+        this.isVerifiedAncestorForContext(studyId, context, primary, candidate)
+      ) {
         assertPairedFormat28Captures(candidate, context)
         return candidate
       }
@@ -1708,20 +1727,11 @@ export class RecordingStore {
         (format) => format.version === version,
       )!,
       directory = join(this.learningDirectory, storage.directory)
-    // Match `makeStorageFolder` so a symlink or non-directory at the recording root always surfaces `describeNoStorageFolder` instead of a generic creation or sync refusal.
-    const refusedCreation: unknown = await ensureDurableDirectory(
+    await ensureDurableStorageFolder(
+      'Recording root',
       directory,
       this.learningDirectory,
-    ).then(
-      () => undefined,
-      (error: unknown) => error,
     )
-    const standing = await lstat(directory).catch(() => undefined)
-    if (standing && !standing.isDirectory())
-      throw new Error(
-        describeNoStorageFolder('Recording root', directory, standing),
-      )
-    if (refusedCreation !== undefined) throw refusedCreation
   }
 }
 
