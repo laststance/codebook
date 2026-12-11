@@ -2827,6 +2827,22 @@ export class OwnedNodeTestRun {
     }
   }
 
+  /** Releases the owned output terminal's column within the remaining stop deadline once `disposeOutputTerminalForRetry()` succeeded. */
+  private async releaseOutputTerminalPlaceIfDisposed(
+    startedAtMs: number,
+    terminalFailure: unknown,
+  ): Promise<void> {
+    if (terminalFailure || !this.releaseOutputTerminalPlace) return
+    const releaseTerminalPlace = this.releaseOutputTerminalPlace
+    this.releaseOutputTerminalPlace = undefined
+    await releaseTerminalPlace({
+      timeoutMs: Math.max(
+        0,
+        NODE_SERVER_STOP_DEADLINE_MS - (performance.now() - startedAtMs),
+      ),
+    })
+  }
+
   /**
    * Stops the run's debug sessions and releases its CDP connection, breakpoint, output terminal, test process group, every Vitest listing that was not released and private report folder; the body of {@link release}, run again after a failure, so each step is one that can be repeated.
    * A run again stops no session that has ended, and stops one that started after the failure: the run hears of ended and of new sessions until a release has succeeded, and an ended one leaves `active`, a new one joins it. VS Code (1.120 to 1.142) stops an ended session that its debug model still lists without a refusal, but refuses one it no longer lists with "debug session not found", and it drops an ended session, and only an ended one, when a newer session of its name starts: a retry that stopped such a session again would fail for good, and every `codebook_start` would answer BUSY until a reload.
@@ -2850,15 +2866,10 @@ export class OwnedNodeTestRun {
     } catch (error) {
       processFailure = error
     }
-    const releaseTerminalPlace = this.releaseOutputTerminalPlace
-    this.releaseOutputTerminalPlace = undefined
-    if (releaseTerminalPlace)
-      await releaseTerminalPlace({
-        timeoutMs: Math.max(
-          0,
-          NODE_SERVER_STOP_DEADLINE_MS - (performance.now() - startedAtMs),
-        ),
-      })
+    await this.releaseOutputTerminalPlaceIfDisposed(
+      startedAtMs,
+      terminalFailure,
+    )
     // A listing that may still run is the run's to release: while one cannot be confirmed as ended the release fails, so the next stop tries it again and no next run starts beside it.
     if (!processFailure)
       await releaseVitestListings(this.unreleasedListings).catch(

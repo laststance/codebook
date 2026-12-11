@@ -25,12 +25,16 @@ function scheduleNativeTimeout(
   return (): void => clearTimeout(timer)
 }
 
-/** Runs a terminal disposal without letting host disposal errors skip placement release or trigger unhandled rejections. */
-function safeDisposeTerminal(terminal: { dispose(): void } | undefined): void {
+/** Disposes `terminal` safely, returning `true` when already absent or disposed without error and `false` when native `dispose()` threw so callers can retry. */
+function safeDisposeTerminal(
+  terminal: { dispose(): void } | undefined,
+): boolean {
+  if (!terminal) return true
   try {
-    terminal?.dispose()
+    terminal.dispose()
+    return true
   } catch {
-    // Best-effort disposal: placement release must still run.
+    return false
   }
 }
 
@@ -170,6 +174,7 @@ function awaitOptionalBoundWithAbort(
 interface OpenedRunOutputTerminal {
   writeText(text: string): void
   close(bound?: OutputTerminalCloseBound): Promise<void>
+  readonly isDisposed?: () => boolean
 }
 
 /** Input to {@link openBestEffortOutputTerminal} for script and server runs. */
@@ -202,19 +207,25 @@ interface OpenNodeTestOutputTerminalInput {
   readonly onPlacementFallback: (error: unknown) => void
 }
 
-/** Wraps an opened best-effort terminal and its placement into an idempotent close/write handle. */
+/** Wraps an opened best-effort terminal and its placement into an idempotent close/write handle that retries a throwing native `terminal.dispose()` before releasing its column and confirms programmatic disposal via `noteTerminalClosed`. */
 function createOpenedRunOutputHandle(
   activeTerminal: RunOutputTerminal,
   activePlacement: OutputTerminalPlacement,
 ): OpenedRunOutputTerminal {
+  let terminalDisposed = false
   let closePromise: Promise<void> | undefined
+  const ensureDisposed = (): boolean => {
+    if (!terminalDisposed)
+      terminalDisposed = safeDisposeTerminal(activeTerminal)
+    return terminalDisposed
+  }
   return {
     writeText: (text: string): void => activeTerminal.writeText(text),
+    isDisposed: (): boolean => terminalDisposed,
     close: (bound?: OutputTerminalCloseBound): Promise<void> => {
-      closePromise ??= (async () => {
-        safeDisposeTerminal(activeTerminal)
-        await safeReleasePlacement(activePlacement)
-      })()
+      if (!ensureDisposed()) return Promise.resolve()
+      activePlacement.noteTerminalClosed?.()
+      closePromise ??= safeReleasePlacement(activePlacement)
       return awaitOptionalBound(closePromise, bound)
     },
   }
@@ -431,8 +442,10 @@ export class ProcessOutputTerminalSlot {
     })
     if (!opened) return
     if (this.closed) {
-      // Hand off to `pendingRelease` without blocking `open()` unboundedly so `close(bound)` bounds the wait.
-      this.pendingRelease = opened.close()
+      // Hand off to `pendingRelease` without blocking `open()` unboundedly so `close(bound)` bounds the wait; retain `surface` if native disposal threw so a later `close()` retries it.
+      const release = opened.close()
+      if (opened.isDisposed?.() === false) this.surface = opened
+      else this.pendingRelease = release
       return
     }
     this.surface = opened
@@ -443,7 +456,7 @@ export class ProcessOutputTerminalSlot {
     this.surface?.writeText(text)
   }
 
-  /** Waits for any in-flight open and handed-off abort release, then disposes the terminal and releases any owned empty editor group. */
+  /** Waits for any in-flight open and handed-off abort release, then disposes the terminal and releases any owned empty editor group (retaining `surface` for retry if native disposal threw). */
   private async closeWhenReady(): Promise<void> {
     const inFlight = this.opening
     if (inFlight) await inFlight.catch(() => undefined)
@@ -455,10 +468,14 @@ export class ProcessOutputTerminalSlot {
     }
     const surface = this.surface
     if (!surface) return
-    this.surface = undefined
     await Promise.resolve()
       .then(() => surface.close())
       .catch(() => undefined)
+    if (surface.isDisposed?.() === false) {
+      this.closing = undefined
+      return
+    }
+    this.surface = undefined
   }
 
   /** Disposes the terminal and awaits release of any owned empty editor group across all callers (bounded by `bound` when supplied while letting background retirement continue safely). */

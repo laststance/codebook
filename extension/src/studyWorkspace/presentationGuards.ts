@@ -1403,8 +1403,12 @@ export class PresentationGuards {
     const heldUri = this.textTabUriHeldByAnotherPart(activeTab, group)
     // Beside a request no pane's control made a Study pane's or owned output-terminal tab named without an active pane is held by the chat, as a learner's file is (rows 628, 638); a moved pane's tab may be a preview, which says nothing of the chat. The Repository Wiki's tab named while its panel is not active is held by the chat for every request (row 680).
     const paneHeldByChat =
-      this.isOwnedPaneHeldByChat(group, activeTab, withoutPanePress) ||
-      this.isWikiTabWithoutKeyboard(activeTab)
+      this.isOwnedPaneHeldByChat(
+        group,
+        activeTab,
+        withoutPanePress,
+        namesEmptyGroupHeldByChat,
+      ) || this.isWikiTabWithoutKeyboard(activeTab)
     // Cursor's Agent chat input has the keyboard while the editor names a main group that shows no tab at all (the empty destination of a run's stop files, Cycle 0134 N3 round 2): no tab is remembered, and the chat itself gets the keyboard back.
     const emptyGroupHeldByChat =
       namesEmptyGroupHeldByChat &&
@@ -2211,16 +2215,28 @@ export class PresentationGuards {
     )
   }
 
-  /** Reports whether `activeTab` in `group` is a Codebook Study pane or chat-held owned output terminal named while Cursor's Agent chat holds keyboard focus (for `withoutPanePress` entries). */
+  /** Reports whether `activeTab` is a chat-held owned output terminal eligible for chat-focus retention. */
+  private isEligibleChatHeldOutputTerminal(
+    group: vscode.TabGroup,
+    activeTab: vscode.Tab,
+    eligible: boolean,
+  ): boolean {
+    return eligible && this.isChatHeldOutputTerminalTab(group, activeTab)
+  }
+
+  /** Reports whether `activeTab` in `group` is a Codebook Study pane (for `withoutPanePress` entries) or a chat-held owned output terminal (for `withoutPanePress` or `namesEmptyGroupHeldByChat` entries such as `StudyWorkspace.open()`). */
   private isOwnedPaneHeldByChat(
     group: vscode.TabGroup,
     activeTab: vscode.Tab | undefined,
     withoutPanePress: boolean,
+    namesEmptyGroupHeldByChat: boolean,
   ): boolean {
-    if (!withoutPanePress || !activeTab) return false
-    return (
-      this.isStudyPaneInput(activeTab.input) ||
-      this.isChatHeldOutputTerminalTab(group, activeTab)
+    if (!activeTab) return false
+    if (withoutPanePress && this.isStudyPaneInput(activeTab.input)) return true
+    return this.isEligibleChatHeldOutputTerminal(
+      group,
+      activeTab,
+      withoutPanePress || namesEmptyGroupHeldByChat,
     )
   }
 

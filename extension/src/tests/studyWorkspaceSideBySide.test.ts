@@ -2320,10 +2320,12 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         assert.equal(harness.groups[0]!.locked, true)
         terminal.dispose()
 
-        // Act: dispose() sets disposed = true before awaiting close(); teardown retirement must still drain and unlock Column 1
+        // Act: start placement.release() while dispose() sets disposed = true before close() drains; interrupted queued retirement must preserve tracking so dispose()'s close-time pass still unlocks Column 1
+        const queuedRelease = placement.release()
         await harness.reader.dispose()
+        await queuedRelease
 
-        // Assert: sole empty column was unlocked cleanly instead of skipped by withRetirementQueue
+        // Assert: sole empty column was unlocked cleanly instead of orphaned by finishOwnedOutputTerminalRetirement catch
         assert.equal(harness.groups[0]!.locked, false)
       } finally {
         terminal?.dispose()
@@ -2551,7 +2553,11 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
 
         term1.dispose()
         term2.dispose()
+        // Case A2: After Run 2 locks Column 1, releasing Run 1 must preserve Cursor Agent chat focus and NEVER re-lock a learner's manual unlock
+        chat.focusTab()
         await p1.release()
+        assert.equal(chat.focused(), true)
+        assert.equal(harness.groups[0]!.locked, true)
         await p2.release()
 
         // Case B: Run 3 aborts right after unlockEditorGroup while window is unfocused (deferred relock leaves group unlocked); Run 4 must succeed under Cursor stale chat focus
@@ -2670,8 +2676,11 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         )
         if (col2B) await harnessB.editor.window.tabGroups.close(col2B, true)
         let unlockCalls = 0
+        let focusFirstCalls = 0
         let suppressUnlock = true
         harnessB.editor.commands.executeCommand = async (...args) => {
+          if (args[0] === 'workbench.action.focusFirstEditorGroup')
+            focusFirstCalls += 1
           if (args[0] === 'workbench.action.unlockEditorGroup') {
             unlockCalls += 1
             if (suppressUnlock) return undefined
@@ -2691,11 +2700,17 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
           'second stale unlock attempt',
           500,
         )
-        // Cycle 3 must NOT auto-schedule a third focus-stealing attempt
+        // Wait for Attempt 2's retirement turn to settle completely before testing Cycle 3
+        await waitUntil(
+          () => harnessB.windowFocusListeners() === 0,
+          'retry cap clears window focus listener',
+          500,
+        )
+        // Cycle 3 must NOT auto-schedule a third focus-stealing attempt (0 focusFirstEditorGroup calls, 0 unlockCalls)
+        const focusBeforeCycle3 = focusFirstCalls
         harnessB.changeWindowFocus(false)
         harnessB.changeWindowFocus(true)
-        await Promise.resolve()
-        await Promise.resolve()
+        assert.equal(focusFirstCalls, focusBeforeCycle3)
         assert.equal(unlockCalls, 2)
         // Explicit close() still retains ownership and unlocks Column 1 once unlock succeeds
         suppressUnlock = false
@@ -2879,6 +2894,59 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         harnessC.editor.commands.executeCommand = origCmdC
         termC?.dispose()
         await harnessC.close()
+      }
+
+      // Arrange (Case D): unrelated floating editor window in Column 4 beside Column-1 owned output terminal, verified Column-2 source, and Column-3 Agent chat must NOT block Study adoption
+      const harnessD = await workspaceHarness(false, true)
+      harnessD.acknowledgeContext()
+      await harnessD.reader.attach(harnessD.service)
+      readerSeams(harnessD).stopOwnTimer()
+      harnessD.useHostAppName('Cursor')
+      harnessD.replaceGroupObjectsOnTabChanges()
+      harnessD.leavePaneFocusUnreportedBesideChat()
+      harnessD.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+      harnessD.focusMutableDraft('actions.ts', 1)
+      const chatD = harnessD.addSeparateEditorPart()
+      chatD.focusTab()
+      let termD: RunOutputTerminal | undefined
+      try {
+        const placementD =
+          await harnessD.reader.presentation.prepareOutputTerminalPlace!()
+        const nameD = 'Codebook · Script output floatok1'
+        termD = new RunOutputTerminal({
+          name: nameD,
+          editor: harnessD.editor as unknown as ConstructorParameters<
+            typeof RunOutputTerminal
+          >[0]['editor'],
+          location: { viewColumn: placementD.viewColumn, preserveFocus: true },
+          strictSequence: false,
+        })
+        await termD.ready(new AbortController().signal)
+        await placementD.finalizeAfterOpen(undefined, nameD)
+        harnessD.addFloatingEditorWindow(['notes.ts'])
+        // Keep contiguous view columns [1 (terminal), 2 (actions.ts), 3 (Agent chat), 4 (floating notes.ts)] because `nativeGroup(4, true)` shifts separateEditorPart past a gap at 3.
+        const chatGroupD = harnessD.groups.find((group) =>
+          group.tabs.some((tab) => tab.label.includes('Agent')),
+        )!
+        const floatGroupD = harnessD.groups.find((group) =>
+          group.tabs.some((tab) => tab.label === 'notes.ts'),
+        )!
+        chatGroupD.viewColumn = 3
+        floatGroupD.viewColumn = 4
+        chatD.focusTab()
+        await harnessD.reader.presentation.createViewport(
+          'live-adopt-beside-unrelated-float',
+          () => {},
+          () => {},
+          'normal',
+        )
+        assert.equal(harnessD.panelColumn('codebook.scopedBrowser'), 1)
+        assert.equal(chatD.focused(), true)
+        termD.dispose()
+        await placementD.release()
+      } finally {
+        termD?.dispose()
+        await harnessD.close()
       }
     },
   )
