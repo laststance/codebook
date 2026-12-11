@@ -3120,6 +3120,84 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         await soleAutoHarness.close()
       }
 
+      // Arrange (Case 1C): Terminal opened in a sole group (`tabGroups.all.length === 1`, so host did NOT auto-lock), then a separate chat group appears before retry -> must reject instead of falsely confirming auto-lock
+      const topologyShiftHarness = await workspaceHarness(false)
+      await topologyShiftHarness.reader.attach(topologyShiftHarness.service)
+      readerSeams(topologyShiftHarness).stopOwnTimer()
+      topologyShiftHarness.useHostAppName('Cursor')
+      topologyShiftHarness.replaceGroupObjectsOnTabChanges()
+      topologyShiftHarness.leavePaneFocusUnreportedBesideChat()
+      topologyShiftHarness.useNativeLayout({
+        orientation: 0,
+        groups: [{ size: 1100 }],
+      })
+      const soleDraft = topologyShiftHarness.focusMutableDraft('actions.ts', 1)
+      topologyShiftHarness.closeEmptiedGroupAtInsertion()
+      for (const tab of topologyShiftHarness.groups.flatMap((group) => [
+        ...group.tabs,
+      ]))
+        if (tab !== soleDraft.tab) topologyShiftHarness.closeTabByHand(tab)
+      topologyShiftHarness.closeTabByHand(soleDraft.tab)
+      let topologyShiftTerm: RunOutputTerminal | undefined
+      const origTopoExecute =
+        topologyShiftHarness.editor.commands.executeCommand.bind(
+          topologyShiftHarness.editor.commands,
+        )
+      try {
+        const placementTopo =
+          await topologyShiftHarness.reader.presentation
+            .prepareOutputTerminalPlace!()
+        assert.equal(topologyShiftHarness.groups.length, 1)
+        const nameTopo = 'Codebook · Test output autolock1c'
+        topologyShiftTerm = new RunOutputTerminal({
+          name: nameTopo,
+          editor:
+            topologyShiftHarness.editor as unknown as ConstructorParameters<
+              typeof RunOutputTerminal
+            >[0]['editor'],
+          location: {
+            viewColumn: placementTopo.viewColumn,
+            preserveFocus: false,
+          },
+          strictSequence: false,
+        })
+        await topologyShiftTerm.ready(new AbortController().signal)
+        assert.equal(topologyShiftHarness.groups.length, 1)
+        let lockAttempts = 0
+        topologyShiftHarness.editor.commands.executeCommand = async (
+          command: string,
+          ...args: unknown[]
+        ): Promise<unknown> => {
+          if (command === 'workbench.action.lockEditorGroup') {
+            lockAttempts++
+            if (lockAttempts === 1) {
+              // Simulate a separate chat group opening right as Attempt 1 runs, leaving Column 1 unlocked and unreported
+              topologyShiftHarness.addSeparateEditorPart()
+              return undefined
+            }
+            // Attempt 2 also reports no lock change while Cursor reports stale chat focus behind Column 1
+            return undefined
+          }
+          return origTopoExecute(command, ...args)
+        }
+        await assert.rejects(
+          () => placementTopo.finalizeAfterOpen(undefined, nameTopo),
+          /Native focus changed before the output terminal group could be locked\./,
+        )
+        assert.equal(lockAttempts, 2)
+        const topoCol1 = topologyShiftHarness.groups.find(
+          (group) => group.viewColumn === 1,
+        )
+        assert.ok(topoCol1)
+        assert.equal(Boolean(topoCol1.locked), false)
+        topologyShiftTerm.dispose()
+        await placementTopo.release()
+      } finally {
+        topologyShiftHarness.editor.commands.executeCommand = origTopoExecute
+        topologyShiftTerm?.dispose()
+        await topologyShiftHarness.close()
+      }
+
       // Arrange (Case 2): When workbench.editor.autoLockGroups disables terminalEditor (either `{ terminalEditor: false }` or a non-object value like `false`), an unreported lock under Cursor N62 stale chat focus must still reject
       for (const disabledValue of [{ terminalEditor: false }, false]) {
         const disabledHarness = await workspaceHarness(false)

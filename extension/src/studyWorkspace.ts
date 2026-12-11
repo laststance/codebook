@@ -780,6 +780,8 @@ interface OutputTerminalFinalizationState extends Omit<
 > {
   readonly token?: symbol
   readonly reused: boolean
+  /** Whether multiple tab groups existed when this fresh terminal opened (matching VS Code/Cursor's `editorPartsView.groups.length > 1` auto-lock gate at opening time). */
+  openedWithMultipleGroups?: boolean
   mainGroupCount: number
   finalized: boolean
   released: boolean
@@ -15862,6 +15864,7 @@ export class StudyWorkspace {
       const state = {
         identity: allocated.identity,
         reused: false,
+        openedWithMultipleGroups: vscode.window.tabGroups.all.length > 1,
         onlyEditorPart,
         mainGroupCount:
           grid.groups.length + (allocated.hasClosedFirstOriginal ? 0 : 1),
@@ -16679,14 +16682,28 @@ export class StudyWorkspace {
     )
   }
 
-  /** Reports whether `state` represents a live freshly allocated Column-1 terminal group inside a multi-group window (matching VS Code/Cursor's `editorPartsView.groups.length > 1` auto-lock gate). */
+  /** Clears `openedWithMultipleGroups` when only one tab group remained at the moment the newly opened terminal tab was observed. */
+  private recordMultiGroupAutoLockEligibility(state: {
+    readonly reused: boolean
+    openedWithMultipleGroups?: boolean
+  }): void {
+    if (!state.reused)
+      state.openedWithMultipleGroups = Boolean(
+        state.openedWithMultipleGroups &&
+        vscode.window.tabGroups.all.length > 1,
+      )
+  }
+
+  /** Reports whether `state` represents a live freshly allocated Column-1 terminal group that opened and remained inside a multi-group window (matching VS Code/Cursor's `editorPartsView.groups.length > 1` auto-lock gate at terminal opening time). */
   private isNewMultiGroupOutputTerminal(state: {
     readonly reused?: boolean
     readonly terminalClosed?: boolean
+    readonly openedWithMultipleGroups?: boolean
   }): boolean {
     return (
       !state.terminalClosed &&
       state.reused === false &&
+      state.openedWithMultipleGroups === true &&
       vscode.window.tabGroups.all.length > 1
     )
   }
@@ -16716,6 +16733,7 @@ export class StudyWorkspace {
     readonly identity: symbol
     readonly reused?: boolean
     readonly terminalClosed?: boolean
+    readonly openedWithMultipleGroups?: boolean
     readonly ownedTerminalLabel?: string
   }): boolean {
     return (
@@ -16734,6 +16752,7 @@ export class StudyWorkspace {
       readonly identity: symbol
       readonly reused?: boolean
       readonly terminalClosed?: boolean
+      readonly openedWithMultipleGroups?: boolean
       readonly ownedTerminalLabel?: string
     },
     retryReport: { readonly reported: boolean; readonly identity?: symbol },
@@ -16749,6 +16768,7 @@ export class StudyWorkspace {
       readonly identity: symbol
       readonly reused?: boolean
       readonly terminalClosed?: boolean
+      readonly openedWithMultipleGroups?: boolean
       readonly ownedTerminalLabel?: string
       locked: boolean
     },
@@ -16780,6 +16800,7 @@ export class StudyWorkspace {
       readonly identity: symbol
       readonly reused?: boolean
       readonly terminalClosed?: boolean
+      readonly openedWithMultipleGroups?: boolean
       readonly ownedTerminalLabel?: string
       locked: boolean
     },
@@ -16822,6 +16843,7 @@ export class StudyWorkspace {
       readonly identity: symbol
       readonly onlyEditorPart: boolean
       readonly reused?: boolean
+      readonly openedWithMultipleGroups?: boolean
       readonly ownedTerminalLabel?: string
       readonly terminalClosed?: boolean
       locked: boolean
@@ -17073,6 +17095,7 @@ export class StudyWorkspace {
       readonly identity: symbol
       readonly reused: boolean
       readonly priorTerminalCounts: ReadonlyMap<string, number>
+      openedWithMultipleGroups?: boolean
       expectedTerminalLabel: string | undefined
       ownedTerminalLabel: string | undefined
       released: boolean
@@ -17095,6 +17118,7 @@ export class StudyWorkspace {
       throw new Error(
         'The output terminal did not open in its reserved left column.',
       )
+    this.recordMultiGroupAutoLockEligibility(state)
     state.ownedTerminalLabel = matched
     this.recordOwnedOutputTerminalLabel(state.identity, matched)
     if (!state.reused)
@@ -17153,6 +17177,7 @@ export class StudyWorkspace {
       readonly reused: boolean
       readonly priorTerminalCounts: ReadonlyMap<string, number>
       readonly terminalClosed?: boolean
+      openedWithMultipleGroups?: boolean
       expectedTerminalLabel: string | undefined
       ownedTerminalLabel: string | undefined
       released: boolean
