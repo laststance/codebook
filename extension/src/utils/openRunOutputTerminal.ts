@@ -66,7 +66,7 @@ export async function openBestEffortOutputTerminal(
     })
     const readySignal = input.signal ?? new AbortController().signal
     await terminal.ready(readySignal)
-    await placement.finalizeAfterOpen(input.signal)
+    await placement.finalizeAfterOpen(input.signal, input.name)
     input.signal?.throwIfAborted()
   } catch (error) {
     terminal?.dispose()
@@ -151,8 +151,13 @@ export class ProcessOutputTerminalSlot {
   async open(
     input: Parameters<typeof openNodeProcessOutputTerminal>[0],
   ): Promise<void> {
+    if (this.opening) {
+      await this.opening.catch(() => undefined)
+      return
+    }
     if (!this.canStartOpen()) return
-    const run = this.openAndAttach(input)
+    // Publish `this.opening` before invoking `preparePlace` so a reentrant `close()` awaits full cleanup.
+    const run = Promise.resolve().then(() => this.openAndAttach(input))
     this.opening = run
     try {
       await run
@@ -253,7 +258,7 @@ export async function openNodeTestOutputTerminal(
       viewColumn: placement.viewColumn,
       preserveFocus: true,
     })
-    await placement.finalizeAfterOpen(input.signal)
+    await placement.finalizeAfterOpen(input.signal, terminal.terminal.name)
     input.signal.throwIfAborted()
   } catch (error) {
     terminal?.dispose()

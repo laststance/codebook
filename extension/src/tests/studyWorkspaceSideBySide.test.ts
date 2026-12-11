@@ -745,9 +745,9 @@ test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm
   }
 })
 
-// Value: protects=StudyWorkspace output-terminal ownership invariants under Pass 1 edge cases: closing an Application pane prevents hijacking the old group, Open Study Workspace during an active non-page terminal adopts Column 1 instead of inserting a third column, finalizeAfterOpen fails if no terminal landed in the reserved column, and failed Restore rolls back adopted manual layout while Enlarge stays untouched on retained entry; fails_when=a closed Application group is hijacked and locked, Study opens a 3rd column displacing the live terminal, finalizeAfterOpen reports success without the terminal in Column 1, or failed Restore overwrites owned.layout; why_new=Pass 1 review findings in studyWorkspace.ts and presentationGuards.ts; seam=none; no_claim=real VS Code multi-window drag timing
+// Value: protects=StudyWorkspace output-terminal ownership invariants across Pass 1/2 edge cases: closing an Application pane prevents hijacking the old group (even with a learner tab inside it), expected terminal label rejects an unrelated learner terminal, Open Study Workspace during an active non-page terminal adopts Column 1 instead of inserting a third column, sole surviving empty output-terminal column unlocks on release, Cursor sole-group + empty chat group still creates a right-hand source column, and failed Restore rolls back adopted manual layout; fails_when=a closed Application group is hijacked, a learner terminal satisfies finalizeAfterOpen, Study opens a 3rd column displacing the live terminal, sole empty terminal group stays locked, Cursor mistakes its empty chat group for a source column, or failed Restore overwrites owned.layout; why_new=Pass 1 and Pass 2 review findings in studyWorkspace.ts and presentationGuards.ts; seam=none; no_claim=real VS Code multi-window drag timing
 test('output-terminal reuse refuses closed Application groups, Study entry adopts an active terminal group, finalize rejects missing terminal, and failed Restore rolls back manual layout', async () => {
-  // 1. Closing the Application pane prevents prepareOutputTerminalPlace from hijacking the old group
+  // 1. Closing the Application pane prevents prepareOutputTerminalPlace from hijacking the old group, and expectedTerminalName rejects unrelated learner terminals
   const closedAppHarness = await workspaceHarness(false)
   await closedAppHarness.reader.attach(closedAppHarness.service)
   readerSeams(closedAppHarness).stopOwnTimer()
@@ -763,14 +763,45 @@ test('output-terminal reuse refuses closed Application groups, Study entry adopt
     const appTab = closedAppHarness.groups[0]!.tabs[0]
     assert.ok(appTab)
     closedAppHarness.closeTabByHand(appTab)
+    // Open a learner tab in the remaining column and unlock it: prepareOutputTerminalPlace must insert a fresh Column 1 instead of reusing the closed Application group.
+    closedAppHarness.focusMutableDraft('learner-kept.ts', 1)
+    const countBeforeReserve = closedAppHarness.groups.length
+    const commandsBeforeReserve = closedAppHarness.commands.length
     const placement =
       await closedAppHarness.reader.presentation.prepareOutputTerminalPlace!()
-    // Finalize without creating any terminal inside column 1 must reject (terminal did not land)
+    assert.equal(closedAppHarness.groups.length, countBeforeReserve + 1)
+    assert.equal(
+      closedAppHarness.commands
+        .slice(commandsBeforeReserve)
+        .includes('workbench.action.newGroupLeft'),
+      true,
+    )
+    assert.equal(
+      closedAppHarness.groups[1]!.tabs.some(
+        (tab) => tab.label === 'learner-kept.ts',
+      ),
+      true,
+    )
+    // Open an unrelated learner terminal inside Column 1: finalizeAfterOpen with expected run terminal name must reject it.
+    const unrelated = new RunOutputTerminal({
+      name: 'zsh',
+      editor: closedAppHarness.editor as unknown as ConstructorParameters<
+        typeof RunOutputTerminal
+      >[0]['editor'],
+      location: { viewColumn: placement.viewColumn, preserveFocus: true },
+      strictSequence: false,
+    })
+    await unrelated.ready(new AbortController().signal)
     await assert.rejects(
-      placement.finalizeAfterOpen(),
+      placement.finalizeAfterOpen(
+        undefined,
+        'Codebook · Script output 11111111',
+      ),
       /did not open in its reserved left column/i,
     )
+    unrelated.dispose()
     await placement.release()
+    assert.equal(closedAppHarness.groups.length, countBeforeReserve)
   } finally {
     await closedAppHarness.close()
   }
@@ -793,8 +824,9 @@ test('output-terminal reuse refuses closed Application groups, Study entry adopt
     await liveRecord.preparation
     const placement =
       await adoptHarness.reader.presentation.prepareOutputTerminalPlace!()
+    const terminalName = 'Codebook · Script output adopt123'
     const terminal = new RunOutputTerminal({
-      name: 'Codebook · Script output adopt123',
+      name: terminalName,
       editor: adoptHarness.editor as unknown as ConstructorParameters<
         typeof RunOutputTerminal
       >[0]['editor'],
@@ -802,7 +834,7 @@ test('output-terminal reuse refuses closed Application groups, Study entry adopt
       strictSequence: false,
     })
     await terminal.ready(new AbortController().signal)
-    await placement.finalizeAfterOpen()
+    await placement.finalizeAfterOpen(undefined, terminalName)
     assert.equal(adoptHarness.groups.length, 2)
 
     // Act: trigger Study live open while script terminal owns Column 1
@@ -825,7 +857,87 @@ test('output-terminal reuse refuses closed Application groups, Study entry adopt
     await adoptHarness.close()
   }
 
-  // 3. Failed non-throwing explicit Restore (extra learner group refuses arrangement) rolls back adopted manual layout
+  // 2b. Sole surviving empty output-terminal column unlocks cleanly on release (instead of staying locked after retireOnlyMainGroupInPlace)
+  const soleHarness = await workspaceHarness(false)
+  await soleHarness.reader.attach(soleHarness.service)
+  readerSeams(soleHarness).stopOwnTimer()
+  soleHarness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+  soleHarness.focusMutableDraft('actions.ts', 1)
+  try {
+    const placement =
+      await soleHarness.reader.presentation.prepareOutputTerminalPlace!()
+    const terminalName = 'Codebook · Script output sole1234'
+    const terminal = new RunOutputTerminal({
+      name: terminalName,
+      editor: soleHarness.editor as unknown as ConstructorParameters<
+        typeof RunOutputTerminal
+      >[0]['editor'],
+      location: { viewColumn: placement.viewColumn, preserveFocus: true },
+      strictSequence: false,
+    })
+    await terminal.ready(new AbortController().signal)
+    await placement.finalizeAfterOpen(undefined, terminalName)
+    assert.equal(soleHarness.groups[0]!.locked, true)
+    // Learner closes Column 2 so the output-terminal group is now the sole main editor group.
+    await soleHarness.editor.window.tabGroups.close(
+      soleHarness.groups[1]!,
+      true,
+    )
+    assert.equal(soleHarness.groups.length, 1)
+    terminal.dispose()
+    await placement.release()
+    assert.equal(soleHarness.groups.length, 1)
+    assert.equal(soleHarness.groups[0]!.locked, false)
+  } finally {
+    await soleHarness.close()
+  }
+
+  // 2c. Cursor sole main group beside separate empty Agent chat group creates a right-hand source group via newGroupRight (does not mistake chat group at col 2 for source)
+  const cursorSoleHarness = await workspaceHarness(false)
+  await cursorSoleHarness.reader.attach(cursorSoleHarness.service)
+  readerSeams(cursorSoleHarness).stopOwnTimer()
+  cursorSoleHarness.useHostAppName('Cursor')
+  cursorSoleHarness.useNativeLayout({
+    orientation: 0,
+    groups: [{ size: 1100 }],
+  })
+  cursorSoleHarness.closeEmptiedGroupAtInsertion()
+  const cursorSoleChat = cursorSoleHarness.addSeparateEditorPart()
+  cursorSoleHarness.groups[0]!.tabs.splice(0)
+  cursorSoleHarness.groups[0]!.activeTab = undefined
+  cursorSoleHarness.groups[0]!.locked = true
+  await cursorSoleHarness.editor.commands.executeCommand(
+    'workbench.action.unlockEditorGroup',
+  )
+  cursorSoleChat.focusTab()
+  try {
+    const placement =
+      await cursorSoleHarness.reader.presentation.prepareOutputTerminalPlace!()
+    const terminalName = 'Codebook · Script output csole123'
+    const terminal = new RunOutputTerminal({
+      name: terminalName,
+      editor: cursorSoleHarness.editor as unknown as ConstructorParameters<
+        typeof RunOutputTerminal
+      >[0]['editor'],
+      location: { viewColumn: placement.viewColumn, preserveFocus: true },
+      strictSequence: false,
+    })
+    await terminal.ready(new AbortController().signal)
+    const cmdsBeforeFinalize = cursorSoleHarness.commands.length
+    await placement.finalizeAfterOpen(undefined, terminalName)
+    assert.equal(
+      cursorSoleHarness.commands
+        .slice(cmdsBeforeFinalize)
+        .includes('workbench.action.newGroupRight'),
+      true,
+    )
+    terminal.dispose()
+    await placement.release()
+  } finally {
+    await cursorSoleHarness.close()
+  }
+
+  // 3. Failed explicit Restore rolls back adopted manual layout immediately, keeping stored manualVertical intact
   const rollbackHarness = await recordedReaderHarness(true, true)
   try {
     await rollbackHarness.reader.close()
@@ -860,7 +972,7 @@ test('output-terminal reuse refuses closed Application groups, Study entry adopt
     )
     assert.deepEqual(rollbackHarness.editorLayout(), manualVertical)
 
-    // Introduce an extra learner group so explicit Restore's arrange() refuses without throwing
+    // Introduce an extra learner group so explicit Restore's arrange() refuses
     await rollbackHarness.editor.commands.executeCommand(
       'vscode.setEditorLayout',
       {
@@ -882,29 +994,13 @@ test('output-terminal reuse refuses closed Application groups, Study entry adopt
       ),
       /could not be confirmed/i,
     )
-
-    // Remove the extra group and restore manualVertical -> Run 3 + select must still preserve manualVertical (not snap to defaultLayout)
-    await rollbackHarness.editor.window.tabGroups.close(
-      rollbackHarness.groups[2]!,
-      true,
-    )
-    await rollbackHarness.editor.commands.executeCommand(
-      'vscode.setEditorLayout',
+    // Assert immediately after refusal (without resetting layout back to manualVertical) that stored applicationGroup.layout was rolled back to manualVertical!
+    assert.deepEqual(
+      Reflect.get(
+        Object(Reflect.get(rollbackHarness.reader, 'applicationGroup')),
+        'layout',
+      ),
       manualVertical,
-    )
-    const commandsBeforeRun3 = rollbackHarness.commands.length
-    await rollbackHarness.reader.presentation.createViewport(
-      'live-3',
-      () => {},
-      () => {},
-      'normal',
-    )
-    assert.deepEqual(rollbackHarness.editorLayout(), manualVertical)
-    assert.equal(
-      rollbackHarness.commands
-        .slice(commandsBeforeRun3)
-        .includes('vscode.setEditorLayout'),
-      false,
     )
   } finally {
     await rollbackHarness.close()

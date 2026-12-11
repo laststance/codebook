@@ -71,6 +71,8 @@ export type HarnessOptions = {
   /** The loader the fake launch resolves to: node by default; a Bun loader makes the run arm its stops after readiness. */
   launchLoader?: NodeServerLoader
   portTaken?: StudyError
+  /** Optional gate holding `assertPortFree` pending so tests can stop the run mid-port-check. */
+  assertPortFreeGate?: Promise<void>
   listener?: Awaited<ReturnType<NodeServerRunDependencies['verifyListener']>>
   /** Replaces the readiness wait; it gets the run's input. */
   waitForReadiness?: NodeServerRunDependencies['waitForReadiness']
@@ -581,6 +583,7 @@ export function createHarness(options: HarnessOptions = {}) {
     },
     assertPortFree: async () => {
       order.push('assertPortFree')
+      await options.assertPortFreeGate
       if (options.portTaken) throw options.portTaken
     },
     launch: async (launched, _record, onOutput) => {

@@ -66,11 +66,81 @@ test('inspectCommandLine blocks bare node --test and --test-timeout=0 while allo
     ).blocked,
     true,
   )
+  assert.equal(
+    inspectCommandLine('node --test dist/tests/a.test.js --test-timeout=60000')
+      .blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine(
+      'pnpm --workspace-root exec node --test dist/tests/a.test.js',
+    ).blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine(
+      'pnpm --dir extension exec -- node --test dist/tests/a.test.js',
+    ).blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine("/usr/bin/env -S 'node --test dist/tests/a.test.js'")
+      .blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('if node --test dist/tests/a.test.js; then echo ok; fi')
+      .blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('cat <<< text\nnode --test dist/tests/a.test.js')
+      .blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('echo $((1 << 4))\nnode --test dist/tests/a.test.js')
+      .blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine("bash <<'EOF'\nnode --test dist/tests/a.test.js\nEOF")
+      .blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine(
+      'node --test-name-pattern "" --test dist/tests/a.test.js',
+    ).blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine(
+      'node --test-isolation process --test dist/tests/a.test.js',
+    ).blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('echo "$(node --test dist/tests/a.test.js)"').blocked,
+    true,
+  )
 
   // Assert: allowed invocations
   assert.equal(
     inspectCommandLine('node --test --test-timeout=60000 dist/tests/a.test.js')
       .blocked,
+    false,
+  )
+  assert.equal(
+    inspectCommandLine(
+      'node --test --test-name-pattern=${PATTERN} --test-timeout=60000 dist/tests/a.test.js',
+    ).blocked,
+    false,
+  )
+  assert.equal(
+    inspectCommandLine(
+      'node --test --test-name-pattern=foo{a,b} --test-timeout=60000 dist/tests/a.test.js',
+    ).blocked,
     false,
   )
   assert.equal(
@@ -171,6 +241,16 @@ test('Antigravity and Claude Code PreToolUse hooks register and enforce guard-no
     }),
     encoding: 'utf8',
   })
+  const oversizedClaude = spawnSync(process.execPath, [hookScriptPath], {
+    input: JSON.stringify({
+      tool_name: 'Bash',
+      tool_input: {
+        command: 'node --test extension/dist/tests/a.test.js',
+        padding: 'x'.repeat(2 * 1024 * 1024 + 1024),
+      },
+    }),
+    encoding: 'utf8',
+  })
 
   // Assert: configs wired
   assert.equal(
@@ -200,4 +280,6 @@ test('Antigravity and Claude Code PreToolUse hooks register and enforce guard-no
   assert.equal(claudeAllow.status, 0)
   assert.equal(claudeNullToolCallDeny.status, 2)
   assert.match(claudeNullToolCallDeny.stderr, /--test-timeout/)
+  assert.equal(oversizedClaude.status, 2)
+  assert.match(oversizedClaude.stderr, /2 MiB/)
 })

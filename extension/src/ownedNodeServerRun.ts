@@ -515,6 +515,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
             port: configuration.port,
             signal,
           })
+          signal.throwIfAborted()
         },
         // The server's port is claimed from the launch on.
         afterLaunch: () => {

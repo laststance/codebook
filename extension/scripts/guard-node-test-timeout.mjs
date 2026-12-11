@@ -5,30 +5,37 @@
  * Supports both Antigravity (`PreToolUse` on `run_command`, JSON `{ decision: "deny", reason }` on stdout)
  * and Claude Code (`PreToolUse` on `Bash`, reason on stderr with exit code 2).
  */
-import { readSync, realpathSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const REFUSAL_REASON =
   'Refused bare `node --test` without a positive `--test-timeout` (for example `--test-timeout=60000`). Add `--test-timeout=<ms>` or run `pnpm --dir extension test` / `test-shard.mjs` so a hung test fails fast instead of stalling.'
+const OVERFLOW_REFUSAL_REASON =
+  'Refused hook payload exceeding 2 MiB limit: cannot verify `--test-timeout` guard safely.'
 const MAX_STDIN_BYTES = 2 * 1024 * 1024
 
-const SHELL_CONTROL_WORDS = new Set(['do', 'then', 'else', 'elif', '!', '{'])
-const ENV_VALUE_FLAGS = new Set([
-  '-u',
-  '--unset',
-  '-C',
-  '--chdir',
-  '-S',
-  '--split-string',
+const SHELL_CONTROL_WORDS = new Set([
+  'if',
+  'then',
+  'elif',
+  'else',
+  'fi',
+  'do',
+  'done',
+  'while',
+  'until',
+  'for',
+  'in',
+  'case',
+  'esac',
+  '!',
+  '{',
+  '}',
 ])
-const PNPM_VALUE_FLAGS = new Set([
-  '--dir',
-  '-C',
-  '--filter',
-  '-F',
-  '--workspace-root',
-])
+const SHELL_EXECUTABLES = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh'])
+const ENV_VALUE_FLAGS = new Set(['-u', '--unset', '-C', '--chdir'])
+const PNPM_VALUE_FLAGS = new Set(['--dir', '-C', '--filter', '-F'])
 const C8_VALUE_FLAGS = new Set([
   '-r',
   '--reporter',
@@ -66,6 +73,15 @@ const NODE_VALUE_FLAGS = new Set([
   '--test-concurrency',
   '--test-global-setup',
   '--test-rerun-failures',
+  '--test-isolation',
+  '--test-coverage-branches',
+  '--test-coverage-functions',
+  '--test-coverage-lines',
+  '--test-coverage-include',
+  '--test-coverage-exclude',
+  '--disable-warning',
+  '--inspect-port',
+  '--heapsnapshot-signal',
   '--cpu-prof-dir',
   '--cpu-prof-name',
   '--heap-prof-dir',
@@ -85,7 +101,7 @@ const NODE_VALUE_FLAGS = new Set([
  * Parses a heredoc operator (`<<DELIM`, `<<-DELIM`, `<<'DELIM'`, `<<"DELIM"`) starting at `index`.
  * @param command - Raw shell command string.
  * @param index - Index of the first `<`.
- * @returns Heredoc delimiter metadata and end index, or `undefined` when not a heredoc (e.g. `<<<` here-string).
+ * @returns Heredoc delimiter metadata and end index, or `undefined` when not a heredoc.
  */
 function parseHeredocOperator(command, index) {
   if (command[index] !== '<' || command[index + 1] !== '<') return undefined
@@ -130,15 +146,17 @@ function parseHeredocOperator(command, index) {
 }
 
 /**
- * Skips pending heredoc bodies starting right after a newline.
+ * Reads pending heredoc bodies starting right after a newline and collects bodies fed into a shell executable.
  * @param command - Raw shell command string.
  * @param startIndex - First character index on the line after `\n`.
  * @param queue - Pending heredoc descriptors declared on the preceding line.
+ * @param shellBodies - Output list receiving bodies routed into shell executables.
  * @returns Character index of the newline closing the final heredoc (or end of string).
  */
-function skipHeredocBodies(command, startIndex, queue) {
+function consumeHeredocBodies(command, startIndex, queue, shellBodies) {
   let cursor = startIndex
   for (const heredoc of queue) {
+    const lines = []
     while (cursor <= command.length) {
       const nl = command.indexOf('\n', cursor)
       const end = nl === -1 ? command.length : nl
@@ -147,29 +165,90 @@ function skipHeredocBodies(command, startIndex, queue) {
       const candidate = heredoc.stripTabs ? line.replace(/^\t+/, '') : line
       cursor = nl === -1 ? command.length + 1 : nl + 1
       if (candidate === heredoc.delimiter) break
+      if (heredoc.isShellInput) lines.push(candidate)
     }
+    if (heredoc.isShellInput && lines.length > 0)
+      shellBodies.push(lines.join('\n'))
   }
   return cursor - 1
 }
 
+/** Reports whether the currently accumulating command segment invokes a shell interpreter (e.g. `bash`, `sh`, `zsh`). */
+function segmentTargetsShell(tokens) {
+  const index = skipCommandWrappers(tokens).index
+  if (index >= tokens.length) return false
+  return SHELL_EXECUTABLES.has(basename(tokens[index]))
+}
+
 /**
- * Splits a shell command line into command segments on unquoted operators (`&&`, `||`, `;`, `|`, subshells, newlines),
- * properly discarding POSIX line continuations (`\\\n`) and skipping heredoc bodies.
+ * Extracts a balanced `$(...)` command substitution starting at `startIndex` (the `$`).
  * @param command - Raw shell command string.
- * @returns Token arrays for each segment.
+ * @param startIndex - Index of `$` in `$(`.
+ * @returns Inner command text and closing `)` index, or `undefined` if unterminated.
  */
-function splitShellSegments(command) {
+function extractDollarSubshell(command, startIndex) {
+  if (command[startIndex] !== '$' || command[startIndex + 1] !== '(')
+    return undefined
+  let depth = 1
+  let quote = ''
+  let escaped = false
+  let i = startIndex + 2
+  for (; i < command.length; i++) {
+    const ch = command[i]
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (quote === "'") {
+      if (ch === "'") quote = ''
+      continue
+    }
+    if (ch === '\\') {
+      escaped = true
+      continue
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = ''
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      continue
+    }
+    if (ch === '(') depth++
+    else if (ch === ')') {
+      depth--
+      if (depth === 0) {
+        return { inner: command.slice(startIndex + 2, i), endIndex: i }
+      }
+    }
+  }
+  return undefined
+}
+
+/**
+ * Splits a shell command line into command segments and nested command/shell-heredoc scripts,
+ * handling POSIX line continuations (`\\\n`), empty quoted tokens, `<<<` here-strings, arithmetic `$((...))`,
+ * shell-fed heredocs, and backtick / double-quoted `$(...)` command substitutions.
+ * @param command - Raw shell command string.
+ * @returns `{ segments, nestedScripts }`.
+ */
+function parseShellCommand(command) {
   const segments = []
+  const nestedScripts = []
   let tokens = []
   let current = ''
+  let hasToken = false
   let quote = ''
   let escaped = false
   let pendingHeredocs = []
+  let arithDepth = 0
 
   const flushToken = () => {
-    if (current.length > 0) {
+    if (hasToken || current.length > 0) {
       tokens.push(current)
       current = ''
+      hasToken = false
     }
   }
   const flushSegment = () => {
@@ -194,6 +273,7 @@ function splitShellSegments(command) {
         continue
       }
       current += ch
+      hasToken = true
       escaped = false
       continue
     }
@@ -207,26 +287,111 @@ function splitShellSegments(command) {
       continue
     }
     if (quote === '"') {
-      if (ch === '"') quote = ''
-      else current += ch
+      if (ch === '"') {
+        quote = ''
+        continue
+      }
+      if (ch === '$' && command[i + 1] === '(' && command[i + 2] !== '(') {
+        const sub = extractDollarSubshell(command, i)
+        if (sub) {
+          nestedScripts.push(sub.inner)
+          current += command.slice(i, sub.endIndex + 1)
+          i = sub.endIndex
+          continue
+        }
+      }
+      if (ch === '`') {
+        const endTick = command.indexOf('`', i + 1)
+        if (endTick !== -1) {
+          nestedScripts.push(command.slice(i + 1, endTick))
+          current += command.slice(i, endTick + 1)
+          i = endTick
+          continue
+        }
+      }
+      current += ch
       continue
     }
     if (ch === "'" || ch === '"') {
       quote = ch
+      hasToken = true
       continue
     }
+    if (ch === '`') {
+      const endTick = command.indexOf('`', i + 1)
+      if (endTick !== -1) {
+        nestedScripts.push(command.slice(i + 1, endTick))
+        current += command.slice(i, endTick + 1)
+        hasToken = true
+        i = endTick
+        continue
+      }
+    }
+    // Track POSIX arithmetic expressions `$((...))` / `((...))` so `<<` bitshift is not treated as a heredoc.
+    if (ch === '$' && command[i + 1] === '(' && command[i + 2] === '(') {
+      arithDepth++
+      current += '$(('
+      hasToken = true
+      i += 2
+      continue
+    }
+    if (
+      arithDepth === 0 &&
+      ch === '(' &&
+      command[i + 1] === '(' &&
+      !hasToken &&
+      current.length === 0
+    ) {
+      arithDepth++
+      current += '(('
+      hasToken = true
+      i++
+      continue
+    }
+    if (arithDepth > 0) {
+      if (ch === ')' && command[i + 1] === ')') {
+        arithDepth--
+        current += '))'
+        i++
+      } else if (ch === '\n') {
+        flushSegment()
+      } else {
+        current += ch
+      }
+      continue
+    }
+    // Unquoted `$(...)` command substitution: inspect inner commands without splitting the surrounding word.
+    if (ch === '$' && command[i + 1] === '(') {
+      const sub = extractDollarSubshell(command, i)
+      if (sub) {
+        nestedScripts.push(sub.inner)
+        current += command.slice(i, sub.endIndex + 1)
+        hasToken = true
+        i = sub.endIndex
+        continue
+      }
+    }
     // Outside quotes, `#` at token start comments out the rest of the line (keep `\n` for heredoc handling).
-    if (ch === '#' && current.length === 0) {
+    if (ch === '#' && !hasToken && current.length === 0) {
       while (i < command.length && command[i] !== '\n') i++
       if (i < command.length && command[i] === '\n') i--
       flushSegment()
+      continue
+    }
+    // Tokenize `<<<` here-string as one operator so the second/third `<` cannot start a bogus heredoc.
+    if (ch === '<' && command[i + 1] === '<' && command[i + 2] === '<') {
+      flushToken()
+      i += 2
       continue
     }
     if (ch === '<' && command[i + 1] === '<') {
       const parsed = parseHeredocOperator(command, i)
       if (parsed) {
         flushToken()
-        pendingHeredocs.push(parsed)
+        pendingHeredocs.push({
+          ...parsed,
+          isShellInput: segmentTargetsShell(tokens),
+        })
         i = parsed.nextIndex
         continue
       }
@@ -236,11 +401,11 @@ function splitShellSegments(command) {
       if (pendingHeredocs.length > 0) {
         const queue = pendingHeredocs
         pendingHeredocs = []
-        i = skipHeredocBodies(command, i + 1, queue)
+        i = consumeHeredocBodies(command, i + 1, queue, nestedScripts)
       }
       continue
     }
-    if (ch === ';' || ch === '(' || ch === ')' || ch === '{' || ch === '}') {
+    if (ch === ';' || ch === '(' || ch === ')') {
       flushSegment()
       continue
     }
@@ -263,18 +428,21 @@ function splitShellSegments(command) {
       continue
     }
     current += ch
+    hasToken = true
   }
   flushSegment()
-  return segments
+  return { segments, nestedScripts }
 }
 
 /**
  * Advances past leading shell keywords, env assignments, and wrapper commands (`env`, `c8`, `pnpm [--dir ...] exec`, `command`, `time`).
+ * Also collects nested command strings from `env -S` / `--split-string`.
  * @param tokens - Tokenized command segment.
- * @returns Index of the underlying command executable.
+ * @returns `{ index, nestedCommands }`.
  */
 function skipCommandWrappers(tokens) {
   let index = 0
+  const nestedCommands = []
   while (index < tokens.length) {
     const token = tokens[index]
     if (
@@ -289,13 +457,28 @@ function skipCommandWrappers(tokens) {
       while (index < tokens.length && tokens[index].startsWith('-')) index++
       continue
     }
-    if (token === 'env') {
+    if (basename(token) === 'env') {
       index++
       while (index < tokens.length) {
         const arg = tokens[index]
         if (arg === '--') {
           index++
           break
+        }
+        if (arg === '-S' || arg === '--split-string') {
+          if (index + 1 < tokens.length) nestedCommands.push(tokens[index + 1])
+          index += 2
+          continue
+        }
+        if (arg.startsWith('--split-string=')) {
+          nestedCommands.push(arg.slice('--split-string='.length))
+          index++
+          continue
+        }
+        if (arg.startsWith('-S') && arg.length > 2) {
+          nestedCommands.push(arg.slice(2))
+          index++
+          continue
         }
         if (ENV_VALUE_FLAGS.has(arg)) {
           index += 2
@@ -344,14 +527,31 @@ function skipCommandWrappers(tokens) {
         break
       }
       if (tokens[cursor] === 'exec') {
-        index = cursor + 1
+        cursor++
+        while (cursor < tokens.length) {
+          const arg = tokens[cursor]
+          if (arg === '--') {
+            cursor++
+            break
+          }
+          if (PNPM_VALUE_FLAGS.has(arg)) {
+            cursor += 2
+            continue
+          }
+          if (arg.startsWith('-')) {
+            cursor++
+            continue
+          }
+          break
+        }
+        index = cursor
         continue
       }
       break
     }
     break
   }
-  return index
+  return { index, nestedCommands }
 }
 
 /**
@@ -360,7 +560,10 @@ function skipCommandWrappers(tokens) {
  * @returns `true` if the segment is a bare `node --test` invocation missing a positive `--test-timeout`.
  */
 function segmentNeedsTestTimeout(tokens) {
-  const index = skipCommandWrappers(tokens)
+  const { index, nestedCommands } = skipCommandWrappers(tokens)
+  for (const nested of nestedCommands) {
+    if (inspectCommandLine(nested).blocked) return true
+  }
   if (index >= tokens.length) return false
   const executable = basename(tokens[index])
   if (executable !== 'node' && executable !== 'node.exe') return false
@@ -396,8 +599,11 @@ function segmentNeedsTestTimeout(tokens) {
       i++
       continue
     }
-    // Positional script file before `--test` means `--test` belongs to that script, not `node`.
-    if (!arg.startsWith('-') && !hasTestFlag) return false
+    // Node stops parsing CLI flags at the first positional argument even with `--test`.
+    if (!arg.startsWith('-')) {
+      if (!hasTestFlag) return false
+      break
+    }
   }
   return hasTestFlag && !hasPositiveTimeout
 }
@@ -411,44 +617,57 @@ function segmentNeedsTestTimeout(tokens) {
 export function inspectCommandLine(command) {
   if (typeof command !== 'string' || command.trim().length === 0)
     return { blocked: false }
-  for (const segment of splitShellSegments(command)) {
+  const { segments, nestedScripts } = parseShellCommand(command)
+  for (const segment of segments) {
     if (segmentNeedsTestTimeout(segment))
+      return { blocked: true, reason: REFUSAL_REASON }
+  }
+  for (const script of nestedScripts) {
+    if (inspectCommandLine(script).blocked)
       return { blocked: true, reason: REFUSAL_REASON }
   }
   return { blocked: false }
 }
 
-/** Reads up to {@link MAX_STDIN_BYTES} from stdin so a malformed huge hook payload cannot exhaust memory. */
+/** Reads up to {@link MAX_STDIN_BYTES} asynchronously from stdin without `EAGAIN` busy-spinning, reporting overflow explicitly. */
 function readBoundedStdin() {
-  const chunks = []
-  const chunk = Buffer.alloc(65536)
-  let total = 0
-  while (total < MAX_STDIN_BYTES) {
-    let bytesRead = 0
-    try {
-      bytesRead = readSync(
-        0,
-        chunk,
-        0,
-        Math.min(chunk.length, MAX_STDIN_BYTES - total),
-        null,
-      )
-    } catch (error) {
-      if (error && error.code === 'EAGAIN') continue
-      break
-    }
-    if (bytesRead <= 0) break
-    chunks.push(Buffer.from(chunk.subarray(0, bytesRead)))
-    total += bytesRead
-  }
-  return Buffer.concat(chunks).toString('utf8').trim()
+  return new Promise((resolve) => {
+    const chunks = []
+    let total = 0
+    let overflow = false
+    process.stdin.on('data', (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      if (total < MAX_STDIN_BYTES) {
+        const remaining = MAX_STDIN_BYTES - total
+        chunks.push(buf.length > remaining ? buf.subarray(0, remaining) : buf)
+      }
+      total += buf.length
+      if (total > MAX_STDIN_BYTES) overflow = true
+    })
+    process.stdin.on('end', () => {
+      resolve({ raw: Buffer.concat(chunks).toString('utf8').trim(), overflow })
+    })
+    process.stdin.on('error', () => {
+      resolve({ raw: Buffer.concat(chunks).toString('utf8').trim(), overflow })
+    })
+  })
 }
 
 /**
  * Runs the hook CLI against stdin JSON from Antigravity or Claude Code.
  */
-function main() {
-  const raw = readBoundedStdin()
+async function main() {
+  const { raw, overflow } = await readBoundedStdin()
+  if (overflow) {
+    if (raw.includes('"toolCall"')) {
+      process.stdout.write(
+        `${JSON.stringify({ decision: 'deny', reason: OVERFLOW_REFUSAL_REASON })}\n`,
+      )
+      process.exit(0)
+    }
+    process.stderr.write(`${OVERFLOW_REFUSAL_REASON}\n`)
+    process.exit(2)
+  }
   if (!raw) process.exit(0)
   let payload
   try {
@@ -492,5 +711,5 @@ function isDirectEntrypoint() {
 }
 
 if (isDirectEntrypoint()) {
-  main()
+  void main()
 }

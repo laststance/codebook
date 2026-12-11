@@ -764,6 +764,38 @@ test('ProcessOutputTerminalSlot awaits in-flight open on close, server runs asse
   // Assert: close() waited for release, and calling open() after close() reserves nothing
   assert.equal(slotReleased, true)
   assert.equal(closeSettled, true)
+
+  // Arrange & Act: reentrant slot.close() invoked synchronously inside preparePlace must still await release()
+  const reentrantSlot = new ProcessOutputTerminalSlot()
+  let reentrantClosePromise: Promise<void> | undefined
+  let reentrantCloseSettled = false
+  let finishReentrantRelease!: () => void
+  const reentrantOpening = reentrantSlot.open({
+    kind: 'Server',
+    runId: 're123456-reentrant',
+    editor: slotEditor,
+    preparePlace: async () => {
+      reentrantClosePromise = reentrantSlot.close().then(() => {
+        reentrantCloseSettled = true
+      })
+      return {
+        viewColumn: 1 as vscode.ViewColumn,
+        finalizeAfterOpen: async (): Promise<void> => undefined,
+        release: (): Promise<void> =>
+          new Promise<void>((resolve) => {
+            finishReentrantRelease = resolve
+          }),
+      }
+    },
+    record: () => undefined,
+  })
+  await settle(6)
+  assert.ok(reentrantClosePromise)
+  assert.equal(reentrantCloseSettled, false)
+  finishReentrantRelease()
+  await Promise.all([reentrantOpening, reentrantClosePromise])
+  assert.equal(reentrantCloseSettled, true)
+
   let calledAfterClose = false
   await slot.open({
     kind: 'Server',
@@ -776,6 +808,23 @@ test('ProcessOutputTerminalSlot awaits in-flight open on close, server runs asse
     record: () => undefined,
   })
   assert.equal(calledAfterClose, false)
+
+  // Arrange: stop() arriving while assertPortFree is pending must abort before launchServer runs
+  let releasePortCheck!: () => void
+  const stopDuringPortHarness = createHarness({
+    runId: 'sp123456-stop-port',
+    assertPortFreeGate: new Promise<void>((resolve) => {
+      releasePortCheck = resolve
+    }),
+  })
+  const prepareDuringStop = stopDuringPortHarness.run
+    .prepare()
+    .catch((error: unknown) => error)
+  await settle(4)
+  const stopDone = stopDuringPortHarness.run.stop()
+  releasePortCheck()
+  await Promise.all([prepareDuringStop, stopDone])
+  assert.equal(stopDuringPortHarness.calls.launch, 0)
 
   // Arrange: OwnedNodeServerRun runs openOutputTerminal BEFORE assertPortFree and closes terminal when port is occupied
   let serverReleased = false

@@ -16,7 +16,10 @@ export type OutputTerminalEditor = Pick<typeof vscode, 'EventEmitter'> & {
  */
 export interface OutputTerminalPlacement {
   readonly viewColumn: vscode.ViewColumn
-  finalizeAfterOpen(signal?: AbortSignal): Promise<void>
+  finalizeAfterOpen(
+    signal?: AbortSignal,
+    expectedTerminalName?: string,
+  ): Promise<void>
   release(): Promise<void>
 }
 
