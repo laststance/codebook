@@ -15463,15 +15463,20 @@ export class StudyWorkspace {
     this.applicationGroup = { identity, layout: undefined, count }
   }
 
+  /** Disposes and clears {@link initialAppPlacement} only when it belongs to `panel`; called by {@link disposeFailedAdoptedAppPanel}. */
+  private clearInitialAppPlacementIfOwned(panel: vscode.WebviewPanel): void {
+    const placement = this.initialAppPlacement
+    if (placement?.panel !== panel) return
+    placement.registration?.dispose()
+    this.initialAppPlacement = undefined
+  }
+
   /** Disposes an Application panel created during a failed terminal-group adoption without closing the active output-terminal group, mirroring {@link retireFailedApplicationPreparation}. */
   private async disposeFailedAdoptedAppPanel(
     createdPanel: vscode.WebviewPanel | undefined,
   ): Promise<void> {
     if (!createdPanel) return
-    if (this.initialAppPlacement?.panel === createdPanel) {
-      this.initialAppPlacement.registration?.dispose()
-      this.initialAppPlacement = undefined
-    }
+    this.clearInitialAppPlacementIfOwned(createdPanel)
     this.applicationPreparationSource = undefined
     this.replayApplicationCovered = false
     if (this.app === createdPanel) this.app = undefined
@@ -15976,6 +15981,16 @@ export class StudyWorkspace {
     }).catch(() => undefined)
   }
 
+  /** Attempts a best-effort re-lock for `identity`, deferring retry until window focus returns when the lock attempt lost focus; called by {@link relockAfterAbortedUnlock}. */
+  private async retryOrDeferAbortedRelock(
+    identity: symbol,
+    requireReusedApplication: boolean,
+  ): Promise<void> {
+    const locked = await this.bestEffortRelockIdentity(identity)
+    if (!locked && !vscode.window.state.focused)
+      this.deferAbortedRelock(identity, requireReusedApplication)
+  }
+
   /** Best-effort re-lock after an unlock threw on abort/supersession before returning a placement handle; defers retry inside `withLayout`/`beginPlacing` to window-focus return if unfocused. */
   private async relockAfterAbortedUnlock(
     identity: symbol,
@@ -15987,9 +16002,7 @@ export class StudyWorkspace {
       this.deferAbortedRelock(identity, requireReusedApplication)
       return
     }
-    const locked = await this.bestEffortRelockIdentity(identity)
-    if (!locked && !vscode.window.state.focused)
-      this.deferAbortedRelock(identity, requireReusedApplication)
+    await this.retryOrDeferAbortedRelock(identity, requireReusedApplication)
   }
 
   /** Focuses and unlocks `identity` for opening an owned terminal or Application tab, rolling back misdirected unlocks and re-locking on abort before returning. */
